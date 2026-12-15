@@ -1,5 +1,5 @@
 description = "Every service implementation runs a shared behavioral checker over its ServicePort."
-why = "A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
+why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
 query = '''
 param roles: set<string>;
 param declarations: set<string>;
@@ -64,7 +64,9 @@ let totals = group-count(from=owned,keys=["path"],count="total",distinct="servic
 let functions = select f.id as id,f.file as file,f.name as name from active as a join "function" as f on a.id=f.id;
 let marked = select declaration as id from "decorates" where target="test";
 let tests = select f.id as id,f.file as file from functions as f join marked as m on f.id=m.id;
-let checkers = select id,file from functions where name="check";
+let possible-checkers = select id,file from functions where name="check";
+let checker-counts = group-count(from=possible-checkers,keys=["file"],count="n",distinct="id");
+let checkers = select f.id as id,f.file as file from possible-checkers as f join checker-counts as c on f.file=c.file where c.n=1;
 let params = select f.id as checker,f.file as file,p.id as id from checkers as f join edges as p on f.id=p.parent where p.kind="param-list";
 let declared-params = select p.checker as checker,p.file as file,e.id as id,e.pos as pos from params as p join edges as e on p.id=e.parent where e.kind="param";
 let later-params = select p.id as id from declared-params as p join declared-params as earlier on p.checker=earlier.checker where earlier.pos<p.pos;
@@ -146,7 +148,18 @@ let states-under-test = select a.path as path,p.file as file,a.worker as worker,
 let bound-readers = select w.checker as checker,w.file as file,w.variable as variable,w.port as worker,w.subject as subject,r.member as member,r.buffer as buffer,r.port as port from named-workers as w join states-under-test as r on w.file=r.file and w.port=r.worker;
 let worker-ports = select p.file as file,a.worker as port from associated-names as a join proofs-by-role as p on a.path=p.path;
 let worker-checkers = select w.checker as id,w.file as file,w.port as port,w.subject as subject from named-workers as w join worker-ports as p on w.file=p.file and w.port=p.port;
-let generic = union(left=opaque-checkers,right=worker-checkers);
+let requested-ports = union(left=opaque-checkers,right=worker-checkers);
+let local-contracts = replace(from=selected,text="path",pattern="/service[.]rs$",replacement="/interface.rs",output="interface");
+let text-files = replace(from=functions,text="file",pattern="^",replacement="",output="source");
+let text-traits = replace(from=active,text="file",pattern="^",replacement="",output="source");
+let trait-names = select t.source as file,t.id as id,d.name as port from text-traits as t join "defines" as d on t.id=d.id where t.kind="trait";
+let sibling-traits = select l.path as path,t.id as id,t.port as port from local-contracts as l join trait-names as t on l.interface=t.file;
+let inherited-lists = select t.path as path,t.port as port,e.id as id from sibling-traits as t join edges as e on t.id=e.parent where e.kind="type-bound-list";
+let inherited-bounds = select t.path as path,t.port as port,e.id as id from inherited-lists as t join edges as e on t.id=e.parent where e.kind="type-bound";
+let super-ports = select t.path as path,t.port as port,p.name as inherited from inherited-bounds as t join ports as p on t.id=p.owner;
+let super-checks = select t.port as port,t.inherited as inherited,r.file as file from super-ports as t join proofs-by-role as r on t.path=r.path;
+let inherited-checkers = select p.id as id,p.file as file,s.inherited as port,p.subject as subject from requested-ports as p join super-checks as s on p.file=s.file and p.port=s.port;
+let generic = union(left=requested-ports,right=inherited-checkers);
 
 let blocks = select f.id as owner,e.id as id from functions as f join edges as e on f.id=e.parent where e.kind="block-expr";
 let bodies = select b.owner as owner,e.id as id from blocks as b join edges as e on b.id=e.parent where e.kind="stmt-list";
@@ -213,7 +226,29 @@ let checker-extras = select c.id as call from checks as c join "call-argument" a
 let one-subject = antijoin(left=unconditional,right=checker-extras,left-on=["call"],right-on=["call"]);
 let named-factories = select u.file as file,u.call as call,e.id as id from one-subject as u join edges as e on u.stmt=e.parent where e.kind="call-expr";
 let inline-factories = select s.file as file,s.call as call,e.id as id from supplied as s join edges as e on s.id=e.parent where e.kind="call-expr";
-let borrowed = union(left=inline-factories,right=named-factories);
+let direct-borrows = union(left=inline-factories,right=named-factories);
+let shared-checks = select w.checker as checker,w.file as file,w.id as ty from first-refs as w join types as t on w.id=t.owner where glob_any(t.target,"{std,alloc}::rc::Rc");
+let shared-check-paths = select c.checker as checker,c.file as file,p.id as id from shared-checks as c join paths as p on c.ty=p.owner;
+let shared-segments = select c.checker as checker,c.file as file,e.id as id from shared-check-paths as c join edges as e on c.id=e.parent where e.kind="path-segment";
+let shared-lists = select c.checker as checker,c.file as file,e.id as id from shared-segments as c join edges as e on c.id=e.parent where e.kind="generic-arg-list";
+let shared-arguments = select c.checker as checker,c.file as file,e.id as id from shared-lists as c join edges as e on c.id=e.parent where e.kind="type-arg";
+let shared-subjects = select c.file as file from shared-arguments as c join edges as e on c.id=e.parent where e.kind="impl-trait-type";
+let shared-sites = select c.file as file,c.call as call,c.id as id from inline-factories as c join shared-subjects as s on c.file=s.file;
+let shared-callees = select c.file as file,c.call as call,e.id as id from shared-sites as c join edges as e on c.id=e.parent where e.kind="path-expr";
+let qualified-shared = select c.file as file,c.call as call,c.id as id from shared-callees as c join "static-call" as f on c.id=f.occurrence where f.target="std::rc::Rc::new";
+let plain-shared = select c.file as file,c.call as call,c.id as id from shared-callees as c join "static-call" as f on c.id=f.occurrence where f.target="Rc::new";
+let imported-shared = select c.file as file,c.call as call,c.id as id from plain-shared as c join imports as i on c.file=i.file where i.binding="Rc" and i.target="std::rc::Rc";
+let shared-constructors = union(left=qualified-shared,right=imported-shared);
+let shared-imports = select file from imports where binding="std" or binding="Rc" and target!="std::rc::Rc";
+let shared-types = select file from "defines" where glob_any(name,"{Rc,std}") and glob_any(kind,"{struct,enum,namespace,trait,union,type-alias}");
+let shared-shadows = union(left=shared-imports,right=shared-types);
+let standard-shared = antijoin(left=shared-constructors,right=shared-shadows,left-on=["file"],right-on=["file"]);
+let shared-extra = select s.id as id from standard-shared as s join "call-argument" as a on s.id=a.call where a.position>0;
+let single-shared = antijoin(left=standard-shared,right=shared-extra,left-on=["id"],right-on=["id"]);
+let shared-payloads = select s.file as file,s.call as call,a.expression as id from single-shared as s join "call-argument" as a on s.id=a.call where a.position=0;
+let shared-factories = select p.file as file,p.call as call,p.id as id from shared-payloads as p join nodes as n on p.id=n.id where n.kind="call-expr";
+let borrowed = union(left=direct-borrows,right=shared-factories);
+
 let constructors = select b.file as file,b.id as expr,b.call as call,e.id as id from borrowed as b join edges as e on b.id=e.parent where e.kind="path-expr";
 let bindings = select b.file as file,b.expr as expr,b.call as call,c.target as target from constructors as b join "static-call" as c on b.id=c.occurrence;
 let local = select p.path as path,b.file as file,b.expr as expr,b.call as call,b.target as target from bindings as b join proofs-by-role as p on b.file=p.file;
@@ -221,7 +256,23 @@ let adjacent-calls = select l.path as path,l.file as file,l.expr as id,l.call as
 let grouped-calls = select l.path as path,l.file as file,l.expr as id,l.call as call from local as l join groups-of-tests as g on l.path=g.path and l.file=g.file where matches(l.target,"\A(super::){2,}factory::new\z");
 let factory-calls = union(left=adjacent-calls,right=grouped-calls);
 let factories = select l.path as path,l.file as file,l.call as call,l.id as id from factory-calls as l join totals as t on l.path=t.path where t.total=1;
-let exercised = select f.path as path,f.file as file,i.service as service from factories as f join owned as i on f.path=i.path;
+let returns = select parent as id,id as ty from edges where kind="ret-type";
+let opaque-returns = select r.id as id,e.id as ty from returns as r join edges as e on r.ty=e.parent where e.kind="impl-trait-type";
+let port-lists = select r.id as id,e.id as list from opaque-returns as r join edges as e on r.ty=e.parent where e.kind="type-bound-list";
+let port-bounds = select r.id as id,e.id as bound from port-lists as r join edges as e on r.list=e.parent where e.kind="type-bound";
+let sibling-factories = replace(from=selected,text="path",pattern="/service[.]rs$",replacement="/factory.rs",output="factory");
+let root-constructors = select s.path as path,f.id as id from sibling-factories as s join text-files as f on s.factory=f.source where f.name="new";
+let root-bounds = select c.path as path,b.bound as id from root-constructors as c join port-bounds as b on c.id=b.id;
+let root-ports = select b.path as path,p.name as port from root-bounds as b join types as p on b.id=p.owner where glob_any(p.name,"?*ServicePort") and p.target=concat("super::interface::",p.name);
+let port-counts = group-count(from=root-ports,keys=["path"],count="n",distinct="port");
+let unique-ports = select p.path as path,p.port as port from root-ports as p join port-counts as c on p.path=c.path where c.n=1;
+let candidate-roles = select r.path as path,r.port as port,i.service as service from unique-ports as r join owned as i on r.path=i.path and r.port=i.port;
+let role-counts = group-count(from=candidate-roles,keys=["path"],count="n",distinct="service");
+let unique-roles = select r.path as path,r.service as service,r.port as port from candidate-roles as r join role-counts as c on r.path=c.path where c.n=1;
+let supplied-ports = select f.path as path,f.file as file,g.port as port from factory-calls as f join requested-ports as g on f.file=g.file;
+let selected-roles = select f.path as path,f.file as file,i.service as service from supplied-ports as f join unique-roles as i on f.path=i.path and f.port=i.port;
+let sole-roles = select f.path as path,f.file as file,i.service as service from factories as f join owned as i on f.path=i.path;
+let exercised = union(left=sole-roles,right=selected-roles);
 let checked = select c.owner as owner,c.id as id,c.kind as kind from unobscured as c join generic as g on c.owner=g.id;
 let macros = select c.owner as owner,e.id as id from checked as c join edges as e on c.id=e.parent where c.kind="macro-expr" and e.kind="macro-call";
 let macro-paths = select m.id as site,e.id as id from macros as m join edges as e on m.id=e.parent where e.kind="path";
@@ -324,7 +375,6 @@ let methods-only = select i.checker as checker,i.file as file,i.port as port,i.o
 let answers = select i.checker as checker,i.file as file,i.port as port,i.operation as operation,t.text as expected from methods-only as i join tokens as t on i.site=t.site where t.pos=6 and not glob_any(t.kind,"{r-paren,comma}");
 let witnessed = select e.path as path,e.file as file,e.service as service,a.port as port,a.operation as operation,a.expected as expected from exercised as e join answers as a on e.file=a.file;
 let borrowed-measurements = select o.id as id,w.expected as expected,w.file as file from operations as o join witnessed as w on o.path=w.path and o.service=w.service and o.port=w.port and o.operation=w.operation;
-let returns = select parent as id,id as ty from edges where kind="ret-type";
 let tuples = select e.parent as ty,e.id as id from edges as e where e.kind="tuple-type";
 let populated = select t.ty as ty from tuples as t join edges as e on t.id=e.parent;
 let empty = antijoin(left=tuples,right=populated,left-on=["ty"],right-on=["ty"]);
@@ -378,9 +428,6 @@ let transitions = antijoin(left=bracketed,right=modified,left-on=["checker","sta
 let factory-effects = select f.path as path,i.file as file,i.port as port,i.operation as operation from factories as f join transitions as i on f.call=i.call and f.file=i.file;
 let observed = select f.path as path,f.file as file,i.service as service,f.port as port,f.operation as operation from factory-effects as f join owned as i on f.path=i.path and f.port=i.port;
 let effects = select o.id as id,w.file as file from commands as o join observed as w on o.path=w.path and o.service=w.service and o.port=w.port and o.operation=w.operation;
-let opaque-returns = select r.id as id,e.id as ty from returns as r join edges as e on r.ty=e.parent where e.kind="impl-trait-type";
-let port-lists = select r.id as id,e.id as list from opaque-returns as r join edges as e on r.ty=e.parent where e.kind="type-bound-list";
-let port-bounds = select r.id as id,e.id as bound from port-lists as r join edges as e on r.list=e.parent where e.kind="type-bound";
 let gives = select b.id as id,t.target as target from port-bounds as b join types as t on b.bound=t.owner where glob_any(t.name,"?*ServicePort");
 let located = select i.id as id,s.crate as package,s.role as role,i.port as port from owned as i join sources as s on i.path=s.path;
 let relative-ports = select l.id as id,l.package as package,l.role as role,l.port as port from located as l join types as t on l.id=t.owner where t.target=concat("super::interface::",l.port);
@@ -426,7 +473,14 @@ let mutations = select o.checker as checker,o.operation as operation,o.name as n
 let subjects-read = select owner as checker,site,text as name from tokens where pos=1 and kind="ident";
 let whole-reads = select s.checker as checker,s.site as site,s.name as name from subjects-read as s join tokens as t on s.site=t.site where t.pos=2 and t.kind="comma";
 let expected-state = select s.checker as checker,s.site as site,s.name as name,t.text as answer from whole-reads as s join tokens as t on s.site=t.site where t.pos=3 and glob_any(t.kind,"{ident,int-number,string,true-kw,false-kw}") and s.name!=t.text;
-let plain-state = select s.checker as checker,s.site as site,s.name as name,s.answer as answer from expected-state as s join tokens as t on s.site=t.site where t.pos=4 and glob_any(t.kind,"{comma,r-paren}");
+let whole-state = select s.checker as checker,s.site as site,s.name as name,s.answer as answer from expected-state as s join tokens as t on s.site=t.site where t.pos=4 and glob_any(t.kind,"{comma,r-paren}");
+let field-prefixes = select s.checker as checker,s.site as site,s.name as name from subjects-read as s join tokens as t on s.site=t.site where t.pos=2 and t.kind="dot";
+let selected-fields = select s.checker as checker,s.site as site,s.name as name,t.text as field from field-prefixes as s join tokens as t on s.site=t.site where t.pos=3 and t.kind="ident";
+let field-ends = select s.checker as checker,s.site as site,s.name as name,s.field as field from selected-fields as s join tokens as t on s.site=t.site where t.pos=4 and t.kind="comma";
+let field-answers = select s.checker as checker,s.site as site,s.name as name,s.field as field,t.text as answer from field-ends as s join tokens as t on s.site=t.site where t.pos=5 and glob_any(t.kind,"{ident,int-number,string,true-kw,false-kw}") and s.name!=t.text;
+let field-state = select s.checker as checker,s.site as site,s.name as name,s.answer as answer,s.field as field from field-answers as s join tokens as t on s.site=t.site where t.pos=6 and glob_any(t.kind,"{comma,r-paren}");
+let root-state = extend(from=whole-state,values={"field":""});
+let plain-state = union(left=root-state,right=field-state);
 let stable-state = antijoin(left=plain-state,right=qualified-sites,left-on=["site"],right-on=["site"]);
 let derived-state = select s.site as site from stable-state as s join aliases as a on s.checker=a.checker and s.answer=a.name;
 let output-deps = select u.checker as checker,u.name as name,u.stmt as stmt from uses as u join mutations as m on u.checker=m.checker and u.name=m.name;
@@ -436,13 +490,13 @@ let output-values = select u.checker as checker,u.name as name,s.name as answer 
 let unmodified-state = antijoin(left=stable-state,right=affected,left-on=["checker","answer"],right-on=["checker","name"]);
 let independent-state = antijoin(left=unmodified-state,right=derived-state,left-on=["site"],right-on=["site"]);
 let distinct-state = antijoin(left=independent-state,right=output-values,left-on=["checker","name","answer"],right-on=["checker","name","answer"]);
-let state-macros = select s.checker as checker,s.site as site,s.name as name,s.answer as answer,e.parent as id from distinct-state as s join "syntax-child" as e on s.site=e.child;
-let state-expressions = select s.checker as checker,s.site as site,s.name as name,s.answer as answer,e.parent as id from state-macros as s join "syntax-child" as e on s.id=e.child;
-let state-lines = select s.checker as checker,s.site as site,s.name as name,s.answer as answer,p.pos as pos from state-expressions as s join placed as p on s.id=p.id;
-let initial-state = select s.checker as checker,s.name as name,s.answer as answer,s.pos as pos from state-lines as s join pre-groups as g on s.site=g.id;
-let final-state = select s.checker as checker,s.name as name,s.answer as answer,s.pos as pos from state-lines as s join groups as g on s.site=g.id;
-let changed = select m.checker as checker,m.operation as operation,m.name as name,m.pos as action,s.pos as start,s.answer as answer from mutations as m join initial-state as s on m.checker=s.checker and m.name=s.name where s.pos<m.pos;
-let surrounded = select c.checker as checker,c.operation as operation,c.action as action,c.start as start,s.pos as endpos from changed as c join final-state as s on c.checker=s.checker and c.name=s.name and c.answer=s.answer where s.pos>c.action;
+let state-macros = select s.checker as checker,s.site as site,s.name as name,s.answer as answer,s.field as field,e.parent as id from distinct-state as s join "syntax-child" as e on s.site=e.child;
+let state-expressions = select s.checker as checker,s.site as site,s.name as name,s.answer as answer,s.field as field,e.parent as id from state-macros as s join "syntax-child" as e on s.id=e.child;
+let state-lines = select s.checker as checker,s.site as site,s.name as name,s.answer as answer,s.field as field,p.pos as pos from state-expressions as s join placed as p on s.id=p.id;
+let initial-state = select s.checker as checker,s.name as name,s.answer as answer,s.field as field,s.pos as pos from state-lines as s join pre-groups as g on s.site=g.id;
+let final-state = select s.checker as checker,s.name as name,s.answer as answer,s.field as field,s.pos as pos from state-lines as s join groups as g on s.site=g.id;
+let changed = select m.checker as checker,m.operation as operation,m.name as name,m.pos as action,s.pos as start,s.answer as answer,s.field as field from mutations as m join initial-state as s on m.checker=s.checker and m.name=s.name where s.pos<m.pos;
+let surrounded = select c.checker as checker,c.operation as operation,c.action as action,c.start as start,s.pos as endpos from changed as c join final-state as s on c.checker=s.checker and c.name=s.name and c.answer=s.answer and c.field=s.field where s.pos>c.action;
 let interposed = select s.checker as checker,s.start as start,s.endpos as endpos from surrounded as s join lines as l on s.checker=l.checker where s.start<l.pos and l.pos<s.endpos and l.pos!=s.action;
 let immediate-changes = antijoin(left=surrounded,right=interposed,left-on=["checker","start","endpos"],right-on=["checker","start","endpos"]);
 let verified-changes = select p.id as id from immediate-changes as c join placed as p on c.checker=p.checker and c.action=p.pos;
@@ -513,18 +567,27 @@ let field-two = select f.site as site from field-two-dot as f join tokens as t o
 let field-one-end = select f.site as site from field-one as f join tokens as t on f.site=t.site where t.pos=7 and t.kind="comma";
 let field-two-end = select f.site as site from field-two as f join tokens as t on f.site=t.site where t.pos=9 and t.kind="comma";
 let projected = union(left=field-one-end,right=field-two-end);
-let collected-syntax = select site,pos from tokens where pos=5 and kind="dot" or pos=6 and text="collect" or (pos=7 or pos=8) and kind="colon" or (pos=9 or pos=11) and kind="l-angle" or pos=10 and text="Vec" or pos=12 and kind="underscore" or (pos=13 or pos=14) and kind="r-angle" or pos=15 and kind="token-tree" or pos=16 and kind="comma";
+let reader-collection-sites = select a.site as site from args-after as a join tokens as t on a.site=t.site where t.pos=9 and t.text="collect";
+let direct-tokens = antijoin(left=tokens,right=args-after,left-on=["site"],right-on=["site"]);
+let reader-tokens = select t.owner as owner,t.site as site,t.pos as pos,t.id as id,t.text as text,t.kind as kind from tokens as t join reader-collection-sites as a on t.site=a.site where t.pos<5 or t.pos>7;
+let reader-order = select l.id as id,r.id as prior from reader-tokens as l join reader-tokens as r on l.site=r.site where r.pos<=l.pos;
+let reader-rank = group-count(from=reader-order,keys=["id"],count="pos",distinct="prior");
+let shifted-tokens = select t.owner as owner,t.site as site,p.pos as pos,t.id as id,t.text as text,t.kind as kind from reader-tokens as t join reader-rank as p on t.id=p.id;
+let stream-tokens = union(left=direct-tokens,right=shifted-tokens);
+let collected-syntax = select site,pos from stream-tokens where pos=5 and kind="dot" or pos=6 and text="collect" or (pos=7 or pos=8) and kind="colon" or (pos=9 or pos=11) and kind="l-angle" or pos=10 and text="Vec" or pos=12 and kind="underscore" or (pos=13 or pos=14) and kind="r-angle" or pos=15 and kind="token-tree" or pos=16 and kind="comma";
 let collection-size = group-count(from=collected-syntax,keys=["site"],count="n",distinct="pos");
-let collection-calls = select a.site as site,t.id as id from collection-size as a join tokens as t on a.site=t.site where a.n=12 and t.pos=15;
+let collection-calls = select a.site as site,t.id as id from collection-size as a join stream-tokens as t on a.site=t.site where a.n=12 and t.pos=15;
 let argument-tokens = select a.site as site,e.child as id from collection-calls as a join "syntax-child" as e on a.id=e.parent;
 let nonempty-calls = select a.site as site from argument-tokens as a join tree as t on a.id=t.id where not glob_any(t.kind,"{l-paren,r-paren,whitespace,comment}");
 let collected = antijoin(left=collection-calls,right=nonempty-calls,left-on=["site"],right-on=["site"]);
-let collection-sites = select site from collected;
+let collection-sites = antijoin(left=collected,right=args-after,left-on=["site"],right-on=["site"]);
+let collected-readers = select a.site as site,a.method as method from args-after as a join collected as c on a.site=c.site;
 let second-call = select t.site as site,t.id as id from tokens as t where t.pos=5 and t.kind="token-tree";
 let call-parens = select s.site as site,e.child as id from second-call as s join "syntax-child" as e on s.id=e.parent;
 let call-groups = select c.site as site from call-parens as c join tree as t on c.id=t.id where t.kind="l-paren";
 let called = select p.site as site from call-groups as p join tokens as t on p.site=t.site where t.pos=6 and t.kind="comma";
-let data-reads = union(left=projected,right=collection-sites);
+let direct-collection-sites = select site from collection-sites;
+let data-reads = union(left=projected,right=direct-collection-sites);
 let reader-prefix = select site,pos from tokens where (pos=2 or pos=3 or pos=5 or pos=6) and kind="colon" or pos=7 and text="from" or pos=8 and kind="token-tree" or pos=9 and kind="dot" or pos=10 and kind="ident" or pos=11 and kind="token-tree";
 let reader-prefix-sizes = group-count(from=reader-prefix,keys=["site"],count="n",distinct="pos");
 let complete-prefixes = select site from reader-prefix-sizes where n=9;
@@ -567,12 +630,32 @@ let reader-invocations = select b.checker as checker,b.site as site,t.text as op
 
 let ordinary-reads = union(left=data-reads,right=called);
 let projection-reads = union(left=ordinary-reads,right=reader-results);
-let chained-reads = select site from nonempty;
-let value-reads = union(left=projection-reads,right=chained-reads);
+let checked-selectors = select site from nonempty;
+let projected-streams = select site from collected-readers;
+let chained-reads = union(left=checked-selectors,right=projected-streams);
+let usual-reads = union(left=projection-reads,right=chained-reads);
+let conversion-prefix = select site,pos from tokens where pos=1 and kind="ident" or (pos=2 or pos=3) and kind="colon" or pos=4 and text="from" or pos=5 and kind="token-tree" or pos=6 and kind="comma";
+let conversion-sizes = group-count(from=conversion-prefix,keys=["site"],count="n",distinct="pos");
+let conversion-open = select c.site as site,t.id as id from conversion-sizes as c join tokens as t on c.site=t.site where c.n=6 and t.pos=5;
+let conversion-nodes = select c.site as site,e.child as id,e.ordinal as pos from conversion-open as c join "syntax-child" as e on c.id=e.parent;
+let conversion-atoms = select a.site as site,a.id as id,a.pos as pos,t.kind as kind,t.text as text from conversion-nodes as a join tree as t on a.id=t.id where not glob_any(t.kind,"{whitespace,comment}");
+let conversion-order = select a.id as id,b.id as prior from conversion-atoms as a join conversion-atoms as b on a.site=b.site where b.pos<a.pos;
+let conversion-ranks = group-count(from=conversion-order,keys=["id"],count="pos",distinct="prior");
+let conversion-tokens = select a.site as site,a.kind as kind,a.text as text,i.pos as pos from conversion-atoms as a join conversion-ranks as i on a.id=i.id;
+let exact-conversion = select site,pos from conversion-tokens where pos=1 and text="&" or (pos=2 or pos=4) and kind="ident" or pos=3 and kind="dot" or pos=5 and kind="token-tree" or pos=6 and kind="r-paren";
+let exact-sizes = group-count(from=exact-conversion,keys=["site"],count="n",distinct="pos");
+let borrowed-conversions = select s.site as site,t.text as receiver from exact-sizes as s join conversion-tokens as t on s.site=t.site where s.n=6 and t.pos=2;
+let converted-names = select s.site as site,s.receiver as receiver,t.text as operation from borrowed-conversions as s join conversion-tokens as t on s.site=t.site where t.pos=4;
+let conversion-checks = select c.site as site,c.receiver as receiver,c.operation as operation,g.owner as checker from converted-names as c join groups as g on c.site=g.id;
+let converted-invocations = select c.checker as checker,c.site as site,c.operation as operation,g.file as file,g.port as port from conversion-checks as c join generic as g on c.checker=g.id and c.receiver=g.subject;
+let converted-sites = select site from converted-invocations;
+let value-reads = union(left=usual-reads,right=converted-sites);
+
 let value-assertions = select g.id as site from groups as g join value-reads as r on g.id=r.site;
 let standard-reads = antijoin(left=value-assertions,right=qualified-sites,left-on=["site"],right-on=["site"]);
 let ordinary-invocations = select i.checker as checker,i.site as site,i.operation as operation,i.file as file,i.port as port from invocations as i join generic as g on i.checker=g.id and i.subject=g.subject;
-let field-invocations = union(left=ordinary-invocations,right=reader-invocations);
+let usual-invocations = union(left=ordinary-invocations,right=reader-invocations);
+let field-invocations = union(left=usual-invocations,right=converted-invocations);
 let direct-reads = select i.checker as checker,i.site as site,i.operation as operation,i.file as file,i.port as port from field-invocations as i join standard-reads as a on i.site=a.site;
 let delimiters = select r.site as site,t.pos as pos from value-reads as r join tokens as t on r.site=t.site where t.kind="comma";
 let rhs-parts = select d.site as site,t.id as id from delimiters as d join tokens as t on d.site=t.site where t.pos>d.pos;
@@ -652,8 +735,23 @@ let positioned-probes = select p.checker as checker,p.probe as probe,p.site as s
 let ordered-probes = select p.checker as checker,p.probe as probe,p.site as site,p.prior as prior,l.pos as later from positioned-probes as p join site-lines as l on p.site=l.site where p.prior<l.pos;
 let interrupted-probes = select p.site as site,p.probe as probe from ordered-probes as p join lines as l on p.checker=l.checker where p.prior<l.pos and l.pos<p.later;
 let adjacent-probes = antijoin(left=ordered-probes,right=interrupted-probes,left-on=["site","probe"],right-on=["site","probe"]);
-let first-input = select p.site as site,t.id as id from adjacent-probes as p join tokens as t on p.probe=t.site where t.pos=4;
-let second-input = select p.site as site,t.id as id from adjacent-probes as p join tokens as t on p.site=t.site where t.pos=7;
+let completed-reads = select m.checker as checker,m.site as site,m.operation as reader,g.subject as subject from methods-only as m join generic as g on m.checker=g.id;
+let observed-results = select r.checker as checker,r.site as site,r.reader as reader,r.subject as subject,t.text as answer from completed-reads as r join tokens as t on r.site=t.site where t.pos=6 and glob_any(t.kind,"{ident,int-number,string,true-kw,false-kw}");
+let complete-results = select r.checker as checker,r.site as site,r.reader as reader,r.subject as subject,r.answer as answer from observed-results as r join single-answer as s on r.site=s.site;
+let stable-results = antijoin(left=complete-results,right=affected,left-on=["checker","answer"],right-on=["checker","name"]);
+let independent-results = antijoin(left=stable-results,right=aliases,left-on=["checker","answer"],right-on=["checker","name"]);
+let observed-pairs = select r.checker as checker,p.site as probe,r.site as site from independent-results as r join whole-probes as p on r.checker=p.checker and r.subject=p.subject and r.reader=p.reader and r.answer=p.answer;
+let observed-starts = select p.checker as checker,p.probe as probe,p.site as site,l.pos as prior from observed-pairs as p join site-lines as l on p.probe=l.site;
+let observed-intervals = select p.checker as checker,p.probe as probe,p.site as site,p.prior as prior,l.pos as later from observed-starts as p join site-lines as l on p.site=l.site where p.prior<l.pos;
+let measured-actions = select p.checker as checker,p.probe as probe,p.site as site,p.prior as prior,p.later as later,b.operation as operation,b.pos as action from observed-intervals as p join before as b on p.checker=b.checker where p.prior<b.pos and b.pos<p.later;
+let extra-actions = select a.probe as probe,a.site as site from measured-actions as a join lines as l on a.checker=l.checker where a.prior<l.pos and l.pos<a.later and l.pos!=a.action;
+let isolated-actions = antijoin(left=measured-actions,right=extra-actions,left-on=["probe","site"],right-on=["probe","site"]);
+let command-input = select p.site as site,t.id as id from isolated-actions as p join tokens as t on p.probe=t.site where t.pos=4;
+let command-output = select p.site as site,t.id as id from isolated-actions as p join tokens as t on p.site=t.site where t.pos=4;
+let handle-input = select p.site as site,t.id as id from adjacent-probes as p join tokens as t on p.probe=t.site where t.pos=4;
+let handle-output = select p.site as site,t.id as id from adjacent-probes as p join tokens as t on p.site=t.site where t.pos=7;
+let first-input = union(left=command-input,right=handle-input);
+let second-input = union(left=command-output,right=handle-output);
 let probe-inputs = union(left=first-input,right=second-input);
 let probe-nodes = select i.site as site,i.id as owner,e.child as id,e.ordinal as pos from probe-inputs as i join "syntax-child" as e on i.id=e.parent;
 let probe-atoms = select p.site as site,p.owner as owner,p.id as id,p.pos as pos,t.kind as kind,t.text as text from probe-nodes as p join tree as t on p.id=t.id where not glob_any(t.kind,"{whitespace,comment}");
@@ -676,13 +774,69 @@ let plain-data = antijoin(left=comparable,right=opaque-methods,left-on=["id"],ri
 let projections-and-readers = union(left=projected,right=reader-results);
 let field-results = select d.id as id,d.file as file from plain-data as d join projections-and-readers as p on d.site=p.site;
 let iterators = select b.id as id from port-bounds as b join types as t on b.bound=t.owner where glob_any(t.target,"{Iterator,std::iter::Iterator,core::iter::Iterator}");
-let returned-streams = select a.id as id,a.file as file,a.site as site from comparable as a join iterators as i on a.id=i.id;
+let implicit-streams = select a.id as id,a.file as file,a.site as site from comparable as a join iterators as i on a.id=i.id;
 let shadow-types = select id,file from nodes where glob_any(kind,"{trait,type-alias,struct,enum,union,type-param}");
 let shadow-names = select s.file as file,e.id as id from shadow-types as s join edges as e on s.id=e.parent where e.kind="name";
 let shadow-ids = axis(from=shadow-names,relation="syntax-child",direction=descendant,domain=words);
 let type-shadows = select s.file as file from shadow-ids as s join words as w on s.related=w.id where glob_any(w.text,"{Vec,Iterator}");
 let import-shadows = select file from imports where binding="Vec" and not glob_any(target,"{std,alloc}::vec::Vec") or binding="Iterator" and not glob_any(target,"{std,core}::iter::Iterator");
 let shadow-files = union(left=type-shadows,right=import-shadows);
+let iterator-impl-heads = select t.owner as id,t.file as path,t.pos as pos from types as t where glob_any(t.target,"{Iterator,std::iter::Iterator,core::iter::Iterator}");
+let active-iterator-heads = antijoin(left=iterator-impl-heads,right=gates,left-on=["id"],right-on=["id"]);
+let iterator-owners = select i.id as id,i.path as path,t.target as source from active-iterator-heads as i join types as t on i.id=t.owner where i.pos<t.pos and glob_any(t.target,"{super,crate}::*");
+let iterator-blocks = select i.id as impl,e.id as list from iterator-owners as i join edges as e on i.id=e.parent where e.kind="assoc-item-list";
+let iterator-members = select i.impl as impl,m.id as id from iterator-blocks as i join methods as m on i.list=m.owner;
+let iterator-methods = antijoin(left=iterator-members,right=gates,left-on=["id"],right-on=["id"]);
+let iterator-next = select i.impl as impl from iterator-methods as i join "function" as f on i.id=f.id where f.name="next";
+let inspection-heads = select i.id as impl,e.id as ty,e.pos as pos from active as i join edges as e on i.id=e.parent where i.kind="impl" and e.kind="path-type";
+let inspection-traits = select h.ty as ty from inspection-heads as h join inspection-heads as r on h.impl=r.impl where h.pos<r.pos;
+let inspection-receivers = antijoin(left=inspection-heads,right=inspection-traits,left-on=["ty"],right-on=["ty"]);
+let resolved-inspections = select r.impl as impl,d.definition as definition from inspection-receivers as r join "resolves" as d on r.ty=d.occurrence;
+let module-stems = replace(from=sources,text="role",pattern="[.]rs$",replacement="",output="stem");
+let module-addresses = replace(from=module-stems,text="stem",pattern="/",replacement="::",output="address");
+let module-prefixes = replace(from=module-addresses,text="address",pattern="[^:]+$",replacement="",output="prefix");
+let inspection-paths = select h.impl as impl,t.file as path,t.target as target,t.name as name from inspection-receivers as h join types as t on h.impl=t.owner and h.pos=t.pos;
+let relative-owners = select i.impl as impl,m.crate as package,m.prefix as prefix,m.address as address,i.target as target,i.name as name from inspection-paths as i join module-prefixes as m on i.path=m.path;
+let crate-owners = select impl,package,target,name from relative-owners where glob_any(target,"crate::*");
+let crate-stems = replace(from=crate-owners,text="target",pattern="^crate::",replacement="",output="suffix");
+let rooted-owners = extend(from=crate-stems,values={"prefix":""});
+let sibling-owners = select impl,package,prefix,target,name from relative-owners where glob_any(target,"super::*");
+let impl-suffixes = replace(from=sibling-owners,text="target",pattern="^super::",replacement="",output="suffix");
+let local-owner-names = select impl,package,address,name from relative-owners where target=name;
+let owner-stems = replace(from=local-owner-names,text="address",pattern="$",replacement="::",output="prefix");
+let named-owners = select impl,package,prefix,name as suffix,name from owner-stems;
+let neighbor-owners = select impl,package,prefix,suffix,name from impl-suffixes;
+let crate-addresses = select impl,package,prefix,suffix,name from rooted-owners;
+let local-addresses = union(left=named-owners,right=neighbor-owners);
+let known-addresses = union(left=local-addresses,right=crate-addresses);
+let local-declarations = select n.id as definition,n.file as path,d.name as name from active as n join "defines" as d on n.id=d.id where glob_any(n.kind,"{struct,enum}");
+let defined-owners = select d.definition as definition,m.crate as package,m.address as address,d.name as name from local-declarations as d join module-addresses as m on d.path=m.path;
+let linked-inspections = select a.impl as impl,d.definition as definition from known-addresses as a join defined-owners as d on a.package=d.package and a.name=d.name where concat(a.prefix,a.suffix)=concat(d.address,"::",d.name);
+let inspection-impls = union(left=resolved-inspections,right=linked-inspections);
+let iterable-types = select i.path as path,i.source as source from iterator-owners as i join iterator-next as n on i.id=n.impl;
+let collector-names = select id from "function" where name="collect";
+let collector-members = select m.owner as list from methods as m join collector-names as c on m.id=c.id;
+let collector-owners = select e.parent as impl from edges as e join collector-members as c on e.id=c.list;
+let custom-collectors = select t.file as path,t.target as source from collector-owners as c join types as t on c.impl=t.owner;
+let visible-iterators = select i.source as source,i.path as path,a.package as package,a.name as name,a.prefix as prefix,a.suffix as suffix from iterator-owners as i join known-addresses as a on i.id=a.impl;
+let visible-collectors = select a.package as package,a.name as name,a.prefix as prefix,a.suffix as suffix from collector-owners as c join known-addresses as a on c.impl=a.impl;
+let conflicting-collectors = select i.path as path,i.source as source from visible-iterators as i join visible-collectors as c on i.package=c.package and i.name=c.name where concat(i.prefix,i.suffix)=concat(c.prefix,c.suffix);
+let other-collectors = union(left=custom-collectors,right=conflicting-collectors);
+let default-collectors = antijoin(left=iterable-types,right=other-collectors,left-on=["path","source"],right-on=["path","source"]);
+let valid-iterables = antijoin(left=default-collectors,right=shadow-files,left-on=["path"],right-on=["file"]);
+let located-iterables = select i.source as source,i.path as path,s.crate as package,s.role as role from valid-iterables as i join sources as s on i.path=s.path;
+let iterable-dirs = replace(from=located-iterables,text="role",pattern="/service[.]rs$",replacement="",output="directory");
+let iterable-modules = replace(from=iterable-dirs,text="directory",pattern="/",replacement="::",output="prefix");
+let sibling-iterables = select package,source,prefix from iterable-modules where glob_any(source,"super::*");
+let iterable-suffixes = replace(from=sibling-iterables,text="source",pattern="^super::",replacement="",output="suffix");
+let named-collections = select c.id as id,c.file as file,h.spelling as source from comparable as c join handle-spellings as h on c.id=h.id;
+let collection-methods = select c.id as id,c.file as file,c.source as source,o.path as path from named-collections as c join operations as o on c.id=o.id;
+let collection-owners = select c.id as id,c.file as file,c.source as source,c.path as path,s.crate as package from collection-methods as c join sources as s on c.path=s.path;
+let sibling-collections = select c.id as id,c.file as file from collection-owners as c join iterable-suffixes as i on c.package=i.package where c.source=concat("crate::",i.prefix,"::",i.suffix);
+let identical-collections = select c.id as id,c.file as file from collection-owners as c join located-iterables as i on c.package=i.package and c.source=i.source where c.path=i.path or glob_any(c.source,"crate::*");
+let named-iterators = union(left=identical-collections,right=sibling-collections);
+let named-streams = select c.id as id,c.file as file,c.site as site from comparable as c join named-iterators as i on c.id=i.id and c.file=i.file;
+let returned-streams = union(left=implicit-streams,right=named-streams);
 let shadow-streams = select o.id as id from operations as o join shadow-files as f on o.path=f.file;
 let real-iterators = antijoin(left=returned-streams,right=shadow-streams,left-on=["id"],right-on=["id"]);
 let standard-vectors = antijoin(left=real-iterators,right=shadow-files,left-on=["file"],right-on=["file"]);
@@ -707,7 +861,14 @@ let function-results = select r.id as id,r.file as file from invoked-functions a
 let data-views = union(left=field-results,right=stream-results);
 let views = union(left=data-views,right=function-results);
 
-let output-checks = select i.operation as operation,g.port as port,g.file as file from immediate-changes as i join generic as g on i.checker=g.id;
+let observed-inputs = select a.checker as checker,a.site as site,t.text as name from isolated-actions as a join probe-atoms as t on a.site=t.site where t.kind="ident";
+let changed-inputs = select i.site as site from observed-inputs as i join affected as a on i.checker=a.checker and i.name=a.name;
+let changing-probes = union(left=unsafe-probes,right=changed-inputs);
+let checked-effects = antijoin(left=isolated-actions,right=changing-probes,left-on=["site"],right-on=["site"]);
+let command-effects = select checker,operation from checked-effects;
+let written-commands = select checker,operation from immediate-changes;
+let successful-commands = union(left=command-effects,right=written-commands);
+let output-checks = select i.operation as operation,g.port as port,g.file as file from successful-commands as i join generic as g on i.checker=g.id;
 let borrowed-output = select e.path as path,e.service as service,e.file as file,c.port as port,c.operation as operation from output-checks as c join exercised as e on c.file=e.file;
 let owned-output = select s.path as path,s.service as service,s.file as file,s.port as port,i.operation as operation from immediate-changes as i join selected-service as s on i.checker=s.checker;
 let tested-output = union(left=borrowed-output,right=owned-output);
@@ -715,8 +876,224 @@ let written-effects = select c.id as id,t.file as file from commands as c join t
 let projections = union(left=views,right=written-effects);
 let existing-proof = union(left=direct-proof,right=returned-proof);
 let ordinary-proof = union(left=existing-proof,right=projections);
-let proven = union(left=ordinary-proof,right=exercised-handles);
+let projection-calls = select c.site as site,c.file as file,c.id as id,m.method as method from readable-calls as c join nonempty as m on c.site=m.site;
+let repeated-reads = select c.site as site from projection-calls as c join rhs-terms as t on c.site=t.site and c.method=t.text;
+let independent-projections = antijoin(left=projection-calls,right=repeated-reads,left-on=["site"],right-on=["site"]);
+let projected-methods = select i.site as site,i.file as file,i.id as id,i.method as method,o.path as path,o.port as port,o.service as service from independent-projections as i join operations as o on i.id=o.id;
+let ref-outputs = select r.id as id,e.id as ty from returns as r join edges as e on r.ty=e.parent where e.kind="ref-type";
+let self-borrows = select r.id as id from ref-outputs as r join types as t on r.ty=t.owner where t.target="Self";
+let self-projections = select m.site as site,m.file as file,m.id as id,m.method as method,m.path as path,m.port as port,m.service as service from projected-methods as m join self-borrows as b on m.id=b.id;
+let measured-services = select o.path as path,o.service as service,o.port as port,o.operation as method,o.id as id from operations as o join read-ops as r on o.id=r.id;
+let value-operations = antijoin(left=measured-services,right=self-borrows,left-on=["id"],right-on=["id"]);
+let self-reads = select p.id as id,p.file as file from self-projections as p join value-operations as v on p.path=v.path and p.service=v.service and p.port=v.port and p.method=v.method;
+let trait-declarations = select a.file as file,a.id as id,d.name as port from active as a join "defines" as d on a.id=d.id where a.kind="trait" and glob_any(d.name,"?*ServicePort");
+let interface-items = select d.file as file,d.port as port,e.id as list from trait-declarations as d join edges as e on d.id=e.parent where e.kind="assoc-item-list";
+let named-interfaces = replace(from=interface-items,text="file",pattern="^",replacement="",output="interface");
+let role-contracts = select s.path as path,t.port as port,t.list as list from local-contracts as s join named-interfaces as t on s.interface=t.interface;
+let assoc-items = select c.path as path,c.port as port,e.id as id from role-contracts as c join edges as e on c.list=e.parent where e.kind="type-alias";
+let active-assoc-items = antijoin(left=assoc-items,right=gates,left-on=["id"],right-on=["id"]);
+let assoc-names = select i.path as path,i.port as port,i.id as id,d.name as member from active-assoc-items as i join "defines" as d on i.id=d.id;
+let assoc-lists = select n.path as path,n.port as port,n.member as member,e.id as list from assoc-names as n join edges as e on n.id=e.parent where e.kind="type-bound-list";
+let assoc-bounds = select l.path as path,l.port as port,l.member as member,e.id as bound from assoc-lists as l join edges as e on l.list=e.parent where e.kind="type-bound";
+let assoc-targets = select b.path as path,b.port as port,b.member as member,t.target as target from assoc-bounds as b join types as t on b.bound=t.owner where glob_any(t.name,"?*ServicePort");
+let assoc-impls = select a.path as path,a.service as service,a.worker as port,a.member as member,b.target as target from associated-names as a join assoc-targets as b on a.path=b.path and a.worker=b.port and a.member=b.member;
+let assoc-reads = select p.file as file,p.id as id,p.path as path,p.service as service,p.port as port,p.method as method,h.spelling as spelling from projected-methods as p join handle-productions as h on p.id=h.id;
+let assoc-roles = select a.file as file,a.id as id,a.path as path,a.method as method,b.target as target from assoc-reads as a join assoc-impls as b on a.path=b.path and a.port=b.port and a.service=b.service where a.spelling=concat("Self::",b.member);
+let assoc-packages = select a.file as file,a.id as id,a.method as method,a.target as target,s.crate as package from assoc-roles as a join sources as s on a.path=s.path;
+let associated-readings = select a.id as id,a.file as file from assoc-packages as a join inspections as i on a.package=i.package and a.method=i.method where a.target=concat("crate::",i.prefix,"::interface::",i.port);
+let projected-readings = union(left=self-reads,right=associated-readings);
+let external-impl-ports = select i.path as path,i.port as port,i.service as service,t.target as target from owned as i join types as t on i.id=t.owner and i.port=t.name where matches(t.target,"^[a-zA-Z_][a-zA-Z_0-9]*::.+::interface::[A-Za-z_0-9]+ServicePort$") and not glob_any(t.target,"{crate,super,self}::*");
+let external-impl-roles = select i.path as path,i.port as port,i.service as service,i.target as target,s.crate as package from external-impl-ports as i join sources as s on i.path=s.path;
+let external-values = select i.package as package,i.target as target,v.method as method from external-impl-roles as i join value-operations as v on i.path=v.path and i.service=v.service and i.port=v.port;
+let external-readings = select a.id as id,a.file as file from assoc-packages as a join external-values as e on a.package=e.package and a.target=e.target and a.method=e.method;
+let all-service-readings = union(left=projected-readings,right=external-readings);
 
+let mapper-invocations = select c.site as site,c.id as id,c.file as file,t.id as group from value-targets as c join tokens as t on c.site=t.site where t.pos=7 and t.kind="token-tree";
+let mapper-calls = select c.site as site,c.id as id,c.file as file,c.group as group from mapper-invocations as c join nonempty as m on c.site=m.site where m.method="map";
+let mapper-nodes = select m.site as site,e.child as id,e.ordinal as pos from mapper-calls as m join "syntax-child" as e on m.group=e.parent;
+let mapper-atoms = select a.site as site,a.id as id,a.pos as pos,t.text as text,t.kind as kind from mapper-nodes as a join tree as t on a.id=t.id where not glob_any(t.kind,"{whitespace,comment}");
+let mapper-order = select a.id as id,b.id as prior from mapper-atoms as a join mapper-atoms as b on a.site=b.site where b.pos<a.pos;
+let mapper-ranks = group-count(from=mapper-order,keys=["id"],count="pos",distinct="prior");
+let mapper-tokens = select a.site as site,a.text as text,a.kind as kind,i.pos as pos from mapper-atoms as a join mapper-ranks as i on a.id=i.id;
+let mapper-syntax = select site,pos from mapper-tokens where (pos=1 or pos=3) and text="|" or (pos=2 or pos=4 or pos=6) and kind="ident" or pos=5 and kind="dot" or pos=7 and kind="r-paren";
+let mapper-sizes = group-count(from=mapper-syntax,keys=["site"],count="n",distinct="pos");
+let mapper-names = select a.site as site from mapper-tokens as a join mapper-tokens as b on a.site=b.site and a.text=b.text where a.pos=2 and b.pos=4;
+let same-variable = select m.site as site from mapper-sizes as m join mapper-names as n on m.site=n.site where m.n=7;
+let field-mappers = select m.site as site,t.text as field from same-variable as m join mapper-tokens as t on m.site=t.site where t.pos=6;
+let mapped-outputs = select c.id as id,c.file as file,c.site as site,m.field as field from mapper-calls as c join field-mappers as m on c.site=m.site;
+let mapped-wrappers = select o.id as id,t.target as target from returns as o join types as t on o.ty=t.owner where glob_any(t.target,"{Result,Option,std::result::Result,core::result::Result,std::option::Option,core::option::Option}");
+let masked-wrappers = select s.file as file from shadow-ids as s join words as w on s.related=w.id where glob_any(w.text,"{Result,Option,Ok,Err,Some,None}");
+let imported-wrappers = select file from imports where glob_any(binding,"{Result,Option,Ok,Err,Some,None}") and not glob_any(target,"{std,core}::{result::Result,option::Option}");
+let hidden-wrappers = union(left=masked-wrappers,right=imported-wrappers);
+let masked-return = select o.id as id from operations as o join hidden-wrappers as h on o.path=h.file;
+let known-wrappers = antijoin(left=mapped-wrappers,right=masked-return,left-on=["id"],right-on=["id"]);
+let known-mappers = antijoin(left=mapped-outputs,right=hidden-wrappers,left-on=["file"],right-on=["file"]);
+let wrapped-reads = select m.id as id,m.file as file,m.site as site,m.field as field,w.target as target from known-mappers as m join known-wrappers as w on m.id=w.id;
+let wrapper-answers = select w.id as id,w.file as file,w.field as field,w.target as target,w.site as site,t.text as outcome from wrapped-reads as w join tokens as t on w.site=t.site where t.pos=9;
+let wrapped-answers = select w.id as id,w.file as file,w.field as field,w.target as target,w.outcome as outcome from wrapper-answers as w join tokens as t on w.site=t.site where t.pos=10 and t.kind="token-tree";
+let result-answers = select id,file,field,outcome from wrapped-answers where glob_any(target,"*Result");
+let accepted-result = select id,file,field from result-answers where outcome="Ok";
+let rejected-result = select id,file,field from result-answers where outcome="Err";
+let result-pairs = intersection(left=accepted-result,right=rejected-result);
+let present-option = select id,file,field from wrapped-answers where glob_any(target,"*Option") and outcome="Some";
+let absent-option = select w.id as id,w.file as file,w.field as field from wrapper-answers as w join tokens as t on w.site=t.site where glob_any(w.target,"*Option") and w.outcome="None" and t.pos=10 and glob_any(t.kind,"{r-paren,comma}");
+let option-pairs = intersection(left=present-option,right=absent-option);
+let outcome-pairs = union(left=result-pairs,right=option-pairs);
+let outcome-proof = select id,file from outcome-pairs;
+let result-readings = union(left=outcome-proof,right=all-service-readings);
+
+let reader-assignment-nodes = select a.path as path,a.id as alias,a.service as service,a.worker as port,a.member as member,e.id as ty from associated-names as a join edges as e on a.id=e.parent where e.kind="path-type";
+let reader-assignments = select a.path as path,a.alias as alias,a.service as service,a.port as port,a.member as member,r.definition as definition from reader-assignment-nodes as a join "resolves" as r on a.ty=r.occurrence;
+let reader-definitions = select i.file as path,i.id as definition,d.name as name from active as i join "defines" as d on i.id=d.id where glob_any(i.kind,"{struct,enum}");
+let reader-types = select a.path as path,a.alias as alias,a.service as service,a.port as port,a.member as member,a.definition as definition,d.name as name from reader-assignments as a join reader-definitions as d on a.path=d.path and a.definition=d.definition;
+let local-reader-types = select r.path as path,r.service as service,r.port as port,r.member as member,r.definition as definition,r.name as name from reader-types as r join references as t on r.alias=t.owner and r.name=t.target;
+let reader-impl-nodes = select i.path as path,i.id as impl,i.port as port,i.service as service,e.id as ty,e.pos as pos from owned as i join edges as e on i.id=e.parent where e.kind="path-type";
+let named-reader-impls = select i.path as path,i.impl as impl,i.port as port,i.service as service,i.ty as ty from reader-impl-nodes as i join references as r on i.impl=r.owner and i.pos=r.pos and i.service=r.target;
+let resolved-reader-impls = select i.path as path,i.impl as impl,i.port as port,i.service as service,r.definition as definition from named-reader-impls as i join "resolves" as r on i.ty=r.occurrence;
+let reader-impl-ports = select i.path as path,i.port as port,i.service as service,i.definition as definition,t.target as target from resolved-reader-impls as i join types as t on i.impl=t.owner and i.port=t.name;
+let direct-reader-members = select a.path as path,a.service as service,a.port as port,a.member as member,a.definition as definition,a.name as name,r.port as bound,r.target as target from local-reader-types as a join reader-impl-ports as r on a.path=r.path and a.definition=r.definition and a.name=r.service;
+let declared-reader-members = select m.path as path,m.service as service,m.port as port,m.member as member,m.definition as definition,m.name as name from direct-reader-members as m join assoc-targets as a on m.path=a.path and m.port=a.port and m.member=a.member and m.target=a.target;
+let collected-reader-ops = select c.site as site,c.file as file,c.id as id,m.method as method from readable-calls as c join collected-readers as m on c.site=m.site;
+let repeated-streams = select c.site as site from collected-reader-ops as c join rhs-terms as t on c.site=t.site and c.method=t.text;
+let independent-streams = antijoin(left=collected-reader-ops,right=repeated-streams,left-on=["site"],right-on=["site"]);
+let streamed-methods = select i.site as site,i.file as file,i.id as id,i.method as method,o.path as path,o.port as port,o.service as service from independent-streams as i join operations as o on i.id=o.id;
+let emitted-methods = union(left=projected-methods,right=streamed-methods);
+let emitted-spellings = select p.site as site,p.file as file,p.id as id,p.path as path,p.service as service,p.port as port,p.method as method,h.spelling as spelling from emitted-methods as p join handle-productions as h on p.id=h.id;
+let declared-reader-calls = select a.site as site,a.file as file,a.path as path,a.id as producer,a.method as method,m.name as name,m.definition as definition from emitted-spellings as a join declared-reader-members as m on a.path=m.path and a.port=m.port and a.service=m.service where a.spelling=concat("Self::",m.member);
+let returned-value-ops = select c.site as site,c.file as file,c.path as path,c.producer as producer,c.definition as definition,c.method as method,v.port as port,v.id as id from declared-reader-calls as c join value-operations as v on c.path=v.path and c.name=v.service and c.method=v.method;
+let ordinary-emissions = antijoin(left=returned-value-ops,right=collected-readers,left-on=["site"],right-on=["site"]);
+let reader-collections = select v.site as site,v.file as file,v.path as path,v.producer as producer,v.definition as definition,v.method as method,v.port as port,v.id as id from returned-value-ops as v join collected-readers as c on v.site=c.site;
+let reader-streams = select v.site as site,v.file as file,v.path as path,v.producer as producer,v.definition as definition,v.method as method,v.port as port,v.id as id from reader-collections as v join iterators as i on v.id=i.id;
+let unmasked-readers = antijoin(left=reader-streams,right=shadow-files,left-on=["path"],right-on=["file"]);
+let checked-streams = antijoin(left=unmasked-readers,right=shadow-files,left-on=["file"],right-on=["file"]);
+let emitted-value-ops = union(left=ordinary-emissions,right=checked-streams);
+let inspection-items = select i.definition as definition,e.id as list from inspection-impls as i join edges as e on i.impl=e.parent where e.kind="assoc-item-list";
+let inspection-methods = select i.definition as definition,m.id as id from inspection-items as i join methods as m on i.list=m.owner;
+let inspection-ops = select i.definition as definition,i.id as id,f.name as method from inspection-methods as i join "function" as f on i.id=f.id;
+let ambiguous-inspections = select i.definition as definition,i.method as method from inspection-ops as i join inspection-ops as o on i.definition=o.definition and i.method=o.method where i.id!=o.id;
+let unique-inspections = antijoin(left=emitted-value-ops,right=ambiguous-inspections,left-on=["definition","method"],right-on=["definition","method"]);
+let distinct-reader-calls = select c.file as file,c.path as path,c.producer as producer,c.method as method,c.id as id,p.target as target from unique-inspections as c join reader-impl-ports as p on c.path=p.path and c.definition=p.definition and c.port=p.port;
+let imported-reader-calls = select c.file as file,c.id as id,c.producer as producer from distinct-reader-calls as c join imports as i on c.file=i.file and c.target=i.target;
+let emitted-readers = select id,file from imported-reader-calls;
+let emitted-producers = select producer as id,file from imported-reader-calls;
+let emitted-proof = union(left=emitted-readers,right=emitted-producers);
+let reader-coverage = union(left=result-readings,right=emitted-proof);
+let converted-calls = select c.id as id,c.file as file,c.site as site,t.text as name from readable-calls as c join tokens as t on c.site=t.site where t.pos=1;
+let conversion-candidates = select c.id as id,c.file as file,c.name as name from converted-calls as c join converted-sites as s on c.site=s.site;
+let conversion-shadows = select file,name from "defines" where glob_any(kind,"{struct,enum,union,trait,type-alias,namespace}");
+let unshadowed-conversions = antijoin(left=conversion-candidates,right=conversion-shadows,left-on=["file","name"],right-on=["file","name"]);
+let conversion-imports = select c.id as id,c.file as file,i.target as target from unshadowed-conversions as c join imports as i on c.file=i.file and c.name=i.binding where ends_with(i.target,concat("::",c.name));
+let converted-methods = select c.id as id,c.file as file,c.target as target,o.path as path,o.port as port,o.service as service from conversion-imports as c join operations as o on c.id=o.id;
+let converted-paths = select m.id as id,m.file as file,m.path as path,m.target as target,m.port as port,m.service as service,h.spelling as source from converted-methods as m join handle-spellings as h on m.id=h.id;
+let converted-direct = select id,file,path,target,source from converted-paths where not glob_any(source,"Self::*");
+let converted-aliases = select m.id as id,m.file as file,m.path as path,m.target as target,a.id as alias from converted-paths as m join associated-names as a on m.path=a.path and m.port=a.worker and m.service=a.service where m.source=concat("Self::",a.member);
+let converted-associated = select a.id as id,a.file as file,a.path as path,a.target as target,t.target as source from converted-aliases as a join types as t on a.alias=t.owner;
+let converted-results = union(left=converted-direct,right=converted-associated);
+let converted-packages = select c.id as id,c.file as file,c.path as path,c.target as target,c.source as source,s.crate as package from converted-results as c join sources as s on c.path=s.path;
+let nonstandard-from = select file from conversion-shadows where name="From";
+let foreign-from = select file from imports where binding="From" and not glob_any(target,"{std,core}::convert::From");
+let shadowed-from = union(left=nonstandard-from,right=foreign-from);
+let active-conversions = antijoin(left=from-roles,right=gates,left-on=["id"],right-on=["id"]);
+let standard-conversions = antijoin(left=active-conversions,right=shadowed-from,left-on=["path"],right-on=["file"]);
+let std-conversions = select i.id as impl,i.path as path,t.target as target from standard-conversions as i join types as t on i.id=t.owner where not glob_any(t.name,"From");
+let from-heads = select i.id as impl,p.id as id from from-roles as i join paths as p on i.id=p.owner;
+let from-prefixes = select i.impl as impl,i.id as id from from-heads as i join "reference" as r on i.id=r.occurrence where glob_any(r.target,"{From,std::convert::From,core::convert::From}");
+let from-segments = select i.impl as impl,e.id as id from from-prefixes as i join edges as e on i.id=e.parent where e.kind="path-segment";
+let from-args = select i.impl as impl,e.id as id from from-segments as i join edges as e on i.id=e.parent where e.kind="generic-arg-list";
+let from-payloads = select i.impl as impl,e.id as id from from-args as i join edges as e on i.id=e.parent where e.kind="type-arg";
+let from-borrows = select i.impl as impl,e.id as id from from-payloads as i join edges as e on i.id=e.parent where e.kind="ref-type";
+let shared-from-inputs = antijoin(left=from-borrows,right=mut-borrows,left-on=["id"],right-on=["id"]);
+let conversion-sources = select b.impl as impl,t.target as source from shared-from-inputs as b join types as t on b.id=t.owner where glob_any(t.target,"{crate,super}::*");
+let conversion-impls = select c.impl as impl,c.path as path,c.target as target,s.source as source from std-conversions as c join conversion-sources as s on c.impl=s.impl;
+let conversion-items = select c.impl as impl,e.id as list from conversion-impls as c join edges as e on c.impl=e.parent where e.kind="assoc-item-list";
+let conversion-members = select i.impl as impl,m.id as id from conversion-items as i join methods as m on i.list=m.owner;
+let active-conversion-methods = antijoin(left=conversion-members,right=gates,left-on=["id"],right-on=["id"]);
+let defined-conversions = select m.impl as impl from active-conversion-methods as m join "function" as f on m.id=f.id where f.name="from";
+let implemented-conversions = select c.path as path,c.target as target,c.source as source from conversion-impls as c join defined-conversions as d on c.impl=d.impl;
+let conversion-packages = select c.path as path,c.source as source,c.target as target,s.crate as package,s.role as role from implemented-conversions as c join sources as s on c.path=s.path;
+let conversion-roots = replace(from=conversion-packages,text="role",pattern="/service[.]rs$",replacement="",output="root");
+let conversion-modules = replace(from=conversion-roots,text="root",pattern="/",replacement="::",output="prefix");
+let relative-inputs = select package,target,source,prefix from conversion-modules where glob_any(source,"super::*");
+let sibling-inputs = replace(from=relative-inputs,text="source",pattern="^super::",replacement="",output="suffix");
+let sibling-conversions = select c.id as id,c.file as file from converted-packages as c join sibling-inputs as p on c.package=p.package and c.target=p.target where c.source=concat("crate::",p.prefix,"::",p.suffix);
+let identical-conversions = select c.id as id,c.file as file from converted-packages as c join conversion-packages as p on c.package=p.package and c.target=p.target and c.source=p.source where c.path=p.path or glob_any(c.source,"crate::*");
+let conversion-proof = union(left=identical-conversions,right=sibling-conversions);
+let converted-coverage = union(left=reader-coverage,right=conversion-proof);
+let previous-coverage = union(left=ordinary-proof,right=exercised-handles);
+let paired-start = select t.owner as checker,t.site as site,t.id as actual from tokens as t join groups as g on t.site=g.id where t.pos=1 and t.kind="token-tree";
+let paired-middle = select a.checker as checker,a.site as site,a.actual as actual from paired-start as a join tokens as t on a.site=t.site where t.pos=2 and t.kind="comma";
+let paired-end = select a.checker as checker,a.site as site,a.actual as actual,t.id as expected from paired-middle as a join tokens as t on a.site=t.site where t.pos=3 and t.kind="token-tree";
+let paired-sites = select a.checker as checker,a.site as site,a.actual as actual,a.expected as expected from paired-end as a join tokens as t on a.site=t.site where t.pos=4 and glob_any(t.kind,"{r-paren,comma}");
+let standard-pairs = antijoin(left=paired-sites,right=qualified-sites,left-on=["site"],right-on=["site"]);
+let valid-pairs = antijoin(left=standard-pairs,right=shadows,left-on=["checker"],right-on=["checker"]);
+let paired-values = select site,actual as id from valid-pairs;
+let paired-expected = select site,expected as id from valid-pairs;
+let paired-groups = union(left=paired-values,right=paired-expected);
+let pair-children = select g.site as site,g.id as owner,e.child as id,e.ordinal as pos from paired-groups as g join "syntax-child" as e on g.id=e.parent;
+let pair-words = select g.site as site,g.owner as owner,g.id as id,g.pos as pos,t.text as text,t.kind as kind from pair-children as g join tree as t on g.id=t.id where not glob_any(t.kind,"{whitespace,comment}");
+let pair-prior = select g.id as id,p.id as earlier from pair-words as g join pair-words as p on g.owner=p.owner where p.pos<=g.pos;
+let pair-index = group-count(from=pair-prior,keys=["id"],count="pos",distinct="earlier");
+let pair-items = select g.site as site,g.owner as owner,g.id as id,i.pos as pos,g.kind as kind,g.text as text from pair-words as g join pair-index as i on g.id=i.id;
+let actual-items = select i.site as site,i.pos as pos,i.kind as kind,i.text as text from pair-items as i join paired-values as g on i.owner=g.id;
+let actual-shape = select site,pos from actual-items where pos=1 and kind="l-paren" or (pos=2 or pos=4 or pos=7 or pos=9) and kind="ident" or (pos=3 or pos=8) and kind="dot" or (pos=5 or pos=10) and kind="token-tree" or pos=6 and kind="comma" or pos=11 and kind="r-paren";
+let actual-width = group-count(from=actual-shape,keys=["site"],count="n",distinct="pos");
+let actual-pairs = select p.checker as checker,p.site as site from valid-pairs as p join actual-width as w on p.site=w.site where w.n=11;
+let actual-receivers = select p.checker as checker,p.site as site,i.pos as pos,i.text as name from actual-pairs as p join actual-items as i on p.site=i.site where i.pos=2 or i.pos=7;
+let actual-hits = select r.site as site,r.pos as pos from actual-receivers as r join requested-ports as g on r.checker=g.id and r.name=g.subject;
+let actual-checked = group-count(from=actual-hits,keys=["site"],count="n",distinct="pos");
+let expected-items = select i.site as site,i.id as id,i.pos as pos,i.kind as kind,i.text as text from pair-items as i join paired-expected as g on i.owner=g.id where not glob_any(i.kind,"{l-paren,r-paren}");
+let expected-separators = select site,pos from expected-items where kind="comma";
+let expected-arity = group-count(from=expected-separators,keys=["site"],count="n",distinct="pos");
+let expected-left = select i.site as site,i.id as id,i.pos as pos,i.kind as kind,i.text as text from expected-items as i join expected-separators as s on i.site=s.site where i.pos<s.pos;
+let expected-right = select i.site as site,i.id as id,i.pos as pos,i.kind as kind,i.text as text from expected-items as i join expected-separators as s on i.site=s.site where i.pos>s.pos;
+let expected-a = extend(from=expected-left,values={"slot":"left"});
+let expected-b = extend(from=expected-right,values={"slot":"right"});
+let expected-fields = union(left=expected-a,right=expected-b);
+let field-prior = select f.id as id,p.id as earlier from expected-fields as f join expected-fields as p on f.site=p.site and f.slot=p.slot where p.pos<=f.pos;
+let field-ranks = group-count(from=field-prior,keys=["id"],count="rank",distinct="earlier");
+let field-symbols = select f.site as site,f.slot as slot,f.id as id,r.rank as rank,f.text as text,f.kind as kind from expected-fields as f join field-ranks as r on f.id=r.id;
+let field-sizes = group-count(from=field-symbols,keys=["site","slot"],count="n",distinct="id");
+let atom-fields = select f.site as site,f.slot as slot,f.text as text,f.kind as kind from field-symbols as f join field-sizes as s on f.site=s.site and f.slot=s.slot where s.n=1;
+let literal-fields = select site,slot from atom-fields where glob_any(kind,"{int-number,string,true-kw,false-kw}");
+let local-fields = select p.checker as checker,f.site as site,f.slot as slot,f.text as name from atom-fields as f join actual-pairs as p on f.site=p.site where f.kind="ident";
+let pair-ref-bindings = select b.checker as checker,b.stmt as stmt,e.id as id from plain-bindings as b join edges as e on b.stmt=e.parent where e.kind="ref-expr";
+let pair-borrows = antijoin(left=pair-ref-bindings,right=mut-borrows,left-on=["id"],right-on=["id"]);
+let array-roots = select b.checker as checker,b.stmt as stmt from pair-borrows as b join edges as e on b.id=e.parent where e.kind="array-expr";
+let array-variables = select b.checker as checker,b.stmt as stmt,s.name as name from array-roots as b join stores as s on b.stmt=s.stmt;
+let fixed-arrays = antijoin(left=array-variables,right=duplicate-locals,left-on=["checker","name"],right-on=["checker","name"]);
+let array-lines = select b.checker as checker,b.name as name,l.pos as pos from fixed-arrays as b join lines as l on b.stmt=l.stmt;
+let pair-constants = union(left=answers-at,right=array-lines);
+let known-fields = select f.site as site,f.slot as slot,f.checker as checker,f.name as name,a.pos as pos from local-fields as f join pair-constants as a on f.checker=a.checker and f.name=a.name;
+let prior-fields = select f.site as site,f.slot as slot,f.checker as checker,f.name as name from known-fields as f join site-lines as s on f.site=s.site where f.pos<s.pos;
+let stable-fields = antijoin(left=prior-fields,right=affected,left-on=["checker","name"],right-on=["checker","name"]);
+let fixed-fields = antijoin(left=stable-fields,right=aliases,left-on=["checker","name"],right-on=["checker","name"]);
+let named-fields = select site,slot from fixed-fields;
+let simple-fields = union(left=literal-fields,right=named-fields);
+let long-fields = select f.site as site,f.slot as slot,f.id as id,f.rank as pos,f.kind as kind,f.text as text from field-symbols as f join field-sizes as s on f.site=s.site and f.slot=s.slot where s.n=4;
+let variant-shape = select site,slot,pos from long-fields where (pos=1 or pos=4) and kind="ident" and matches(text,"\A[A-Z]") or (pos=2 or pos=3) and kind="colon";
+let variant-width = group-count(from=variant-shape,keys=["site","slot"],count="n",distinct="pos");
+let variants-proven = select site,slot from variant-width where n=4;
+let conversion-shape = select site,slot,pos from long-fields where pos=1 and glob_any(kind,"{int-number,string,true-kw,false-kw}") or pos=2 and kind="dot" or pos=3 and text="into" or pos=4 and kind="token-tree";
+let conversion-width = group-count(from=conversion-shape,keys=["site","slot"],count="n",distinct="pos");
+let expected-calls = select site,slot,id from long-fields where pos=4 and kind="token-tree";
+let conversion-children = select c.site as site,c.slot as slot,e.child as id from expected-calls as c join "syntax-child" as e on c.id=e.parent;
+let unexpected-arguments = select c.site as site,c.slot as slot from conversion-children as c join tree as t on c.id=t.id where not glob_any(t.kind,"{l-paren,r-paren,whitespace,comment}");
+let pair-no-arguments = antijoin(left=conversion-width,right=unexpected-arguments,left-on=["site","slot"],right-on=["site","slot"]);
+let conversions-proven = select site,slot from pair-no-arguments where n=4;
+let typed-fields = union(left=variants-proven,right=conversions-proven);
+let verified-fields = union(left=typed-fields,right=simple-fields);
+let expected-width = group-count(from=verified-fields,keys=["site"],count="n",distinct="slot");
+let both-results = select e.site as site from expected-width as e join expected-arity as c on e.site=c.site where e.n=2 and c.n=1;
+let both-receivers = select e.site as site from both-results as e join actual-checked as a on e.site=a.site where a.n=2;
+let checked-pairs = select a.site as site,a.checker as checker from actual-pairs as a join both-receivers as r on a.site=r.site;
+let paired-methods = select a.checker as checker,i.text as operation from checked-pairs as a join actual-items as i on a.site=i.site where i.pos=4 or i.pos=9;
+let paired-operations = select g.file as file,g.port as port,p.operation as operation from paired-methods as p join generic as g on p.checker=g.id;
+let paired-roles = select e.path as path,e.service as service,p.file as file,p.port as port,p.operation as operation from paired-operations as p join exercised as e on p.file=e.file;
+let paired-reads = select o.id as id,r.file as file from paired-roles as r join operations as o on r.path=o.path and r.service=o.service and r.port=o.port and r.operation=o.operation;
+let paired-proof = select p.id as id,p.file as file from paired-reads as p join read-ops as o on p.id=o.id;
+let individual-proof = union(left=previous-coverage,right=converted-coverage);
+
+let proven = union(left=individual-proof,right=paired-proof);
 let coverage = select o.path as path,o.port as port,o.id as id,p.file as file from operations as o join proven as p on o.id=p.id;
 let needed = group-count(from=operations,keys=["path","port"],count="total",distinct="id");
 let checked-count = group-count(from=coverage,keys=["path","port","file"],count="total",distinct="id");
@@ -767,6 +1144,7 @@ fn check(service: &impl ReadServicePort) {
     assert_eq!(service.read(255), Err(Failure::Overflow));
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "absent"
@@ -856,6 +1234,7 @@ fn check(subject: &impl LengthServicePort) {
     check(&super::factory::new(kit));
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "another-implementation"
@@ -891,6 +1270,7 @@ fn check(subject: &impl ReadServicePort) {
 }
 #[test] fn succeeds() { check(&super::super::super::factory::new(kit)); }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "disabled-group"
@@ -1062,6 +1442,7 @@ fn check(
 }
 #[test] fn succeeds() { check(&mut super::factory::new(kit), 3); }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "inline-first-parameter"
@@ -1073,6 +1454,7 @@ fn check(service: &mut impl ReadServicePort, value: u8) {
 }
 #[test] fn succeeds() { check(&mut super::factory::new(kit), 3); }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "wrong-first-port"
@@ -1099,6 +1481,7 @@ given.files.'src/read/service_test.rs' = '''
 #[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
 fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); sink.put(3); assert_eq!(seen.get(), 3); }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "effect-ignored"
@@ -1266,6 +1649,7 @@ given.files.'src/read/service_test.rs' = '''
 #[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
 fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); sink.put(3); assert_eq!(seen.get(), 3); }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "mixed-wiring"
@@ -1360,6 +1744,7 @@ fn check(input: impl super::interface::InputsServicePort) {
     assert_eq!(input.reader().read(5), 6);
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "fresh-bindings"
@@ -1383,6 +1768,7 @@ fn check(
     assert_eq!(third.scanner().read(7), 8);
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "split-checks"
@@ -1661,6 +2047,7 @@ fn check(input: &impl super::interface::InputsServicePort) {
     assert_eq!(input.reader().read(5), 6);
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "mixed-methods"
@@ -1678,6 +2065,7 @@ fn check(input: impl super::interface::InputsServicePort) {
     assert_eq!(input.reader().read(5), 6);
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "circular-mixed-value"
@@ -1764,6 +2152,7 @@ fn check(reader: &impl ReadServicePort) {
     assert_eq!(reader.read(255), Err(Failure::Overflow));
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "borrowed-field"
@@ -1777,6 +2166,7 @@ fn check(service: &impl ReadServicePort) {
     assert_eq!(service.view().size, 9);
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "nested-borrowed-field"
@@ -1790,6 +2180,7 @@ fn check(service: &impl ReadServicePort) {
     let file = service.view(); assert_eq!(service.view().file.number, 9);
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "substituted-view"
@@ -1887,6 +2278,7 @@ fn check(service: &impl ReadServicePort) {
     assert_eq!(service.entries().collect::<Vec<_>>(), [1, 2]);
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "reordered-stream"
@@ -1970,6 +2362,7 @@ fn check(service: &impl ReadServicePort) {
     let mut out = empty(); let expected = result(); assert_ne!(out, expected); service.apply(&mut out); assert_eq!(out, expected);
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "unrelated-output"
@@ -2234,6 +2627,7 @@ given.files.'src/read/service_test.rs' = '''
 #[test] fn observes() { check(&super::factory::new(kit)); }
 fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(3), 5); }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "function-wrong-receiver"
@@ -2344,6 +2738,7 @@ given.files.'src/read/service_test.rs' = '''
 #[test] fn observes() { check(&super::factory::new(kit)); }
 fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(&input, index), Label::Start); }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "function-shadow"
@@ -2434,6 +2829,7 @@ given.files.'src/read/service_test.rs' = '''
 #[test] fn observes() { check(&super::factory::new(kit)); }
 fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(3), 5); }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "function-mutable"
@@ -2446,6 +2842,7 @@ given.files.'src/read/service_test.rs' = '''
 #[test] fn observes() { check(&super::factory::new(kit)); }
 fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(3), 5); }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "function-parameter"
@@ -2458,6 +2855,7 @@ given.files.'src/read/service_test.rs' = '''
 #[test] fn observes() { check(&super::factory::new(kit)); }
 fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(three), 5); }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "shared-local"
@@ -2469,6 +2867,7 @@ fn check(service: &impl ReadServicePort) {
     assert_eq!(service.read(255), Err(Failure::Overflow));
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "shared-tail"
@@ -2480,6 +2879,7 @@ fn check(service: &impl ReadServicePort) {
     assert_eq!(service.read(255), Err(Failure::Overflow));
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "shared-substitution"
@@ -2639,6 +3039,7 @@ fn check(service: &impl ReadServicePort) {
     assert_eq!(service.read(255), Err(Failure::Overflow));
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "shared-configuration"
@@ -2650,6 +3051,7 @@ fn check(service: &impl ReadServicePort) {
     assert_eq!(service.read(255), Err(Failure::Overflow));
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "shared-ref"
@@ -2685,6 +3087,7 @@ fn check(service: &impl ReadServicePort) {
     assert_eq!(service.read(255), Err(Failure::Overflow));
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "shared-twice"
@@ -2696,6 +3099,7 @@ fn check(service: &impl ReadServicePort) {
     assert_eq!(service.read(255), Err(Failure::Overflow));
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "shared-disabled-check"
@@ -3067,6 +3471,7 @@ fn check(input: impl super::interface::InputsServicePort) {
     assert_eq!(input.reader().read(5), 6);
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "command-and-selector-preloaded"
@@ -3177,6 +3582,7 @@ fn check(input: impl super::interface::InputsServicePort) {
     assert_eq!(input.reader().read(5), answer);
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "selector-record-shorthand"
@@ -3333,6 +3739,7 @@ fn check(service: &impl ReaderServicePort) {
     assert_eq!(service.read(4), 4);
 }
 '''
+then.findings = []
 
 [[scenarios]]
 id = "associated-handle-foreign"
@@ -3627,3 +4034,1511 @@ fn check(service: &impl ReadServicePort) {
     assert_eq!(out, 1);
 }
 '''
+then.findings = []
+
+[[scenarios]]
+id = "borrowed-self-result"
+scenario = "An infallible same-port observation can check the view returned from a shared or mutable borrow of the service."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn open(&mut self) -> &mut Self { self }
+    fn seal(&mut self) -> &Self { self }
+    fn count(&self) -> u32 { 3 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl ReadServicePort) {
+    assert_eq!(service.open().count(), 3);
+    assert_eq!(service.seal().count(), 3);
+    assert_eq!(service.count(), 3);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "observed-associated-output"
+scenario = "A local associated output is exercised through its explicitly bounded reader port."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for ReadService {
+    type Cursor = Cursor;
+    fn read(&self) -> Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Cursor: crate::reader::interface::ReaderServicePort;
+    fn read(&self) -> Self::Cursor;
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.read().read(5), 6); }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "projected-outcomes"
+scenario = "Compare a direct result field on both outcomes of each operation."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn open(&self, key: u32) -> Result<Entry, Error> { todo!() }
+    fn find(&self, key: u32) -> Option<Entry> { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.open(2).map(|entry| entry.key), Ok(2));
+    assert_eq!(service.open(0).map(|value| value.key), Err(Error::Absent));
+    assert_eq!(service.find(2).map(|entry| entry.key), Some(2));
+    assert_eq!(service.find(0).map(|entry| entry.key), None);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "observed-imported-reader"
+scenario = "The local implementation supplies the infallible observations of the exact imported contract."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for ReadService {
+    type Cursor<'a> = Cursor<'a>;
+    fn read(&self) -> Self::Cursor<'_> { todo!() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use domain::data::interface::CursorServicePort;
+trait ReadServicePort {
+    type Cursor<'a>: CursorServicePort;
+    fn read(&self) -> Self::Cursor<'_>;
+}
+'''
+given.files.'src/reader/service.rs' = '''
+use domain::data::interface::CursorServicePort;
+impl CursorServicePort for Cursor<'_> { fn value(&self) -> u32 { 42 } }
+'''
+given.files.'src/reader/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(cursor: &impl CursorServicePort) { assert_eq!(cursor.value(), 42); }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.read().value(), 42); }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "unrelated-reader-contracts"
+scenario = "A matching leaf from another package, a second associated type and an unverified inspection cannot supply the reader contract."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for ReadService {
+    type Cursor = Cursor;
+    type Unrelated = Other;
+    fn read(&self) -> Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Cursor: remote::reader::interface::ReaderServicePort;
+    type Unrelated: crate::reader::interface::ReaderServicePort;
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read().read(5), 6);
+    assert_eq!(service.read().unverified(), 6);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "projection-requires-independent-answer"
+scenario = "Neither the same reader call nor an alias of its result is an independent expected value."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for ReadService {
+    type Cursor = Cursor;
+    fn read(&self) -> Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort { type Cursor: crate::reader::interface::ReaderServicePort; }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let reader = service.read();
+    let alias = reader;
+    assert_eq!(service.read().read(5), service.read().read(5));
+    assert_eq!(service.read().read(5), alias.read(5));
+    assert_ne!(service.read().read(5), 7);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "unverified-self-projections"
+scenario = "An arbitrary method, a fallible observer and a method from another role cannot prove a borrowed same-port transition."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn change(&mut self) -> &mut Self { self }
+    fn probe(&self) -> Result<u32, Error> { Ok(3) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl ReadServicePort) {
+    assert_eq!(service.change().change(), 3);
+    assert_eq!(service.change().read(5), 6);
+    assert_eq!(service.change().probe(), Ok(3));
+    assert_eq!(service.probe(), Ok(3));
+    assert_eq!(service.probe(), Err(Error::Absent));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "inconsistent-mapped-outcomes"
+scenario = "The comparison must cover the same field and both outcomes. The closure must project its input without replacing or transforming it."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self, key: u32) -> Result<Entry, Error> { todo!() }
+    fn find(&self, key: u32) -> Option<Entry> { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(2).map(|entry| entry.key), Ok(2));
+    assert_eq!(service.read(0).map(|entry| entry.other), Err(Error::Absent));
+    assert_eq!(service.read(0).map(|entry| another.key), Err(Error::Absent));
+    assert_eq!(service.read(0).map(|entry| entry.key * 0), Err(Error::Absent));
+    assert_eq!(service.find(2).map(|entry| entry.key), Some(2));
+    assert_ne!(service.find(0).map(|entry| entry.key), None);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "mapped-answer-aliases"
+scenario = "Do not accept projected results computed from the service under test or an impostor option type."
+given.files.'src/read/service.rs' = '''
+struct Option<T>(T);
+impl ReadServicePort for ReadService {
+    fn read(&self, key: u32) -> Result<Entry, Error> { todo!() }
+    fn find(&self, key: u32) -> Option<Entry> { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let observed = service.read(2).unwrap();
+    assert_eq!(service.read(2).map(|entry| entry.key), Ok(observed.key));
+    assert_eq!(service.read(0).map(|entry| entry.key), Err(Error::Absent));
+    assert_eq!(service.find(2).map(|entry| entry.key), Some(2));
+    assert_eq!(service.find(0).map(|entry| entry.key), None);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "distinct-factory-role"
+scenario = "A single opaque factory port identifies its only local implementation alongside a separate worker. An unrelated worker still needs its own proof."
+given.files.'src/read/factory.rs' = 'use super::interface::ReadServicePort; pub fn new(kit: Kit) -> impl ReadServicePort { todo!() }'
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self, n: u8) -> u8 { n }
+}
+impl WorkerServicePort for Worker {
+    fn read(&self, n: u8) -> u8 { n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.read(5), 5); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "ambiguous-factory-role"
+scenario = "Two implementations of the factory return port cannot both take credit for one exercise."
+given.files.'src/read/factory.rs' = 'pub fn new(kit: Kit) -> impl super::interface::ReadServicePort { todo!() }'
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for First { fn read(&self) -> u8 { 3 } }
+impl ReadServicePort for Second { fn read(&self) -> u8 { 3 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.read(), 3); }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "inherited-behavior"
+scenario = "An inherited operation is exercised through its local subtrait with no redundant checker bounds."
+given.files.'src/read/interface.rs' = 'pub trait ReadServicePort: CountServicePort {}'
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for First { fn read(&self) -> u8 { 3 } }
+impl CountServicePort for First { fn count(&self) -> u8 { 2 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(), 3);
+    assert_eq!(service.count(), 2);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "factory-reader-direct-observation"
+scenario = "Inspect a local associated reader returned by the selected factory role. Prove both the issuing operation and the read on the declared port."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort {
+    super::service::Host::new(kit)
+}
+'''
+given.files.'src/read/interface.rs' = '''
+pub(crate) trait ReadServicePort {
+    type Cursor<'a>: domain::cursor::interface::CursorServicePort;
+    fn cursor(&self) -> Self::Cursor<'_>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::cursor::interface::CursorServicePort;
+pub(super) struct Host;
+pub(super) struct Cursor<'a>(&'a u32);
+impl super::interface::ReadServicePort for Host {
+    type Cursor<'a> = Cursor<'a>;
+    fn cursor(&self) -> Self::Cursor<'_> { todo!() }
+}
+impl CursorServicePort for Cursor<'_> { fn value(&self) -> u32 { *self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::cursor::interface::CursorServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.cursor().value(), 42);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "reader-observation-foreign"
+scenario = "A matching reader name with a foreign implementation cannot prove a local reader operation."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort {
+    super::service::Host::new(kit)
+}
+'''
+given.files.'src/read/interface.rs' = '''
+pub(crate) trait ReadServicePort {
+    type Cursor<'a>: domain::cursor::interface::CursorServicePort;
+    fn cursor(&self) -> Self::Cursor<'_>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::cursor::interface::CursorServicePort;
+pub(super) struct Host;
+pub(super) struct Cursor<'a>(&'a u32);
+impl super::interface::ReadServicePort for Host {
+    type Cursor<'a> = provider::Cursor<'a>;
+    fn cursor(&self) -> Self::Cursor<'_> { todo!() }
+}
+impl CursorServicePort for Cursor<'_> { fn value(&self) -> u32 { *self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::cursor::interface::CursorServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.cursor().value(), 42);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "reader-observation-circular"
+scenario = "Reject both operations when the expected result comes from the returned reader."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort {
+    super::service::Host::new(kit)
+}
+'''
+given.files.'src/read/interface.rs' = '''
+pub(crate) trait ReadServicePort {
+    type Cursor<'a>: domain::cursor::interface::CursorServicePort;
+    fn cursor(&self) -> Self::Cursor<'_>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::cursor::interface::CursorServicePort;
+pub(super) struct Host;
+pub(super) struct Cursor<'a>(&'a u32);
+impl super::interface::ReadServicePort for Host {
+    type Cursor<'a> = Cursor<'a>;
+    fn cursor(&self) -> Self::Cursor<'_> { todo!() }
+}
+impl CursorServicePort for Cursor<'_> { fn value(&self) -> u32 { *self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::cursor::interface::CursorServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.cursor().value(), service.cursor().value());
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "reader-observation-unimported"
+scenario = "Do not attribute a method to an ancillary trait absent from the checker."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort {
+    super::service::Host::new(kit)
+}
+'''
+given.files.'src/read/interface.rs' = '''
+pub(crate) trait ReadServicePort {
+    type Cursor<'a>: domain::cursor::interface::CursorServicePort;
+    fn cursor(&self) -> Self::Cursor<'_>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::cursor::interface::CursorServicePort;
+pub(super) struct Host;
+pub(super) struct Cursor<'a>(&'a u32);
+impl super::interface::ReadServicePort for Host {
+    type Cursor<'a> = Cursor<'a>;
+    fn cursor(&self) -> Self::Cursor<'_> { todo!() }
+}
+impl CursorServicePort for Cursor<'_> { fn value(&self) -> u32 { *self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use elsewhere::cursor::interface::CursorServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.cursor().value(), 42);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "reader-observation-wrong-receiver"
+scenario = "An observer on a different reader does not attest to that reader through a similarly named method."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort {
+    super::service::Host::new(kit)
+}
+'''
+given.files.'src/read/interface.rs' = '''
+pub(crate) trait ReadServicePort {
+    type Cursor<'a>: domain::cursor::interface::CursorServicePort;
+    fn cursor(&self) -> Self::Cursor<'_>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::cursor::interface::CursorServicePort;
+pub(super) struct Host;
+struct Another;
+impl CursorServicePort for Another { fn value(&self) -> u32 { 1 } }
+pub(super) struct Cursor<'a>(&'a u32);
+impl super::interface::ReadServicePort for Host {
+    type Cursor<'a> = Cursor<'a>;
+    fn cursor(&self) -> Self::Cursor<'_> { todo!() }
+}
+impl CursorServicePort for Cursor<'_> { fn value(&self) -> u32 { *self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::cursor::interface::CursorServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.cursor().value(), 42);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "reader-observation-ambiguous"
+scenario = "A second role with a coincident method name on the same reader prevents attributing that call to either implementation."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort {
+    super::service::Host::new(kit)
+}
+'''
+given.files.'src/read/interface.rs' = '''
+pub(crate) trait ReadServicePort {
+    type Cursor<'a>: domain::cursor::interface::CursorServicePort;
+    fn cursor(&self) -> Self::Cursor<'_>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::cursor::interface::CursorServicePort;
+pub(super) struct Host;
+impl OtherServicePort for Cursor<'_> { fn value(&self) -> u32 { 1 } }
+pub(super) struct Cursor<'a>(&'a u32);
+impl super::interface::ReadServicePort for Host {
+    type Cursor<'a> = Cursor<'a>;
+    fn cursor(&self) -> Self::Cursor<'_> { todo!() }
+}
+impl CursorServicePort for Cursor<'_> { fn value(&self) -> u32 { *self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::cursor::interface::CursorServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.cursor().value(), 42);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "reader-observation-shadowed"
+scenario = "An inherent method on the same reader can shadow the imported contract."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort {
+    super::service::Host::new(kit)
+}
+'''
+given.files.'src/read/interface.rs' = '''
+pub(crate) trait ReadServicePort {
+    type Cursor<'a>: domain::cursor::interface::CursorServicePort;
+    fn cursor(&self) -> Self::Cursor<'_>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::cursor::interface::CursorServicePort;
+pub(super) struct Host;
+impl Cursor<'_> { fn value(&self) -> u32 { 1 } }
+pub(super) struct Cursor<'a>(&'a u32);
+impl super::interface::ReadServicePort for Host {
+    type Cursor<'a> = Cursor<'a>;
+    fn cursor(&self) -> Self::Cursor<'_> { todo!() }
+}
+impl CursorServicePort for Cursor<'_> { fn value(&self) -> u32 { *self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::cursor::interface::CursorServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.cursor().value(), 42);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "observe-a-command"
+scenario = "Observe a command."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn read(&self, key: u8) -> u8 { key }
+    fn advance(&mut self) {}
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl ReadServicePort) {
+    let expected = 2;
+    assert_eq!(service.read(1), 1);
+    assert_ne!(service.read(1), expected);
+    service.advance();
+    assert_eq!(service.read(1), expected);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "observer-key-changes"
+scenario = "Observer key changes."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn read(&self, key: u8) -> u8 { key }
+    fn advance(&mut self) {}
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl ReadServicePort) {
+    let expected = 2;
+    assert_eq!(service.read(1), 1);
+    assert_ne!(service.read(1), expected);
+    service.advance();
+    assert_eq!(service.read(2), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "observer-answer-changes"
+scenario = "Observer answer changes."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn read(&self, key: u8) -> u8 { key }
+    fn advance(&mut self) {}
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl ReadServicePort) {
+    let expected = 2;
+    assert_eq!(service.read(1), 1);
+    assert_ne!(service.read(1), 1);
+    service.advance();
+    assert_eq!(service.read(1), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "an-intervening-command"
+scenario = "An intervening command."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn read(&self, key: u8) -> u8 { key }
+    fn advance(&mut self) {}
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl ReadServicePort) {
+    let expected = 2;
+    assert_eq!(service.read(1), 1);
+    assert_ne!(service.read(1), expected);
+    service.advance(); service.advance();
+    assert_eq!(service.read(1), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "a-command-supplies-its-own-answer"
+scenario = "A command supplies its own answer."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn read(&self, key: u8) -> u8 { key }
+    fn advance(&mut self) {}
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl ReadServicePort) {
+    let expected = 2;
+    assert_eq!(service.read(1), 1);
+    let expected = service.read(2); assert_ne!(service.read(1), expected);
+    service.advance();
+    assert_eq!(service.read(1), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "inspect-the-same-output-field"
+scenario = "Inspect the same output field."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn fill(&self, output: &mut Output) {}
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl ReadServicePort) {
+    let mut out = Output::default();
+    let expected = 3;
+    assert_ne!(out.size, expected);
+    service.fill(&mut out);
+    assert_eq!(out.size, expected);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "different-output-fields"
+scenario = "Different output fields."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn fill(&self, output: &mut Output) {}
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl ReadServicePort) {
+    let mut out = Output::default();
+    let expected = 3;
+    assert_ne!(out.width, expected);
+    service.fill(&mut out);
+    assert_eq!(out.size, expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "rewrite-the-output-field"
+scenario = "Rewrite the output field."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn fill(&self, output: &mut Output) {}
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl ReadServicePort) {
+    let mut out = Output::default();
+    let expected = 3;
+    assert_ne!(out.size, expected);
+    service.fill(&mut out);
+    out.size = expected; assert_eq!(out.size, expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "answer-from-output-field"
+scenario = "Answer from output field."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn fill(&self, output: &mut Output) {}
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl ReadServicePort) {
+    let mut out = Output::default();
+    let expected = out.size;
+    assert_ne!(out.size, expected);
+    service.fill(&mut out);
+    assert_eq!(out.size, expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "different-output-identities"
+scenario = "Different output identities."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn fill(&self, output: &mut Output) {}
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl ReadServicePort) {
+    let mut out = Output::default();
+    let expected = 3;
+    assert_ne!(other.size, expected);
+    service.fill(&mut out);
+    assert_eq!(out.size, expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shared-factory-borrow"
+scenario = "An explicit standard Rc can retain a selected role whose checker borrows the same shared receiver."
+given.files.'src/read/service_test.rs' = '''
+use std::rc::Rc;
+#[test] fn runs() { check(&Rc::new(super::factory::new(kit))); }
+fn check(service: &Rc<impl ReadServicePort>) {
+    assert_eq!(service.read(2), Ok(3));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "shared-factory-wrong-constructor"
+scenario = "Neither a foreign constructor nor a surrogate wrapping the role provides the selected Rc service."
+given.files.'src/read/service_test.rs' = '''
+use std::rc::Rc;
+#[test] fn runs() {
+    check(&std::rc::Rc::new(another::factory::new(kit)));
+    check(&std::rc::Rc::new(wrap(super::factory::new(kit))));
+}
+fn check(service: &Rc<impl ReadServicePort>) {
+    assert_eq!(service.read(2), Ok(3));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shared-factory-shadow"
+scenario = "A local std module cannot establish standard shared ownership."
+given.files.'src/read/service_test.rs' = '''
+mod std { pub mod rc { pub struct Rc; } }
+use std::rc::Rc;
+#[test] fn runs() { check(&std::rc::Rc::new(super::factory::new(kit))); }
+fn check(service: &Rc<impl ReadServicePort>) {
+    assert_eq!(service.read(2), Ok(3));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "direct-borrowed-conversion"
+scenario = "Compare an independently expected imported value from a direct borrow of a result using the local From implementation."
+given.files.'src/read/service.rs' = '''
+use crate::data::types::Record;
+use domain::values::Amount;
+impl From<&Record> for Amount { fn from(data: &Record) -> Self { todo!() } }
+impl ReadServicePort for ReadService {
+    type Entry = Record;
+    fn read(&self) -> Self::Entry { todo!() }
+    fn other(&self) -> Record { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::values::Amount;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(Amount::from(&service.read()), Amount::from(2));
+    assert_eq!(Amount::from(&service.other()), Amount::from(3));
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "sibling-borrowed-conversion"
+scenario = "Resolve the conversion in the record's own service module, including its lexical super import."
+given.files.'src/read/service.rs' = '''
+use crate::data::types::Record;
+impl ReadServicePort for ReadService { fn read(&self) -> Record { todo!() } }
+'''
+given.files.'src/data/service.rs' = '''
+use super::types::Record;
+use domain::values::Amount;
+impl From<&Record> for Amount { fn from(data: &Record) -> Self { todo!() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::values::Amount;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(Amount::from(&service.read()), Amount::from(2));
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "unrelated-borrowed-conversion"
+scenario = "Matching input or output leaves from another module cannot supply the conversion. Neither an intervening wrapper nor a result alias can supply independent evidence."
+given.files.'src/read/service.rs' = '''
+use crate::data::types::Record;
+use domain::values::Amount;
+impl From<&Record> for Amount { fn from(data: &Record) -> Self { todo!() } }
+impl ReadServicePort for ReadService {
+    fn read(&self) -> crate::other::types::Record { todo!() }
+    fn other(&self) -> Record { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::values::Amount;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(Amount::from(&service.read()), Amount::from(2));
+    let actual = Amount::from(&service.other());
+    assert_eq!(Amount::from(&service.other()), actual);
+    assert_eq!(Amount::from(&wrap(service.other())), Amount::from(2));
+    assert_eq!(Amount::from(&service.other()), Amount::from(&service.other()));
+    assert_ne!(Amount::from(&service.other()), Amount::from(3));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "wrong-conversion-destination"
+scenario = "A second destination type with the same leaf can have an unrelated conversion."
+given.files.'src/read/service.rs' = '''
+use crate::data::types::Record;
+use domain::values::Amount;
+impl From<&Record> for Amount { fn from(data: &Record) -> Self { todo!() } }
+impl ReadServicePort for ReadService { fn read(&self) -> Record { todo!() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use other::values::Amount;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(Amount::from(&service.read()), Amount::from(2));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "nonstandard-borrowed-conversion"
+scenario = "A local From trait does not establish the standard conversion."
+given.files.'src/read/service.rs' = '''
+use crate::data::types::Record;
+use domain::values::Amount;
+trait From<T> {}
+impl From<&Record> for Amount { fn from(data: &Record) -> Self { todo!() } }
+impl ReadServicePort for ReadService { fn read(&self) -> Record { todo!() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::values::Amount;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(Amount::from(&service.read()), Amount::from(2));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "named-iterator-observed"
+scenario = "A named iterator implemented in a sibling component is checked by collecting its full contents."
+given.files.'src/keys/service.rs' = '''
+use super::types::Keys;
+impl Iterator for Keys {
+    type Item = u32;
+    fn next(&mut self) -> Option<u32> { todo!() }
+}
+impl KeysServicePort for Scanner { fn keys(&self) -> Keys { todo!() } }
+'''
+given.files.'src/keys/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl KeysServicePort) {
+    assert_eq!(service.keys().collect::<Vec<_>>(), vec![2,3]);
+}
+'''
+given.files.'src/read/service.rs' = '''
+use crate::keys::types::Keys;
+impl ReadServicePort for ReadService { fn read(&self) -> Keys { todo!() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read().collect::<Vec<_>>(), vec![2,3]);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "named-iterator-wrong-owner"
+scenario = "Another module's type, an inherent collect operation or a partial traversal cannot prove a named iterator result."
+given.files.'src/keys/service.rs' = '''
+use super::types::Keys;
+impl Iterator for Keys {
+    type Item = u32;
+    fn next(&mut self) -> Option<u32> { todo!() }
+}
+'''
+given.files.'src/read/service.rs' = '''
+use super::types::Keys;
+impl Keys { fn collect<T>(&self) -> T { todo!() } }
+impl ReadServicePort for ReadService {
+    fn read(&self) -> Keys { todo!() }
+    fn other(&self) -> crate::keys::types::Keys { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read().collect::<Vec<_>>(), vec![2,3]);
+    assert_eq!(service.other().take(2).collect::<Vec<_>>(), vec![2,3]);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "collect-emitted-reader"
+scenario = "Comparing all rows in order checks the emitted reader’s actual Iterator method."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort {
+    super::service::Host::new(kit)
+}
+'''
+given.files.'src/read/interface.rs' = '''
+pub(crate) trait ReadServicePort {
+    type Cursor<'a>: domain::cursor::interface::CursorServicePort;
+    fn cursor(&self) -> Self::Cursor<'_>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::cursor::interface::CursorServicePort;
+pub(super) struct Host;
+pub(super) struct Cursor<'a>(&'a u32);
+impl super::interface::ReadServicePort for Host {
+    type Cursor<'a> = Cursor<'a>;
+    fn cursor(&self) -> Self::Cursor<'_> { todo!() }
+}
+impl CursorServicePort for Cursor<'_> { fn values(&self) -> impl Iterator<Item=u32> { todo!() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::cursor::interface::CursorServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.cursor().values().collect::<Vec<_>>(), vec![3,2]);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "partial-emitted-reader"
+scenario = "Inspecting the first selected item only cannot establish the complete emitted iterator."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort {
+    super::service::Host::new(kit)
+}
+'''
+given.files.'src/read/interface.rs' = '''
+pub(crate) trait ReadServicePort {
+    type Cursor<'a>: domain::cursor::interface::CursorServicePort;
+    fn cursor(&self) -> Self::Cursor<'_>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::cursor::interface::CursorServicePort;
+pub(super) struct Host;
+pub(super) struct Cursor<'a>(&'a u32);
+impl super::interface::ReadServicePort for Host {
+    type Cursor<'a> = Cursor<'a>;
+    fn cursor(&self) -> Self::Cursor<'_> { todo!() }
+}
+impl CursorServicePort for Cursor<'_> { fn values(&self) -> impl Iterator<Item=u32> { todo!() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::cursor::interface::CursorServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.cursor().values().take(1).collect::<Vec<_>>(), vec![3,2]);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "impostor-emitted-reader"
+scenario = "A collector with the same name on an unrelated result cannot stand in for an iterator."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort {
+    super::service::Host::new(kit)
+}
+'''
+given.files.'src/read/interface.rs' = '''
+pub(crate) trait ReadServicePort {
+    type Cursor<'a>: domain::cursor::interface::CursorServicePort;
+    fn cursor(&self) -> Self::Cursor<'_>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::cursor::interface::CursorServicePort;
+pub(super) struct Host;
+pub(super) struct Cursor<'a>(&'a u32);
+impl super::interface::ReadServicePort for Host {
+    type Cursor<'a> = Cursor<'a>;
+    fn cursor(&self) -> Self::Cursor<'_> { todo!() }
+}
+impl CursorServicePort for Cursor<'_> { fn values(&self) -> Custom { todo!() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::cursor::interface::CursorServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.cursor().values().collect::<Vec<_>>(), vec![3,2]);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "named-iterator-inherent-collect"
+scenario = "An inherent collect on the named iterator can replace the traversal, so its call cannot establish the result."
+given.files.'src/read/service.rs' = '''
+use super::types::Keys;
+impl Iterator for Keys {
+    type Item = u32;
+    fn next(&mut self) -> Option<u32> { todo!() }
+}
+impl Keys { fn collect<T>(&self) -> T { todo!() } }
+impl ReadServicePort for ReadService { fn read(&self) -> Keys { todo!() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read().collect::<Vec<_>>(), vec![2,3]);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pair-of-values"
+scenario = "Pair of values."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn size(&self) -> u8 { 3 }
+    fn rows(&self) -> u8 { 1 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+
+    assert_eq!((service.size(), service.rows()), (3, 1));
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "pair-of-typed-values"
+scenario = "Pair of typed values."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn size(&self) -> u8 { 3 }
+    fn rows(&self) -> Level { Level::First }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+
+    assert_eq!((service.size(), service.rows()), (3.into(), Level::First));
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "pair-of-fixed-expectations"
+scenario = "Pair of fixed expectations."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn size(&self) -> u8 { 3 }
+    fn rows(&self) -> u8 { 1 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let size = 3; let rows = 1;
+    assert_eq!((service.size(), service.rows()), (size, rows));
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "pair-of-aliases"
+scenario = "Pair of aliases."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn size(&self) -> u8 { 3 }
+    fn rows(&self) -> u8 { 1 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let size = service.size();
+    assert_eq!((service.size(), service.rows()), (size, 1));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pair-with-one-answer"
+scenario = "Pair with one answer."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn size(&self) -> u8 { 3 }
+    fn rows(&self) -> u8 { 1 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+
+    assert_eq!((service.size(), service.rows()), (3,));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pair-with-three-answers"
+scenario = "Pair with three answers."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn size(&self) -> u8 { 3 }
+    fn rows(&self) -> u8 { 1 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+
+    assert_eq!((service.size(), service.rows()), (3,1,2));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pair-with-other-receiver"
+scenario = "Pair with other receiver."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn size(&self) -> u8 { 3 }
+    fn rows(&self) -> u8 { 1 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+
+    assert_eq!((service.size(), fake.rows()), (3, 1));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pair-checks-itself"
+scenario = "Pair checks itself."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn size(&self) -> u8 { 3 }
+    fn rows(&self) -> u8 { 1 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+
+    assert_eq!((service.size(), service.rows()), (service.size(),service.rows()));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pair-using-another-call"
+scenario = "Pair using another call."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn size(&self) -> u8 { 3 }
+    fn rows(&self) -> u8 { 1 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+
+    assert_eq!((service.size(), service.rows()), (3.into(service.rows()), 1));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pair-with-noncall"
+scenario = "Pair with noncall."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn size(&self) -> u8 { 3 }
+    fn rows(&self) -> u8 { 1 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+
+    assert_eq!((service.size(), service.rows), (3,1));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pair-of-mutable-answers"
+scenario = "Pair of mutable answers."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn size(&self) -> u8 { 3 }
+    fn rows(&self) -> u8 { 1 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let mut size = 3; service.change(&mut size);
+    assert_eq!((service.size(), service.rows()), (size,1));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pair-of-borrowed-slices"
+scenario = "Pair of borrowed slices."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn size(&self) -> &[u8] { &[3] }
+    fn rows(&self) -> &[u8] { &[1] }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let size = &[3]; let rows = &[1];
+    assert_eq!((service.size(), service.rows()), (size, rows));
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "pair-of-derived-slices"
+scenario = "Pair of derived slices."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn size(&self) -> &[u8] { &[3] }
+    fn rows(&self) -> &[u8] { &[1] }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let size = &[service.size()[0]]; let rows = &[1];
+    assert_eq!((service.size(), service.rows()), (size, rows));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "projected-derived"
+scenario = "A mapped answer must be independent even when the result type is the standard library type."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self, key: u32) -> Result<Entry, Error> { todo!() }
+    fn find(&self, key: u32) -> Option<Entry> { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let observed = service.read(2).unwrap();
+    assert_eq!(service.read(2).map(|entry| entry.key), Ok(observed.key));
+    assert_eq!(service.read(0).map(|entry| entry.key), Err(Error::Absent));
+    assert_eq!(service.find(2).map(|entry| entry.key), Some(2));
+    assert_eq!(service.find(0).map(|entry| entry.key), None);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "projected-circular"
+scenario = "A mapped answer must be independent even when the result type is the standard library type."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self, key: u32) -> Result<Entry, Error> { todo!() }
+    fn find(&self, key: u32) -> Option<Entry> { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let observed = service.read(2).unwrap();
+    assert_eq!(service.read(2).map(|entry| entry.key), Ok(service.read(2).unwrap().key));
+    assert_eq!(service.read(0).map(|entry| entry.key), Err(Error::Absent));
+    assert_eq!(service.find(2).map(|entry| entry.key), Some(2));
+    assert_eq!(service.find(0).map(|entry| entry.key), None);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "foreign-command"
+scenario = "A call to another subject cannot prove the command changed state."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn read(&self, key: u8) -> u8 { key }
+    fn advance(&mut self) {}
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl ReadServicePort) {
+    let expected = 2;
+    assert_eq!(service.read(1), 1);
+    assert_ne!(service.read(1), expected);
+    other.advance();
+    assert_eq!(service.read(1), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "different-factory-role"
+scenario = "An unrelated import with the same leaf cannot qualify as the local factory contract."
+given.files.'src/read/factory.rs' = 'use external::ReadServicePort; pub fn new(kit: Kit) -> impl ReadServicePort { todo!() }'
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self, n: u8) -> u8 { n }
+}
+impl WorkerServicePort for Worker {
+    fn read(&self, n: u8) -> u8 { n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.read(5), 5); }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "other-trait"
+scenario = "A sibling trait does not carry the same inherited contract."
+given.files.'src/read/interface.rs' = 'pub trait OtherServicePort: CountServicePort {}'
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for First { fn read(&self) -> u8 { 3 } }
+impl CountServicePort for First { fn count(&self) -> u8 { 2 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(), 3);
+    assert_eq!(service.count(), 2);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "written-answer"
+scenario = "The command cannot write its own expected answer."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for Reader {
+    fn read(&self, key: u8) -> u8 { key }
+    fn advance(&mut self) {}
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl ReadServicePort) {
+    let mut expected = 2;
+    assert_eq!(service.read(1), 1);
+    assert_ne!(service.read(1), expected);
+    service.advance(&mut expected);
+    assert_eq!(service.read(1), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "unresolved-factory-role"
+scenario = "A wildcard with no exact port binding cannot establish ownership."
+given.files.'src/read/factory.rs' = 'use unrelated::*; pub fn new(kit: Kit) -> impl ReadServicePort { todo!() }'
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self, n: u8) -> u8 { n }
+}
+impl WorkerServicePort for Worker {
+    fn read(&self, n: u8) -> u8 { n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.read(5), 5); }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "uncalled-helper-role"
+scenario = "An uncalled helper cannot provide evidence for the active checker."
+given.files.'src/read/factory.rs' = 'use super::interface::ReadServicePort; pub fn new(kit: Kit) -> impl ReadServicePort { todo!() }'
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self, n: u8) -> u8 { n }
+}
+impl WorkerServicePort for Worker {
+    fn read(&self, n: u8) -> u8 { n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {}
+fn other(service: &impl ReadServicePort) { assert_eq!(service.read(5), 5); }
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "sibling-shadow-collector"
+scenario = "A method on the type declaration can override the trait method."
+given.files.'src/keys/service.rs' = '''
+use super::types::Keys;
+impl Iterator for Keys {
+    type Item = u32;
+    fn next(&mut self) -> Option<u32> { todo!() }
+}
+impl KeysServicePort for Scanner { fn keys(&self) -> Keys { todo!() } }
+'''
+given.files.'src/keys/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl KeysServicePort) {
+    assert_eq!(service.keys().collect::<Vec<_>>(), vec![2,3]);
+}
+'''
+given.files.'src/read/service.rs' = '''
+use crate::keys::types::Keys;
+impl ReadServicePort for ReadService { fn read(&self) -> Keys { todo!() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read().collect::<Vec<_>>(), vec![2,3]);
+}
+'''
+
+given.files.'src/keys/types.rs' = 'pub struct Keys; impl Keys { pub fn collect<T>(self) -> T { todo!() } }'
+then.findings = [{ path = "src/keys/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "qualified-shadow-collector"
+scenario = "An inherent method in another module can hide the standard iterator method."
+given.files.'src/keys/service.rs' = '''
+use super::types::Keys;
+impl Iterator for Keys {
+    type Item = u32;
+    fn next(&mut self) -> Option<u32> { todo!() }
+}
+impl KeysServicePort for Scanner { fn keys(&self) -> Keys { todo!() } }
+'''
+given.files.'src/keys/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl KeysServicePort) {
+    assert_eq!(service.keys().collect::<Vec<_>>(), vec![2,3]);
+}
+'''
+given.files.'src/read/service.rs' = '''
+use crate::keys::types::Keys;
+impl ReadServicePort for ReadService { fn read(&self) -> Keys { todo!() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read().collect::<Vec<_>>(), vec![2,3]);
+}
+'''
+
+given.files.'src/keys/types.rs' = 'pub struct Keys;'
+given.files.'src/another/service.rs' = 'impl crate::keys::types::Keys { pub fn collect<T>(self) -> T { todo!() } }'
+then.findings = [{ path = "src/keys/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "sibling-reader-ambiguity"
+scenario = "An inherent method with the same name in a sibling module does not exercise the reader contract."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort {
+    super::service::Host::new(kit)
+}
+'''
+given.files.'src/read/interface.rs' = '''
+pub(crate) trait ReadServicePort {
+    type Cursor<'a>: domain::cursor::interface::CursorServicePort;
+    fn cursor(&self) -> Self::Cursor<'_>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::cursor::interface::CursorServicePort;
+pub(super) struct Host;
+pub(super) struct Cursor<'a>(&'a u32);
+impl super::interface::ReadServicePort for Host {
+    type Cursor<'a> = Cursor<'a>;
+    fn cursor(&self) -> Self::Cursor<'_> { todo!() }
+}
+impl CursorServicePort for Cursor<'_> { fn value(&self) -> u32 { *self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::cursor::interface::CursorServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.cursor().value(), 42);
+}
+'''
+
+given.files.'src/read/types.rs' = "impl super::service::Cursor<'_> { fn value(&self) -> u32 { 42 } }"
+then.findings = [{ path = "src/read/service.rs" }]

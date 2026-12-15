@@ -1,3 +1,7 @@
+## 0.1.10
+
+Verify factory-selected roles, supertrait operations, independent paired values, projected reads and observed command effects in service tests.
+
 ## 0.1.9
 
 Verify returned handles by binding them on the same service and reading an independently checked result.

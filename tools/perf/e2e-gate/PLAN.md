@@ -27,6 +27,12 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Shared service behavior.** Published base [#1026](https://github.com/idiomatic-sh/idiomatic/pull/1026). With the revised rule, the local full scan fell from 9,976 to **9,973 findings** and held at **30 suppressions**. Three Rust file-view operations now have verified shared tests. No new findings appeared. All 395 TM versions validated. Opus review prompted sibling-file shadowing checks and explicit expected results in positive cases. The checker count already selects top-level functions.
+
+**Work in parallel.** The worker migration remains outside those counts. The engine passed 11,502 checks after binding the literal preparer to the worker’s measured dictionary. Query tests and strict Clippy pass locally. The query load replay still reports a symbol probe on a miss. The growth report also receives unexpected provider rows. Resolve and verify both independently before accepting the migration.
+
+**Remote checks.** Ryo CI failed on #1021–#1024, including public API checks on the default and all-feature builds. Component timing also failed on #1022 and #1023. Ryo jobs on #1025 and #1026 were still running at this checkpoint. Keep the checks enabled and recheck after integration.
+
 **Construction of associated results.** Published base [#1025](https://github.com/idiomatic-sh/idiomatic/pull/1025). The final full scan removed only the report on Python’s inventory resolver. Ryo went from 9,977 to 9,976 findings and kept 30 suppressions. Opus found additional ways to hide inputs or create the same output without a receiver. The corresponding negative scenarios failed before the fixes. All 395 asset versions now validate and the migrated store, table, pool and tree have zero construction findings in the focused check. This is an asset change. No Ryo implementation edits are included.
 
 **Parallel work, outside the published baseline.** All nine language providers passed 553 unit tests and provider Clippy checks. The CLI and SDK passed 120 tests and five doctests on the local symbols migration. Engine and query test targets still require caller updates. [#1020 CI](https://github.com/idiomatic-sh/idiomatic/pull/1020/checks) reported eight timing failures across 1,596 component comparisons and four failures in the consumer and signature checks with default and all features. Keep these gates enabled and verify on the integrated tree.
@@ -105,7 +111,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Kernel | `kernel/tree` | 110 | 0 |
 | Kernel | `kernel/symbols` | 81 | 0 |
 | Providers | `languages/adapters/python` | 1,043 | 0 |
-| Providers | `languages/adapters/rust` | 589 | 0 |
+| Providers | `languages/adapters/rust` | 586 | 0 |
 | Providers | `languages/adapters/typescript` | 328 | 0 |
 | Providers | `languages/adapters/go` | 266 | 0 |
 | Providers | `languages/adapters/toml` | 93 | 0 |
@@ -115,7 +121,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/json` | 19 | 0 |
 | Workflows | `workflows/query` | 524 | 1 |
 | Workflows | `workflows/validate` | 36 | 0 |
-| **Total** | **24 crates with remaining work** | **9,976** | **30** |
+| **Total** | **24 crates with remaining work** | **9,973** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
