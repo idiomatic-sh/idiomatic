@@ -378,6 +378,20 @@ impl<'scope, 'r, I: Instruments, O, D, Store, P, R, Eval, Resolver, Native, Orde
 where
     Store: Tables,
 {
+    /// Resolve the backing `Store::Table` for the primary input of a two-source `Select`, if owned or materialized.
+    fn primary_table(&self, node: &BoundNode, kept_ord: SourceOrdinal) -> Option<&Store::Table> {
+        if let Some(table) = self.run.frame_slots[0].get() {
+            return Some(table);
+        }
+        if let Some(Producer::Node(id)) = node.producers.get(usize::from(kept_ord))
+            && let NodeTable::Materialized(table) =
+                crate::run::concepts::inputs::service::stored(&self.run.buffers.scratch, *id)
+        {
+            return Some(table.as_ref());
+        }
+        None
+    }
+
     /// Return the upstream `PlanNodeId` that must be evaluated before pulling `(owner, ordinal)`,
     /// or `None` if that input is already ready (or is a non-node / lent-relation input).
     fn missing_node(
@@ -721,11 +735,28 @@ where
             keys,
         } = probe;
         let term = selection_key.term;
-        let Some(filtered) =
-            keyed::gather_select_input(self.run.buffers, id, node, term, keys, readers)?
-        else {
+        // Use the existing readers to decide whether gathering can shrink this selection.
+        let source = usize::from(term.source);
+        let source_rows = readers
+            .iter()
+            .map(|reader| usize::from(reader.rows()))
+            .min()
+            .ok_or(OperatorFault::MissingInput)?;
+        if source_rows != 0 && keys.len() >= source_rows {
             return Ok(None);
-        };
+        }
+        let selected = readers.get(source).ok_or(OperatorFault::MissingInput)?;
+        let shape = node
+            .source_shapes
+            .get(source)
+            .ok_or(OperatorFault::MissingInput)?;
+        let filtered = self.run.buffers.store.gather_keys(
+            &mut self.run.buffers.scratch,
+            shape,
+            selected,
+            term.column,
+            keys,
+        )?;
         let bound = evaluate::bound_node(self.run.program, id)?;
         let step = if let Some(found) =
             self.run
@@ -757,22 +788,21 @@ where
             let slot_res = state
                 .prepared
                 .get(&id)
-                .copied()
-                .ok_or(OperatorFault::NotRun)
-                .and_then(|slot| {
-                    state
-                        .prepared_shapes
-                        .get(slot.0)
-                        .ok_or(OperatorFault::NotRun)
-                });
+                .and_then(|slot| state.prepared_shapes.get(slot.0))
+                .ok_or(OperatorFault::NotRun);
             match slot_res {
                 Ok(prepared) => {
-                    let next_readers = keyed::open_restricted_readers(
-                        &self.run.buffers.store,
-                        handles,
-                        term.source,
-                        &filtered,
-                    );
+                    let mut next_readers = Vec::with_capacity(handles.len());
+                    for (index, slot) in handles.iter().enumerate() {
+                        let table = if index == source {
+                            Some(&filtered)
+                        } else {
+                            slot.get()
+                        };
+                        if let Some(input) = table {
+                            next_readers.push(self.run.buffers.store.read(input));
+                        }
+                    }
                     let mut out = self.run.buffers.store.lazy_writer_from(prepared, 0.into());
                     let scratch = SelectScratch {
                         seen: &mut state.projected,
@@ -1594,9 +1624,7 @@ where
         else {
             return Ok(PairProbeOutcome::Fallback);
         };
-        let Some(kept_table) =
-            keyed::primary_table(self.run.buffers, node, kept_ord, &self.run.frame_slots[0])
-        else {
+        let Some(kept_table) = self.primary_table(node, kept_ord) else {
             return Ok(PairProbeOutcome::Fallback);
         };
         let kept_rows = self.run.buffers.store.read(kept_table).rows();
@@ -2283,7 +2311,9 @@ where
         {
             self.run.buffers.store.release(owned);
         }
-        keyed::release_pending(self.run.buffers, std::mem::take(&mut state.anti_stack));
+        for frame in state.anti_stack.drain(..) {
+            self.run.buffers.store.release(frame.left);
+        }
         if let Some(mut probe) = state.pair_probe.take() {
             match probe.phase.take() {
                 Some(PairProbePhase::Unwind {
@@ -2297,7 +2327,16 @@ where
                 Some(PairProbePhase::Descend { .. } | PairProbePhase::Unwind { current: None })
                 | None => {}
             }
-            keyed::release_pending_pairs(self.run.buffers, std::mem::take(&mut probe.stack));
+            for frame in probe.stack.drain(..) {
+                match frame {
+                    PendingPairFrame::Select {
+                        filtered_source, ..
+                    } => self.run.buffers.store.release(filtered_source),
+                    PendingPairFrame::Anti { filtered_left, .. } => {
+                        self.run.buffers.store.release(filtered_left);
+                    }
+                }
+            }
         }
         self.leave_probe(&mut state);
     }

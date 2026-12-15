@@ -1,7 +1,7 @@
 //! Keyed antijoin right-side recognition and restricted union/antijoin helpers.
 use super::schema::{
-    AntiStep, Form, PairEquijoinColumns, PairTarget, PendingAnti, PendingPairFrame,
-    ProbeEligibility, ProbeTarget, RestrictedTarget, SelectedKey,
+    AntiStep, Form, PairEquijoinColumns, PairTarget, PendingAnti, ProbeEligibility, ProbeTarget,
+    RestrictedTarget, SelectedKey,
 };
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort as _;
 use crate::kernels::concepts::execute::schema::AntiPhase;
@@ -11,9 +11,7 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort as _;
 use crate::operands::types::{CountMark, FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
-use crate::operator_catalog::collections::operators::select::types::{
-    Candidates, ProjectedColumn, Selection,
-};
+use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
@@ -23,7 +21,7 @@ use crate::prepare::types::{
 };
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
-use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase, WriterSlot};
+use crate::run::types::{FileBuffers, NodeRows, RunPhase, WriterSlot};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Instruments as _;
@@ -33,7 +31,6 @@ use ryo_table::table::types::{CellKind, RowCount};
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use std::cell::OnceCell;
 
 /// Resolve a key column through supported producer shapes.
 fn form<'a>(
@@ -161,41 +158,6 @@ where
     Ok(Some(left))
 }
 
-/// Gather the restricted table for one select input using already-opened readers (zero extra `read`).
-pub(crate) fn gather_select_input<S>(
-    buffers: &mut FileBuffers<S>,
-    _id: PlanNodeId,
-    node: &BoundNode,
-    term: ProjectedColumn,
-    keys: S::DistinctKeys,
-    readers: &[S::Reader<'_>],
-) -> Result<Option<S::Table>, OperatorFault>
-where
-    S: Tables,
-{
-    let source = usize::from(term.source);
-    let Some(source_rows) = readers
-        .iter()
-        .map(|reader| usize::from(reader.rows()))
-        .min()
-    else {
-        return Err(OperatorFault::MissingInput);
-    };
-    if source_rows != 0 && keys.len() >= source_rows {
-        return Ok(None);
-    }
-    let Some(selected) = readers.get(source) else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let Some(shape) = node.source_shapes.get(source) else {
-        return Err(OperatorFault::MissingInput);
-    };
-    buffers
-        .store
-        .gather_keys(&mut buffers.scratch, shape, selected, term.column, keys)
-        .map(Some)
-}
-
 /// Gather a nested antijoin's restricted left input and push it onto `stack` when non-empty.
 fn push_anti_frame<'a, S>(
     buffers: &mut FileBuffers<S>,
@@ -229,16 +191,6 @@ where
     Ok(AntiStep::Pushed)
 }
 
-/// Release any remaining left tables on an unwound antijoin stack.
-pub(crate) fn release_pending<S>(buffers: &mut FileBuffers<S>, stack: Vec<PendingAnti<'_, S>>)
-where
-    S: Tables,
-{
-    for frame in stack {
-        buffers.store.release(frame.left);
-    }
-}
-
 /// Complete one nested antijoin probe step and return the next `AntiPhase`.
 pub(crate) fn apply_anti_probe<'r, S>(
     buffers: &mut FileBuffers<S>,
@@ -263,52 +215,6 @@ where
             },
         },
     )
-}
-
-/// Open readers for every select input handle, substituting `filtered` at `source`.
-pub(crate) fn open_restricted_readers<'a, S>(
-    store: &S,
-    handles: &'a [OnceCell<S::Table>],
-    source: SourceOrdinal,
-    filtered: &'a S::Table,
-) -> Vec<S::Reader<'a>>
-where
-    S: Tables + 'a,
-{
-    let target = usize::from(source);
-    let mut readers = Vec::with_capacity(handles.len());
-    for (index, slot) in handles.iter().enumerate() {
-        if index == target {
-            readers.push(store.read(filtered));
-        } else if let Some(tbl) = slot.get() {
-            readers.push(store.read(tbl));
-        } else {
-            // Unpopulated slots are excluded from the restricted select inputs.
-        }
-    }
-    readers
-}
-
-/// Resolve the backing `S::Table` for the primary input of a two-source `Select`, if owned or materialized.
-pub(crate) fn primary_table<'a, S>(
-    buffers: &'a FileBuffers<S>,
-    node: &BoundNode,
-    kept_ord: SourceOrdinal,
-    slot: &'a OnceCell<S::Table>,
-) -> Option<&'a S::Table>
-where
-    S: Tables,
-{
-    if let Some(table) = slot.get() {
-        return Some(table);
-    }
-    if let Some(Producer::Node(id)) = node.producers.get(usize::from(kept_ord))
-        && let NodeTable::Materialized(table) =
-            crate::run::concepts::inputs::service::stored(&buffers.scratch, *id)
-    {
-        return Some(table.as_ref());
-    }
-    None
 }
 
 /// Extract oriented non-`File` equijoin columns `(kept, partner)` for a two-source `Select`.
@@ -481,25 +387,6 @@ where
             0.into(),
         )?
         .finish())
-}
-
-/// Release all owned restricted tables held in `stack` during abort cleanup.
-pub(crate) fn release_pending_pairs<S>(
-    buffers: &mut FileBuffers<S>,
-    stack: Vec<PendingPairFrame<'_, S>>,
-) where
-    S: Tables,
-{
-    for frame in stack {
-        match frame {
-            PendingPairFrame::Select {
-                filtered_source, ..
-            } => buffers.store.release(filtered_source),
-            PendingPairFrame::Anti { filtered_left, .. } => {
-                buffers.store.release(filtered_left);
-            }
-        }
-    }
 }
 
 impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort for Owner {
