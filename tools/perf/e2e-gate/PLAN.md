@@ -55,6 +55,13 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · caller-selected worker graphs** · 2026-12-15
+
+- At [7e8d49ff7](https://github.com/idiomatic-sh/idiomatic/commit/7e8d49ff75d12790c21bfc06a18ad599d39c3e7f) the crate entry forwards the recorder and both lazy constructors unchanged. The worker supplies its recorder to the selected constructor. Opus identified the risk of constructors capturing a separate recorder. The external contract checks both paths and the allocation test observes zero blocks for either selection.
+- Public graph assembly requires named ports and argument types. The README exercises external construction. Compiled program fields and table ownership stay private. Review the newly exposed enum variants and the new signature obligations before closing this PR.
+- Local checks passed Asymptote cargo-fmt, strict all-target Clippy, strict rustdoc, 732 units, 12 allocation cases, 21 contracts and 33 documentation tests. All 2,443 replay audit checks passed after enforcing expected outputs for kernel.active and correcting the isolated Words point list. No previous expected answer changed.
+- Isolated TM moved from 2,136 to 2,171 findings and four suppressions. The change exposes 35 additional method replay obligations, 10 public Option findings and one contract ownership finding. Eleven earlier diagnostics cleared. There are zero missing component selectors but 52 interface method replay findings. The root new now forwards its arguments. Twelve more factory-forwarding findings remain on helper implementations. The full workspace count at this revision is unverified. Remote checks are pending.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · dependency selection and replay** · 2026-12-15
 
 - The workspace scan at [Relations 2ee7a3813](https://github.com/idiomatic-sh/idiomatic/commit/2ee7a38135e307e8813fd1ae598acf99632a0486) found 7,099 findings and 28 suppressions with the stricter assets. Of these, 1,679 are in Operators. The single Relations diagnostic reports a duplicate WordBlock in Operators. The duplicate is renamed on this branch. Confirm in the next workspace run.
