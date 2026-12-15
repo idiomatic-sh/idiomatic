@@ -8,16 +8,15 @@ use crate::connection::concepts::vocabulary::types::SkippedDirectory;
 use crate::connection::types::Recognition;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::description::types::{KindVocabularies, LanguageName};
-use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::collections::BTreeMap;
 
-impl<Tree> Default for Languages<Tree> {
+impl Default for Languages {
     fn default() -> Self {
         Self(Vec::new())
     }
 }
 
-impl<Tree: TreeReadServicePort> Languages<Tree> {
+impl Languages {
     /// Reports whether any linked language detects and reads `path`.
     #[must_use = "discarding the recognition drops the path check result"]
     pub fn reads(&self, path: SourcePath<'_>) -> Recognition {
@@ -58,10 +57,7 @@ impl<'i, I: Instruments> LinkedVocabularies<'i, I> {
     }
 
     /// Preserve each grammar's names and their exact slot positions.
-    pub(crate) fn collect(
-        &self,
-        languages: &Languages<impl TreeReadServicePort>,
-    ) -> KindVocabularies {
+    pub(crate) fn collect(&self, languages: &Languages) -> KindVocabularies {
         if languages.0.is_empty() {
             return KindVocabularies(Vec::new());
         }

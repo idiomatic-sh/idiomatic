@@ -8,16 +8,13 @@ use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
 use ryo_relations::description::types::KindVocabularies;
-use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 /// Outbound contract exposing all linked languages to the engine.
 pub trait LanguagePort: Send + Sync {
     /// Instruments selected for the worker’s tree and dictionary layers.
     type Instruments: instrumentation::Instruments;
-    /// Storage shared by all registered walks.
-    type Tree: TreeReadServicePort;
     /// Returns every linked language in link order.
-    fn connections(&self) -> &[LanguageConnection<Self::Tree>];
+    fn connections(&self) -> &[LanguageConnection];
 
     /// Returns the static kind, field, and fixed-name vocabularies of all linked languages.
     fn kind_vocabularies(&self) -> KindVocabularies;

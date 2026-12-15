@@ -150,7 +150,6 @@ macro_rules! file_source_answers {
             W: Fillers<Instruments=I>,
             I: Instruments,
         {
-            type Tree=W::Tree;
             fn completeness(&self) -> FileCompleteness {
                 W::completeness(self.file)
             }
@@ -214,7 +213,7 @@ macro_rules! file_source_answers {
                 replies
             }
 
-            fn notes(&mut self, tree: &W::Tree, bytes: ByteSlice<'_>, out: &mut Bytes) {
+            fn notes(&mut self, tree: &ryo_tree::tree_read::types::FileColumns, bytes: ByteSlice<'_>, out: &mut Bytes) {
                 match W::notes() {
                     FileNotes::Absent => {}
                     FileNotes::FromFile(write) => write(self.file, out),
@@ -257,13 +256,13 @@ macro_rules! link {
                     registrar: &mut R,
                     name: $crate::LanguageName,
                     build: $crate::LanguageBuild,
-                    walk: $crate::NumberedWalk<W, I, D, <R as $crate::LanguageRegistration<I>>::Table>,
+                    walk: $crate::NumberedWalk<W, I, D, <R as $crate::LanguageRegistration<I>>::Table, <R as $crate::LanguageRegistration<I>>::Trees>,
                     project: P,
                 ) -> <R as $crate::LanguageRegistration<I>>::Pending<'_, W, P, D>
                 where
                     I: $crate::Instruments,
                     R: $crate::LanguageRegistration<I>,
-                    W: $crate::WalkFactoryServicePort<Worker: $crate::walk::interface::WalkProviderServicePort<Instruments=I,Tree=<R as $crate::LanguageRegistration<I>>::Tree>>,
+                    W: $crate::WalkFactoryServicePort<Worker: $crate::walk::interface::WalkProviderServicePort<Instruments=I>>,
                     D: $crate::Dictionaries<Instruments = I>,
                     P: $crate::ProjectEngine + 'static,
                 {
@@ -274,7 +273,7 @@ macro_rules! link {
             let dictionaries = $dictionaries;
             let instruments = $instruments;
             let registrar = &mut *$registrar;
-            <$crate::NumberedWalk<_, _, _, _> as ::core::convert::TryFrom<_>>::try_from((
+            <$crate::NumberedWalk<_, _, _, _, _> as ::core::convert::TryFrom<_>>::try_from((
                 $walk,
                 dictionaries,
                 || {
@@ -288,6 +287,16 @@ macro_rules! link {
                     select_table(&*registrar, &instruments)
                 },
                 ::core::clone::Clone::clone(&instruments),
+                {
+                    fn select_trees<I, R>(registrar: &R, _: &I) -> <R as $crate::LanguageRegistration<I>>::Trees
+                    where
+                        I: $crate::Instruments,
+                        R: $crate::LanguageRegistration<I>,
+                    {
+                        ::core::clone::Clone::clone($crate::LanguageRegistration::<I>::trees(registrar))
+                    }
+                    select_trees(&*registrar, &instruments)
+                },
             )).map(
                 |walk| {
                     $crate::RegistrationServicePort::register(prepare(

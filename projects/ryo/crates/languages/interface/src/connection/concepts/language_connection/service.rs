@@ -7,15 +7,14 @@ use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::concepts::vocabulary::types::LanguageBuild;
 use instrumentation::{Instruments, PointName};
 use ryo_relations::description::types::LanguageName;
-use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::sync::Arc;
 
-impl<Tree: TreeReadServicePort> LanguageConnection<Tree> {
+impl LanguageConnection {
     /// Builds a linked language from its name, build, walk engine, and project engine.
     #[must_use = "discarding the connection drops the linked language"]
     pub fn new<W, P>(name: LanguageName, build: LanguageBuild, walk: W, project: P) -> Self
     where
-        W: WalkEngine<Tree = Tree> + 'static,
+        W: WalkEngine + 'static,
         P: ProjectEngine + 'static,
     {
         Self {
@@ -41,7 +40,7 @@ impl<Tree: TreeReadServicePort> LanguageConnection<Tree> {
     /// Returns the language's walk engine; clones share the same instance.
     #[must_use = "discarding the walk engine drops the borrowed engine"]
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
-    pub fn walk(&self) -> &dyn WalkEngine<Tree = Tree> {
+    pub fn walk(&self) -> &dyn WalkEngine {
         self.walk.as_ref()
     }
 
@@ -72,7 +71,7 @@ impl<I: Instruments> ConnectionBuilder<I> {
         build: LanguageBuild,
         walk: W,
         project: P,
-    ) -> LanguageConnection<W::Tree>
+    ) -> LanguageConnection
     where
         W: WalkEngine + 'static,
         P: ProjectEngine + 'static,

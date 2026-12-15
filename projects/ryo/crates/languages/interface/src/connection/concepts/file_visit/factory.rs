@@ -15,14 +15,23 @@ pub(crate) fn new<'a, 'buffers, W, I, C>(
     fields: &'a FieldNames,
     state: &'a mut NumberedVisitState<'buffers>,
     consume: &'a mut C,
+    lookup: &'a impl ryo_tree::tree_lookup::interface::TreeLookupServicePort,
     tokens: &'a impl TokenWordsServicePort,
     instruments: &'a I,
 ) -> impl ParsedVisitServicePort<W> + 'a
 where
     'buffers: 'a,
     W: Fillers<Instruments = I>,
-    C: NumberedConsumer<Tree = W::Tree>,
+    C: NumberedConsumer,
     I: Instruments,
 {
-    NumberedVisitService::new(provider, fields, state, consume, tokens, instruments)
+    NumberedVisitService::new(
+        provider,
+        fields,
+        state,
+        consume,
+        lookup,
+        tokens,
+        instruments,
+    )
 }

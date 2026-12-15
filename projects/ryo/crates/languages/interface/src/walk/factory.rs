@@ -7,14 +7,15 @@ use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
 ///
 /// The bound operation drops before the reader resets scratch or reuses the visitor.
 #[must_use = "run the bound walk on the file request"]
-pub fn new<'a, W, V>(
+pub fn new<'a, W, Tree, V>(
     provider: &'a W,
-    tree: &'a mut W::Tree,
+    tree: &'a mut Tree,
     scratch: &'a mut W::Scratch,
     visit: &'a mut V,
 ) -> impl WalkUseCase + 'a
 where
     W: WalkProviderServicePort,
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     V: ParsedVisitServicePort<W>,
 {
     W::UseCase::from((provider, tree, scratch, visit))

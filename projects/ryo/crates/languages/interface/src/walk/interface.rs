@@ -45,12 +45,16 @@ pub trait SyntaxServicePort {
     fn node(&self, file: FileId, at: Position) -> NodeId;
 
     /// Look up the grammar name for a tree element.
-    fn kind(&self, table: &impl TreeReadServicePort, at: Position) -> NameText<'static>;
+    fn kind(
+        &self,
+        table: &ryo_tree::tree_read::types::FileColumns,
+        at: Position,
+    ) -> NameText<'static>;
 
     /// Borrow a token's exact bytes. Return an empty slice for non-tokens or unavailable spans.
     fn token_text<'a>(
         &self,
-        table: &impl TreeReadServicePort,
+        table: &ryo_tree::tree_read::types::FileColumns,
         source: ByteSlice<'a>,
         at: Position,
     ) -> ByteSlice<'a>;
@@ -92,13 +96,8 @@ pub trait WalkFactoryServicePort: Send + Sync + 'static {
 /// for the lifetime of the borrowed output tree and downstream consumer.
 pub trait WalkProviderServicePort: Fillers + Sized {
     /// Bound operation. The tree storage can outlive the shorter visit that writes it.
-    type UseCase<'a, V: ParsedVisitServicePort<Self> + 'a>: WalkUseCase
-        + From<(
-            &'a Self,
-            &'a mut Self::Tree,
-            &'a mut Self::Scratch,
-            &'a mut V,
-        )>;
+    type UseCase<'a, Tree: TreeReadServicePort, V: ParsedVisitServicePort<Self> + 'a>: WalkUseCase
+        + From<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
     /// Per-worker scratch buffers created once per worker and reused across files.
     type Scratch: WalkScratch;
 

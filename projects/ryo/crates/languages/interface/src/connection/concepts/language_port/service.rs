@@ -21,7 +21,6 @@ use crate::connection::concepts::vocabulary::types::{LinkedName, LinkedNames, Un
 use crate::connection::types::Coverage;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::{description::types::KindVocabularies, terms::types::UnknownName};
-use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 /// Four little-endian bytes encoding a 32-bit language index.
 type LeWordBytes = [u8; 4];
@@ -37,21 +36,20 @@ impl LanguageNumber {
 
 /// Concrete `LanguagePort` service over linked languages and an instruments kit.
 #[derive(Debug)]
-pub struct LanguagePortService<I, Tree> {
+pub struct LanguagePortService<I> {
     /// Ordered linked languages.
-    languages: Languages<Tree>,
+    languages: Languages,
     /// Measuring adapter injected by the edge.
     instruments: I,
 }
 
-impl<I, Tree> LanguagePortService<I, Tree>
+impl<I> LanguagePortService<I>
 where
     I: Instruments,
-    Tree: TreeReadServicePort,
 {
     /// Builds the `LanguagePort` service over the linked languages and measuring kit.
     #[must_use = "discarding the service drops the configured language port"]
-    pub const fn new(languages: Languages<Tree>, instruments: I) -> Self {
+    pub const fn new(languages: Languages, instruments: I) -> Self {
         Self {
             languages,
             instruments,
@@ -128,7 +126,7 @@ enum ProjectDemand {
 
 /// Reports whether `language` declares support for at least one relation in `wanted`.
 fn language_wants_project(
-    language: &LanguageConnection<impl TreeReadServicePort>,
+    language: &LanguageConnection,
     wanted: &[ryo_relations::catalog::types::Relation],
 ) -> ProjectDemand {
     if wanted
@@ -143,7 +141,7 @@ fn language_wants_project(
 
 /// Runs the per-language project loop and validates receipts and unlisted manifests before draining rows.
 fn run_project(
-    languages: &Languages<impl TreeReadServicePort>,
+    languages: &Languages,
     project: &ProjectToRead<'_>,
     symbols: &mut Symbols,
     delivery: ProjectDelivery<'_, impl Instruments>,
@@ -216,14 +214,12 @@ fn run_project(
     })
 }
 
-impl<I, Tree> LanguagePort for LanguagePortService<I, Tree>
+impl<I> LanguagePort for LanguagePortService<I>
 where
     I: Instruments,
-    Tree: TreeReadServicePort,
 {
     type Instruments = I;
-    type Tree = Tree;
-    fn connections(&self) -> &[LanguageConnection<Self::Tree>] {
+    fn connections(&self) -> &[LanguageConnection] {
         &self.languages.0
     }
 
@@ -341,8 +337,7 @@ where
     L: LanguagePort + ?Sized,
 {
     type Instruments = L::Instruments;
-    type Tree = L::Tree;
-    fn connections(&self) -> &[LanguageConnection<Self::Tree>] {
+    fn connections(&self) -> &[LanguageConnection] {
         (**self).connections()
     }
 

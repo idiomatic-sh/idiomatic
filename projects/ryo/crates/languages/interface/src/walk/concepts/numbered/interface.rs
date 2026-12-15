@@ -7,7 +7,6 @@ use crate::connection::concepts::vocabulary::types::LanguageBuild;
 use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
 use instrumentation::Instruments;
 use ryo_relations::description::types::LanguageName;
-use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 /// Executes a registration once, after its inputs have been bound.
 #[must_use = "the language is only registered when register is called"]
@@ -22,7 +21,9 @@ pub trait RegistrationServicePort {
 /// Selects how to register each checked walk and its paired project engine.
 pub trait LanguageRegistration<I: Instruments>: Sized {
     /// Tree storage selected by the registration owner.
-    type Tree: TreeReadServicePort;
+    type Trees: ryo_tree::trees::interface::TreesServicePort;
+    /// Selected file storage and read policy.
+    fn trees(&self) -> &Self::Trees;
     /// Policy shared by the registered walk and its readers.
     type Table: SymbolTable + Send + Sync + 'static;
 
@@ -37,14 +38,12 @@ pub trait LanguageRegistration<I: Instruments>: Sized {
             &'a mut Self,
             LanguageName,
             LanguageBuild,
-            NumberedWalk<W, I, D, Self::Table>,
+            NumberedWalk<W, I, D, Self::Table, Self::Trees>,
             P,
         )> + RegistrationServicePort<Registered = Self::Registered>
     where
         Self: 'a,
-        W: WalkFactoryServicePort<
-            Worker: WalkProviderServicePort<Instruments = I, Tree = Self::Tree>,
-        >,
+        W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
         D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
         P: ProjectEngine + 'static;
 }
