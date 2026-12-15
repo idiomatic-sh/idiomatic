@@ -258,11 +258,7 @@ pub(crate) const fn eval_ordinal_cmp(
 
 /// Compare a signed 64-bit child count against a literal using `op`.
 #[inline]
-pub(crate) const fn eval_count_cmp(
-    lhs: PatternCountLit,
-    rhs: PatternCountLit,
-    op: Comparator,
-) -> Presence {
+const fn eval_count_cmp(lhs: PatternCountLit, rhs: PatternCountLit, op: Comparator) -> Presence {
     let holds = match op {
         Comparator::Equal => lhs.0 == rhs.0,
         Comparator::NotEqual => lhs.0 != rhs.0,

@@ -1,17 +1,29 @@
 //! Unit proofs for `run::concepts::prefix_match::service` span/text resolution and condition eval.
 #![cfg(test)]
+use super::interface::PrefixMatchServicePort;
 use super::service::{SpanBytes, eval_condition, resolve_span};
+use super::types::{AnchorChoice, ChildCountOutcome, GuardEvalCtx};
 use crate::compare::types::LiteralWord;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::prefix::types::PrefixEpoch;
+use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
+use crate::prepare::concepts::prefix::types::{
+    AnchorPlan, AnchorWeight, ChildCountSpec, NodeCheck, PatternGuard, PrefixReg, TreePattern,
+};
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, PrefixAtom, PrefixCondition, PrefixPatternBytes, PrefixPredicateId,
 };
-use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort as _;
+use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::concepts::resources::types::OpenFileBytes;
+use crate::run::types::PrefixPassInput;
 use crate::run::types::TextCarriage;
 use instrumentation::Off;
+use ryo_table::table::types::Position;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::types::{FileColumns, Presence};
 
 #[test]
 fn resolve_text_respects_carriage_and_decoded_override() {
@@ -74,4 +86,132 @@ fn eval_condition_signals_fallback_on_missing_text_or_invalid_span() {
         ),
         SpanBytes::Invalid
     ));
+}
+
+#[test]
+fn checks_the_same_token_through_the_worker_lookup_and_pattern_guards() {
+    let mut tree = crate::builder::empty_tree();
+    let sink = tree.writer(2.into());
+    sink.enter_node(0.into(), 0.into(), 0.into());
+    sink.token(1.into(), 0.into(), 0.into(), 3.into());
+    sink.leave_node(3.into());
+    let read = sink.finished();
+    check(
+        &super::factory::new(Off, read.lookup().clone()),
+        read.as_ref(),
+    );
+}
+
+fn check(service: &impl PrefixMatchServicePort, tree: &FileColumns) {
+    let source = OpenFileBytes::from(b"abc".as_slice());
+    let short = OpenFileBytes::from(b"ab".as_slice());
+    let carriage = [TextCarriage::Omitted, TextCarriage::Carries];
+    let token = Position::from(1);
+    assert_eq!(
+        service.reader().presence_of(tree, 1.into()),
+        Presence::Present
+    );
+    assert_eq!(
+        service.resolve_text(tree, source, token, TextCarriage::Carries),
+        Some(b"abc".as_slice().into())
+    );
+    assert_eq!(
+        service.resolve_text(tree, short, token, TextCarriage::Carries),
+        None
+    );
+    assert_eq!(
+        service.validate_text_span(tree, source, &carriage, token),
+        Ok(())
+    );
+    assert_eq!(
+        service.validate_text_span(tree, short, &carriage, token),
+        Err(OperatorFault::InvalidSpan)
+    );
+
+    let file = PrefixPassInput {
+        tree,
+        source,
+        kind_words: &[101.into(), 102.into()],
+        field_words: &[],
+        text_kinds: &carriage,
+    };
+    let child = NodeCheck {
+        required_kinds: Box::from([LiteralWord(102)]),
+        condition: PrefixCondition::Always,
+        field: prefix_fields::field_always(),
+        must_have_parent: Presence::Present,
+        reads_base_text: Presence::Present,
+        needs_text: Presence::Present,
+        needs_span: Presence::Absent,
+        seed: None,
+    };
+    let root = Position::from(0);
+    assert_eq!(
+        service.eval_node_check(&file, &child, &[], root),
+        EvalOutcome::NoMatch
+    );
+    assert_eq!(
+        service.eval_node_check(&file, &child, &[], token),
+        EvalOutcome::Match
+    );
+    let ctx = GuardEvalCtx {
+        predicates: &[],
+        input: &file,
+        is_own: Presence::Present,
+        limit: 2.into(),
+        has_embedded: Presence::Absent,
+    };
+    let spec = ChildCountSpec {
+        child_check: child.clone(),
+        child_ordinals: Box::new([]),
+    };
+    assert_eq!(
+        service.count_matching_children(&ctx, root, &spec),
+        ChildCountOutcome::Count(1.into())
+    );
+    let mut regs = [root; MAX_PATTERN_REGS];
+    let guards = [PatternGuard::RegNe(PrefixReg(0), PrefixReg(1))];
+    assert_eq!(
+        service.eval_pattern_guards(&ctx, &guards, &[], &regs),
+        EvalOutcome::NoMatch
+    );
+    regs[1] = token;
+    assert_eq!(
+        service.eval_pattern_guards(&ctx, &guards, &[], &regs),
+        EvalOutcome::Match
+    );
+    let pattern = child_pattern(child);
+    assert!(matches!(
+        service.select_rarest_anchor(&pattern, &[], PrefixEpoch(1), Presence::Present, |_| 1
+            .into()),
+        Some(AnchorChoice {
+            plan: AnchorPlan {
+                anchor: PrefixReg(0),
+                ..
+            },
+            ..
+        })
+    ));
+}
+
+fn child_pattern(child: NodeCheck) -> TreePattern {
+    TreePattern {
+        nodes: Box::from([child]),
+        axes: Box::new([]),
+        guards: Box::new([]),
+        checks: Box::new([]),
+        child_counts: Box::new([]),
+        anchors: Box::from([AnchorPlan {
+            anchor: PrefixReg(0),
+            hops: Box::new([]),
+            branch_weight: AnchorWeight(1),
+        }]),
+        emit_regs: Box::from([PrefixReg(0)]),
+        upstream_text_kinds: Box::new([]),
+        upstream_text_fields: Box::new([]),
+        rhs_text_kinds: Box::new([]),
+        rhs_text_fields: Box::new([]),
+        upstream_all_spans: Presence::Absent,
+        rhs_all_spans: Presence::Absent,
+    }
 }

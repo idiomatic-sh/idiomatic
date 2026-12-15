@@ -1,6 +1,8 @@
 //! Observe the actual worker's early exits and request/file frame boundaries.
 use super::service;
+use crate::compare::service::FunctionItems;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::interface::RunServicePort;
@@ -8,6 +10,7 @@ use crate::run::types::{
     ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
 };
 use crate::steps::types::PlanNodeId;
+use crate::stops::service::StopsService;
 use crate::test_streams::all_selected;
 use crate::test_tables::Store;
 use crate::worker_write::interface::WorkerWriteServicePort as _;
@@ -737,4 +740,67 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
     };
     assert_eq!(res_two_again.rows_as_words(), [vec![20, 99]]);
     assert_eq!(work_two.worker.scratch.prepared_shapes.len(), 2_usize);
+}
+
+#[test]
+fn executes_only_the_requested_operation_in_the_requested_frame() {
+    let tree = builder::empty_tree();
+    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let stops = StopsService::new(FunctionItems::all(), builder::prefix(Off, &tree), Off);
+    check_run(&super::factory::new::<Store, Store<true>, _, _, _>(
+        kernels, stops, Off,
+    ));
+}
+
+fn check_run(service: &impl RunServicePort<Store>) {
+    let mut project = test_operations::workload(OperatorName::Project, 2, Off).unwrap();
+    assert_eq!(
+        service.as_of_excluding(
+            &project.plan,
+            project.node,
+            &[],
+            &mut project.worker,
+            &mut project.input,
+            &mut project.context
+        ),
+        Err(OperatorFault::WrongOperation)
+    );
+    assert_eq!(
+        service.run(
+            &project.plan,
+            u32::MAX.into(),
+            &mut project.worker,
+            &mut project.input,
+            &mut project.context
+        ),
+        Err(OperatorFault::NotRun)
+    );
+    assert_eq!(u64::from(service::counts(&project.worker).step_runs), 0);
+    assert_eq!(
+        service.run(
+            &project.plan,
+            project.node,
+            &mut project.worker,
+            &mut project.input,
+            &mut project.context
+        ),
+        Ok(())
+    );
+    assert_eq!(u64::from(service::counts(&project.worker).step_runs), 1);
+    let mut ordered = test_operations::workload(OperatorName::AsOf, 3, Off).unwrap();
+    assert_eq!(
+        service.as_of_excluding(
+            &ordered.plan,
+            ordered.node,
+            &[1.into()],
+            &mut ordered.worker,
+            &mut ordered.input,
+            &mut ordered.context
+        ),
+        Ok(())
+    );
+    let NodeTable::Materialized(output) = service::table(&ordered.worker, ordered.node) else {
+        panic!("as-of must produce a match for each retained key")
+    };
+    assert_eq!(output.rows_as_words(), [[0, 0], [2, 2]]);
 }
