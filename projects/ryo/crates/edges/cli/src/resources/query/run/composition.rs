@@ -26,9 +26,8 @@ use ryo_plan::LowerService;
 use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
+use ryo_programs::BindService;
 use ryo_programs::bind::service::BindEnv;
-use ryo_programs::load::service::LoadEnv;
-use ryo_programs::{BindService, LoadService};
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::{
     CacheOutboundPort, CorpusOutboundPort, LoadOutboundPort, MemoryBudget, MemoryBytes,
@@ -245,21 +244,6 @@ impl<I: Instruments> ryo_plan::lower::interface::MergeSessionsServicePort for Cl
         ))
         .merge()
     }
-}
-
-/// Static [`LoadEnv`] binding parsing, lowering, preparation, terms, and kit `I`.
-#[derive(Debug)]
-struct CliLoad<I, Words>(PhantomData<fn() -> (I, Words)>);
-
-impl<I: Instruments, Words: ryo_language::Dictionaries<Instruments = I>> LoadEnv
-    for CliLoad<I, Words>
-{
-    type Dictionaries = Words;
-    type Parse = ParseService<SharedSyntax<RyoQlSyntaxService<CliSyntax<I>>>, I>;
-    type Lower = SharedLower<LowerService<CliLower<I>>>;
-    type Prepare = CliPrepare<I, Words>;
-    type Terms = TermsService;
-    type Instruments = I;
 }
 
 /// Static [`BindEnv`] binding lowering, preparation, catalog, and kit `I`.
@@ -757,11 +741,12 @@ where
     let language = SharedLanguage(Arc::new(LanguagePortService::new(languages, kit.clone())));
     let tools = build_query_tools(&kit, &registered.dictionaries);
 
-    let loader = LoadService::<CliLoad<I, Words>>::new(
+    let loader = ryo_programs::factory::new(
         ParseService::new(tools.syntax, kit.clone()),
         tools.lower.clone(),
         tools.prepare.clone(),
         TermsService,
+        CatalogService,
         registered.dictionaries.clone(),
         kit.clone(),
     );

@@ -1,4 +1,4 @@
-//! [`LoadOutboundPort`] adapter forwarding each group in order to `ryo_programs::Load`, with optional
+//! [`LoadOutboundPort`] adapter forwarding each group in order to `ryo_programs::load::interface::LoadServicePort`, with optional
 //! fail-closed on-disk `.ryopack` caching.
 
 use super::concepts::frame_codec::service::FrameCodec;
@@ -12,13 +12,15 @@ use crate::outbound::load::types::{
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_programs::{Load, LoadRequest, LoadedRules, PackSource, RuleSource};
+use ryo_programs::{
+    LoadRequest, LoadedRules, PackSource, RuleSource, load::interface::LoadServicePort,
+};
 
-/// Adapter wrapping `ryo_programs::Load` to lower each compatible group in order, optionally
+/// Adapter wrapping `ryo_programs::load::interface::LoadServicePort` to lower each compatible group in order, optionally
 /// caching refusal-free compiled [`ryo_programs::Programs`] on disk as `.ryopack` files.
 #[derive(Debug)]
 pub(super) struct LoadProgramsAdapter<L, I, C> {
-    /// Underlying `ryo_programs::Load` collaborator.
+    /// Underlying `ryo_programs::load::interface::LoadServicePort` collaborator.
     loader: L,
     /// Cache policy state. The uncached adapter stores `()`, the cached adapter holds the resolved state when available.
     cache: C,
@@ -40,7 +42,7 @@ impl<L, I, C> LoadProgramsAdapter<L, I, C> {
 /// Lowers one [`LoadGroup`] through `loader`.
 fn load_uncached<L>(loader: &L, group: &LoadGroup<'_>) -> LoadedRules
 where
-    L: Load,
+    L: LoadServicePort,
 {
     let per_pack_rules: Vec<Vec<RuleSource<'_>>> = group
         .packs
@@ -163,7 +165,7 @@ impl<I: Instruments, K: PackKey<Instruments = I>, P: FrameCodec<Instruments = I>
     }
 }
 
-impl<L: Load, I: Instruments, C: GroupCacheServicePort<I>> LoadOutboundPort
+impl<L: LoadServicePort, I: Instruments, C: GroupCacheServicePort<I>> LoadOutboundPort
     for LoadProgramsAdapter<L, I, C>
 {
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {

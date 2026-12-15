@@ -51,8 +51,7 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{LowerService, lower::types::BindingNumber};
 use ryo_programs::bind::service::BindEnv;
-use ryo_programs::load::service::LoadEnv;
-use ryo_programs::{BindService, BoundPrograms, LoadService, LoadedRules, Programs};
+use ryo_programs::{BindService, BoundPrograms, LoadedRules, Programs};
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::PipelineEnv;
@@ -294,21 +293,6 @@ type SdkPrepare<K, Words> = PrepareService<KernelsService<CompareService<K>, K, 
 /// Concrete cross-file service specialized for the SDK composition root.
 type SdkCrossFileService<K, Words, Trees, Stores, B, CS, M> =
     CrossFileService<SdkCrossFileEnv<K, Words, Trees, Stores, B, CS, M>>;
-
-/// Static [`LoadEnv`] binding parsing, lowering, preparation, terms, and kit `K`.
-#[derive(Debug)]
-struct SdkLoadEnv<K, Words>(PhantomData<(K, Words)>);
-
-impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> LoadEnv
-    for SdkLoadEnv<K, Words>
-{
-    type Dictionaries = Words;
-    type Parse = ParseService<SharedSyntax<RyoQlSyntaxService<SdkSyntaxEnv<K>>>, K>;
-    type Lower = SharedLower<LowerService<SdkLowerEnv<K>>>;
-    type Prepare = SdkPrepare<K, Words>;
-    type Terms = TermsService;
-    type Instruments = K;
-}
 
 /// Static [`BindEnv`] binding lowering, preparation, relation catalog, and kit `K`.
 #[derive(Debug)]
@@ -1216,11 +1200,12 @@ impl<K: Instruments> RunComposer<K> {
         Words: ryo_language::Dictionaries<Instruments = K>,
     {
         let parse = ParseService::new(kernels.syntax.clone(), self.kit.clone());
-        let loader = LoadService::<SdkLoadEnv<K, Words>>::new(
+        let loader = ryo_programs::factory::new(
             parse,
             kernels.lower.clone(),
             kernels.prepare.clone(),
             TermsService,
+            CatalogService,
             workers.dictionaries.clone(),
             self.kit.clone(),
         );

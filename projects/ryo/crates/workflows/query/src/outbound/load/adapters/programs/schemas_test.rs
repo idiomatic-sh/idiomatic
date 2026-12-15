@@ -15,13 +15,13 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    ExpansionService, KindCheckService, LowerEnv, LowerParts, LowerService, TypingService,
+    ExpansionService, KindCheckService, LowerEnv, LowerParts, TypingService,
     lower::types::{RuleId, RuleRole, WrittenText},
 };
 use ryo_programs::ProgramSnapshots as _;
 use ryo_programs::{
-    LinkedLanguage, Load as _, LoadEnv, LoadRequest, LoadService, PackSource, Programs,
-    RelationSupply, RuleSource, Supply,
+    LinkedLanguage, LoadRequest, PackSource, Programs, RelationSupply, RuleSource, Supply,
+    load::interface::LoadServicePort as _,
 };
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
@@ -93,20 +93,6 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for SchemaTestEnv {
         ))
         .merge()
     }
-}
-
-/// Concrete test `LoadEnv` for schema round-trip proofs.
-struct SchemaLoadEnv<D>(std::marker::PhantomData<fn() -> D>);
-
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> LoadEnv
-    for SchemaLoadEnv<D>
-{
-    type Dictionaries = D;
-    type Parse = ParseService<RyoQlSyntaxService<SchemaTestEnv>, Off>;
-    type Lower = LowerService<SchemaTestEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
-    type Terms = TermsService;
-    type Instruments = Off;
 }
 
 /// Input frame and verification identity for one `.ryopack` schema test case.
@@ -190,11 +176,12 @@ fn sample_programs() -> Programs {
         ryo_symbols::factory::new(Off),
         Off,
     );
-    let loader = LoadService::<SchemaLoadEnv<_>>::new(
+    let loader = ryo_programs::factory::new(
         parse,
         lower,
         prepare,
         TermsService,
+        CatalogService,
         ryo_symbols::factory::new(Off),
         Off,
     );

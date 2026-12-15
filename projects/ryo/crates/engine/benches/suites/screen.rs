@@ -449,7 +449,7 @@ where
         ..
     } = kit;
     let programs = build_engine_programs(present);
-    let mut dict = unmeasured.seeded(ryo_programs::load::service::symbols(&programs));
+    let mut dict = unmeasured.seeded(ryo_programs::symbols(&programs));
     let linked = bench_linked_language();
     let workers = [0_u32, 1].map(|ord| WorkerRule {
         rule: RuleOrdinal::from(ord),

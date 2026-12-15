@@ -47,9 +47,9 @@ use ryo_plan::{
 };
 use ryo_programs::{
     Admission, AdmittedRule, Bind, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule,
-    FilledRead, HostFiles, HostSlicing, InputSource, InventoryNeed, LayoutUse, Load, LoadEntry,
+    FilledRead, HostFiles, HostSlicing, InputSource, InventoryNeed, LayoutUse, LoadEntry,
     LoadRequest, LoadedRules, ProgramBase, Programs, RuleCoverage, RuleReads, bound_programs,
-    program_cut, program_emit, programs,
+    load::interface::LoadServicePort, program_cut, program_emit, programs,
 };
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
@@ -1136,7 +1136,7 @@ fn admit_full_planned_rules(plan: &Plan, dict: &mut Dictionary) -> Vec<LoadEntry
 #[derive(Clone, Copy, Default)]
 pub(crate) struct FullProgramsLoad;
 
-impl Load for FullProgramsLoad {
+impl LoadServicePort for FullProgramsLoad {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
         let dict_service = ryo_symbols::factory::new(Off);
         let mut dict = dict_service.layer(&FrozenDictionary::default());

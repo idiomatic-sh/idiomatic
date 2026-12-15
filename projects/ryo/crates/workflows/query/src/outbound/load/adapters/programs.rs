@@ -1,4 +1,4 @@
-//! `ryo_programs::Load` adapter with optional fail-closed on-disk `.ryopack` rule-pack caching.
+//! `ryo_programs::load::interface::LoadServicePort` adapter with optional fail-closed on-disk `.ryopack` rule-pack caching.
 
 mod adapter;
 pub(in crate::outbound::load) mod concepts;

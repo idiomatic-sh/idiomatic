@@ -115,9 +115,9 @@ where
     let root = RootPath::from("/repo".to_owned());
     let projects: [DemoProjectTables; 0] = [];
     let mut answers = FileAnswers::default();
-    let absent = ryo_programs::load::service::absent_word(programs);
+    let absent = ryo_programs::absent_word(programs);
     let mut handover = svc.handover(
-        ryo_programs::load::service::symbols(programs),
+        ryo_programs::symbols(programs),
         AbsentWord::Known(absent),
         &[],
     );
