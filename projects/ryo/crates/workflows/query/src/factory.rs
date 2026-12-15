@@ -31,3 +31,21 @@ where
         crate::application::budget::factory::new(memory, limit, kit)
     }
 }
+
+impl<S: crate::SchedulerOutboundPort, I: instrumentation::Instruments> Query<(S, I)> {
+    /// Dispatch the engine's cross-file jobs through the selected scheduler and recorder.
+    ///
+    /// The concrete service stays inside this workflow.
+    ///
+    /// ```compile_fail,E0603
+    /// use ryo_query::application::spread::service::SpreadService;
+    /// ```
+    #[must_use = "Supply this spread to the cross-file engine."]
+    pub fn spread<T>(self) -> impl ryo_engine::CrossFileSpread<T>
+    where
+        T: ryo_table::Tables,
+    {
+        let (scheduler, instruments) = self.inputs;
+        crate::application::spread::factory::new(scheduler, instruments)
+    }
+}

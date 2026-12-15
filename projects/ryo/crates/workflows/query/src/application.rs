@@ -2,4 +2,4 @@
 
 pub(crate) mod budget;
 pub mod pipeline;
-pub mod spread;
+pub(crate) mod spread;

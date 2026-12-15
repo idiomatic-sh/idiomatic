@@ -1,9 +1,10 @@
-//! Scheduler-backed `CrossFileSpread` adapter bridging `SchedulerOutboundPort` to
-//! `ryo_engine::CrossFileSpread`.
+//! Scheduler-backed cross-file shard dispatch for the query workflow.
 
-pub mod constants;
-pub mod service;
-pub mod types;
+mod constants;
+pub(crate) mod factory;
+pub(crate) mod interface;
+mod service;
+mod types;
 
 #[cfg(test)]
 mod service_test;

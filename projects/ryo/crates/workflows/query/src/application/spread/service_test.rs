@@ -1,6 +1,5 @@
-//! Behavioral proofs for [`super::service::SchedulerCrossFileSpread`].
+//! Behavioral proofs for the scheduler-backed spread.
 
-use super::service::SchedulerCrossFileSpread;
 use crate::outbound::scheduler::factory::rayon as rayon_scheduler;
 use crate::outbound::scheduler::fixtures::fake::{FailingSchedulerFake, SchedulerFake};
 use crate::outbound::scheduler::interface::SchedulerOutboundPort;
@@ -55,7 +54,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::domain::route::service_test::fake_store::Store as MinimalStore;
 
-/// Empty language port for testing `SchedulerCrossFileSpread`.
+/// Empty language port for testing the scheduler-backed spread.
 #[derive(Debug, Default)]
 struct EmptyLanguage;
 
@@ -153,12 +152,12 @@ impl RuleBudget for FailOnNthRuleBudget {
     }
 }
 
-/// Test `CrossFileEnv` wired to `SchedulerCrossFileSpread` and configurable `RuleBudget`.
+/// Test `CrossFileEnv` wired to the scheduler-backed spread and configurable `RuleBudget`.
 struct SpreadTestEnv<S, B>(core::marker::PhantomData<(S, B)>);
 
 impl<S, B> CrossFileEnv for SpreadTestEnv<S, B>
 where
-    S: SchedulerOutboundPort + 'static,
+    S: ryo_engine::CrossFileSpread<MinimalStore> + 'static,
     B: RuleBudget + 'static,
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
@@ -187,7 +186,7 @@ where
     >;
     type Run = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
     type Locate = LocateService<Off>;
-    type Spread = SchedulerCrossFileSpread<S, Recorder>;
+    type Spread = S;
     type Budget = B;
     type Missing = EmptyMissing;
     type Dictionaries = ryo_symbols::DictionaryFactory<Off>;
@@ -195,14 +194,10 @@ where
     type Instruments = Off;
 }
 
-/// Builds a `CrossFileService` over `scheduler`, `budget`, and `recorder`.
-fn build_service_with_budget<S, B>(
-    scheduler: S,
-    budget: B,
-    recorder: Recorder,
-) -> CrossFileService<SpreadTestEnv<S, B>>
+/// Exercise the selected spread and budget through the engine's production entry.
+fn build_service_with_budget<S, B>(spread: S, budget: B) -> CrossFileService<SpreadTestEnv<S, B>>
 where
-    S: SchedulerOutboundPort + 'static,
+    S: ryo_engine::CrossFileSpread<MinimalStore> + 'static,
     B: RuleBudget + 'static,
 {
     let run = RunService::new(
@@ -226,7 +221,7 @@ where
         symbols: SymbolTableService,
         run,
         locate: LocateService::new(Off),
-        spread: SchedulerCrossFileSpread::new(scheduler, recorder),
+        spread,
         budget,
         missing: EmptyMissing,
         projector: ryo_relations::form::service::FormService::new(
@@ -242,11 +237,16 @@ where
 fn build_service<S>(
     scheduler: S,
     recorder: Recorder,
-) -> CrossFileService<SpreadTestEnv<S, UnboundedBudget<Off>>>
+) -> CrossFileService<
+    SpreadTestEnv<impl ryo_engine::CrossFileSpread<MinimalStore>, UnboundedBudget<Off>>,
+>
 where
     S: SchedulerOutboundPort + 'static,
 {
-    build_service_with_budget(scheduler, UnboundedBudget::new(Off), recorder)
+    build_service_with_budget(
+        crate::factory::new((scheduler, recorder)).spread(),
+        UnboundedBudget::new(Off),
+    )
 }
 
 /// Resolve the relation through the same catalog used to shape the prepared base.
@@ -484,7 +484,7 @@ fn run_two_groups<S, B>(
     loaded: &Programs,
 ) -> Result<ryo_engine::CrossFileAnswers<MinimalStore>, CrossFileError>
 where
-    S: SchedulerOutboundPort + 'static,
+    S: ryo_engine::CrossFileSpread<MinimalStore> + 'static,
     B: RuleBudget + 'static,
 {
     let root = RootPath::from("/repo".to_owned());
@@ -607,10 +607,13 @@ fn empty_cross_file_run_completes_cleanly_and_records_points() {
     let snapshot = recorder
         .snapshot()
         .expect("cross-file spread must record balanced instrumentation spans");
-    assert!(
-        !snapshot.threads.is_empty(),
-        "cross-file spread must record at least one point"
-    );
+    let empty = snapshot
+        .threads
+        .values()
+        .filter_map(|thread| thread.points.get("query.spread.cross_file"))
+        .filter_map(|point| point.outcomes.get("empty"))
+        .sum::<u64>();
+    assert_eq!(empty, 1_u64, "empty batches emit one spread outcome");
 
     let failing_service = build_service(FailingSchedulerFake::unavailable(), Recorder::default());
     let run_two = CrossFileRun::<crate::domain::route::types::RequestHosts, EmptyProject> {
@@ -628,13 +631,12 @@ fn empty_cross_file_run_completes_cleanly_and_records_points() {
 }
 
 #[test]
-fn non_empty_two_group_spread_succeeds_deterministically_and_propagates_scheduler_and_shard_errors()
-{
+fn two_groups_keep_request_order_with_rayon_and_serial_schedulers() {
     let loaded = build_two_group_programs();
 
-    // 1. Multi-group success under real 4-worker Rayon pool: verify Completed outcome & order.
     let rayon_rec = Recorder::default();
-    let rayon_sched = rayon_scheduler(WorkersAsked::from(4_u32), rayon_rec.clone());
+    let scheduler_rec = Recorder::default();
+    let rayon_sched = rayon_scheduler(WorkersAsked::from(4_u32), scheduler_rec.clone());
     let rayon_svc = build_service(rayon_sched, rayon_rec.clone());
     let rayon_ans = run_two_groups(&rayon_svc, &loaded).expect("rayon two-group spread succeeds");
     assert_eq!(
@@ -664,10 +666,18 @@ fn non_empty_two_group_spread_succeeds_deterministically_and_propagates_schedule
         .iter()
         .map(|entry| (u32::from(entry.request), u32::from(entry.rule)))
         .collect();
-    assert_eq!(
-        rayon_order, serial_order,
-        "rayon multi-shard merge order must match serial order deterministically"
-    );
+    let expected = [(0_u32, 0_u32), (1_u32, 1_u32)];
+    assert_eq!(rayon_order, expected);
+    assert_eq!(serial_order, expected);
+
+    let scheduler = scheduler_rec.snapshot().expect("balanced scheduler spans");
+    let jobs_in = scheduler
+        .threads
+        .values()
+        .filter_map(|thread| thread.points.get("scheduler.spread"))
+        .filter_map(|point| point.counts.get("jobs_in"))
+        .sum::<u64>();
+    assert_eq!(jobs_in, 2_u64, "the chosen pool receives both shards");
 
     let snap = rayon_rec.snapshot().expect("balanced rayon spread spans");
     let completed = snap
@@ -680,8 +690,11 @@ fn non_empty_two_group_spread_succeeds_deterministically_and_propagates_schedule
         completed, 1_u64,
         "non-empty spread must record query.spread.cross_file completed=1 (not empty)"
     );
+}
 
-    // 2. Failing scheduler on non-empty groups returns CrossFileError::WorkersFailed.
+#[test]
+fn scheduler_failure_reports_workers_failed() {
+    let loaded = build_two_group_programs();
     let fail_sched_rec = Recorder::default();
     let fail_sched_svc = build_service(FailingSchedulerFake::unavailable(), fail_sched_rec.clone());
     let sched_err = run_two_groups(&fail_sched_svc, &loaded)
@@ -703,13 +716,18 @@ fn non_empty_two_group_spread_succeeds_deterministically_and_propagates_schedule
         sched_failed, 1_u64,
         "scheduler failure must record query.spread.cross_file failed=1"
     );
+}
 
-    // 3. Per-shard Err from a failing RuleBudget propagates cleanly and records failed=1.
+#[test]
+fn shard_failure_preserves_the_budget_error() {
+    let loaded = build_two_group_programs();
     let shard_err_rec = Recorder::default();
     let shard_err_svc = build_service_with_budget(
-        SchedulerFake::with_workers(WorkerCount::from(2_u32)),
+        super::factory::new(
+            SchedulerFake::with_workers(WorkerCount::from(2_u32)),
+            shard_err_rec.clone(),
+        ),
         FailOnNthRuleBudget::new(1_usize),
-        shard_err_rec.clone(),
     );
     let shard_err = run_two_groups(&shard_err_svc, &loaded)
         .expect_err("failing shard budget must propagate CrossFileError");
@@ -828,11 +846,9 @@ fn bounded_cross_file_shards_cap_concurrency_and_match_serial_deterministically(
     let (serial_order, _serial_rec) = run_six_groups_with_workers(&loaded, 1_u32);
     let (parallel_order, parallel_rec) = run_six_groups_with_workers(&loaded, 10_u32);
 
-    assert_eq!(serial_order.len(), 6_usize);
-    assert_eq!(
-        serial_order, parallel_order,
-        "10w bounded cross-file spread must match 1w deterministically"
-    );
+    let expected: [(u32, u32); 6] = [(0, 0), (1, 1), (2, 0), (3, 1), (4, 0), (5, 1)];
+    assert_eq!(serial_order, expected);
+    assert_eq!(parallel_order, expected);
 
     let snap = parallel_rec.snapshot().expect("balanced 10w spans");
     let shards_in: u64 = snap
@@ -842,8 +858,7 @@ fn bounded_cross_file_shards_cap_concurrency_and_match_serial_deterministically(
         .filter_map(|point_snap| point_snap.counts.get("shards_in"))
         .sum();
     assert_eq!(
-        shards_in,
-        u64::try_from(super::constants::MAX_CROSS_FILE_SHARDS).unwrap_or(u64::MAX),
-        "6 groups on 10 workers must cap shards_in at MAX_CROSS_FILE_SHARDS"
+        shards_in, 2_u64,
+        "6 groups on 10 workers must use two shards"
     );
 }

@@ -34,10 +34,8 @@ use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry, Programs,
     RuleCoverage, programs,
 };
-use ryo_query::application::spread::service::SchedulerCrossFileSpread;
 use ryo_query::domain::route::types::RequestHosts;
 use ryo_query::outbound::scheduler::factory::rayon as rayon_scheduler;
-use ryo_query::outbound::scheduler::interface::SchedulerOutboundPort;
 use ryo_query::outbound::scheduler::types::WorkersAsked;
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService, catalog::interface::Catalog as _,
@@ -272,13 +270,12 @@ impl ryo_engine::CrossFileSource for ReplayEmptyProject {
     }
 }
 
-/// `CrossFileEnv` wiring `SchedulerCrossFileSpread`.
-struct ReplaySpreadEnv<S, I>(PhantomData<(S, I)>);
+/// `CrossFileEnv` wiring the scheduler-backed spread.
+struct ReplaySpreadEnv<S>(PhantomData<S>);
 
-impl<S, I> CrossFileEnv for ReplaySpreadEnv<S, I>
+impl<S> CrossFileEnv for ReplaySpreadEnv<S>
 where
-    S: SchedulerOutboundPort + 'static,
-    I: Instruments,
+    S: ryo_engine::CrossFileSpread<ReplayStore> + 'static,
 {
     type Trees = ryo_tree::FileTreeFactory<InnerOff>;
     type Dictionaries = ryo_symbols::DictionaryFactory<InnerOff>;
@@ -312,7 +309,7 @@ where
         InnerOff,
     >;
     type Locate = LocateService<InnerOff>;
-    type Spread = SchedulerCrossFileSpread<S, I>;
+    type Spread = S;
     type Budget = UnboundedBudget<InnerOff>;
     type Missing = ReplayMissing;
     type Instruments = InnerOff;
@@ -328,7 +325,7 @@ pub(crate) struct SpreadState<I> {
     kit: I,
 }
 
-/// Replay case for `SchedulerCrossFileSpread`.
+/// Replay case for the scheduler-backed spread.
 pub(crate) struct SpreadReplay<I>(PhantomData<I>);
 
 /// Builds the two scan bindings used by the replay cross-file spread case.
@@ -435,7 +432,7 @@ where
         // starts receive before spread and finishes cross_file after it. Keep both outside
         // the component clock. The workflow points test covers the shared recorder path.
         let sched = rayon_scheduler(WorkersAsked::from(2_u32), state.kit.clone());
-        let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_, I>> {
+        let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_>> {
             language: ryo_language::LanguagePortService::new(
                 ryo_language::Languages::default(),
                 InnerOff,
@@ -454,7 +451,7 @@ where
                 InnerOff,
             ),
             locate: LocateService::new(InnerOff),
-            spread: SchedulerCrossFileSpread::new(sched, state.kit.clone()),
+            spread: ryo_query::factory::new((sched, state.kit.clone())).spread(),
             budget: UnboundedBudget::new(InnerOff),
             missing: ReplayMissing,
             projector: ryo_relations::form::service::FormService::new(

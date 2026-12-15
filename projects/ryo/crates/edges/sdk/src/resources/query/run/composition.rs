@@ -62,8 +62,8 @@ use ryo_query::{
     CacheOutboundPort, CorpusOutboundPort, LoadOutboundPort, MemoryBudget, MemoryOutboundPort,
     Message, PathGlobsError, PathGlobsOutboundPort, Port, QueryEnv, QueryError, QueryPorts,
     QueryReport, QueryRequest, ReadFailure, Refusal, RefusalOutboundPort, RequestHosts, RoundTally,
-    RowsEnv, RowsError, RowsPorts, RunReport, RunRequest, SchedulerCrossFileSpread, SchedulerError,
-    SchedulerOutboundPort, SessionReportOutboundPort, SkippedDirectories, WorkerCount,
+    RowsEnv, RowsError, RowsPorts, RunReport, RunRequest, SchedulerError, SchedulerOutboundPort,
+    SessionReportOutboundPort, SkippedDirectories, WorkerCount,
 };
 use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
@@ -385,7 +385,7 @@ impl<K: Instruments> ScanEnv for SdkScanEnv<K> {
     type Instruments = K;
 }
 
-/// Static [`CrossFileEnv`] parameterized over kit `K`, rule budget `B`, closed-spread scheduler
+/// Static [`CrossFileEnv`] parameterized over kit `K`, rule budget `B`, cross-file spread
 /// `CS`, and missing-contribution resolver `M`.
 #[derive(Debug)]
 struct SdkCrossFileEnv<K, B, CS, M> {
@@ -393,8 +393,8 @@ struct SdkCrossFileEnv<K, B, CS, M> {
     kit: PhantomData<K>,
     /// Rule budget type marker.
     budget: PhantomData<B>,
-    /// Closed-spread scheduler type marker.
-    scheduler: PhantomData<CS>,
+    /// Cross-file spread type marker.
+    spread: PhantomData<CS>,
     /// Missing-contribution resolver type marker.
     missing: PhantomData<M>,
 }
@@ -403,7 +403,7 @@ impl<K, B, CS, M> CrossFileEnv for SdkCrossFileEnv<K, B, CS, M>
 where
     K: Instruments,
     B: RuleBudget,
-    CS: SchedulerOutboundPort,
+    CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
     M: MissingContribution,
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
@@ -430,7 +430,7 @@ where
     type Projector = SdkProjector<Self::Instruments>;
     type Run = SdkRun<K>;
     type Locate = LocateService<K>;
-    type Spread = SchedulerCrossFileSpread<CS, K>;
+    type Spread = CS;
     type Budget = B;
     type Missing = M;
     type Instruments = K;
@@ -630,8 +630,8 @@ struct SdkQueryEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf> {
     budget: PhantomData<B>,
     /// Worker scheduler type marker.
     scheduler: PhantomData<S>,
-    /// Closed cross-file scheduler type marker.
-    closed_scheduler: PhantomData<CS>,
+    /// Cross-file spread type marker.
+    spread: PhantomData<CS>,
     /// Corpus port type marker.
     corpus: PhantomData<Co>,
     /// Missing-contribution resolver type marker.
@@ -654,7 +654,7 @@ where
     K: Instruments,
     B: RuleBudget,
     S: SchedulerOutboundPort,
-    CS: SchedulerOutboundPort,
+    CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
     Co: CorpusOutboundPort,
     M: MissingContribution,
     Ld: LoadOutboundPort,
@@ -685,8 +685,8 @@ struct SdkRowsEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem> {
     budget: PhantomData<B>,
     /// Worker scheduler type marker.
     scheduler: PhantomData<S>,
-    /// Closed cross-file scheduler type marker.
-    closed_scheduler: PhantomData<CS>,
+    /// Cross-file spread type marker.
+    spread: PhantomData<CS>,
     /// Corpus port type marker.
     corpus: PhantomData<Co>,
     /// Missing-contribution resolver type marker.
@@ -711,7 +711,7 @@ where
     K: Instruments,
     B: RuleBudget,
     S: SchedulerOutboundPort,
-    CS: SchedulerOutboundPort,
+    CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
     Co: CorpusOutboundPort,
     M: MissingContribution,
     Ld: LoadOutboundPort,
@@ -761,7 +761,7 @@ where
     K: Instruments,
     B: RuleBudget,
     S: SchedulerOutboundPort,
-    CS: SchedulerOutboundPort,
+    CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
     M: MissingContribution,
 {
     /// Constructed per-file scan engine.
@@ -791,7 +791,7 @@ where
     K: Instruments,
     B: RuleBudget,
     S: SchedulerOutboundPort + Clone,
-    CS: SchedulerOutboundPort,
+    CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
     M: MissingContribution,
     C: Clone,
 {
@@ -812,7 +812,7 @@ where
 }
 
 /// Supplied collaborators handed into the single [`compose`] function.
-pub(crate) struct QueryRunParts<K, B, S, M, Ld, Pg, C, R, Rf>
+pub(crate) struct QueryRunParts<K, B, S, CS, M, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
 {
@@ -828,8 +828,8 @@ where
     budget: B,
     /// File-scan worker scheduler.
     scheduler: S,
-    /// Requested closed cross-file worker count (clamped against `connections.host_workers()`).
-    closed_workers: WorkerCount,
+    /// Cross-file spread bound to the selected closed-worker pool.
+    spread: CS,
     /// Constructed rule-group loader port.
     load: SharedLoad<Ld>,
     /// Constructed path glob matcher port.
@@ -846,28 +846,22 @@ where
     kit: K,
 }
 
-/// Concrete closed-spread scheduler alias returned by [`compose`].
+/// Worker pool selected for closed cross-file queries.
 type SdkClosedScheduler<S, K> = ClosedSpreadScheduler<S, SequentialScheduler<K>>;
 
-/// Concrete composed parts alias returned by [`compose`].
-type SdkComposed<K, B, S, M, Ld, Pg, C, R, Rf> =
-    ComposedParts<K, B, S, SdkClosedScheduler<S, K>, M, Ld, Pg, C, R, Rf>;
-
-/// Single composition function wiring the scan and cross-file services once from its supplied
-/// connections and ports (shared by `Linter` and `Runner`).
-pub(crate) fn compose<K, B, S, M, Ld, Pg, C, R, Rf>(
-    connections: QueryRunConnections,
-    parts: QueryRunParts<K, B, S, M, Ld, Pg, C, R, Rf>,
-) -> SdkComposed<K, B, S, M, Ld, Pg, C, R, Rf>
+/// Wire the scan and cross-file services from the ports chosen by the SDK.
+pub(crate) fn compose<K, B, S, CS, M, Ld, Pg, C, R, Rf>(
+    parts: QueryRunParts<K, B, S, CS, M, Ld, Pg, C, R, Rf>,
+) -> ComposedParts<K, B, S, CS, M, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
     B: RuleBudget,
-    S: SchedulerOutboundPort + Clone,
+    S: SchedulerOutboundPort,
+    CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
     M: MissingContribution,
 {
     let kit = parts.kit;
     let kernels = parts.kernels;
-    let composer = RunComposer::new(connections, kit.clone());
 
     let bind = BindService::<SdkBindEnv<K>>::new(
         kernels.lower,
@@ -907,7 +901,6 @@ where
         trees: parts.workers.trees.clone(),
         instruments: kit.clone(),
     })));
-    let closed_scheduler = composer.select_closed_scheduler(parts.closed_workers, &parts.scheduler);
     let cross_file = SharedCrossFile(Arc::new(
         CrossFileService::<SdkCrossFileEnv<K, B, _, M>>::new(CrossFileParts {
             populations: ryo_engine::ProjectPopulationFactory::default(),
@@ -919,7 +912,7 @@ where
             symbols: SymbolTableService,
             run: kernels.run,
             locate,
-            spread: SchedulerCrossFileSpread::new(closed_scheduler, kit.clone()),
+            spread: parts.spread,
             budget: parts.budget,
             missing: parts.missing,
             projector: ryo_relations::form::service::FormService::new(
@@ -1140,7 +1133,7 @@ impl<K: Instruments> RunComposer<K> {
     where
         B: RuleBudget,
         S: SchedulerOutboundPort + Clone,
-        CS: SchedulerOutboundPort,
+        CS: ryo_engine::CrossFileSpread<<SdkStores<K> as ryo_table::StoreFactory>::Store>,
         Co: CorpusOutboundPort,
         M: MissingContribution,
         Ld: LoadOutboundPort,
@@ -1207,25 +1200,23 @@ impl<K: Instruments> RunComposer<K> {
             path_globs,
         } = self.build_shared_ports(&kernels, &language, shared_cache.pack_cache(), &workers);
 
-        let parts = compose(
-            self.connections,
-            QueryRunParts {
-                workers,
-                kernels,
-                stores,
-                missing,
-                budget: UnboundedBudget::new(self.kit.clone()),
-                scheduler,
-                closed_workers,
-                load,
-                path_globs,
-                refusal,
-                language,
-                cache: shared_cache.clone(),
-                session_report: report,
-                kit: self.kit.clone(),
-            },
-        );
+        let closed_scheduler = self.select_closed_scheduler(closed_workers, &scheduler);
+        let parts = compose(QueryRunParts {
+            workers,
+            kernels,
+            stores,
+            missing,
+            budget: UnboundedBudget::new(self.kit.clone()),
+            scheduler,
+            spread: ryo_query::factory::new((closed_scheduler, self.kit.clone())).spread(),
+            load,
+            path_globs,
+            refusal,
+            language,
+            cache: shared_cache.clone(),
+            session_report: report,
+            kit: self.kit.clone(),
+        });
 
         let given_corpus = ryo_query::outbound::corpus::factory::memory(
             Vec::new(),
@@ -1453,30 +1444,31 @@ where
             .unwrap_or_else(|| RootPath::from(request.root.to_string_lossy().into_owned()));
         let corpus = RoundDiskCorpus::new(root_key, self.disk_factory.clone());
 
-        let cross_file = SharedCrossFile(Arc::new(CrossFileService::<
-            SdkCrossFileEnv<K, _, SdkClosedScheduler<S, K>, F>,
-        >::new(CrossFileParts {
-            populations: ryo_engine::ProjectPopulationFactory::default(),
-            language: self.language.clone(),
-            stores: self.stores.clone(),
-            catalog: CatalogService,
-            description: DescriptionService,
-            operators: self.operators.clone(),
-            symbols: SymbolTableService,
-            run: self.run.clone(),
-            locate: self.locate.clone(),
-            spread: SchedulerCrossFileSpread::new(self.closed_scheduler.clone(), self.kit.clone()),
-            budget: resident_budget,
-            missing: self.missing.clone(),
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(self.kit.clone()),
-                ryo_relations::row_writer::service::RowWriterService::new(self.kit.clone()),
-                self.kit.clone(),
-            ),
-            dictionaries: self.workers.dictionaries.clone(),
-            trees: self.workers.trees.clone(),
-            instruments: self.kit.clone(),
-        })));
+        let cross_file = SharedCrossFile(Arc::new(
+            CrossFileService::<SdkCrossFileEnv<K, _, _, F>>::new(CrossFileParts {
+                populations: ryo_engine::ProjectPopulationFactory::default(),
+                language: self.language.clone(),
+                stores: self.stores.clone(),
+                catalog: CatalogService,
+                description: DescriptionService,
+                operators: self.operators.clone(),
+                symbols: SymbolTableService,
+                run: self.run.clone(),
+                locate: self.locate.clone(),
+                spread: ryo_query::factory::new((self.closed_scheduler.clone(), self.kit.clone()))
+                    .spread(),
+                budget: resident_budget,
+                missing: self.missing.clone(),
+                projector: ryo_relations::form::service::FormService::new(
+                    ryo_relations::cells::service::RowEncoder::new(self.kit.clone()),
+                    ryo_relations::row_writer::service::RowWriterService::new(self.kit.clone()),
+                    self.kit.clone(),
+                ),
+                dictionaries: self.workers.dictionaries.clone(),
+                trees: self.workers.trees.clone(),
+                instruments: self.kit.clone(),
+            }),
+        ));
 
         let rows = ryo_query::inbound::use_cases::rows::use_case::RowsUseCaseImpl::<
             SdkRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _>,

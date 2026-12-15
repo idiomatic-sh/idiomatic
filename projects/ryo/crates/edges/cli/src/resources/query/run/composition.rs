@@ -31,8 +31,8 @@ use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::{
     CacheOutboundPort, CorpusOutboundPort, LoadOutboundPort, MemoryBudget, MemoryBytes,
     MemoryOutboundPort, Message, PathGlobsOutboundPort, Port, ReadFailure, RefusalOutboundPort,
-    RequestHosts, RowsEnv, RowsError, RowsPorts, SchedulerCrossFileSpread, SchedulerOutboundPort,
-    SessionReportOutboundPort, SkippedDirectories, WorkerCount, WorkersAsked,
+    RequestHosts, RowsEnv, RowsError, RowsPorts, SchedulerOutboundPort, SessionReportOutboundPort,
+    SkippedDirectories, WorkerCount, WorkersAsked,
 };
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{
@@ -44,7 +44,6 @@ use ryo_ryoql::{CheckService, NamedRelationSchema, ParseService, SyntaxService};
 use ryo_store::{ColumnPoolService, PackedTable, Stores};
 use ryo_table::{ColumnName, ShapeColumn};
 use ryo_tree::LocateService;
-use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 
 use super::connections::{
     CliHeadings, CliMissingContribution, CliOpeners, CliRefusal, FixedBudgetMemory, SharedCheck,
@@ -302,24 +301,24 @@ impl<I: Instruments> ScanEnv for CliScanEnv<I> {
     type Instruments = I;
 }
 
-/// Static [`CrossFileEnv`] parameterized over kit `I`, budget `B`, shared scheduler `S`, and
+/// Static [`CrossFileEnv`] parameterized over kit `I`, budget `B`, spread `Sp`, and
 /// missing-contribution corpus `Co`.
-pub(crate) struct CliCrossFileEnv<I, B, S, Co> {
+struct CliCrossFileEnv<I, B, Sp, Co> {
     /// Measuring kit marker.
     kit: PhantomData<fn() -> I>,
     /// Per-rule resident budget marker.
     budget: PhantomData<fn() -> B>,
-    /// Shared scheduler marker.
-    scheduler: PhantomData<fn() -> S>,
+    /// Cross-file spread marker.
+    spread: PhantomData<fn() -> Sp>,
     /// Missing-contribution disk corpus marker.
     corpus: PhantomData<fn() -> Co>,
 }
 
-impl<I, B, S, Co> CrossFileEnv for CliCrossFileEnv<I, B, S, Co>
+impl<I, B, Sp, Co> CrossFileEnv for CliCrossFileEnv<I, B, Sp, Co>
 where
     I: Instruments,
     B: RuleBudget,
-    S: SchedulerOutboundPort,
+    Sp: ryo_engine::CrossFileSpread<<CliStores<I> as ryo_table::StoreFactory>::Store>,
     Co: CorpusOutboundPort,
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
@@ -346,20 +345,22 @@ where
     type Projector = CliProjector<Self::Instruments>;
     type Run = CliRun<I>;
     type Locate = LocateService<I>;
-    type Spread = SchedulerCrossFileSpread<SharedScheduler<S>, I>;
+    type Spread = Sp;
     type Budget = B;
     type Missing = CliMissingContribution<I, Co>;
     type Instruments = I;
 }
 
 /// Static [`RowsEnv`] binding every composed collaborator for `query run`.
-pub(crate) struct CliRowsEnv<I, B, S, Co, Ld, Pg, C, R, Rf, Mem> {
+struct CliRowsEnv<I, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem> {
     /// Measuring kit marker.
     kit: PhantomData<fn() -> I>,
     /// Rule budget marker.
     budget: PhantomData<fn() -> B>,
     /// Shared scheduler marker.
     scheduler: PhantomData<fn() -> S>,
+    /// Cross-file spread marker.
+    spread: PhantomData<fn() -> Sp>,
     /// Disk corpus marker.
     corpus: PhantomData<fn() -> Co>,
     /// Rule loader marker.
@@ -376,11 +377,13 @@ pub(crate) struct CliRowsEnv<I, B, S, Co, Ld, Pg, C, R, Rf, Mem> {
     memory: PhantomData<fn() -> Mem>,
 }
 
-impl<I, B, S, Co, Ld, Pg, C, R, Rf, Mem> RowsEnv for CliRowsEnv<I, B, S, Co, Ld, Pg, C, R, Rf, Mem>
+impl<I, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem> RowsEnv
+    for CliRowsEnv<I, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem>
 where
     I: Instruments,
     B: RuleBudget,
     S: SchedulerOutboundPort,
+    Sp: ryo_engine::CrossFileSpread<<CliStores<I> as ryo_table::StoreFactory>::Store>,
     Co: CorpusOutboundPort,
     Ld: LoadOutboundPort,
     Pg: PathGlobsOutboundPort,
@@ -389,7 +392,7 @@ where
     Rf: RefusalOutboundPort,
     Mem: MemoryOutboundPort,
 {
-    type CrossFile = CrossFileService<CliCrossFileEnv<I, B, S, Co>>;
+    type CrossFile = CrossFileService<CliCrossFileEnv<I, B, Sp, Co>>;
     type Scan = ScanService<CliScanEnv<I>>;
     type Language = SharedLanguage<LanguagePortService<I>>;
     type Load = Ld;
@@ -640,20 +643,7 @@ pub(crate) fn build_ports<I, S>(
     registered: &crate::languages::Registered<I>,
     pool: Pool<S>,
 ) -> Result<
-    RowsPorts<
-        CliRowsEnv<
-            I,
-            impl RuleBudget + 'static,
-            S,
-            impl CorpusOutboundPort + 'static,
-            impl LoadOutboundPort + 'static,
-            impl PathGlobsOutboundPort + 'static,
-            impl CacheOutboundPort + 'static,
-            impl SessionReportOutboundPort + 'static,
-            CliRefusal<impl ValidateUseCase + 'static>,
-            impl MemoryOutboundPort + 'static,
-        >,
-    >,
+    RowsPorts<impl RowsEnv<Instruments = I, Scheduler = SharedScheduler<S>> + use<I, S>>,
     RowsError,
 >
 where
@@ -716,7 +706,7 @@ where
     );
 
     let shared_scheduler = SharedScheduler(pool.scheduler);
-    let cross_file = CrossFileService::<CliCrossFileEnv<I, _, S, _>>::new(CrossFileParts {
+    let cross_file = CrossFileService::<CliCrossFileEnv<I, _, _, _>>::new(CrossFileParts {
         populations: ryo_engine::ProjectPopulationFactory::default(),
         language: language.clone(),
         stores,
@@ -726,7 +716,7 @@ where
         symbols: SymbolTableService,
         run: tools.run,
         locate,
-        spread: SchedulerCrossFileSpread::new(shared_scheduler.clone(), kit.clone()),
+        spread: ryo_query::factory::new((shared_scheduler.clone(), kit.clone())).spread(),
         budget: resident_budget,
         missing: CliMissingContribution {
             skipped: settings.skipped.clone(),
@@ -745,7 +735,7 @@ where
         instruments: kit.clone(),
     });
 
-    Ok(RowsPorts {
+    Ok(RowsPorts::<CliRowsEnv<I, _, S, _, _, _, _, _, _, _, _>> {
         scan,
         cross_file,
         language,

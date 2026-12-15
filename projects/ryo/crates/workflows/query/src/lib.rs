@@ -17,7 +17,6 @@ pub use application::pipeline::types::{
     CaseSource, Corpus, CorpusQueryRequest as QueryRequest, NamedQuery, Port, QueryCount,
     QueryOutcome, QueryPoint, QueryReport, Unread, Unreadable,
 };
-pub use application::spread::service::SchedulerCrossFileSpread;
 pub use domain::admit::types::{
     FlagState, HostCell, HostNumber, HostRelation, HostRow, HostRowNumber, HostText,
     ObservationBinding, ParameterCell, ParameterNumber, ParameterNumbers, ParameterTable,

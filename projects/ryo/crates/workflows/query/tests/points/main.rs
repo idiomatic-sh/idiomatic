@@ -40,7 +40,6 @@ use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, Load, LoadEntry,
     LoadRequest, LoadedRules, RefusedRule, RuleCoverage, RuleRefusal, programs,
 };
-use ryo_query::application::spread::service::SchedulerCrossFileSpread;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::use_case::{QueryEnv, QueryPorts, QueryUseCaseImpl};
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
@@ -884,7 +883,7 @@ fn build_query_use_case(
     Measured(uc)
 }
 
-/// Minimal `FileProject` double for direct `SchedulerCrossFileSpread` invocation.
+/// Minimal `FileProject` double for direct the scheduler-backed spread invocation.
 struct EmptyProject(ProjectSearchScope);
 
 impl FileProject for EmptyProject {
@@ -905,10 +904,10 @@ impl ryo_engine::CrossFileSource for EmptyProject {
     }
 }
 
-/// `CrossFileEnv` wiring `SchedulerCrossFileSpread` directly.
+/// `CrossFileEnv` wiring the scheduler-backed spread directly.
 struct SpreadEnv<S>(core::marker::PhantomData<S>);
 
-impl<S: ryo_query::SchedulerOutboundPort + 'static> CrossFileEnv for SpreadEnv<S> {
+impl<S: ryo_engine::CrossFileSpread<PointsStore> + 'static> CrossFileEnv for SpreadEnv<S> {
     type Populations = ryo_engine::ProjectPopulationFactory<
         ryo_engine::ProjectPopulationService<
             Self::Language,
@@ -937,13 +936,13 @@ impl<S: ryo_query::SchedulerOutboundPort + 'static> CrossFileEnv for SpreadEnv<S
         TestInstruments,
     >;
     type Locate = LocateService<TestInstruments>;
-    type Spread = SchedulerCrossFileSpread<S, TestInstruments>;
+    type Spread = S;
     type Budget = UnboundedBudget<TestInstruments>;
     type Missing = PointsMissing;
     type Instruments = TestInstruments;
 }
 
-/// Exercises `SchedulerCrossFileSpread` through `CrossFileService::cross_file` to trigger `query.spread.cross_file`.
+/// Exercises the scheduler-backed spread through `CrossFileService::cross_file` to trigger `query.spread.cross_file`.
 fn exercise_spread_point(kit: &TestInstruments) {
     let sched = rayon_scheduler(WorkersAsked::from(2_u32), kit.clone());
     let service = CrossFileService::new(CrossFileParts::<SpreadEnv<_>> {
@@ -964,7 +963,7 @@ fn exercise_spread_point(kit: &TestInstruments) {
             kit.clone(),
         ),
         locate: LocateService::new(kit.clone()),
-        spread: SchedulerCrossFileSpread::new(sched, kit.clone()),
+        spread: ryo_query::factory::new((sched, kit.clone())).spread(),
         budget: UnboundedBudget::new(kit.clone()),
         missing: PointsMissing,
         projector: ryo_relations::FormService::new(

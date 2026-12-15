@@ -7,7 +7,7 @@ use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
 };
 
-/// Measuring points recorded by [`super::service::SchedulerCrossFileSpread`].
+/// Measuring points recorded by the spread service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum SpreadPoint {
     /// One `CrossFileSpread::spread` invocation.
@@ -22,7 +22,7 @@ impl From<SpreadPoint> for PointName {
     }
 }
 
-/// Count names recorded by [`super::service::SchedulerCrossFileSpread`].
+/// Count names recorded by the spread service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum SpreadCount {
     /// Number of cross-file shards dispatched.
