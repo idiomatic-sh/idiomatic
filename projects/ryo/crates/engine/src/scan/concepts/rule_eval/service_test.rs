@@ -25,6 +25,7 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{LanguageNumber, SourcePath};
+use ryo_operators::Run;
 use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_operators::completeness::types::AbsenceSensitivity;
 use ryo_operators::prefix::interface::PrefixServicePort as _;
@@ -734,6 +735,11 @@ fn the_selected_node_worker_reads_the_active_plan_dictionary_and_tree() {
         ),
         Off,
     );
+    let (plan, _anti) = prepare_antijoin_plan(PlanInput::Relation(1_u32.into()));
+    assert_eq!(
+        Run::<TestStore>::prefix(&runner).has_matchers(&plan),
+        Presence::Absent
+    );
     let service = super::factory::new(
         CompletenessParts {
             runner,
@@ -770,7 +776,4 @@ fn check(service: &impl RuleEvalServicePort<TestStore, Off>) {
         [1.into()]
     );
     assert_eq!(service.child_rows(columns, 1.into()).count(), 0);
-
-    let (plan, _anti) = prepare_antijoin_plan(PlanInput::Relation(1_u32.into()));
-    assert_eq!(service.prefix().has_matchers(&plan), Presence::Absent);
 }

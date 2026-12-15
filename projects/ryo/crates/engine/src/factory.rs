@@ -27,7 +27,7 @@ use crate::{
 use instrumentation::Instruments;
 use ryo_language::{LanguagePort, SymbolTable};
 use ryo_operators::completeness::interface::CompletenessServicePort;
-use ryo_operators::{CompareServicePort, OperatorCatalog};
+use ryo_operators::{CompareServicePort, OperatorCatalog, Run as _};
 use ryo_relations::catalog::interface::Catalog;
 use ryo_relations::description::interface::Description;
 use ryo_relations::form::interface::ProjectRows;
@@ -243,6 +243,7 @@ impl<T> SelectionServicePort for SelectionService<T> {
             instruments.clone(),
         );
         let reader = TreesServicePort::lookup(&trees);
+        let prefix = completeness.runner.prefix().clone();
         let nodes = rule_eval::factory::new(
             completeness,
             dictionaries.clone(),
@@ -253,6 +254,7 @@ impl<T> SelectionServicePort for SelectionService<T> {
         let evaluation = evaluation::factory::new(
             pass,
             nodes,
+            prefix,
             dictionaries,
             table,
             reader.clone(),

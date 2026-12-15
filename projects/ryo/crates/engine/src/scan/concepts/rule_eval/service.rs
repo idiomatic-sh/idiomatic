@@ -763,11 +763,6 @@ where
     Tab: TableServicePort,
     Lookup: TreeLookupServicePort,
 {
-    type Prefix = <Runner as Run<S>>::Prefix;
-    fn prefix(&self) -> &Self::Prefix {
-        self.completeness.runner.prefix()
-    }
-    /// Resolve a crossing key in this worker's dictionary.
     fn find_word(&self, words: &Dictionary, key: TextBytes<'_>) -> TextLookup {
         self.catalog_words.relations.dictionaries.find(words, key)
     }

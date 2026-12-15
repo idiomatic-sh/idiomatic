@@ -374,16 +374,12 @@ fn carry_outcome_for_complete_partial_and_refused_frontiers() {
 }
 
 /// A second node factory that records the requested operation without running an operator.
-struct RefusingNodes<'a, D, Prefix>(&'a RefCell<Vec<&'static str>>, D, Prefix);
+struct RefusingNodes<'a, D>(&'a RefCell<Vec<&'static str>>, D);
 struct RefusingWorker<'a>(&'a RefCell<Vec<&'static str>>);
 
-impl<Prefix: PrefixServicePort, D: InternServicePort<Instruments = Off>>
-    RuleEvalServicePort<TestStore, Off> for RefusingNodes<'_, D, Prefix>
+impl<D: InternServicePort<Instruments = Off>> RuleEvalServicePort<TestStore, Off>
+    for RefusingNodes<'_, D>
 {
-    type Prefix = Prefix;
-    fn prefix(&self) -> &Self::Prefix {
-        &self.2
-    }
     fn child_rows<'a>(
         &self,
         _: &'a FileColumns,
@@ -404,12 +400,12 @@ impl<Prefix: PrefixServicePort, D: InternServicePort<Instruments = Off>>
         'f: 'a;
 }
 
-impl<'a, 'f, F: FactAccess, Loc, D: InternServicePort<Instruments = Off>, Prefix: PrefixServicePort>
-    NodeWorkerServicePort<'a, 'f, RefusingNodes<'_, D, Prefix>, TestStore, F, Loc, Off>
+impl<'a, 'f, F: FactAccess, Loc, D: InternServicePort<Instruments = Off>>
+    NodeWorkerServicePort<'a, 'f, RefusingNodes<'_, D>, TestStore, F, Loc, Off>
     for RefusingWorker<'a>
 {
     fn new(
-        factory: &'a RefusingNodes<'_, D, Prefix>,
+        factory: &'a RefusingNodes<'_, D>,
         ctx: &'a NodeEvalContext<'a, TestStore>,
         _worker_group: &'a mut GroupWorkerState<TestStore>,
         lent: &'a mut Option<LentFile<'f, F>>,
@@ -731,10 +727,6 @@ fn screened_rules_bypass_both_node_factories_and_each_outcome_is_counted_once() 
     ));
     assert_eq!(calls.load(Ordering::Relaxed), 2);
     let recorded = RefCell::default();
-    check_dispatch(RefusingNodes(
-        &recorded,
-        ryo_symbols::factory::new(Off),
-        ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
-    ));
+    check_dispatch(RefusingNodes(&recorded, ryo_symbols::factory::new(Off)));
     assert_eq!(recorded.into_inner(), ["local", "cut"]);
 }

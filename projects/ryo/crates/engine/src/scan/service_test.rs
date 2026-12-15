@@ -400,9 +400,10 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
         table.clone(),
         Off,
     );
+    let prefix = ryo_operators::factory::new(Off, trees.lookup().clone()).prefix();
     let nodes = rule_eval::factory::new(
         CompletenessParts {
-            runner: StubRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
+            runner: StubRun(prefix.clone()),
             operators: test_catalog(),
             classifier: crate::completeness::factory::new(Off),
         },
@@ -414,6 +415,7 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
     let evaluation = evaluation::factory::new(
         stub,
         nodes,
+        prefix,
         dictionaries,
         table,
         trees.lookup().clone(),

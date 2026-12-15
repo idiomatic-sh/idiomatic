@@ -479,13 +479,12 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
         instruments: Off,
     })
     .screening_pass();
+    let prefix = ryo_operators::factory::new(Off, trees.lookup().clone()).prefix();
     let service = super::factory::new(
         pass,
         rule_eval::factory::new(
             CompletenessParts {
-                runner: EmptyRunner(
-                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
-                ),
+                runner: EmptyRunner(prefix.clone()),
                 operators: service_test::test_catalog(),
                 classifier: crate::completeness::factory::new(Off),
             },
@@ -494,6 +493,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
             trees.lookup().clone(),
             Off,
         ),
+        prefix,
         ryo_symbols::factory::new(Off),
         service_test::fake_store::table(Off),
         trees.lookup().clone(),
@@ -1289,31 +1289,7 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
     assert_eq!(lent_opt.as_ref().expect("lent").facts.fill_calls, 1_usize);
     assert_both_groups_have_shared_function_row(&mut scratch, &frozen.catalog, keys);
 
-    let dictionaries = ryo_symbols::factory::new(Off);
-    let table = service_test::fake_store::table(Off);
-    let trees = service_test::fake_store::trees(Off);
-    let reader = trees.lookup().clone();
-    let evaluation_pass = crate::factory::new(ScreeningPassInputs {
-        screen: EmptyScreen,
-        symbols: SymbolTableService,
-        dictionaries: dictionaries.clone(),
-        table: table.clone(),
-        lookup: trees.lookup().clone(),
-        instruments: Off,
-    })
-    .screening_pass();
-    let executor = rule_eval::factory::new(
-        CompletenessParts {
-            runner: EmptyRunner(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            operators: service_test::test_catalog(),
-            classifier: crate::completeness::factory::new(Off),
-        },
-        dictionaries.clone(),
-        table.clone(),
-        reader.clone(),
-        Off,
-    );
-    let eval_svc = super::factory::new(evaluation_pass, executor, dictionaries, table, reader, Off);
+    let eval_svc = named_relation_evaluator();
     let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());
     let file_named = make_two_load_file(paths[0], lang, &[], &observe, &empty_projects, &root);
     eval_svc
@@ -1353,36 +1329,7 @@ fn absent_named_relation_materializes_empty_table_without_language_lend() {
         absent_named: vec![&TWO_LOAD_NAMED_SCHEMA],
         ..FileDemand::default()
     };
-    let trees = service_test::fake_store::trees(Off);
-    let pass = crate::factory::new(ScreeningPassInputs {
-        screen: EmptyScreen,
-        symbols: SymbolTableService,
-        dictionaries: ryo_symbols::factory::new(Off),
-        table: service_test::fake_store::table(Off),
-        lookup: trees.lookup().clone(),
-        instruments: Off,
-    })
-    .screening_pass();
-    let eval_svc = super::factory::new(
-        pass,
-        rule_eval::factory::new(
-            CompletenessParts {
-                runner: EmptyRunner(
-                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
-                ),
-                operators: service_test::test_catalog(),
-                classifier: crate::completeness::factory::new(Off),
-            },
-            ryo_symbols::factory::new(Off),
-            service_test::fake_store::table(Off),
-            trees.lookup().clone(),
-            Off,
-        ),
-        ryo_symbols::factory::new(Off),
-        service_test::fake_store::table(Off),
-        trees.lookup().clone(),
-        Off,
-    );
+    let eval_svc = named_relation_evaluator();
     let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());
     let file_absent = make_two_load_file(paths[0], lang, &[], &observe, &empty_projects, &root);
     let lent_none: Option<LentFile<'_, NoFactSource>> = None;
@@ -1399,4 +1346,42 @@ fn absent_named_relation_materializes_empty_table_without_language_lend() {
         )
         .status
         .expect("absent_named must materialize empty tables cleanly without language lend");
+}
+
+/// Use the same graph for populated and absent relation cases.
+fn named_relation_evaluator() -> impl EvaluationServicePort<TestStore, Off> {
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let table = service_test::fake_store::table(Off);
+    let trees = service_test::fake_store::trees(Off);
+    let reader = trees.lookup().clone();
+    let evaluation_pass = crate::factory::new(ScreeningPassInputs {
+        screen: EmptyScreen,
+        symbols: SymbolTableService,
+        dictionaries: dictionaries.clone(),
+        table: table.clone(),
+        lookup: trees.lookup().clone(),
+        instruments: Off,
+    })
+    .screening_pass();
+    let prefix = ryo_operators::factory::new(Off, trees.lookup().clone()).prefix();
+    let executor = rule_eval::factory::new(
+        CompletenessParts {
+            runner: EmptyRunner(prefix.clone()),
+            operators: service_test::test_catalog(),
+            classifier: crate::completeness::factory::new(Off),
+        },
+        dictionaries.clone(),
+        table.clone(),
+        reader.clone(),
+        Off,
+    );
+    super::factory::new(
+        evaluation_pass,
+        executor,
+        prefix,
+        dictionaries,
+        table,
+        reader,
+        Off,
+    )
 }

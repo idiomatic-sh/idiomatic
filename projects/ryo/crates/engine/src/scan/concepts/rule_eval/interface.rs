@@ -7,7 +7,6 @@ use crate::scan::concepts::outcomes::types::{PartialRead, RuleAnswer};
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::FileBytes;
 use ryo_operators::PlanNodeId;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
 use ryo_table::table::types::{ByteSpan, Position};
@@ -33,10 +32,6 @@ pub(crate) trait NodeExecutionServicePort<S: Tables> {
 /// Select the scoped execution type at scan construction. A worker must be
 /// constructible for every provider loan and locator the scan can encounter.
 pub(crate) trait RuleEvalServicePort<S: Tables, I>: Sized {
-    /// Syntax worker installed on the same runner that materializes deferred hits.
-    type Prefix: PrefixServicePort;
-    /// Borrow this runner's selected syntax worker.
-    fn prefix(&self) -> &Self::Prefix;
     /// Resolve a crossing key in this worker's dictionary.
     fn find_word(&self, words: &Dictionary, key: TextBytes<'_>) -> TextLookup;
     /// Iterate direct and embedded children with this worker’s selected lookup.

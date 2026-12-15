@@ -47,7 +47,7 @@ use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{Bytes, FileProject, FileRelation, ManifestText, SyntaxCompleteness};
-use ryo_operators::prefix::interface::PrefixServicePort as _;
+use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     FileBuffers, FrameColoring, NativeExtent, OpenFileBytes, PrefixPassInput, RelationInput,
@@ -430,11 +430,13 @@ fn emit_requested_notes<S, P, O, F, I>(
 }
 
 /// Constructed sub-service owning per-file screening, evaluation, and rule dispatch.
-pub(super) struct EvaluationService<Pass, Nodes, I, D, Tab, Lookup> {
+pub(super) struct EvaluationService<Pass, Nodes, Prefix, I, D, Tab, Lookup> {
     /// Resolve and propagate file relations.
     upfront: UpfrontWords<D, Tab, Lookup>,
     /// Two-pass per-file screening collaborator.
     pass: Pass,
+    /// Selected from the operator runner at scan construction.
+    prefix: Prefix,
     /// Per-rule dispatch child service.
     dispatch: RuleDispatchService<Nodes, I>,
     /// Measuring adapter.
@@ -444,11 +446,12 @@ pub(super) struct EvaluationService<Pass, Nodes, I, D, Tab, Lookup> {
 impl<
     Pass,
     Nodes,
+    Prefix: PrefixServicePort,
     I,
     D: InternServicePort<Instruments = I>,
     Tab: TableServicePort,
     Lookup: TreeLookupServicePort,
-> Debug for EvaluationService<Pass, Nodes, I, D, Tab, Lookup>
+> Debug for EvaluationService<Pass, Nodes, Prefix, I, D, Tab, Lookup>
 {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(EvaluationService))
@@ -459,11 +462,12 @@ impl<
 impl<
     Pass,
     Nodes,
+    Prefix: PrefixServicePort,
     I,
     D: InternServicePort<Instruments = I>,
     Tab: TableServicePort,
     Lookup: TreeLookupServicePort,
-> EvaluationService<Pass, Nodes, I, D, Tab, Lookup>
+> EvaluationService<Pass, Nodes, Prefix, I, D, Tab, Lookup>
 where
     I: Instruments,
 {
@@ -709,6 +713,7 @@ where
     pub(super) fn new(
         pass: Pass,
         nodes: Nodes,
+        prefix: Prefix,
         dictionaries: D,
         table: Tab,
         lookup: Lookup,
@@ -717,6 +722,7 @@ where
         let dispatch = RuleDispatchService::new(nodes, instruments.clone());
         Self {
             pass,
+            prefix,
             upfront: UpfrontWords::new(dictionaries, table, lookup),
             dispatch,
             instruments,
@@ -740,7 +746,7 @@ where
         let Some(lent_file) = lent else {
             return;
         };
-        let prefix = self.dispatch.prefix::<S>();
+        let prefix = &self.prefix;
         let shared = state.shared.state();
         let mut any_matchers = Presence::Absent;
         for (key, worker_group) in state.groups.iter_mut() {
@@ -802,7 +808,7 @@ where
         S: Tables,
         Nodes: RuleEvalServicePort<S, I>,
     {
-        let prefix = self.dispatch.prefix::<S>();
+        let prefix = &self.prefix;
         let shared = state.shared.state();
         for (rule_idx, enabled) in loop_ctx.file.rules.rules.iter().enumerate() {
             if loop_ctx
@@ -1326,11 +1332,12 @@ where
     }
 }
 
-impl<S, Pass, Nodes, I, D, Tab, Lookup> EvaluationServicePort<S, I>
-    for EvaluationService<Pass, Nodes, I, D, Tab, Lookup>
+impl<S, Pass, Nodes, Prefix, I, D, Tab, Lookup> EvaluationServicePort<S, I>
+    for EvaluationService<Pass, Nodes, Prefix, I, D, Tab, Lookup>
 where
     S: Tables,
     Pass: ScreeningPassServicePort<I>,
+    Prefix: PrefixServicePort,
     Nodes: RuleEvalServicePort<S, I> + Send + Sync,
     I: Instruments,
     D: InternServicePort<Instruments = I>,

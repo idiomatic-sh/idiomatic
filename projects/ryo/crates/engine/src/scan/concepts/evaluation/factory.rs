@@ -4,6 +4,7 @@ use super::service::EvaluationService;
 use crate::scan::concepts::rule_eval::interface::RuleEvalServicePort;
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use instrumentation::Instruments;
+use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -13,6 +14,7 @@ use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 pub(crate) fn new<S, Pass, Nodes, I, D, Tab, Lookup>(
     pass: Pass,
     nodes: Nodes,
+    prefix: impl PrefixServicePort,
     dictionaries: D,
     table: Tab,
     lookup: Lookup,
@@ -27,5 +29,13 @@ where
     Tab: TableServicePort,
     Lookup: TreeLookupServicePort,
 {
-    EvaluationService::new(pass, nodes, dictionaries, table, lookup, instruments)
+    EvaluationService::new(
+        pass,
+        nodes,
+        prefix,
+        dictionaries,
+        table,
+        lookup,
+        instruments,
+    )
 }

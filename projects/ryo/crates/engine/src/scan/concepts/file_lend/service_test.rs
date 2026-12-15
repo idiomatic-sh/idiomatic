@@ -285,14 +285,13 @@ fn make_test_lend_svc() -> impl FileLendServicePort<TestStore, Off> {
         instruments: Off,
     })
     .screening_pass();
+    let prefix = ryo_operators::factory::new(Off, trees.lookup().clone()).prefix();
     super::factory::new(
         crate::scan::concepts::evaluation::factory::new(
             pass,
             rule_eval::factory::new(
                 CompletenessParts {
-                    runner: StubRunner(
-                        ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
-                    ),
+                    runner: StubRunner(prefix.clone()),
                     operators: OperatorCatalogService::new(OperatorItems::all(), Off),
                     classifier: crate::completeness::factory::new(Off),
                 },
@@ -301,6 +300,7 @@ fn make_test_lend_svc() -> impl FileLendServicePort<TestStore, Off> {
                 trees.lookup().clone(),
                 Off,
             ),
+            prefix,
             ryo_symbols::factory::new(Off),
             crate::scan::service_test::fake_store::table(Off),
             trees.lookup().clone(),
@@ -679,14 +679,13 @@ fn selected_reader_controls_delivery_and_the_unclaimed_path_skips_it() {
         instruments: Off,
     })
     .screening_pass();
+    let prefix = ryo_operators::factory::new(Off, trees.lookup().clone()).prefix();
     let service = super::factory::new(
         crate::scan::concepts::evaluation::factory::new(
             pass,
             rule_eval::factory::new(
                 CompletenessParts {
-                    runner: StubRunner(
-                        ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
-                    ),
+                    runner: StubRunner(prefix.clone()),
                     operators: OperatorCatalogService::new(OperatorItems::all(), Off),
                     classifier: crate::completeness::factory::new(Off),
                 },
@@ -695,6 +694,7 @@ fn selected_reader_controls_delivery_and_the_unclaimed_path_skips_it() {
                 trees.lookup().clone(),
                 Off,
             ),
+            prefix,
             ryo_symbols::factory::new(Off),
             crate::scan::service_test::fake_store::table(Off),
             trees.lookup().clone(),
@@ -899,6 +899,12 @@ fn selected_evaluator_handles_the_first_delivery_once_and_never_runs_on_reader_f
             assert_eq!(host.status, refusal);
             assert_eq!(host.counters.files_lent, Count::from(0_usize));
             assert_eq!(calls.load(Ordering::SeqCst), 1);
+            let empty = ByteSlice::from(&b""[..]);
+            let before_failure = SymbolTableService.intern_derived(
+                &mut scratch.core_mut().expect("worker core").visit_symbols,
+                empty,
+                NameText::from("aborted file"),
+            );
             let failed = visit_test_reader(
                 &service,
                 file,
@@ -909,6 +915,11 @@ fn selected_evaluator_handles_the_first_delivery_once_and_never_runs_on_reader_f
             );
             assert_eq!(failed.status, Err(ScanError::Walk(WalkError::Unsupported)));
             assert_eq!(calls.load(Ordering::SeqCst), 1);
+            let returned = &scratch.core_mut().expect("worker core").visit_symbols;
+            assert_eq!(
+                SymbolTableService.text_of(returned, empty, before_failure),
+                SymbolText::NoBytes
+            );
             let delivered = visit_test_reader(
                 &service,
                 file,
