@@ -1,7 +1,7 @@
 //! Construct the component behind its contract.
 use super::interface::EvaluationServicePort;
 use super::service::EvaluationService;
-use crate::scan::concepts::rule_eval::interface::NodeFactoryServicePort;
+use crate::scan::concepts::rule_eval::interface::RuleEvalServicePort;
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -20,7 +20,7 @@ pub(crate) fn new<S, Pass, Nodes, I, D, Tab, Lookup>(
 ) -> impl EvaluationServicePort<S, I>
 where
     Pass: ScreeningPassServicePort<I>,
-    Nodes: NodeFactoryServicePort<S, I> + Send + Sync,
+    Nodes: RuleEvalServicePort<S, I> + Send + Sync,
     S: Tables,
     I: Instruments,
     D: InternServicePort<Instruments = I>,

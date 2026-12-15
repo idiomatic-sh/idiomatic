@@ -15,7 +15,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::FileColumns;
 
 /// Run one node while its worker buffers are exclusively borrowed.
-pub(crate) trait RuleEvalServicePort<S: Tables> {
+pub(crate) trait NodeExecutionServicePort<S: Tables> {
     /// Materialize an intermediate crossing and extend partial reads from lazy fills.
     fn evaluate_cut_step(
         self,
@@ -32,7 +32,7 @@ pub(crate) trait RuleEvalServicePort<S: Tables> {
 
 /// Select the scoped execution type at scan construction. A worker must be
 /// constructible for every provider loan and locator the scan can encounter.
-pub(crate) trait NodeFactoryServicePort<S: Tables, I>: Sized {
+pub(crate) trait RuleEvalServicePort<S: Tables, I>: Sized {
     /// Syntax worker installed on the same runner that materializes deferred hits.
     type Prefix: PrefixServicePort;
     /// Borrow this runner's selected syntax worker.
@@ -46,7 +46,7 @@ pub(crate) trait NodeFactoryServicePort<S: Tables, I>: Sized {
         parent: Position,
     ) -> impl Iterator<Item = Position> + 'a;
     /// Execution specialized to this provider, locator and borrow window.
-    type Worker<'a, 'f, F, Loc>: RuleEvalServicePort<S>
+    type Worker<'a, 'f, F, Loc>: NodeExecutionServicePort<S>
         + NodeWorkerServicePort<'a, 'f, Self, S, F, Loc, I>
     where
         Self: 'a,

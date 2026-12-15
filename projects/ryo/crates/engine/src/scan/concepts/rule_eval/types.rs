@@ -13,6 +13,8 @@ use ryo_language::{Bytes, FieldNames, FileCompleteness, SourcePath, Symbols};
 use ryo_programs::BoundEmit;
 use ryo_relations::{cells::types::FileId, description::types::LanguageName, terms::types::Symbol};
 use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::CellKind;
 use ryo_table::{
     table::types::RowCount, worker_tables::interface::WorkerTablesServicePort as Tables,
 };
@@ -44,7 +46,7 @@ where
     pub symbols: &'a mut Symbols,
 }
 
-/// Materialized cut crossing table and row count produced by `RuleEvalServicePort::evaluate_cut_step`.
+/// Materialized cut crossing table and row count produced by `NodeExecutionServicePort::evaluate_cut_step`.
 pub(crate) struct MaterializedCut<T> {
     /// Materialized store table for the crossing step.
     pub table: T,
@@ -103,4 +105,13 @@ pub(crate) struct LocalEmitRequest<'a> {
     pub rows: RowKeeping,
     /// Dependent partial reads observed while evaluating this rule.
     pub partials: Vec<PartialRead>,
+}
+
+/// Location column ordinal and cell kind inspected during row placement.
+#[derive(Clone, Copy)]
+pub(super) struct LocationColumnSpec {
+    /// Column kind (`Span` or `Node`).
+    pub(super) kind: CellKind,
+    /// Physical column ordinal in the emit table.
+    pub(super) column: ColumnNumber,
 }

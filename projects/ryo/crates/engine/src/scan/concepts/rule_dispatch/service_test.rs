@@ -22,7 +22,7 @@ use crate::scan::concepts::outcomes::types::{
 };
 use crate::scan::concepts::rule_eval;
 use crate::scan::concepts::rule_eval::interface::{
-    NodeFactoryServicePort, NodeWorkerServicePort, RuleEvalServicePort,
+    NodeExecutionServicePort, NodeWorkerServicePort, RuleEvalServicePort,
 };
 use crate::scan::concepts::rule_eval::types::{
     LentFile, LocalEmitRequest, MaterializedCut, NodeEvalContext,
@@ -378,7 +378,7 @@ struct RefusingNodes<'a, D, Prefix>(&'a RefCell<Vec<&'static str>>, D, Prefix);
 struct RefusingWorker<'a>(&'a RefCell<Vec<&'static str>>);
 
 impl<Prefix: PrefixServicePort, D: InternServicePort<Instruments = Off>>
-    NodeFactoryServicePort<TestStore, Off> for RefusingNodes<'_, D, Prefix>
+    RuleEvalServicePort<TestStore, Off> for RefusingNodes<'_, D, Prefix>
 {
     type Prefix = Prefix;
     fn prefix(&self) -> &Self::Prefix {
@@ -421,7 +421,7 @@ impl<'a, 'f, F: FactAccess, Loc, D: InternServicePort<Instruments = Off>, Prefix
     }
 }
 
-impl RuleEvalServicePort<TestStore> for RefusingWorker<'_> {
+impl NodeExecutionServicePort<TestStore> for RefusingWorker<'_> {
     fn evaluate_cut_step(
         self,
         node: PlanNodeId,
@@ -575,7 +575,7 @@ fn dispatch_group() -> PreparedGroup {
 }
 
 fn dispatch_turns(
-    nodes: impl NodeFactoryServicePort<TestStore, Off>,
+    nodes: impl RuleEvalServicePort<TestStore, Off>,
 ) -> (FileAnswers<TestStore>, ScanCounters, Vec<QueuedFrontier>) {
     let visit = dispatch_visit();
     let bindings = [0_u32, 1].map(|n| ScanBinding {
@@ -648,7 +648,7 @@ fn dispatch_turns(
 }
 
 fn run_turns(
-    nodes: impl NodeFactoryServicePort<TestStore, Off>,
+    nodes: impl RuleEvalServicePort<TestStore, Off>,
     loop_ctx: &RuleLoopContext<'_, TestStore, (), DummyObserve>,
     core: &mut ScanScratchCore<'_, TestStore, impl LocateServicePort, EmptyHost>,
 ) -> (FileAnswers<TestStore>, ScanCounters, Vec<QueuedFrontier>) {
@@ -678,7 +678,7 @@ fn run_turns(
     (findings, counters, frontiers)
 }
 
-fn check_dispatch(nodes: impl NodeFactoryServicePort<TestStore, Off>) {
+fn check_dispatch(nodes: impl RuleEvalServicePort<TestStore, Off>) {
     let (findings, counters, frontiers) = dispatch_turns(nodes);
     assert_eq!(u64::from(counters.skipped), 1);
     assert_eq!(u64::from(counters.certified), 1);

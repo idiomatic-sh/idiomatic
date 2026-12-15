@@ -1,6 +1,6 @@
 //! Unit tests for `RuleEvalService`, `locate_answer_rows`, `build_incomplete_reads`, B6
 //! restriction, and typed error preservation.
-use super::interface::{NodeFactoryServicePort, NodeWorkerServicePort as _, RuleEvalServicePort};
+use super::interface::{NodeExecutionServicePort, NodeWorkerServicePort as _, RuleEvalServicePort};
 use super::service;
 use super::service::RuleEvalService;
 use super::types::{LentFile, NodeEvalContext};
@@ -27,6 +27,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{LanguageNumber, SourcePath};
 use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_operators::completeness::types::AbsenceSensitivity;
+use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
@@ -43,7 +44,7 @@ use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{LanguageName, RelationName};
 use ryo_relations::row_writer::types::Missing;
 use ryo_symbols::intern::interface::InternServicePort;
-use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextLookup};
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::Shape;
@@ -72,9 +73,9 @@ fn execution<'a, Nodes>(
     group: &'a mut GroupWorkerState<TestStore>,
     lent: &'a mut Option<LentFile<'_, NoFactSource>>,
     locate: &'a mut impl FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
-) -> impl RuleEvalServicePort<TestStore>
+) -> impl NodeExecutionServicePort<TestStore>
 where
-    Nodes: NodeFactoryServicePort<TestStore, Off>,
+    Nodes: RuleEvalServicePort<TestStore, Off>,
 {
     Nodes::Worker::new(nodes, ctx, group, lent, locate)
 }
@@ -719,4 +720,57 @@ fn no_emit_table_records_its_outcome_without_starting_another_clock() {
     let location = points.get("execute.rule.locate").expect("location outcome");
     assert_eq!(location.calls, 0);
     assert_eq!(location.outcomes.get("no_table"), Some(&2));
+}
+
+#[test]
+fn the_selected_node_worker_reads_the_active_plan_dictionary_and_tree() {
+    let trees = crate::scan::service_test::fake_store::trees(Off);
+    let runner = RunService::new(
+        crate::scan::service_test::test_kernels(),
+        StopsService::new(
+            FunctionItems::all(),
+            ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+            Off,
+        ),
+        Off,
+    );
+    let service = super::factory::new(
+        CompletenessParts {
+            runner,
+            operators: crate::scan::service_test::test_catalog(),
+            classifier: crate::completeness::factory::new(Off),
+        },
+        ryo_symbols::factory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
+        trees.lookup().clone(),
+        Off,
+    );
+    check(&service);
+}
+
+fn check(service: &impl RuleEvalServicePort<TestStore, Off>) {
+    let symbols = ryo_symbols::factory::new(Off);
+    let mut words = symbols.layer(&FrozenDictionary::default());
+    let key = TextBytes::from(&b"binding"[..]);
+    let binding = symbols.intern(&mut words, key);
+    assert_eq!(service.find_word(&words, key), TextLookup::Found(binding));
+    assert_eq!(
+        service.find_word(&words, TextBytes::from(&b"unknown"[..])),
+        TextLookup::Missing
+    );
+
+    let mut file = crate::scan::service_test::fake_store::trees(Off).empty();
+    let writer = file.writer(4.into());
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    writer.decoded_token(2.into(), 1.into(), 1.into(), 2.into(), "x".into());
+    writer.leave_node(3.into());
+    let columns = writer.finished().as_ref();
+    assert_eq!(
+        service.child_rows(columns, 0.into()).collect::<Vec<_>>(),
+        [1.into()]
+    );
+    assert_eq!(service.child_rows(columns, 1.into()).count(), 0);
+
+    let (plan, _anti) = prepare_antijoin_plan(PlanInput::Relation(1_u32.into()));
+    assert_eq!(service.prefix().has_matchers(&plan), Presence::Absent);
 }

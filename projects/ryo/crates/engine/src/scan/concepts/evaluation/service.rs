@@ -30,7 +30,7 @@ use crate::scan::concepts::rule_dispatch::types::{
     GroupLayoutKey, PopulatedLayouts, QueuedFrontier, QueuedFrontierKind, RuleDispatchState,
     RuleLoopContext,
 };
-use crate::scan::concepts::rule_eval::interface::NodeFactoryServicePort;
+use crate::scan::concepts::rule_eval::interface::RuleEvalServicePort;
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::concepts::screening_pass::types::FileLend;
@@ -732,7 +732,7 @@ where
     ) where
         S: Tables,
         F: FactAccess,
-        Nodes: NodeFactoryServicePort<S, I>,
+        Nodes: RuleEvalServicePort<S, I>,
     {
         if loop_ctx.syntax_rejected == Presence::Present {
             return;
@@ -800,7 +800,7 @@ where
         state: &mut RuleDispatchState<'_, '_, S, H>,
     ) where
         S: Tables,
-        Nodes: NodeFactoryServicePort<S, I>,
+        Nodes: RuleEvalServicePort<S, I>,
     {
         let prefix = self.dispatch.prefix::<S>();
         let shared = state.shared.state();
@@ -890,7 +890,7 @@ where
         S: Tables,
         P: ProjectTables<I>,
         O: FileProject,
-        Nodes: NodeFactoryServicePort<S, I>,
+        Nodes: RuleEvalServicePort<S, I>,
         F: FactAccess,
     {
         let syntax_rejected = if lent
@@ -992,7 +992,7 @@ where
     where
         L: Locate,
         S: Tables,
-        Nodes: NodeFactoryServicePort<S, I>,
+        Nodes: RuleEvalServicePort<S, I>,
         F: FactAccess,
     {
         let (mut group_batches, mut queued_frontiers, mut certified_rules) =
@@ -1331,7 +1331,7 @@ impl<S, Pass, Nodes, I, D, Tab, Lookup> EvaluationServicePort<S, I>
 where
     S: Tables,
     Pass: ScreeningPassServicePort<I>,
-    Nodes: NodeFactoryServicePort<S, I> + Send + Sync,
+    Nodes: RuleEvalServicePort<S, I> + Send + Sync,
     I: Instruments,
     D: InternServicePort<Instruments = I>,
     Tab: TableServicePort,

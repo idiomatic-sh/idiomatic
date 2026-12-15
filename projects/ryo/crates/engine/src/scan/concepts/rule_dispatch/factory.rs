@@ -5,7 +5,7 @@ use super::service::{FileRuleService, RuleDispatchService};
 use super::types::{RuleDispatchState, RuleLoopContext};
 use crate::scan::concepts::answers::types::AnswerPlace;
 use crate::scan::concepts::fact_access::interface::FactAccess;
-use crate::scan::concepts::rule_eval::interface::NodeFactoryServicePort;
+use crate::scan::concepts::rule_eval::interface::RuleEvalServicePort;
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::types::FileBytes;
 use instrumentation::Instruments;
@@ -23,7 +23,7 @@ pub(crate) fn new<'a, Nodes, S, H, F, P, O, Loc, I>(
 ) -> impl RuleDispatchServicePort
 where
     S: Tables,
-    Nodes: NodeFactoryServicePort<S, I>,
+    Nodes: RuleEvalServicePort<S, I>,
     F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,

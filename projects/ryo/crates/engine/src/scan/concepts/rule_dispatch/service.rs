@@ -24,7 +24,7 @@ use crate::scan::concepts::outcomes::types::{
     FileAnswers, PartialRead, RuleAnswer, RuleOutcome, ScanCounters,
 };
 use crate::scan::concepts::rule_eval::interface::{
-    NodeFactoryServicePort, NodeWorkerServicePort as _, RuleEvalServicePort,
+    NodeExecutionServicePort, NodeWorkerServicePort as _, RuleEvalServicePort,
 };
 use crate::scan::concepts::rule_eval::types::{
     LentFile, LocalEmitRequest, MaterializedCut, NodeEvalContext,
@@ -182,7 +182,7 @@ where
     pub(crate) fn prefix<S>(&self) -> &Nodes::Prefix
     where
         S: Tables,
-        Nodes: NodeFactoryServicePort<S, I>,
+        Nodes: RuleEvalServicePort<S, I>,
     {
         self.eval.prefix()
     }
@@ -261,7 +261,7 @@ impl<Nodes, S, F, H, P, O, Loc, I> RuleDispatchServicePort
     for FileRuleService<'_, '_, '_, '_, '_, Nodes, S, F, H, P, O, Loc, I>
 where
     S: Tables,
-    Nodes: NodeFactoryServicePort<S, I>,
+    Nodes: RuleEvalServicePort<S, I>,
     F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
@@ -395,7 +395,7 @@ struct ActiveRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess, P, O, Loc, I> 
 impl<Nodes, S, F, P, O, Loc, I> ResolvedRuleService<'_, '_, Nodes, S, F, P, O, Loc, I>
 where
     S: Tables,
-    Nodes: NodeFactoryServicePort<S, I>,
+    Nodes: RuleEvalServicePort<S, I>,
     F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
@@ -579,7 +579,7 @@ where
 impl<Nodes, S, F, P, O, Loc, I> ActiveRuleService<'_, '_, Nodes, S, F, P, O, Loc, I>
 where
     S: Tables,
-    Nodes: NodeFactoryServicePort<S, I>,
+    Nodes: RuleEvalServicePort<S, I>,
     F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
@@ -689,7 +689,7 @@ where
     }
 
     /// Reborrow the worker for one node while keeping recursive demands independent.
-    fn node_execution(&mut self) -> impl RuleEvalServicePort<S> {
+    fn node_execution(&mut self) -> impl NodeExecutionServicePort<S> {
         Nodes::Worker::new(
             &self.rule.dispatch.eval,
             &self.eval_ctx,

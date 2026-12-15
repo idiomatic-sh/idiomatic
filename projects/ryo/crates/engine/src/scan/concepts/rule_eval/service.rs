@@ -1,7 +1,9 @@
 //! Constructed [`RuleEvalService`] owning operator evaluation, restricted-frame execution,
 //! incomplete-read propagation, column-based row location, and file-local emit publication.
-use super::interface::RuleEvalServicePort;
-use super::types::{LentFile, LocalEmitRequest, MaterializedCut, NodeEvalContext};
+use super::interface::{NodeExecutionServicePort, RuleEvalServicePort};
+use super::types::{
+    LentFile, LocalEmitRequest, LocationColumnSpec, MaterializedCut, NodeEvalContext,
+};
 use crate::completeness::service::RestrictedFrame;
 use crate::completeness::types::{CompletenessParts, IncompleteRead, IncompleteScope};
 use crate::scan::concepts::answers::types::{
@@ -36,7 +38,7 @@ use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::RelationName;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::TextId;
+use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort;
@@ -90,15 +92,6 @@ fn catalog_scope(catalog: &CatalogSnapshot, relation: Relation, file: FileId) ->
     } else {
         IncompleteScope::File(file)
     }
-}
-
-/// Location column ordinal and cell kind inspected during row placement.
-#[derive(Clone, Copy)]
-struct LocationColumnSpec {
-    /// Column kind (`Span` or `Node`).
-    kind: CellKind,
-    /// Physical column ordinal in the emit table.
-    column: ColumnNumber,
 }
 
 /// Locates every row of `table` by reading its first valid `Span` or `Node` column through column
@@ -178,15 +171,8 @@ pub(super) struct RuleEvalService<Runner, Policy, Op, I, D, Tab, Lookup> {
     instruments: I,
 }
 
-impl<
-    Runner,
-    Policy,
-    Op,
-    I,
-    D: InternServicePort<Instruments = I>,
-    Tab: TableServicePort,
-    Lookup: TreeLookupServicePort,
-> Debug for RuleEvalService<Runner, Policy, Op, I, D, Tab, Lookup>
+impl<Runner, Policy, Op, I, D, Tab, Lookup> Debug
+    for RuleEvalService<Runner, Policy, Op, I, D, Tab, Lookup>
 {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(RuleEvalService))
@@ -194,19 +180,14 @@ impl<
     }
 }
 
-impl<
-    Runner,
-    Policy,
-    Op,
-    I,
-    D: InternServicePort<Instruments = I>,
-    Tab: TableServicePort,
-    Lookup: TreeLookupServicePort,
-> RuleEvalService<Runner, Policy, Op, I, D, Tab, Lookup>
+impl<Runner, Policy, Op, I, D, Tab, Lookup> RuleEvalService<Runner, Policy, Op, I, D, Tab, Lookup>
 where
     Policy: CompletenessServicePort,
     Op: OperatorCatalog,
     I: Instruments,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
 {
     /// Constructs a [`RuleEvalService`] with the selected completeness policy and instruments.
     #[must_use = "Store RuleEvalService inside RuleDispatchService."]
@@ -448,18 +429,8 @@ pub(super) struct NodeExecutionService<
     pub(super) locate: &'a mut Loc,
 }
 
-impl<
-    Runner,
-    Policy,
-    Op,
-    S,
-    F,
-    Loc,
-    I,
-    D: InternServicePort<Instruments = I>,
-    Tab: TableServicePort,
-    Lookup: TreeLookupServicePort,
-> NodeExecutionService<'_, '_, Runner, Policy, Op, S, F, Loc, I, D, Tab, Lookup>
+impl<Runner, Policy, Op, S, F, Loc, I, D, Tab, Lookup>
+    NodeExecutionService<'_, '_, Runner, Policy, Op, S, F, Loc, I, D, Tab, Lookup>
 where
     S: Tables,
     Runner: Run<S>,
@@ -468,6 +439,9 @@ where
     F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
 {
     /// Evaluates `node` directly when `incomplete` is empty, or inside `with_restricted_frame` +
     /// `restrict_uncertain` otherwise, executing `after` while the active frame's result is still live.
@@ -581,18 +555,7 @@ where
     }
 }
 
-impl<
-    Runner,
-    Policy,
-    Op,
-    S,
-    F,
-    Loc,
-    I,
-    D: InternServicePort<Instruments = I>,
-    Tab: TableServicePort,
-    Lookup: TreeLookupServicePort,
-> RuleEvalServicePort<S>
+impl<Runner, Policy, Op, S, F, Loc, I, D, Tab, Lookup> NodeExecutionServicePort<S>
     for NodeExecutionService<'_, '_, Runner, Policy, Op, S, F, Loc, I, D, Tab, Lookup>
 where
     S: Tables,
@@ -602,6 +565,9 @@ where
     F: FactAccess,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
 {
     fn evaluate_cut_step(
         self,
@@ -689,19 +655,8 @@ struct NodeFrameService<
     after: Finish,
 }
 
-impl<
-    Runner,
-    Policy,
-    Op,
-    S,
-    F,
-    Loc,
-    I,
-    Finish,
-    D: InternServicePort<Instruments = I>,
-    Tab: TableServicePort,
-    Lookup: TreeLookupServicePort,
-> NodeFrameService<'_, '_, Runner, Policy, Op, S, F, Loc, I, Finish, D, Tab, Lookup>
+impl<Runner, Policy, Op, S, F, Loc, I, Finish, D, Tab, Lookup>
+    NodeFrameService<'_, '_, Runner, Policy, Op, S, F, Loc, I, Finish, D, Tab, Lookup>
 where
     S: Tables,
     Runner: Run<S>,
@@ -709,6 +664,9 @@ where
     Op: OperatorCatalog,
     F: FactAccess,
     I: Instruments,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
 {
     /// Retry after a newly demanded partial read. Consume the result exactly once
     /// in the first frame whose coverage is stable.
@@ -791,4 +749,43 @@ where
             incomplete = incomplete_reads(partials);
         }
     }
+}
+
+impl<Runner, Policy, Op, S, I, D, Tab, Lookup> RuleEvalServicePort<S, I>
+    for RuleEvalService<Runner, Policy, Op, I, D, Tab, Lookup>
+where
+    S: Tables,
+    Runner: Run<S>,
+    Policy: CompletenessServicePort,
+    Op: OperatorCatalog,
+    I: Instruments,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
+{
+    type Prefix = <Runner as Run<S>>::Prefix;
+    fn prefix(&self) -> &Self::Prefix {
+        self.completeness.runner.prefix()
+    }
+    /// Resolve a crossing key in this worker's dictionary.
+    fn find_word(&self, words: &Dictionary, key: TextBytes<'_>) -> TextLookup {
+        self.catalog_words.relations.dictionaries.find(words, key)
+    }
+    /// Iterate direct and embedded children with this worker’s selected lookup.
+    fn child_rows<'a>(
+        &self,
+        tree: &'a FileColumns,
+        parent: Position,
+    ) -> impl Iterator<Item = Position> + 'a {
+        self.catalog_words.lookup.child_rows(tree, parent)
+    }
+    type Worker<'a, 'f, F, Loc>
+        = NodeExecutionService<'a, 'f, Runner, Policy, Op, S, F, Loc, I, D, Tab, Lookup>
+    where
+        Self: 'a,
+        S: 'a,
+        I: 'f,
+        F: FactAccess + 'f,
+        Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace + 'a,
+        'f: 'a;
 }
