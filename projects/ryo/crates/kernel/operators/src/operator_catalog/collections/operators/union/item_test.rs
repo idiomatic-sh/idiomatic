@@ -65,6 +65,93 @@ fn union_aligns_reordered_columns_and_keeps_the_first_row() {
 }
 
 #[test]
+fn restricted_union_refuses_wrong_width_and_missing_source_columns() {
+    let owner = crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
+    let shape = crate::test_dispatch::numeric_shape(2);
+    let left = TestTable::from_rows(&shape, &[&[1, 2]]);
+    let right = TestTable::from_rows(&crate::test_dispatch::numeric_shape(3), &[&[3, 4, 5]]);
+    let sources = [
+        UnionSource {
+            input: 0.into(),
+            reader: left.reader(),
+        },
+        UnionSource {
+            input: 1.into(),
+            reader: right.reader(),
+        },
+    ];
+    let order = [2.into(), 0.into(), 1.into()];
+    let valid = owner
+        .union(
+            &mut Store::<false>::default(),
+            &shape,
+            &sources,
+            UnionColumns::Restricted(&order[..2]),
+            &mut Vec::new(),
+        )
+        .expect("the right reader may have an extra column");
+    assert_eq!(valid.rows_as_words(), [vec![1, 2], vec![5, 3]]);
+    let outside = [0.into(), 3.into()];
+    for columns in [&order[..1], &order[..], &outside[..]] {
+        let result = owner.union(
+            &mut Store::<false>::default(),
+            &shape,
+            &sources,
+            UnionColumns::Restricted(columns),
+            &mut Vec::new(),
+        );
+        assert!(matches!(result, Err(crate::OperatorFault::ShapeMismatch)));
+    }
+}
+
+#[test]
+fn union_validates_every_source_before_gathering_rows() {
+    let owner = crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
+    let shape = crate::test_dispatch::numeric_shape(2);
+    let input = TestTable::from_rows(&shape, &[&[1, 2]]);
+    let sources = [0, 1, 2].map(|ordinal| UnionSource {
+        input: ordinal.into(),
+        reader: input.reader(),
+    });
+    let order = [1.into(), 0.into(), 0.into(), 2.into()];
+    let mut numbers = vec![17_u32.into()];
+    let mut store = Store::<false>::default();
+    let invalid = owner.union(
+        &mut store,
+        &shape,
+        &sources,
+        UnionColumns::Authored {
+            width: 2.into(),
+            columns: &order,
+        },
+        &mut numbers,
+    );
+    assert!(matches!(invalid, Err(crate::OperatorFault::ShapeMismatch)));
+    assert_eq!(numbers, [17_u32.into()]);
+    for (inputs, expected) in [
+        (&sources[..1], crate::OperatorFault::MissingInput),
+        (&sources[..], crate::OperatorFault::ShapeMismatch),
+        (&sources[1..], crate::OperatorFault::ShapeMismatch),
+    ] {
+        let outcome = owner.union(
+            &mut store,
+            &shape,
+            inputs,
+            UnionColumns::Restricted(&order[..2]),
+            &mut numbers,
+        );
+        assert_eq!(outcome.err(), Some(expected));
+        assert_eq!(numbers, [17_u32.into()]);
+    }
+}
+
+#[test]
 fn authored_union_keeps_the_mapping_for_each_surviving_input_when_an_earlier_one_is_empty() {
     let recorder = instrumentation::recording::Recorder::default();
     let owner = crate::test_worker::kernels(

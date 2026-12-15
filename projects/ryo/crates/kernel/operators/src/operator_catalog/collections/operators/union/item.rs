@@ -121,31 +121,56 @@ impl<Owner: ObservationServicePort> UnionKernelServicePort for Owner {
                 stored_read::interface::StoredReadServicePort as _,
                 table_write::interface::TableWriteServicePort as _,
             };
+            if let UnionColumns::Restricted(_) = layout {
+                match sources {
+                    [] | [_] => return Err(OperatorFault::MissingInput),
+                    [left, right]
+                        if usize::from(left.input) == 0 && usize::from(right.input) == 1 => {}
+                    _ => return Err(OperatorFault::ShapeMismatch),
+                }
+            }
+            // Empty source tables can be absent. Use authored ordinals rather
+            // than indices into the surviving readers for both passes.
+            let mapping_for = |ordinal: crate::steps::types::SourceOrdinal| {
+                let Some(offset) = usize::from(ordinal).checked_sub(1) else {
+                    return Ok(None);
+                };
+                let start = offset
+                    .checked_mul(width_usize)
+                    .ok_or(OperatorFault::ShapeMismatch)?;
+                let end = start
+                    .checked_add(width_usize)
+                    .ok_or(OperatorFault::ShapeMismatch)?;
+                column_mappings
+                    .get(start..end)
+                    .map(Some)
+                    .ok_or(OperatorFault::ShapeMismatch)
+            };
+            // Validate all projections before opening a writer or changing row scratch.
             let mut total = 0_usize;
             for source in sources {
+                let available = usize::from(source.reader.width());
+                let valid = match mapping_for(source.input)? {
+                    None => available == width_usize,
+                    Some(order) => order.iter().all(|&column| {
+                        usize::try_from(u32::from(column)).is_ok_and(|index| index < available)
+                    }),
+                };
+                if !valid {
+                    return Err(OperatorFault::ShapeMismatch);
+                }
                 total = total
                     .checked_add(usize::from(source.reader.rows()))
                     .ok_or(OperatorFault::ShapeMismatch)?;
             }
             let mut writer = store.write(prepared, total.into());
             for source in sources {
-                let input_idx = usize::from(source.input);
-                let cols = if input_idx == 0 {
-                    None
-                } else {
-                    let start = input_idx
-                        .checked_sub(1)
-                        .and_then(|offset| offset.checked_mul(width_usize))
-                        .ok_or(OperatorFault::ShapeMismatch)?;
-                    let end = start
-                        .checked_add(width_usize)
-                        .ok_or(OperatorFault::ShapeMismatch)?;
-                    let slice = column_mappings
-                        .get(start..end)
-                        .ok_or(OperatorFault::ShapeMismatch)?;
-                    Some(slice)
-                };
-                append_aligned::<S>(&mut writer, &source.reader, cols, numbers)?;
+                append_aligned::<S>(
+                    &mut writer,
+                    &source.reader,
+                    mapping_for(source.input)?,
+                    numbers,
+                )?;
             }
             Ok(store.distinct(writer.finish()))
         })
