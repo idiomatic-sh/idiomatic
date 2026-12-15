@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Paired operations above #1101.** Scope the reader pair, related columns, selected matcher and writer to one kernel step. Group counts, ordered matches, set operations and traversal use the selected readers. Opus review prompted a separate lifetime for the short writer borrow and a debug assertion that each grouping key has a cursor. The existing repeated-key test checks the no-digest count order. The private paired owner still requires a matcher and auxiliary readers use the right reader type.
+
+The operator comparison fell from 2,150 to 2,036 in the same focused workspace, a net reduction of 114. The column portion introduced 16 findings around generic reader proofs, projections and cursor data. On the integrated branch 737 tests and 2,213 replay checks passed, plus strict all-target Clippy on operators. The full scan that started at `bb36d4fd0` includes the paired worker but predates the column changes. Remote CI and the broader workspace remain open.
+
 **Scan and screening services above #1100.** The engine accepts the selected screening pass and scan worker graph through contracts. Demand, worker preparation and file lending have their own construction boundaries. The recorder that opens a scan window closes it. Opus review prompted the recovery checks to distinguish the intended reader unwind from unrelated panics and to require delivery on the original worker. The existing file-visit suite separately verifies two computed demands and one reused cache entry.
 
 Locally 586 engine, query, SDK and CLI tests passed, along with 4,172 engine replay checks. Asymptote formatting, Clippy and all 14 allocation checks passed. The matched engine check moved from 1,114 to 1,103 for the final inner services. Do not add this to the older workspace totals. Remote checks are pending. #1100's first root job rejected a short test literal. Its replacement passed the same Python test and Asymptote spelling check locally. #1091's timing job failed eight gates and needs separate investigation.
