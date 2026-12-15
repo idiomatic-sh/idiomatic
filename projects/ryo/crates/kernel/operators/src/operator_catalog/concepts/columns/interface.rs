@@ -5,6 +5,7 @@ use ryo_table::table_columns::interface::TableColumnsServicePort;
 /// Disjoint column and sink reborrows from the same paired step.
 pub(crate) struct PairIo<
     'a,
+    'write,
     L: TableColumnsServicePort,
     R: TableColumnsServicePort,
     W: RowWriteServicePort,
@@ -17,7 +18,7 @@ pub(crate) struct PairIo<
     /// Additional traversal sources in role order.
     pub(crate) related: [&'a R; N],
     /// Sink owned by this step.
-    pub(crate) writer: &'a mut W,
+    pub(crate) writer: &'write mut W,
 }
 
 /// Inspect the bound columns, match ordered groups or emit distinct membership results.
@@ -27,9 +28,9 @@ pub(crate) trait ColumnsServicePort<'scan, const N: usize> {
     /// Selected ordered pairing strategy.
     type Matcher: 'scan;
     /// Outer input.
-    type Left: TableColumnsServicePort;
+    type Left: TableColumnsServicePort + 'scan;
     /// Lookup input.
-    type Right: TableColumnsServicePort;
+    type Right: TableColumnsServicePort + 'scan;
     /// Sink retained for the operation.
     type Writer: RowWriteServicePort;
     /// Instrument a complete operation including any nested membership pass.
@@ -37,7 +38,7 @@ pub(crate) trait ColumnsServicePort<'scan, const N: usize> {
     /// Use the worker's group matcher.
     fn matcher(&self) -> &'scan Self::Matcher;
     /// Lend disjoint access to the inputs and sink as a unit.
-    fn active_pair(&mut self) -> PairIo<'_, Self::Left, Self::Right, Self::Writer, N>;
+    fn active_pair(&mut self) -> PairIo<'scan, '_, Self::Left, Self::Right, Self::Writer, N>;
     /// Keep the first left row with the expected membership in the aligned right columns.
     fn copy_matching(
         &mut self,

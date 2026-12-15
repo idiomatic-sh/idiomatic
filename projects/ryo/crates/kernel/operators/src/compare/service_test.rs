@@ -788,7 +788,7 @@ fn a_full_local_pattern_cache_retains_the_new_key_without_rebinding() {
         .dictionaries
         .intern(&mut words.dict, b"target/".as_slice().into());
     let cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(id)).into());
-    for _ in 0..2 {
+    for _ in 0_usize..2 {
         let found = compare
             .evaluate_dynamic_pattern(Function::StartsWith, file, cell, &mut bank, &mut words)
             .expect("prefix after eviction");

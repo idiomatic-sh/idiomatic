@@ -301,7 +301,7 @@ where
     fn matcher(&self) -> &'a M {
         self.matcher
     }
-    fn active_pair(&mut self) -> PairIo<'_, L, R, W, N> {
+    fn active_pair(&mut self) -> PairIo<'a, '_, L, R, W, N> {
         PairIo {
             left: self.left,
             right: self.right,
@@ -428,6 +428,7 @@ impl<T: TableColumns> ColumnAccessServicePort for T {
         digest: Option<CellWord>,
         count: RowCount,
     ) -> impl TableColumns {
+        debug_assert_eq!(keys.len(), cursors.len(), "one cursor per group key");
         let index = |column: ColumnNumber| usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         let count = crate::run::concepts::resources::service::count_word(count);
         projected_row(
