@@ -13,13 +13,13 @@ use std::io::Write as _;
 
 #[test]
 fn allocations_independent_of_cell_count() {
+    type Price = fn(usize, bool) -> u64;
     if !crate::isolated(concat!(
         module_path!(),
         "::allocations_independent_of_cell_count"
     )) {
         return;
     }
-    type Price = fn(usize, bool) -> u64;
     let _session = dhat::Profiler::builder().testing().build();
     let measurements: [(&str, Price); 3] = [
         ("two keyed selects", keyed),
@@ -177,13 +177,13 @@ fn groups_hold_no_cell() {
 
 #[test]
 fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
+    use ryo_symbols::intern::interface::InternServicePort as _;
     if !crate::isolated(concat!(
         module_path!(),
         "::capturing_two_groups_does_not_copy_the_resident_vocabulary"
     )) {
         return;
     }
-    use ryo_symbols::intern::interface::InternServicePort as _;
 
     let fixture_words = ryo_symbols::factory::new(Off);
     let schema: Shape = vec![ShapeColumn {
@@ -611,13 +611,13 @@ fn blind_select_operators() -> (ops::OperatorCall, ops::OperatorCall) {
 /// guarantees dedup prevents quadratic blowup.
 #[test]
 fn blind_key_dropping_select_scales_linearly_n_vs_4n() {
+    use ryo_symbols::intern::interface::InternServicePort as _;
     if !crate::isolated(concat!(
         module_path!(),
         "::blind_key_dropping_select_scales_linearly_n_vs_4n"
     )) {
         return;
     }
-    use ryo_symbols::intern::interface::InternServicePort as _;
 
     let fixture_words = ryo_symbols::factory::new(Off);
     let parent_schema = Shape::from(vec![

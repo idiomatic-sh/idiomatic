@@ -17,26 +17,31 @@ mod tables;
 
 /// Run the exact case alone so sibling libtest threads cannot affect process-wide DHAT counters.
 fn isolated(qualified: &str) -> bool {
+    // Serialize only the children. Keeping the parent harness out of each
+    // recording also excludes allocations made by its other test threads.
+    static SESSION: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let (_, name) = qualified.split_once("::").expect("libtest module name");
     let exact = ["--exact", name, "--test-threads=1", "--nocapture"];
     if std::env::args().skip(1).eq(exact) {
         return true;
     }
+    let guard = SESSION.lock().expect("exclusive child process");
     let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
         .args(exact)
+        .stderr(std::process::Stdio::inherit())
         .output()
         .expect("run isolated allocation test");
+    drop(guard);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success()
             && stdout
                 .lines()
                 .any(|line| line.starts_with("test result: ok. 1 passed;")),
-        "{}\n{}",
-        stdout,
-        String::from_utf8_lossy(&output.stderr)
+        "{name} did not complete exactly once ({status})\n{stdout}",
+        status = output.status
     );
-    if std::env::args().any(|arg| arg == "--nocapture") {
+    if std::env::args().any(|arg| matches!(arg.as_str(), "--nocapture" | "--no-capture")) {
         std::io::Write::write_all(&mut std::io::stdout().lock(), &output.stdout)
             .expect("report isolated observation");
     }
