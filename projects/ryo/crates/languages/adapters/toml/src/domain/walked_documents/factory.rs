@@ -10,7 +10,7 @@ pub(crate) fn new<I, V, D, K, M>(
 ) -> impl super::interface::WalkedDocumentsServicePort<I>
 where
     I: ryo_language::Instruments,
-    V: crate::domain::file_view::interface::FileViewServicePort<I>,
+    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     D: crate::domain::documents::interface::DocumentsServicePort<I>,
     K: crate::domain::key_slots::interface::KeySlots + Clone + Send + Sync + 'static,
     M: crate::domain::model::interface::Model + Clone + Send + Sync + 'static,

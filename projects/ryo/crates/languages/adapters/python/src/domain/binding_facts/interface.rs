@@ -3,7 +3,7 @@
 use crate::domain::model_flow::types::{FlowEventKind, FlowRead, FlowShadow};
 use crate::domain::model_names::types::FactWords;
 use crate::domain::model_reaching::types::FlowReadState;
-use crate::domain::model_view::interface::{BuildModel, SemanticsAccess};
+use crate::domain::model_view::interface::SemanticsAccess;
 use crate::domain::model_view::types::{ModelPart, ModelRead};
 use ryo_language::{
     BindingEventRow, BindingReadRow, BindingResolutionRow, BindingShadowRow, BindingUseRow,
@@ -25,14 +25,14 @@ pub(crate) trait BindingFactsServicePort {
         file: &'v mut V,
         part: ModelPart,
         rows: &mut impl Rows<Row>,
-    ) -> Option<ModelRead<'v, <V::Builder as BuildModel>::Instruments>>
+    ) -> Option<ModelRead<'v>>
     where
         V: SemanticsAccess;
 
     /// The row of one read: what the read is for and what can reach it.
     fn read_row(
         &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
+        read: ModelRead<'_>,
         words: &mut Dictionary,
         known: &mut FactWords,
         each: &FlowRead,
@@ -41,7 +41,7 @@ pub(crate) trait BindingFactsServicePort {
     /// The row of one binding that shadows an earlier definition of its name.
     fn shadow_row(
         &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
+        read: ModelRead<'_>,
         words: &mut Dictionary,
         known: &mut FactWords,
         each: &FlowShadow,

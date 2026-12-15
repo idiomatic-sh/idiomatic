@@ -57,11 +57,10 @@ use ryo_language::{
     WalkVocabulary,
 };
 use ryo_language::{
-    Count, CountName, Expansions, FieldRequest, FileRelation, FileTreeWriter, FixedNames,
-    IdentifierTest, Instruments, MeasurementCount, NameText, OptionalCapability,
-    ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, PointName, ProjectUse,
-    Recognition, Relation, SkippedDirectory, SourcePath, SourceWords, TreeRead as _, UnknownName,
-    WalkError, WalkRequest, WordForm, count_from_le_bytes,
+    Count, CountName, Expansions, FieldRequest, FileRelation, FixedNames, IdentifierTest,
+    Instruments, MeasurementCount, NameText, OptionalCapability, ParseConfigurationIdentity,
+    ParsedFile, ParsedVisitServicePort, PointName, ProjectUse, Recognition, Relation,
+    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest, WordForm,
 };
 use std::collections::HashSet;
 use strum::EnumCount as _;
@@ -318,11 +317,10 @@ where
     L: LiteralExpressionOutboundPort,
 {
     type Scratch = PythonWalkScratch;
-    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> =
-        WalkUseCaseImpl<'a, 'tree, Self, V>;
+    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, V>;
 
-    const KIND_COUNT: Count =
-        count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+    const KIND_COUNT: Count = Count(Node::COUNT + Token::COUNT + Extra::COUNT);
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[OptionalCapability::ModuleIdentity]
@@ -448,32 +446,22 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(crate) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
+pub(crate) struct WalkUseCaseImpl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
-    tree: &'a mut FileTreeWriter<'tree, W::Instruments>,
+    tree: &'a mut Tree,
     /// Reusable per-file working storage.
     scratch: &'a mut W::Scratch,
     /// Consumer of the completed tree and parsed model.
     visit: &'a mut V,
 }
 
-impl<'a, 'tree, W: WalkProviderServicePort, V>
-    From<(
-        &'a W,
-        &'a mut FileTreeWriter<'tree, W::Instruments>,
-        &'a mut W::Scratch,
-        &'a mut V,
-    )> for WalkUseCaseImpl<'a, 'tree, W, V>
+impl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V>
+    From<(&'a W, &'a mut Tree, &'a mut W::Scratch, &'a mut V)> for WalkUseCaseImpl<'a, Tree, W, V>
 {
     fn from(
-        (provider, tree, scratch, visit): (
-            &'a W,
-            &'a mut FileTreeWriter<'tree, W::Instruments>,
-            &'a mut W::Scratch,
-            &'a mut V,
-        ),
+        (provider, tree, scratch, visit): (&'a W, &'a mut Tree, &'a mut W::Scratch, &'a mut V),
     ) -> Self {
         Self {
             provider,
@@ -507,12 +495,13 @@ impl<
         + Send
         + Sync
         + 'static,
+    Tree: ryo_language::TreeRead,
     V,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
 > WalkUseCase
     for WalkUseCaseImpl<
         '_,
-        '_,
+        Tree,
         WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc>>,
         V,
     >
@@ -552,8 +541,10 @@ where
                 model,
                 built: file_built,
             } = S::parsed(&mut reader)?;
-            elements_written =
-                u64::try_from(usize::from(finalized.element_count())).unwrap_or(u64::MAX);
+            elements_written = u64::try_from(usize::from(
+                ryo_language::FileSummary::from(finalized).elements,
+            ))
+            .unwrap_or(u64::MAX);
             let target = model.target;
             let text = match walked_ast.recovered.as_deref() {
                 Some(text) => text,
@@ -650,7 +641,7 @@ impl<I: Instruments, M: BuildModel<Instruments = I>, G> SemanticsAccess
     for PythonFile<'_, I, M, G>
 {
     type Builder = M;
-    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_, I> {
+    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_> {
         let tree = self.syntax.tree;
         Self::Builder::built(self.builder, self.model, &mut self.built, part, tree);
         ModelRead {

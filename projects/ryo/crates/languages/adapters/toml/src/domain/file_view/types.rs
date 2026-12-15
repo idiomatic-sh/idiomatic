@@ -3,14 +3,15 @@
 
 use crate::domain::model::types::TomlModel;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{ByteSlice, ByteSpan, Count, FileId, FileTree, Offset};
+use ryo_language::{ByteSlice, ByteSpan, Count, FileColumns, FileId, Offset};
 use std::collections::HashMap;
 
 /// A walked file's syntax: its file tree in place, and its text.
 #[derive(Debug)]
-pub(crate) struct TomlSyntax<'f, I> {
+#[derive(Clone,Copy)]
+pub(crate) struct TomlSyntax<'f> {
     /// The finished file tree.
-    pub(crate) table: &'f FileTree<I>,
+    pub(crate) table: &'f FileColumns,
     /// The bytes of the file.
     pub(crate) text: ByteSlice<'f>,
     /// The number the run gave the file.
@@ -18,18 +19,13 @@ pub(crate) struct TomlSyntax<'f, I> {
     /// What the library decoded of the file's tokens.
     pub(crate) decodings: &'f Decodings,
 }
-impl<I> Copy for TomlSyntax<'_, I> {}
-impl<I> Clone for TomlSyntax<'_, I> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
+
 
 /// One walked file as the fillers read it: its syntax in place, its model, and reusable line-start offsets.
 #[derive(Debug)]
-pub(crate) struct TomlFile<'f, I> {
+pub(crate) struct TomlFile<'f> {
     /// The file tree and the text.
-    pub(crate) syntax: TomlSyntax<'f, I>,
+    pub(crate) syntax: TomlSyntax<'f>,
     /// The model, lent from the worker's buffers.
     pub(crate) model: &'f mut TomlModel,
     /// Reusable line-start offsets for `source_location` fills.
@@ -40,18 +36,14 @@ pub(crate) struct TomlFile<'f, I> {
 
 /// Materialized logical document model alongside the walked file's syntax view.
 #[derive(Debug)]
-pub(crate) struct ModelledFile<'a, I> {
+#[derive(Clone,Copy)]
+pub(crate) struct ModelledFile<'a> {
     /// Built document model for the file.
     pub(crate) model: &'a TomlModel,
     /// Syntax view of the same file.
-    pub(crate) syntax: TomlSyntax<'a, I>,
+    pub(crate) syntax: TomlSyntax<'a>,
 }
-impl<I> Copy for ModelledFile<'_, I> {}
-impl<I> Clone for ModelledFile<'_, I> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
+
 
 /// Whether a file's model has been worked out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -13,7 +13,7 @@ use crate::domain::syntax::types::{Keyness, Kind, Valueness};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     Dictionary, Flag, FloatBits, FloatBuffer, Integer, MappingKind, NO_SYMBOL, Position, Symbol,
-    TreeRead as _, ValueKind,
+    ValueKind,
 };
 
 /// Interprets JSON values and builds container ordinals on demand.
@@ -41,10 +41,10 @@ impl<I: ryo_language::Instruments, V, D> WalkedValuesService<I, V, D> {
 impl<I, V, D> WalkedValuesServicePort<I> for WalkedValuesService<I, V, D>
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
     D: ryo_language::Decoded + Clone + Send + Sync + 'static,
 {
-    fn modelled<'a>(&self, file: &'a mut JsonFile<'_, I>) -> ModelledFile<'a, I> {
+    fn modelled<'a>(&self, file: &'a mut JsonFile<'_>) -> ModelledFile<'a> {
         let syntax = file.syntax;
         if file.modelled == Modelled::Waiting {
             self.places(&syntax, file.model);
@@ -56,7 +56,7 @@ where
         }
     }
 
-    fn value_kind(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Option<ValueKind> {
+    fn value_kind(&self, syntax: &JsonSyntax<'_>, at: Position) -> Option<ValueKind> {
         match self.view.kind(syntax, at) {
             Kind::Token(Token::String) => Some(ValueKind::String),
             Kind::Token(Token::Number) => Some(
@@ -84,7 +84,7 @@ where
         }
     }
 
-    fn keyness(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Keyness {
+    fn keyness(&self, syntax: &JsonSyntax<'_>, at: Position) -> Keyness {
         let member = self.view.parent(syntax, at);
         if self.view.kind(syntax, member) == Kind::Node(Node::Member)
             && self.child_of_kind(syntax, member, Kind::Token(Token::String)) == Some(at)
@@ -95,7 +95,7 @@ where
         }
     }
 
-    fn value_of(&self, syntax: &JsonSyntax<'_, I>, member: Position) -> Option<Position> {
+    fn value_of(&self, syntax: &JsonSyntax<'_>, member: Position) -> Option<Position> {
         self.view
             .children(syntax, member)
             .iter()
@@ -103,7 +103,7 @@ where
             .rfind(|child| Valueness::from(self.view.kind(syntax, *child)) == Valueness::Value)
     }
 
-    fn holder(&self, syntax: &JsonSyntax<'_, I>, container: Position) -> Position {
+    fn holder(&self, syntax: &JsonSyntax<'_>, container: Position) -> Position {
         let above = self.view.parent(syntax, container);
         match self.view.kind(syntax, above) {
             Kind::Node(Node::JsonText) => above,
@@ -114,7 +114,7 @@ where
         }
     }
 
-    fn mapping_id(&self, syntax: &JsonSyntax<'_, I>, object: Position) -> Position {
+    fn mapping_id(&self, syntax: &JsonSyntax<'_>, object: Position) -> Position {
         let above = self.view.parent(syntax, object);
         if self.view.kind(syntax, above) == Kind::Node(Node::JsonText) {
             above
@@ -123,7 +123,7 @@ where
         }
     }
 
-    fn mapping_kind(&self, syntax: &JsonSyntax<'_, I>, object: Position) -> MappingKind {
+    fn mapping_kind(&self, syntax: &JsonSyntax<'_>, object: Position) -> MappingKind {
         match self.view.kind(syntax, self.view.parent(syntax, object)) {
             Kind::Node(Node::JsonText) => MappingKind::Standard,
             Kind::Node(Node::Array) => MappingKind::SequenceMember,
@@ -133,13 +133,13 @@ where
         }
     }
 
-    fn spanned(&self, syntax: &JsonSyntax<'_, I>, words: &mut Dictionary, at: Position) -> Symbol {
+    fn spanned(&self, syntax: &JsonSyntax<'_>, words: &mut Dictionary, at: Position) -> Symbol {
         self.view.word(words, self.view.written(syntax, at))
     }
 
     fn decoded_name(
         &self,
-        syntax: &JsonSyntax<'_, I>,
+        syntax: &JsonSyntax<'_>,
         words: &mut Dictionary,
         at: Position,
     ) -> Symbol {
@@ -149,7 +149,7 @@ where
         }
     }
 
-    fn said(&self, syntax: &JsonSyntax<'_, I>, words: &mut Dictionary, at: Position) -> Symbol {
+    fn said(&self, syntax: &JsonSyntax<'_>, words: &mut Dictionary, at: Position) -> Symbol {
         if self.view.kind(syntax, at) == Kind::Token(Token::String) {
             self.view
                 .decoded(syntax, at)
@@ -159,7 +159,7 @@ where
         }
     }
 
-    fn boolean(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Flag {
+    fn boolean(&self, syntax: &JsonSyntax<'_>, at: Position) -> Flag {
         if self.view.kind(syntax, at) == Kind::Token(Token::True) {
             Flag::Raised
         } else {
@@ -167,7 +167,7 @@ where
         }
     }
 
-    fn integer(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Integer {
+    fn integer(&self, syntax: &JsonSyntax<'_>, at: Position) -> Integer {
         // The integer column is zero for non-integers and for magnitudes
         // outside the column's signed range. The raw number remains available.
         if self.value_kind(syntax, at) == Some(ValueKind::Integer)
@@ -178,7 +178,7 @@ where
         Integer::from(0_i64)
     }
 
-    fn float(&self, syntax: &JsonSyntax<'_, I>, words: &mut Dictionary, at: Position) -> Symbol {
+    fn float(&self, syntax: &JsonSyntax<'_>, words: &mut Dictionary, at: Position) -> Symbol {
         if self.value_kind(syntax, at) != Some(ValueKind::Float) {
             return NO_SYMBOL;
         }
@@ -191,7 +191,7 @@ where
         self.view.word(words, ElementText(<&str>::from(shown)))
     }
 
-    fn radix(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Integer {
+    fn radix(&self, syntax: &JsonSyntax<'_>, at: Position) -> Integer {
         Integer::from(if self.value_kind(syntax, at) == Some(ValueKind::Integer) {
             DECIMAL
         } else {
@@ -201,7 +201,7 @@ where
 
     fn comment_text(
         &self,
-        syntax: &JsonSyntax<'_, I>,
+        syntax: &JsonSyntax<'_>,
         words: &mut Dictionary,
         at: Position,
     ) -> Symbol {
@@ -227,7 +227,7 @@ where
 
     fn mapping_ordinal(
         &self,
-        syntax: &JsonSyntax<'_, I>,
+        syntax: &JsonSyntax<'_>,
         model: &JsonModel,
         object: Position,
     ) -> Integer {
@@ -242,12 +242,12 @@ where
 impl<I, V, D> WalkedValuesService<I, V, D>
 where
     I: ryo_language::Instruments,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
 {
     /// The first child of `at` of `wanted` kind.
     fn child_of_kind(
         &self,
-        syntax: &JsonSyntax<'_, I>,
+        syntax: &JsonSyntax<'_>,
         at: Position,
         wanted: Kind,
     ) -> Option<Position> {
@@ -259,7 +259,7 @@ where
     }
 
     /// Populate container ordinals on first demand.
-    fn places(&self, syntax: &JsonSyntax<'_, I>, model: &mut JsonModel) {
+    fn places(&self, syntax: &JsonSyntax<'_>, model: &mut JsonModel) {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -267,7 +267,7 @@ where
                 stringify!(::),
                 stringify!(FileViews.places)
             )));
-        let count = usize::from(syntax.table.element_count());
+        let count = usize::from(ryo_language::FileSummary::from(syntax.table).elements);
         model.places.clear();
         model.places.resize(count, Integer::from(0_i64));
         for id in 0..u32::try_from(count).unwrap_or(u32::MAX) {

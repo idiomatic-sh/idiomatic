@@ -23,7 +23,7 @@ pub(crate) trait TerminalFacts {
     /// Write the outcomes of all visible functions in declaration-kind order.
     fn rows(
         &self,
-        file: &crate::domain::node::types::SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &crate::domain::node::types::SyntaxFile<'_>,
         words: &mut ryo_language::Dictionary,
         memo: &mut crate::domain::model_names::types::FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::FunctionTerminalRow>,

@@ -12,7 +12,7 @@ pub(crate) trait ProloguesServicePort: Clone + Send + Sync + 'static {
     /// Stream the requested rows for one complete file.
     fn directive_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::DirectiveRow>,
     );
@@ -20,7 +20,7 @@ pub(crate) trait ProloguesServicePort: Clone + Send + Sync + 'static {
     /// Interned text of the directive at `at` (between quotes, unescaped), when it sits in a prologue.
     fn directive(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Option<Symbol>;

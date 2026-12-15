@@ -6,7 +6,7 @@ use ryo_language::FillItem;
 pub(crate) fn new<I>(
     instruments: I,
     scopes: impl crate::domain::scopes::interface::ScopesServicePort + Send + Sync + 'static,
-) -> impl for<'a> FillItem<Instruments = I, Relation = ryo_language::Scope, File<'a> = GoFile<'a, I>>
+) -> impl for<'a> FillItem<Instruments = I, Relation = ryo_language::Scope, File<'a> = GoFile<'a>>
 + Send
 + Sync
 + 'static

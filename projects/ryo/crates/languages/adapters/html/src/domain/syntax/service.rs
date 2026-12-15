@@ -11,9 +11,7 @@ use super::types::{Field, Kind, Property, Reference};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    FieldCode, NameText, PropertyId, field_code_from_le_bytes, property_id_from_le_bytes,
-};
+use ryo_language::{FieldCode, NameText, PropertyId};
 use strum::IntoEnumIterator as _;
 
 ryo_language::kinds!(pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
@@ -60,7 +58,7 @@ pub(crate) const fn property_id(property: Property) -> PropertyId {
         Property::SystemId => 6,
         Property::DocumentMode => 7,
     };
-    property_id_from_le_bytes(raw.to_le_bytes())
+    PropertyId(raw)
 }
 
 /// The node a DOM scalar property is written as under the node it belongs to.
@@ -91,7 +89,7 @@ pub(crate) const fn field_bits(field: Field) -> FieldCode {
         Field::SystemId => 7,
         Field::DocumentMode => 8,
     };
-    field_code_from_le_bytes(raw.to_le_bytes())
+    FieldCode(raw)
 }
 
 /// A role's name, in kebab case: text that leaves the engine.

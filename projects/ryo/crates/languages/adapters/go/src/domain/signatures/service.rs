@@ -12,21 +12,20 @@ use crate::domain::syntax::service::{child, first_token_text, kind, nodes, paren
 use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
 use crate::domain::syntax::types::Kind;
 use ryo_language::NameText;
-use ryo_language::TreeRead as _;
 use ryo_language::{Count, Integer, ParameterKind, Position};
 
 /// How many nodes a field holds: all its names, and then their type.
-fn held(tree: &WalkedTree<'_, impl ryo_language::Instruments>, field: Position) -> Count {
+fn held(tree: &WalkedTree<'_>, field: Position) -> Count {
     Count::from(nodes(tree, field).count())
 }
 
 /// How many names a field declares: all its nodes but the last, unless it has only one, which is a type.
-fn named(tree: &WalkedTree<'_, impl ryo_language::Instruments>, field: Position) -> Count {
+fn named(tree: &WalkedTree<'_>, field: Position) -> Count {
     Count::from(usize::from(held(tree, field)).saturating_sub(1))
 }
 
 /// How many places a field takes in its list: one for each name, one for a field with none.
-fn width(tree: &WalkedTree<'_, impl ryo_language::Instruments>, field: Position) -> Count {
+fn width(tree: &WalkedTree<'_>, field: Position) -> Count {
     Count::from(usize::from(named(tree, field)).max(1))
 }
 
@@ -59,7 +58,7 @@ impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNamesServ
     /// Read the parameters for this declaration.
     fn parameters<'a>(
         &'a self,
-        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &'a WalkedTree<'_>,
         symbols: &'a WalkWords<'_>,
         field: Position,
     ) -> impl Iterator<Item = SignatureParam> + 'a {
@@ -125,7 +124,7 @@ impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNamesServ
 {
     fn function_rows<'a>(
         &'a self,
-        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &'a WalkedTree<'_>,
         words: &'a WalkWords<'_>,
     ) -> impl Iterator<Item = ryo_language::FunctionRow> + 'a {
         let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
@@ -133,8 +132,7 @@ impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNamesServ
             stringify!(::),
             stringify!(SignatureWriter.function_rows)
         )));
-        tree.table
-            .ids_of_kind(kind_bits(Kind::Node(Node::FuncDecl)))
+        tree.table[kind_bits(Kind::Node(Node::FuncDecl))]
             .iter()
             .filter_map(move |&at| {
                 let _span = &measurement;
@@ -150,7 +148,7 @@ impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNamesServ
     }
     fn parameter_rows<'a>(
         &'a self,
-        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &'a WalkedTree<'_>,
         words: &'a WalkWords<'_>,
     ) -> impl Iterator<Item = ryo_language::ParameterRow> + 'a {
         let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
@@ -158,8 +156,7 @@ impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNamesServ
             stringify!(::),
             stringify!(SignatureWriter.parameter_rows)
         )));
-        tree.table
-            .ids_of_kind(kind_bits(Kind::Node(Node::Field)))
+        tree.table[kind_bits(Kind::Node(Node::Field))]
             .iter()
             .flat_map(move |&at| self.parameters(tree, words, at))
             .map(move |parameter| {

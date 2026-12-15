@@ -38,14 +38,11 @@ use crate::domain::qualification::constants::{
 use super::constants::{self as implicit, BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
 use ryo_language::{
     ByteSpan, Cells, DefinesRow, Dictionary, ImplicitSymbolRow, NameText, NodeId, Position,
-    QualifiedNameRow, ReferenceRow, ResolvesRow, Rows, ScopeRow, TreeRead as _,
+    QualifiedNameRow, ReferenceRow, ResolvesRow, Rows, ScopeRow,
 };
 
 /// The positions of the file's nodes, in id order.
-fn positions<K>(read: ModelRead<'_, K>) -> impl Iterator<Item = Position> + use<K>
-where
-    K: ryo_language::Instruments,
-{
+fn positions(read: ModelRead<'_>) -> impl Iterator<Item = Position> + use<> {
     (0..u32::try_from(read.model.lexical.class.len()).unwrap_or(u32::MAX)).map(Position::from)
 }
 
@@ -139,7 +136,7 @@ impl<
     /// The row of one definition.
     fn defines_row(
         &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
+        read: ModelRead<'_>,
         words: &mut Dictionary,
         known: &mut FactWords,
         definition: &NameDefinition,
@@ -224,21 +221,16 @@ impl<
     Q: BuiltinWriterServicePort,
 > LexicalFactsServicePort for LexicalFactsService<I, L, N, G, C, R, W, U, Q>
 {
-    fn span_at(
-        &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> ByteSpan {
-        read.table
-            .span_of(self.nodes.table_id(read.tree.segments, at))
+    fn span_at(&self, read: ModelRead<'_>, at: Position) -> ByteSpan {
+        ryo_language::Element::from((read.table, self.nodes.table_id(read.tree.segments, at))).span
     }
 
-    fn node(&self, read: ModelRead<'_, impl ryo_language::Instruments>, at: Position) -> NodeId {
+    fn node(&self, read: ModelRead<'_>, at: Position) -> NodeId {
         self.cells
             .node_id(read.file, self.nodes.table_id(read.tree.segments, at))
     }
 
-    fn own_count(&self, read: ModelRead<'_, impl ryo_language::Instruments>) -> Position {
+    fn own_count(&self, read: ModelRead<'_>) -> Position {
         let all = u32::try_from(read.model.lexical.class.len()).unwrap_or(u32::MAX);
         Position::from(
             read.tree
@@ -248,11 +240,7 @@ impl<
         )
     }
 
-    fn scope_row(
-        &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<ScopeRow> {
+    fn scope_row(&self, read: ModelRead<'_>, at: Position) -> Option<ScopeRow> {
         let lexical = &read.model.lexical;
         let _: ScopeForm = self
             .lexical
@@ -272,7 +260,7 @@ impl<
 
     fn reference_row(
         &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
+        read: ModelRead<'_>,
         words: &mut Dictionary,
         path: &mut QualifiedPath,
         at: Position,
@@ -317,7 +305,7 @@ impl<
 
     fn resolves_row(
         &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
+        read: ModelRead<'_>,
         words: &mut Dictionary,
         known: &mut FactWords,
         at: Position,
@@ -498,7 +486,7 @@ impl<
     /// one.
     fn qualified_name_row(
         &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
+        read: ModelRead<'_>,
         words: &mut Dictionary,
         labels: ProvenanceWords,
         path: &mut QualifiedPath,

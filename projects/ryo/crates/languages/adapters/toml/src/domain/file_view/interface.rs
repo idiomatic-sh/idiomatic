@@ -6,46 +6,42 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Offset, Position, Symbol};
 
 /// Operations over a walked TOML file view.
-pub(crate) trait FileViewServicePort<I: ryo_language::Instruments>:
-    Clone + Send + Sync + 'static
-{
+pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
+    /// Instrumentation selected when constructing this view.
+    type Instruments: ryo_language::Instruments;
+
     /// Borrows the worker and its scratch for one file.
-    type Reader<'worker, 'f>: FileViewReadServicePort<'f, I>
+    type Reader<'worker, 'f>: FileViewReadServicePort<'f, Self::Instruments>
         + From<(&'worker Self, &'f mut TomlScratch)>
     where
         Self: 'worker;
 
     /// The text of the key the part at `at` says: a bare key is itself, a quoted one is what the library decoded.
-    fn key_text<'a>(&self, tree: &TomlSyntax<'a, I>, at: Position) -> KeyText<'a>;
+    fn key_text<'a>(&self, tree: &TomlSyntax<'a>, at: Position) -> KeyText<'a>;
 
     /// The kind of the element `at`.
-    fn kind(&self, syntax: &TomlSyntax<'_, I>, at: Position) -> Kind;
+    fn kind(&self, syntax: &TomlSyntax<'_>, at: Position) -> Kind;
 
     /// The elements directly below `at`, in order.
-    fn children<'f>(&self, syntax: &TomlSyntax<'f, I>, at: Position) -> &'f [Position];
+    fn children<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> &'f [Position];
 
     /// The element `at` is in; the root is its own.
-    fn parent(&self, syntax: &TomlSyntax<'_, I>, at: Position) -> Position;
+    fn parent(&self, syntax: &TomlSyntax<'_>, at: Position) -> Position;
 
     /// The text between two offsets of the file, as it is written; empty where the offsets are no text of the file.
-    fn between<'f>(
-        &self,
-        syntax: &TomlSyntax<'f, I>,
-        start: Offset,
-        end: Offset,
-    ) -> WrittenSlice<'f>;
+    fn between<'f>(&self, syntax: &TomlSyntax<'f>, start: Offset, end: Offset) -> WrittenSlice<'f>;
 
     /// The text the element `at` spans, as it is written.
-    fn written<'f>(&self, syntax: &TomlSyntax<'f, I>, at: Position) -> WrittenSlice<'f>;
+    fn written<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> WrittenSlice<'f>;
 
     /// What the library decoded of the token `at`; nothing for a token it did not decode, or refused.
-    fn decoded<'f>(&self, syntax: &TomlSyntax<'f, I>, at: Position) -> Option<DecodedSlice<'f>>;
+    fn decoded<'f>(&self, syntax: &TomlSyntax<'f>, at: Position) -> Option<DecodedSlice<'f>>;
 
     /// Where an element is, as a row's span.
-    fn span_at(&self, syntax: &TomlSyntax<'_, I>, at: Position) -> ByteSpan;
+    fn span_at(&self, syntax: &TomlSyntax<'_>, at: Position) -> ByteSpan;
 
     /// An element as a row's node cell.
-    fn node_cell(&self, syntax: &TomlSyntax<'_, I>, at: Position) -> NodeId;
+    fn node_cell(&self, syntax: &TomlSyntax<'_>, at: Position) -> NodeId;
 
     /// A text as a row's text cell: a word of the file.
     fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol;
@@ -59,7 +55,7 @@ pub(crate) trait FileViewReadServicePort<'f, I: ryo_language::Instruments> {
     /// Bind the completed syntax tree to the file's reusable side tables.
     fn open(
         self,
-        table: &'f ryo_language::FileTree<I>,
+        table: &'f ryo_language::FileColumns,
         request: &ryo_language::WalkRequest<'f>,
-    ) -> TomlFile<'f, I>;
+    ) -> TomlFile<'f>;
 }

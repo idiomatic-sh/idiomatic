@@ -21,8 +21,6 @@ use crate::inbound::use_cases::walk::readers::brace_format::composition::{
 };
 use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
 
-use ryo_language::TreeRead as _;
-
 /// Reads the standard format specifications of whole string carriers through an injected brace port.
 pub(crate) struct FormatSpecificationReader<'p, B, I, G, Voc> {
     /// Selected syntax reader.
@@ -67,7 +65,7 @@ where
             nodes: self.nodes,
         };
         brace.parsed_strings(&syntax, &mut file.buffers.text, &mut |id, parsed, _unknown| {
-            if kind_of((syntax.table).kind_of(id)) != Kind::Node(Node::Constant) {
+            if kind_of(ryo_language::Element::from((syntax.table,id)).kind) != Kind::Node(Node::Constant) {
                 return;
             }
             let Some(BraceFormatResult::Parsed(parsed)) = parsed else {

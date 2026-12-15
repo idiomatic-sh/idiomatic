@@ -1,13 +1,13 @@
 //! Syntax tree properties, macro expansion policy and coverage reasons.
 
-use ryo_language::{PropertyId, property_id_from_le_bytes};
+use ryo_language::PropertyId;
 
 /// Numeric kind stored on a literal node (`integer` or `float`).
-pub(crate) const NUMERIC_KIND: PropertyId = property_id_from_le_bytes(1_u16.to_le_bytes());
+pub(crate) const NUMERIC_KIND: PropertyId = PropertyId(1_u16);
 /// Base-10 digits of an integer or the binary64 spelling of a float.
-pub(crate) const NUMERIC_VALUE: PropertyId = property_id_from_le_bytes(2_u16.to_le_bytes());
+pub(crate) const NUMERIC_VALUE: PropertyId = PropertyId(2_u16);
 /// The type suffix written after a literal's digits such as `u8` or `f32`.
-pub(crate) const NUMERIC_SUFFIX: PropertyId = property_id_from_le_bytes(3_u16.to_le_bytes());
+pub(crate) const NUMERIC_SUFFIX: PropertyId = PropertyId(3_u16);
 
 /// The built-in macros whose arguments are never code: they read their tokens as text, a configuration predicate, a path or an
 /// assembly template, so no expression in them is evaluated. The syntax port reads the token tree of a call of any other macro again

@@ -9,7 +9,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use ruff_python_ast::AnyNodeRef;
 use ruff_text_size::Ranged as _;
-use ryo_language::{ByteSlice, FileTree, Offset, TreeRead as _};
+use ryo_language::{ByteSlice, FileColumns, Offset};
 
 /// Extracts whitespace-stripped source spelling for one byte range.
 fn source_spelling(source: ByteSlice<'_>, start: Offset, end: Offset) -> ImportSpelling {
@@ -54,8 +54,8 @@ impl<I: ryo_language::Instruments, G: NodeServicePort + Send + Sync + 'static> F
 {
     fn noted_walk(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        table: &FileTree<impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
+        table: &FileColumns,
         source: ByteSlice<'_>,
     ) -> Note {
         let start = self
@@ -87,7 +87,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort + Send + Sync + 'static> F
                     let Some(id) = self.nodes.id_of(alias) else {
                         continue;
                     };
-                    let span = table.span_of(id);
+                    let span = ryo_language::Element::from((table, id)).span;
                     let written_name = <&str>::from(ident_spelling(text, &alias.name));
                     let (form, path) = if is_import {
                         (ImportForm::Module, written_name.to_owned())

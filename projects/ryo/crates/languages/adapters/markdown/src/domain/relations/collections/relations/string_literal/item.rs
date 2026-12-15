@@ -28,7 +28,7 @@ where
 {
     type Instruments = I;
     type Relation = StringLiteral;
-    type File<'a> = MarkdownFile<'a, I>;
+    type File<'a> = MarkdownFile<'a>;
 
     ryo_language::fills! {
         method StringLiteralItem, self, kit = &self.instruments;

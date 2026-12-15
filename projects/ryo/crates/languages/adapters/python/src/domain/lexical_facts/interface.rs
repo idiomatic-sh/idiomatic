@@ -14,32 +14,24 @@ use ryo_language::{
 /// The `lexical_facts` concept interface.
 pub(crate) trait LexicalFactsServicePort {
     /// The bytes of the node `at`.
-    fn span_at(
-        &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> ByteSpan;
+    fn span_at(&self, read: ModelRead<'_>, at: Position) -> ByteSpan;
 
     /// The node cell of the node `at` of the file being read.
-    fn node(&self, read: ModelRead<'_, impl ryo_language::Instruments>, at: Position) -> NodeId;
+    fn node(&self, read: ModelRead<'_>, at: Position) -> NodeId;
 
     /// How many nodes the file's own tree has: the relations that state the file's own names leave the nodes of embedded
     /// expressions out, which follow them.
-    fn own_count(&self, read: ModelRead<'_, impl ryo_language::Instruments>) -> Position;
+    fn own_count(&self, read: ModelRead<'_>) -> Position;
 
     /// The row of the scope `at`: the scope and the scope it is evaluated in (the module is in itself); none when `at` opens no
     /// namespace.
-    fn scope_row(
-        &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<ScopeRow>;
+    fn scope_row(&self, read: ModelRead<'_>, at: Position) -> Option<ScopeRow>;
 
     /// The row of the name or attribute expression `at`, when it is read or deleted and is not the object of an attribute that is
     /// read: the dotted name it writes, left in `path`.
     fn reference_row(
         &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
+        read: ModelRead<'_>,
         words: &mut Dictionary,
         path: &mut QualifiedPath,
         at: Position,
@@ -49,7 +41,7 @@ pub(crate) trait LexicalFactsServicePort {
     /// resolution part for every name, or the static rule asked of this name alone.
     fn resolves_row(
         &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
+        read: ModelRead<'_>,
         words: &mut Dictionary,
         known: &mut FactWords,
         at: Position,
@@ -101,7 +93,7 @@ pub(crate) trait LexicalFactsServicePort {
     /// one.
     fn qualified_name_row(
         &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
+        read: ModelRead<'_>,
         words: &mut Dictionary,
         labels: ProvenanceWords,
         path: &mut QualifiedPath,

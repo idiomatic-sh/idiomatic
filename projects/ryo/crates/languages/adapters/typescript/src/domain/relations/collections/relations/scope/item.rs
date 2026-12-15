@@ -30,7 +30,7 @@ where
 {
     type Instruments = I;
     type Relation = ryo_language::Scope;
-    type File<'f> = TypeScriptFile<'f, I>;
+    type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
         method ScopeItem, self, kit = &self.instruments;

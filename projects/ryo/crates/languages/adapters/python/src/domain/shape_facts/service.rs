@@ -28,15 +28,14 @@ use crate::domain::tokens::types::Token;
 use ruff_python_ast::{
     AnyNodeRef, FStringPartRef, InterpolatedStringElement, InterpolatedStringElements, Number,
 };
-use ryo_language::{
-    Keys as _, KeysService, NameText, Position, PropertyId, ShapeWord, TokenText, TreeRead as _,
-    TreeText as _,
-};
+use ryo_language::{Keys as _, KeysService, NameText, Position, PropertyId, ShapeWord, TokenText};
 use std::fmt::Write as _;
 
 /// The `shape_facts` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct ShapeFactsService<I, G, Voc> {
+pub(crate) struct ShapeFactsService<I, G, Voc, Q> {
+    /// Resolves syntax properties on the current file.
+    lookup: Q,
     /// Worker-selected spelling operations.
     spelling: Voc,
     /// Syntax node access selected by the provider.
@@ -45,15 +44,17 @@ pub(crate) struct ShapeFactsService<I, G, Voc> {
     instruments: I,
 }
 impl<
+    Q: ryo_language::TreeLookup,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: ryo_language::Instruments,
     G: NodeServicePort,
-> ShapeFactsService<I, G, Voc>
+> ShapeFactsService<I, G, Voc, Q>
 {
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
-    pub(crate) const fn new(spelling: Voc, nodes: G, instruments: I) -> Self {
+    pub(crate) const fn new(lookup: Q, spelling: Voc, nodes: G, instruments: I) -> Self {
         Self {
+            lookup,
             spelling,
             nodes,
             instruments,
@@ -291,17 +292,18 @@ impl<
     /// keyword by its kind and its text. The arguments of a call are read positional first, then by keyword.
     fn children(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         build: &mut ShapeBuild<'_>,
         id: Position,
         kind: Kind,
     ) {
-        let listed = file.table.children_of(id);
+        let listed = ryo_language::Element::from((file.table, id)).children;
         if kind == Kind::Extra(Extra::CallArguments) {
             for wanted in [Field::Args, Field::Keywords] {
                 for child in listed {
                     if let Some(place) = self.nodes.place_of_id(file.tree, *child)
-                        && file.table.field_of(*child) == self.nodes.field_code(wanted)
+                        && ryo_language::Element::from((file.table, *child)).field
+                            == self.nodes.field_code(wanted)
                         && let Some(class) = self.class_of(build, place)
                     {
                         let _room = KeysService.push_key_word(
@@ -317,10 +319,10 @@ impl<
             return;
         }
         for child in listed {
-            let bits = file.table.kind_of(*child);
+            let bits = ryo_language::Element::from((file.table, *child)).kind;
             if let Some(place) = self.nodes.place_of_id(file.tree, *child) {
                 if let Some(class) = self.class_of(build, place) {
-                    let field = file.table.field_of(*child);
+                    let field = ryo_language::Element::from((file.table, *child)).field;
                     let _room = KeysService.push_key_word(
                         &mut build.index.index,
                         ShapeWord::Child {
@@ -332,7 +334,7 @@ impl<
             } else if let Kind::Token(token) = kind_of(bits)
                 && self.shape_token(token).is_some()
             {
-                let spelling = match file.table.decoded_of(*child) {
+                let spelling = match self.lookup.decoded_of(file.table, *child) {
                     TokenText::Decoded(decoded) => decoded,
                     TokenText::AsWritten => self.nodes.written(file, *child),
                 };
@@ -349,10 +351,11 @@ impl<
 }
 
 impl<
+    Q: ryo_language::TreeLookup,
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: ryo_language::Instruments,
     G: NodeServicePort,
-> ShapeFacts for ShapeFactsService<I, G, Voc>
+> ShapeFacts for ShapeFactsService<I, G, Voc, Q>
 {
     /// Operators are meaningful; separators, redundant parentheses and lexical trivia are not.
     fn shape_token(&self, token: Token) -> Option<ShapeToken> {
@@ -384,11 +387,7 @@ impl<
         .then_some(ShapeToken(token))
     }
 
-    fn shapes(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        build: &mut ShapeBuild<'_>,
-    ) {
+    fn shapes(&self, file: &SyntaxFile<'_>, build: &mut ShapeBuild<'_>) {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -410,14 +409,17 @@ impl<
                 file.tree.segments,
                 Position::from(u32::try_from(id).unwrap_or(u32::MAX)),
             );
-            let bits = file.table.kind_of(at);
+            let bits = ryo_language::Element::from((file.table, at)).kind;
             let kind = kind_of(bits);
             let whole = kind != Kind::Extra(Extra::IpyEscapeCommand)
-                && file.table.children_of(at).iter().all(|child| {
-                    self.nodes
-                        .place_of_id(file.tree, *child)
-                        .is_none_or(|place| self.class_of(build, place).is_some())
-                });
+                && ryo_language::Element::from((file.table, at))
+                    .children
+                    .iter()
+                    .all(|child| {
+                        self.nodes
+                            .place_of_id(file.tree, *child)
+                            .is_none_or(|place| self.class_of(build, place).is_some())
+                    });
             if !whole {
                 continue;
             }

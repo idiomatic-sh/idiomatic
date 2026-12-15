@@ -27,12 +27,12 @@ pub(super) enum CollectDecoded {
     Yes,
 }
 
-/// Identifier start offset paired with its finalized `FileTree` position.
+/// Identifier start offset paired with its finalized `FileColumns` position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct IdentPlace {
     /// Source byte start offset of the identifier.
     pub start: Offset,
-    /// Element position in `FileTree`.
+    /// Element position in `FileColumns`.
     pub at: Position,
 }
 
@@ -147,7 +147,7 @@ pub(crate) struct OxcWalkScratch {
     pub flow_sibling: Vec<SiblingHandle>,
     /// Draft CFG and semantic records reused across lazy `oxc_semantic` passes.
     pub flow_draft: FlowDraft,
-    /// Semantic `NodeId -> FileTree Position` table reused across lazy CFG passes.
+    /// Semantic `NodeId -> FileColumns Position` table reused across lazy CFG passes.
     pub flow_positions: NodePositions,
 }
 
@@ -226,7 +226,7 @@ pub(crate) struct RawLeaf {
     pub decoded: DecodedIndex,
 }
 
-/// Compact owned arena storing the projected tree so the parser allocator can drop before `FileTree` writing.
+/// Compact owned arena storing the projected tree so the parser allocator can drop before `FileColumns` writing.
 #[derive(Debug, Default)]
 pub(crate) struct FlatArena {
     /// All projected AST nodes, indexed by `NodeIndex`.
@@ -298,7 +298,7 @@ pub(super) enum PatternOrigin {
 /// An element that may carry a regular-expression pattern: a pattern literal, or the string a call of `RegExp` takes first.
 #[derive(Clone, Debug)]
 pub(super) struct Carrier<'a> {
-    /// The carrier's position in `FileTree`.
+    /// The carrier's position in `FileColumns`.
     pub host: Position,
     /// The carrier's extent.
     pub span: Span,
@@ -341,7 +341,7 @@ pub(super) enum PatternFlags<'a> {
     Unknown,
 }
 
-/// Draft identifier reference keyed by parser `NodeId` prior to `FileTree` position translation.
+/// Draft identifier reference keyed by parser `NodeId` prior to `FileColumns` position translation.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DraftReference {
     /// Parser semantic node id of the `IdentifierReference`.
@@ -352,7 +352,7 @@ pub(crate) struct DraftReference {
     pub flags: NameText<'static>,
 }
 
-/// Draft binding redeclaration keyed by parser `NodeId` prior to `FileTree` position translation.
+/// Draft binding redeclaration keyed by parser `NodeId` prior to `FileColumns` position translation.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DraftRedeclaration {
     /// Parser semantic node id of the redeclaring `BindingIdentifier`.
@@ -361,7 +361,7 @@ pub(crate) struct DraftRedeclaration {
     pub first: Offset,
 }
 
-/// Node-keyed control-flow and semantic drafts awaiting `NodeId -> FileTree Position` translation.
+/// Node-keyed control-flow and semantic drafts awaiting `NodeId -> FileColumns Position` translation.
 #[derive(Debug, Default)]
 pub(crate) struct FlowDraft {
     /// Every step with a node: its block, place and kind, and the node's id.

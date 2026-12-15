@@ -29,11 +29,7 @@ impl<I: ryo_language::Instruments> ScopeLookupServicePort for ScopeLookupService
         }
     }
 
-    fn enclosing(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Position {
+    fn enclosing(&self, tree: &WalkedTree<'_>, at: Position) -> Position {
         let mut above = parent(tree, at);
         while is_root(tree, above) == Rootness::Inner
             && self.scopeness(kind(tree, above)) == Scopeness::Inner
@@ -43,15 +39,11 @@ impl<I: ryo_language::Instruments> ScopeLookupServicePort for ScopeLookupService
         above
     }
 
-    fn owner(&self, tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> NodeId {
+    fn owner(&self, tree: &WalkedTree<'_>, at: Position) -> NodeId {
         node_cell(tree, self.enclosing(tree, at))
     }
 
-    fn scope_owner(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> NodeId {
+    fn scope_owner(&self, tree: &WalkedTree<'_>, at: Position) -> NodeId {
         self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
                 module_path!(),

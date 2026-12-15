@@ -2,14 +2,14 @@
 
 use super::interface::FieldsServicePort;
 use super::types::Field;
-use ryo_language::{FieldCode, Instruments, NameText, field_code_from_le_bytes};
+use ryo_language::{FieldCode, Instruments, NameText};
 use strum::IntoEnumIterator as _;
 
 /// Generates an exhaustive `Field -> FieldCode` mapping using typed `u16` literals.
 macro_rules! field_codes {
     ($value:expr; $($variant:ident => $code:expr,)*) => {
         match $value {
-            $(Field::$variant => field_code_from_le_bytes(u16::to_le_bytes($code)),)*
+            $(Field::$variant => ryo_language::FieldCode($code),)*
         }
     };
 }

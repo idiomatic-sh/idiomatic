@@ -31,7 +31,7 @@ where
 {
     type Instruments = I;
     type Relation = Reference;
-    type File<'a> = HtmlFile<'a, I>;
+    type File<'a> = HtmlFile<'a>;
 
     ryo_language::fills! {
         method ReferenceItem, self, kit = &self.instruments;

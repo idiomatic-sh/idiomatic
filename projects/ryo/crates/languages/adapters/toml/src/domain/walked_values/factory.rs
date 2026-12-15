@@ -7,7 +7,7 @@ pub(crate) fn new<I, V>(
 ) -> impl super::interface::WalkedValuesServicePort<I>
 where
     I: ryo_language::Instruments,
-    V: crate::domain::file_view::interface::FileViewServicePort<I>,
+    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
 {
     super::service::WalkedValuesService::new(instruments, view)
 }

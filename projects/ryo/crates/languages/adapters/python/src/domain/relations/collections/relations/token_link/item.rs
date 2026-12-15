@@ -48,7 +48,7 @@ impl<
     /// One row of the relation: a link between two tokens, its kind written by its handle.
     fn link_row(
         &self,
-        syntax: &SyntaxFile<'_, I>,
+        syntax: &SyntaxFile<'_>,
         words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,
         link: TokenLink,

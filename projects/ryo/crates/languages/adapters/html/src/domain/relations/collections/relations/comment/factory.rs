@@ -7,7 +7,7 @@ pub(crate) fn new<I>(
 ) -> impl for<'f> ryo_language::FillItem<
     Instruments = I,
     Relation = ryo_language::Comment,
-    File<'f> = crate::domain::file_view::types::HtmlFile<'f, I>,
+    File<'f> = crate::domain::file_view::types::HtmlFile<'f>,
 > + Send
 + Sync
 + 'static

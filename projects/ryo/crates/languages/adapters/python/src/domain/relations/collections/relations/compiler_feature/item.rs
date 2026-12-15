@@ -5,21 +5,27 @@ use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_DISABLED,
     MODULE_FUTURE_ANNOTATIONS_ENABLED,
 };
-use ryo_language::{PropertyText, TreeText as _};
+use ryo_language::PropertyText;
 /// Read one explicit Python future-annotations flag, independent of native deferred annotations.
-pub(super) struct CompilerFeatureItem<I, Voc> {
+pub(super) struct CompilerFeatureItem<I, Voc, Q> {
+    /// Resolves syntax properties on the current file.
+    lookup: Q,
     /// Worker-selected spelling operations.
     spelling: Voc,
     /// Recorder selected by the worker.
     instruments: I,
 }
 
-impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I>
-    CompilerFeatureItem<I, Voc>
+impl<
+    Q: ryo_language::TreeLookup,
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I,
+> CompilerFeatureItem<I, Voc, Q>
 {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(spelling: Voc, instruments: I) -> Self {
+    pub(super) const fn new(lookup: Q, spelling: Voc, instruments: I) -> Self {
         Self {
+            lookup,
             spelling,
             instruments,
         }
@@ -38,8 +44,11 @@ pub(crate) fn feature_flag(mode: PropertyText<'_>) -> Option<ryo_language::Flag>
 }
 
 // The engine fills `compiler-feature` from the walked file: every row of the file, once.
-impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I: ryo_language::Instruments>
-    ryo_language::FillItem for CompilerFeatureItem<I, Voc>
+impl<
+    Q: ryo_language::TreeLookup,
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+> ryo_language::FillItem for CompilerFeatureItem<I, Voc, Q>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
@@ -55,7 +64,7 @@ impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I: ryo_la
             /// One row of the relation.
             type Row = <ryo_language::CompilerFeature as ryo_language::RelationsItem>::Row;
             let memo = &mut file.model.words.get_mut().fixed;
-            let mode = file.syntax.table.property_of(
+            let mode = self.lookup.property_of(file.syntax.table,
                 ryo_language::Position::from(0),
                 MODULE_FUTURE_ANNOTATIONS,
             );

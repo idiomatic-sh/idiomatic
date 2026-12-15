@@ -34,7 +34,7 @@ macro_rules! dispatch {
         $(
             fn $method(
                 &self,
-                file: &mut JsonFile<'_, I>,
+                file: &mut JsonFile<'_>,
                 words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,

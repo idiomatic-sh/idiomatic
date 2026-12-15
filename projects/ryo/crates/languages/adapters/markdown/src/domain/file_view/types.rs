@@ -3,7 +3,7 @@
 
 use crate::domain::model::types::Sections;
 use crate::domain::syntax::types::{Kind, Level};
-use ryo_language::{ByteSlice, Count, FileId, FileTree, Offset, SourcePath};
+use ryo_language::{ByteSlice, Count, FileColumns, FileId, Offset, SourcePath};
 use std::collections::HashMap;
 
 /// Reusable text buffer formatted by relation fillers for one row.
@@ -76,9 +76,10 @@ pub(crate) struct DefinitionRecord {
 
 /// A walked file's syntax: its file tree in place, its bytes, its file id, its path, and decoded token texts.
 #[derive(Debug)]
-pub(crate) struct MarkdownSyntax<'f, I> {
+#[derive(Clone,Copy)]
+pub(crate) struct MarkdownSyntax<'f> {
     /// The finished file tree.
-    pub(crate) table: &'f FileTree<I>,
+    pub(crate) table: &'f FileColumns,
     /// The bytes of the file.
     pub(crate) text: ByteSlice<'f>,
     /// The number the run gave the file.
@@ -88,19 +89,14 @@ pub(crate) struct MarkdownSyntax<'f, I> {
     /// What the library decoded of the file's tokens.
     pub(crate) decodings: &'f Decodings,
 }
-impl<I> Copy for MarkdownSyntax<'_, I> {}
-impl<I> Clone for MarkdownSyntax<'_, I> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
+
 
 /// One walked file as the fillers read it: its syntax in place, its sections worked out on demand,
 /// and reusable per-worker row, target-resolution, and line-start buffers.
 #[derive(Debug)]
-pub(crate) struct MarkdownFile<'f, I> {
+pub(crate) struct MarkdownFile<'f> {
     /// The file tree and the text.
-    pub(crate) syntax: MarkdownSyntax<'f, I>,
+    pub(crate) syntax: MarkdownSyntax<'f>,
     /// The sections, lent from the worker's buffers.
     pub(crate) sections: &'f mut Sections,
     /// The text a filler builds for one row, lent from the worker's buffers.
@@ -183,11 +179,11 @@ pub(crate) struct Decodings {
 
 /// Split borrows of a sectioned Markdown file: settled sections, syntax view, and reusable row buffers.
 #[derive(Debug)]
-pub(crate) struct SectionedFile<'a, I> {
+pub(crate) struct SectionedFile<'a> {
     /// Settled document sections.
     pub(crate) sections: &'a Sections,
     /// Walked file syntax view.
-    pub(crate) syntax: MarkdownSyntax<'a, I>,
+    pub(crate) syntax: MarkdownSyntax<'a>,
     /// Reusable text buffer for row formatting.
     pub(crate) text: &'a mut RowText,
     /// Reusable joined path buffer for relative target normalization.

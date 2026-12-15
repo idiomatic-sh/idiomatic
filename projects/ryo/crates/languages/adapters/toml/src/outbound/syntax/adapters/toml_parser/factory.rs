@@ -7,7 +7,7 @@ use ryo_language::walk::interface::SyntaxOutboundPort;
 #[must_use = "constructs the toml_parser syntax adapter"]
 pub(crate) fn new<I>(
     instruments: I,
-    view: impl crate::domain::file_view::interface::FileViewServicePort<I>,
+    view: impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     source: impl ryo_language::Trees + Send + Sync + 'static,
 ) -> impl SyntaxOutboundPort<I, Scratch = ParserScratch>
 where

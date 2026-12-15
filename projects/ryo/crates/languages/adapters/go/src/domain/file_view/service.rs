@@ -6,7 +6,7 @@ use super::types::{GoFile, GoFillScratch, WalkWords, WalkedTree};
 use crate::domain::language::types::GoFileKind;
 use ryo_language::{
     ByteSlice, Dictionary, FileId, Instruments, Integer, NodeId, Offset, Position,
-    SourceLocationRow, TreeRead as _,
+    SourceLocationRow,
 };
 use std::cell::RefCell;
 
@@ -34,10 +34,10 @@ impl<I: Instruments, C: Fn(FileId, Position) -> NodeId> FileViewServicePort<I>
 {
     fn open<'f>(
         &self,
-        tree: WalkedTree<'f, I>,
+        tree: WalkedTree<'f>,
         scratch: &'f mut GoFillScratch,
         file_kind: GoFileKind,
-    ) -> GoFile<'f, I> {
+    ) -> GoFile<'f> {
         GoFile {
             tree,
             file_kind,
@@ -58,7 +58,7 @@ impl<I: Instruments, C: Fn(FileId, Position) -> NodeId> FileViewServicePort<I>
 
     fn source_location_rows<'a>(
         &'a self,
-        tree: &'a WalkedTree<'_, I>,
+        tree: &'a WalkedTree<'_>,
         starts: &'a mut Vec<Offset>,
     ) -> impl Iterator<Item = SourceLocationRow> + 'a {
         // Keep the published replay point and include delivery of the last row.
@@ -68,10 +68,13 @@ impl<I: Instruments, C: Fn(FileId, Position) -> NodeId> FileViewServicePort<I>
             stringify!(LocationWriter.source_location_rows)
         )));
         fill_line_starts(tree.source, starts);
-        let count = u32::try_from(usize::from(tree.table.element_count())).unwrap_or(u32::MAX);
+        let count = u32::try_from(usize::from(
+            ryo_language::FileSummary::from(tree.table).elements,
+        ))
+        .unwrap_or(u32::MAX);
         (0..count).map(Position::from).map(move |id| {
             let _span = &measurement;
-            let boundaries = tree.table.span_of(id);
+            let boundaries = ryo_language::Element::from((tree.table, id)).span;
             let span = ryo_language::ByteSpan {
                 start: boundaries.start,
                 end: boundaries.end,

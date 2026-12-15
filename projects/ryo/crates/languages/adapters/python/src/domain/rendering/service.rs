@@ -83,7 +83,7 @@ impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I: ryo_la
 
     fn render_file(
         &self,
-        syntax: &SyntaxFile<'_, I>,
+        syntax: &SyntaxFile<'_>,
         request: &RenderRequest<'_>,
         words: &mut Dictionary,
     ) -> RenderOutcome {

@@ -37,7 +37,7 @@ pub(crate) trait WriteFString {
     /// Stream each f-string's fields in source order.
     fn fstring_rows(
         &self,
-        input: super::types::FStringInput<'_, '_, impl ryo_language::Instruments>,
+        input: super::types::FStringInput<'_, '_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatSpecificationRow>,
     );

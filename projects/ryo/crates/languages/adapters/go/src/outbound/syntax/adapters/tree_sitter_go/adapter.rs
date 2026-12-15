@@ -7,7 +7,7 @@
 //! What the library says of the file is the text it could not read, the text it expected, and what it reads where Go does not allow
 //! it: each a diagnostic. The library's names stop here; what leaves is the language's own `Kind`.
 
-use ryo_language::{ByteSlice, Count, FileTreeWriter, NameText, Offset, Trees};
+use ryo_language::{ByteSlice, Count, NameText, Offset, Trees};
 use tree_sitter::{Node as Library, Parser};
 
 use crate::domain::extras::types::Extra;
@@ -382,7 +382,7 @@ where
 const RETAINED_CONCRETE_CAP: usize = 8_192;
 
 /// Maximum AST piece count retained across files in per-worker scratch (~400 KB cap) so giant
-/// files release `AstPieces` before `FileTree` finalization (`by_kind` CSR build).
+/// files release `AstPieces` before `FileColumns` finalization (`by_kind` CSR build).
 const RETAINED_PIECE_CAP: usize = 16_384;
 
 /// Clears all reusable piece vectors while preserving heap capacity across files.
@@ -437,30 +437,31 @@ where
 {
     type Scratch = TreeSitterScratch;
 
-    type Reader<'a, 'tree: 'a> = SyntaxTreeSitterGoReader<'a, 'tree, I, T, G, S, A>;
+    type Reader<'a, Tree: ryo_language::TreeRead> =
+        SyntaxTreeSitterGoReader<'a, Tree, I, T, G, S, A>;
 }
 
 /// The writer and parser scratch are borrowed only for this visit.
-pub(super) struct SyntaxTreeSitterGoReader<'a, 'tree, I, T, G, S, A> {
+pub(super) struct SyntaxTreeSitterGoReader<'a, Tree, I, T, G, S, A> {
     /// Parser and collaborators selected by the provider.
     worker: &'a SyntaxTreeSitterGoAdapter<I, T, G, S, A>,
     /// Engine output for this file.
-    writer: &'a mut FileTreeWriter<'tree, I>,
+    writer: &'a mut Tree,
     /// Reusable parser and traversal buffers.
     scratch: &'a mut TreeSitterScratch,
 }
 
-impl<'a, 'tree, I, T, G, S, A>
+impl<'a, Tree, I, T, G, S, A>
     From<(
         &'a SyntaxTreeSitterGoAdapter<I, T, G, S, A>,
-        &'a mut FileTreeWriter<'tree, I>,
+        &'a mut Tree,
         &'a mut TreeSitterScratch,
-    )> for SyntaxTreeSitterGoReader<'a, 'tree, I, T, G, S, A>
+    )> for SyntaxTreeSitterGoReader<'a, Tree, I, T, G, S, A>
 {
     fn from(
         (worker, writer, scratch): (
             &'a SyntaxTreeSitterGoAdapter<I, T, G, S, A>,
-            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut Tree,
             &'a mut TreeSitterScratch,
         ),
     ) -> Self {
@@ -472,7 +473,8 @@ impl<'a, 'tree, I, T, G, S, A>
     }
 }
 
-impl<I, T, G, S, A> SyntaxReadServicePort for SyntaxTreeSitterGoReader<'_, '_, I, T, G, S, A>
+impl<Tree: ryo_language::TreeRead, I, T, G, S, A> SyntaxReadServicePort
+    for SyntaxTreeSitterGoReader<'_, Tree, I, T, G, S, A>
 where
     I: ryo_language::Instruments,
     T: Trees,

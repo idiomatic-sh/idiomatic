@@ -46,7 +46,7 @@ pub(crate) trait WriteLiteralFacts {
     /// concatenation. Nothing for a node that is no string.
     fn string_tokens(
         &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &SyntaxFile<'_>,
         node: AnyNodeRef<'_>,
         tokens: &mut Vec<Position>,
     );
@@ -54,16 +54,12 @@ pub(crate) trait WriteLiteralFacts {
     /// Whether the string at `id` names a module a call loads: the first argument of `__import__(..)` or of
     /// `importlib.import_module(..)`, the callee as it is written.
     #[must_use = "returns a value that should be used by the caller"]
-    fn specifier(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> Flag;
+    fn specifier(&self, file: &SyntaxFile<'_>, id: Position) -> Flag;
 
     /// Write all bytes literal rows for this syntax tree.
     fn bytes_literal_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         owned: &[Position],
         hex: &mut TextBuffer,
         words: &mut ryo_language::Dictionary,
@@ -72,7 +68,7 @@ pub(crate) trait WriteLiteralFacts {
     /// Write all string literal rows for this syntax tree.
     fn string_literal_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         owned: &[Position],
         joined: &mut TextBuffer,
         words: &mut ryo_language::Dictionary,
@@ -81,14 +77,14 @@ pub(crate) trait WriteLiteralFacts {
     /// Write all interpolated string literal rows for this syntax tree.
     fn interpolated_string_literal_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::InterpolatedStringLiteralRow>,
     );
     /// Write all literal properties rows for this syntax tree.
     fn literal_properties_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         memo: &mut crate::domain::model_names::types::FixedWords,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::LiteralPropertiesRow>,

@@ -21,7 +21,7 @@ where
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     M: Model + Send + Sync + 'static,
-    F: crate::domain::file_view::interface::FileViewServicePort<I>,
+    F: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     R: FillsServicePort<I>,
 {
     WalkProviderService::new(WalkPorts {

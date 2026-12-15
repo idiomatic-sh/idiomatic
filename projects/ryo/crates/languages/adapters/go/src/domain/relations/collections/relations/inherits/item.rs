@@ -11,7 +11,7 @@ use crate::domain::signature_lookup::types::Listing;
 use crate::domain::syntax::service::{ancestors, kind, kind_bits, node_cell, parent, span_of};
 use crate::domain::syntax::types::Kind;
 use ryo_language::FillItem;
-use ryo_language::{Inherits, Position, RelationsItem, TreeRead as _};
+use ryo_language::{Inherits, Position, RelationsItem};
 
 /// The reader the `parse` contract hands the `inherits` relation to, which reads its rows from a file's tree.
 pub(super) struct InheritsItem<I, V, R, F, S> {
@@ -40,10 +40,7 @@ impl<I, V, R, F, S> InheritsItem<I, V, R, F, S> {
 }
 
 /// The type declaration that holds the embedded field at `field` of a walked file, or the struct or interface type that does.
-fn walked_declaration(
-    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-    field: Position,
-) -> Position {
+fn walked_declaration(tree: &WalkedTree<'_>, field: Position) -> Position {
     let list = parent(tree, field);
     ancestors(tree, field)
         .find(|each| kind(tree, *each) == Kind::Node(Node::TypeSpec))
@@ -59,7 +56,7 @@ impl<
 > FillItem for InheritsItem<I, V, R, F, S>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
+    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
     type Relation = Inherits;
     ryo_language::fills! {
         method InheritsItem, self, kit = &self.instruments;
@@ -72,7 +69,7 @@ impl<
             type Row = <Inherits as RelationsItem>::Row;
             let tree = file.tree;
             let words = self.views.words(words, file.scratch);
-            for &at in tree.table.ids_of_kind(kind_bits(Kind::Node(Node::Field))) {
+            for &at in &tree.table[kind_bits(Kind::Node(Node::Field))] {
                 if !matches!(
                     self.signatures.listing(&tree, parent(&tree, at)),
                     Some(Listing::Members | Listing::Methods)

@@ -15,9 +15,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::domain::walked_model::interface::WalkedModelServicePort;
 use ryo_language::Position;
-use ryo_language::{
-    DeclarationKind, DefinesRow, Flag, NameText, ProseRow, StringLiteralRow, TreeRead as _,
-};
+use ryo_language::{DeclarationKind, DefinesRow, Flag, NameText, ProseRow, StringLiteralRow};
 
 /// Prose operations for the current worker.
 #[derive(Clone, Debug)]
@@ -36,7 +34,7 @@ pub(super) struct WalkedProseService<I, V, M, A, L> {
 
 impl<
     I: ryo_language::Instruments,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
     M: WalkedModelServicePort<I>,
     A: InlineProseServicePort<I>,
     L: LabelsServicePort,
@@ -56,7 +54,7 @@ impl<
 
 impl<
     I: ryo_language::Instruments,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
     M: WalkedModelServicePort<I>,
     A: InlineProseServicePort<I>,
     L: LabelsServicePort,
@@ -64,7 +62,7 @@ impl<
 {
     fn defines_rows(
         &self,
-        document: SectionedFile<'_, I>,
+        document: SectionedFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<DefinesRow>,
     ) {
@@ -82,7 +80,7 @@ impl<
             ..
         } = document;
         for held in [Node::Heading, Node::FootnoteDefinition, Node::Definition] {
-            for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(held))) {
+            for &id in &syntax.table[kind_bits(Kind::Node(held))] {
                 let refinement = self.view.word(words, kind_name(Kind::Node(held)));
                 match self.model.defined(&syntax, id) {
                     Defined::Section => {
@@ -115,7 +113,7 @@ impl<
             }
         }
         let html = Kind::Node(Node::Html);
-        let ids = syntax.table.ids_of_kind(kind_bits(html));
+        let ids = &syntax.table[kind_bits(html)];
         if !ids.is_empty() {
             let refinement = self.view.word(words, kind_name(html));
             let spans = ids.iter().map(|&id| HtmlSpan {
@@ -140,7 +138,7 @@ impl<
     }
     fn prose_rows(
         &self,
-        document: SectionedFile<'_, I>,
+        document: SectionedFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ProseRow>,
     ) {
@@ -172,7 +170,7 @@ impl<
     }
     fn string_literal_rows(
         &self,
-        syntax: MarkdownSyntax<'_, I>,
+        syntax: MarkdownSyntax<'_>,
         text: &mut RowText,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<StringLiteralRow>,
@@ -185,7 +183,7 @@ impl<
                 stringify!(WalkedProseService.string_literal_rows)
             )));
         for held in [Node::InlineCode, Node::Code] {
-            for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(held))) {
+            for &id in &syntax.table[kind_bits(Kind::Node(held))] {
                 self.code_text(&syntax, id, text);
                 rows.write(StringLiteralRow {
                     occurrence: self.view.node_cell(&syntax, id),
@@ -199,7 +197,7 @@ impl<
         }
         self.instruments.leave(start, &[]);
     }
-    fn code_text(&self, syntax: &MarkdownSyntax<'_, I>, at: Position, out: &mut RowText) {
+    fn code_text(&self, syntax: &MarkdownSyntax<'_>, at: Position, out: &mut RowText) {
         out.0.clear();
         if self.view.kind(syntax, at) == Kind::Node(Node::InlineCode) {
             if let Some(text) = self.view.decoded(syntax, at) {

@@ -11,9 +11,6 @@ pub(crate) trait NodeCategoriesServicePort {
     fn category(&self, node: Node) -> Category;
     /// The expressions that are children of the node `id`, in the order the table lists them: the first is what `nth(.., 0)` named
     /// in the element table.
-    fn expressions_of(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> impl Iterator<Item = Position>;
+    fn expressions_of(&self, file: &SyntaxFile<'_>, id: Position)
+    -> impl Iterator<Item = Position>;
 }

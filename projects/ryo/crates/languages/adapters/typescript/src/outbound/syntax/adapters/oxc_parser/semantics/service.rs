@@ -1,5 +1,5 @@
 //! Lazy `oxc_semantic` binding facts and semantic early-error collection mapped onto finalized
-//! `FileTree` positions.
+//! `FileColumns` positions.
 
 use super::super::arena::service::{
     clear_and_shrink_sorted_idents, return_allocator, take_allocator,
@@ -25,14 +25,12 @@ use oxc_ast_visit::Visit;
 use oxc_parser::Parser;
 use oxc_semantic::{Scoping, SemanticBuilderReturn};
 use oxc_span::Span;
-use ryo_language::{
-    ByteSpan, FileTree, NameText, Offset, Position, TreeRead as _, Trees as _, TreesService,
-};
+use ryo_language::{ByteSpan, FileColumns, NameText, Offset, Position, Trees as _, TreesService};
 
-/// Maps an Oxc `IdentifierReference` or `BindingIdentifier` start offset onto its exact `FileTree`
+/// Maps an Oxc `IdentifierReference` or `BindingIdentifier` start offset onto its exact `FileColumns`
 /// position, disambiguating shorthand properties/specifiers (`{ x }`, `import { x }`, `export { x }`).
 fn resolve_ident_position(
-    tree: &FileTree<impl ryo_language::Instruments>,
+    tree: &FileColumns,
     sorted_idents: &[IdentPlace],
     start: Offset,
 ) -> Option<Position> {
@@ -46,7 +44,10 @@ fn resolve_ident_position(
         return rest.first().map(|entry| entry.at);
     }
     let first_pos = rest.first()?.at;
-    let parent_kind = kind_of(tree.kind_of(tree.parent_of(first_pos)));
+    let parent_kind = kind_of(
+        ryo_language::Element::from((tree, ryo_language::Element::from((tree, first_pos)).parent))
+            .kind,
+    );
     if parent_kind == Kind::Node(Node::ExportSpecifier) {
         Some(first_pos)
     } else {
@@ -55,9 +56,9 @@ fn resolve_ident_position(
 }
 
 /// AST visitor collecting lazy `ReferenceFact` and `RedeclarationFact` entries from `Scoping`.
-struct SemanticCollector<'s, 't, 'out, I> {
+struct SemanticCollector<'s, 't, 'out> {
     /// Finalized file tree for shorthand disambiguation.
-    tree: &'t FileTree<I>,
+    tree: &'t FileColumns,
     /// All `Node::Identifier` and `Node::JSXIdentifier` positions sorted stably by `span.start`.
     sorted_idents: &'t [IdentPlace],
     /// Computed `oxc_semantic::Scoping`.
@@ -66,7 +67,7 @@ struct SemanticCollector<'s, 't, 'out, I> {
     out: &'out mut SemanticFacts,
 }
 
-impl<'a, I: ryo_language::Instruments> Visit<'a> for SemanticCollector<'_, '_, '_, I> {
+impl<'a> Visit<'a> for SemanticCollector<'_, '_, '_> {
     fn enter_node(&mut self, kind: AstKind<'a>) {
         if let AstKind::IdentifierReference(identifier_ref) = kind
             && let Some(id) = identifier_ref.reference_id.get()
@@ -172,7 +173,7 @@ pub(in super::super) fn populate_semantics_from_return(
     readable: NameText<'_>,
     program: &Program<'_>,
     semantic: &SemanticBuilderReturn<'_>,
-    tree: &FileTree<impl ryo_language::Instruments>,
+    tree: &FileColumns,
     sorted_idents: &mut Vec<IdentPlace>,
     out: &mut SemanticFacts,
 ) {
@@ -197,15 +198,15 @@ pub(in super::super) fn populate_semantics_from_return(
         });
     }
     sorted_idents.clear();
-    let id_positions = tree.ids_of_kind(kind_bits(Kind::Node(Node::Identifier)));
-    let jsx_positions = tree.ids_of_kind(kind_bits(Kind::Node(Node::JSXIdentifier)));
+    let id_positions = &tree[kind_bits(Kind::Node(Node::Identifier))];
+    let jsx_positions = &tree[kind_bits(Kind::Node(Node::JSXIdentifier))];
     let needed = id_positions.len().saturating_add(jsx_positions.len());
     if sorted_idents.capacity() < needed {
         sorted_idents.reserve(needed);
     }
     for &at in id_positions.iter().chain(jsx_positions.iter()) {
         sorted_idents.push(IdentPlace {
-            start: tree.span_of(at).start,
+            start: ryo_language::Element::from((tree, at)).span.start,
             at,
         });
     }
@@ -226,7 +227,7 @@ pub(in super::super) fn populate_semantics_from_return(
 /// Lazily computes `oxc_semantic` binding facts and semantic early errors without CFG construction.
 pub(in super::super) fn collect_semantics(
     script: ScriptInput<'_>,
-    tree: &FileTree<impl ryo_language::Instruments>,
+    tree: &FileColumns,
     allocator: &Allocator,
     sorted_idents: &mut Vec<IdentPlace>,
     out: &mut SemanticFacts,
@@ -258,7 +259,7 @@ pub(in super::super) trait SemanticAnalysis {
     fn semantic_facts(
         &self,
         script: ScriptInput<'_>,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileColumns,
         scratch: &mut OxcWalkScratch,
         out: &mut SemanticFacts,
     );
@@ -268,7 +269,7 @@ impl<I: ryo_language::Instruments, R> SemanticAnalysis for OxcPasses<I, R> {
     fn semantic_facts(
         &self,
         script: ScriptInput<'_>,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileColumns,
         scratch: &mut OxcWalkScratch,
         out: &mut SemanticFacts,
     ) {

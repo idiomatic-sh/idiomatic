@@ -39,7 +39,7 @@ where
 {
     type Instruments = I;
     type Relation = ryo_language::Comment;
-    type File<'f> = TypeScriptFile<'f, I>;
+    type File<'f> = TypeScriptFile<'f>;
 
     ryo_language::fills! {
         method CommentItem, self, kit = &self.instruments;

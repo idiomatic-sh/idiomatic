@@ -18,7 +18,7 @@ use cssparser::{
     ParserState, QualifiedRuleParser, RuleBodyItemParser,
 };
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{FileTreeWriter, NameText, Offset, SyntaxAcceptance, TreeWrite as _};
+use ryo_language::{NameText, Offset, SyntaxAcceptance};
 
 /// The worker owns its dependencies. A file reader borrows them and binds its output.
 #[derive(Debug)]
@@ -159,26 +159,26 @@ impl<O: Out, W: WalkedTargetsServicePort<O::Kit>> RuleBodyItemParser<'_, (), ()>
 impl<
     I: ryo_language::Instruments,
     T: ryo_language::Trees + Send + Sync + 'static,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
     W: WalkedTargetsServicePort<I>,
 > SyntaxOutboundPort<I> for SyntaxCssparserAdapter<I, T, V, W>
 {
     type Scratch = ParserScratch;
-    type Reader<'a, 'tree: 'a> =
-        SyntaxCssparserAdapter<&'a I, &'a T, &'a V, &'a W, FileOutput<'a, 'tree, I>>;
+    type Reader<'a, Tree: ryo_language::TreeRead> =
+        SyntaxCssparserAdapter<&'a I, &'a T, &'a V, &'a W, FileOutput<'a, Tree>>;
 }
 
-impl<'a, 'tree, I, T, V, W>
+impl<'a, Tree, I, T, V, W>
     From<(
         &'a SyntaxCssparserAdapter<I, T, V, W>,
-        &'a mut FileTreeWriter<'tree, I>,
+        &'a mut Tree,
         &'a mut ParserScratch,
-    )> for SyntaxCssparserAdapter<&'a I, &'a T, &'a V, &'a W, FileOutput<'a, 'tree, I>>
+    )> for SyntaxCssparserAdapter<&'a I, &'a T, &'a V, &'a W, FileOutput<'a, Tree>>
 {
     fn from(
         (parser, builder, scratch): (
             &'a SyntaxCssparserAdapter<I, T, V, W>,
-            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut Tree,
             &'a mut ParserScratch,
         ),
     ) -> Self {
@@ -195,9 +195,10 @@ impl<'a, 'tree, I, T, V, W>
 impl<
     I: ryo_language::Instruments,
     T: ryo_language::Trees + Send + Sync,
-    V: FileViewServicePort<I>,
+    V: FileViewServicePort<Instruments = I>,
     W: WalkedTargetsServicePort<I>,
-> SyntaxReadServicePort for SyntaxCssparserAdapter<&I, &T, &V, &W, FileOutput<'_, '_, I>>
+    Tree: ryo_language::TreeRead,
+> SyntaxReadServicePort for SyntaxCssparserAdapter<&I, &T, &V, &W, FileOutput<'_, Tree>>
 {
     fn read(
         &mut self,

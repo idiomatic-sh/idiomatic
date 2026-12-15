@@ -27,12 +27,12 @@ use ryo_language::walk::interface::{
 };
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, CountName, Coverage, Demand, Dictionary, Expansions,
-    FieldNames, FileCompleteness, FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness,
-    Fillers, FixedNames, Instruments, KindBits, MeasurementCount, NameText, NoSyntaxRenderer,
+    FieldNames, FileColumns, FileCompleteness, FileRelation, Fill, FillCompleteness, Fillers,
+    FixedNames, Instruments, KindBits, MeasurementCount, NameText, NoSyntaxRenderer,
     OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, PointName,
     ProjectUse, Recognition, Relation, RelationsItem, Rows, SkippedDirectory, SourcePath,
-    SourceWords, SyntaxCompleteness, TextCarriage, TreeText as _, UnknownName, WalkError,
-    WalkRequest, WalkVocabulary, count_from_le_bytes,
+    SourceWords, SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest,
+    WalkVocabulary,
 };
 use strum::EnumCount as _;
 
@@ -286,12 +286,10 @@ where
     I: Instruments,
 {
     type Scratch = TypeScriptScratch<S::Projection>;
-    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> =
-        WalkUseCaseImpl<'a, 'tree, Self, V>;
+    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, V>;
 
-    const KIND_COUNT: Count = count_from_le_bytes(
-        (Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT).to_le_bytes(),
-    );
+    const KIND_COUNT: Count = Count(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
 
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         if self.ports.language.recognizes(path) == Recognition::Reads
@@ -420,32 +418,22 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(crate) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
+pub(crate) struct WalkUseCaseImpl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
-    tree: &'a mut FileTreeWriter<'tree, W::Instruments>,
+    tree: &'a mut Tree,
     /// Reusable per-file working storage.
     scratch: &'a mut W::Scratch,
     /// Consumer of the completed tree and parsed model.
     visit: &'a mut V,
 }
 
-impl<'a, 'tree, W: WalkProviderServicePort, V>
-    From<(
-        &'a W,
-        &'a mut FileTreeWriter<'tree, W::Instruments>,
-        &'a mut W::Scratch,
-        &'a mut V,
-    )> for WalkUseCaseImpl<'a, 'tree, W, V>
+impl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V>
+    From<(&'a W, &'a mut Tree, &'a mut W::Scratch, &'a mut V)> for WalkUseCaseImpl<'a, Tree, W, V>
 {
     fn from(
-        (provider, tree, scratch, visit): (
-            &'a W,
-            &'a mut FileTreeWriter<'tree, W::Instruments>,
-            &'a mut W::Scratch,
-            &'a mut V,
-        ),
+        (provider, tree, scratch, visit): (&'a W, &'a mut Tree, &'a mut W::Scratch, &'a mut V),
     ) -> Self {
         Self {
             provider,
@@ -456,9 +444,15 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, E, H, N, I, L, F, R, K, T, M, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>, V>
+impl<S, E, H, N, I, L, F, R, K, T, M, V, Tree> WalkUseCase
+    for WalkUseCaseImpl<
+        '_,
+        Tree,
+        WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>,
+        V,
+    >
 where
+    Tree: ryo_language::TreeRead,
     L: LanguageServicePort + Send + Sync + 'static,
     S: ScriptParserServicePort<I>,
     E: EmbeddedOutboundPort + 'static,
@@ -565,9 +559,9 @@ where
     }
 }
 
-impl<'v, S, P, N, I> From<&'v mut TypeScriptWalkFile<'_, S, P, N, I>> for TypeScriptFile<'v, I> {
+impl<'v, S, P, N> From<&'v mut TypeScriptWalkFile<'_, S, P, N>> for TypeScriptFile<'v> {
     /// Borrow just the syntax without running any lazy pass.
-    fn from(file: &'v mut TypeScriptWalkFile<'_, S, P, N, I>) -> Self {
+    fn from(file: &'v mut TypeScriptWalkFile<'_, S, P, N>) -> Self {
         Self {
             table: file.table,
             source: file.source,
@@ -670,9 +664,9 @@ macro_rules! each_absent {
     };
 }
 
-/// Shared completeness calculation from a finalized `FileTree`.
-fn completeness_of(table: &FileTree<impl Instruments>) -> FileCompleteness {
-    let whole = if usize::from(table.syntax_error_count()) == 0 {
+/// Shared completeness calculation from a finalized `FileColumns`.
+fn completeness_of(table: &FileColumns) -> FileCompleteness {
+    let whole = if usize::from(ryo_language::FileSummary::from(table).errors) == 0 {
         SyntaxCompleteness::Complete
     } else {
         SyntaxCompleteness::Incomplete
@@ -683,9 +677,9 @@ fn completeness_of(table: &FileTree<impl Instruments>) -> FileCompleteness {
     }
 }
 
-/// Shared fill-completeness calculation from a finalized `FileTree`.
-fn fills_are_complete_of(table: &FileTree<impl Instruments>) -> FillCompleteness {
-    if usize::from(table.syntax_error_count()) == 0 {
+/// Shared fill-completeness calculation from a finalized `FileColumns`.
+fn fills_are_complete_of(table: &FileColumns) -> FillCompleteness {
+    if usize::from(ryo_language::FileSummary::from(table).errors) == 0 {
         FillCompleteness::Complete
     } else {
         FillCompleteness::Incomplete
@@ -729,7 +723,7 @@ where
         &self.ports.instruments
     }
     type File<'f>
-        = TypeScriptWalkFile<'f, S, S::Projection, WalkNotes<N, F>, I>
+        = TypeScriptWalkFile<'f, S, S::Projection, WalkNotes<N, F>>
     where
         Self: 'f;
 

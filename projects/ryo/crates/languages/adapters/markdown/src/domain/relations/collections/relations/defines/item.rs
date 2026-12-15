@@ -36,7 +36,7 @@ where
 {
     type Instruments = I;
     type Relation = Defines;
-    type File<'a> = MarkdownFile<'a, I>;
+    type File<'a> = MarkdownFile<'a>;
 
     ryo_language::fills! {
         method DefinesItem, self, kit = &self.instruments;

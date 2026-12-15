@@ -9,7 +9,7 @@ use ryo_language::{DeclaredColumn, Spelling, name_ref_literal};
 /// Columns that can also emit `PrivateIdentifier` (`#name` -> `"name"`) or `Literal` (`"name"` ->
 /// `"name"`) — namely `defines.name`, `function.name`, `static-call.target`, `reference.target`,
 /// `decorates.target`, `inherits.target`, `string-literal.value`, and `static-import.target` —
-/// are intentionally excluded because `FileTree` preserves raw source text on token spans.
+/// are intentionally excluded because `FileColumns` preserves raw source text on token spans.
 pub(super) const TYPESCRIPT_SOURCE_WORD_COLUMNS: &[DeclaredColumn] = &[
     DeclaredColumn {
         relation: name_ref_literal(b"parameter"),
@@ -85,5 +85,5 @@ pub(super) const DEBUG_FIELD_ALLOCATOR_CAPACITY: &str = "allocator_capacity";
 /// Debug field label for `OxcWalkScratch`'s projected flat arena.
 pub(super) const DEBUG_FIELD_ARENA: &str = "arena";
 /// Base synthetic local position for lazily parsed regex pattern nodes (high-bit disjoint from
-/// `FileTree` element positions `0..element_count` and diagnostics `0x8000_0000..`).
+/// `FileColumns` element positions `0..element_count` and diagnostics `0x8000_0000..`).
 pub(super) const PATTERN_ELEMENT_BASE: u32 = 0xC000_0000_u32;

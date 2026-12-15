@@ -32,7 +32,7 @@ where
 {
     type Instruments = I;
     type Relation = StringLiteral;
-    type File<'a> = CssFile<'a, I>;
+    type File<'a> = CssFile<'a>;
 
     ryo_language::fills! {
         method StringLiteralItem, self, kit = &self.instruments;

@@ -36,7 +36,7 @@ where
 {
     type Instruments = I;
     type Relation = SequenceElement;
-    type File<'a> = TomlFile<'a, I>;
+    type File<'a> = TomlFile<'a>;
 
     ryo_language::fills! {
         method SequenceElementItem, self, kit = &self.instruments;

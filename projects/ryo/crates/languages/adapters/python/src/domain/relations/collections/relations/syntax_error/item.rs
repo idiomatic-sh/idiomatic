@@ -36,7 +36,7 @@ impl<I: ryo_language::Instruments, D: ryo_language::DiagnosticRows> ryo_language
             rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
         ) {
             // One row for each thing the parser and the language said of the file, in the order the walk recorded them.
-            self.diagnostics.write_diagnostics(file.syntax.table, file.syntax.file, words, rows);
+            self.diagnostics.write_diagnostics(ryo_language::FileDiagnostics::from(file.syntax.table), file.syntax.file, words, rows);
         }
     }
 }

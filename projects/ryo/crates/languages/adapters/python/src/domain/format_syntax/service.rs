@@ -142,9 +142,7 @@ impl std::ops::AddAssign<usize> for super::types::PositionalConsumption {
 }
 
 /// Whether the file was read whole: a percent-format reading of a file the parser or the lexer refused a part of is partial.
-fn read_whole(
-    file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-) -> ryo_language::SyntaxCompleteness {
+fn read_whole(file: &SyntaxFile<'_>) -> ryo_language::SyntaxCompleteness {
     if file.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
         ryo_language::SyntaxCompleteness::Incomplete
     } else {
@@ -188,7 +186,7 @@ impl<
 
     fn parse_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         outcomes: impl Iterator<Item = PercentOutcome>,
         words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,
@@ -252,7 +250,7 @@ impl<
     }
     fn field_rows(
         &self,
-        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        syntax: &SyntaxFile<'_>,
         outcomes: impl Iterator<Item = PercentOutcome>,
         words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,

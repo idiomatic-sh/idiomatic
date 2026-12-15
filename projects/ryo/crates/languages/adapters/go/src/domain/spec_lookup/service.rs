@@ -10,7 +10,7 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{Count, NodeId, Position};
 
 /// How many names the `ValueSpec` at `spec` declares: one more than the commas before its `=`.
-fn name_count(tree: &WalkedTree<'_, impl ryo_language::Instruments>, spec: Position) -> Count {
+fn name_count(tree: &WalkedTree<'_>, spec: Position) -> Count {
     Count::from(
         1 + tokens(tree, spec)
             .take_while(|each| each.token != Token::Assign)
@@ -20,11 +20,7 @@ fn name_count(tree: &WalkedTree<'_, impl ryo_language::Instruments>, spec: Posit
 }
 
 impl<I: ryo_language::Instruments> SpecLookupServicePort for SpecLookupService<I> {
-    fn declares(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        spec: Position,
-    ) -> Option<Declares> {
+    fn declares(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Declares> {
         tokens(tree, parent(tree, spec)).find_map(|each| {
             if each.token == Token::Const {
                 Some(Declares::Constants)
@@ -42,17 +38,13 @@ impl<I: ryo_language::Instruments> SpecLookupServicePort for SpecLookupService<I
 
     fn names<'a>(
         &self,
-        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        tree: &'a WalkedTree<'_>,
         spec: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         nodes(tree, spec).take(usize::from(name_count(tree, spec)))
     }
 
-    fn value_type(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        spec: Position,
-    ) -> Option<Position> {
+    fn value_type(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
         let given = nodes(tree, spec).nth(usize::from(name_count(tree, spec)))?;
         match token(tree, spec, Token::Assign) {
             Some(assign) if before(tree, assign, given) == SiblingOrder::Before => None,
@@ -60,19 +52,11 @@ impl<I: ryo_language::Instruments> SpecLookupServicePort for SpecLookupService<I
         }
     }
 
-    fn declared_type(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        spec: Position,
-    ) -> Option<Position> {
+    fn declared_type(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
         nodes(tree, spec).last()
     }
 
-    fn underlying(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        spec: Position,
-    ) -> Underlying {
+    fn underlying(&self, tree: &WalkedTree<'_>, spec: Position) -> Underlying {
         if token(tree, spec, Token::Assign).is_some() {
             return Underlying::Alias;
         }
@@ -83,39 +67,23 @@ impl<I: ryo_language::Instruments> SpecLookupServicePort for SpecLookupService<I
         }
     }
 
-    fn name(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        spec: Position,
-    ) -> Option<Position> {
+    fn name(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
         nodes(tree, spec)
             .next()
             .filter(|each| kind(tree, *each) == Kind::Node(Node::Ident))
     }
 
-    fn import_name(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        spec: Position,
-    ) -> Option<Position> {
+    fn import_name(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
         let mut each = nodes(tree, spec);
         let first = each.next()?;
         (each.next().is_some() && kind(tree, first) == Kind::Node(Node::Ident)).then_some(first)
     }
 
-    fn import_path(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        spec: Position,
-    ) -> Option<Position> {
+    fn import_path(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
         nodes(tree, spec).find(|each| kind(tree, *each) == Kind::Node(Node::BasicLit))
     }
 
-    fn written_as_type(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        ident: Position,
-    ) -> Option<Position> {
+    fn written_as_type(&self, tree: &WalkedTree<'_>, ident: Position) -> Option<Position> {
         let above = parent(tree, ident);
         let mut siblings = nodes(tree, above);
         let first = siblings.next();
@@ -133,11 +101,7 @@ impl<I: ryo_language::Instruments> SpecLookupServicePort for SpecLookupService<I
         typed.filter(|each| *each == ident)
     }
 
-    fn holder(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> NodeId {
+    fn holder(&self, tree: &WalkedTree<'_>, at: Position) -> NodeId {
         self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
                 module_path!(),

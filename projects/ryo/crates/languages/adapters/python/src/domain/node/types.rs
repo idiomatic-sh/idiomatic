@@ -6,7 +6,7 @@ use crate::domain::labels::types::Field;
 use crate::domain::model::types::BindingAnnotationTiming;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
 use ruff_python_ast::AnyNodeRef;
-use ryo_language::{FileId, FileTree, NameText, Position, SyntaxCompleteness};
+use ryo_language::{FileColumns, FileId, NameText, Position, SyntaxCompleteness};
 
 /// Whether the parser read the whole file, and whether its lexer did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,9 +44,10 @@ pub(crate) struct WalkedTree<'t> {
 
 /// One walked file as a filler reads it: the engine's node table, the typed node of each syntax node and the text.
 #[derive(Debug)]
-pub(crate) struct SyntaxFile<'f, I> {
+#[derive(Clone,Copy)]
+pub(crate) struct SyntaxFile<'f> {
     /// The node table the walk wrote.
-    pub(crate) table: &'f FileTree<I>,
+    pub(crate) table: &'f FileColumns,
     /// The typed node of each syntax node of the file's own tree, by its id.
     pub(crate) nodes: &'f [AnyNodeRef<'f>],
     /// Every typed node by its place, with its parent and the end of its subtree: the file's own tree, then the nodes of each
@@ -59,12 +60,7 @@ pub(crate) struct SyntaxFile<'f, I> {
     /// Whether the file was read whole.
     pub(crate) completeness: Wholeness,
 }
-impl<I> Copy for SyntaxFile<'_, I> {}
-impl<I> Clone for SyntaxFile<'_, I> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
+
 
 /// A syntax node of a walked file: its id and its typed node.
 #[derive(Clone, Copy, Debug, PartialEq)]

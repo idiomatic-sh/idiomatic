@@ -48,11 +48,7 @@ where
     N: NameFactsServicePort<Instruments = I>,
 {
     /// String literal node that forms the entirety of expression statement `at`.
-    fn literal_of(
-        &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<Position> {
+    fn literal_of(&self, tree: &TypeScriptFile<'_>, at: Position) -> Option<Position> {
         if self.syntax.kind(tree, at) != Kind::Node(Node::ExpressionStatement) {
             return None;
         }
@@ -69,7 +65,7 @@ where
     /// Text between the quotes of string literal `literal`, as written.
     fn written(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         literal: Position,
     ) -> Option<Symbol> {
@@ -93,7 +89,7 @@ where
 
     fn directive_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::DirectiveRow>,
     ) {
@@ -127,7 +123,7 @@ where
 
     fn directive(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_>,
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Option<Symbol> {

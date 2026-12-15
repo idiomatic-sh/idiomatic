@@ -10,7 +10,7 @@ use ryo_language::walk::interface::SyntaxOutboundPort;
 pub(crate) fn new<I, T>(
     instruments: I,
     trees: T,
-    view: impl FileViewServicePort<I>,
+    view: impl FileViewServicePort<Instruments = I>,
     targets: impl WalkedTargetsServicePort<I>,
 ) -> impl SyntaxOutboundPort<I, Scratch = ParserScratch>
 where

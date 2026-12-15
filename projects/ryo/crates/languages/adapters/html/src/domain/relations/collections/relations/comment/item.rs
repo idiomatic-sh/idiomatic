@@ -29,7 +29,7 @@ where
 {
     type Instruments = I;
     type Relation = Comment;
-    type File<'a> = HtmlFile<'a, I>;
+    type File<'a> = HtmlFile<'a>;
 
     ryo_language::fills! {
         method CommentItem, self, kit = &self.instruments;

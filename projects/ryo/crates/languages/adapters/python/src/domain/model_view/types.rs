@@ -8,7 +8,7 @@ use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_names::types::{FactWords, NameTable};
 use crate::domain::model_resolution::types::ResolutionModel;
 use crate::domain::standard_library::types::TargetVersion;
-use ryo_language::{FileId, FileTree};
+use ryo_language::{FileColumns, FileId};
 use std::cell::RefCell;
 
 /// Which part of the model a filler reads: the flow part needs the lexical part.
@@ -33,11 +33,12 @@ pub(crate) enum ModelPart {
 
 /// What a filler reads once the model is built.
 #[derive(Debug)]
-pub(crate) struct ModelRead<'v, I> {
+#[derive(Clone,Copy)]
+pub(crate) struct ModelRead<'v> {
     /// The model.
     pub model: &'v SemanticModel,
     /// The file's node table.
-    pub table: &'v FileTree<I>,
+    pub table: &'v FileColumns,
     /// The parser's nodes, as the model read them.
     pub tree: TypedTree<'v, 'v>,
     /// The file's number in the run.
@@ -45,12 +46,7 @@ pub(crate) struct ModelRead<'v, I> {
     /// Whether the syntax was read in full: a file whose syntax is not whole gives no complete answer from its model.
     pub syntax: ryo_language::SyntaxCompleteness,
 }
-impl<I> Copy for ModelRead<'_, I> {}
-impl<I> Clone for ModelRead<'_, I> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
+
 
 /// The text of a dotted or qualified name being written.
 #[derive(Clone, Debug, Default)]
@@ -157,9 +153,9 @@ pub(crate) struct PythonScratch {
 }
 
 /// Tree and Python model lent by the bound reader for one visit.
-pub(crate) struct ParsedModule<'a, I> {
+pub(crate) struct ParsedModule<'a> {
     /// Published engine tree.
-    pub(crate) table: &'a FileTree<I>,
+    pub(crate) table: &'a FileColumns,
     /// Token-free module and embedded expressions.
     pub(crate) ast: &'a crate::domain::node::types::WalkedAst,
     /// Semantic buffers shared with string annotation resolution.
