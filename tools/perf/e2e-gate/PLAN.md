@@ -27,6 +27,12 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Set and text operators.** [#1077](https://github.com/idiomatic-sh/idiomatic/pull/1077) is open at `6cf728236`. Its four-crate local verification passed 710 tests including doctests. Three GitHub checks passed and one was running at the last poll.
+
+At `c18e85570` the set operators and four text operators use the dictionary service selected at construction. Opus review prompted regressions for malformed restricted mapping widths and late invalid mappings. Both failed on the earlier implementation. Preflight now rejects them before opening a writer or changing scratch. Focused TM fell from 2,413 to 2,368 findings, with five suppressions unchanged. Asymptote formatting, strict Clippy and docs passed, as did 748 operator tests including ten allocation cases, and 158 capture audits with wrong-answer controls. All 1,635 previous timing entries pair across 951 operations. This checks comparability only.
+
+The last completed full scan on the earlier combined snapshot `ba0dea0fe` had 9,009 findings and 30 suppressions, down 91 net from `7526968be`. Of 13 new findings, three were test factory calls addressed in #1077. Two updated full scans are running for the operator and store changes. Check their deltas for newly exposed obligations before counting further reductions.
+
 **Relation value and fixture follow-up.** Opus identified four exposed tuple fields. The representations of `NameRef`, `UnknownReason`, `ReasonName` and `Symbol` are private in `1e4cb08189`. Four direct field accesses fail in the committed compile-fail case. Extra external probes verified that reads and tuple construction fail under default and all features, while declared constant values still compile. Parser diagnostics use report text. The diagnostic node base is a position. These are source changes for users of bare constant exports or concrete readers. At `ac534a2ea`, strict Clippy, formatting, docs, all four query points tests and 165 query captures passed.
 
 The full workspace scan on the parallel branch found three new factory selections in shared cases. The corresponding test-only composition now lives in the generated lower fixtures in plan and programs. Importing the test graph through the crate root avoids coupling unrelated tests to a service test module. The matched two-crate scan fell from 668 to 647 with all 21 factory findings removed, zero added and zero suppressed. Strict Clippy and both crate test suites passed in the isolated worktree. Their two new tests check authored ordinals and refusal identities. The combined parent is `1fe7ed0fd`. The table below stays pinned to a full scan rather than mixing in focused counts.
@@ -313,21 +319,21 @@ TM 0.1.7 validated 395 packages after two specialized specs were replaced by the
 
 Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffold generation preserved 280 files including edits to 20 factories. A filled shared expectation compiled with warnings denied and an edited span failed. The following table covers the combined local workspace scan with these changes. Asymptote 0.2.4 passed EditorConfig, merge-conflict, typos and Taplo. [#1015](https://github.com/idiomatic-sh/idiomatic/pull/1015) documents the focused check and coordinated full scan. The two cold definition checks took 2.97 seconds together. A cached repeat took 0.06 seconds. The last published tool releases are tracked separately from asset verification.
 
-**TM 0.1.8 migration inventory at local snapshot `7526968be`.** Each row is the net result for that crate.
+**TM 0.1.8 migration inventory at local snapshot `ba0dea0fe`.** Each row is the net result for that crate.
 
 | Area | Crate path under `crates/` | Active | Suppressed |
 |---|---|---:|---:|
 | Adapters | `engine` | 1,293 | 9 |
-| Adapters | `languages/interface` | 794 | 10 |
+| Adapters | `languages/interface` | 792 | 10 |
 | Adapters | `kernel/table/adapters/store` | 13 | 0 |
 | Adapters | `kernel/table/adapters/column_pool` | 0 | 0 |
-| Edges | `edges/sdk` | 521 | 3 |
-| Edges | `edges/cli` | 291 | 2 |
-| Kernel | `kernel/operators` | 2,076 | 5 |
-| Kernel | `kernel/plan` | 548 | 0 |
+| Edges | `edges/sdk` | 517 | 3 |
+| Edges | `edges/cli` | 287 | 2 |
+| Kernel | `kernel/operators` | 2,039 | 5 |
+| Kernel | `kernel/plan` | 550 | 0 |
 | Kernel | `kernel/ryoql` | 295 | 0 |
-| Kernel | `kernel/programs` | 105 | 0 |
-| Kernel | `kernel/relations` | 163 | 0 |
+| Kernel | `kernel/programs` | 106 | 0 |
+| Kernel | `kernel/relations` | 116 | 0 |
 | Kernel | `kernel/table/interface` | 0 | 0 |
 | Kernel | `kernel/tree` | 0 | 0 |
 | Kernel | `kernel/symbols` | 0 | 0 |
@@ -342,7 +348,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/json` | 6 | 0 |
 | Workflows | `workflows/query` | 584 | 1 |
 | Workflows | `workflows/validate` | 0 | 0 |
-| **Total** | **20 crates with remaining work** | **9,100** | **30** |
+| **Total** | **20 crates with remaining work** | **9,009** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
