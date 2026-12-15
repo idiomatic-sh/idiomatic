@@ -107,3 +107,4 @@ fn check(service: &impl KernelsServicePort<Store>) {
     assert_eq!(result.answer, Ok(()));
     assert!(matches!(result.output, NodeTable::Materialized(_)));
 }
+mod shape;

@@ -438,3 +438,4 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
     assert_eq!(dispatch.outcomes["Failed"], 1);
     assert_eq!(dispatch.outcomes["Succeeded"], 1);
 }
+mod shape;
