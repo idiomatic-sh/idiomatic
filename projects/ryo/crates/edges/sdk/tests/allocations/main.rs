@@ -6,6 +6,7 @@
     reason = "integration allocation test fails fast when SDK setup or query execution fails"
 )]
 
+use instrumentation::Instruments as _;
 use instrumentation::Off as InstrumentsOff;
 use ryo::query::{
     CaseSource, ClosedInventory, Corpus, ExecutablePermission, FilePath, GivenProjectInventory,
@@ -18,8 +19,8 @@ use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, ElementForm,
     Expansions, FieldNames, FileCompleteness, FileRelation, FileTree, FileTreeWriter, Fill,
-    FillCompleteness, Fillers, FixedNames, Function, FunctionRow, Intern as _, KindBits,
-    LanguageBuild, ManifestName, NO_FIELD, NameText, ObservedEntries, Offset, OptionalCapability,
+    FillCompleteness, Fillers, FixedNames, Function, FunctionRow, KindBits, LanguageBuild,
+    ManifestName, NO_FIELD, NameText, ObservedEntries, Offset, OptionalCapability,
     ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectEngine, ProjectEntries,
     ProjectError, ProjectFileRows, ProjectRequest, ProjectUse, Recognition, Relation, Resolved,
     Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes,
@@ -40,7 +41,7 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 
 /// Minimal deterministic `WalkProviderServicePort` recognizing `.demo` files for SDK DHAT allocation tests.
 #[derive(Clone, Copy, Default)]
-struct AllocDemoWalk;
+struct AllocDemoWalk<Words>(Words);
 
 /// Per-file state lent to `AllocDemoWalk` fillers.
 struct AllocFileState<'f> {
@@ -53,12 +54,25 @@ struct AllocFileState<'f> {
 }
 
 /// Filler writing one `FunctionRow` per `fn_` token.
-struct AllocFunctionItem<I> {
-    instruments: I,
+struct AllocFunctionItem<'a, Words> {
+    instruments: &'a InstrumentsOff,
+    dictionaries: &'a Words,
 }
 
-ryo_language::fills! {
-    AllocFunctionItem<I> => Function, file<'f>(<AllocDemoWalk as Fillers>::File<'f>) |file, words, rows| {
+impl<Words: ryo_language::Dictionaries<Instruments = InstrumentsOff>> ryo_language::FillItem
+    for AllocFunctionItem<'_, Words>
+{
+    type Instruments = InstrumentsOff;
+    type Relation = Function;
+    type File<'f> = <AllocDemoWalk<Words> as Fillers>::File<'f>;
+
+    ryo_language::fills! {
+        method AllocFunctionItem, self, instruments = self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary,
+            rows: &mut impl Rows<FunctionRow>,
+        ) {
         for idx in 0_usize..usize::from(file.tree.element_count()) {
             let at = Position::from(u32::try_from(idx).unwrap_or(u32::MAX));
             if file.tree.form_of(at) == ElementForm::Token
@@ -68,7 +82,7 @@ ryo_language::fills! {
                 let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
                 let end = usize::try_from(u32::from(span.end)).unwrap_or(start);
                 let text = file.source.get(start..end).unwrap_or(&[]);
-                let sym = Symbol::from(u32::from(words.intern(TextBytes::from(text))));
+                let sym = Symbol::from(u32::from(self.dictionaries.intern(words, TextBytes::from(text))));
                 rows.write(FunctionRow {
                     id: CellsService.node_id(file.file, at),
                     name: sym,
@@ -76,6 +90,7 @@ ryo_language::fills! {
                     span,
                 });
             }
+        }
         }
     }
 }
@@ -93,7 +108,9 @@ macro_rules! all_but_alloc {
     };
 }
 
-impl Fillers for AllocDemoWalk {
+impl<Words: ryo_language::Dictionaries<Instruments = InstrumentsOff>> Fillers
+    for AllocDemoWalk<Words>
+{
     type Instruments = InstrumentsOff;
     fn instruments(&self) -> &Self::Instruments {
         &InstrumentsOff
@@ -111,7 +128,8 @@ impl Fillers for AllocDemoWalk {
     ) -> Fill {
         ryo_language::FillDispatch::filled(
             &AllocFunctionItem {
-                instruments: InstrumentsOff,
+                dictionaries: &self.0,
+                instruments: &InstrumentsOff,
             },
             file,
             words,
@@ -187,7 +205,9 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl WalkProviderServicePort for AllocDemoWalk {
+impl<Words: ryo_language::Dictionaries<Instruments = InstrumentsOff>> WalkProviderServicePort
+    for AllocDemoWalk<Words>
+{
     type Scratch = ();
     type UseCase<'a, 'tree: 'a, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(
@@ -242,9 +262,12 @@ impl WalkProviderServicePort for AllocDemoWalk {
     }
 }
 
-impl<V: ryo_language::ParsedVisitServicePort<AllocDemoWalk>> WalkUseCase
+impl<
+    Words: ryo_language::Dictionaries<Instruments = InstrumentsOff>,
+    V: ryo_language::ParsedVisitServicePort<AllocDemoWalk<Words>>,
+> WalkUseCase
     for WalkUseCaseImpl<(
-        &AllocDemoWalk,
+        &AllocDemoWalk<Words>,
         &mut FileTreeWriter<'_, InstrumentsOff>,
         &mut (),
         &mut V,
@@ -342,13 +365,16 @@ impl ProjectEngine for AllocProject {
 }
 
 /// Builds a `LanguageRegistrations` bundle with `AllocDemoWalk`.
-fn alloc_languages() -> LanguageRegistrations<InstrumentsOff> {
-    let mut bundle = LanguageRegistrations::<InstrumentsOff>::default();
+fn alloc_languages() -> LanguageRegistrations<
+    InstrumentsOff,
+    impl ryo_language::Dictionaries<Instruments = InstrumentsOff>,
+> {
+    let mut bundle = LanguageRegistrations::instrumented(instrumentation::Off);
     let _ord = bundle
         .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            |_| || AllocDemoWalk,
+            |_, dictionaries| move || AllocDemoWalk(dictionaries.clone()),
             |_| AllocProject,
         )
         .expect("unique registration");
