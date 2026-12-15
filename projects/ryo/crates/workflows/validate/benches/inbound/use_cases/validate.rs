@@ -3,13 +3,12 @@
 use instrumentation::{Instruments, Off};
 use ryo_language::{
     AbsenceCause, Bytes, Coverage, Expansions, FileColumn, FileId, FilePath, FileRelation,
-    FileTree, KindBits, LanguageBuild, LanguageConnection, LanguageError, LanguagePort,
-    LinkedNames, ManifestName, ManifestReading, NameRef, NumberedFile, NumberedReader,
-    ObservedEntries, OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole,
-    ProjectAnswer, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
-    ProjectToRead, ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath,
-    SourceWords, Symbols, TextCarriage, UnknownName, UnknownReasons, VisitRequest, WalkEngine,
-    WalkError, WalkVocabulary,
+    KindBits, LanguageBuild, LanguageConnection, LanguageError, LanguagePort, LinkedNames,
+    ManifestName, ManifestReading, NameRef, NumberedFile, NumberedReader, ObservedEntries,
+    OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole, ProjectAnswer, ProjectEngine,
+    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectToRead, ProjectUse,
+    Recognition, Relation, Resolved, SkippedDirectory, SourcePath, SourceWords, Symbols,
+    TextCarriage, UnknownName, UnknownReasons, VisitRequest, WalkEngine, WalkError, WalkVocabulary,
 };
 use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::lower::service::LowerEnv;
@@ -205,31 +204,28 @@ pub(crate) fn lower_service() -> LowerService<BenchLowerEnv> {
 }
 
 /// Minimal `NumberedReader` stub for corpus language connections.
-struct CorpusReader<I>(PhantomData<I>);
+struct CorpusReader;
 
-impl<I: Instruments> NumberedReader for CorpusReader<I> {
-    type Instruments = I;
+impl NumberedReader for CorpusReader {
+    fn release_tree(&mut self) {}
+
     fn visit(
         &mut self,
         _visit: VisitRequest<'_>,
-        _tree: &mut FileTree<Self::Instruments>,
         _symbols: &mut Symbols,
-        _consume: &mut dyn FnMut(NumberedFile<'_, Self::Instruments>, &mut Symbols),
+        _consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
     ) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
 }
 
 /// Walk engine stub publishing corpus-declared named relations via `named_declarations()`.
-struct CorpusWalk<I> {
-    /// Worker type of the replay.
-    worker: PhantomData<I>,
+struct CorpusWalk {
     /// Declared named relations loaded from `named-schema.capture`.
     declarations: &'static [FileRelation],
 }
 
-impl<I: Instruments> WalkEngine for CorpusWalk<I> {
-    type Instruments = I;
+impl WalkEngine for CorpusWalk {
     fn capabilities(&self) -> Vec<OptionalCapability> {
         Vec::new()
     }
@@ -254,8 +250,8 @@ impl<I: Instruments> WalkEngine for CorpusWalk<I> {
         self.declarations
     }
 
-    fn open(&self) -> Box<dyn NumberedReader<Instruments = Self::Instruments> + '_> {
-        Box::new(CorpusReader(PhantomData))
+    fn open(&self) -> Box<dyn NumberedReader + '_> {
+        Box::new(CorpusReader)
     }
 
     fn projections(&self) -> &'static [Relation] {
@@ -399,6 +395,8 @@ fn intern_file_relations(schemas: &[NamedRelationSchema]) -> &'static [FileRelat
 
 /// Language port carrying one corpus's syntax kind vocabulary and declared named relations.
 pub(crate) struct CorpusLanguage<I> {
+    /// Recorder type bound by this replay.
+    worker: PhantomData<I>,
     /// Linked syntax kind vocabulary for the corpus.
     kinds: KindVocabularies,
     /// Linked language connections exposing corpus-declared named relations.
@@ -415,13 +413,16 @@ impl<I: Instruments> CorpusLanguage<I> {
                 LanguageName::from(String::from("corpus")),
                 LanguageBuild::from(String::from("replay")),
                 CorpusWalk {
-                    worker: PhantomData,
                     declarations: intern_file_relations(declared),
                 },
                 CorpusProject,
             )]
         };
-        Self { kinds, connections }
+        Self {
+            kinds,
+            connections,
+            worker: PhantomData,
+        }
     }
 }
 
