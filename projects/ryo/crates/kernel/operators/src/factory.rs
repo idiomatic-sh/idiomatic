@@ -216,9 +216,6 @@ impl<Owner: ObservationServicePort + EvaluationBindingServicePort> SelectionBind
     }
 }
 
-    }
-}
-
 impl<'scope, 'frame, S, T> OrderedSetsBindingServicePort<'scope, 'frame, S> for T
 where
     S: Tables + 'frame,
