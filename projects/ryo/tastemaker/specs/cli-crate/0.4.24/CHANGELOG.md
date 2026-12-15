@@ -1,3 +1,7 @@
+## 0.4.24
+
+Verify isolated writer operations and shared read results on the declared associated type. Reject unrelated, ambiguous or repeated projections.
+
 ## 0.4.23
 
 Verify factory-selected roles, supertrait operations, independent paired values, projected reads and observed command effects in service tests.

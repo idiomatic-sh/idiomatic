@@ -1,3 +1,7 @@
+## 0.4.59
+
+Verify isolated writer operations and shared read results on the declared associated type. Reject unrelated, ambiguous or repeated projections.
+
 ## 0.4.58
 
 Compose the worker-bound language and replay templates.
