@@ -15,9 +15,10 @@ use ryo_plan::lower::types::{RuleId, RuleRole, WrittenText};
 use ryo_plan::{
     lower::errors::PlanError, lower::types::PlanLoweringError, partition::types::RuleCut,
 };
+use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_programs::{
-    LinkedLanguage, LoadRequest, LoadedRules, ProgramSnapshots as _, RelationSupply, Supply, bases,
-    load::interface::LoadServicePort, program_emit,
+    LinkedLanguage, LoadRequest, LoadedRules, RelationSupply, Supply, bases,
+    load::interface::LoadServicePort, program_emit, snapshot::interface::SnapshotServicePort as _,
 };
 use ryo_programs::{ProgramsSnapshotFault, RuleRefusal, program_cut};
 use ryo_query::outbound::load::factory::programs as programs_load;
@@ -108,11 +109,12 @@ fn verify_programs(expected: &LoadExpected, loaded: &[LoadedRules]) -> Result<St
     if refused.next().is_some() {
         return Err(ReplayError::new("unexpected additional refusal"));
     }
-    match ryo_programs::ProgramSnapshotService::new(
-        crate::fixtures::plan_snapshots(InnerOff),
-        ryo_symbols::factory::new(InnerOff),
-        InnerOff,
-    )
+    match ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+        plan_codec: crate::fixtures::plan_snapshots(InnerOff),
+        dictionaries: ryo_symbols::factory::new(InnerOff),
+        instruments: InnerOff,
+    })
+    .snapshots()
     .snapshot_programs(&group.programs)
     {
         Ok(snapshot)
@@ -507,11 +509,12 @@ fn check_program(groups: &[LoadedRules]) -> Result<(), ReplayError> {
     let [group] = groups else {
         return Err(ReplayError::new("expected one pack group"));
     };
-    let snapshot = ryo_programs::ProgramSnapshotService::new(
-        crate::fixtures::plan_snapshots(instrumentation::Off),
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    )
+    let snapshot = ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+        plan_codec: crate::fixtures::plan_snapshots(instrumentation::Off),
+        dictionaries: ryo_symbols::factory::new(instrumentation::Off),
+        instruments: instrumentation::Off,
+    })
+    .snapshots()
     .snapshot_programs(&group.programs)
     .map_err(|err| ReplayError::new(format!("{err:?}")))?;
     let ordinal = RuleOrdinal::from(0_u32);
@@ -568,11 +571,12 @@ where
             calls: Arc::clone(&state.calls),
         },
         ryo_relations::CatalogService,
-        ryo_programs::ProgramSnapshotService::new(
-            state.plans.clone(),
-            ryo_symbols::factory::new(state.kit.clone()),
-            state.kit.clone(),
-        ),
+        ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+            plan_codec: state.plans.clone(),
+            dictionaries: ryo_symbols::factory::new(state.kit.clone()),
+            instruments: state.kit.clone(),
+        })
+        .snapshots(),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: state.directory.clone(),
             build: PackBuild::Explicit(PackBuildIdentity::from("build-v1")),

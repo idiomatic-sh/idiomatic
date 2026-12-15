@@ -591,7 +591,7 @@ fn scan_crossing_file<'a, Prefix, D, O, T, A, B>(
 ) -> crate::store_recorder::CrossingSnapshot
 where
     Prefix: PrefixServicePort,
-    B: ryo_programs::Bind + 'static,
+    B: ryo_programs::bind::interface::BindServicePort + 'static,
     T: TreesServicePort,
     A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
@@ -1054,7 +1054,7 @@ fn assert_host_join_case<'a, Prefix, D, T, A, B>(
     case: HostJoinCase<'_>,
 ) where
     Prefix: PrefixServicePort,
-    B: ryo_programs::Bind,
+    B: ryo_programs::bind::interface::BindServicePort,
     T: TreesServicePort,
     A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,

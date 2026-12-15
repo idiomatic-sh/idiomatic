@@ -115,7 +115,7 @@ impl<
     T: TreesServicePort,
     A: TableServicePort + 'static,
     Prefix: PrefixServicePort + 'static,
-    B: ryo_programs::Bind + 'static,
+    B: ryo_programs::bind::interface::BindServicePort + 'static,
 > ScreeningPassEnv for BenchScanEnv<I, D, O, T, A, Prefix, B>
 where
     I: Instruments,
@@ -134,7 +134,7 @@ impl<
     T: TreesServicePort,
     A: TableServicePort + 'static,
     Prefix: PrefixServicePort + 'static,
-    B: ryo_programs::Bind + 'static,
+    B: ryo_programs::bind::interface::BindServicePort + 'static,
 > ScanEnv for BenchScanEnv<I, D, O, T, A, Prefix, B>
 where
     I: Instruments,
@@ -223,7 +223,7 @@ pub(crate) struct ScanPrepared<
     T: TreesServicePort,
     A: TableServicePort + 'static,
     Prefix: PrefixServicePort + 'static,
-    B: ryo_programs::Bind + 'static,
+    B: ryo_programs::bind::interface::BindServicePort + 'static,
 >(
     ScanSvc<I, D, O, T, A, Prefix, B>,
     Programs,
@@ -238,7 +238,7 @@ pub(crate) fn bind_scan<I, D, O, T, A, Prefix>(
     workers: Workers<I, D, O, T, A, Prefix>,
 ) -> (
     Workers<I, D, O, T, A, Prefix>,
-    impl ryo_programs::Bind + 'static,
+    impl ryo_programs::bind::interface::BindServicePort + 'static,
 )
 where
     I: Instruments,
@@ -263,7 +263,7 @@ where
     T: TreesServicePort,
     A: TableServicePort + 'static,
     Prefix: PrefixServicePort + 'static,
-    B: ryo_programs::Bind + 'static,
+    B: ryo_programs::bind::interface::BindServicePort + 'static,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
     I: Instruments,
@@ -353,7 +353,7 @@ where
     T: TreesServicePort,
     A: TableServicePort + 'static,
     Prefix: PrefixServicePort + 'static,
-    B: ryo_programs::Bind + 'static,
+    B: ryo_programs::bind::interface::BindServicePort + 'static,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
     I: Instruments,
@@ -481,7 +481,7 @@ where
     T: TreesServicePort,
     A: TableServicePort + 'static,
     Prefix: PrefixServicePort + 'static,
-    B: ryo_programs::Bind + 'static,
+    B: ryo_programs::bind::interface::BindServicePort + 'static,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
     I: Instruments,
@@ -543,7 +543,7 @@ impl<
     T: TreesServicePort,
     A: TableServicePort + 'static,
     Prefix: PrefixServicePort + 'static,
-    B: ryo_programs::Bind + 'static,
+    B: ryo_programs::bind::interface::BindServicePort + 'static,
     const N: usize,
 > ReplayCase<I, (Workers<I, D, O, T, A, Prefix>, B)> for ScanReplay<N>
 where
@@ -662,7 +662,7 @@ where
     T: TreesServicePort,
     A: TableServicePort + 'static,
     Prefix: PrefixServicePort + 'static,
-    B: ryo_programs::Bind + 'static,
+    B: ryo_programs::bind::interface::BindServicePort + 'static,
     D: Words<Instruments = ryo_replay::ComponentKit>,
     O: Words<Instruments = Off>,
 {
@@ -696,7 +696,7 @@ where
     T: TreesServicePort,
     A: TableServicePort + 'static,
     Prefix: PrefixServicePort + 'static,
-    B: ryo_programs::Bind + 'static,
+    B: ryo_programs::bind::interface::BindServicePort + 'static,
     D: Words<Instruments = ryo_replay::ComponentKit>,
     O: Words<Instruments = Off>,
 {

@@ -33,7 +33,7 @@ use super::super::operator_codec::service::OperatorCodec;
 use super::super::pack_wire::service::PackWire;
 use super::super::prepared_codec::service::PreparedCodec;
 
-use ryo_programs::ProgramSnapshots as SnapshotPrograms;
+use ryo_programs::snapshot::interface::SnapshotServicePort as SnapshotPrograms;
 /// Binary wire codec for [`ryo_programs::ProgramsSnapshot`].
 pub(in crate::outbound::load) trait ProgramCodec: Send + Sync {
     /// Recorder selected by the load factory.

@@ -62,8 +62,8 @@ use ryo_plan::{
     lower::types::BindingSlice,
     partition::types::{Crossing, CrossingBound, Cut, RuleCut},
 };
-use ryo_programs::{Bind, BindRequest, BoundPrograms, Programs};
 use ryo_programs::{BindEntry, BoundCrossing, BoundEmit, BoundRule, RuleReads};
+use ryo_programs::{BindRequest, BoundPrograms, Programs, bind::interface::BindServicePort};
 use ryo_relations::{
     CatalogService, TermsService, cells::types::FileId, description::types::LanguageName,
 };
@@ -103,7 +103,7 @@ impl HostTables for EmptyHost {
 }
 
 struct EmptyBind;
-impl Bind for EmptyBind {
+impl BindServicePort for EmptyBind {
     fn bind(
         &self,
         _programs: &Programs,

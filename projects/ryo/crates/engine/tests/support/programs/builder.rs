@@ -1,4 +1,4 @@
-//! Core `Programs`, `BoundPrograms`, `Plan`, and `BindService` builders shared by contract and allocation suites.
+//! Core `Programs`, `BoundPrograms`, `Plan`, and `BindServicePort` builders shared by contract and allocation suites.
 
 use instrumentation::{Instruments, Off};
 use ryo_operators::{
@@ -20,11 +20,12 @@ use ryo_plan::{
     },
     partition::types::{RuleCut, RuleSlice},
 };
-use ryo_programs::bind::service::BindEnv;
+use ryo_programs::selection::interface::SelectionServicePort as _;
+
 use ryo_programs::{
-    Admission, AdmittedRule, Bind as _, BindLanguage, BindRequest, BindService, BoundPrograms,
-    HostFiles, HostSlicing, InventoryNeed, LayoutUse, LinkedLanguage, LoadEntry, ProgramBase,
-    Programs, RelationSupply, RuleCoverage, Supply,
+    Admission, AdmittedRule, BindLanguage, BindRequest, BoundPrograms, HostFiles, HostSlicing,
+    InventoryNeed, LayoutUse, LinkedLanguage, LoadEntry, ProgramBase, Programs, RelationSupply,
+    RuleCoverage, Supply, bind::interface::BindServicePort as _,
 };
 use ryo_relations::{
     CatalogService,
@@ -41,7 +42,7 @@ use ryo_table::table::{
 };
 use std::borrow::Cow;
 
-/// Shared merge session + `BindEnv` wired to `I` instrumentation.
+/// Shared merge session wired to `I` instrumentation.
 pub(crate) struct BuilderEnv<I> {
     /// Source of relation descriptions.
     catalog: CatalogService,
@@ -65,24 +66,6 @@ where
         ))
         .merge()
     }
-}
-
-/// Bind a lowered program with the selected dictionary services.
-pub(crate) struct BindFixture<I, D, O, L>(std::marker::PhantomData<(I, D, O, L)>);
-impl<
-    L: ryo_plan::lower::interface::LowerServicePort,
-    I,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-> BindEnv for BindFixture<I, D, O, L>
-where
-    I: Instruments + Clone,
-{
-    type Dictionaries = D;
-    type Lower = L;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, O>, Off, O>;
-    type Catalog = CatalogService;
-    type Instruments = I;
 }
 
 /// Builds a real `LowerService` with `instruments`.
@@ -155,8 +138,8 @@ where
     )
 }
 
-/// Builds a real `BindService` backed by real `LowerService` and `PrepareService`.
-pub(crate) fn bind_service<I>(instruments: I) -> impl ryo_programs::Bind
+/// Builds a real `BindServicePort` backed by real `LowerService` and `PrepareService`.
+pub(crate) fn bind_service<I>(instruments: I) -> impl ryo_programs::bind::interface::BindServicePort
 where
     I: Instruments + Clone,
 {
@@ -167,19 +150,24 @@ where
     )
 }
 /// Bind with the scan fixture services.
-pub(crate) fn bind_with<I, D, O>(instruments: I, words: D, kernels: O) -> impl ryo_programs::Bind
+pub(crate) fn bind_with<I, D, O>(
+    instruments: I,
+    words: D,
+    kernels: O,
+) -> impl ryo_programs::bind::interface::BindServicePort
 where
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     I: Instruments + Clone,
 {
-    BindService::<BindFixture<_, _, _, _>>::new(
-        lower_service(instruments.clone()),
-        prepare_with(kernels),
-        CatalogService,
-        words,
+    ryo_programs::factory::new(ryo_programs::selection::types::BindParts {
+        lower: lower_service(instruments.clone()),
+        prepare: prepare_with(kernels),
+        catalog: CatalogService,
+        dictionaries: words,
         instruments,
-    )
+    })
+    .binder()
 }
 
 /// Builds a `Shape` matching every column of catalog `relation`.
@@ -405,7 +393,7 @@ pub(crate) fn build_programs(
     ryo_programs::programs(frozen, absent, vec![plan], entries)
 }
 
-/// Builds a `LinkedLanguage` supplying `relations` and `kind_names` for `BindService`.
+/// Builds a `LinkedLanguage` supplying `relations` and `kind_names` for `BindServicePort`.
 pub(crate) fn linked_language(
     name: &str,
     kind_names: &[&str],
@@ -435,7 +423,7 @@ pub(crate) fn linked_language(
     }
 }
 
-/// Binds `rules` of `programs` against `language` using the real `BindService`.
+/// Binds `rules` of `programs` against `language` using the real `BindServicePort`.
 pub(crate) fn bind_programs(
     programs: &Programs,
     language: Option<&LinkedLanguage>,

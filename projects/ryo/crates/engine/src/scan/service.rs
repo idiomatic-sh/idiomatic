@@ -23,7 +23,7 @@ use crate::screen::interface::Screen;
 use instrumentation::Instruments;
 use ryo_language::{FileProject, LanguageNumber, SymbolTable};
 use ryo_operators::{OperatorCatalog, Run};
-use ryo_programs::Bind;
+use ryo_programs::bind::interface::BindServicePort;
 use ryo_relations::{catalog::interface::Catalog, terms::interface::Terms};
 use ryo_table::{
     pack_tables::interface::PackTablesServicePort as PackTables,
@@ -56,7 +56,7 @@ pub trait ScanEnv: Sized + Send + Sync {
     /// Operator graph runner.
     type Run: Run<<Self::Stores as StoreFactory>::Store> + Send + Sync;
     /// Program binder run once per compatible load and target during `share`.
-    type Bind: Bind + Send + Sync;
+    type Bind: BindServicePort + Send + Sync;
     /// Shared screen preparer run once per compatible load and target during `share`.
     type PrepareScreens: Screen;
     /// Static relation catalog metadata.

@@ -12,12 +12,13 @@ use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RunService,
     StopsService,
 };
+use ryo_programs::selection::interface::SelectionServicePort as _;
 
 use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-use ryo_programs::bind::service::{BindEnv, BindService};
+
 use ryo_programs::{LinkedLanguage, RelationSupply, Supply};
 use ryo_relations::{
     CatalogService, DescriptionService,
@@ -49,18 +50,6 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for BenchLowerEnv {
         ))
         .merge()
     }
-}
-
-/// Keep planning outside the measurement while recording literal preparation on the selected worker.
-pub(crate) struct BenchBindEnv<O, D, L>(PhantomData<(O, D, L)>);
-impl<L: ryo_plan::lower::interface::LowerServicePort, O: Words<Instruments = Off>, D: Words> BindEnv
-    for BenchBindEnv<O, D, L>
-{
-    type Lower = L;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
-    type Catalog = CatalogService;
-    type Dictionaries = O;
-    type Instruments = Off;
 }
 
 /// Production operator graph runner shared by the scan and cross-file replays.
@@ -106,7 +95,10 @@ pub(crate) fn build_lower() -> impl ryo_plan::lower::interface::LowerServicePort
 }
 
 /// Bind without measuring the planner. Literal interning belongs to the caller’s dictionary worker.
-pub(crate) fn build_binder<O, D>(words: O, literals: D) -> impl ryo_programs::Bind
+pub(crate) fn build_binder<O, D>(
+    words: O,
+    literals: D,
+) -> impl ryo_programs::bind::interface::BindServicePort
 where
     O: Words<Instruments = Off>,
     D: Words,
@@ -121,7 +113,14 @@ where
         literals,
         Off,
     );
-    BindService::<BenchBindEnv<_, _, _>>::new(build_lower(), prepare, CatalogService, words, Off)
+    ryo_programs::factory::new(ryo_programs::selection::types::BindParts {
+        lower: build_lower(),
+        prepare,
+        catalog: CatalogService,
+        dictionaries: words,
+        instruments: Off,
+    })
+    .binder()
 }
 
 /// Builds the production [`RunService`].

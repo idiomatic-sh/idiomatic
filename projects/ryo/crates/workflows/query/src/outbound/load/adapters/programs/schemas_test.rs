@@ -19,7 +19,8 @@ use ryo_plan::{
     lower::types::LowerParts,
     lower::types::{RuleId, RuleRole, WrittenText},
 };
-use ryo_programs::ProgramSnapshots as _;
+use ryo_programs::selection::interface::SelectionServicePort as _;
+use ryo_programs::snapshot::interface::SnapshotServicePort as _;
 use ryo_programs::{
     LinkedLanguage, LoadRequest, PackSource, Programs, RelationSupply, RuleSource, Supply,
     load::interface::LoadServicePort as _,
@@ -150,15 +151,16 @@ fn sample_programs() -> Programs {
         ryo_symbols::factory::new(Off),
         Off,
     );
-    let loader = ryo_programs::factory::new(
+    let loader = ryo_programs::factory::new(ryo_programs::selection::types::LoadParts {
         parse,
         lower,
         prepare,
-        TermsService,
-        CatalogService,
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+        terms: TermsService,
+        catalog: CatalogService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        instruments: Off,
+    })
+    .loader();
 
     let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
     let rule_id = RuleId::try_from(WrittenText::from(String::from("r0"))).expect("rule id");
@@ -214,11 +216,13 @@ fn valid_frame(build: &PackBuildIdentity, key: PackGroupKey) -> Vec<u8> {
         crate::outbound::load::adapters::programs::types::PostcardEnvelope,
         PackFormat::new(CatalogService, Off).program_codec(),
         {
-            let snapshots = ryo_programs::ProgramSnapshotService::new(
-                crate::outbound::load::fixtures::fake::plan_snapshots(Off),
-                ryo_symbols::factory::new(Off),
-                Off,
-            );
+            let snapshots =
+                ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+                    plan_codec: crate::outbound::load::fixtures::fake::plan_snapshots(Off),
+                    dictionaries: ryo_symbols::factory::new(Off),
+                    instruments: Off,
+                })
+                .snapshots();
             move |snapshot| snapshots.restore_programs(snapshot)
         },
         Off,
@@ -381,11 +385,13 @@ fn subject(input: Input) -> Result<Value, Failure> {
         crate::outbound::load::adapters::programs::types::PostcardEnvelope,
         PackFormat::new(CatalogService, Off).program_codec(),
         {
-            let snapshots = ryo_programs::ProgramSnapshotService::new(
-                crate::outbound::load::fixtures::fake::plan_snapshots(Off),
-                ryo_symbols::factory::new(Off),
-                Off,
-            );
+            let snapshots =
+                ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+                    plan_codec: crate::outbound::load::fixtures::fake::plan_snapshots(Off),
+                    dictionaries: ryo_symbols::factory::new(Off),
+                    instruments: Off,
+                })
+                .snapshots();
             move |snapshot| snapshots.restore_programs(snapshot)
         },
         Off,

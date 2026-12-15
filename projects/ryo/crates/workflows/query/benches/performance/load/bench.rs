@@ -3,6 +3,7 @@
 use crate::outbound::corpus::memory::InnerOff;
 use ryo_operators::RuleOrdinal;
 use ryo_plan::lower::types::{RuleId, RuleRole, WrittenText};
+use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_programs::{LoadRequest, LoadedRules, load::interface::LoadServicePort};
 use ryo_query::outbound::load::factory::{programs, programs_with_blake3_cache};
 use ryo_query::outbound::load::interface::LoadOutboundPort as _;
@@ -80,11 +81,12 @@ fn load_group(bencher: divan::Bencher<'_, '_>, variant: Variant) {
             let adapter = programs_with_blake3_cache(
                 EmptyLoader,
                 ryo_relations::CatalogService,
-                ryo_programs::ProgramSnapshotService::new(
-                    crate::fixtures::plan_snapshots(InnerOff),
-                    ryo_symbols::factory::new(InnerOff),
-                    InnerOff,
-                ),
+                ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+                    plan_codec: crate::fixtures::plan_snapshots(InnerOff),
+                    dictionaries: ryo_symbols::factory::new(InnerOff),
+                    instruments: InnerOff,
+                })
+                .snapshots(),
                 PackCachePolicy::Enabled(PackCacheLocation {
                     directory: PackCacheDirectory::from(dir.path().to_path_buf()),
                     build: PackBuild::Explicit(PackBuildIdentity::from("bench-load-pack")),

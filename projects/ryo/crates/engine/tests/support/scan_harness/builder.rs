@@ -50,7 +50,7 @@ pub(crate) struct ScanSession<
     A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = PointLog>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
-    B: ryo_programs::Bind + 'static,
+    B: ryo_programs::bind::interface::BindServicePort + 'static,
 > {
     pub service: &'s SessionService<Prefix, D, O, T, A, B>,
     pub scratch: <SessionService<Prefix, D, O, T, A, B> as ScanWorkers>::Scratch<'s>,
@@ -67,7 +67,7 @@ impl<
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = PointLog>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
     Prefix: PrefixServicePort,
-    B: ryo_programs::Bind + 'static,
+    B: ryo_programs::bind::interface::BindServicePort + 'static,
 > ScanSession<'_, '_, Prefix, T, A, D, O, B>
 {
     /// Scans an available claimed file and returns `(outcome, answers)`.
@@ -155,7 +155,7 @@ pub(crate) fn with_scan_worker<F, Prefix, D, O, T, A, B>(
     body: F,
 ) where
     Prefix: PrefixServicePort,
-    B: ryo_programs::Bind + 'static,
+    B: ryo_programs::bind::interface::BindServicePort + 'static,
     T: TreesServicePort,
     A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = PointLog>,
@@ -303,7 +303,7 @@ impl<
     A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
     Prefix: PrefixServicePort,
-    B: ryo_programs::Bind,
+    B: ryo_programs::bind::interface::BindServicePort,
 > crate::subject::ScanEnv for HostScanEnv<Prefix, D, T, A, B>
 {
     type Host = LargeTextHost;
@@ -364,7 +364,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
         impl TreesServicePort,
         impl TableServicePort,
-        impl ryo_programs::Bind,
+        impl ryo_programs::bind::interface::BindServicePort,
     >,
 > {
     use crate::program_builder::bind_with;

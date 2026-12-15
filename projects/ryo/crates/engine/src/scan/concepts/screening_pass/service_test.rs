@@ -50,8 +50,8 @@ use ryo_plan::{
     partition::types::RuleCut,
 };
 use ryo_programs::{
-    Bind, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, InputSource, Programs,
-    RuleReads,
+    BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, InputSource, Programs, RuleReads,
+    bind::interface::BindServicePort,
 };
 use ryo_relations::{
     CatalogService, TermsService, catalog::interface::Catalog as _, catalog::types::Relation,
@@ -137,7 +137,7 @@ impl FileProject for DummyObserve {
 }
 
 struct StubBind;
-impl Bind for StubBind {
+impl BindServicePort for StubBind {
     fn bind(
         &self,
         _programs: &Programs,

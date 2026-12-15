@@ -49,10 +49,11 @@ use ryo_plan::{
     partition::types::{RuleCut, RuleSlice},
 };
 use ryo_programs::{
-    Admission, AdmittedRule, Bind, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule,
+    Admission, AdmittedRule, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule,
     FilledRead, HostFiles, HostSlicing, InputSource, InventoryNeed, LayoutUse, LoadEntry,
-    LoadRequest, LoadedRules, ProgramBase, Programs, RuleCoverage, RuleReads, bound_programs,
-    load::interface::LoadServicePort, program_cut, program_emit, programs,
+    LoadRequest, LoadedRules, ProgramBase, Programs, RuleCoverage, RuleReads,
+    bind::interface::BindServicePort, bound_programs, load::interface::LoadServicePort,
+    program_cut, program_emit, programs,
 };
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
@@ -658,7 +659,7 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for FullLowerEnv {
 
 pub(crate) struct FullBind<D>(PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>);
 
-impl<D: ryo_language::Dictionaries<Instruments = Off>> Bind for FullBind<D> {
+impl<D: ryo_language::Dictionaries<Instruments = Off>> BindServicePort for FullBind<D> {
     fn bind(
         &self,
         programs: &Programs,

@@ -35,7 +35,7 @@ use ryo_plan::{
     lower::types::{BindingNumber, WorkerRule},
     partition::types::{CrossingBound, NodeDemand, RuleCut},
 };
-use ryo_programs::{Bind, BindLanguage, BindRequest, InputSource};
+use ryo_programs::{BindLanguage, BindRequest, InputSource, bind::interface::BindServicePort};
 use ryo_relations::{
     catalog::interface::Catalog,
     catalog::types::{Expansions, NameRef, RelationLookup},
@@ -218,7 +218,7 @@ struct TargetLanguageVocab<'p> {
 
 /// Collected binding inputs, dense binding ordinals, and referenced host sources for one group.
 struct GroupBindingInputs {
-    /// Worker rules passed to `Bind::bind`.
+    /// Worker rules passed to `BindServicePort::bind`.
     worker_rules: Vec<WorkerRule>,
     /// Mapping from canonical [`BindingPlace`] to dense group [`BindingNumber`].
     place_to_binding: FxHashMap<BindingPlace, BindingNumber>,
@@ -312,7 +312,7 @@ pub(crate) struct FileVisitService<St, B, Sc, L, Cat, T, D, Tab, I> {
 impl<St, B, Sc, L, Cat, T, D, Tab, I> FileVisitService<St, B, Sc, L, Cat, T, D, Tab, I>
 where
     St: StoreFactory,
-    B: Bind,
+    B: BindServicePort,
     Sc: Screen,
     L: Locate + Clone,
     Cat: Catalog,

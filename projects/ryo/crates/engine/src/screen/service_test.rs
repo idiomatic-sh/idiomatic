@@ -9,6 +9,7 @@ use crate::screen::concepts::exact::types::{
 };
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{BoundSource, OperatorName, PlanNodeId, PreparedProgram};
+use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_relations::catalog::types::{FactForm, RowScope, TreeCoverage, TreeReading};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
@@ -53,13 +54,12 @@ use ryo_language::{ByteSlice, IdentifierTest, LanguageNumber, SourcePath, Source
 use ryo_operators::{
     AntijoinArguments, BoundObservationPlace, CapturePath, Comparator, CompareService, CountMark,
     Demand, ExpressionColumn, ExpressionPair, FactRows, FieldWords, FileBuffers, FrontierPlace,
-    Function, FunctionCall, HeldRows, HostedNumber, InputNumber, KernelsService, LiteralText,
-    NativeExtent, NodeRows, OpenFileBytes, OperatorCall, OperatorCatalogService, OperatorFault,
-    PlanConstant, PlanExpression, PlanInputs, Prepare as _, PrepareService, ProbeMark,
-    ProjectArguments, RelationInput, RenderOutcome, RenderRequest, RenderRows, Resources,
-    RowComparison, RowCondition, RuleOrdinal, Run as _, RunPhase, RunService, SelectArguments,
-    SelectSource, SelectedColumns, SourceAlias, StepNumber, StepScope, StopsService, TextCarriage,
-    WithheldInput,
+    Function, FunctionCall, HeldRows, HostedNumber, InputNumber, LiteralText, NativeExtent,
+    NodeRows, OpenFileBytes, OperatorCall, OperatorCatalogService, OperatorFault, PlanConstant,
+    PlanExpression, PlanInputs, Prepare as _, PrepareService, ProbeMark, ProjectArguments,
+    RelationInput, RenderOutcome, RenderRequest, RenderRows, Resources, RowComparison,
+    RowCondition, RuleOrdinal, Run as _, RunPhase, RunService, SelectArguments, SelectSource,
+    SelectedColumns, SourceAlias, StepNumber, StepScope, StopsService, TextCarriage, WithheldInput,
 };
 use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
@@ -1804,19 +1804,6 @@ fn catalog_plan_relation(relation: Relation) -> PlanRelation {
     }
 }
 
-struct C3aBindEnv<D, L>(std::marker::PhantomData<fn() -> (D, L)>);
-impl<
-    L: ryo_plan::lower::interface::LowerServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-> ryo_programs::BindEnv for C3aBindEnv<D, L>
-{
-    type Dictionaries = D;
-    type Lower = L;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
-    type Catalog = CatalogService;
-    type Instruments = Off;
-}
-
 fn c3a_linked_language() -> ryo_programs::LinkedLanguage {
     ryo_programs::LinkedLanguage {
         vocabulary: ryo_relations::description::types::KindVocabulary {
@@ -1916,19 +1903,20 @@ fn build_and_bind_c3a(
     let mut owner_dict = ryo_symbols::factory::new(Off).layer(&frozen);
     let kind_words = intern_kind_words(&mut owner_dict, &KINDS);
     let programs = ryo_programs::programs(frozen, absent, vec![plan], entries);
-    let binder = ryo_programs::BindService::<C3aBindEnv<_, _>>::new(
-        lower_service(Off),
-        PrepareService::new(
+    let binder = ryo_programs::factory::new(ryo_programs::selection::types::BindParts {
+        lower: lower_service(Off),
+        prepare: PrepareService::new(
             crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
             ryo_symbols::factory::new(Off),
             Off,
         ),
-        CatalogService,
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+        catalog: CatalogService,
+        dictionaries: ryo_symbols::factory::new(Off),
+        instruments: Off,
+    })
+    .binder();
     let linked = c3a_linked_language();
-    let bound = ryo_programs::Bind::bind(
+    let bound = ryo_programs::bind::interface::BindServicePort::bind(
         &binder,
         &programs,
         ryo_programs::BindRequest {

@@ -33,7 +33,8 @@ use ryo_plan::{
     partition::types::RuleCut,
 };
 use ryo_programs::{
-    Bind, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, Programs, RuleReads,
+    BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, Programs, RuleReads,
+    bind::interface::BindServicePort,
 };
 use ryo_relations::{CatalogService, TermsService, catalog::types::Relation, cells::types::FileId};
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -169,7 +170,7 @@ impl<L: ryo_tree::locate::interface::LocateServicePort> ScreeningPass<TestStore,
         ScreenedFile::new(Vec::new())
     }
 }
-impl Bind for TestStub {
+impl BindServicePort for TestStub {
     fn bind(&self, _: &Programs, request: BindRequest<'_>, _: &mut Dictionary) -> BoundPrograms {
         let entries = request
             .bindings

@@ -57,8 +57,8 @@ use ryo_plan::{
     partition::types::RuleCut,
 };
 use ryo_programs::{
-    Bind, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, FilledRead, Programs,
-    RuleReads,
+    BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, FilledRead, Programs, RuleReads,
+    bind::interface::BindServicePort,
 };
 use ryo_relations::{
     CatalogService, TermsService, catalog::interface::Catalog as _, catalog::types::Relation,
@@ -229,7 +229,7 @@ fn empty_bound_rule() -> BoundRule {
 }
 
 struct EmptyBind;
-impl Bind for EmptyBind {
+impl BindServicePort for EmptyBind {
     fn bind(&self, _: &Programs, request: BindRequest<'_>, _: &mut Dictionary) -> BoundPrograms {
         let entries = request
             .bindings

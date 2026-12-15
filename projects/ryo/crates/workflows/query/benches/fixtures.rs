@@ -6,6 +6,7 @@ use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
+use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_query::outbound::session_report::types::RoundTally;
 use ryo_relations::{CatalogService, TermsService};
 use ryo_replay::{Capture, ReplayError};
@@ -76,8 +77,8 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for ReplayLoadLowerEnv
 
 /// Real loader shared by cache misses and the uncached corpus matrix.
 pub(crate) fn real_loader() -> impl ryo_programs::load::interface::LoadServicePort {
-    ryo_programs::factory::new(
-        ryo_ryoql::factory::new(
+    ryo_programs::factory::new(ryo_programs::selection::types::LoadParts {
+        parse: ryo_ryoql::factory::new(
             RyoQlSyntaxService::<ReplaySyntaxEnv>::new(
                 ryo_ryoql::ProgramTextService::new(
                     ryo_ryoql::ProgramLineService::new(
@@ -95,7 +96,7 @@ pub(crate) fn real_loader() -> impl ryo_programs::load::interface::LoadServicePo
             ),
             InnerOff,
         ),
-        ryo_plan::factory::new(LowerParts {
+        lower: ryo_plan::factory::new(LowerParts {
             sessions: ReplayLoadLowerEnv {
                 catalog: CatalogService,
                 operators: OperatorCatalogService::new(
@@ -132,7 +133,7 @@ pub(crate) fn real_loader() -> impl ryo_programs::load::interface::LoadServicePo
             instruments: InnerOff,
         })
         .lower(),
-        PrepareService::new(
+        prepare: PrepareService::new(
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
                 CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
@@ -142,11 +143,12 @@ pub(crate) fn real_loader() -> impl ryo_programs::load::interface::LoadServicePo
             ryo_symbols::factory::new(InnerOff),
             InnerOff,
         ),
-        TermsService,
-        CatalogService,
-        ryo_symbols::factory::new(InnerOff),
-        InnerOff,
-    )
+        terms: TermsService,
+        catalog: CatalogService,
+        dictionaries: ryo_symbols::factory::new(InnerOff),
+        instruments: InnerOff,
+    })
+    .loader()
 }
 
 /// Use the same worker configuration for the graph and both codec directions.

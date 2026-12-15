@@ -5,6 +5,7 @@
 use core::marker::PhantomData;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
+use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use ryo_query::inbound::use_cases::rows::types::RowsEnv;
 use ryo_query::inbound::use_cases::rows::types::RowsPorts;
@@ -28,8 +29,8 @@ use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
-use ryo_programs::BindService;
-use ryo_programs::bind::service::BindEnv;
+
+use ryo_programs::bind::interface::BindServicePort;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::{
     CacheOutboundPort, CorpusOutboundPort, LoadOutboundPort, MemoryBudget, MemoryBytes,
@@ -223,23 +224,6 @@ impl<I: Instruments> ryo_plan::lower::interface::MergeSessionsServicePort for Cl
     }
 }
 
-/// Static [`BindEnv`] binding lowering, preparation, catalog, and kit `I`.
-#[derive(Debug)]
-pub(crate) struct CliBind<I, Words, L>(WorkerTypes<(I, Words, L)>);
-
-impl<
-    L: LowerServicePort + 'static,
-    I: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = I>,
-> BindEnv for CliBind<I, Words, L>
-{
-    type Dictionaries = Words;
-    type Lower = SharedLower<L>;
-    type Prepare = CliPrepare<I, Words>;
-    type Catalog = CatalogService;
-    type Instruments = I;
-}
-
 /// Static [`ScreenEnv`] binding pricing, clauses, witness checks, and static catalogs.
 #[derive(Debug)]
 pub(crate) struct CliScreenEnv<I, Words>(PhantomData<fn() -> (I, Words)>);
@@ -281,8 +265,8 @@ impl<
 
 /// Static [`ScanEnv`] binding all scan collaborators, stores, and openers.
 #[derive(Debug)]
-pub(crate) struct CliScanEnv<I, Words, L, Trees, Prefix, Table, Stores>(
-    WorkerTypes<(I, Words, L, Trees, Prefix, Table, Stores)>,
+pub(crate) struct CliScanEnv<I, Words, Binder, Trees, Prefix, Table, Stores>(
+    WorkerTypes<(I, Words, Binder, Trees, Prefix, Table, Stores)>,
 );
 
 impl<
@@ -292,8 +276,8 @@ impl<
     Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
-    L: LowerServicePort + 'static,
-> ScanEnv for CliScanEnv<I, Words, L, Trees, Prefix, Table, Stores>
+    Binder: BindServicePort + 'static,
+> ScanEnv for CliScanEnv<I, Words, Binder, Trees, Prefix, Table, Stores>
 {
     type Dictionaries = Words;
     type Table = Table;
@@ -305,7 +289,7 @@ impl<
     type Openers = CliOpeners<LanguagePortService<I>>;
     type ScreeningPass = ScreeningPassService<CliPassEnv<I, Words, Trees, Table>>;
     type Run = CliRun<I, Words, Prefix>;
-    type Bind = BindService<CliBind<I, Words, L>>;
+    type Bind = Binder;
     type PrepareScreens = SharedScreen<ScreenService<CliScreenEnv<I, Words>>>;
     type Catalog = CatalogService;
     type Terms = TermsService;
@@ -370,9 +354,30 @@ where
 }
 
 /// Static [`RowsEnv`] binding every composed collaborator for `query run`.
-struct CliRowsEnv<I, Words, L, Trees, Prefix, Table, Stores, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem> {
+struct CliRowsEnv<
+    I,
+    Words,
+    L,
+    Binder,
+    Trees,
+    Prefix,
+    Table,
+    Stores,
+    B,
+    S,
+    Sp,
+    Co,
+    Ld,
+    Pg,
+    C,
+    R,
+    Rf,
+    Mem,
+> {
     /// Measuring kit marker.
-    kit: WorkerTypes<(I, Words, L, Trees, Prefix, Table, Stores)>,
+    kit: WorkerTypes<(I, Words, Binder, Trees, Prefix, Table, Stores)>,
+    /// Lowering service used to derive headings.
+    lower: PhantomData<fn() -> L>,
     /// Rule budget marker.
     budget: PhantomData<fn() -> B>,
     /// Shared scheduler marker.
@@ -399,6 +404,7 @@ impl<
     I,
     Words,
     L: LowerServicePort + 'static,
+    Binder: BindServicePort + 'static,
     Trees,
     Prefix,
     Table,
@@ -414,7 +420,26 @@ impl<
     Rf,
     Mem,
 > RowsEnv
-    for CliRowsEnv<I, Words, L, Trees, Prefix, Table, Stores, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem>
+    for CliRowsEnv<
+        I,
+        Words,
+        L,
+        Binder,
+        Trees,
+        Prefix,
+        Table,
+        Stores,
+        B,
+        S,
+        Sp,
+        Co,
+        Ld,
+        Pg,
+        C,
+        R,
+        Rf,
+        Mem,
+    >
 where
     I: Instruments,
     Words: ryo_language::Dictionaries<Instruments = I>,
@@ -434,7 +459,7 @@ where
     Mem: MemoryOutboundPort,
 {
     type CrossFile = CrossFileService<CliCrossFileEnv<I, Words, Trees, Prefix, Stores, B, Sp, Co>>;
-    type Scan = ScanService<CliScanEnv<I, Words, L, Trees, Prefix, Table, Stores>>;
+    type Scan = ScanService<CliScanEnv<I, Words, Binder, Trees, Prefix, Table, Stores>>;
     type Language = SharedLanguage<LanguagePortService<I>>;
     type Load = Ld;
     type Corpus = Co;
@@ -513,7 +538,17 @@ where
 fn build_scan<I, Words, L, Trees, Prefix, Table, Stores>(
     inputs: ScanBuildInputs<I, Words, L, Trees, Prefix, Table, Stores>,
     registered: &crate::languages::Registered<I, Words, Trees>,
-) -> ScanService<CliScanEnv<I, Words, L, Trees, Prefix, Table, Stores>>
+) -> ScanService<
+    CliScanEnv<
+        I,
+        Words,
+        impl BindServicePort + 'static + use<I, Words, L, Trees, Prefix, Table, Stores>,
+        Trees,
+        Prefix,
+        Table,
+        Stores,
+    >,
+>
 where
     L: LowerServicePort + 'static,
     I: Instruments,
@@ -524,13 +559,14 @@ where
     Stores: TablesServicePort + Clone + Send + 'static,
 {
     let kit = &registered.kit;
-    let bind = BindService::<CliBind<I, Words, L>>::new(
-        inputs.lower,
-        inputs.prepare,
-        CatalogService,
-        registered.dictionaries.clone(),
-        kit.clone(),
-    );
+    let bind = ryo_programs::factory::new(ryo_programs::selection::types::BindParts {
+        lower: inputs.lower,
+        prepare: inputs.prepare,
+        catalog: CatalogService,
+        dictionaries: registered.dictionaries.clone(),
+        instruments: kit.clone(),
+    })
+    .binder();
     let screen = SharedScreen(Arc::new(ScreenService::<CliScreenEnv<I, Words>>::new(
         ScreenParts {
             dictionaries: registered.dictionaries.clone(),
@@ -551,7 +587,7 @@ where
         &registered.trees,
         kit.clone(),
     );
-    ScanService::<CliScanEnv<I, Words, L, Trees, Prefix, Table, Stores>>::new(ScanParts {
+    ScanService::<CliScanEnv<I, Words, _, Trees, Prefix, Table, Stores>>::new(ScanParts {
         pass,
         run: inputs.run,
         stores: inputs.stores,
@@ -755,15 +791,16 @@ where
     let language = SharedLanguage(Arc::new(LanguagePortService::new(languages, kit.clone())));
     let tools = build_query_tools(registered);
 
-    let loader = ryo_programs::factory::new(
-        ryo_ryoql::factory::new(tools.syntax, kit.clone()),
-        tools.lower.clone(),
-        tools.prepare.clone(),
-        TermsService,
-        CatalogService,
-        registered.dictionaries.clone(),
-        kit.clone(),
-    );
+    let loader = ryo_programs::factory::new(ryo_programs::selection::types::LoadParts {
+        parse: ryo_ryoql::factory::new(tools.syntax, kit.clone()),
+        lower: tools.lower.clone(),
+        prepare: tools.prepare.clone(),
+        terms: TermsService,
+        catalog: CatalogService,
+        dictionaries: registered.dictionaries.clone(),
+        instruments: kit.clone(),
+    })
+    .loader();
     let load = ryo_query::outbound::load::factory::programs(loader, kit.clone());
     let validator = ryo_validate::factory::new(
         tools.check.clone(),
@@ -825,7 +862,7 @@ where
         });
 
     Ok(
-        RowsPorts::<CliRowsEnv<I, Words, _, Trees, _, _, _, _, S, _, _, _, _, _, _, _, _>> {
+        RowsPorts::<CliRowsEnv<I, Words, _, _, Trees, _, _, _, _, S, _, _, _, _, _, _, _, _>> {
             scan,
             cross_file,
             language,

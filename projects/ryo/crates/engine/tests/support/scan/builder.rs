@@ -179,7 +179,7 @@ impl<
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     Prefix: PrefixServicePort,
-    B: ryo_programs::Bind,
+    B: ryo_programs::bind::interface::BindServicePort,
 > ScanEnv for DemoScanEnv<Prefix, I, D, O, T, A, B, C>
 where
     I: Instruments + Clone + 'static,
@@ -216,7 +216,7 @@ pub(crate) fn scan_service_with<I, C>(
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
         impl TreesServicePort,
         impl TableServicePort,
-        impl ryo_programs::Bind,
+        impl ryo_programs::bind::interface::BindServicePort,
         C,
     >,
 >
@@ -292,7 +292,7 @@ pub(crate) fn scan_service<I>(
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
         impl TreesServicePort,
         impl TableServicePort,
-        impl ryo_programs::Bind,
+        impl ryo_programs::bind::interface::BindServicePort,
         NoCount,
     >,
 >

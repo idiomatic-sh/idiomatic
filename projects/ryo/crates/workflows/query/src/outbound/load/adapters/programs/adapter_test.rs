@@ -36,7 +36,8 @@ use ryo_plan::{
     lower::types::LowerParts,
     lower::types::{RuleId, RuleRole, WrittenText},
 };
-use ryo_programs::ProgramSnapshots as _;
+use ryo_programs::selection::interface::SelectionServicePort as _;
+use ryo_programs::snapshot::interface::SnapshotServicePort as _;
 use ryo_programs::{
     LinkedLanguage, LoadRequest, LoadedRules, RelationSupply, Supply, admission, bases,
     load::interface::LoadServicePort, program_emit,
@@ -204,15 +205,16 @@ fn counting_real_load(
     let calls = Arc::new(AtomicUsize::new(0_usize));
     (
         CountingRealLoad {
-            inner: ryo_programs::factory::new(
+            inner: ryo_programs::factory::new(ryo_programs::selection::types::LoadParts {
                 parse,
                 lower,
                 prepare,
-                TermsService,
-                CatalogService,
+                terms: TermsService,
+                catalog: CatalogService,
                 dictionaries,
-                Off,
-            ),
+                instruments: Off,
+            })
+            .loader(),
             calls: Arc::clone(&calls),
         },
         calls,
@@ -566,11 +568,12 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
     let restores = AtomicUsize::new(0);
     let recorder = Recorder::default();
     let loader = MockLoad::default();
-    let snapshots = ryo_programs::ProgramSnapshotService::new(
-        crate::outbound::load::fixtures::fake::plan_snapshots(recorder.clone()),
-        ryo_symbols::factory::new(recorder.clone()),
-        recorder.clone(),
-    );
+    let snapshots = ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+        plan_codec: crate::outbound::load::fixtures::fake::plan_snapshots(recorder.clone()),
+        dictionaries: ryo_symbols::factory::new(recorder.clone()),
+        instruments: recorder.clone(),
+    })
+    .snapshots();
     let adapter = super::factory::new(
         loader.clone(),
         PackCacheState::resolve(
@@ -806,11 +809,13 @@ fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
         crate::outbound::load::adapters::programs::types::PostcardEnvelope,
         PackFormat::new(CatalogService, Off).program_codec(),
         {
-            let snapshots = ryo_programs::ProgramSnapshotService::new(
-                crate::outbound::load::fixtures::fake::plan_snapshots(Off),
-                ryo_symbols::factory::new(Off),
-                Off,
-            );
+            let snapshots =
+                ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+                    plan_codec: crate::outbound::load::fixtures::fake::plan_snapshots(Off),
+                    dictionaries: ryo_symbols::factory::new(Off),
+                    instruments: Off,
+                })
+                .snapshots();
             move |snapshot| snapshots.restore_programs(snapshot)
         },
         Off,
@@ -869,7 +874,9 @@ impl<T: ryo_operators::SnapshotServicePort> ryo_operators::SnapshotServicePort
         self.inner.restore_prepared(snapshot)
     }
 }
-impl<T: ryo_programs::ProgramSnapshots> ryo_programs::ProgramSnapshots for ConversionProbe<T> {
+impl<T: ryo_programs::snapshot::interface::SnapshotServicePort>
+    ryo_programs::snapshot::interface::SnapshotServicePort for ConversionProbe<T>
+{
     type Instruments = T::Instruments;
     fn snapshot_programs(
         &self,
@@ -977,11 +984,14 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     let plans = ConversionProbe::new(crate::outbound::load::fixtures::fake::plan_snapshots(
         recorder.clone(),
     ));
-    let programs = ConversionProbe::new(ryo_programs::ProgramSnapshotService::new(
-        plans.clone(),
-        ryo_symbols::factory::new(recorder.clone()),
-        recorder.clone(),
-    ));
+    let programs = ConversionProbe::new(
+        ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+            plan_codec: plans.clone(),
+            dictionaries: ryo_symbols::factory::new(recorder.clone()),
+            instruments: recorder.clone(),
+        })
+        .snapshots(),
+    );
     let adapter = programs_with_blake3_cache(
         loader,
         CatalogService,
@@ -1303,15 +1313,16 @@ fn rechecksummed_payload_truncations_and_mutations_never_panic() {
 /// Select a matched reader and writer for this test cache.
 fn snapshots_for<I>(
     kit: I,
-) -> impl ryo_programs::ProgramSnapshots<Instruments = I> + Send + Sync + Clone
+) -> impl ryo_programs::snapshot::interface::SnapshotServicePort<Instruments = I> + Send + Sync + Clone
 where
     I: instrumentation::Instruments,
 {
-    ryo_programs::ProgramSnapshotService::new(
-        crate::outbound::load::fixtures::fake::plan_snapshots(kit.clone()),
-        ryo_symbols::factory::new(kit.clone()),
-        kit,
-    )
+    ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+        plan_codec: crate::outbound::load::fixtures::fake::plan_snapshots(kit.clone()),
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
+        instruments: kit,
+    })
+    .snapshots()
 }
 
 #[test]

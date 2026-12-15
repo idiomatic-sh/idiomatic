@@ -40,7 +40,8 @@ use ryo_plan::{
     partition::types::RuleCut,
 };
 use ryo_programs::{
-    Bind, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, Programs, RuleReads,
+    BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, Programs, RuleReads,
+    bind::interface::BindServicePort,
 };
 use ryo_relations::{CatalogService, TermsService, catalog::types::Relation, cells::types::FileId};
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -123,7 +124,7 @@ impl FileProject for StubObserve {
 }
 
 struct StubBind;
-impl Bind for StubBind {
+impl BindServicePort for StubBind {
     fn bind(
         &self,
         _programs: &Programs,

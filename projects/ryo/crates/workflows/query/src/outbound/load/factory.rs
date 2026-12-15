@@ -51,7 +51,10 @@ pub fn programs_with_blake3_cache<L, C, X, I>(
 where
     L: LoadServicePort + 'static,
     C: Catalog + Clone + Send + Sync,
-    X: ryo_programs::ProgramSnapshots<Instruments = I> + Clone + Send + Sync,
+    X: ryo_programs::snapshot::interface::SnapshotServicePort<Instruments = I>
+        + Clone
+        + Send
+        + Sync,
     I: Instruments,
 {
     let cache = PackFormat::new(catalog, kit.clone()).cache(snapshots, cache);
@@ -83,7 +86,10 @@ where
         cache: PackCachePolicy,
     ) -> Option<PackCacheState<impl PackKey<Instruments = I>, impl FrameCodec<Instruments = I>>>
     where
-        X: ryo_programs::ProgramSnapshots<Instruments = I> + Clone + Send + Sync,
+        X: ryo_programs::snapshot::interface::SnapshotServicePort<Instruments = I>
+            + Clone
+            + Send
+            + Sync,
     {
         let kit = self.kit.clone();
         PackCacheState::resolve(
@@ -105,17 +111,21 @@ where
     #[cfg(test)]
     /// Build the graph for the selected binary payload format.
     pub(super) fn program_codec(self) -> impl ProgramCodec<Instruments = I> {
+        use ryo_programs::selection::interface::SelectionServicePort as _;
         let kit = self.kit.clone();
-        self.codec_with(ryo_programs::ProgramSnapshotService::new(
-            crate::outbound::load::fixtures::fake::plan_snapshots(kit.clone()),
-            ryo_symbols::factory::new(kit.clone()),
-            kit,
-        ))
+        self.codec_with(
+            ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+                plan_codec: crate::outbound::load::fixtures::fake::plan_snapshots(kit.clone()),
+                dictionaries: ryo_symbols::factory::new(kit.clone()),
+                instruments: kit,
+            })
+            .snapshots(),
+        )
     }
     /// Use the same plan format as the frame restorer.
     fn codec_with<X>(self, snapshots: X) -> impl ProgramCodec<Instruments = I>
     where
-        X: ryo_programs::ProgramSnapshots<Instruments = I> + Send + Sync,
+        X: ryo_programs::snapshot::interface::SnapshotServicePort<Instruments = I> + Send + Sync,
     {
         let Self { catalog, kit } = self;
         let wire = PackWireService::new(kit.clone());

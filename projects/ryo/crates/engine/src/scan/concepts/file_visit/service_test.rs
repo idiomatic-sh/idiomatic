@@ -20,7 +20,9 @@ use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{HostedNumber, OperatorFault, PreparedProgram, RuleOrdinal};
 use ryo_plan::lower::types::{BindingNumber, BindingSlice};
-use ryo_programs::{Bind, BindEntry, BindRequest, BoundPrograms, Programs, RuleRefusal};
+use ryo_programs::{
+    BindEntry, BindRequest, BoundPrograms, Programs, RuleRefusal, bind::interface::BindServicePort,
+};
 use ryo_relations::{CatalogService, TermsService};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
@@ -58,7 +60,7 @@ impl HostTables for NoopHost {
 }
 
 struct RefusingBind;
-impl Bind for RefusingBind {
+impl BindServicePort for RefusingBind {
     fn bind(
         &self,
         _programs: &Programs,

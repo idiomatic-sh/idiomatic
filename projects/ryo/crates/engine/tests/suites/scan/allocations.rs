@@ -74,7 +74,7 @@ fn measure_scan_file<'a, Prefix, D, O, T, A, B>(
 ) -> u64
 where
     Prefix: PrefixServicePort,
-    B: ryo_programs::Bind + 'static,
+    B: ryo_programs::bind::interface::BindServicePort + 'static,
     T: TreesServicePort,
     A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,

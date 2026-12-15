@@ -34,7 +34,9 @@ use ryo_operators::{
     RuleOrdinal, TreeForm,
 };
 use ryo_plan::lower::types::{BindingNumber, BindingSlice, WorkerRule};
-use ryo_programs::{Bind as _, BindLanguage, BindRequest, BoundPrograms, Programs};
+use ryo_programs::{
+    BindLanguage, BindRequest, BoundPrograms, Programs, bind::interface::BindServicePort as _,
+};
 use ryo_relations::{
     catalog::types::{
         Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,

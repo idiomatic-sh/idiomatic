@@ -107,7 +107,7 @@ macro_rules! scan_dispatch {
                 ComponentKit,
                 impl Words<Instruments = ComponentKit>,
                 impl Words<Instruments = Off>,impl TreesServicePort,impl TableServicePort+'static,impl PrefixServicePort,
-            >, impl ryo_programs::Bind+'static), |kit| scan::bind_scan(crate::workers::bind(kit)), B:ryo_programs::Bind);
+            >, impl ryo_programs::bind::interface::BindServicePort+'static), |kit| scan::bind_scan(crate::workers::bind(kit)), B:ryo_programs::bind::interface::BindServicePort);
     };
 }
 single_dispatch!(ScreenPlan, screen::ScreenReplay, "screen.prepare_screens");
