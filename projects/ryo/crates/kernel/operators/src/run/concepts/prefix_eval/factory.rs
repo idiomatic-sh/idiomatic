@@ -6,7 +6,7 @@ use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServi
 use instrumentation::Instruments;
 
 /// Keep the supplied components for this worker.
-pub(crate) fn new<I, M, P>(
+pub fn new<I, M, P>(
     instruments: I,
     pass: M,
     patterns: P,

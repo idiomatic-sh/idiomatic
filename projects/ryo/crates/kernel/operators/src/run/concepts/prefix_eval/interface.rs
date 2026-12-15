@@ -5,7 +5,7 @@ use crate::run::types::{NativeExtent, PrefixPassInput};
 use crate::steps::types::RelationInput;
 
 /// Evaluation over active syntax matchers.
-pub(crate) trait PrefixEvalServicePort {
+pub trait PrefixEvalServicePort {
     /// Execute one fused single-pass scan over `input.tree` for all active matchers in `scratch.active_list`.
     fn run_active_pass(
         &self,

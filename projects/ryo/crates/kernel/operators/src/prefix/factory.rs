@@ -8,7 +8,7 @@ use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort;
 use instrumentation::Instruments;
 
 /// Keep the supplied components for this worker.
-pub(crate) fn new<I, A, P, U, B>(
+pub fn new<I, A, P, U, B>(
     instruments: I,
     scan: A,
     patterns: P,

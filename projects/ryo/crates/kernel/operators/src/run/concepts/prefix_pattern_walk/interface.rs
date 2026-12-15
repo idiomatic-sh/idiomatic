@@ -17,7 +17,7 @@ use ryo_tree::tree_read::types::{KindBits, Presence};
 use std::ops::ControlFlow;
 
 /// Resolve reusable pattern indexes for active and deferred scans.
-pub(crate) trait PrefixPatternWalkServicePort {
+pub trait PrefixPatternWalkServicePort {
     /// Borrow the pre-resolved [`PatternKindDispatch`] matching `kind_words`, rebuilding worker cache if needed.
     fn resolve_pattern_dispatch<'a>(
         &self,
@@ -29,7 +29,7 @@ pub(crate) trait PrefixPatternWalkServicePort {
     fn walk<'a>(&'a self, frame: PatternEvalCtx<'a>) -> impl PatternCursorServicePort + 'a;
 }
 /// Traversal for the current extent. The cursor borrows the worker lookup.
-pub(crate) trait PatternCursorServicePort {
+pub trait PatternCursorServicePort {
     /// The active limits and borrowed file data.
     fn frame(&self) -> &PatternEvalCtx<'_>;
     /// Restrict sorted postings to the current file's visible tree positions.

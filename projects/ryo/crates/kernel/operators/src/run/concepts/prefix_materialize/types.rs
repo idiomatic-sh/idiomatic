@@ -11,7 +11,8 @@ use ryo_table::table::types::{CellWord, Count};
 use ryo_tree::tree_read::types::{FileColumns, Presence};
 
 /// Output specification for materializing prefix hit tuples.
-pub(crate) struct WriteSpec<'a> {
+#[derive(Debug)]
+pub struct WriteSpec<'a> {
     /// Compiled prefix program supplying predicates and constant texts.
     pub program: &'a SyntaxPrefixProgram,
     /// Target plan node whose output slot receives the finalized table.
@@ -35,7 +36,8 @@ pub(crate) struct WriteSpec<'a> {
 }
 
 /// Compiled matcher selected for deferred evaluation.
-pub(crate) struct PendingMatcher<'a> {
+#[derive(Debug)]
+pub struct PendingMatcher<'a> {
     /// Program owning the matcher.
     pub program: &'a SyntaxPrefixProgram,
     /// Index within that program.
@@ -43,7 +45,8 @@ pub(crate) struct PendingMatcher<'a> {
 }
 
 /// File columns and vocabulary slices used while projecting matches.
-pub(crate) struct HitColumns<'a> {
+#[derive(Debug)]
+pub struct HitColumns<'a> {
     /// Native syntax columns.
     pub tree: &'a FileColumns,
     /// Interned syntax kinds.
@@ -55,7 +58,8 @@ pub(crate) struct HitColumns<'a> {
 }
 
 /// An immediately usable cell or a spelling awaiting interning.
-pub(crate) enum ProjectedWord<'a> {
+#[derive(Debug)]
+pub enum ProjectedWord<'a> {
     /// Already represented in physical table form.
     Ready(CellWord),
     /// Text to intern in the active file dictionary.
@@ -63,7 +67,8 @@ pub(crate) enum ProjectedWord<'a> {
 }
 
 /// File and matcher data selected by the active prefix pass.
-pub(crate) struct MatchSource<'a> {
+#[derive(Debug)]
+pub struct MatchSource<'a> {
     /// File word for answers.
     pub file: CellWord,
     /// Visibility agreed by the matcher and its sources.

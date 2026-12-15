@@ -15,7 +15,7 @@ use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::{FileColumns, Presence};
 
 /// Choose a starting register before walking the pattern.
-pub(crate) trait PrefixMatchServicePort: ObservationServicePort {
+pub trait PrefixMatchServicePort: ObservationServicePort {
     /// Prefer fused seeds and break ties by static branching cost.
     fn select_rarest_anchor<'a>(
         &self,
@@ -53,6 +53,9 @@ pub(crate) trait PrefixMatchServicePort: ObservationServicePort {
         pos: Position,
     ) -> EvalOutcome;
     /// Check that a text-carrying token has either a decoded value or an in-bounds span.
+    ///
+    /// # Errors
+    /// Returns an invalid span fault if the token cannot be read from the file.
     fn validate_text_span(
         &self,
         tree: &FileColumns,

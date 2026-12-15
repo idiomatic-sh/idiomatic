@@ -7,7 +7,8 @@ use crate::steps::types::PlanNodeId;
 use ryo_table::table::types::{CellWord, Count};
 
 /// Bundled context for materializing one `MatcherPlan::Union` node.
-pub(crate) struct UnionMaterialize<'a> {
+#[derive(Debug)]
+pub struct UnionMaterialize<'a> {
     /// Compiled program containing prefix matchers and node shapes.
     pub program: &'a PreparedProgram,
     /// Target union plan node ID.
@@ -21,7 +22,8 @@ pub(crate) struct UnionMaterialize<'a> {
 }
 
 /// Resolved per-branch states and deduplication requirement for a union node.
-pub(crate) struct ResolvedUnion {
+#[derive(Debug)]
+pub struct ResolvedUnion {
     /// Resolved state for each branch in `branches` order.
     pub states: Vec<MatcherFileState>,
     /// Number of non-empty branches.

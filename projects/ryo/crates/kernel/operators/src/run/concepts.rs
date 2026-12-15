@@ -3,12 +3,18 @@ pub mod evaluate;
 pub(crate) mod inputs;
 pub(crate) mod native_keyed;
 pub(crate) mod native_tables;
-pub(crate) mod prefix_eval;
-pub(crate) mod prefix_match;
-pub(crate) mod prefix_materialize;
-pub(crate) mod prefix_pattern_eval;
-pub(crate) mod prefix_pattern_walk;
-pub(crate) mod prefix_union;
+/// Run an active prefix scan.
+pub mod prefix_eval;
+/// Match tree nodes and choose pattern anchors.
+pub mod prefix_match;
+/// Project prefix matches into worker tables.
+pub mod prefix_materialize;
+/// Evaluate deferred tree patterns.
+pub mod prefix_pattern_eval;
+/// Walk pattern axes and validate spans.
+pub mod prefix_pattern_walk;
+/// Combine syntax alternatives.
+pub mod prefix_union;
 pub(crate) mod resources;
 pub(crate) mod row_groups;
 /// Select recursive producer execution.

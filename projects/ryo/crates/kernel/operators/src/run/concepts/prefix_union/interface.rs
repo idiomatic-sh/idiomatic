@@ -12,7 +12,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::Presence;
 
 /// Materialize bound union branches from syntax matches.
-pub(crate) trait PrefixUnionServicePort {
+pub trait PrefixUnionServicePort {
     /// Resolve all pending branch matchers of a union node, returning `None` if any branch falls back.
     fn resolve_union_branches<S>(
         &self,
@@ -24,6 +24,9 @@ pub(crate) trait PrefixUnionServicePort {
     where
         S: Tables;
     /// Finalize a raw union table, releasing on error/empty and deduplicating only when needed.
+    ///
+    /// # Errors
+    /// Propagates a row emission fault or a failure to deduplicate the union.
     fn finish_union_table<S>(
         &self,
         ctx: &UnionMaterialize<'_>,
@@ -36,6 +39,9 @@ pub(crate) trait PrefixUnionServicePort {
     where
         S: Tables;
     /// Resolve and materialize a `MatcherPlan::Union` node across all branches with full fault parity.
+    ///
+    /// # Errors
+    /// Returns any fault raised while projecting or combining the branch rows.
     fn materialize_union<S>(
         &self,
         ctx: &UnionMaterialize<'_>,

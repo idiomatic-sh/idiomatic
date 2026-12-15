@@ -9,11 +9,11 @@ use ryo_table::table::types::Position;
 
 /// Generation stamp invalidating worker-local per-file or active-set prefix slots in O(1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct PrefixEpoch(pub u32);
+pub struct PrefixEpoch(pub u32);
 
 /// Offset into [`PrefixScratch::hit_positions`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct PrefixHitOffset(pub u32);
+pub struct PrefixHitOffset(pub u32);
 
 /// Nesting depth of `with_restricted_frame` suspending prefix shortcuts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -30,7 +30,7 @@ pub(crate) struct PrefixHit {
 
 /// Per-file evaluation status for one [`PrefixMatcherId`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum MatcherEvalStatus {
+pub enum MatcherEvalStatus {
     /// Not evaluated in the current file.
     #[default]
     Unevaluated,
@@ -60,7 +60,7 @@ pub(crate) enum MatcherEvalStatus {
 
 /// Epoch-stamped per-matcher result stored in [`PrefixScratch::states`] (16 bytes).
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct MatcherFileState {
+pub struct MatcherFileState {
     /// Epoch matching [`PrefixScratch::file_epoch`] when valid for the open file.
     pub epoch: PrefixEpoch,
     /// Evaluation status and resolved native extent.
@@ -73,65 +73,65 @@ pub(crate) struct MatcherFileState {
 
 /// Worker-local lazily resolved CSR dispatch index used when `prepare` received empty `kind_words`.
 #[derive(Debug, Default)]
-pub(crate) struct PrefixKindDispatch {
+pub struct PrefixKindDispatch {
     /// Fingerprint of the `SyntaxPrefixProgram` this dispatch index was built for.
-    pub fingerprint: PrefixFingerprint,
+    pub(crate) fingerprint: PrefixFingerprint,
     /// Runtime `kind_words` snapshot this dispatch index was built against.
-    pub kind_words: Vec<LiteralWord>,
+    pub(crate) kind_words: Vec<LiteralWord>,
     /// CSR offsets indexed by `u16 KindBits`.
-    pub kind_offsets: Vec<PrefixDispatchOffset>,
+    pub(crate) kind_offsets: Vec<PrefixDispatchOffset>,
     /// Flat CSR matcher entries.
-    pub kind_entries: Vec<PrefixMatcherId>,
+    pub(crate) kind_entries: Vec<PrefixMatcherId>,
     /// Lazily resolved `KindBits` CSR for `TreePattern` matchers.
-    pub pattern_dispatch: PatternKindDispatch,
+    pub(crate) pattern_dispatch: PatternKindDispatch,
 }
 
 /// Reusable worker-local scratch for single-pass syntax prefix execution and lazy materialization.
 #[derive(Debug, Default)]
-pub(crate) struct PrefixScratch {
+pub struct PrefixScratch {
     /// Active per-file epoch (bumped in O(1) at file end).
-    pub file_epoch: PrefixEpoch,
+    pub(crate) file_epoch: PrefixEpoch,
     /// Fingerprint of the `SyntaxPrefixProgram` that produced the active `file_epoch` states.
-    pub evaluated_fingerprint: PrefixFingerprint,
+    pub(crate) evaluated_fingerprint: PrefixFingerprint,
     /// Active selection epoch (bumped in O(1) at each `begin_active_selection`).
-    pub active_epoch: PrefixEpoch,
+    pub(crate) active_epoch: PrefixEpoch,
     /// Nesting depth of `with_restricted_frame`; non-zero suspends all prefix shortcuts.
-    pub suspended_depth: PrefixSuspendDepth,
+    pub(crate) suspended_depth: PrefixSuspendDepth,
     /// Per-matcher per-file evaluation states indexed by `PrefixMatcherId`.
-    pub states: Vec<MatcherFileState>,
+    pub(crate) states: Vec<MatcherFileState>,
     /// Per-matcher epoch marks indicating membership in `active_list`.
-    pub active_marks: Vec<PrefixEpoch>,
+    pub(crate) active_marks: Vec<PrefixEpoch>,
     /// Dense deduplicated list of active `PrefixMatcherId`s for the current file.
-    pub active_list: Vec<PrefixMatcherId>,
+    pub(crate) active_list: Vec<PrefixMatcherId>,
     /// Flat contiguous arena of matched tree positions (shrunk to `SOFT_CAP_PREFIX_HITS` in `ended`).
-    pub hit_positions: Vec<Position>,
+    pub(crate) hit_positions: Vec<Position>,
     /// Reusable staging buffer for multi-kind and multi-matcher hits (shrunk in `ended`).
-    pub multi_hits: Vec<PrefixHit>,
+    pub(crate) multi_hits: Vec<PrefixHit>,
     /// Reusable per-kind scratch listing active non-trivial matchers on the current kind.
-    pub kind_active: Vec<PrefixMatcherId>,
+    pub(crate) kind_active: Vec<PrefixMatcherId>,
     /// Per-file active multi-hop tree-pattern matchers executed after the single-node CSR pass.
-    pub pattern_active: Vec<PrefixMatcherId>,
+    pub(crate) pattern_active: Vec<PrefixMatcherId>,
     /// Per-file active union matchers prescreened after single-node and pattern prescreening.
-    pub union_active: Vec<PrefixMatcherId>,
+    pub(crate) union_active: Vec<PrefixMatcherId>,
     /// Reuse the bounds checks for each extent and grammar kind.
-    pub span_epochs: SpanEpochs,
+    pub(crate) span_epochs: SpanEpochs,
     /// Reusable stack for `Axis(Descendant)` walks inside multi-hop patterns (shrunk in `ended`).
-    pub desc_stack: Vec<Position>,
+    pub(crate) desc_stack: Vec<Position>,
     /// Cached CSR dispatch index built once per worker when `prepare` had empty `kind_words`.
-    pub dispatch_cache: PrefixKindDispatch,
+    pub(crate) dispatch_cache: PrefixKindDispatch,
     /// Fingerprint of the program cached inside `root_matchers`.
-    pub root_cache_fp: PrefixFingerprint,
+    pub(crate) root_cache_fp: PrefixFingerprint,
     /// Cross-file worker cache mapping each rule root `PlanNodeId` to its frontier `PrefixMatcherId`s.
-    pub root_matchers: FxHashMap<PlanNodeId, Box<[PrefixMatcherId]>>,
+    pub(crate) root_matchers: FxHashMap<PlanNodeId, Box<[PrefixMatcherId]>>,
     /// Reusable DFS stack for lazy root-matcher discovery.
-    pub walk_stack: Vec<PlanNodeId>,
+    pub(crate) walk_stack: Vec<PlanNodeId>,
     /// Reusable visited set for lazy root-matcher discovery.
-    pub walk_visited: FxHashSet<PlanNodeId>,
+    pub(crate) walk_visited: FxHashSet<PlanNodeId>,
 }
 
 /// Validity epochs of the text spans observed at each syntax extent.
 #[derive(Debug, Default)]
-pub(crate) struct SpanEpochs {
+pub struct SpanEpochs {
     /// Per-`KindBits` epoch stamps caching span-bounds validity for `upstream_text_kinds` (`Own` extent).
     pub spans_valid_own: Vec<PrefixEpoch>,
     /// Per-`KindBits` epoch stamps caching span-bounds invalidity (`Own` extent).

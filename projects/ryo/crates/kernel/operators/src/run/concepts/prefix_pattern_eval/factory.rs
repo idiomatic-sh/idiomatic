@@ -6,7 +6,7 @@ use crate::run::concepts::prefix_pattern_walk::interface::PrefixPatternWalkServi
 use instrumentation::Instruments;
 
 /// Keep the supplied components for this worker.
-pub(crate) fn new<I, M, W>(
+pub fn new<I, M, W>(
     instruments: I,
     pass: M,
     walk: W,

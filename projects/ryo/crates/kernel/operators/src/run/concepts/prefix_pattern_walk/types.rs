@@ -8,7 +8,7 @@ use ryo_tree::tree_read::types::Presence;
 
 /// Signal returned from recursive pattern/probe traversal when an invalid span forces fallback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WalkOutcome {
+pub enum WalkOutcome {
     /// Traversal completed normally without encountering any out-of-bounds spans.
     Done,
     /// Out-of-bounds span or overflow encountered; delegate this matcher to `RunService`.
@@ -27,8 +27,8 @@ pub(super) enum ProbeOutcome {
 }
 
 /// Per-file immutable context shared across recursive pattern hops.
-#[derive(Clone, Copy)]
-pub(crate) struct PatternEvalCtx<'a> {
+#[derive(Clone, Copy, Debug)]
+pub struct PatternEvalCtx<'a> {
     /// Deduplicated byte predicates from the compiled prefix program.
     pub predicates: &'a [BytePredicate],
     /// Per-file syntax tree, raw UTF-8 source, kind/field vocabularies, and text carriage flags.

@@ -8,8 +8,8 @@ use ryo_table::table::types::Position;
 use ryo_tree::tree_read::types::Presence;
 
 /// Source of candidate positions for the chosen [`AnchorPlan`].
-#[derive(Clone, Copy)]
-pub(crate) enum AnchorSource {
+#[derive(Clone, Copy, Debug)]
+pub enum AnchorSource {
     /// Anchor is statically or dynamically proved empty (0 candidates).
     Empty,
     /// Pre-filtered hit slice in `scratch.hit_positions[start..end]` from a fused `SingleNode` seed.
@@ -19,13 +19,14 @@ pub(crate) enum AnchorSource {
 }
 
 /// Rarest anchor plan chosen for the open file alongside its candidate count and source.
-pub(crate) struct AnchorChoice<'a> {
+#[derive(Debug)]
+pub struct AnchorChoice<'a> {
     /// Selected anchor plan.
-    pub(crate) plan: &'a AnchorPlan,
+    pub plan: &'a AnchorPlan,
     /// Candidate count for the selected anchor.
-    pub(crate) count: Count,
+    pub count: Count,
     /// Where to read anchor candidate positions from.
-    pub(crate) source: AnchorSource,
+    pub source: AnchorSource,
 }
 
 /// Observed state of an optional fused `SingleNode` seed matcher for the active extent.
@@ -41,7 +42,7 @@ pub(crate) enum SeedStatus {
 
 /// Outcome of evaluating a `PrefixCondition` against one tree element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum EvalOutcome {
+pub enum EvalOutcome {
     /// Element satisfied the predicate.
     Match,
     /// Element failed the predicate.
@@ -52,7 +53,7 @@ pub(crate) enum EvalOutcome {
 
 /// Result of counting matching direct children for a `ChildCountSpec`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ChildCountOutcome {
+pub enum ChildCountOutcome {
     /// Counted every matching direct child cleanly.
     Count(Count),
     /// Invalid span encountered; delegate matcher to `RunService`.
@@ -60,7 +61,8 @@ pub(crate) enum ChildCountOutcome {
 }
 
 /// Bundled tree-extent context passed to child-count and pattern-guard evaluators.
-pub(crate) struct GuardEvalCtx<'a> {
+#[derive(Debug)]
+pub struct GuardEvalCtx<'a> {
     /// Compiled byte predicates shared across the program.
     pub predicates: &'a [BytePredicate],
     /// Current file tree, source bytes, and kind-word tables.

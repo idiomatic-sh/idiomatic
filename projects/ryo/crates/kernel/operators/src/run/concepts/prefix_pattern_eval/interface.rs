@@ -6,7 +6,7 @@ use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::Presence;
 
 /// Evaluate a deferred matcher in the current file.
-pub(crate) trait PrefixPatternEvalServicePort {
+pub trait PrefixPatternEvalServicePort {
     /// Leave the matcher pending when the rarest candidate list exceeds the speculative budget.
     fn eval_pending_matcher(
         &self,
