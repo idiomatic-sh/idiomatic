@@ -98,13 +98,11 @@ fn resolve_pair_inputs_declines_either_non_tree_source_and_preserves_order() {
             Off,
         )
         .unwrap();
-        owner
-            .resolve_pair_inputs(
-                work.plan.as_ref(),
-                Index::index(work.plan.as_ref(), work.node),
-                Chains(&[]),
-            )
-            .compiled()
+        Option::from(owner.resolve_pair_inputs(
+            work.plan.as_ref(),
+            Index::index(work.plan.as_ref(), work.node),
+            Chains(&[]),
+        ))
     };
     assert!(attempt([tree(0), PlanInput::Relation(1.into())]).is_none());
     assert!(attempt([PlanInput::Relation(0.into()), tree(1)]).is_none());

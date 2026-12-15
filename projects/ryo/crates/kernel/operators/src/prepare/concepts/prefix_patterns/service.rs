@@ -331,7 +331,7 @@ impl<I: Instruments, W: LookupServicePort> PrefixPatternsServicePort
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Lowering<()> {
-        Lowering::attempt(|| {
+        let result = (|| {
             match conjunct {
                 Scalar::Value(CellKind::Flag, word) => match u64::from(*word) {
                     1 => return Some(()),
@@ -394,7 +394,8 @@ impl<I: Instruments, W: LookupServicePort> PrefixPatternsServicePort
             }
 
             None
-        })
+        })();
+        result.map_or(Lowering::Declined, Lowering::Compiled)
     }
 
     /// Apply all conjuncts of a single-source `Select` condition onto a multi-register [`ChainState`].
@@ -405,7 +406,7 @@ impl<I: Instruments, W: LookupServicePort> PrefixPatternsServicePort
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Lowering<ChainState> {
-        Lowering::attempt(|| {
+        let result = (|| {
             if selection.admission.is_some() {
                 return None;
             }
@@ -430,8 +431,13 @@ impl<I: Instruments, W: LookupServicePort> PrefixPatternsServicePort
             }
             let col_map = PrefixColMap::Single(&prev.output_cols);
             for conjunct in conjuncts {
-                self.apply_one_conjunct(&mut next, Conjunct(conjunct), col_map, symbols, compiler)
-                    .compiled()?;
+                let () = Option::from(self.apply_one_conjunct(
+                    &mut next,
+                    Conjunct(conjunct),
+                    col_map,
+                    symbols,
+                    compiler,
+                ))?;
             }
             for (prev_reg, next_reg) in prev.regs.iter().zip(&mut next.regs) {
                 if prev_reg.unfiltered_text_source == Presence::Present
@@ -471,7 +477,8 @@ impl<I: Instruments, W: LookupServicePort> PrefixPatternsServicePort
             next.output_cols = output_cols.into_boxed_slice();
             finalize_multiplicity(&mut next, selection.multiplicity, prev.dedup);
             Some(next)
-        })
+        })();
+        result.map_or(Lowering::Declined, Lowering::Compiled)
     }
     fn resolve_pair_inputs(
         &self,

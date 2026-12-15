@@ -576,9 +576,13 @@ impl<I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort
         };
         collect_inner_upstream_buckets(inputs, &mut merged);
         for conjunct in residual_conjuncts {
-            self.patterns
-                .apply_one_conjunct(&mut merged, Conjunct(conjunct), pair_map, symbols, compiler)
-                .compiled()?;
+            let () = Option::from(self.patterns.apply_one_conjunct(
+                &mut merged,
+                Conjunct(conjunct),
+                pair_map,
+                symbols,
+                compiler,
+            ))?;
         }
         for reg in &mut merged.regs {
             self.semijoins.refresh_unfiltered_text(reg);
@@ -640,26 +644,23 @@ impl<I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort
             {
                 return None;
             }
-            return self
-                .semijoins
-                .compile_probed_semijoin(
-                    &ProbedJoinSpec {
-                        left: &left,
-                        right: &right,
-                        probed_side: probed,
-                        selection: ctx.selection,
-                        elements_rel,
-                        edges_rel,
-                        probed_direct: if usize::from(probed) == 0 {
-                            left_res.is_direct
-                        } else {
-                            right_res.is_direct
-                        },
+            return Option::from(self.semijoins.compile_probed_semijoin(
+                &ProbedJoinSpec {
+                    left: &left,
+                    right: &right,
+                    probed_side: probed,
+                    selection: ctx.selection,
+                    elements_rel,
+                    edges_rel,
+                    probed_direct: if usize::from(probed) == 0 {
+                        left_res.is_direct
+                    } else {
+                        right_res.is_direct
                     },
-                    symbols,
-                    compiler,
-                )
-                .compiled();
+                },
+                symbols,
+                compiler,
+            ));
         }
         if (left.dedup == PrefixDedup::Distinct || right.dedup == PrefixDedup::Distinct)
             && ctx.selection.multiplicity == Multiplicity::All
@@ -697,10 +698,12 @@ impl<I: Instruments, P: PrefixPatternsServicePort, S: PrefixSemijoinsServicePort
         let result = if ctx.selection.admission.is_some() {
             None
         } else {
-            self.patterns
-                .resolve_pair_inputs(ctx.graph, ctx.bound, Chains(ctx.chains))
-                .compiled()
-                .and_then(|sources| self.compile_pair(ctx, sources, symbols, compiler))
+            Option::from(self.patterns.resolve_pair_inputs(
+                ctx.graph,
+                ctx.bound,
+                Chains(ctx.chains),
+            ))
+            .and_then(|sources| self.compile_pair(ctx, sources, symbols, compiler))
         };
         let outcome = if result.is_some() {
             stringify!(Bound)

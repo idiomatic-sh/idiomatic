@@ -485,7 +485,7 @@ pub struct PrefixMatcher {
 }
 
 /// Per-node lazy materialization recipe pointing to a deduplicated [`PrefixMatcher`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrefixNodeBinding {
     /// Deduplicated matcher producing hit tuples for this node.
     pub(crate) matcher: PrefixMatcherId,
@@ -531,20 +531,11 @@ pub enum Lowering<T> {
     Declined,
 }
 
-impl<T> Lowering<T> {
-    /// A missing prerequisite inside the algorithm declines just this optimization.
-    pub(crate) fn attempt(build: impl FnOnce() -> Option<T>) -> Self {
-        match build() {
-            Some(value) => Self::Compiled(value),
-            None => Self::Declined,
-        }
-    }
-
-    /// Continue the current compilation only when this stage succeeded.
-    pub(crate) fn compiled(self) -> Option<T> {
-        match self {
-            Self::Compiled(value) => Some(value),
-            Self::Declined => None,
+impl<T> From<Lowering<T>> for Option<T> {
+    fn from(decision: Lowering<T>) -> Self {
+        match decision {
+            Lowering::Compiled(value) => Some(value),
+            Lowering::Declined => None,
         }
     }
 }

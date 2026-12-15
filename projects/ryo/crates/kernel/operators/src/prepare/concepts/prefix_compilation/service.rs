@@ -351,9 +351,12 @@ impl<
                     .source_shapes
                     .first()
                     .and_then(|shape| prefix_patterns::edges_source_chain(*rel, columns, shape))?;
-                self.patterns
-                    .compile_multi_reg_select(&base, PatternSelection(selection), symbols, compiler)
-                    .compiled()
+                Option::from(self.patterns.compile_multi_reg_select(
+                    &base,
+                    PatternSelection(selection),
+                    symbols,
+                    compiler,
+                ))
             }
             (Some(Producer::Node(src_id)), _) => {
                 let prev = chains
@@ -378,9 +381,12 @@ impl<
         {
             return Some(single);
         }
-        self.patterns
-            .compile_multi_reg_select(prev, PatternSelection(selection), symbols, compiler)
-            .compiled()
+        Option::from(self.patterns.compile_multi_reg_select(
+            prev,
+            PatternSelection(selection),
+            symbols,
+            compiler,
+        ))
     }
 
     /// Attempt to advance a prefix [`ChainState`] or fused `Union` across `bound`.
@@ -412,8 +418,7 @@ impl<
                     args,
                     chains,
                 };
-                self.compile_select_step(&context, Unions(unions), symbols, compiler)
-                    .compiled()
+                Option::from(self.compile_select_step(&context, Unions(unions), symbols, compiler))
             }
             OperatorCall::Antijoin(args) if clean && bound.producers.len() == 2 => {
                 if let Some(Producer::Node(rhs_id)) = bound.producers.get(1)
@@ -421,38 +426,39 @@ impl<
                         .get(demands::plan_index(*rhs_id).0)
                         .and_then(Option::as_ref)
                 {
-                    return self
-                        .semijoins
-                        .compile_antijoin_union(graph, bound, args, Chains(chains), branches)
-                        .compiled()
-                        .map(single_step);
+                    return Option::from(self.semijoins.compile_antijoin_union(
+                        graph,
+                        bound,
+                        args,
+                        Chains(chains),
+                        branches,
+                    ))
+                    .map(single_step);
                 }
-                self.probes
-                    .compile_antijoin(graph, bound, args, Chains(chains))
-                    .compiled()
+                Option::from(
+                    self.probes
+                        .compile_antijoin(graph, bound, args, Chains(chains)),
+                )
+                .map(single_step)
+            }
+            OperatorCall::Axis(args) if clean && bound.producers.len() == 3 => {
+                Option::from(self.probes.compile_axis(graph, bound, args, Chains(chains)))
                     .map(single_step)
             }
-            OperatorCall::Axis(args) if clean && bound.producers.len() == 3 => self
-                .probes
-                .compile_axis(graph, bound, args, Chains(chains))
-                .compiled()
-                .map(single_step),
             OperatorCall::SourceMatches(_)
             | OperatorCall::Project(_)
             | OperatorCall::Extend(_)
             | OperatorCall::GroupCount(_)
                 if let [Producer::Node(src_id)] = bound.producers.as_slice() =>
             {
-                self.expand
-                    .compile_unary_step(
-                        bound,
-                        *src_id,
-                        Chains(chains),
-                        Unions(unions),
-                        symbols,
-                        compiler,
-                    )
-                    .compiled()
+                Option::from(self.expand.compile_unary_step(
+                    bound,
+                    *src_id,
+                    Chains(chains),
+                    Unions(unions),
+                    symbols,
+                    compiler,
+                ))
             }
             OperatorCall::Union(_) if clean => {
                 compile_union(bound, chains, unions).map(StepResult::Union)
@@ -606,7 +612,7 @@ impl<
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Lowering<StepResult> {
-        Lowering::attempt(|| {
+        let result = (|| {
             let bound = context.bound;
             let args = context.args;
             let selection = context.selection;
@@ -652,14 +658,13 @@ impl<
                 self.compile_select_bound(bound, selection, chains, symbols, compiler)
                     .map(single_step)
             } else if args.sources.len() == 2 && bound.producers.len() == 2 {
-                self.joins
-                    .compile_select_pair(context, symbols, compiler)
-                    .compiled()
+                Option::from(self.joins.compile_select_pair(context, symbols, compiler))
                     .map(single_step)
             } else {
                 None
             }
-        })
+        })();
+        result.map_or(Lowering::Declined, Lowering::Compiled)
     }
 
     fn compile_program(

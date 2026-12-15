@@ -5,6 +5,7 @@ use super::service;
 use super::service::{field_is_false, negate_field};
 use crate::compare::types::{Comparator, LiteralWord, Scalar};
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, PrefixColMap, RegState};
+use crate::prepare::concepts::prefix::types::NodeCheck;
 use crate::prepare::concepts::prefix::types::{
     FieldCondition, PrefixAtom, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
@@ -133,9 +134,9 @@ fn bind_nodes_declines_an_impossible_field_kind_or_residual_without_partial_chec
             ..reg(4)
         },
     ] {
-        assert!(owner.bind_nodes(&[reg(1), impossible]).compiled().is_none());
+        assert!(Option::<Vec<NodeCheck>>::from(owner.bind_nodes(&[reg(1), impossible])).is_none());
     }
-    let checks = owner.bind_nodes(&[reg(9), reg(1)]).compiled().unwrap();
+    let checks = Option::<Vec<NodeCheck>>::from(owner.bind_nodes(&[reg(9), reg(1)])).unwrap();
     assert_eq!(
         checks
             .into_iter()

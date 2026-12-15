@@ -26,7 +26,7 @@ use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
-use crate::steps::types::{RelationInput, SourceOrdinal};
+use crate::steps::types::RelationInput;
 use instrumentation::Instruments;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::CellKind;
@@ -366,8 +366,7 @@ fn resolve_axis_domain(
             all_spans: Presence::Absent,
         });
     }
-    let dom_res =
-        prefix_patterns::resolve_input_chain(graph, bound, SourceOrdinal::from(2_usize), chains)?;
+    let dom_res = prefix_patterns::resolve_input_chain(graph, bound, 2.into(), chains)?;
     let dom = dom_res.chain;
     if dom.mode != PrefixMaterializeMode::Direct
         || dom.regs.len() != 1
@@ -433,7 +432,7 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
         host: PrefixReg,
         polarity: CheckPolarity,
     ) -> Lowering<ExistentialCheck> {
-        Lowering::attempt(|| {
+        let result = (|| {
             if !rhs.checks.is_empty()
                 || !rhs.child_counts.is_empty()
                 || rhs.mode != PrefixMaterializeMode::Direct
@@ -470,12 +469,11 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
             }
             let mut visited = [Presence::Absent; MAX_PATTERN_REGS];
             *visited.get_mut(anchor_idx)? = Presence::Present;
-            let mut visited_count = 1_usize;
             let mut used_links = vec![Presence::Absent; rhs.links.len()];
             let mut cur = anchor;
             let mut steps: Vec<ProbeStep> = Vec::with_capacity(rhs.links.len());
 
-            while visited_count < rhs.regs.len() {
+            for _ in 1..rhs.regs.len() {
                 let next = next_linear_probe_step(rhs, cur, &used_links, visited)?;
                 if let Some(slot) = used_links.get_mut(next.link_idx.0) {
                     *slot = Presence::Present;
@@ -483,7 +481,6 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
                 if let Some(slot) = visited.get_mut(usize::from(next.next_reg.0)) {
                     *slot = Presence::Present;
                 }
-                visited_count += 1;
                 steps.push(next.step);
                 cur = next.next_reg;
             }
@@ -497,7 +494,8 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
                 host_cond,
                 steps: steps.into_boxed_slice(),
             })
-        })
+        })();
+        result.map_or(Lowering::Declined, Lowering::Compiled)
     }
     fn resolve_antijoin_pair(
         &self,
@@ -507,7 +505,7 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
         right_shape: &Shape,
         args: &AntijoinArguments,
     ) -> Lowering<AntijoinRegPair> {
-        Lowering::attempt(|| {
+        let result = (|| {
             let mut id_pairs: Vec<AntijoinRegPair> = Vec::new();
             for (l_name, r_name) in args.left_on.iter().zip(&args.right_on) {
                 let (Ok(l_ord), Ok(r_ord)) = (
@@ -547,7 +545,8 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
                 }
                 _ => None,
             }
-        })
+        })();
+        result.map_or(Lowering::Declined, Lowering::Compiled)
     }
     fn compile_antijoin(
         &self,
@@ -556,53 +555,54 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
         args: &AntijoinArguments,
         Chains(chains): Chains<'_>,
     ) -> Lowering<ChainState> {
-        Lowering::attempt(|| {
-            if args.left_on.len() != args.right_on.len() || args.left_on.is_empty() {
-                return None;
-            }
-            let resolve =
-                |source| prefix_patterns::resolve_input_chain(graph, bound, source, chains);
-            let mut left = resolve(0.into())?.chain;
-            let right_res = resolve(1.into())?;
-            let right = right_res.chain;
-            if left.mode != PrefixMaterializeMode::Direct
-                || right.mode != PrefixMaterializeMode::Direct
-            {
-                return None;
-            }
-            left.elements_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
-                left.elements_rel,
-                right.elements_rel,
-            )?);
-            left.edges_rel = prefix_patterns::merged_rel_option(prefix_patterns::merge_opt_rel(
-                left.edges_rel,
-                right.edges_rel,
-            )?);
-            let pair = self
-                .resolve_antijoin_pair(
+        let result =
+            (|| {
+                if args.left_on.len() != args.right_on.len() || args.left_on.is_empty() {
+                    return None;
+                }
+                let resolve =
+                    |source| prefix_patterns::resolve_input_chain(graph, bound, source, chains);
+                let mut left = resolve(0.into())?.chain;
+                let right_res = resolve(1.into())?;
+                let right = right_res.chain;
+                if left.mode != PrefixMaterializeMode::Direct
+                    || right.mode != PrefixMaterializeMode::Direct
+                {
+                    return None;
+                }
+                left.elements_rel = prefix_patterns::merged_rel_option(
+                    prefix_patterns::merge_opt_rel(left.elements_rel, right.elements_rel)?,
+                );
+                left.edges_rel = prefix_patterns::merged_rel_option(
+                    prefix_patterns::merge_opt_rel(left.edges_rel, right.edges_rel)?,
+                );
+                let pair: AntijoinRegPair = Option::from(self.resolve_antijoin_pair(
                     &left,
                     &right,
                     bound.source_shapes.first()?,
                     bound.source_shapes.get(1)?,
                     args,
-                )
-                .compiled()?;
-            let check = self
-                .chain_to_existential_check(&right, pair.rhs, pair.host, CheckPolarity::NotExists)
-                .compiled()?;
-            if right_res.is_direct == Presence::Absent {
-                prefix_fields::collect_chain_text_buckets(
+                ))?;
+                let check = Option::from(self.chain_to_existential_check(
                     &right,
-                    &mut TextBucketSink {
-                        kinds: &mut left.rhs_text_kinds,
-                        fields: &mut left.rhs_text_fields,
-                        all_spans: &mut left.rhs_all_spans,
-                    },
-                );
-            }
-            left.checks.push(check);
-            Some(left)
-        })
+                    pair.rhs,
+                    pair.host,
+                    CheckPolarity::NotExists,
+                ))?;
+                if right_res.is_direct == Presence::Absent {
+                    prefix_fields::collect_chain_text_buckets(
+                        &right,
+                        &mut TextBucketSink {
+                            kinds: &mut left.rhs_text_kinds,
+                            fields: &mut left.rhs_text_fields,
+                            all_spans: &mut left.rhs_all_spans,
+                        },
+                    );
+                }
+                left.checks.push(check);
+                Some(left)
+            })();
+        result.map_or(Lowering::Declined, Lowering::Compiled)
     }
     fn compile_axis(
         &self,
@@ -611,7 +611,7 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
         args: &AxisArguments,
         Chains(chains): Chains<'_>,
     ) -> Lowering<ChainState> {
-        Lowering::attempt(|| {
+        let result = (|| {
             let direction = map_axis_direction(args.direction)?;
             let mut from =
                 prefix_patterns::resolve_input_chain(graph, bound, 0.into(), chains)?.chain;
@@ -670,7 +670,8 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
             output_cols.push(PrefixOutCol::Tree(related, PrefixPhysicalCol::Id));
             from.output_cols = output_cols.into_boxed_slice();
             Some(from)
-        })
+        })();
+        result.map_or(Lowering::Declined, Lowering::Compiled)
     }
 
     fn bind_sibling(

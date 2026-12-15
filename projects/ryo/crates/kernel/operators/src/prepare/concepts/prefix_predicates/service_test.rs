@@ -4,6 +4,7 @@ use super::interface::PrefixPredicatesServicePort as _;
 use super::service;
 use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome, Scalar};
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, KindConstraint, PrefixCompiler};
+use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, PrefixAtom, PrefixCondition, PrefixOutCol, PrefixPatternBytes,
     PrefixPhysicalCol, PrefixReg,
@@ -92,14 +93,14 @@ fn bind_kinds_refuses_empty_dispatch_and_false_residuals() {
     let owner = super::factory::new(kit.clone());
     let kind = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(7)));
     let kinds = [LiteralWord(7)];
-    assert_eq!(owner.bind_kinds(&kind, &[]).compiled(), None);
+    assert_eq!(owner.bind_kinds(&kind, &[]), Lowering::Declined);
     assert_eq!(
-        owner.bind_kinds(&CompiledExpr::False, &kinds).compiled(),
-        None
+        owner.bind_kinds(&CompiledExpr::False, &kinds),
+        Lowering::Declined
     );
     assert_eq!(
-        owner.bind_kinds(&kind, &kinds).compiled(),
-        Some(PrefixCondition::Always)
+        owner.bind_kinds(&kind, &kinds),
+        Lowering::Compiled(PrefixCondition::Always)
     );
     let recording = kit.snapshot().unwrap();
     let point = &recording.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_predicates::service::bind_kinds"];

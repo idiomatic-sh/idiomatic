@@ -1,10 +1,10 @@
 //! Deterministic seeded Shield A differential oracle for Wave C3c multi-hop tree-pattern prefix fusion.
 #![cfg(test)]
-use crate::compare::types::FunctionItems;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, LiteralText, PlanConstant, PlanExpression,
     PlanNumber, RowComparison, SourceAlias,
 };
+use crate::compare::types::{Function, FunctionCall, FunctionItems};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::CapturePath;
 use crate::file_resources::types::OpenFileBytes;
@@ -300,7 +300,18 @@ impl<'a> OwnedPlan<'a> {
         kind_words: &[CellWord],
         dict: &mut Dictionary,
     ) -> PreparedProgram {
-        let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+        self.prepare_with(emits, kind_words, dict, ryo_symbols::factory::new(Off), Off)
+    }
+
+    fn prepare_with(
+        &self,
+        emits: &[PlanNodeId],
+        kind_words: &[CellWord],
+        dict: &mut Dictionary,
+        words: impl InternServicePort,
+        kit: impl Instruments,
+    ) -> PreparedProgram {
+        let builder = crate::prepare::concepts::logical_program::factory::new(kit.clone());
         let mut logical = LogicalProgram::default();
         builder.input(&mut logical, self.elem_in, elements_shape());
         builder.input(&mut logical, self.edge_in, edges_shape());
@@ -323,11 +334,11 @@ impl<'a> OwnedPlan<'a> {
             );
         }
         crate::prepare::factory::new(
-            builder::kernels(ryo_symbols::factory::new(Off), Off),
-            ryo_symbols::factory::new(Off),
-            builder::relation_catalog(Off),
-            builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
-            Off,
+            builder::kernels(words.clone(), kit.clone()),
+            words.clone(),
+            builder::relation_catalog(kit.clone()),
+            builder::prefix_compiler(words, kit.clone()),
+            kit,
         )
         .prepare(&logical, kind_words, dict)
         .expect("prepare multihop")
@@ -1254,6 +1265,97 @@ fn build_two_ident_call_tree(second_end: u32) -> impl TreeReadServicePort {
     sink.leave_node(Offset::from(7));
     let _done = sink.finished();
     tree
+}
+
+#[test]
+fn prepared_prefix_and_worker_share_observations_and_literal_words() {
+    let kit = Recorder::default();
+    let words = ryo_symbols::factory::new(kit.clone());
+    let mut dict = words.layer(&FrozenDictionary::default());
+    // Shift all grammar ids so that a freshly initialized dictionary would disagree.
+    let _prior = words.intern(&mut dict, b"prior".as_slice().into());
+    let kinds = intern_vocab(&mut dict, &KINDS);
+    let fields = intern_vocab(&mut dict, &FIELDS);
+    let kind_words = kinds.vocabulary_words();
+    let columns = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let mut plan = OwnedPlan::new(&columns, &columns);
+    let condition = and_e(
+        cmp(Comparator::Equal, col_unaliased("kind"), lit_str("ident")),
+        PlanExpression::Call(FunctionCall {
+            function: Function::GlobAny,
+            arguments: vec![
+                col_unaliased("text"),
+                PlanExpression::List(vec![lit_str("ev*")]),
+            ],
+        }),
+    );
+    let matching = plan.add_step(
+        OperatorCall::Select(SelectArguments {
+            sources: vec![SelectSource {
+                step: 0.into(),
+                alias: SourceAlias::Unwritten,
+            }],
+            columns: SelectedColumns::All,
+            condition: RowCondition::Tested(condition.into()),
+            probe: ProbeMark::Unmarked,
+            count: CountMark::Unmarked,
+        }),
+        vec![PlanInput::Node(OwnedPlan::base_e())],
+    );
+    let root = plan.add_step(
+        select_pair_call(
+            "edge",
+            "token",
+            vec![
+                sel_item(col_aliased("token", "text"), "name"),
+                sel_item(col_aliased("edge", "field"), "field"),
+            ],
+            cmp(
+                Comparator::Equal,
+                col_aliased("edge", "child"),
+                col_aliased("token", "id"),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![
+            PlanInput::Node(OwnedPlan::base_c()),
+            PlanInput::Node(matching),
+        ],
+    );
+    let program = plan.prepare_with(&[root], kind_words, &mut dict, words.clone(), kit.clone());
+    assert_prefix_bound(&program, root);
+    let frozen = words.freeze(dict);
+    let tree = build_two_ident_call_tree(7);
+    let rows = assert_multihop_parity_with_instruments(
+        &MultiParityRun {
+            program: &program,
+            root,
+            tree: &tree,
+            source: b"eval ok",
+            base_dict: &frozen,
+            kind_words,
+            field_words: fields.vocabulary_words(),
+            text_kinds: &DEFAULT_TEXT_KINDS,
+            elem_extent: NativeExtent::Own,
+            edge_extent: NativeExtent::Own,
+            filled_edges: None,
+        },
+        kit.clone(),
+    )
+    .expect("evaluate the prepared tree pattern");
+    assert_eq!(rows, [vec!["S:eval", "S:func"]]);
+    let recording = kit.snapshot().expect("worker closed all spans");
+    let points = &recording.threads[&std::thread::current().id()].points;
+    for name in [
+        "operators.prepare",
+        "ryo_operators::compare::concepts::glob_matching::service::compile_globs",
+        "ryo_operators::prepare::concepts::prefix::service::compile_program",
+        "ryo_operators::prepare::concepts::prefix_joins::service::compile_select_pair",
+        "ryo_operators::prepare::concepts::prefix_fields::service::bind_nodes",
+        "ryo_operators::run::concepts::prefix_eval::service::run_active_pass",
+    ] {
+        assert_eq!(points.get(name).map(|point| point.calls), Some(1), "{name}");
+    }
 }
 
 #[test]

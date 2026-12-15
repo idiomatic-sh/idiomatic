@@ -9,6 +9,7 @@ use crate::prepare::concepts::prefix::schema::Chains;
 use crate::prepare::concepts::prefix::schema::{
     ChainState, KindConstraint, PrefixColMap, PrefixCompiler, RegState,
 };
+use crate::prepare::concepts::prefix::types::AntijoinRegPair;
 use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     CheckPolarity, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
@@ -298,7 +299,7 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
         Chains(chains): Chains<'_>,
         right_branches: &[ChainState],
     ) -> Lowering<ChainState> {
-        Lowering::attempt(|| {
+        let result = (|| {
             if args.left_on.len() != args.right_on.len()
                 || args.left_on.is_empty()
                 || right_branches.is_empty()
@@ -327,19 +328,19 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
                 left.edges_rel = prefix_patterns::merged_rel_option(
                     prefix_patterns::merge_opt_rel(left.edges_rel, branch.edges_rel)?,
                 );
-                let pair = self
-                    .probes
-                    .resolve_antijoin_pair(&left, branch, left_shape, right_shape, args)
-                    .compiled()?;
-                let check = self
-                    .probes
-                    .chain_to_existential_check(
-                        branch,
-                        pair.rhs,
-                        pair.host,
-                        CheckPolarity::NotExists,
-                    )
-                    .compiled()?;
+                let pair: AntijoinRegPair = Option::from(self.probes.resolve_antijoin_pair(
+                    &left,
+                    branch,
+                    left_shape,
+                    right_shape,
+                    args,
+                ))?;
+                let check = Option::from(self.probes.chain_to_existential_check(
+                    branch,
+                    pair.rhs,
+                    pair.host,
+                    CheckPolarity::NotExists,
+                ))?;
                 prefix_fields::collect_chain_text_buckets(
                     branch,
                     &mut TextBucketSink {
@@ -351,7 +352,8 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
                 left.checks.push(check);
             }
             Some(left)
-        })
+        })();
+        result.map_or(Lowering::Declined, Lowering::Compiled)
     }
 
     fn unify_single_reg_probed(
@@ -384,7 +386,7 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Lowering<ChainState> {
-        Lowering::attempt(|| {
+        let result = (|| {
             let kept_idx = 1 - usize::from(spec.probed_side);
             let kept_ord = SourceOrdinal::from(kept_idx);
             let (kept, probed) = if kept_idx == 0 {
@@ -413,40 +415,39 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
             next.elements_rel = spec.elements_rel;
             next.edges_rel = spec.edges_rel;
             for conjunct in split.kept {
-                self.patterns
-                    .apply_one_conjunct(&mut next, Conjunct(conjunct), kept_map, symbols, compiler)
-                    .compiled()?;
+                let () = Option::from(self.patterns.apply_one_conjunct(
+                    &mut next,
+                    Conjunct(conjunct),
+                    kept_map,
+                    symbols,
+                    compiler,
+                ))?;
             }
             let mut probed_copy = probed.clone();
             for conjunct in split.probed {
-                self.patterns
-                    .apply_one_conjunct(
-                        &mut probed_copy,
-                        Conjunct(conjunct),
-                        probed_map,
-                        symbols,
-                        compiler,
-                    )
-                    .compiled()?;
+                let () = Option::from(self.patterns.apply_one_conjunct(
+                    &mut probed_copy,
+                    Conjunct(conjunct),
+                    probed_map,
+                    symbols,
+                    compiler,
+                ))?;
             }
 
             if !split.cross.is_empty() {
-                let check = self
-                    .probes
-                    .bind_sibling(
-                        SiblingSide {
-                            chain: &next,
-                            parent: split.host_reg,
-                            columns: kept_map,
-                        },
-                        SiblingSide {
-                            chain: &probed_copy,
-                            parent: split.probed_anchor,
-                            columns: probed_map,
-                        },
-                        SiblingPredicates(&split.cross),
-                    )
-                    .compiled()?;
+                let check = Option::from(self.probes.bind_sibling(
+                    SiblingSide {
+                        chain: &next,
+                        parent: split.host_reg,
+                        columns: kept_map,
+                    },
+                    SiblingSide {
+                        chain: &probed_copy,
+                        parent: split.probed_anchor,
+                        columns: probed_map,
+                    },
+                    SiblingPredicates(&split.cross),
+                ))?;
                 record_probed_upstream_buckets(&mut next, &probed_copy, spec.probed_direct);
                 next.checks.push(check);
             } else if probed_copy.regs.len() == 1
@@ -455,23 +456,19 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
                 && probed_copy.checks.is_empty()
                 && probed_copy.child_counts.is_empty()
             {
-                self.unify_single_reg_probed(
+                let () = Option::from(self.unify_single_reg_probed(
                     &mut next,
                     &probed_copy,
                     split.host_reg,
                     spec.probed_direct,
-                )
-                .compiled()?;
+                ))?;
             } else {
-                let check = self
-                    .probes
-                    .chain_to_existential_check(
-                        &probed_copy,
-                        split.probed_anchor,
-                        split.host_reg,
-                        CheckPolarity::Exists,
-                    )
-                    .compiled()?;
+                let check = Option::from(self.probes.chain_to_existential_check(
+                    &probed_copy,
+                    split.probed_anchor,
+                    split.host_reg,
+                    CheckPolarity::Exists,
+                ))?;
                 record_probed_upstream_buckets(&mut next, &probed_copy, spec.probed_direct);
                 next.checks.push(check);
             }
@@ -482,6 +479,7 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
                 kept.dedup,
             );
             Some(next)
-        })
+        })();
+        result.map_or(Lowering::Declined, Lowering::Compiled)
     }
 }

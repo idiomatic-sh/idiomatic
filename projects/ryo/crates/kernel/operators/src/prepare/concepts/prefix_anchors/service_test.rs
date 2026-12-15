@@ -3,6 +3,7 @@
 use super::interface::PrefixAnchorsServicePort as _;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, CompiledExpr, RegState};
+use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     HopOp, PrefixAtom, PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol,
     PrefixReg,
@@ -55,10 +56,9 @@ fn builds_bidirectional_anchor_plans_preferring_upward_parent_hops() {
         Off,
         crate::prepare::concepts::prefix_fields::factory::new(Off),
     );
-    let built = owner
-        .build_tree_pattern(&chain)
-        .compiled()
-        .expect("built pattern");
+    let Lowering::Compiled(built) = owner.build_tree_pattern(&chain) else {
+        panic!("expected tree pattern")
+    };
     assert_eq!(built.pattern.anchors.len(), 2_usize);
     assert_eq!(built.pattern.anchors[0].anchor, PrefixReg(0));
     assert_eq!(

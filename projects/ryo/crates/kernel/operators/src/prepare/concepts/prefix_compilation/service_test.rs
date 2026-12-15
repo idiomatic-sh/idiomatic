@@ -143,14 +143,12 @@ fn distinct_projection_can_cross_a_fused_union_but_all_cannot() {
             args: &args,
             chains: &[],
         };
-        compiler
-            .compile_select_step(
-                &context,
-                Unions(&unions),
-                &work.context.dictionary,
-                &mut PrefixCompiler::default(),
-            )
-            .compiled()
+        Option::from(compiler.compile_select_step(
+            &context,
+            Unions(&unions),
+            &work.context.dictionary,
+            &mut PrefixCompiler::default(),
+        ))
     };
     assert!(attempt(Multiplicity::All).is_none());
     let Some(StepResult::Union(projected)) = attempt(Multiplicity::Distinct) else {

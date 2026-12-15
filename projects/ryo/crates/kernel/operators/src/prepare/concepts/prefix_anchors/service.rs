@@ -697,13 +697,14 @@ impl<I: Instruments, F: PrefixFieldsServicePort> PrefixAnchorsServicePort
     for PrefixAnchorsService<I, F>
 {
     fn build_tree_pattern(&self, chain: &ChainState) -> Lowering<BuiltPattern> {
-        Lowering::attempt(|| {
+        let result = (|| {
             if chain.regs.is_empty() || chain.regs.len() > MAX_PATTERN_REGS {
                 return None;
             }
             let _rel = chain.elements_rel?;
-            assemble_pattern(chain, self.fields.bind_nodes(&chain.regs).compiled()?)
-        })
+            assemble_pattern(chain, Option::from(self.fields.bind_nodes(&chain.regs))?)
+        })();
+        result.map_or(Lowering::Declined, Lowering::Compiled)
     }
     fn finalize_program(
         &self,

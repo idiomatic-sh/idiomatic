@@ -3,18 +3,17 @@
 use super::interface::PrefixProbesServicePort;
 use super::schema::{SiblingPredicates, SiblingSide};
 use crate::compare::types::{Comparator, LiteralWord, Scalar};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::prepare::concepts::prefix::schema::Chains;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, PrefixColMap, RegState,
 };
+use crate::prepare::concepts::prefix::types::{AntijoinRegPair, ExistentialCheck};
 use crate::prepare::concepts::prefix::types::{
     CheckPolarity, PatternGuard, PrefixAtom, PrefixDedup, PrefixMaterializeMode, PrefixOutCol,
     PrefixPhysicalCol, PrefixReg, ProbeStep,
 };
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
-use crate::prepare::service::PrepareService;
 use crate::{
     operands::types::Direction, operands::types::ExistsMark,
     operator_catalog::types::AntijoinArguments, operator_catalog::types::AxisArguments,
@@ -84,38 +83,32 @@ fn check(service: &impl PrefixProbesServicePort) {
         mode: PrefixMaterializeMode::Direct,
     };
     assert_eq!(
-        service
-            .chain_to_existential_check(
-                &sibling_chain,
-                PrefixReg(3),
-                PrefixReg(0),
-                CheckPolarity::NotExists
-            )
-            .compiled()
-            .map(|probe| probe.polarity),
+        Option::<ExistentialCheck>::from(service.chain_to_existential_check(
+            &sibling_chain,
+            PrefixReg(3),
+            PrefixReg(0),
+            CheckPolarity::NotExists
+        ))
+        .map(|probe| probe.polarity),
         None
     );
     assert_eq!(
-        service
-            .chain_to_existential_check(
-                &sibling_chain,
-                PrefixReg(1),
-                PrefixReg(0),
-                CheckPolarity::Exists
-            )
-            .compiled()
-            .map(|probe| probe.polarity),
-        Some(CheckPolarity::Exists)
-    );
-    let check = service
-        .chain_to_existential_check(
+        Option::<ExistentialCheck>::from(service.chain_to_existential_check(
             &sibling_chain,
             PrefixReg(1),
             PrefixReg(0),
-            CheckPolarity::NotExists,
-        )
-        .compiled()
-        .expect("sibling probe");
+            CheckPolarity::Exists
+        ))
+        .map(|probe| probe.polarity),
+        Some(CheckPolarity::Exists)
+    );
+    let check = Option::<ExistentialCheck>::from(service.chain_to_existential_check(
+        &sibling_chain,
+        PrefixReg(1),
+        PrefixReg(0),
+        CheckPolarity::NotExists,
+    ))
+    .expect("sibling probe");
     assert_eq!(check.polarity, CheckPolarity::NotExists);
     assert_eq!(check.steps.len(), 1_usize);
     assert!(matches!(
@@ -130,15 +123,7 @@ fn check(service: &impl PrefixProbesServicePort) {
 #[test]
 fn bind_sibling_requires_a_single_strict_ordinal_comparison_on_one_parent() {
     let kit = Recorder::default();
-    let words = ryo_symbols::factory::new(kit.clone());
-    let planner = PrepareService::new(
-        crate::test_worker::kernels(words.clone(), kit.clone()),
-        words.clone(),
-        crate::builder::relation_catalog(kit.clone()),
-        crate::builder::prefix_compiler(words, kit.clone()),
-        kit.clone(),
-    );
-    check_sibling(&super::factory::new(planner.operation_observer().clone()));
+    check_sibling(&super::factory::new(kit.clone()));
     let snapshot = kit.snapshot().unwrap();
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_probes::service::bind_sibling"];
     assert_eq!(point.calls, 5);
@@ -165,42 +150,48 @@ fn check_sibling(owner: &impl PrefixProbesServicePort) {
     let strict = Scalar::Compare(Comparator::Greater, ordinal(1), ordinal(0));
     let inclusive = Scalar::Compare(Comparator::GreaterOrEqual, ordinal(1), ordinal(0));
     assert_eq!(
-        owner
-            .bind_sibling(side(0), side(1), SiblingPredicates(&[&inclusive]))
-            .compiled()
-            .map(|probe| probe.host),
+        Option::<ExistentialCheck>::from(owner.bind_sibling(
+            side(0),
+            side(1),
+            SiblingPredicates(&[&inclusive])
+        ))
+        .map(|probe| probe.host),
         None
     );
     assert!(
-        owner
-            .bind_sibling(side(0), side(1), SiblingPredicates(&[&strict, &strict]))
-            .compiled()
-            .is_none()
+        Option::<ExistentialCheck>::from(owner.bind_sibling(
+            side(0),
+            side(1),
+            SiblingPredicates(&[&strict, &strict])
+        ))
+        .is_none()
     );
     assert!(
-        owner
-            .bind_sibling(
-                side(0),
-                SiblingSide {
-                    parent: PrefixReg(1),
-                    ..side(1)
-                },
-                SiblingPredicates(&[&strict])
-            )
-            .compiled()
-            .is_none()
+        Option::<ExistentialCheck>::from(owner.bind_sibling(
+            side(0),
+            SiblingSide {
+                parent: PrefixReg(1),
+                ..side(1)
+            },
+            SiblingPredicates(&[&strict])
+        ))
+        .is_none()
     );
     assert_eq!(
-        owner
-            .bind_sibling(side(0), side(1), SiblingPredicates(&[&reversed]))
-            .compiled()
-            .map(|probe| probe.host),
+        Option::<ExistentialCheck>::from(owner.bind_sibling(
+            side(0),
+            side(1),
+            SiblingPredicates(&[&reversed])
+        ))
+        .map(|probe| probe.host),
         Some(PrefixReg(1))
     );
-    let check = owner
-        .bind_sibling(side(0), side(1), SiblingPredicates(&[&strict]))
-        .compiled()
-        .unwrap();
+    let check = Option::<ExistentialCheck>::from(owner.bind_sibling(
+        side(0),
+        side(1),
+        SiblingPredicates(&[&strict]),
+    ))
+    .unwrap();
     assert_eq!(check.host, PrefixReg(1));
     assert!(matches!(
         check.steps.as_ref(),
@@ -233,17 +224,17 @@ fn check_antijoin(service: &impl PrefixProbesServicePort) {
         ..args.clone()
     };
     assert_eq!(
-        service
-            .resolve_antijoin_pair(&chain, &chain, &shape, &shape, &args)
-            .compiled()
-            .map(|pair| pair.rhs),
+        Option::<AntijoinRegPair>::from(
+            service.resolve_antijoin_pair(&chain, &chain, &shape, &shape, &args)
+        )
+        .map(|pair| pair.rhs),
         Some(PrefixReg(0))
     );
     assert_eq!(
-        service
-            .resolve_antijoin_pair(&chain, &chain, &shape, &shape, &unknown)
-            .compiled()
-            .map(|pair| pair.rhs),
+        Option::<AntijoinRegPair>::from(
+            service.resolve_antijoin_pair(&chain, &chain, &shape, &shape, &unknown)
+        )
+        .map(|pair| pair.rhs),
         None
     );
     let source = PlanInput::Tree(TreeInput {
@@ -265,17 +256,23 @@ fn check_antijoin(service: &impl PrefixProbesServicePort) {
     .unwrap();
     let bound = Index::index(work.plan.as_ref(), work.node);
     assert_eq!(
-        service
-            .compile_antijoin(work.plan.as_ref(), bound, &args, Chains(&[]))
-            .compiled()
-            .map(|compiled| compiled.checks.len()),
+        Option::<ChainState>::from(service.compile_antijoin(
+            work.plan.as_ref(),
+            bound,
+            &args,
+            Chains(&[])
+        ))
+        .map(|compiled| compiled.checks.len()),
         Some(1_usize)
     );
     assert_eq!(
-        service
-            .compile_antijoin(work.plan.as_ref(), bound, &unknown, Chains(&[]))
-            .compiled()
-            .map(|compiled| compiled.checks.len()),
+        Option::<ChainState>::from(service.compile_antijoin(
+            work.plan.as_ref(),
+            bound,
+            &unknown,
+            Chains(&[])
+        ))
+        .map(|compiled| compiled.checks.len()),
         None
     );
 }
@@ -331,10 +328,13 @@ fn check_axis(service: &impl PrefixProbesServicePort) {
     .unwrap();
     let bound = Index::index(work.plan.as_ref(), work.node);
     assert_eq!(
-        service
-            .compile_axis(work.plan.as_ref(), bound, &args, Chains(&[]))
-            .compiled()
-            .map(|compiled| compiled.output_cols),
+        Option::<ChainState>::from(service.compile_axis(
+            work.plan.as_ref(),
+            bound,
+            &args,
+            Chains(&[])
+        ))
+        .map(|compiled| compiled.output_cols),
         Some(Box::from([
             PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id),
             PrefixOutCol::Tree(PrefixReg(1), PrefixPhysicalCol::Id)
@@ -342,10 +342,13 @@ fn check_axis(service: &impl PrefixProbesServicePort) {
     );
     args.direction = Direction::Deep;
     assert_eq!(
-        service
-            .compile_axis(work.plan.as_ref(), bound, &args, Chains(&[]))
-            .compiled()
-            .map(|compiled| compiled.output_cols),
+        Option::<ChainState>::from(service.compile_axis(
+            work.plan.as_ref(),
+            bound,
+            &args,
+            Chains(&[])
+        ))
+        .map(|compiled| compiled.output_cols),
         None
     );
 }

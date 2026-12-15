@@ -2,3 +2,5 @@
 pub mod constants;
 pub mod schema;
 pub mod types;
+#[cfg(test)]
+mod types_test;

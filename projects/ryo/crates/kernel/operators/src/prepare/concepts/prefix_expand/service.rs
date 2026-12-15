@@ -5,6 +5,7 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountedRows, OptionalColumn};
 use crate::operator_catalog::types::{ExtendArguments, OperatorCall};
 use crate::prepare::concepts::demands::service as demands;
+use crate::prepare::concepts::prefix::schema::BuiltPattern;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, KindConstraint, MatcherKey, PredKey, PrefixCompiler,
     StepResult,
@@ -290,9 +291,8 @@ impl<
         if prev.mode != PrefixMaterializeMode::Direct {
             return None;
         }
-        let added = self
-            .compile_extend_values(args, symbols, compiler)
-            .compiled()?;
+        let added: Vec<PrefixOutCol> =
+            Option::from(self.compile_extend_values(args, symbols, compiler))?;
         let mut next = prev.clone();
         let mut output_cols = Vec::with_capacity(prev.output_cols.len() + added.len());
         output_cols.extend_from_slice(&prev.output_cols);
@@ -309,9 +309,8 @@ impl<
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<Vec<ChainState>> {
-        let added = self
-            .compile_extend_values(args, symbols, compiler)
-            .compiled()?;
+        let added: Vec<PrefixOutCol> =
+            Option::from(self.compile_extend_values(args, symbols, compiler))?;
         let mut out = Vec::with_capacity(branches.len());
         for branch in branches {
             if branch.mode != PrefixMaterializeMode::Direct {
@@ -341,7 +340,7 @@ impl<
         chain: &ChainState,
         compiler: &mut PrefixCompiler,
     ) -> Lowering<PrefixNodeBinding> {
-        Lowering::attempt(|| {
+        let result = (|| {
             if prefix_fields::is_pure_single_node(chain) == Presence::Present {
                 let relation = chain.elements_rel?;
                 let reg = chain.regs.first()?;
@@ -350,10 +349,7 @@ impl<
                 else {
                     return None;
                 };
-                let condition = self
-                    .predicates
-                    .bind_kinds(&reg.expr, &required)
-                    .compiled()?;
+                let condition = Option::from(self.predicates.bind_kinds(&reg.expr, &required))?;
                 let matcher = intern_single_node_matcher(
                     compiler,
                     relation,
@@ -370,7 +366,7 @@ impl<
             }
 
             let relation = chain.elements_rel?;
-            let mut built = self.anchors.build_tree_pattern(chain).compiled()?;
+            let mut built: BuiltPattern = Option::from(self.anchors.build_tree_pattern(chain))?;
             for node in &mut built.pattern.nodes {
                 if !node.required_kinds.is_empty()
                     && prefix_fields::is_selective_seed_condition(
@@ -414,7 +410,8 @@ impl<
                 dedup: chain.dedup,
                 mode: chain.mode,
             })
-        })
+        })();
+        result.map_or(Lowering::Declined, Lowering::Compiled)
     }
 
     fn register_union_matcher(
@@ -434,7 +431,8 @@ impl<
                 if branch.mode != PrefixMaterializeMode::Direct {
                     return None;
                 }
-                let binding = self.register_chain_matcher(branch, compiler).compiled()?;
+                let binding: PrefixNodeBinding =
+                    Option::from(self.register_chain_matcher(branch, compiler))?;
                 if binding.mode != PrefixMaterializeMode::Direct {
                     return None;
                 }
@@ -496,7 +494,7 @@ impl<
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Lowering<Vec<PrefixOutCol>> {
-        Lowering::attempt(|| {
+        let result = (|| {
             let mut added = Vec::with_capacity(args.values.len());
             for entry in &args.values {
                 match &entry.value {
@@ -533,7 +531,8 @@ impl<
                 }
             }
             Some(added)
-        })
+        })();
+        result.map_or(Lowering::Declined, Lowering::Compiled)
     }
     fn compile_unary_step(
         &self,
@@ -544,7 +543,7 @@ impl<
         symbols: &Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Lowering<StepResult> {
-        Lowering::attempt(|| {
+        let result = (|| {
             let src_idx = demands::plan_index(src_id).0;
             match &bound.call {
                 OperatorCall::SourceMatches(_) => chains
@@ -624,7 +623,8 @@ impl<
                 | OperatorCall::Words(_)
                 | OperatorCall::Worklist(_) => None,
             }
-        })
+        })();
+        result.map_or(Lowering::Declined, Lowering::Compiled)
     }
 }
 
