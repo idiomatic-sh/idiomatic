@@ -1,22 +1,24 @@
 //! Verify that typed text policies keep each caller-selected capability.
 use super::types::{TextRoles, WalkSelection};
 use crate::Trees as _;
+use instrumentation::recording::Recorder;
 
 #[test]
 fn standalone_input_preserves_its_recorder() {
-    let selected = WalkSelection::from(instrumentation::Off);
+    let recorder = Recorder::default();
+    let selected = WalkSelection::from(recorder.clone());
     let WalkSelection {
         instruments,
         project: (),
         worker: (),
     } = selected;
     let inputs = TextRoles {
-        dictionaries: crate::testing::dictionaries::factory::new(instruments),
-        lookup: crate::testing::trees::factory::new(instruments),
+        dictionaries: crate::testing::dictionaries::factory::new(instruments.clone()),
+        lookup: crate::testing::trees::factory::new(instruments.clone()),
         cells: crate::CellsService,
-        source: crate::SourceTextService::owned(instruments),
+        source: crate::SourceTextService::owned(instruments.clone()),
         diagnostics: crate::DiagnosticRowsService::new(
-            instruments,
+            instruments.clone(),
             crate::testing::dictionaries::factory::new(instruments),
         ),
         relations: super::types::TargetRoles {
@@ -28,15 +30,26 @@ fn standalone_input_preserves_its_recorder() {
         .source
         .readable_text(crate::ByteSlice::from(b"word\xff".as_slice()));
     assert_eq!(<&str>::from(text.0), "word");
+    let snapshot = recorder.snapshot().expect("closed prefix point");
+    let point = &snapshot.threads[&std::thread::current().id()].points["language.source.prefix"];
+    assert_eq!(point.calls, 1);
+    assert_eq!(point.counts["bytes"], 5);
 }
 
 #[test]
 fn link_and_document_policies_resolve_the_selected_path() {
     use crate::Targets as _;
+    let recorder = Recorder::default();
+    let calls = || {
+        recorder.snapshot().expect("closed target resolution").threads.values()
+            .filter_map(|thread| thread.points.get("ryo_language::author::concepts::targets::service::TargetResolutionService.resolve_target"))
+            .map(|point| point.calls)
+            .sum::<u64>()
+    };
     let roles = super::types::BaseRoles {
         links: crate::TargetsService,
         base: crate::author::concepts::targets::service::TargetResolutionService::owned(
-            instrumentation::Off,
+            recorder.clone(),
         ),
     };
     let link = crate::WrittenTarget(crate::NameText::from("next"));
@@ -45,8 +58,10 @@ fn link_and_document_policies_resolve_the_selected_path() {
         String::from(roles.links.resolve_target(file, link)),
         "site/next"
     );
+    assert_eq!(calls(), 0);
     assert_eq!(
         String::from(roles.base.resolve_target(file, link)),
         "site/next"
     );
+    assert_eq!(calls(), 1);
 }
