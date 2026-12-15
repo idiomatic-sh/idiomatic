@@ -15,7 +15,7 @@ use crate::subject::{
     TokenLinkRow, TypedReader as _, UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest,
     WalkVocabulary, WordRequest,
 };
-use crate::{blocks, isolated, live_bytes};
+use crate::{blocks, live_bytes};
 use instrumentation::Off;
 use ryo_table::{
     stored_read::interface::StoredReadServicePort as _, table::types::RowCount,
@@ -384,14 +384,14 @@ fn assert_pooled_mode_bounds(
     );
 }
 
-#[test]
-fn a_second_files_fill_allocates_no_column() {
-    if !isolated(concat!(
-        module_path!(),
-        "::a_second_files_fill_allocates_no_column"
-    )) {
-        return;
+ryo_replay::allocation_cases! {
+    fn a_second_files_fill_allocates_no_column() {
+        measure_fill();
     }
+}
+
+/// Measure retained bytes and column allocations across pooled fills.
+fn measure_fill() {
     let _profiler = dhat::Profiler::builder().testing().build();
 
     let numbered = NumberedWalk::try_from((
