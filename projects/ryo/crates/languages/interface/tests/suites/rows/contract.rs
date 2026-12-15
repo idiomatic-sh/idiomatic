@@ -5,10 +5,9 @@ use crate::subject::{
     ByteSlice, Catalog as _, CatalogService, CellKind, FactSource, FieldRequest, FileId,
     Fillers as _, KindBits, LanguageNaming, NO_SYMBOL, NameText, NoteRequest, NumberedConsumer,
     NumberedFile, NumberedWalk, Position, Relation, SourcePath, Symbols, TextCarriage,
-    TreeRead as _, TypedReader as _, VisitRequest, WalkRequest, WordRequest,
+    TypedReader as _, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::walk_fixture::FixtureWalk;
-use ryo_language::{FileTreeFactory, FileTrees as _};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeSet, HashMap};
 
@@ -21,14 +20,13 @@ struct WordCollector<'v> {
 }
 
 impl NumberedConsumer for WordCollector<'_> {
-    type Instruments = PointLog;
-    fn consume<'file, F>(&mut self, file: NumberedFile<'file, PointLog, F>, _symbols: &mut Symbols)
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = PointLog> + ?Sized + 'file,
+        F: FactSource + ?Sized + 'file,
     {
-        for pos in 0..usize::from(file.tree.element_count()) {
+        for pos in 0..usize::from(ryo_language::FileSummary::from(file.tree).elements) {
             let at = Position::from(u32::try_from(pos).expect("pos fits u32"));
-            let kind = usize::from(u16::from(file.tree.kind_of(at)));
+            let kind = usize::from(u16::from(ryo_language::Element::from((file.tree, at)).kind));
             if file.words.get(pos).is_some_and(|&word| word != NO_SYMBOL)
                 && let Some(name) = self.kinds.get(kind)
             {
@@ -61,13 +59,11 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
         ryo_symbols::factory::new(kit.clone()),
         || ryo_language::SymbolTableService,
         kit.clone(),
+        crate::fixture_trees::new(kit.clone()),
     ))
     .expect("links");
-    let (mut reader, mut tree, mut symbols) = (
-        walk.open_typed(),
-        FileTreeFactory::new(kit.clone()).empty(),
-        Symbols::default(),
-    );
+    let mut reader = walk.open_typed();
+    let mut symbols = Symbols::default();
     let mut collector = WordCollector {
         kinds: &vocab.kinds.0,
         observed: BTreeSet::new(),
@@ -87,7 +83,6 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
                     notes: NoteRequest::Unwanted,
                     words: WordRequest::Wanted,
                 },
-                &mut tree,
                 &mut symbols,
                 &mut collector,
             )

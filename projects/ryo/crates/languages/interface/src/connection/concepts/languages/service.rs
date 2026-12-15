@@ -10,12 +10,6 @@ use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, Poi
 use ryo_relations::description::types::{KindVocabularies, LanguageName};
 use std::collections::BTreeMap;
 
-impl Default for Languages {
-    fn default() -> Self {
-        Self(Vec::new())
-    }
-}
-
 impl Languages {
     /// Reports whether any linked language detects and reads `path`.
     #[must_use = "discarding the recognition drops the path check result"]

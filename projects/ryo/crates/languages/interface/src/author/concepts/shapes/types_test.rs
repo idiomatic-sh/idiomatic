@@ -2,7 +2,7 @@
 
 use super::types::{KeyGrowth, ShapeClasses, ShapeIndex, ShapeKey};
 use crate::author::concepts::keys::types::{KeyState, ShapeWord};
-use ryo_tree::KindBits;
+use ryo_tree::tree_read::types::KindBits;
 
 #[test]
 fn shape_index_exposes_mutable_and_borrowed_views() {

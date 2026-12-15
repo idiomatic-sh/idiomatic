@@ -7,13 +7,14 @@ use super::service::{
 };
 use super::types::{Diagnostics, SyntaxCompleteness};
 use crate::Dictionaries as _;
-use crate::{FileTreeFactory, FileTrees as _};
+use crate::FileTrees as _;
 use ryo_relations::row_writer::types::ReportText;
-use ryo_table::{Count, Offset};
-use ryo_tree::tree_write::service::{finished, writer};
+use ryo_table::table::types::{Count, Offset};
+
 use ryo_tree::{
-    DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FileTree, TreeImpact, TreeText,
-    TreeWrite as _,
+    tree_events::interface::TreeEventsServicePort as _,
+    tree_read::types::{DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, TreeImpact},
+    tree_reports::interface::TreeReportsServicePort as TreeText,
 };
 
 /// Whether any diagnostic on a finished `TreeText` compromises syntax completeness.
@@ -127,9 +128,8 @@ fn completeness_follows_the_impact_of_the_reports() {
         "incomplete impact makes lexical stream incomplete"
     );
 
-    let mut tree: FileTree<instrumentation::Off> =
-        FileTreeFactory::new(instrumentation::Off).empty();
-    let mut sink = writer(&mut tree, Count::from(4_usize));
+    let mut tree = crate::testing::trees::factory::new(instrumentation::Off).empty();
+    let sink = tree.writer(Count::from(4_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0_u32));
     sink.diagnose_with_metadata(
         Offset::from(0_u32),
@@ -142,7 +142,7 @@ fn completeness_follows_the_impact_of_the_reports() {
         },
     );
     sink.leave_node(Offset::from(1_u32));
-    let built = finished(&mut sink);
+    let built = sink.finished();
     assert_eq!(
         incomplete_syntax_of_tree(built),
         SyntaxCompleteness::Incomplete,
@@ -250,9 +250,14 @@ fn diagnostic_batch_preserves_order_and_metadata_and_skips_empty_files() {
     let file = ryo_relations::cells::types::FileId::from(7);
     let mut words = dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let mut rows = Kept::default();
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
-    service.write_diagnostics(&tree, file, &mut words, &mut rows);
-    let mut sink = writer(&mut tree, Count::from(1));
+    let mut tree = crate::testing::trees::factory::new(instrumentation::Off).empty();
+    service.write_diagnostics(
+        crate::FileDiagnostics::from(tree.as_ref()),
+        file,
+        &mut words,
+        &mut rows,
+    );
+    let sink = tree.writer(Count::from(1));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
     for (ordinal, phase, impact, text) in [
         (
@@ -275,7 +280,12 @@ fn diagnostic_batch_preserves_order_and_metadata_and_skips_empty_files() {
         );
     }
     sink.leave_node(Offset::from(2));
-    service.write_diagnostics(finished(&mut sink), file, &mut words, &mut rows);
+    service.write_diagnostics(
+        crate::FileDiagnostics::from(sink.finished().as_ref()),
+        file,
+        &mut words,
+        &mut rows,
+    );
     assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 1);
     let [first, second] = rows.0.as_slice() else {
         panic!("two diagnostics")
@@ -301,3 +311,5 @@ fn diagnostic_batch_preserves_order_and_metadata_and_skips_empty_files() {
     assert_eq!(text(first.code), b"bad.input");
     assert_eq!(first.code, second.code);
 }
+
+use crate::TreeRead as _;

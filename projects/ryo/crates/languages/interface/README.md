@@ -37,22 +37,24 @@ fn connect<I, W, D>(
     build: LanguageBuild,
     workers: W,
     dictionaries: D,
+    trees: impl ryo_language::FileTrees,
     kit: I,
     project: impl ProjectEngine + 'static,
-) -> Result<LanguageConnection<I>, ryo_language::FixedNamesError>
+) -> Result<LanguageConnection, ryo_language::FixedNamesError>
 where
     I: Instruments,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: Dictionaries<Instruments = I>,
 {
-    let mut registrar = OrdinaryRegistration(ryo_language::SymbolTableService);
+    let mut registrar = OrdinaryRegistration(ryo_language::SymbolTableService, trees.clone());
     let walk = NumberedWalk::try_from((
         workers,
         dictionaries,
         || LanguageRegistration::<I>::symbol_table(&registrar),
         kit,
+        trees,
     ))?;
-    let pending = <OrdinaryRegistration<_> as LanguageRegistration<I>>::Pending::from((
+    let pending = <OrdinaryRegistration<_, _> as LanguageRegistration<I>>::Pending::from((
         &mut registrar, name, build, walk, project,
     ));
     Ok(pending.register())

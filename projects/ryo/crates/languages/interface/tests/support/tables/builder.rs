@@ -6,9 +6,17 @@ use super::{
 };
 use instrumentation::Instruments;
 use ryo_table::{
-    CellWord, ColumnNumber, FileRenumbering, KeyReach, PackTables, PackedColumn,
-    PopulationEquality, RowCount, Shape, StoredRead, TableColumns, TableError, WordMap,
-    WordRenumbering,
+    pack_tables::interface::PackTablesServicePort as PackTables,
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        errors::TableError,
+        schema::{ColumnNumber, Shape},
+        types::{
+            CellWord, FileRenumbering, KeyReach, PackedColumn, PopulationEquality, RowCount,
+            WordMap, WordRenumbering,
+        },
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
 };
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -40,6 +48,12 @@ impl<I: Instruments> PackTables for Store<I> {
     type Table = TestTable;
     type Packed = TestTable;
 
+    fn packed<'t>(&self, packed: &'t TestTable) -> impl StoredRead + 't + use<'t, I>
+    where
+        Self: 't,
+    {
+        TestReader(&packed.0)
+    }
     fn columns<'t>(&self, table: &'t Self::Table) -> impl TableColumns + Copy + 't + use<'t, I>
     where
         Self: 't,
@@ -57,7 +71,7 @@ impl<I: Instruments> PackTables for Store<I> {
     }
 }
 
-impl<I: Instruments> ryo_table::Tables for Store<I> {
+impl<I: Instruments> ryo_table::worker_tables::interface::WorkerTablesServicePort for Store<I> {
     type Reader<'t>
         = TestReader<'t>
     where
@@ -92,8 +106,13 @@ impl<I: Instruments> ryo_table::Tables for Store<I> {
         self.open_writer(*shape, usize::from(room))
     }
 
-    fn write_prefix(&mut self, shape: &Self::Prepared, source: &impl StoredRead) -> Self::Writer {
-        self.open_writer(*shape, usize::from(source.rows()))
+    fn write_prefix(
+        &mut self,
+        shape: &Self::Prepared,
+        _width: ryo_table::table::types::Count,
+        rows: RowCount,
+    ) -> Self::Writer {
+        self.open_writer(*shape, usize::from(rows))
     }
 
     fn write_retained(&mut self, shape: &Self::Prepared, room: RowCount) -> Self::Writer {
@@ -104,35 +123,6 @@ impl<I: Instruments> ryo_table::Tables for Store<I> {
         self.open_writer(*shape, 0_usize)
     }
 
-    fn filled(&mut self, mut fill: Self::Filler) -> Result<Self::Validated, TableError> {
-        let mut cols = std::mem::take(&mut fill.columns);
-        let rows = cols.first().map_or(0_usize, Vec::len);
-        if rows > 0_usize && cols.len() != fill.width {
-            let filled = cols.len();
-            fill.columns = cols;
-            return Err(TableError::WrongColumnCount {
-                filled: filled.into(),
-                shape: fill.width.into(),
-            });
-        }
-        if cols.iter().any(|column| column.len() != rows) {
-            fill.columns = cols;
-            return Err(TableError::UnequalColumnLengths);
-        }
-        if cols.len() > fill.width {
-            let filled = cols.len();
-            fill.columns = cols;
-            return Err(TableError::WrongColumnCount {
-                filled: filled.into(),
-                shape: fill.width.into(),
-            });
-        }
-        if rows == 0_usize && cols.len() < fill.width {
-            cols.resize_with(fill.width, Vec::new);
-        }
-        Ok(fill.publish_table(cols, rows))
-    }
-
     fn raw<'t>(&self, slot: &'t Self::Validated) -> impl TableColumns + Copy + 't + use<'t, I>
     where
         Self: 't,
@@ -140,7 +130,10 @@ impl<I: Instruments> ryo_table::Tables for Store<I> {
         TestReader(&slot.0)
     }
 
-    fn bind_words(&mut self, _slot: &Self::Validated, _make: impl FnOnce() -> WordMap) {
+    fn words_bound(&self, _slot: &Self::Validated) -> ryo_table::table::types::WordBinding {
+        ryo_table::table::types::WordBinding::Unbound
+    }
+    fn bind_words(&mut self, _slot: &Self::Validated, _map: WordMap) {
         fail_fake("Tables::bind_words is not implemented in the language test fake")
     }
 
@@ -245,5 +238,38 @@ impl<I: Instruments> ryo_table::Tables for Store<I> {
 
     fn reach(&self, _table: &Self::Table, _column: ColumnNumber) -> KeyReach {
         KeyReach::EveryPiece
+    }
+}
+
+impl<I: Instruments> ryo_table::fill_writer::interface::FillWriterServicePort for TestWriter<I> {
+    type Validated = TestTable;
+    fn filled(self) -> Result<Self::Validated, TableError> {
+        let mut fill = self;
+        let mut cols = std::mem::take(&mut fill.columns);
+        let rows = cols.first().map_or(0_usize, Vec::len);
+        if rows > 0_usize && cols.len() != fill.width {
+            let filled = cols.len();
+            fill.columns = cols;
+            return Err(TableError::WrongColumnCount {
+                filled: filled.into(),
+                shape: fill.width.into(),
+            });
+        }
+        if cols.iter().any(|column| column.len() != rows) {
+            fill.columns = cols;
+            return Err(TableError::UnequalColumnLengths);
+        }
+        if cols.len() > fill.width {
+            let filled = cols.len();
+            fill.columns = cols;
+            return Err(TableError::WrongColumnCount {
+                filled: filled.into(),
+                shape: fill.width.into(),
+            });
+        }
+        if rows == 0_usize && cols.len() < fill.width {
+            cols.resize_with(fill.width, Vec::new);
+        }
+        Ok(fill.publish_table(cols, rows))
     }
 }

@@ -11,8 +11,10 @@ use crate::author::concepts::builders::interface::Builders as _;
 use crate::author::concepts::builders::service::{BuildersService, set_syntax_acceptance};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
-use ryo_table::{Offset, Position};
-use ryo_tree::{EmbeddedMapping, EmbeddedSource, Extent, KindBits, SyntaxAcceptance};
+use ryo_table::table::types::{Offset, Position};
+use ryo_tree::tree_read::types::{
+    EmbeddedMapping, EmbeddedSource, Extent, KindBits, SyntaxAcceptance,
+};
 
 /// Native elements end at this position; embedded source `i` spans `NATIVE + 4i .. +3`.
 const NATIVE: u32 = 1000;

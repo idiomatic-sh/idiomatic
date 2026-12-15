@@ -22,8 +22,8 @@ use ryo_relations::{
     catalog::types::{Expansions, OptionalCapability, Relation},
     terms::types::{AbsenceCause, UnknownName},
 };
-use ryo_table::Count;
-use ryo_tree::{FileTreeWriter, KindBits};
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::KindBits;
 
 struct StubWalk;
 
@@ -77,15 +77,11 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for StubWalk {
-    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
-        &'a Self,
-        &'a mut FileTreeWriter<'tree, Self::Instruments>,
-        &'a mut Self::Scratch,
-        &'a mut V,
-    )>;
+    type UseCase<'a, Tree: crate::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = ();
-    const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(1_usize.to_le_bytes());
+    const KIND_COUNT: Count = Count(1_usize);
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
     }
@@ -115,8 +111,8 @@ impl WalkProviderServicePort for StubWalk {
     }
 }
 
-impl<V: ParsedVisitServicePort<StubWalk>> WalkUseCase
-    for WalkUseCaseImpl<(&StubWalk, &mut FileTreeWriter<'_, Off>, &mut (), &mut V)>
+impl<Tree: crate::TreeRead, V: ParsedVisitServicePort<StubWalk>> WalkUseCase
+    for WalkUseCaseImpl<(&StubWalk, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
@@ -130,6 +126,7 @@ fn numbered_walk_accessors_and_debug() {
         ryo_symbols::factory::new(Off),
         || crate::SymbolTableService,
         Off,
+        crate::testing::trees::factory::new(Off),
     ))
     .expect("the empty vocabulary is valid");
     assert_eq!(

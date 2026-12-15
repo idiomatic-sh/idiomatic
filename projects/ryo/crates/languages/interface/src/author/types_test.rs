@@ -5,7 +5,7 @@ use super::types::{
     ByteSlice, Bytes, DependencyFingerprint, EntryObservation, FilePath, FixedWord, ManifestName,
     NameNote, ObservedEntries, ObservedEntryState, Why,
 };
-use ryo_table::{NameText, Offset};
+use ryo_table::table::types::{NameText, Offset};
 
 #[test]
 fn observed_entries_stably_sorts_by_path_keeping_duplicates() {

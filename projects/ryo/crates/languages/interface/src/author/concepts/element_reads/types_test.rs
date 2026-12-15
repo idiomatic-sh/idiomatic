@@ -7,8 +7,8 @@ use crate::author::concepts::builders::interface::Builders as _;
 use crate::author::concepts::builders::service::BuildersService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
-use ryo_table::{Offset, Position};
-use ryo_tree::KindBits;
+use ryo_table::table::types::{Offset, Position};
+use ryo_tree::tree_read::types::KindBits;
 
 #[test]
 fn an_empty_range_has_no_child() {

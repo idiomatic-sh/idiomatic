@@ -4,11 +4,11 @@ use crate::recorder::PointLog;
 use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::subject::{
     AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FieldNames, FileCompleteness,
-    FileRelation, FileTreeWriter, FillCompleteness, Fillers, FixedNames, KindBits, NO_FIELD,
-    NameText, Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
-    ParsedVisitServicePort, ProjectUse, ReasonName, Recognition, Relation, SkippedDirectory,
-    SourcePath, SourceWords, SyntaxCompleteness, TextCarriage, TreeWrite as _, UnknownName,
-    UnknownReason, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    FileRelation, FillCompleteness, Fillers, FixedNames, KindBits, NameText, Offset,
+    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, ProjectUse,
+    ReasonName, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
+    SyntaxCompleteness, TextCarriage, UnknownName, UnknownReason, WalkError, WalkKinds,
+    WalkRequest, WalkVocabulary,
 };
 use crate::walk_fixture::{SECOND_SKIP, SHARED_SKIP};
 use std::path::Path;
@@ -97,12 +97,8 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for SecondWalk {
-    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
-        &'a Self,
-        &'a mut FileTreeWriter<'tree, Self::Instruments>,
-        &'a mut Self::Scratch,
-        &'a mut V,
-    )>;
+    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = ();
 
@@ -144,19 +140,18 @@ impl WalkProviderServicePort for SecondWalk {
     }
 }
 
-impl<V: ParsedVisitServicePort<SecondWalk>> WalkUseCase
-    for WalkUseCaseImpl<(
-        &SecondWalk,
-        &mut FileTreeWriter<'_, PointLog>,
-        &mut (),
-        &mut V,
-    )>
+impl<Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<SecondWalk>> WalkUseCase
+    for WalkUseCaseImpl<(&SecondWalk, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (_, tree, (), visit) = &mut self.0;
-        tree.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
+        tree.enter_node(
+            KindBits::from(1_u16),
+            ryo_language::FieldCode::NO_FIELD,
+            Offset::from(0_u32),
+        );
         tree.leave_node(Offset::from(0_u32));
-        let finished = ryo_tree::tree_write::service::finished(tree);
+        let finished = tree.finished().as_ref();
         let mut state = ();
         visit.visit(ParsedFile {
             tree: finished,

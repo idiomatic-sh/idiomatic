@@ -32,7 +32,7 @@ use crate::walk::interface::{
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 
 /// Builds a single measurement count entry for `Instruments::leave`.
 const fn count_metric(name: CountName, value: CountAmount) -> [MeasurementCount; 1] {
@@ -289,6 +289,27 @@ where
         symbols: &mut Symbols,
         consume: &mut impl NumberedConsumer,
     ) -> Result<(), WalkError> {
+        let result = self.walk_file(visit, symbols, consume);
+        self.tree.clear();
+        result
+    }
+}
+
+impl<W, I, D, S: SymbolTable + Send + Sync + 'static, Trees> TypedWalkReader<'_, W, I, D, S, Trees>
+where
+    Trees: ryo_tree::trees::interface::TreesServicePort,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    I: Instruments,
+{
+    /// The engine trims tree buffers after each typed visit. Erased readers own
+    /// their tree until the caller releases it or the next writer resets it.
+    fn walk_file(
+        &mut self,
+        visit: VisitRequest<'_>,
+        symbols: &mut Symbols,
+        consume: &mut impl NumberedConsumer,
+    ) -> Result<(), WalkError> {
         let VisitRequest {
             request,
             naming,
@@ -355,7 +376,6 @@ where
             (outcome, state.elements, state.visits)
         };
 
-        self.tree.clear();
         self.scratch.reset_after_file();
         shrink_reader_buffers(&mut self.words, &mut self.notes);
         self.walk.dictionaries.clear(&mut self.fact_words);
@@ -408,6 +428,10 @@ where
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments,
 {
+    fn release_tree(&mut self) {
+        self.tree = self.walk.trees.empty();
+    }
+
     fn visit(
         &mut self,
         visit: VisitRequest<'_>,
@@ -415,7 +439,7 @@ where
         consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
     ) -> Result<(), WalkError> {
         let mut adapter = ClosureConsumer(consume);
-        TypedReader::visit(self, visit, symbols, &mut adapter)
+        self.walk_file(visit, symbols, &mut adapter)
     }
 }
 

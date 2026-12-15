@@ -3,13 +3,13 @@
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{WalkError, WalkRequest};
 
-struct Unbound;
+struct Unbound<Tree>(Tree);
 
-impl WalkUseCase for Unbound {
+impl<Tree:ryo_language::TreeRead> WalkUseCase for Unbound<Tree> {
     fn walk(
         &mut self,
         _: WalkRequest<'_>,
-        _: &mut ryo_language::FileTreeWriter<'_, instrumentation::Off>,
+        _: &mut Tree,
     ) -> Result<(), WalkError> {
         Ok(())
     }

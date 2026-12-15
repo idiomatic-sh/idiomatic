@@ -8,7 +8,7 @@ use ryo_relations::{
     },
     terms::types::Symbol,
 };
-use ryo_table::{ByteSpan, CellKind, Half, Offset};
+use ryo_table::table::types::{ByteSpan, CellKind, Half, Offset};
 
 /// Maps a `CellKind` to its stable numeric tag word.
 fn kind_word(kind: CellKind) -> NoteWord {
