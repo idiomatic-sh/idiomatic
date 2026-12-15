@@ -29,6 +29,7 @@ impl Linter<()> {
         languages: LanguageRegistrations<
             InstrumentsOff,
             impl ryo_language::Dictionaries<Instruments = InstrumentsOff>,
+            impl ryo_tree::trees::interface::TreesServicePort,
         >,
         pool: WorkerPool<S>,
         cache: C,
@@ -44,7 +45,11 @@ impl Linter<()> {
     /// session `report` sink.
     #[must_use = "invoke lint() on the constructed Linter"]
     pub fn instrumented<C, K, R, S>(
-        languages: LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>>,
+        languages: LanguageRegistrations<
+            K,
+            impl ryo_language::Dictionaries<Instruments = K>,
+            impl ryo_tree::trees::interface::TreesServicePort,
+        >,
         pool: WorkerPool<S>,
         cache: C,
         report: R,
@@ -79,6 +84,7 @@ impl Runner<()> {
         languages: LanguageRegistrations<
             InstrumentsOff,
             impl ryo_language::Dictionaries<Instruments = InstrumentsOff>,
+            impl ryo_tree::trees::interface::TreesServicePort,
         >,
         pool: WorkerPool<S>,
         memory: MemoryBudget,
@@ -93,7 +99,11 @@ impl Runner<()> {
     /// recording instrumentation points on the registration bundle's kit.
     #[must_use = "invoke run() on the constructed Runner"]
     pub fn instrumented<K, S>(
-        languages: LanguageRegistrations<K, impl ryo_language::Dictionaries<Instruments = K>>,
+        languages: LanguageRegistrations<
+            K,
+            impl ryo_language::Dictionaries<Instruments = K>,
+            impl ryo_tree::trees::interface::TreesServicePort,
+        >,
         pool: WorkerPool<S>,
         memory: MemoryBudget,
     ) -> Runner<impl RunEntryServicePort>

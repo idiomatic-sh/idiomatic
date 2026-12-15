@@ -235,9 +235,8 @@ fn clean_sample_for(name: &str) -> (&'static str, &'static [u8]) {
 #[test]
 fn all_registered_languages_report_complete_fills_on_clean_syntax() {
     use ryo_language::{
-        ByteSlice, FieldRequest, FileId, FileTrees as _, FillCompleteness, LanguageNaming,
-        NoteRequest, SourcePath, Symbols, SyntaxCompleteness, VisitRequest, WalkRequest,
-        WordRequest,
+        ByteSlice, FieldRequest, FileId, FillCompleteness, LanguageNaming, NoteRequest, SourcePath,
+        Symbols, SyntaxCompleteness, VisitRequest, WalkRequest, WordRequest,
     };
 
     let registered = LanguageRegistry::new(
@@ -252,7 +251,6 @@ fn all_registered_languages_report_complete_fills_on_clean_syntax() {
         let lang_name: &str = connection.name().as_ref();
         let (path, source) = clean_sample_for(lang_name);
         let mut reader = connection.walk().open();
-        let mut tree = registered.trees.empty();
         let mut symbols = Symbols::default();
         let mut saw_visit = false;
         let visit_req = VisitRequest {
@@ -267,7 +265,7 @@ fn all_registered_languages_report_complete_fills_on_clean_syntax() {
             words: WordRequest::Unwanted,
         };
         reader
-            .visit(visit_req, &mut tree, &mut symbols, &mut |file, _| {
+            .visit(visit_req, &mut symbols, &mut |file, _| {
                 saw_visit = true;
                 assert_eq!(
                     file.completeness.syntax,

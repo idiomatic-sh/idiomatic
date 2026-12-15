@@ -15,21 +15,25 @@ pub(crate) enum QueryCommand {
 }
 
 /// Dispatches `query` subcommands using the pre-built process edge.
-pub(crate) struct QueryDispatcher<'a, I, R, Words> {
+pub(crate) struct QueryDispatcher<'a, I, R, Words, Trees> {
     /// Edge holding root, skips, worker count, render, registered languages, and kit.
-    edge: &'a crate::edge::Edge<I, R, Words>,
+    edge: &'a crate::edge::Edge<I, R, Words, Trees>,
 }
 
-impl<'a, I, R, Words> QueryDispatcher<'a, I, R, Words> {
+impl<'a, I, R, Words, Trees> QueryDispatcher<'a, I, R, Words, Trees> {
     /// Creates a `query` dispatcher bound to `edge`.
     #[must_use = "invoke run() on QueryDispatcher"]
-    pub(crate) fn new(edge: &'a crate::edge::Edge<I, R, Words>) -> Self {
+    pub(crate) fn new(edge: &'a crate::edge::Edge<I, R, Words, Trees>) -> Self {
         Self { edge }
     }
 }
 
-impl<I: instrumentation::Instruments, R: Render, Words: ryo_language::Dictionaries<Instruments = I>>
-    QueryDispatcher<'_, I, R, Words>
+impl<
+    I: instrumentation::Instruments,
+    R: Render,
+    Words: ryo_language::Dictionaries<Instruments = I>,
+    Trees: ryo_tree::trees::interface::TreesServicePort,
+> QueryDispatcher<'_, I, R, Words, Trees>
 {
     /// Runs one `query` command with the dispatcher's edge.
     pub(crate) fn run(&self, command: QueryCommand) -> crate::outcome::Outcome {
