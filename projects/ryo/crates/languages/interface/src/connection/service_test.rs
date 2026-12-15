@@ -13,7 +13,7 @@ use super::{
     service::ConnectionService,
     types::{
         Coverage, FactAnswer, FileColumn, FileCompleteness, FileRelation, FileRows, Fill,
-        FillCompleteness, FillExtent, NamedRequest, RenderSupport,
+        FillCompleteness, FillExtent, NamedRequest,
     },
 };
 use crate::DiagnosticRows as _;
@@ -355,27 +355,17 @@ macro_rules! no_fillers_except_token_link_group {
 }
 
 impl<I: Instruments, D: crate::Dictionaries> SyntaxRenderer<MockWalk<I, D>> for MockWalk<I, D> {
-    const SUPPORT: RenderSupport = RenderSupport::Supported;
-
-    fn renderer(worker: &Self) -> &Self {
-        worker
-    }
-    fn render(
-        &self,
-        file: &mut MockState,
-        request: RenderRequest<'_>,
-        words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
+    const RENDER: Option<crate::SyntaxWriter<Self>> = Some(|worker, file, request, words| {
         file.seen_renders.push(request.node);
         match u32::from(request.node) {
             0_u32 => Ok(RenderOutcome::Rendered(
-                self.1.intern(words, TextBytes::from(&b"rendered"[..])),
+                worker.1.intern(words, TextBytes::from(&b"rendered"[..])),
             )),
             1_u32 => Ok(RenderOutcome::NotApplicable),
             2_u32 => Ok(RenderOutcome::Unsupported(RenderReason::from(7_u8))),
             _ => Err(WalkError::Library),
         }
-    }
+    });
 }
 
 impl<I: Instruments, D: crate::Dictionaries> Fillers for MockWalk<I, D> {

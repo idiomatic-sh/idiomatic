@@ -240,7 +240,10 @@ where
         self.walk.recognizes(path)
     }
     fn render_support(&self) -> RenderSupport {
-        <W::Worker as Fillers>::Renderer::SUPPORT
+        match <W::Worker as Fillers>::Renderer::RENDER {
+            Some(_) => RenderSupport::Supported,
+            None => RenderSupport::Unsupported,
+        }
     }
     fn skips(&self) -> &'static [SkippedDirectory] {
         self.walk.skips()

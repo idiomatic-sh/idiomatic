@@ -37,24 +37,17 @@ macro_rules! filler_methods {
 /// `ProviderFactSource` wrapper enforces a single uniform `RenderOutcome::Unsupported` response without
 /// per-adapter boilerplate or `NotApplicable`/`Unsupported` drift.
 pub trait SyntaxRenderer<W: Fillers + ?Sized>: Send + Sync {
-    /// Static rendering support declared by this renderer.
-    const SUPPORT: super::types::RenderSupport;
-
-    /// Borrow the worker-owned renderer selected for this provider.
-    fn renderer(worker: &W) -> &Self;
-
-    /// Renders one requested node in the given syntax context into `words`.
-    ///
-    /// # Errors
-    ///
-    /// Returns `WalkError` if rendering fails due to a parser or language refusal.
-    fn render(
-        &self,
-        file: &mut W::File<'_>,
-        request: RenderRequest<'_>,
-        words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError>;
+    /// Provider method, when this worker implements syntax rendering.
+    const RENDER: Option<SyntaxWriter<W>>;
 }
+
+/// Render a single node using the worker's configured readers.
+pub type SyntaxWriter<W> = fn(
+    &W,
+    &mut <W as Fillers>::File<'_>,
+    RenderRequest<'_>,
+    &mut Dictionary,
+) -> Result<RenderOutcome, WalkError>;
 
 /// Marker [`SyntaxRenderer`] for languages that do not implement syntax rendering.
 ///

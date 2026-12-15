@@ -53,8 +53,8 @@ use ryo_language::walk::interface::SyntaxReadServicePort as _;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness,
-    FillExtent, Fillers, KindBits, RelationsItem, RenderOutcome, RenderRequest, Rows,
-    SyntaxCompleteness, TextCarriage, WalkVocabulary,
+    FillExtent, Fillers, KindBits, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
+    WalkVocabulary,
 };
 use ryo_language::{
     Count, CountName, Expansions, FieldRequest, FileRelation, FileTreeWriter, FixedNames,
@@ -957,21 +957,12 @@ impl<
     Voc: crate::domain::model_names::interface::NameBatchServicePort,
 > ryo_language::SyntaxRenderer<PythonWalk<I, R, U, Voc>> for PythonWalk<I, R, U, Voc>
 {
-    const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
-
-    fn renderer(worker: &Self) -> &Self {
-        worker
-    }
-    fn render(
-        &self,
-        file: &mut DirectFile<'_, I>,
-        request: RenderRequest<'_>,
-        words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(self
-            .renderer
-            .render_file(&file.indexed.syntax, &request, words))
-    }
+    const RENDER: Option<ryo_language::SyntaxWriter<Self>> =
+        Some(|worker, file, request, words| {
+            Ok(worker
+                .renderer
+                .render_file(&file.indexed.syntax, &request, words))
+        });
 }
 
 impl<
@@ -1113,30 +1104,12 @@ where
     F: FormatSyntaxOutboundPort,
     L: LiteralExpressionOutboundPort,
 {
-    const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
-
-    fn renderer(worker: &Self) -> &Self {
-        worker
-    }
-    fn render(
-        &self,
-        file: &mut PythonWalkFile<
-            '_,
-            WalkNotes<N, E>,
-            B,
-            F,
-            L,
-            I,
-            <PythonSemantics as SemanticProvider<I>>::Builder,
-            <PythonSemantics as SemanticProvider<I>>::Nodes,
-        >,
-        request: RenderRequest<'_>,
-        words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        let renderer = &self.direct().renderer;
-        let target = IndexedGuard::from(file);
-        Ok(renderer.render_file(&target.syntax, &request, words))
-    }
+    const RENDER: Option<ryo_language::SyntaxWriter<Self>> =
+        Some(|worker, file, request, words| {
+            let renderer = &worker.direct().renderer;
+            let target = IndexedGuard::from(file);
+            Ok(renderer.render_file(&target.syntax, &request, words))
+        });
 }
 
 impl<
