@@ -918,7 +918,9 @@ fn pipeline_retains_slot_order_and_reports_the_publication_decision() {
         projects: ProjectHasher::new(rec.clone()),
         scopes: ScopeHasher::new(rec.clone()),
     };
-    let parts = PipelineParts::<MatrixEnv<CorpusFake, _, SchedulerFake>> {
+    let parts = super::interface::PipelineInputs::<
+        PipelineParts<MatrixEnv<CorpusFake, _, SchedulerFake>>,
+    > {
         scan: MatrixScan {
             scans: Arc::new(AtomicUsize::new(0_usize)),
             action: MatrixScanAction::Deliver,
