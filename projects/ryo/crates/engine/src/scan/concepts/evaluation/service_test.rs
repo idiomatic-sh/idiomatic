@@ -45,7 +45,7 @@ use ryo_language::{
     Bytes, FilePath, FileProject, LanguageNaming, NoteRequest, ObservedEntries, ObservedEntryState,
     ProjectSearchScope, RootPath, SourcePath, SymbolTableService,
 };
-use ryo_operators::run::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     FileBuffers, HostedNumber, OperatorFault, PlanInputs, PlanNodeId, PreparedProgram, Resources,
     RuleOrdinal, Run,

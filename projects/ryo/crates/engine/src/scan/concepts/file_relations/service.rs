@@ -18,7 +18,7 @@ use crate::scan::types::{ExecutablePermission, FileBytes, FileRead, HostSource, 
 use rustc_hash::FxHashMap;
 use ryo_language::{FileRelation, FileRows, NamedRequest};
 use ryo_operators::FileBuffers;
-use ryo_operators::run::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_relations::{
     DIAGNOSTIC_BASE,
     catalog::interface::Catalog,

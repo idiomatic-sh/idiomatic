@@ -45,7 +45,7 @@ use crate::screen::types::Verdict;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{Bytes, FileProject, ManifestText, SyntaxCompleteness};
-use ryo_operators::run::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{FileBuffers, NativeExtent, PrefixPassInput, RelationInput};
 use ryo_relations::{
     catalog::types::{Expansions, FactForm, NodeExtent, Relation, RowScope, TreeReading},

@@ -127,7 +127,7 @@ impl<S: Tables, I> Drop for FileHandover<'_, S, I> {
 
 impl<'a, S, N> WorkerTransfer<'a, S, N>
 where
-    S: ryo_operators::run::interface::WorkerWriteServicePort,
+    S: ryo_operators::worker_write::interface::WorkerWriteServicePort,
     N: CarryNumbers,
 {
     /// Bind the worker resources once for the tables produced by this source.

@@ -23,7 +23,7 @@ use crate::scan::errors::FileRefusal;
 use crate::scan::types::{BindingLayout, ScanFile};
 use crate::screen::types::Verdict;
 use rustc_hash::FxHashSet;
-use ryo_operators::run::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{
     catalog::types::{FactForm, Relation, RowScope},

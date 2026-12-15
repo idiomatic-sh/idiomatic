@@ -20,7 +20,7 @@ use ryo_language::{
     ObservedEntryState, ProjectAnswer, ProjectEntries, ProjectSearchScope, ProjectToRead, Refused,
     RootPath, SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
-use ryo_operators::run::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_relations::{
     CatalogService, catalog::types::Relation, cells::types::FileId,
     description::types::KindVocabularies,

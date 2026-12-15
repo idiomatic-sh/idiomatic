@@ -88,18 +88,20 @@ impl<S: Tables> FileBuffers<S> {
     ///
     /// Even with the write port in scope callers cannot rebind a validated fill.
     /// ```compile_fail,E0599
-    /// use ryo_operators::{FileBuffers, run::interface::WorkerWriteServicePort};
+    /// use ryo_operators::{FileBuffers, worker_write::interface::WorkerWriteServicePort};
     /// use ryo_table::{worker_tables::interface::WorkerTablesServicePort, table::types::WordMap};
     /// fn rebind<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, slot: &S::Validated, map: WordMap) {
     ///     worker.writes().bind_words(slot, map);
     /// }
     /// ```
-    pub fn writes(&mut self) -> impl super::interface::WorkerWriteServicePort<Store = S> + '_ {
+    pub fn writes(
+        &mut self,
+    ) -> impl crate::worker_write::interface::WorkerWriteServicePort<Store = S> + '_ {
         &mut self.store
     }
 }
 
-impl<'loan, S: Tables> super::interface::WorkerWriteServicePort for &'loan mut S {
+impl<'loan, S: Tables> crate::worker_write::interface::WorkerWriteServicePort for &'loan mut S {
     type Store = S;
     fn prepare(&mut self, shape: &Shape) -> S::Prepared {
         S::prepare(self, shape)
