@@ -25,8 +25,10 @@ use ryo_query::outbound::scheduler::factory::SharedPoolConnection;
 use ryo_query::outbound::scheduler::types::WorkersAsked;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::ffi::OsStr;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;

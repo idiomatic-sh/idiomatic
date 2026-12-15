@@ -1,6 +1,6 @@
 //! The UI runner: every pass case under `tests/ui` compiles, then every compile-fail case fails with the errors it records.
 
-use trybuild::TestCases;
+use ::trybuild::TestCases;
 
 #[test]
 fn ui() {

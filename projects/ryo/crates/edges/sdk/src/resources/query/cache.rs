@@ -1,8 +1,6 @@
 //! `query cache`: caller-chosen findings stores for [`crate::query::Linter`].
 pub use crate::domain::cache::types::KeptRun;
 
-
-
 pub(crate) mod composition;
 pub(crate) mod connections;
 pub(crate) mod constants;

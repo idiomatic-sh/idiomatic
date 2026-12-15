@@ -728,14 +728,7 @@ macro_rules! decoded_manifest_rows {
                 .project(&request, &mut symbols, &mut rows)
                 .map_err(|error| error.to_string())?;
             rows.drain_into(&mut out);
-            let answer = $decode(
-                &out,
-                &symbols,
-                &paths,
-                &loaded.file_bytes,
-                "",
-                relation,
-            );
+            let answer = $decode(&out, &symbols, &paths, &loaded.file_bytes, "", relation);
             if answer.is_empty()
                 || out.rows.len() != 1
                 || out.partials.keys().any(|key| *key != relation)
