@@ -1,5 +1,5 @@
 //! Verify a restored graph against the captured prefix output.
-use super::prefix::{PrefixTarget, activate_prefix, compile_prefix, prefix_fixture};
+use super::prefix::{self, PrefixTarget};
 use crate::builder::Work;
 use crate::fixtures::{Oracle, Services};
 use crate::tables::{Store, TestTable};
@@ -42,7 +42,7 @@ impl<
         kit: ((RecordingKit, Words, (Tree, Bind)), F),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let ((kit, dictionaries, (file, bind)), snapshots) = kit;
-        let (input, expected) = prefix_fixture(
+        let (input, expected) = prefix::prefix_fixture(
             capture,
             <Self as ReplayCase<RecordingKit, ((RecordingKit, Words, (Tree, Bind)), F)>>::OPERATION,
         )?;
@@ -51,8 +51,9 @@ impl<
         let observer = kit.at_point(T::POINT);
         let services = bind(observer.clone(), &file, dictionaries.clone());
         let file_tree = (file, services);
-        let work = compile_prefix(file_tree, dictionaries.clone(), &input, observer.clone())
-            .map_err(fixtures::err)?;
+        let work =
+            prefix::compile_prefix(file_tree, dictionaries.clone(), &input, observer.clone())
+                .map_err(fixtures::err)?;
         Ok(Preparation {
             prepared: (work, snapshots(observer)),
             expected,
@@ -61,7 +62,7 @@ impl<
     fn run((work, snapshots): &mut Self::Prepared) -> Self::Output<'_> {
         let snapshot = snapshots.snapshot_prepared(&work.plan);
         work.plan = snapshots.restore_prepared(snapshot)?;
-        activate_prefix(work);
+        prefix::activate_prefix(work);
         Ok(builder::execute(work))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
