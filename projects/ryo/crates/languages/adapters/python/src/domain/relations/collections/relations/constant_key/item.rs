@@ -36,12 +36,7 @@ impl<I, G, K> ConstantKeyItem<I, G, K> {
 
 /// Says the relation is read only in part when the parser did not read the whole file: a constant may be missing.
 fn told_incomplete(
-    file: &PythonFile<
-        '_,
-        impl ryo_language::Instruments,
-        impl crate::domain::model_view::interface::BuildModel,
-        impl crate::domain::node::interface::NodeServicePort,
-    >,
+    file: &PythonFile<'_, impl crate::domain::model_view::interface::BuildModel>,
     rows: &mut impl ryo_language::Rows<ryo_language::ConstantKeyRow>,
 ) {
     if file.syntax.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
@@ -79,12 +74,7 @@ impl<I, G: crate::domain::node::interface::NodeServicePort, K: KeyFactsServicePo
     /// constants are keyed whole, once, by the first fill that asks, whole or by key.
     fn keyed_constants(
         &self,
-        file: &mut PythonFile<
-            '_,
-            impl ryo_language::Instruments,
-            impl crate::domain::model_view::interface::BuildModel,
-            impl crate::domain::node::interface::NodeServicePort,
-        >,
+        file: &mut PythonFile<'_, impl crate::domain::model_view::interface::BuildModel>,
         words: &mut ryo_language::Dictionary,
     ) -> KeyTableState {
         if file.analysed.keys == PartState::Pending {

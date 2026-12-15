@@ -159,7 +159,6 @@ where
             crate::domain::raw_format::factory::new,
             crate::domain::literal_expression_parsing::factory::new,
             crate::domain::standard_format_spec::factory::new,
-            crate::domain::type_facts::factory::new,
             crate::domain::expression_fields::factory::new,
             crate::domain::node_fields::factory::new,
             crate::domain::string_annotations::factory::new,
@@ -374,27 +373,21 @@ where
     Q: ryo_language::TreeLookup,
 {
     let kit = model.instruments.clone();
-    let (bindings, keyed) = semantic_rows(
-        spelling.clone(),
-        nodes,
-        Arc::clone(&lexical),
-        model.names,
-        model,
-    );
-    let links = crate::domain::token_links::factory::new(kit.clone());
-    let layout = || crate::domain::layout_facts::factory::new(nodes, links.clone(), kit.clone());
-    let children = || crate::domain::node_categories::factory::new(kit.clone());
-    let vocabulary = spelling.clone();
-    let arguments = || CallArgumentWriter::new(vocabulary.clone(), nodes, kit.clone());
-    let evaluation = crate::domain::annotation_evaluation::factory::new(nodes, kit.clone());
-    let syntax = crate::domain::semantic_syntax::factory::new(spelling.clone(), nodes, kit.clone());
-    let shapes = crate::domain::expression_shapes::factory::new(nodes, kit.clone());
-    let types = crate::domain::expression_types::factory::new(spelling.clone(), nodes, kit.clone());
-    let numbers = crate::domain::constant_numbers::factory::new(kit.clone());
-    let keys =
-        crate::domain::key_facts::factory::new(spelling.clone(), nodes, numbers, kit.clone());
     let words = || spelling.clone();
     let kit_copy = || kit.clone();
+    let facts = crate::domain::type_facts::factory::new(nodes, kit_copy());
+    let (bindings, keyed) = semantic_rows(words(), nodes, Arc::clone(&lexical), model.names, model);
+    let links = crate::domain::token_links::factory::new(kit_copy());
+    let layout = || crate::domain::layout_facts::factory::new(nodes, links.clone(), kit_copy());
+    let children = || crate::domain::node_categories::factory::new(kit_copy());
+    let vocabulary = words();
+    let arguments = || CallArgumentWriter::new(vocabulary.clone(), nodes, kit_copy());
+    let evaluation = crate::domain::annotation_evaluation::factory::new(nodes, kit_copy());
+    let syntax = crate::domain::semantic_syntax::factory::new(words(), nodes, kit_copy());
+    let shapes = crate::domain::expression_shapes::factory::new(nodes, kit_copy());
+    let types = crate::domain::expression_types::factory::new(words(), nodes, kit_copy());
+    let numbers = crate::domain::constant_numbers::factory::new(kit_copy());
+    let keys = crate::domain::key_facts::factory::new(words(), nodes, numbers, kit_copy());
     let binding = || Arc::clone(&bindings);
     let key = || Arc::clone(&keyed);
     let names = || Arc::clone(&lexical);
@@ -427,7 +420,7 @@ where
         binding_shadow: rows::binding_shadow::factory::new(kit_copy(), binding(), key()),
         constant_key: rows::constant_key::factory::new(kit_copy(), nodes, keys),
         expression_shape: rows::expression_shape::factory::new(shape_facts, kit_copy(), shapes),
-        expression_type: rows::expression_type::factory::new(kit_copy(), types),
+        expression_type: rows::expression_type::factory::new(kit_copy(), types, facts),
         function: rows::function::factory::new(words(), kit_copy(), nodes),
         inherits: rows::inherits::factory::new(words(), kit_copy(), nodes),
         lookup_scope: rows::lookup_scope::factory::new(kit_copy(), bindings, key()),

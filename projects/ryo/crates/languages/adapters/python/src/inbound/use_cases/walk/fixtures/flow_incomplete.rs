@@ -39,7 +39,6 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
         let mut file = crate::inbound::use_cases::walk::use_case::DirectFile {
             indexed: PythonFile {
                 builder: &walk.ports.builder,
-                types: &walk.ports.types,
                 syntax: SyntaxFile {
                     table: view.table,
                     nodes: view.tree.nodes,

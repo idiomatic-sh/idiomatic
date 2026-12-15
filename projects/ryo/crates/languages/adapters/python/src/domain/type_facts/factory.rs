@@ -1,10 +1,10 @@
-//! Construct the type facts component for one worker.
-
-/// Bind expressions to the worker's syntax reader.
-pub(crate) const fn new<I, G>(nodes: G, kit: I) -> super::service::TypeFactsService<I, G>
-where
-    I: ryo_language::Instruments,
-    G: crate::domain::node::interface::NodeServicePort,
-{
+//! Bind syntax-based expression classification to the file worker.
+use super::interface::TypeFactsServicePort;
+use crate::domain::node::interface::NodeServicePort;
+/// Retain the selected graph reader and recorder for each expression request.
+pub(crate) fn new(
+    nodes: impl NodeServicePort + Send + Sync + 'static,
+    kit: impl ryo_language::Instruments,
+) -> impl TypeFactsServicePort + Send + Sync + 'static {
     super::service::TypeFactsService::new(nodes, kit)
 }

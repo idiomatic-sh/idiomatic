@@ -77,7 +77,6 @@ pub(crate) fn new<
     RawFactory,
     ParseFactory,
     FstringsFactory,
-    TypesFactory,
     ChildFactory,
     FieldsFactory,
     AnnotationsFactory,
@@ -177,7 +176,6 @@ where
         RawFactory,
         ParseFactory,
         FstringsFactory,
-        TypesFactory,
         ChildFactory,
         FieldsFactory,
         AnnotationsFactory,
@@ -239,7 +237,6 @@ where
         + Send
         + Sync
         + 'static,
-    TypesFactory: FnOnce(G, I) -> crate::domain::type_facts::service::TypeFactsService<I, G>,
     ChildFactory: FnOnce(I) -> Children,
     FieldsFactory: FnOnce(I, Children) -> Fields,
     AnnotationsFactory: FnOnce(
@@ -321,7 +318,6 @@ where
         raw,
         parse,
         fstrings,
-        types,
         children,
         fields,
         annotations,
@@ -377,7 +373,6 @@ where
         literal_parses: parse(lookup, words(), nodes, kit()),
         fstrings: fstrings(words(), nodes, spec_facts(nodes, kit()), kit()),
         direct,
-        types: types(nodes, kit()),
         language: language(kit()),
         settings,
         syntax: parser(settings, kit(), projection, nodes, annotations),

@@ -8,11 +8,9 @@ use ryo_language::{FileColumns, FileId};
 /// One walked file as the fillers read it: its syntax in place, the language version it is read under, and its semantic model,
 /// built by the first fill that needs it.
 #[derive(Debug)]
-pub(crate) struct PythonFile<'f, I, M, G> {
+pub(crate) struct PythonFile<'f, M> {
     /// Lazy semantic builder lent by the linked walk.
     pub(crate) builder: &'f M,
-    /// Whole-file expression types.
-    pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I, G>,
     /// The file tree, the typed node of each syntax node and the text.
     pub(crate) syntax: SyntaxFile<'f>,
     /// The language version the file is read under.
@@ -29,11 +27,9 @@ pub(crate) struct PythonFile<'f, I, M, G> {
 
 /// One walked file paired with the walk's borrowed ports (composed once at link time).
 #[derive(Debug)]
-pub(crate) struct PythonWalkFile<'f, N, B, F, L, I, M, G> {
+pub(crate) struct PythonWalkFile<'f, N, B, F, L, M, G> {
     /// Lazy semantic builder lent by the linked walk.
     pub(crate) builder: &'f M,
-    /// Whole-file expression types.
-    pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I, G>,
     /// Finalized engine node table.
     pub(crate) table: &'f FileColumns,
     /// Stripped syntax AST lent for the duration of the visit.

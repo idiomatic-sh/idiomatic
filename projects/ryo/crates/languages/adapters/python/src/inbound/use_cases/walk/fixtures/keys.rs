@@ -233,7 +233,6 @@ fn check_class_refusal(relation: Relation, reason: &str) {
             let mut file = DirectFile {
                 indexed: PythonFile {
                     builder: &walk.ports.builder,
-                    types: &walk.ports.types,
                     syntax: SyntaxFile {
                         table: view.table,
                         nodes: view.tree.nodes,

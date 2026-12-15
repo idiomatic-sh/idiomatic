@@ -1,7 +1,7 @@
 //! The `type_facts` service's cases: the basic type of each expression statement of a source.
 
-use super::interface::TypeFacts as _;
-use super::service::TypeFactsService;
+use super::interface::TypeFactsServicePort;
+
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
@@ -47,7 +47,7 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut types = Vec::new();
-        TypeFactsService::new(NodeService, crate::fixtures::contract::QuietKit)
+        super::factory::new(NodeService, crate::fixtures::contract::QuietKit)
             .resolutions(file, &mut types);
         for numbered in NodeService.typed_nodes(file) {
             if let AnyNodeRef::StmtExpr(statement) = numbered.node
@@ -62,7 +62,42 @@ fn subject(source: Input) -> &'static str {
     Box::leak(shown.join("|").into_boxed_str())
 }
 
+/// Statements have no value, while the expression nested in the statement does.
+fn check(service: &impl TypeFactsServicePort) {
+    use crate::domain::expression_types::types::{BasicType, Resolution};
+    use crate::domain::nodes::types::Node;
+    use crate::fixtures::contract::QuietKit;
+    let source = "1\n";
+    let parsed = ruff_python_parser::parse_unchecked(
+        source,
+        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
+    );
+    let table =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let walked = crate::fixtures::syntax_files::SyntaxFixture::new(source, parsed.syntax(), table);
+    let file = walked.file();
+    let integer = Resolution::Atom(BasicType::Integer);
+    let float = Resolution::Atom(BasicType::Float);
+    let literal = file
+        .nodes
+        .iter()
+        .copied()
+        .find(|node| node.as_expr_ref().is_some())
+        .expect("literal");
+    assert_eq!(service.resolution(literal, &[]), integer);
+    assert_eq!(service.union(integer.clone(), float.clone()), float);
+    assert_eq!(service.binary(Node::Div, &integer, &integer), float);
+    let expected = vec![Resolution::Unknown, Resolution::Unknown, integer];
+    let mut actual = Vec::new();
+    assert_ne!(actual, expected);
+    service.resolutions(&file, &mut actual);
+    assert_eq!(actual, expected);
+}
 #[test]
 fn succeeds() {
+    check(&super::factory::new(
+        crate::domain::node::factory::new(),
+        crate::fixtures::contract::QuietKit,
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

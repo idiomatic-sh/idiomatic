@@ -148,11 +148,6 @@ pub(crate) struct WalkPorts<
     pub(crate) direct: PythonWalk<I, R, U, Voc, Y, Render>,
     /// Lazy semantic stages selected by the provider.
     pub(crate) builder: <PythonSemantics as SemanticProvider<I>>::Builder,
-    /// Whole-file expression types.
-    pub(crate) types: crate::domain::type_facts::service::TypeFactsService<
-        I,
-        <PythonSemantics as SemanticProvider<I>>::Nodes,
-    >,
     /// Native file recognition, bound at provider construction.
     pub(crate) language: A,
     /// The settings the files are read under.
@@ -578,8 +573,6 @@ where
                 typed: std::cell::OnceCell::new(),
                 builder: &provider.ports.builder,
 
-                types: &provider.ports.types,
-
                 notes: &provider.ports.notes,
                 brace_format: &provider.ports.brace_format,
                 format_syntax: &provider.ports.format_syntax,
@@ -641,9 +634,7 @@ pub(crate) const fn fixed_names() -> crate::types::FixedCatalog {
     }
 }
 
-impl<I: Instruments, M: BuildModel<Instruments = I>, G> SemanticsAccess
-    for PythonFile<'_, I, M, G>
-{
+impl<M: BuildModel> SemanticsAccess for PythonFile<'_, M> {
     type Builder = M;
     fn semantics(&mut self, part: ModelPart) -> ModelRead<'_> {
         let tree = self.syntax.tree;
@@ -700,7 +691,6 @@ impl<'a, N, B, F, L, I>
             B,
             F,
             L,
-            I,
             <PythonSemantics as SemanticProvider<I>>::Builder,
             <PythonSemantics as SemanticProvider<I>>::Nodes,
         >,
@@ -715,7 +705,6 @@ where
             B,
             F,
             L,
-            I,
             <PythonSemantics as SemanticProvider<I>>::Builder,
             <PythonSemantics as SemanticProvider<I>>::Nodes,
         >,
@@ -732,7 +721,6 @@ where
             });
         let file = PythonFile {
             builder: source.builder,
-            types: source.types,
             syntax: SyntaxFile {
                 table: source.table,
                 nodes: index.nodes.get(..own).unwrap_or_default(),
@@ -1162,7 +1150,6 @@ where
         B,
         F,
         L,
-        I,
         <PythonSemantics as SemanticProvider<I>>::Builder,
         <PythonSemantics as SemanticProvider<I>>::Nodes,
     >

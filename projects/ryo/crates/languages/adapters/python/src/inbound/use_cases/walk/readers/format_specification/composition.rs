@@ -44,12 +44,7 @@ where
     /// Writes `format-specification` rows for `file` into `rows`.
     pub(crate) fn fill_spec(
         &self,
-        file: &mut PythonFile<
-            '_,
-            impl ryo_language::Instruments,
-            impl crate::domain::model_view::interface::BuildModel,
-            impl NodeServicePort,
-        >,
+        file: &mut PythonFile<'_, impl crate::domain::model_view::interface::BuildModel>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatSpecificationRow>,
     ) {

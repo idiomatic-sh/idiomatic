@@ -39,11 +39,8 @@ impl From<PythonPoint> for PointName {
 /// The indexed view shared by direct reads and the lazy walk.
 pub(crate) type IndexedFile<'f, I> = crate::domain::relations::types::PythonFile<
     'f,
-    I,
     <PythonSemantics as SemanticProvider<I>>::Builder,
-    <PythonSemantics as SemanticProvider<I>>::Nodes,
 >;
-
 /// The worker's readers for indexed files and lazy walk views.
 pub(crate) struct PythonWalk<
     I: ryo_language::Instruments,

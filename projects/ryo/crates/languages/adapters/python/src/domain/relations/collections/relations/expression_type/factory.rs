@@ -4,6 +4,7 @@
 pub(crate) fn new<I, W>(
     instruments: I,
     writer: W,
+    types: impl crate::domain::type_facts::interface::TypeFactsServicePort + Send + Sync + 'static,
 ) -> impl for<'a> ryo_language::KeyedFillItem<
     Instruments = I,
     Relation = ryo_language::ExpressionType,
@@ -18,5 +19,5 @@ where
         + Sync
         + 'static,
 {
-    super::item::ExpressionTypeItem::new(instruments, writer)
+    super::item::ExpressionTypeItem::new(instruments, writer, types)
 }

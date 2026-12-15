@@ -4,7 +4,7 @@ use super::interface::ExpressionTypesServicePort;
 use super::types::{BasicType, Resolution};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
-use crate::domain::type_facts::interface::TypeFacts as _;
+use crate::domain::type_facts::interface::TypeFactsServicePort as _;
 use crate::fixtures::contracts::Projected;
 
 /// Query for union or binary operator type inference.
@@ -73,7 +73,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Exercise the same type algebra the file pass applies to branches and operators.
 fn subject(ask: Input) -> Value {
-    let types = crate::domain::type_facts::service::TypeFactsService::new(
+    let types = crate::domain::type_facts::factory::new(
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,
     );

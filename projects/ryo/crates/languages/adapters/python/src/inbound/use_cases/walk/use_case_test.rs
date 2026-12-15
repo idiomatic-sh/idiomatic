@@ -1053,7 +1053,6 @@ fn projected_demands_and_selected_import_reader() {
         let mut file = crate::inbound::use_cases::walk::use_case::DirectFile {
             indexed: crate::domain::relations::types::PythonFile {
                 builder: &walk.ports.builder,
-                types: &walk.ports.types,
                 syntax: *syntax,
                 target,
                 model: &mut scratch.file.model,
@@ -1174,7 +1173,6 @@ fn indexed_views_share_analysis_and_materialize_once() -> Result<Value, Failure>
                     B,
                     F,
                     L,
-                    QuietKit,
                     <PythonSemantics as SemanticProvider<QuietKit>>::Builder,
                     <PythonSemantics as SemanticProvider<QuietKit>>::Nodes,
                 >,

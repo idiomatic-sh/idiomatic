@@ -6,7 +6,7 @@ use crate::domain::nodes::types::Node;
 use ruff_python_ast::AnyNodeRef;
 
 /// The `type_facts` concept interface.
-pub(crate) trait TypeFacts {
+pub(crate) trait TypeFactsServicePort {
     /// Combine branch results while preserving known subtype relationships.
     fn union(&self, left: Resolution, right: Resolution) -> Resolution;
     /// Infer a result for the supported binary operations.

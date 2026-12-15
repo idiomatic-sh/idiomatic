@@ -2,7 +2,7 @@
 //! own syntax and the types of its operands: a literal's from its payload, a display's and a comprehension's from what it
 //! builds, an operation's from Python's numeric tower, a conditional's and a boolean operation's as the union of its branches.
 
-use super::interface::TypeFacts;
+use super::interface::TypeFactsServicePort;
 use crate::domain::expression_types::constants::literal_type;
 
 use crate::domain::literal_facts::interface::LiteralFacts as _;
@@ -78,7 +78,7 @@ fn unary(written: UnaryOp, operand: &Resolution) -> Resolution {
 
 /// The `type_facts` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct TypeFactsService<I, G> {
+pub(super) struct TypeFactsService<I, G> {
     /// Syntax node access selected by the provider.
     nodes: G,
     /// Kit selected by the provider.
@@ -87,12 +87,14 @@ pub(crate) struct TypeFactsService<I, G> {
 impl<I: ryo_language::Instruments, G: NodeServicePort> TypeFactsService<I, G> {
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
-    pub(crate) const fn new(nodes: G, instruments: I) -> Self {
+    pub(super) const fn new(nodes: G, instruments: I) -> Self {
         Self { nodes, instruments }
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort> TypeFacts for TypeFactsService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort> TypeFactsServicePort
+    for TypeFactsService<I, G>
+{
     /// Combine branch results while preserving known subtype relationships.
     fn union(&self, left: Resolution, right: Resolution) -> Resolution {
         match (left, right) {
