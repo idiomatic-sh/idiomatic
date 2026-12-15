@@ -24,7 +24,12 @@ use ryo_operators::{
     ProjectArguments, RowComparison, SourceAlias, StepNumber, WholeNumber,
 };
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
-use ryo_table::{table::types::{ColumnName, Count}, tables::types::WorkerShare};
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::{
+    table::types::{ColumnName, Count},
+    tables::types::WorkerShare,
+};
+use ryo_tree::trees::interface::TreesServicePort;
 
 /// Base per-file fact row count `N` compared against `4N` rows.
 const BASE_ROWS: usize = 64;
@@ -55,9 +60,9 @@ fn build_source_with_rows(row_count: usize) -> Vec<u8> {
     out
 }
 
-fn measure_scan_file<'a, D, O>(
-    service: &'a crate::subject::ScanService<crate::scan_builder::DemoScanEnv<Off, D, O>>,
-    scratch: &mut <crate::subject::ScanService<crate::scan_builder::DemoScanEnv<Off,D,O>> as ScanWorkers>::Scratch<'a>,
+fn measure_scan_file<'a, D, O, T: TreesServicePort, A: TableServicePort + 'static>(
+    service: &'a crate::subject::ScanService<crate::scan_builder::DemoScanEnv<Off, D, O, T, A>>,
+    scratch: &mut <crate::subject::ScanService<crate::scan_builder::DemoScanEnv<Off,D,O,T,A>> as ScanWorkers>::Scratch<'a>,
     file_id: u32,
     path: SourcePath<'_>,
     source: &[u8],

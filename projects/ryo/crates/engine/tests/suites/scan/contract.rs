@@ -29,8 +29,15 @@ use instrumentation::Off;
 use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
 use ryo_operators::OperatorFault;
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
+use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::{schema::ColumnNumber, types::RowNumber};
-use ryo_table::{table::types::{Count, RowCount}, stored_read::interface::StoredReadServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables, tables::types::WorkerShare};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::types::{Count, RowCount},
+    tables::types::WorkerShare,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::trees::interface::TreesServicePort;
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 
@@ -515,12 +522,12 @@ fn assert_crossing_snapshot(snap: crate::store_recorder::CrossingSnapshot, row_c
     );
 }
 
-fn scan_crossing_file<'a, D, O>(
+fn scan_crossing_file<'a, D, O, T: TreesServicePort, A: TableServicePort + 'static>(
     service: &'a crate::subject::ScanService<
-        crate::scan_builder::DemoScanEnv<Off, D, O, Crossings>,
+        crate::scan_builder::DemoScanEnv<Off, D, O, T, A, Crossings>,
     >,
     scratch: &mut <crate::subject::ScanService<
-        crate::scan_builder::DemoScanEnv<Off, D, O, Crossings>,
+        crate::scan_builder::DemoScanEnv<Off, D, O, T, A, Crossings>,
     > as ScanWorkers>::Scratch<'a>,
     crossings: &Crossings,
     file_idx: u32,
@@ -978,9 +985,9 @@ struct HostJoinCase<'a> {
     msg: &'a str,
 }
 
-fn assert_host_join_case<'a, D>(
-    service: &'a crate::subject::ScanService<crate::scan_harness::HostScanEnv<D>>,
-    scratch: &mut <crate::subject::ScanService<crate::scan_harness::HostScanEnv<D>> as ScanWorkers>::Scratch<'a>,
+fn assert_host_join_case<'a, D, T: TreesServicePort, A: TableServicePort + 'static>(
+    service: &'a crate::subject::ScanService<crate::scan_harness::HostScanEnv<D, T, A>>,
+    scratch: &mut <crate::subject::ScanService<crate::scan_harness::HostScanEnv<D,T,A>> as ScanWorkers>::Scratch<'a>,
     sink: &mut RecordingSink,
     place: BindingPlace,
     case: HostJoinCase<'_>,

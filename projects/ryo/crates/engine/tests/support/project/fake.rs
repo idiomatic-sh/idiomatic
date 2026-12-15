@@ -1,6 +1,5 @@
 //! Shared `LanguagePort`, `MissingContribution`, and `CrossFileService` doubles.
 
-use ryo_tree::trees::interface::TreesServicePort as _;
 use crate::fake_store::Store;
 use crate::scan_builder::DemoHost;
 use crate::subject::{
@@ -24,6 +23,7 @@ use ryo_relations::{
     description::types::KindVocabularies, row_writer::interface::Rows,
 };
 use ryo_table::table::types::NameText;
+use ryo_tree::trees::interface::TreesServicePort;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -194,15 +194,16 @@ impl MissingContribution for DemoMissing {
 }
 
 /// Concrete `CrossFileEnv` generic over spread, budget, and instruments.
-pub(crate) struct DemoCrossFileEnv<Sp, B, I, D, O>(PhantomData<(Sp, B, I, D, O)>);
+pub(crate) struct DemoCrossFileEnv<Sp, B, I, D, O, T>(PhantomData<(Sp, B, I, D, O, T)>);
 
 impl<
+    T: TreesServicePort,
     Sp,
     B,
     I,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-> CrossFileEnv for DemoCrossFileEnv<Sp, B, I, D, O>
+> CrossFileEnv for DemoCrossFileEnv<Sp, B, I, D, O, T>
 where
     Sp: CrossFileSpread<ProjectStore>,
     B: RuleBudget,
@@ -233,13 +234,13 @@ where
         Self::Instruments,
     >;
     type Run = ProjectRun<O>;
-    type Locate = LocateService<Off>;
+    type Locate = T::Locate;
     type Spread = Sp;
     type Budget = B;
     type Missing = DemoMissing;
     type Instruments = I;
     type Dictionaries = D;
-    type Trees = ryo_tree::FileTreeFactory<I>;
+    type Trees = T;
 }
 
 /// Builds a full real `CrossFileService` wired to `port`, `spread`, `budget`, and `instruments`.
@@ -255,6 +256,7 @@ pub(crate) fn cross_file_service<Sp, B, I>(
         I,
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+        impl TreesServicePort,
     >,
 >
 where
@@ -262,10 +264,12 @@ where
     B: RuleBudget,
     I: Instruments + Clone,
 {
+    let trees = crate::fake_store::trees(instruments.clone());
     CrossFileService::new(CrossFileParts {
         populations: ryo_engine::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(instruments.clone()),
-        trees: crate::fake_store::trees(instruments.clone()),
+        locate: trees.locate(),
+        trees,
         language: DemoWorkerLanguage(port, PhantomData),
         stores: Store::default(),
         catalog: CatalogService,
@@ -282,7 +286,7 @@ where
             StopsService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        locate: crate::fake_store::trees(Off).locate(),
+
         spread,
         budget,
         missing: DemoMissing,
