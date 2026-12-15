@@ -704,5 +704,5 @@ fn check(service: &impl SnapshotServicePort) {
 fn plan_snapshots(kit: impl Instruments) -> impl SnapshotServicePort + Clone + Send + Sync {
     let tables = ryo_table::factory::new(kit.clone(), IndexSpare::default());
     let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
-    crate::factory::new(kit, trees.lookup().clone()).snapshots()
+    crate::builder::worker(kit, trees.lookup().clone()).snapshots()
 }
