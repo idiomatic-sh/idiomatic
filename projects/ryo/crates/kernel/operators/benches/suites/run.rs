@@ -8,9 +8,8 @@ use divan::Bencher;
 use instrumentation::{Instruments, MeasurementCount, Off};
 use op::OperatorCatalog as _;
 use ryo_operators as op;
-use ryo_operators as ops;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
-use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::run::interface::{RunServicePort, WorkerFrameServicePort as _};
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     CountMark, ExpressionPair, FileBuffers, FunctionItems, NativeExtent, NodeTable, OperatorCall,
@@ -92,11 +91,8 @@ pub(crate) fn run_as_of_excluding(bencher: Bencher<'_, '_>, size: u32) {
             ),
             "excluded-file as-of",
         );
-        drop(std::hint::black_box(ops::run::service::table(
-            &work.worker,
-            work.node,
-        )));
-        ops::run::service::ended(&mut work.worker);
+        drop(std::hint::black_box(work.worker.table(work.node)));
+        work.worker.ended();
     });
 }
 
@@ -898,7 +894,7 @@ impl<Words: InternServicePort> ReplayCase<RecordingKit, (RecordingKit, Words)>
             return Err(fixtures::err("recorded union produced no table"));
         };
         let mut worker = prepared.worker;
-        ryo_operators::run::service::ended(&mut worker);
+        worker.ended();
         let shape = Shape::from(
             output
                 .names()

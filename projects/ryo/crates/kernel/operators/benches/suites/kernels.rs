@@ -8,7 +8,7 @@ use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_operators as op;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
-use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::run::interface::{RunServicePort, WorkerFrameServicePort as _};
 use ryo_operators::{
     AntijoinArguments, AxisArguments, CaptureArguments, CaptureSeparator, Comparator, CountMark,
     Direction, ExistsMark, FileBuffers, FunctionItems, LogicalNode, NativeExtent, NodeTable,
@@ -843,7 +843,7 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
         "registered kernel produced no result"
     );
     drop(check);
-    op::run::service::ended(&mut work.worker);
+    work.worker.ended();
     let wrapped = ryo_operators::run::factory::new::<Store, Store, _, _, _>(
         DirectKernel(builder::kernels(ryo_symbols::factory::new(Off), Off)),
         StopsService::new(
@@ -864,11 +864,11 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
         ),
         "wrapped kernel executes",
     );
-    op::run::service::ended(&mut work.worker);
+    work.worker.ended();
     bencher.bench_local(|| {
         let rows = fixtures::checked(builder::execute(&mut work), "checked kernel executes");
         drop(std::hint::black_box(rows));
-        op::run::service::ended(&mut work.worker);
+        work.worker.ended();
     });
 }
 
