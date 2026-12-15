@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText};
 use ryo_operators::{HostedNumber, InputNumber, RelationInput};
 use ryo_relations::cells::types::FileId;
-use ryo_symbols::{Dictionary, TextId};
+use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
 use ryo_table::{CellWord, Tables};
 use ryo_tree::FileTree;
 use std::sync::{Arc, RwLock};
@@ -105,12 +105,12 @@ pub(crate) enum InventoryPresence {
 }
 
 /// Coordinator-joined handovers in deterministic file order with renumbered packed blocks.
-pub(crate) struct JoinedHandovers<S, I>
+pub(crate) struct JoinedHandovers<S>
 where
     S: Tables,
 {
     /// Unified coordinator dictionary after deterministic file-order renumbering.
-    pub words: Dictionary<I>,
+    pub words: Dictionary,
     /// Unified repository paths indexed by coordinator file ordinal.
     pub paths: Vec<FilePath>,
     /// Reverse lookup from path to coordinator file ordinal.
@@ -165,8 +165,10 @@ where
 
 /// Cross-file resources implementing `ryo_operators::Resources`.
 pub(crate) struct PhaseResources<'a, I> {
+    /// Resolve worker-local spellings.
+    pub dictionaries: &'a I,
     /// Mutable worker dictionary for symbol lookups and interning.
-    pub symbols: &'a mut Dictionary<I>,
+    pub symbols: &'a mut Dictionary,
     /// Shared coordinator base paths indexed by joined file ordinal `0..base_paths.len()`.
     pub base_paths: &'a [FilePath],
     /// Shard-local overlay paths appended past `base_paths.len()`.

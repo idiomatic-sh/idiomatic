@@ -14,3 +14,25 @@ pub(in crate::prepare) trait DemandCollection {
         admission_faults: &FxHashMap<PlanNodeId, OperatorFault>,
     ) -> Result<(), OperatorFault>;
 }
+
+/// Build tests and demand summaries with the selected dictionary service.
+pub(crate) trait DemandSummary {
+    /// Retain conservative literal tests for screening an input before execution.
+    fn tests(
+        &self,
+        select: &crate::operator_catalog::types::SelectArguments,
+        shapes: &[&ryo_table::Shape],
+        expr: &crate::compare::types::PlanExpression,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        output: &mut Vec<crate::prepare::types::StepTest>,
+    );
+    /// Summarize only facts representable by the public screen contract; the screen owns witness algebra.
+    fn describe(
+        &self,
+        call: &crate::operator_catalog::types::OperatorCall,
+        inputs: &[&ryo_table::Shape],
+        output: &ryo_table::Shape,
+        scope: crate::prepare::types::StepScope,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
+    ) -> crate::prepare::types::StepSummary;
+}

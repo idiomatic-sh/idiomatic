@@ -85,7 +85,7 @@ impl<I, G: crate::domain::node::interface::NodeServicePort, K: KeyFactsServicePo
             impl crate::domain::model_view::interface::BuildModel,
             impl crate::domain::node::interface::NodeServicePort,
         >,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
     ) -> KeyTableState {
         if file.analysed.keys == PartState::Pending {
             let index = &mut file.buffers.keys;
@@ -121,7 +121,7 @@ impl<
         method ConstantKeyItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary<I>,
+            words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
         ) {
             if self.keyed_constants(file, words) == KeyTableState::Partial {

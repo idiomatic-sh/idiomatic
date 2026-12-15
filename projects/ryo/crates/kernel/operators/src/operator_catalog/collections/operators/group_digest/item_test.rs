@@ -4,7 +4,6 @@ use crate::{
     test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 const EXEC: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/digest/test.rs";
@@ -28,6 +27,7 @@ fn digest(input: &[&[u64]], column: &str, provide: bool) -> Result<Vec<Vec<u64>>
         count: "count".to_owned().into(),
     });
     let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &call,
         [if provide {
             PlanInput::Hosted(0.into())
@@ -175,12 +175,18 @@ fn historical_group_digest() {
 }
 #[test]
 fn repeated_number_or_spelling_keeps_one_digest() -> Result<(), OperatorFault> {
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
+
+    let fixture_words = ryo_symbols::factory::new(Off);
     let numeric = digest(&[&[0, 7], &[1, 7]], "value", true)?;
     let mut dictionary =
-        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let first_id = u64::from(u32::from(dictionary.intern(b"a".as_slice().into())));
-    let second_id = u64::from(u32::from(dictionary.intern(b"b".as_slice().into())));
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let first_id = u64::from(u32::from(
+        fixture_words.intern(&mut dictionary, b"a".as_slice().into()),
+    ));
+    let second_id = u64::from(u32::from(
+        fixture_words.intern(&mut dictionary, b"b".as_slice().into()),
+    ));
     let shape = Shape::from(vec![
         ShapeColumn {
             name: "key".to_owned().into(),
@@ -200,6 +206,7 @@ fn repeated_number_or_spelling_keeps_one_digest() -> Result<(), OperatorFault> {
         count: "count".to_owned().into(),
     });
     let mut worker = test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
         &[(&call, &[PlanInput::Supplied(0.into())])],
         &[shape],
         vec![table],

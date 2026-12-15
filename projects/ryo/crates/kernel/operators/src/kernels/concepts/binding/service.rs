@@ -18,7 +18,7 @@ use crate::run::service::RunService;
 use crate::steps::types::PlanNodeId;
 use crate::stops::interface::Stops;
 use instrumentation::Instruments;
-use ryo_symbols::Intern;
+
 use ryo_table::{CellWord, Shape, Tables};
 
 /// Retain the original pattern and parser diagnostic on failure.
@@ -224,7 +224,7 @@ impl<K: KernelPrepare, X: KernelPrepare> KernelPrepare for Swapped<K, X> {
         node: PlanNodeId,
         inputs: &[&Shape],
         kind_words: &[CellWord],
-        symbols: &mut impl Intern,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
         if identity(call(program, node)) == self.as_ref().name {
             self.as_ref()
@@ -277,7 +277,8 @@ impl<
     I: Instruments,
     Ops: OperatorBindings<Call> + Clone + Send + Sync,
     Fns: crate::compare::interface::ScalarSelectionServicePort + Clone + Send + Sync,
-> KernelPrepare for crate::kernels::service::KernelsService<C, I, Ops, Fns>
+    Words: ryo_symbols::intern::interface::InternServicePort,
+> KernelPrepare for crate::kernels::service::KernelsService<C, I, Words, Ops, Fns>
 {
     fn prepare(
         &self,
@@ -285,7 +286,7 @@ impl<
         node: PlanNodeId,
         inputs: &[&Shape],
         _kinds: &[CellWord],
-        symbols: &mut impl Intern,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
         use crate::compare::collections::functions::interface::KernelBinding as _;
         use crate::compare::concepts::binding::schema::{BoundColumns, SelectBindStep};

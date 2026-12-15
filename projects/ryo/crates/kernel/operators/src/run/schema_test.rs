@@ -12,7 +12,7 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
     let mut worker = crate::FileBuffers::from(Store::<false>::default());
     let kit = instrumentation::recording::Recorder::default();
     let driver = crate::RunService::new(
-        crate::test_worker::kernels(kit.clone()),
+        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone()),
         crate::StopsService::new(crate::FunctionItems::all(), kit.clone()),
         kit.clone(),
     );

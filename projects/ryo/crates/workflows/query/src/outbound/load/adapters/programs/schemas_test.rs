@@ -30,7 +30,7 @@ use ryo_relations::{
 };
 use ryo_ryoql::syntax::service::query_module_catalog_try_new;
 use ryo_ryoql::{ParseService, QueryText, RuleText, SyntaxEnv, SyntaxService};
-use ryo_symbols::Lookup as _;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
 
 /// Concrete test `SyntaxEnv` and `LowerEnv` for schema round-trip proofs.
 struct SchemaTestEnv {
@@ -192,7 +192,7 @@ fn sample_programs() -> Programs {
         lower,
         prepare,
         TermsService,
-        ryo_symbols::DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         Off,
     );
 

@@ -12,7 +12,7 @@ pub(in crate::run::service_test::streaming) fn anti_fixture(
     right: &OperatorCall,
     right_inputs: &[PlanInput<'_>],
     left_rows: &[&[u64]],
-) -> builder::Work<Off> {
+) -> builder::Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
     let schema = Shape::from(vec![
         ShapeColumn {
             name: String::from("key").into(),
@@ -44,6 +44,7 @@ pub(in crate::run::service_test::streaming) fn anti_fixture(
         right_on: names(),
     });
     builder::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (right, right_inputs),
             (
@@ -287,6 +288,7 @@ fn one_large_match() {
         (extend(vec![("one", number(1))]), vec![node(1)]),
     ];
     let mut worker = file(
+        ryo_symbols::factory::new(Off),
         &calls,
         &["x", "y"],
         std::iter::repeat_n(("x", 1), 20_000).chain([("y", 1)]),
@@ -376,7 +378,14 @@ fn ordered_refusals() {
                 )
             })
         };
-        let mut work = file(&calls, columns, shape(span_fault), Off).unwrap();
+        let mut work = file(
+            ryo_symbols::factory::new(Off),
+            &calls,
+            columns,
+            shape(span_fault),
+            Off,
+        )
+        .unwrap();
         if prior {
             let first = output(&mut work, 3).unwrap();
             assert_eq!(first.len(), 14);
@@ -389,7 +398,14 @@ fn ordered_refusals() {
         );
         if span_fault {
             crate::cases::check(SOURCE, label, &OperatorFault::InvalidSpan, &refusal);
-            let mut fixed = file(&calls, columns, shape(false), Off).unwrap();
+            let mut fixed = file(
+                ryo_symbols::factory::new(Off),
+                &calls,
+                columns,
+                shape(false),
+                Off,
+            )
+            .unwrap();
             assert_eq!(bad_regex(output(&mut fixed, 2).unwrap_err()), "[");
         } else {
             crate::cases::check(SOURCE, label, &"[".to_owned(), &bad_regex(refusal));

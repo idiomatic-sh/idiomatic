@@ -1,12 +1,11 @@
 //! Source-bound prechecks cannot turn a disjunction across two columns into a rejection.
-use super::concepts::demands::service::describe;
+use crate::prepare::concepts::demands::interface::DemandSummary as _;
 use crate::{
     CountMark, ExpressionColumn, ExpressionPair, Function, FunctionCall, OperatorCall,
     PlanConstant, PlanExpression, ProbeMark, RowCondition, SelectArguments, SelectSource,
     SelectedColumns, SourceAlias, StepScope,
 };
-use ryo_symbols::Lookup as _;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 fn glob(column: &str, pattern: &str) -> PlanExpression {
     PlanExpression::Call(FunctionCall {
@@ -22,6 +21,10 @@ fn glob(column: &str, pattern: &str) -> PlanExpression {
 }
 #[test]
 fn same_column_glob_disjunction_retains_the_original_literals() {
+    let binder = crate::compare::concepts::binding::service::PureBinder::new(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
     let shape = Shape::from(
         ["file", "name"]
             .map(|name| ShapeColumn {
@@ -51,9 +54,9 @@ fn same_column_glob_disjunction_retains_the_original_literals() {
             probe: ProbeMark::Unmarked,
             count: CountMark::Unmarked,
         });
-        let mut symbols = DictionaryFactory::new(instrumentation::Off)
-            .layer(&ryo_symbols::FrozenDictionary::default());
-        let summary = describe(&select, &[&shape], &shape, StepScope::PerFile, &mut symbols);
+        let mut symbols = ryo_symbols::factory::new(instrumentation::Off)
+            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+        let summary = binder.describe(&select, &[&shape], &shape, StepScope::PerFile, &mut symbols);
         if expected {
             let [test] = &*summary.tests else {
                 panic!("expected one scoped disjunction")
@@ -64,7 +67,7 @@ fn same_column_glob_disjunction_retains_the_original_literals() {
             let reads = test
                 .literals
                 .iter()
-                .map(|id| <&[u8]>::from(symbols.text(*id)))
+                .map(|id| <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(&symbols[*id])))
                 .collect::<Vec<_>>();
             assert_eq!(reads, [b"*.py".as_slice(), b"*.pyi".as_slice()]);
         } else {
@@ -79,6 +82,10 @@ fn projection_and_exclusion_keep_only_proven_column_origins() {
         AntijoinArguments, ColumnOrigin, Gate, OperatorCatalog as _, OperatorCatalogService,
         ProjectArguments, UnionArguments,
     };
+    let binder = crate::compare::concepts::binding::service::PureBinder::new(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
     let shape = Shape::from(
         ["first", "second"]
             .map(|name| ShapeColumn {
@@ -88,14 +95,14 @@ fn projection_and_exclusion_keep_only_proven_column_origins() {
             .to_vec(),
     );
     let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), instrumentation::Off);
-    let mut words = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
+    let mut words = ryo_symbols::factory::new(instrumentation::Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec!["second".to_owned().into(), "first".to_owned().into()],
     });
     let output = catalog.shape(&project, &[&shape]).unwrap();
-    let fact = describe(&project, &[&shape], &output, StepScope::PerFile, &mut words);
+    let fact = binder.describe(&project, &[&shape], &output, StepScope::PerFile, &mut words);
     assert!(
         matches!(&*fact.columns,[ColumnOrigin::Input{input,column},ColumnOrigin::Input{input:next,column:last}] if usize::from(*input)==0 && u32::from(*column)==1 && usize::from(*next)==0 && u32::from(*last)==0)
     );
@@ -105,7 +112,7 @@ fn projection_and_exclusion_keep_only_proven_column_origins() {
         left_on: vec![],
         right_on: vec![],
     });
-    let exclusion = describe(
+    let exclusion = binder.describe(
         &inter,
         &[&shape, &shape],
         &shape,
@@ -120,7 +127,7 @@ fn projection_and_exclusion_keep_only_proven_column_origins() {
         right: 1.into(),
         extra: Vec::new(),
     });
-    let union = describe(
+    let union = binder.describe(
         &union,
         &[&shape, &shape],
         &shape,

@@ -20,8 +20,8 @@ use ryo_operators::{OperatorCall, ProjectArguments, RuleOrdinal, StepNumber};
 use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::Programs;
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{Intern as _, TextBytes};
+use ryo_symbols::{intern::interface::InternServicePort as _};
+use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::TextBytes};
 use ryo_table::{CellWord, ColumnName, Count};
 
 /// Base fact-table row count `N` compared against `4N` rows.
@@ -88,7 +88,7 @@ fn build_alloc_screens() -> (Programs, Screens) {
 }
 
 fn build_fact_file(programs: &Programs, path: &str, row_count: usize) -> FakeScreenFile {
-    let mut dict = DictionaryFactory::new(Off).layer(ryo_programs::symbols(programs));
+    let mut dict = ryo_symbols::factory::new(Off).layer(ryo_programs::symbols(programs));
     let mut src = Vec::new();
     let mut tokens = Vec::with_capacity(row_count);
     let mut rows = Vec::with_capacity(row_count);

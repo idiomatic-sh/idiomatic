@@ -9,7 +9,7 @@ use ryo_operators::{FrontierPlace, RuleOrdinal};
 use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::{BoundPrograms, Programs};
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::{Intern, TextBytes, TextId, TextLookup};
+use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::{CellWord, ColumnNumber, TableColumns};
 use ryo_tree::TreeRead;
 
@@ -23,7 +23,7 @@ pub trait Screen: Send + Sync {
         bound: &BoundPrograms,
         admitted: &[RuleOrdinal],
         target: ScreenTarget<'_>,
-        words: &mut impl Intern,
+        words: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Screens;
 
     /// First per-file pass before fact filling: reads only tree kinds, fields, and words.

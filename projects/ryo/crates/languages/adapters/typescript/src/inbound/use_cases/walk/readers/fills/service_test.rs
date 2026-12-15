@@ -60,7 +60,11 @@ fn succeeds() {
     let keys = ryo_language::KeysService;
     let readers = crate::factory::relation_readers(
         &QuietKit,
-        crate::factory::tree_readers(QuietKit),
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        crate::factory::tree_readers(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ),
         crate::domain::model::factory::new(QuietKit, keys),
         keys,
     );

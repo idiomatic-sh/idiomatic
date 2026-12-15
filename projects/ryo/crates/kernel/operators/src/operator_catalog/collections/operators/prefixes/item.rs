@@ -39,7 +39,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 use crate::operator_catalog::concepts::columns::service::{
                     all_columns, ordinal, row_numbers,
                 };
-                use ryo_symbols::{Intern as _, Lookup as _};
+
                 use ryo_table::ColumnRead as _;
                 let output_columns = all_columns(input)?;
                 let text_column = input.column(ordinal(shape, &arguments.text)?);
@@ -48,7 +48,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     return Err(OperatorFault::WrongBinding);
                 }
                 let mut text = Vec::new();
-                let symbols = resources.symbols();
+
                 for at in row_numbers(input.rows())? {
                     let value = text_column.at(at);
                     if u64::from(value) == u64::MAX {
@@ -56,13 +56,13 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     }
                     text.clear();
                     text.extend_from_slice(
-                        symbols
-                            .text(
-                                crate::operator_catalog::concepts::columns::service::low_ordinal(
+                        ryo_symbols::lookup::types::TextBytes::from(
+                            &resources.symbols()
+                                [crate::operator_catalog::concepts::columns::service::low_ordinal(
                                     value,
-                                ),
-                            )
-                            .into(),
+                                )],
+                        )
+                        .into(),
                     );
                     for prefix in text
                         .windows(sep.len())
@@ -71,7 +71,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                         .filter_map(|(end, _)| text.get(..end))
                         .chain(std::iter::once(text.as_slice()))
                     {
-                        let word_id = u64::from(u32::from(symbols.intern(prefix.into()))).into();
+                        let word_id =
+                            u64::from(u32::from(resources.intern_word(prefix.into()))).into();
                         crate::operator_catalog::concepts::columns::service::with_field(
                             writer,
                             input,

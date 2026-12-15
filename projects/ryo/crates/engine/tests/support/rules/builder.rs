@@ -18,8 +18,8 @@ use ryo_plan::{
     partition::types::{Crossing, CrossingBound, Cut, NodeDemand, RuleCut, RuleSlice},
 };
 use ryo_programs::Programs;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
+use ryo_symbols::{intern::interface::InternServicePort as _};
+use ryo_symbols::{lookup::types::{FrozenDictionary, TextBytes}, intern::interface::InternServicePort as _};
 use ryo_table::{CellWord, ColumnName, ColumnNumber, Count, Shape};
 
 /// Builds a `Project` operator call over `step` keeping `columns`.
@@ -398,7 +398,7 @@ fn prepare_split_rule(
     cut: &Cut,
     relations: &[PlanRelation],
     kind_words: &[CellWord],
-    dict: &mut ryo_symbols::Dictionary<Off>,
+    dict: &mut ryo_symbols::intern::types::Dictionary,
 ) -> PreparedProgram {
     let mut logical = ryo_operators::prepare::service::logical_program();
     let mut declared_rels: Vec<RelationInput> = Vec::new();
@@ -462,7 +462,7 @@ pub(crate) fn build_mixed_programs(
     rules: &[PlannedRule],
     kind_names: &[&str],
 ) -> Programs {
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(&b""[..]));
     let kind_words = intern_kind_words(&mut dict, kind_names);
     let plan = Plan {

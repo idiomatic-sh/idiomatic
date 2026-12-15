@@ -1,5 +1,8 @@
 //! Extend a snapshot's membership directory without rewriting earlier spelling bytes.
+use super::interface::HistoryServicePort;
 use super::types::{BranchDigit, HashShift, PageWrite, VisibleRecord, WriterLine};
+use crate::lookup::types::TextBytes;
+use instrumentation::Instruments;
 
 use crate::lookup::types::{
     BucketLink, CollisionId, FragmentHistory, HashPage, HashedSlot, MembershipEdge, OrdinaryIndex,
@@ -41,12 +44,12 @@ fn bound_node(node: PageNode) -> MembershipEdge {
     }
 }
 /// Select a branch by the next four bits of the spelling fingerprint.
-pub(crate) fn branch_digit(hash: SpellingHash, shift: HashShift) -> BranchDigit {
+fn branch_digit(hash: SpellingHash, shift: HashShift) -> BranchDigit {
     BranchDigit(usize::from((hash.0 >> shift.0).to_le_bytes()[0] & 15))
 }
 
 /// Locate the chain for the hash's high four bits.
-pub(crate) fn page_bucket(page: &HashPage, hash: SpellingHash) -> Option<&AtomicU8> {
+fn page_bucket(page: &HashPage, hash: SpellingHash) -> Option<&AtomicU8> {
     page.buckets.get(usize::from(hash.0.to_be_bytes()[0] >> 4))
 }
 
@@ -121,7 +124,7 @@ fn split_pages(words: Vec<HashedSlot>, shift: HashShift, writer: WriterFamily) -
     bound_node(PageNode::Branch(Box::new(children)))
 }
 /// Extend an owned leaf in place; a split or inherited edge returns its replacement.
-pub(crate) fn add_to_page(
+fn add_to_page(
     edge: &MembershipEdge,
     inherited: VisibleSlots,
     shift: HashShift,
@@ -207,7 +210,7 @@ fn collision_node(first: HashedSlot, rest: &[HashedSlot]) -> MembershipEdge {
 }
 
 /// Locate the newest ID visible to a fork. Existing records and spelling buffers stay shared.
-pub(crate) fn visible_ids(
+fn visible_ids(
     ids: &Arc<CollisionId>,
     ceiling: VisibleSlots,
 ) -> impl Iterator<Item = VisibleRecord<'_>> {
@@ -280,21 +283,56 @@ impl std::fmt::Debug for CollisionId {
     }
 }
 
-impl<I: instrumentation::Instruments> super::interface::History
-    for crate::intern::types::Dictionary<I>
-{
+/// Bind each publication branch to the caller's measurement kit.
+#[derive(Clone)]
+pub(super) struct HistoryService<I> {
+    /// Measurements selected by the caller.
+    kit: I,
+}
+
+impl<I: Instruments> HistoryService<I> {
+    /// Bind the selected instruments and direct inputs.
+    pub(super) fn new(kit: I) -> Self {
+        Self { kit }
+    }
+}
+
+impl<I: Instruments> HistoryServicePort for HistoryService<I> {
+    type Instruments = I;
+    fn historical_find(
+        &self,
+        history: &FragmentHistory,
+        text: TextBytes<'_>,
+        hash: SpellingHash,
+        limit: VisibleSlots,
+    ) -> Option<TextId> {
+        history
+            .common
+            .as_ref()
+            .and_then(|edge| find_page(history, edge, text, hash, limit))
+            .or_else(|| find_page(history, &history.members, text, hash, limit))
+    }
     fn publish_history(
         &self,
         prior: &FragmentHistory,
         part: &Arc<SymbolSlots>,
         line: WriterLine,
-        fingerprint: impl Fn(&SymbolSlots, TextId) -> SpellingHash,
     ) -> FragmentHistory {
-        self.instruments.measure(
+        self.kit.measure(
             crate::intern::types::DictionaryPoint::Publish.into(),
-            || publish_history(prior, part, line, fingerprint),
+            || publish_history(prior, part, line),
         )
     }
+}
+
+/// Read a sealed ordinary slot's fingerprint. Slot zero retains its intern-time hash.
+fn indexed_hash(words: &SymbolSlots, slot: TextId) -> SpellingHash {
+    let stored = || SpellingHash::from(TextBytes::from((&words.bytes, &words.boundaries, slot)));
+    if u32::from(slot) != 0 {
+        return stored();
+    }
+    debug_assert_eq!(words.first_hash, stored(), "cached slot zero hash");
+    words.first_hash
 }
 
 /// Add a formerly packed suffix to the membership and ID directories.
@@ -302,7 +340,6 @@ fn publish_history(
     prior: &FragmentHistory,
     part: &Arc<SymbolSlots>,
     line: WriterLine,
-    fingerprint: impl Fn(&SymbolSlots, TextId) -> SpellingHash,
 ) -> FragmentHistory {
     let mut next = prior.clone();
     let family = if matches!(line, WriterLine::Continue) {
@@ -319,7 +356,7 @@ fn publish_history(
     };
     let mut insert = |slot: TextId| {
         let entry = HashedSlot {
-            hash: fingerprint(part, slot),
+            hash: indexed_hash(part, slot),
             id: TextId::from(u32::from(part.first) + u32::from(slot)),
         };
         if let Some(edge) = add_to_page(&next.members, UNBOUNDED, HashShift(0), family, entry) {
@@ -399,7 +436,7 @@ fn pack_segment_group(
 }
 
 /// Locate the addressed segment without reading bytes from the spelling pool.
-pub(crate) fn segment_for(hist: &FragmentHistory, id: TextId) -> Option<&Arc<SymbolSlots>> {
+fn segment_for(hist: &FragmentHistory, id: TextId) -> Option<&Arc<SymbolSlots>> {
     let mut recent = hist.pending.as_deref();
     while let Some(segment) = recent {
         if id >= segment.part.first {
@@ -425,4 +462,81 @@ pub(crate) fn segment_for(hist: &FragmentHistory, id: TextId) -> Option<&Arc<Sym
         forest = list.next.as_deref();
     }
     None
+}
+/// Read the requested slot from its historical segment.
+fn historical_text(history: &FragmentHistory, id: TextId) -> TextBytes<'_> {
+    segment_for(history, id).map_or(TextBytes::from(&[][..]), |part| {
+        TextBytes::from((
+            &part.bytes,
+            &part.boundaries,
+            TextId::from(u32::from(id) - u32::from(part.first)),
+        ))
+    })
+}
+
+/// Acquire the bucket head before following its immutable cells.
+fn find_page(
+    hist: &FragmentHistory,
+    mut edge: &MembershipEdge,
+    text: TextBytes<'_>,
+    hash: SpellingHash,
+    mut ceiling: VisibleSlots,
+) -> Option<TextId> {
+    let mut shift = HashShift(0);
+    loop {
+        ceiling = ceiling.min(edge.ceiling);
+        match edge.node.as_deref()? {
+            PageNode::Bucket(page) => {
+                let mut entry = page_bucket(page, hash)?.load(Ordering::Acquire);
+                while entry > 0 {
+                    let index = usize::from(entry) - 1;
+                    let word = page
+                        .words
+                        .get(index)
+                        .or_else(|| page.overflow.get()?.get(index - page.words.len()))?
+                        .get()?;
+                    if u64::from(u32::from(word.id)) < ceiling.0
+                        && word.hash == hash
+                        && historical_text(hist, word.id) == text
+                    {
+                        return Some(word.id);
+                    }
+                    let BucketLink(previous) = word.older;
+                    entry = previous;
+                }
+                return None;
+            }
+            PageNode::Branch(children) => {
+                edge = children.get(branch_digit(hash, shift).0)?;
+                shift.0 += 4;
+            }
+            PageNode::Collision { hash: stored, ids } => {
+                if *stored != hash {
+                    return None;
+                }
+                return visible_ids(ids, ceiling)
+                    .find(|entry| historical_text(hist, entry.record.id) == text)
+                    .map(|entry| entry.record.id);
+            }
+        }
+    }
+}
+
+/// Force synthetic collisions independently of the production hash function.
+#[cfg(test)]
+pub(super) fn insert_for_test(
+    edge: &MembershipEdge,
+    inherited: VisibleSlots,
+    shift: HashShift,
+    writer: WriterFamily,
+    entry: HashedSlot,
+) -> Option<MembershipEdge> {
+    add_to_page(edge, inherited, shift, writer, entry)
+}
+
+impl std::ops::Index<TextId> for FragmentHistory {
+    type Output = [u8];
+    fn index(&self, index: TextId) -> &Self::Output {
+        historical_text(self, index).into()
+    }
 }

@@ -72,6 +72,7 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
         columns: &[],
     });
     let mut work = crate::test_worker::restore_graph(
+        ryo_symbols::factory::new(instrumentation::Off),
         &[(&OperatorCall::Base(0.into()), &[source])],
         &[crate::test_dispatch::numeric_shape(2)],
         Vec::new(),

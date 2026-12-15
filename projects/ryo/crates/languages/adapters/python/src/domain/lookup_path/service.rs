@@ -12,7 +12,6 @@ use crate::domain::model_flow::types::{FlowContext, FlowRead};
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::{NodeClass, ScopeRedirect};
-use crate::domain::model_names::interface::ModelNames;
 use crate::domain::model_names::types::FactWords;
 use crate::domain::model_view::types::ModelRead;
 use ruff_python_ast::{AnyNodeRef, TypeParam};
@@ -20,11 +19,11 @@ use ryo_language::{Dictionary, Integer, LookupScopeRow, NameText, Position, Rows
 use std::sync::Arc;
 
 /// Worker-bound lookup path.
-pub(super) struct LookupPathService<I, L, N, P, D, A> {
+pub(super) struct LookupPathService<I, L, P, D, A, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Read syntax positions and lexical scopes.
     lexical: L,
-    /// Look up file names and their vocabulary.
-    names: N,
     /// Project lexical rows and source positions.
     facts: Arc<P>,
     /// Read global and nonlocal redirections.
@@ -36,26 +35,26 @@ pub(super) struct LookupPathService<I, L, N, P, D, A> {
 }
 
 impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: ryo_language::Instruments,
     L: ModelLexical,
-    N: ModelNames,
     P: LexicalFactsServicePort,
     D: ModelDeclarationsServicePort,
     A: ModelDefinitionsServicePort,
-> LookupPathService<I, L, N, P, D, A>
+> LookupPathService<I, L, P, D, A, Voc>
 {
     /// Bind the selected collaborators and recorder for this worker.
     pub(super) const fn new(
+        spelling: Voc,
         lexical: L,
-        names: N,
         facts: Arc<P>,
         declarations: D,
         definitions: A,
         instruments: I,
     ) -> Self {
         Self {
+            spelling,
             lexical,
-            names,
             facts,
             declarations,
             definitions,
@@ -161,13 +160,13 @@ impl<
 }
 
 impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: ryo_language::Instruments,
     L: ModelLexical,
-    N: ModelNames,
     P: LexicalFactsServicePort,
     D: ModelDeclarationsServicePort,
     A: ModelDefinitionsServicePort,
-> LookupPathServicePort for LookupPathService<I, L, N, P, D, A>
+> LookupPathServicePort for LookupPathService<I, L, P, D, A, Voc>
 {
     fn context_word(&self, context: FlowContext) -> NameText<'static> {
         NameText::from(match context {
@@ -180,17 +179,17 @@ impl<
     fn path_rows(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         known: &mut FactWords,
         each: &FlowRead,
         rows: &mut impl Rows<LookupScopeRow>,
     ) {
         let reference = self.facts.node(read, each.at);
         let name = self
-            .names
+            .spelling
             .name_word(&read.model.names, words, &mut known.names, each.name);
         let context =
-            self.names
+            self.spelling
                 .fixed_word(words, &mut known.fixed, self.context_word(each.context));
         let span = self.facts.span_at(read, each.at);
         self.stepped(read, each, &mut |scope, depth| {
@@ -255,7 +254,7 @@ impl<
     fn paths(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<LookupScopeRow>,
     ) {
         let mark = self

@@ -177,7 +177,7 @@ fn main() {
         "words",
         walk: || WordsWalk,
         project: WordsProject,
-        dictionaries: ryo_language::DictionaryFactory::new(Off),
+        dictionaries: ryo_symbols::factory::new(Off),
         instruments: Off,
         register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )

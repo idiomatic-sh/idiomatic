@@ -62,6 +62,7 @@ fn absent_column_is_refused() {
     let shape = test_dispatch::numeric_shape(1);
     let projection = test_streams::project(&["4"]);
     let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &projection,
         [PlanInput::Relation(0.into())],
         std::slice::from_ref(&shape),
@@ -87,6 +88,7 @@ fn word_keys() -> Result<(), OperatorFault> {
     let shape = test_dispatch::numeric_shape(1);
     let table = TestTable::from_rows(&shape, &[&[1]]);
     let mut worker = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &test_streams::extend(vec![("signed", test_streams::number(-1))]),
         [PlanInput::Relation(0.into())],
         &[shape],

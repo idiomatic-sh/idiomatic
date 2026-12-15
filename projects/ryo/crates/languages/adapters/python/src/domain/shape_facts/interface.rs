@@ -16,6 +16,6 @@ pub(crate) trait ShapeFacts {
     fn shapes(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        build: &mut ShapeBuild<'_, impl ryo_language::Instruments>,
+        build: &mut ShapeBuild<'_>,
     );
 }

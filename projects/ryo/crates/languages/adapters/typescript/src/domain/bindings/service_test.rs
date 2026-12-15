@@ -35,11 +35,14 @@ fn subject(service: &impl BindingsServicePort, count: usize) -> &'static str {
         })
         .collect();
     let mut dict = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
     );
     let mut buf = WordBuffer::default();
-    let (_, syntax) = crate::factory::tree_readers(QuietKit);
+    let (_, syntax) = crate::factory::tree_readers(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+    );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
     let sym = service.certainty(&mut sink, &candidates);
     let word = syntax.text_of(&sink, sym).map(<&str>::from);

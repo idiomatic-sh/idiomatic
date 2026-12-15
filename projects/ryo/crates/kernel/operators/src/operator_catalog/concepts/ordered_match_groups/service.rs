@@ -14,7 +14,7 @@ use crate::operator_catalog::concepts::ordered_match_keys::schema::{Key, Semanti
 use crate::operator_catalog::concepts::ordered_match_keys::service::{checked_semantic_key, part};
 use crate::operator_catalog::errors::OperatorFault;
 use rustc_hash::FxHashMap;
-use ryo_symbols::{Dictionary, Lookup as _};
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead as _, RowHit, RowNumber, Shape,
     TableColumns,
@@ -44,14 +44,14 @@ fn symbol_groups<'a, Rows>(
     right: &Input<'a, Rows>,
     columns: [ColumnNumber; 2],
     opened: [&mut OpenedColumns<Rows::Cursor<'a>>; 2],
-    dictionary: &Dictionary<impl instrumentation::Instruments>,
+    dictionary: &Dictionary,
     mut emit: impl FnMut(RowNumber, RowNumber),
 ) -> Result<(), OperatorFault>
 where
     Rows: TableColumns,
 {
     let mut groups = FxHashMap::default();
-    let ceiling = u64::from(dictionary.count());
+    let ceiling = u64::from(ryo_symbols::lookup::types::TextCount::from(dictionary));
     let [left_column, right_column] = columns;
     let [left_opened, right_opened] = opened;
     for (side, input, column, side_opened) in [
@@ -80,9 +80,10 @@ where
     let mut groups = groups
         .into_iter()
         .map(|(word, group)| {
-            let bytes: &[u8] = dictionary
-                .text(crate::operator_catalog::concepts::columns::service::low_ordinal(word))
-                .into();
+            let bytes: &[u8] = ryo_symbols::lookup::types::TextBytes::from(
+                &dictionary[crate::operator_catalog::concepts::columns::service::low_ordinal(word)],
+            )
+            .into();
             (bytes, group)
         })
         .collect::<Vec<_>>();
@@ -231,7 +232,7 @@ fn single_key<'a, 'd, Rows>(
     input: &Input<'a, Rows>,
     column: ColumnNumber,
     kind: CellKind,
-    dictionary: &'d Dictionary<impl instrumentation::Instruments>,
+    dictionary: &'d Dictionary,
     opened: &mut OpenedColumns<Rows::Cursor<'a>>,
 ) -> Result<Vec<OrderedKey<Part<'d>>>, OperatorFault>
 where
@@ -240,7 +241,9 @@ where
     let cursor = open_column(opened, input.rows, column);
     ordered_rows(input, opened, |row| {
         let word = cursor.at(row);
-        if kind == CellKind::Symbol && u64::from(word) >= u64::from(dictionary.count()) {
+        if kind == CellKind::Symbol
+            && u64::from(word) >= u64::from(ryo_symbols::lookup::types::TextCount::from(dictionary))
+        {
             return Err(OperatorFault::ShapeMismatch);
         }
         Ok(part(dictionary, kind, word))
@@ -248,18 +251,17 @@ where
 }
 
 /// Ordered row with a semantic comparison over the worker’s dictionary.
-type CompositeKey<'a, Cursor, I> = OrderedKey<SemanticKey<'a, Cursor, I>>;
+type CompositeKey<'a, Cursor> = OrderedKey<SemanticKey<'a, Cursor>>;
 
 /// Composite keys refer to their original row. Key width does not change row storage.
-fn composite_keys<'a, 'b, Rows, I>(
+fn composite_keys<'a, 'b, Rows>(
     input: &Input<'a, Rows>,
     bound: &'b [Rows::Cursor<'a>],
-    dictionary: &'b Dictionary<I>,
+    dictionary: &'b Dictionary,
     kinds: &'b [CellKind],
     opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-) -> Result<Vec<CompositeKey<'b, Rows::Cursor<'a>, I>>, OperatorFault>
+) -> Result<Vec<CompositeKey<'b, Rows::Cursor<'a>>>, OperatorFault>
 where
-    I: instrumentation::Instruments,
     Rows: TableColumns,
 {
     ordered_rows(input, opened, |row| {
@@ -323,7 +325,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         right: &Input<'a, Rows>,
         left_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
         right_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-        dictionary: &Dictionary<impl instrumentation::Instruments>,
+        dictionary: &Dictionary,
         mut emit: impl FnMut(RowNumber, RowNumber),
     ) -> Result<(), OperatorFault>
     where
@@ -394,7 +396,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         left: &Input<'_, Rows>,
         right: &Input<'_, Rows>,
         output: &[OutputColumn],
-        pairing: Pairing<'_, impl instrumentation::Instruments>,
+        pairing: Pairing<'_>,
         excluded: Option<&[CellWord]>,
         writer: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>

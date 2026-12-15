@@ -438,8 +438,8 @@ fn check_one_catalog_relation<I>(
                 "answered relation {relation:?} did not answer fixture {shown}: {answer:?}"
             );
             assert_eq!(sink.puts, sink.columns.len(), "every put column stored");
-            let lookup = ryo_language::share(file.fact_words);
-            let decoded = reading(&sink.columns, col_kinds, &lookup, &bytes, &shown, unknowns);
+            let lookup = &*file.fact_words;
+            let decoded = reading(&sink.columns, col_kinds, lookup, &bytes, &shown, unknowns);
             actual_raw.extend(decoded.clone());
             actual_dfs.extend(remap_nodes(decoded, &dfs_map));
         });
@@ -580,11 +580,11 @@ pub(super) fn read_indent_region_fixture(
                 matches!(results.first(), Some(Ok(FileRows::Complete))),
                 "indent-region named fill must complete: {results:?}"
             );
-            let lookup = ryo_language::share(file.named_words);
+            let lookup = &*file.named_words;
             let decoded = reading(
                 &sink.columns,
                 &col_kinds,
-                &lookup,
+                lookup,
                 indent_bytes,
                 shown,
                 unknowns,
@@ -1114,7 +1114,7 @@ fn check_public_api_and_settings() {
             files: ryo_language::factory::new(QuietKit).files(),
             context: ryo_language::factory::new(QuietKit).context(),
         },
-        ryo_language::DictionaryFactory::new(QuietKit),
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
         &mut registrar,
         Settings::default(),
     );
@@ -1125,7 +1125,7 @@ fn check_public_api_and_settings() {
             files: ryo_language::factory::new(QuietKit).files(),
             context: ryo_language::factory::new(QuietKit).context(),
         },
-        ryo_language::DictionaryFactory::new(QuietKit),
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
         &mut registrar,
         Settings::new(PythonTargetVersion::Py312),
     );

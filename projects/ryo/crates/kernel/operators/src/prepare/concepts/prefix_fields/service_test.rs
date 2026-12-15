@@ -9,17 +9,18 @@ use crate::prepare::concepts::prefix::schema::PrefixColMap;
 use crate::prepare::concepts::prefix::types::{
     FieldCondition, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{FrozenDictionary, Intern as _};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::{CellKind, CellWord};
 use ryo_tree::Presence;
 
 #[test]
 fn field_algebra_preserves_empty_and_disjunction_semantics() {
-    let mut dict = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
-    let empty_id = dict.intern([].as_slice().into());
-    let left_id = dict.intern(b"left".as_slice().into());
-    let right_id = dict.intern(b"right".as_slice().into());
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
+    let empty_id = fixture_words.intern(&mut dict, [].as_slice().into());
+    let left_id = fixture_words.intern(&mut dict, b"left".as_slice().into());
+    let right_id = fixture_words.intern(&mut dict, b"right".as_slice().into());
     let cols = [PrefixOutCol::Tree(PrefixReg(1), PrefixPhysicalCol::Field)];
     let left_w = CellWord::from(u64::from(u32::from(left_id)));
     let right_w = CellWord::from(u64::from(u32::from(right_id)));
@@ -37,8 +38,12 @@ fn field_algebra_preserves_empty_and_disjunction_semantics() {
             Box::new(Scalar::Value(CellKind::Symbol, right_w)),
         )),
     );
-    let res =
-        compile_field_scalar(&or_scalar, PrefixColMap::Single(&cols), &dict).expect("or field");
+    let res = compile_field_scalar(
+        &or_scalar,
+        PrefixColMap::Single(&cols),
+        Some(LiteralWord(u64::from(empty_w))),
+    )
+    .expect("or field");
     assert_eq!(res.reg, PrefixReg(1));
     let cond = res.cond;
     assert_eq!(
@@ -70,9 +75,13 @@ fn field_algebra_preserves_empty_and_disjunction_semantics() {
         Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
         Box::new(Scalar::Value(CellKind::Symbol, empty_w)),
     );
-    let emp_cond = compile_field_scalar(&eq_empty, PrefixColMap::Single(&cols), &dict)
-        .expect("empty field")
-        .cond;
+    let emp_cond = compile_field_scalar(
+        &eq_empty,
+        PrefixColMap::Single(&cols),
+        Some(LiteralWord(u64::from(empty_w))),
+    )
+    .expect("empty field")
+    .cond;
     assert_eq!(
         emp_cond,
         FieldCondition::Positive {
@@ -100,7 +109,11 @@ fn bind_nodes_declines_an_impossible_field_kind_or_residual_without_partial_chec
     use crate::prepare::concepts::prefix::schema::{CompiledExpr, RegState};
     use crate::prepare::concepts::prefix::types::PrefixAtom;
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
+    let owner = crate::PrepareService::new(
+        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
+        kit.clone(),
+    );
     let kind = |word| CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(word)));
     let reg = |word| RegState {
         expr: kind(word),

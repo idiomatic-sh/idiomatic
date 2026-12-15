@@ -27,7 +27,12 @@ fn function() -> Shape {
         ("span", CellKind::Span),
     ])
 }
-fn evaluate(work: Result<test_worker::Work<Off>, OperatorFault>) -> Answer {
+fn evaluate(
+    work: Result<
+        test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+        OperatorFault,
+    >,
+) -> Answer {
     let mut work = work?;
     let kinds =
         ryo_table::table::service::columns(crate::prepare::service::shape(&work.plan, work.node))
@@ -50,6 +55,7 @@ fn projected(name: &str, short: bool) -> Answer {
         TestTable::from_rows(&shape, &[&[1, 0, 0, 0], &[2, 0, 0, 0]])
     };
     evaluate(test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &project(&[name]),
         [PlanInput::Relation(0.into())],
         &[shape],
@@ -92,6 +98,7 @@ fn walked(
     });
     // Authored positional field requests on Axis moved to the input projection in the named DSL.
     let result = evaluate(test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (&project(&[root_column]), &[PlanInput::Relation(0.into())]),
             (
@@ -218,6 +225,7 @@ fn stored_prefix_admission() -> Result<(), OperatorFault> {
         let store = TestTable::from_rows(&shape, &[&[1, 0, 0, 0]]);
         let observe = instrumentation::recording::Recorder::default();
         let mut work = test_worker::restore(
+            ryo_symbols::factory::new(Off),
             &project(&[column]),
             [PlanInput::Relation(0.into())],
             std::slice::from_ref(&shape),

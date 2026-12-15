@@ -15,7 +15,7 @@ pub(crate) struct FillSummary {
     /// Columns in catalog order, before decoding.
     pub(crate) sink: ColumnSink,
     /// Dictionary containing the symbols written during this fill.
-    pub(crate) lookup: FrozenDictionary,
+    pub(crate) lookup: ryo_language::Dictionary,
     /// Answer returned by `FactSource::fill`.
     pub(crate) answer: FactAnswer,
     /// Number of rows written into the first column.
@@ -56,7 +56,7 @@ impl<I: ryo_language::Instruments, W: ryo_language::Fillers<Instruments = I>>
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(self.storage.clone()),
+            &ryo_language::testing::dictionaries::factory::new(self.storage.clone()),
             &FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();
@@ -67,7 +67,7 @@ impl<I: ryo_language::Instruments, W: ryo_language::Fillers<Instruments = I>>
             row_count,
             sink,
             preorder: fixture_nodes(file.tree),
-            lookup: ryo_language::freeze(words),
+            lookup: words,
         });
     }
 }
@@ -104,7 +104,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: ryo_language::Instrumen
         let mut scratch = W::Scratch::default();
         let mut capture = CaptureFill {
             worker: walk,
-            storage: self.storage,
+            storage: self.storage.clone(),
             relation,
             demand,
             summary: None,
@@ -122,7 +122,10 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: ryo_language::Instrumen
             row_count: 0,
             sink: ColumnSink::default(),
             preorder: Vec::new(),
-            lookup: FrozenDictionary::default(),
+            lookup: ryo_language::Dictionaries::layer(
+                &ryo_language::testing::dictionaries::factory::new(self.storage),
+                &FrozenDictionary::default(),
+            ),
         }))
     }
 }

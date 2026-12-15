@@ -15,7 +15,7 @@ use ryo_operators::{
     StepScope, StepSummary, StepTest, StopDepsSnapshot, StopFlagsBits, SubjectScope, TreeForm,
     WordList,
 };
-use ryo_symbols::TextId;
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::{CellWord, ColumnNumber};
 
 use super::super::call_codec::service::CallCodec;

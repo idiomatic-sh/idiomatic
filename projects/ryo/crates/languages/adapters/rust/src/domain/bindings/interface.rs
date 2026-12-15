@@ -64,14 +64,14 @@ pub(crate) trait WriteBindings {
     fn parameter_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<ParameterRow>,
     );
     /// Written type annotations for bindings and return types.
     fn annotates_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<AnnotatesRow>,
     );
     /// Direct assignments of string literals to names.

@@ -13,9 +13,9 @@ use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
 use ryo_relations::cells::types::FileId;
-use ryo_symbols::Dictionaries as _;
-use ryo_symbols::DictionaryFactory;
-use ryo_symbols::FrozenDictionary;
+use ryo_symbols::intern::interface::InternServicePort as _;
+
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::{
     CellKind, CellWord, ColumnName, Count, PackTables as _, PackedColumn, RowCount, Shape,
     ShapeColumn, StoreFactory as _, TableWrite as _, Tables as _, WorkerShare,
@@ -41,8 +41,8 @@ fn dummy_packed() -> <TestStore as ryo_table::PackTables>::Packed {
 
 #[test]
 fn a_shared_frontier_lives_until_its_last_closed_reader() {
-    let mut joined = JoinedHandovers::<TestStore, Off> {
-        words: DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
+    let mut joined = JoinedHandovers::<TestStore> {
+        words: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),

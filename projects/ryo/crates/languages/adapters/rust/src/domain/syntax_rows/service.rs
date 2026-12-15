@@ -76,7 +76,7 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells> SyntaxRo
     fn comment_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary<impl Instruments>,
+        words: &mut Dictionary,
     ) -> impl Iterator<Item = CommentRow> {
         let scope = self.instruments.span(ryo_language::PointName::from(concat!(
             module_path!(),
@@ -113,7 +113,7 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells> SyntaxRo
     fn syntax_error_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary<impl Instruments>,
+        words: &mut Dictionary,
     ) -> impl Iterator<Item = SyntaxErrorRow> {
         let scope = self.instruments.span(ryo_language::PointName::from(concat!(
             module_path!(),

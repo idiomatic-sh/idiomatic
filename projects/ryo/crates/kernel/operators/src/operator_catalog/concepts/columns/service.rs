@@ -482,3 +482,31 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         )
     }
 }
+
+/// Bind the name and kind mapping before the worker reads either population.
+pub(crate) fn bind_set_columns(
+    arguments: &crate::operator_catalog::types::SetArguments,
+    inputs: &[&Shape],
+) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault> {
+    let left = by_step(&arguments.written_inputs, inputs, arguments.left)?;
+    let right = by_step(&arguments.written_inputs, inputs, arguments.right)?;
+    let left_fields = columns(left);
+    let right_fields = columns(right);
+    let order = left_fields
+        .iter()
+        .map(|field| ordinal(right, &field.name))
+        .collect::<Result<Vec<_>, _>>()?;
+    if order.len() != right_fields.len()
+        || left_fields.iter().zip(&order).any(|(field, &index)| {
+            let Ok(offset) = usize::try_from(u32::from(index)) else {
+                return true;
+            };
+            right_fields
+                .get(offset)
+                .is_none_or(|right_field| right_field.kind != field.kind)
+        })
+    {
+        return Err(OperatorFault::ShapeMismatch);
+    }
+    Ok(crate::kernels::concepts::recipe::types::BoundOperation::Columns(order.into()))
+}

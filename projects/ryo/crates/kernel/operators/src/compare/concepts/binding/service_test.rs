@@ -4,19 +4,27 @@ use crate::compare::types::{
     ExpressionColumn, Function, FunctionCall, PlanConstant, PlanExpression, Scalar, SourceAlias,
 };
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_symbols::FrozenDictionary;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 /// Minimal `ScalarWords` implementation for binding unit tests.
-struct TestWords(ryo_symbols::Dictionary<instrumentation::Off>);
+struct TestWords<Words>(ryo_symbols::intern::types::Dictionary, Words);
 
-impl super::interface::ScalarWords for TestWords {
+impl<Words: ryo_symbols::intern::interface::InternServicePort> super::interface::ScalarWords
+    for TestWords<Words>
+{
+    fn intern_word(
+        &mut self,
+        text: ryo_symbols::lookup::types::TextBytes<'_>,
+    ) -> ryo_symbols::lookup::types::TextId {
+        self.1.intern(&mut self.0, text)
+    }
     type Instruments = instrumentation::Off;
-    fn path(&self, _file: ryo_table::CellWord) -> ryo_symbols::TextBytes<'_> {
+    fn path(&self, _file: ryo_table::CellWord) -> ryo_symbols::lookup::types::TextBytes<'_> {
         b"".as_slice().into()
     }
-    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary<Self::Instruments> {
+    fn symbols(&mut self) -> &mut ryo_symbols::intern::types::Dictionary {
         &mut self.0
     }
 }
@@ -30,7 +38,7 @@ fn binds_columns_literals_and_patterns() {
     let shapes = [&shape];
     let aliases = [SourceAlias::Unwritten];
     let mut symbols =
-        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let mut admission = None;
     let expr = PlanExpression::Call(FunctionCall {
         function: Function::Matches,
@@ -42,9 +50,12 @@ fn binds_columns_literals_and_patterns() {
             PlanExpression::Literal(PlanConstant::Text(String::from("^a+$").into())),
         ],
     });
-    let bound = crate::compare::concepts::binding::service::PureBinder::new(instrumentation::Off)
-        .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
-        .expect("valid pattern binds");
+    let bound = crate::compare::concepts::binding::service::PureBinder::new(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
+    .expect("valid pattern binds");
     assert!(matches!(bound, Scalar::Test(..)));
     assert!(admission.is_none());
 
@@ -58,10 +69,12 @@ fn binds_columns_literals_and_patterns() {
             PlanExpression::Literal(PlanConstant::Text(String::from("[unclosed").into())),
         ],
     });
-    let deferred =
-        crate::compare::concepts::binding::service::PureBinder::new(instrumentation::Off)
-            .bind_pure(&bad, &shapes, aliases.iter(), &mut symbols, &mut admission)
-            .expect("invalid regex is deferred to reached rows");
+    let deferred = crate::compare::concepts::binding::service::PureBinder::new(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .bind_pure(&bad, &shapes, aliases.iter(), &mut symbols, &mut admission)
+    .expect("invalid regex is deferred to reached rows");
     assert!(matches!(deferred, Scalar::RejectedPattern(..)));
     assert!(matches!(
         admission.as_deref(),
@@ -88,7 +101,7 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
     let shapes = [&shape];
     let aliases = [SourceAlias::Unwritten];
     let mut symbols =
-        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let mut admission = None;
 
     let leaf = |idx: usize| {
@@ -111,9 +124,12 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
         });
     }
 
-    let bound = crate::compare::concepts::binding::service::PureBinder::new(instrumentation::Off)
-        .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
-        .expect("28-leaf Or binds");
+    let bound = crate::compare::concepts::binding::service::PureBinder::new(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
+    .expect("28-leaf Or binds");
     assert!(admission.is_none());
     let Scalar::MemberSet(left, CellKind::Symbol, set, Membership::Inside) = &bound else {
         panic!("expected folded Scalar::MemberSet, got {bound:?}");
@@ -153,7 +169,7 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
     let shapes = [&shape];
     let aliases = [SourceAlias::Unwritten];
     let mut symbols =
-        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let mut admission = None;
 
     let ne_text = |name: &str| {
@@ -189,9 +205,12 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
         })),
     });
 
-    let bound = crate::compare::concepts::binding::service::PureBinder::new(instrumentation::Off)
-        .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
-        .expect("And of NotEqual binds");
+    let bound = crate::compare::concepts::binding::service::PureBinder::new(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
+    .expect("And of NotEqual binds");
     let Scalar::And(left, right) = &bound else {
         panic!("expected And(MemberSet, eq_kind), got {bound:?}");
     };
@@ -206,7 +225,7 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
     ));
 
     // Verify u64::MAX (absent) fails OutsidePresent (matching `col != lit`) while holding Outside (`not in`).
-    let mut res = TestWords(symbols);
+    let mut res = TestWords(symbols, ryo_symbols::factory::new(instrumentation::Off));
     let null_cell = ScalarCell(CellKind::Symbol, u64::MAX.into());
     assert_eq!(
         verdict(evaluate_member_set(
@@ -237,9 +256,10 @@ fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
     use crate::compare::concepts::select_binding::interface::SelectBinding as _;
     use crate::{CountMark, ProbeMark, RowCondition, SelectArguments, SelectedColumns};
     let kit = instrumentation::recording::Recorder::default();
-    let kernels = crate::test_worker::kernels(kit.clone());
+    let kernels =
+        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
     let mut symbols =
-        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let literal = || PlanExpression::Literal(PlanConstant::Text("a*".to_owned().into()));
     let args = SelectArguments {
         sources: vec![],

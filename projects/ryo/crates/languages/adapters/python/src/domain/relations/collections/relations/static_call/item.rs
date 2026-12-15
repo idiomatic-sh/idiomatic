@@ -24,7 +24,9 @@ use crate::domain::node::types::Numbered;
 use ruff_python_ast::AnyNodeRef;
 
 /// Reads the `static-call` rows of one Python file from its syntax tree.
-pub(super) struct StaticCallItem<I, G, C> {
+pub(super) struct StaticCallItem<I, G, C, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Worker recorder.
     instruments: I,
     /// Worker node reader.
@@ -33,10 +35,13 @@ pub(super) struct StaticCallItem<I, G, C> {
     children: C,
 }
 
-impl<I, G, C> StaticCallItem<I, G, C> {
+impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G, C>
+    StaticCallItem<I, G, C, Voc>
+{
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, nodes: G, children: C) -> Self {
+    pub(super) const fn new(spelling: Voc, instruments: I, nodes: G, children: C) -> Self {
         Self {
+            spelling,
             instruments,
             nodes,
             children,
@@ -45,10 +50,11 @@ impl<I, G, C> StaticCallItem<I, G, C> {
 }
 
 impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
     I: ryo_language::Instruments,
     G: crate::domain::node::interface::NodeServicePort,
     C: NodeCategoriesServicePort,
-> ryo_language::FillItem for StaticCallItem<I, G, C>
+> ryo_language::FillItem for StaticCallItem<I, G, C, Voc>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
@@ -57,7 +63,7 @@ impl<
         method StaticCallItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary<I>,
+            words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<ryo_language::StaticCallRow>,
         ) {
             /// One row of the relation.
@@ -75,7 +81,7 @@ impl<
                 };
                 names.0.clear();
                 let target = if NameFactsService.dotted(&call.func, names) == Dottedness::Dotted {
-                    self.nodes.word(words, ryo_language::NameText::from(names.0.as_ref()))
+                    self.spelling.word(words, ryo_language::NameText::from(names.0.as_ref()))
                 } else {
                     UnresolvedNamesService.unknown(Unresolved::DynamicCallee)
                 };

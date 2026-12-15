@@ -99,7 +99,7 @@ macro_rules! declare_fill {
             fn $method(
                 &self,
                 file: &mut GoFile<'_, I>,
-                words: &mut Dictionary<I>,
+                words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill;

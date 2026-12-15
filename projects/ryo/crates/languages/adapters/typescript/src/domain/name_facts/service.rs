@@ -59,7 +59,7 @@ where
     fn template(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Option<Symbol> {
         let mut parts = self.nodes(tree, at);
@@ -101,7 +101,7 @@ where
     fn written(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
         self.syntax
@@ -115,7 +115,7 @@ where
     fn identifier(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
         if self.syntax.kind(tree, at) == Kind::Node(Node::Literal)
@@ -141,7 +141,7 @@ where
     fn string(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Option<Symbol> {
         if self.syntax.kind(tree, at) == Kind::Node(Node::TemplateLiteral) {
@@ -201,7 +201,7 @@ where
     fn target(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
         let element_kind = self.syntax.kind(tree, at);
@@ -307,7 +307,7 @@ where
     fn parameter_name(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
         let element_kind = self.syntax.kind(tree, at);
@@ -605,7 +605,7 @@ where
     fn parameter_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::ParameterRow>,
     ) {
         let start = self
@@ -647,7 +647,7 @@ where
     fn annotates_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::AnnotatesRow>,
     ) {
         let start = self
@@ -681,7 +681,7 @@ where
     fn inherits_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::InheritsRow>,
     ) {
         let start = self

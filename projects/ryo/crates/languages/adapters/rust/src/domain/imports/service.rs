@@ -105,7 +105,7 @@ impl<
     fn static_import_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
     ) -> impl Iterator<Item = StaticImportRow> {
         let scope = self.instruments.span(ryo_language::PointName::from(concat!(
             module_path!(),

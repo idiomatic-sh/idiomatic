@@ -48,7 +48,7 @@ pub(crate) trait FileViewServicePort<I: ryo_language::Instruments>:
     fn node_cell(&self, syntax: &TomlSyntax<'_, I>, at: Position) -> NodeId;
 
     /// A text as a row's text cell: a word of the file.
-    fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol;
+    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol;
 
     /// Keeps what the library decoded of the token over `start..end`.
     fn record(&self, decodings: &mut Decodings, start: Offset, end: Offset, text: DecodedSlice<'_>);

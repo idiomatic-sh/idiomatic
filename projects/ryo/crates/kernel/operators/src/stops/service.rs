@@ -580,7 +580,6 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
     where
         S: Tables,
     {
-        use ryo_symbols::Lookup as _;
         let empty = match (&bound.call, bound.producers.as_slice()) {
             (OperatorCall::Base(_), [Producer::Relation(id)])
                 if !matches!(bound.sources.as_slice(), [BoundSource::Tree { .. }])
@@ -603,11 +602,11 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> StopsService<I, Fns> {
             }
             _ => match select {
                 Some(test) => {
-                    let empty_word = match resources.symbols().find([].as_slice().into()) {
-                        ryo_symbols::TextLookup::Found(id) => {
+                    let empty_word = match resources.find_word([].as_slice().into()) {
+                        ryo_symbols::lookup::types::TextLookup::Found(id) => {
                             Some(CellWord::from(u64::from(u32::from(id))))
                         }
-                        ryo_symbols::TextLookup::Missing => None,
+                        ryo_symbols::lookup::types::TextLookup::Missing => None,
                     };
                     Self::excludes_from_facts(test, program, bound, buffers, inputs, empty_word)
                         == StopAnswer::Empty

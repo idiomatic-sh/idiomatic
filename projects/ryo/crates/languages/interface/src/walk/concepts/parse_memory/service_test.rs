@@ -287,7 +287,7 @@ where
         "fake",
         walk: move || walk.clone(),
         project: NoProject,
-        dictionaries: crate::DictionaryFactory::new(instruments.clone()),
+        dictionaries: ryo_symbols::factory::new(instruments.clone()),
         instruments: instruments,
         register: &mut crate::OrdinaryRegistration(crate::SymbolTableService),
     )

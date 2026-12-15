@@ -65,7 +65,7 @@ use ryo_programs::{BindEntry, BoundCrossing, BoundEmit, BoundRule, RuleReads};
 use ryo_relations::{
     CatalogService, TermsService, cells::types::FileId, description::types::LanguageName,
 };
-use ryo_symbols::{Dictionary, Intern};
+use ryo_symbols::intern::{types::Dictionary, interface::InternServicePort as Intern};
 use ryo_table::StoreFactory as _;
 use ryo_table::{ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, ShapeColumn};
 use ryo_table::{Count, Shape, TableFill, WorkerShare};
@@ -83,7 +83,7 @@ impl HostTables for EmptyHost {
     fn fill<W, K>(
         &self,
         _relation: HostedNumber,
-        _words: &mut Dictionary<K>,
+        _words: &mut Dictionary,
         _fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
@@ -255,7 +255,7 @@ fn dispatch_visit() -> DispatchVisit {
         LocateService::new(Off),
         CatalogService,
         TermsService,
-        ryo_symbols::DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         ryo_tree::FileTreeFactory::new(Off),
         Off,
     )
@@ -391,7 +391,7 @@ impl<'a, 'f, F: FactAccess<Off>, Loc>
     fn new(
         factory: &'a RefusingNodes<'_>,
         ctx: &'a NodeEvalContext<'a, TestStore, Off>,
-        _worker_group: &'a mut GroupWorkerState<TestStore, Off>,
+        _worker_group: &'a mut GroupWorkerState<TestStore>,
         lent: &'a mut Option<LentFile<'f, F, Off>>,
         _locate: &'a mut Loc,
     ) -> Self {
@@ -443,9 +443,9 @@ fn dispatch_program(local: BindingNumber, split: BindingNumber) -> BoundPrograms
         },
     );
     let prepare = PrepareService::new(crate::scan::service_test::test_kernels(), Off);
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &ryo_symbols::FrozenDictionary::default(),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
+        &ryo_symbols::lookup::types::FrozenDictionary::default(),
     );
     let plan = prepare
         .prepare(&logical, &[], &mut dict)
@@ -531,7 +531,7 @@ fn dispatch_group() -> PreparedGroup {
     PreparedGroup {
         bound,
         screens,
-        dictionary: ryo_symbols::FrozenDictionary::default(),
+        dictionary: ryo_symbols::lookup::types::FrozenDictionary::default(),
         absent: AbsentWord::Missing,
         reserved_ids: Box::new([]),
         reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),

@@ -17,7 +17,10 @@ use ryo_operators::{FileBuffers, FrameColoring, PlanNodeId, TextCarriage};
 use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::BoundPrograms;
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
+use ryo_symbols::{
+    intern::types::Dictionary,
+    lookup::types::{FrozenDictionary, TextId},
+};
 use ryo_table::{Count, ReservedWords, Shape, Tables};
 use ryo_tree::{FileTree, Presence};
 
@@ -280,14 +283,14 @@ impl Default for FileDemand {
 }
 
 /// Per-group mutable worker state retained across files on one worker thread.
-pub(crate) struct GroupWorkerState<S, I>
+pub(crate) struct GroupWorkerState<S>
 where
     S: Tables,
 {
     /// Worker evaluator buffers bound to this group's merged `PreparedProgram`.
     pub buffers: FileBuffers<S>,
     /// Mutable run dictionary seeded from `PreparedGroup::dictionary`.
-    pub dictionary: Dictionary<I>,
+    pub dictionary: Dictionary,
     /// Reusable per-file fact cache sized to catalog length.
     pub fact_cache: FileFactCache<S>,
     /// Cached file-word to run-word translations for catalog fills.
@@ -342,7 +345,7 @@ where
     /// Shared empty host-table map borrowed when a group references no host tables.
     pub empty_hosts: BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
     /// Per-group mutable worker states (populated lazily per visited language in production).
-    pub groups: BTreeMap<GroupKey, GroupWorkerState<S, I>>,
+    pub groups: BTreeMap<GroupKey, GroupWorkerState<S>>,
     /// Optional lazy group opener installed by `open_core_with_hosts`.
     pub lazy_opener: Option<LazyGroupOpener<'s, S>>,
     /// Reusable empty syntax tree for unclaimed files or failed reads.

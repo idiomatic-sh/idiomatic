@@ -5,8 +5,7 @@ use crate::{
     SpanBoundsArguments, test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::Intern as _;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 
 const SOURCE: &str =
@@ -17,6 +16,7 @@ fn name(value: &str) -> ColumnName {
 }
 
 fn match_spans(orders: &[u32], right_output: &str) -> Result<Vec<Vec<u64>>, OperatorFault> {
+    let fixture_words = ryo_symbols::factory::new(Off);
     let shape = Shape::from(vec![
         ShapeColumn {
             name: name("word"),
@@ -28,8 +28,10 @@ fn match_spans(orders: &[u32], right_output: &str) -> Result<Vec<Vec<u64>>, Oper
         },
     ]);
     let mut dictionary =
-        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let key = u64::from(u32::from(dictionary.intern(b"k".as_slice().into())));
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let key = u64::from(u32::from(
+        fixture_words.intern(&mut dictionary, b"k".as_slice().into()),
+    ));
     let words = orders
         .iter()
         .map(|&order| {
@@ -70,6 +72,7 @@ fn match_spans(orders: &[u32], right_output: &str) -> Result<Vec<Vec<u64>>, Oper
     let relation = [PlanInput::Relation(0.into())];
     let branches = [PlanInput::Node(0.into()), PlanInput::Node(1.into())];
     let mut work = test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
         &[
             (&bounds, &relation),
             (&bounds, &relation),

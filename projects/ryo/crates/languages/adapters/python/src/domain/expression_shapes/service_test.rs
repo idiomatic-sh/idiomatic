@@ -41,6 +41,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Classifies whether `token` contributes to structural expression shape.
 fn subject(token: Input) -> Value {
     crate::domain::shape_facts::service::ShapeFactsService::new(
+        crate::fixtures::contracts::spelling(),
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,
     )

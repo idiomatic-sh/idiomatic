@@ -1,11 +1,11 @@
 //! Literal rows retain dictionary identity, declared column order and zero-width multiplicity.
-use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::operator_catalog::types::{RowsArguments, SharedRows};
 use crate::test_worker;
 use crate::{ConstantRow, NodeTable, OperatorCall, OperatorFault, Resources as _};
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{Lookup as _, TextLookup};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::TextLookup;
 
 fn literals(names: &[&str], rows: &[&[&str]]) -> SharedRows {
     RowsArguments {
@@ -22,30 +22,38 @@ fn literals(names: &[&str], rows: &[&[&str]]) -> SharedRows {
 
 #[test]
 fn literal_width_before_intern() {
+    let fixture_words = ryo_symbols::factory::new(Off);
     let arguments = literals(&["one", "two"], &[&["old", "again"], &["wrong"]]);
-    let mut symbols = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let result = super::factory::new(&arguments).prepare(&[], &mut symbols);
+    let mut symbols = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let result =
+        crate::operator_catalog::collections::operators::interface::OperatorRecipe::bind_item(
+            &test_worker::kernels(fixture_words.clone(), Off),
+            &OperatorCall::Rows(arguments),
+            &[],
+            &mut symbols,
+        );
     assert!(matches!(result, Err(OperatorFault::LiteralRowWidth)));
     assert_eq!(
         OperatorFault::LiteralRowWidth.to_string(),
         "literal row width"
     );
     assert!(matches!(
-        symbols.find(b"old".as_slice().into()),
+        fixture_words.find(&symbols, b"old".as_slice().into()),
         TextLookup::Found(_)
     ));
     assert!(matches!(
-        symbols.find(b"again".as_slice().into()),
+        fixture_words.find(&symbols, b"again".as_slice().into()),
         TextLookup::Found(_)
     ));
     assert_eq!(
-        symbols.find(b"wrong".as_slice().into()),
+        fixture_words.find(&symbols, b"wrong".as_slice().into()),
         TextLookup::Missing
     );
 }
 
 #[test]
 fn literal_rows_lend_ordered_symbol_identities_to_the_store() -> Result<(), OperatorFault> {
+    let fixture_words = ryo_symbols::factory::new(Off);
     let arguments = literals(
         &["path", "resource"],
         &[
@@ -55,13 +63,20 @@ fn literal_rows_lend_ordered_symbol_identities_to_the_store() -> Result<(), Oper
         ],
     );
     let call = OperatorCall::Rows(arguments);
-    let mut work = test_worker::restore(&call, [], &[], Vec::new(), Off)?;
+    let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
+        &call,
+        [],
+        &[],
+        Vec::new(),
+        Off,
+    )?;
     let NodeTable::Materialized(table) = test_worker::execute(&mut work)? else {
         return Err(OperatorFault::NotRun);
     };
     assert!(table.names().eq(["path", "resource"]));
     let symbols = work.context.symbols();
-    let id = |word: &[u8]| match symbols.find(word.into()) {
+    let id = |word: &[u8]| match fixture_words.find(&*symbols, word.into()) {
         TextLookup::Found(id) => Ok(u64::from(u32::from(id))),
         TextLookup::Missing => Err(OperatorFault::Unbound),
     };
@@ -74,7 +89,14 @@ fn literal_rows_lend_ordered_symbol_identities_to_the_store() -> Result<(), Oper
 #[test]
 fn zero_width_literal_rows_still_count_as_rows() -> Result<(), OperatorFault> {
     let call = OperatorCall::Rows(literals(&[], &[&[], &[]]));
-    let mut work = test_worker::restore(&call, [], &[], Vec::new(), Off)?;
+    let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
+        &call,
+        [],
+        &[],
+        Vec::new(),
+        Off,
+    )?;
     let NodeTable::Materialized(table) = test_worker::execute(&mut work)? else {
         return Err(OperatorFault::NotRun);
     };
@@ -92,7 +114,14 @@ fn rows_succeeds() -> Result<(), OperatorFault> {
         &["path", "resource"],
         &[&["a::Parse", "languages"], &["b::Lint", "linter"]],
     ));
-    let mut work = test_worker::restore(&call, [], &[], Vec::new(), Off)?;
+    let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
+        &call,
+        [],
+        &[],
+        Vec::new(),
+        Off,
+    )?;
     let NodeTable::Materialized(table) = test_worker::execute(&mut work)? else {
         return Err(OperatorFault::NotRun);
     };
@@ -115,7 +144,14 @@ fn rows_succeeds() -> Result<(), OperatorFault> {
         &actual,
     );
     let empty_call = OperatorCall::Rows(literals(&["path"], &[]));
-    let mut empty = test_worker::restore(&empty_call, [], &[], Vec::new(), Off)?;
+    let mut empty = test_worker::restore(
+        ryo_symbols::factory::new(Off),
+        &empty_call,
+        [],
+        &[],
+        Vec::new(),
+        Off,
+    )?;
     crate::cases::check(
         ARCHIVED_ROWS,
         "no_tables_are_no_rows",

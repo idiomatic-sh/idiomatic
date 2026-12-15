@@ -12,44 +12,34 @@ pub(crate) trait WalkedValuesServicePort<I: ryo_language::Instruments>:
     fn entry_rows(
         &self,
         document: ModelledFile<'_, I>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::EntryRow>,
     );
     /// Stream the sequence element rows of a requested file.
     fn sequence_element_rows(
         &self,
         document: ModelledFile<'_, I>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::SequenceElementRow>,
     );
     /// Stream the string literal rows of a requested file.
     fn string_literal_rows(
         &self,
         syntax: TomlSyntax<'_, I>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::StringLiteralRow>,
     );
     /// The key the part at `at` says, as a name: a bare key is itself, a quoted one is what the library decoded.
-    fn key_name(
-        &self,
-        syntax: &TomlSyntax<'_, I>,
-        words: &mut Dictionary<I>,
-        at: Position,
-    ) -> Symbol;
+    fn key_name(&self, syntax: &TomlSyntax<'_, I>, words: &mut Dictionary, at: Position) -> Symbol;
 
     /// The text the element at `at` spans, as a name.
-    fn spanned(
-        &self,
-        syntax: &TomlSyntax<'_, I>,
-        words: &mut Dictionary<I>,
-        at: Position,
-    ) -> Symbol;
+    fn spanned(&self, syntax: &TomlSyntax<'_, I>, words: &mut Dictionary, at: Position) -> Symbol;
 
     /// What the token at `at` says as the library decoded it, as a name; nothing for a token it did not decode, or refused.
     fn decoded_name(
         &self,
         syntax: &TomlSyntax<'_, I>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         at: Position,
     ) -> Option<Symbol>;
 
@@ -57,7 +47,7 @@ pub(crate) trait WalkedValuesServicePort<I: ryo_language::Instruments>:
     fn said(
         &self,
         syntax: &TomlSyntax<'_, I>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         at: Option<Position>,
     ) -> Symbol;
 
@@ -71,7 +61,7 @@ pub(crate) trait WalkedValuesServicePort<I: ryo_language::Instruments>:
     fn decoded_as(
         &self,
         syntax: &TomlSyntax<'_, I>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         at: Option<Position>,
         wanted: ValueKind,
     ) -> Symbol;

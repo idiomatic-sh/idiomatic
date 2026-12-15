@@ -1,8 +1,9 @@
 //! Extend, freeze and seed a dictionary.
 
 mod constants;
+pub(crate) mod factory;
 pub mod interface;
-pub mod service;
+mod service;
 pub mod types;
 
 #[cfg(test)]

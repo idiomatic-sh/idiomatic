@@ -57,8 +57,10 @@ fn subject(input: Input) -> Value {
 fn succeeds() {
     let readers = crate::factory::build_readers(
         QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
         crate::domain::file_view::factory::new(
             QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
             crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService),
         ),
         ryo_language::DecodedService,

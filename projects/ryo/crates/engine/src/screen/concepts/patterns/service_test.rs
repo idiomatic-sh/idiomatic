@@ -8,7 +8,7 @@ use instrumentation::Off;
 use ryo_operators::{
     BoundComparison, Compare, CompareService, Function, LiteralText, OperatorFault,
 };
-use ryo_symbols::TextBytes;
+use ryo_symbols::lookup::types::TextBytes;
 use std::sync::{
     Arc, Barrier,
     atomic::{AtomicUsize, Ordering},

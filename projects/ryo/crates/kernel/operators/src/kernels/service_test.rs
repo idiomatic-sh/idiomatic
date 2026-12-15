@@ -33,6 +33,7 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
     let both = [sources[0], sources[0]];
     let input = TestTable::from_rows(&shape, &[&[41]]);
     let mut work = test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[(&project, &sources), (&union, &both)],
         &[shape],
         vec![input],
@@ -55,7 +56,7 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
         output: NodeTable::Absent,
     });
     let kit = instrumentation::recording::Recorder::default();
-    let kernels = test_worker::kernels(kit.clone());
+    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     assert_eq!(
         kernels.kernel(step, &mut run),
         Err(OperatorFault::WrongOperation)
@@ -80,7 +81,7 @@ impl crate::OperatorShape<OperatorCall> for RefusingProject {
         if inputs.is_empty() {
             return Err(OperatorFault::WrongBinding);
         }
-        test_worker::kernels(Off).shape_of(call, inputs)
+        test_worker::kernels(ryo_symbols::factory::new(Off), Off).shape_of(call, inputs)
     }
 }
 impl crate::ScalarFamily for RefusingProject {
@@ -93,9 +94,10 @@ impl KernelPrepare for RefusingProject {
         node: PlanNodeId,
         inputs: &[&Shape],
         kind_words: &[CellWord],
-        symbols: &mut impl ryo_symbols::Intern,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
-        test_worker::kernels(Off).prepare(program, node, inputs, kind_words, symbols)
+        test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+            .prepare(program, node, inputs, kind_words, symbols)
     }
 }
 impl Kernels<Store> for RefusingProject {
@@ -120,7 +122,7 @@ impl Kernels<Store> for RefusingProject {
 fn swapped_shape_routes_only_the_selected_operator() {
     use crate::OperatorShape as _;
     let (_, project, union) = unary();
-    let primary = test_worker::kernels(Off);
+    let primary = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     assert!(!matches!(
         primary.shape_of(&project, &[]),
         Err(OperatorFault::WrongBinding)
@@ -142,6 +144,7 @@ fn swapped_kernel_answers_its_operator() {
     let external = crate::PlanInput::Relation(0.into());
     let table = TestTable::from_rows(&shape, &[&[41], &[43]]);
     let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &project,
         [external],
         std::slice::from_ref(&shape),
@@ -163,10 +166,14 @@ fn swapped_kernel_answers_its_operator() {
             },
         )
     });
-    let swapped = test_worker::kernels(Off).with(OperatorName::Project, RefusingProject);
-    let swapped =
-        crate::kernels::service::with(swapped, OperatorName::Rows, test_worker::kernels(Off));
-    let plan = crate::PrepareService::new(swapped.clone(), Off)
+    let swapped = test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+        .with(OperatorName::Project, RefusingProject);
+    let swapped = crate::kernels::service::with(
+        swapped,
+        OperatorName::Rows,
+        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+    );
+    let plan = crate::PrepareService::new(swapped.clone(), ryo_symbols::factory::new(Off), Off)
         .prepare(&logical, &[], work.context.symbols())
         .unwrap();
     let driver = RunService::new(
@@ -226,7 +233,7 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
     ] {
         for count in [0, 1, 2] {
             let kit = instrumentation::recording::Recorder::default();
-            let kernels = test_worker::kernels(kit.clone());
+            let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
             let mut work = crate::test_operations::workload(kind, 4, Off).unwrap();
             let bound = work.plan.as_mut().nodes.last_mut().unwrap();
             assert_eq!(bound.source_shapes.len(), 2);

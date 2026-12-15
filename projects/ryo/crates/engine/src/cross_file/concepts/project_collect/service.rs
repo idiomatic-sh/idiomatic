@@ -41,7 +41,10 @@ use ryo_relations::{
     row_writer::types::{Missing, ReportText},
     terms::types::Symbol,
 };
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
+use ryo_symbols::{
+    intern::types::Dictionary,
+    lookup::types::{FrozenDictionary, TextBytes, TextId},
+};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, PackedColumn, RowCount, RowNumber, Shape,
     ShapeColumn, StoredRead, TableError, TableFill, TableWrite as _, Tables,
@@ -89,10 +92,10 @@ impl DigestState {
     }
 
     /// Computes a deterministic 128-bit digest over inventory read state, notes, and manifests.
-    pub(crate) fn digest_inventory<S, O, I>(
+    pub(crate) fn digest_inventory<S, O>(
         inputs: &ProjectInputs<'_, O>,
         inventory_files: &[RequestFile<'_>],
-        joined: &JoinedHandovers<S, I>,
+        joined: &JoinedHandovers<S>,
     ) -> InventoryInputsDigest
     where
         S: Tables,
@@ -215,30 +218,84 @@ ryo_relations::each_relation!(impl_collector_rows);
 /// Sub-service owning the injected symbol table for decoding language symbols into store
 /// dictionaries during project population collection and in-visit row draining.
 #[derive(Debug)]
-pub(crate) struct SymbolInterner<Sym> {
+pub(crate) struct SymbolInterner<Sym, D> {
     /// Shared language symbol table reader.
     symbols: Arc<Sym>,
+    /// Resolve project spelling IDs.
+    dictionaries: D,
 }
 
-impl<Sym> SymbolInterner<Sym>
+impl<Sym, D: ryo_symbols::intern::interface::InternServicePort> SymbolInterner<Sym, D>
 where
     Sym: SymbolTable,
 {
+    /// Writes one precollected packed block into a `TableFill` sink, replacing `File` cells with
+    /// `target_file` and interning `Symbol` cells into `words`.
+    pub(crate) fn write_packed_slice<K, W>(
+        &self,
+        packed: Option<&K>,
+        kinds: &[CellKind],
+        source_words: &FrozenDictionary,
+        target_file: FileId,
+        words: &mut Dictionary,
+        sink: &mut W,
+    ) -> Count
+    where
+        K: StoredRead,
+        W: TableFill,
+    {
+        let row_count = packed.map_or(0_usize, |block| usize::from(block.rows()));
+        let file_word = CellWord::from(u64::from(u32::from(target_file)));
+        let null_cell = CellWord::from(NULL_WORD);
+        for (col_idx, &kind) in kinds.iter().enumerate() {
+            let mut column_cells = sink.take();
+            column_cells.clear();
+            column_cells.reserve(row_count);
+            if let Some(block) = packed {
+                let col_num = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+                for row_idx in 0_usize..row_count {
+                    let row_num = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+                    let raw = block.cell(row_num, col_num);
+                    let out_cell = match kind {
+                        CellKind::File if u64::from(raw) == NULL_WORD => null_cell,
+                        CellKind::File => file_word,
+                        CellKind::Symbol => {
+                            if u64::from(raw) == NULL_WORD {
+                                null_cell
+                            } else if let Ok(id) = u32::try_from(u64::from(raw)) {
+                                let bytes = TextBytes::from(&source_words[TextId::from(id)]);
+                                let mapped = self.dictionaries.intern(words, bytes);
+                                CellWord::from(u64::from(u32::from(mapped)))
+                            } else {
+                                null_cell
+                            }
+                        }
+                        CellKind::Node | CellKind::Span | CellKind::Number | CellKind::Flag => raw,
+                    };
+                    column_cells.push(out_cell);
+                }
+            }
+            sink.column(column_cells);
+        }
+        Count::from(row_count)
+    }
+
     /// Constructs a symbol interner owning `symbols`.
-    pub(crate) const fn new(symbols: Arc<Sym>) -> Self {
-        Self { symbols }
+    pub(crate) const fn new(symbols: Arc<Sym>, dictionaries: D) -> Self {
+        Self {
+            symbols,
+            dictionaries,
+        }
     }
 
     /// Decodes one language `Symbol` from `symbols` into the destination `Dictionary`.
-    pub(crate) fn intern_language_symbol<I>(
+    pub(crate) fn intern_language_symbol(
         &self,
         symbols: &Symbols,
         raw_word: CellWord,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
     ) -> CellWord
-    where
-        I: Instruments,
-    {
+where {
         let raw = u64::from(raw_word);
         if raw == NULL_WORD {
             return CellWord::from(NULL_WORD);
@@ -253,7 +310,9 @@ where
         match self.symbols.text_of(symbols, ByteSlice::default(), sym) {
             SymbolText::Text(name) => {
                 let text_str: &str = name.into();
-                let id = words.intern(TextBytes::from(text_str.as_bytes()));
+                let id = self
+                    .dictionaries
+                    .intern(words, TextBytes::from(text_str.as_bytes()));
                 CellWord::from(u64::from(u32::from(id)))
             }
             SymbolText::NoBytes | SymbolText::NotUtf8 => CellWord::from(NULL_WORD),
@@ -265,16 +324,15 @@ where
     /// # Errors
     ///
     /// Returns [`FileRefusal::Project`] when the provider emitted an unrequested relation.
-    pub(crate) fn drain_visit_rows<W, I>(
+    pub(crate) fn drain_visit_rows<W>(
         &self,
         collector: ProjectRowCollector,
         target: &VisitDrainTarget<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         fills: &mut [W],
         partials_out: &mut Vec<PartialRead>,
     ) -> Result<Count, FileRefusal>
     where
-        I: Instruments,
         W: TableFill,
     {
         let at_u64 = u64::from(u32::from(target.inventory_at));
@@ -402,57 +460,6 @@ pub(crate) const fn repository_kind<O>(inputs: &ProjectInputs<'_, O>) -> Reposit
     }
 }
 
-/// Writes one precollected packed block into a `TableFill` sink, replacing `File` cells with
-/// `target_file` and interning `Symbol` cells into `words`.
-pub(crate) fn write_packed_slice<K, W, I>(
-    packed: Option<&K>,
-    kinds: &[CellKind],
-    source_words: &FrozenDictionary,
-    target_file: FileId,
-    words: &mut Dictionary<I>,
-    sink: &mut W,
-) -> Count
-where
-    I: Instruments,
-    K: StoredRead,
-    W: TableFill,
-{
-    let row_count = packed.map_or(0_usize, |block| usize::from(block.rows()));
-    let file_word = CellWord::from(u64::from(u32::from(target_file)));
-    let null_cell = CellWord::from(NULL_WORD);
-    for (col_idx, &kind) in kinds.iter().enumerate() {
-        let mut column_cells = sink.take();
-        column_cells.clear();
-        column_cells.reserve(row_count);
-        if let Some(block) = packed {
-            let col_num = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
-            for row_idx in 0_usize..row_count {
-                let row_num = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
-                let raw = block.cell(row_num, col_num);
-                let out_cell = match kind {
-                    CellKind::File if u64::from(raw) == NULL_WORD => null_cell,
-                    CellKind::File => file_word,
-                    CellKind::Symbol => {
-                        if u64::from(raw) == NULL_WORD {
-                            null_cell
-                        } else if let Ok(id) = u32::try_from(u64::from(raw)) {
-                            let bytes = source_words.text(TextId::from(id));
-                            let mapped = words.intern(bytes);
-                            CellWord::from(u64::from(u32::from(mapped)))
-                        } else {
-                            null_cell
-                        }
-                    }
-                    CellKind::Node | CellKind::Span | CellKind::Number | CellKind::Flag => raw,
-                };
-                column_cells.push(out_cell);
-            }
-        }
-        sink.column(column_cells);
-    }
-    Count::from(row_count)
-}
-
 /// Packs one store table with all original columns preserved.
 ///
 /// # Errors
@@ -503,23 +510,24 @@ pub(crate) fn release_writers<S>(
 /// Sub-service owning the injected catalog and symbol table for opening and draining project
 /// relation writers.
 #[derive(Debug)]
-pub(crate) struct ProjectWriterService<Cat, Sym> {
+pub(crate) struct ProjectWriterService<Cat, Sym, D> {
     /// Shared relation catalog metadata.
     catalog: Arc<Cat>,
     /// Shared language symbol interner.
-    interner: SymbolInterner<Sym>,
+    interner: SymbolInterner<Sym, D>,
 }
 
-impl<Cat, Sym> ProjectWriterService<Cat, Sym>
+impl<Cat, Sym, D: ryo_symbols::intern::interface::InternServicePort>
+    ProjectWriterService<Cat, Sym, D>
 where
     Cat: Catalog,
     Sym: SymbolTable,
 {
     /// Constructs a project writer service owning `catalog` and `symbols`.
-    pub(crate) const fn new(catalog: Arc<Cat>, symbols: Arc<Sym>) -> Self {
+    pub(crate) const fn new(catalog: Arc<Cat>, symbols: Arc<Sym>, dictionaries: D) -> Self {
         Self {
             catalog,
-            interner: SymbolInterner::new(symbols),
+            interner: SymbolInterner::new(symbols, dictionaries),
         }
     }
 
@@ -560,17 +568,16 @@ where
     /// # Errors
     ///
     /// Returns [`FileRefusal::Project`] on unrequested relations or unbound file references.
-    pub(crate) fn drain_into_writers<S, I>(
+    pub(crate) fn drain_into_writers<S>(
         &self,
         collector: ProjectRowCollector,
         symbols: &Symbols,
         paths: &[FilePath],
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         writers: &mut FxHashMap<Relation, RelationWriter<S::Writer>>,
         partials_out: &mut Vec<CollectedPartial>,
     ) -> Result<(), FileRefusal>
     where
-        I: Instruments,
         S: Tables,
     {
         let no_file_raw = u64::from(u32::from(NO_FILE));
@@ -661,10 +668,10 @@ where
 
 /// Builds the full cache key for closed project collection including root check and input digest.
 #[must_use = "Pass ClosedPopulationKey to ClosedPopulations::find or ProjectCollectService::ensure_closed_population."]
-pub(crate) fn closed_population_key<S, O, I>(
+pub(crate) fn closed_population_key<S, O>(
     inputs: &ProjectInputs<'_, O>,
     inventory_files: &[RequestFile<'_>],
-    joined: &JoinedHandovers<S, I>,
+    joined: &JoinedHandovers<S>,
     wanted: &[Relation],
 ) -> ClosedPopulationKey
 where
@@ -720,7 +727,7 @@ pub(crate) struct ProjectCollectService<L, Cat, Sym, M, I, D> {
     /// Shared linked-language port.
     language: Arc<L>,
     /// Writer service owning the shared catalog and symbol table.
-    writers: ProjectWriterService<Cat, Sym>,
+    writers: ProjectWriterService<Cat, Sym, D>,
     /// Missing-contribution error provider.
     missing: M,
     /// Measuring adapter for `cross_file.population.*` points.
@@ -735,11 +742,11 @@ where
     Cat: Catalog,
     Sym: SymbolTable,
     M: MissingContribution,
-    D: ryo_symbols::Dictionaries<Instruments = I>,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments,
 {
     /// Constructs a closed project collection service owning its collaborators.
-    pub(crate) const fn new(
+    pub(crate) fn new(
         language: Arc<L>,
         catalog: Arc<Cat>,
         symbols: Arc<Sym>,
@@ -749,7 +756,7 @@ where
     ) -> Self {
         Self {
             language,
-            writers: ProjectWriterService::new(catalog, symbols),
+            writers: ProjectWriterService::new(catalog, symbols, dictionaries.clone()),
             missing,
             instruments,
             dictionaries,
@@ -768,7 +775,7 @@ where
     pub(crate) fn ensure_closed_population<S, O>(
         &self,
         store: &mut S,
-        req: &ClosedCollectRequest<'_, S, O, I>,
+        req: &ClosedCollectRequest<'_, S, O>,
         retained: &mut ClosedPopulations<S::Packed>,
     ) -> Result<Arc<CollectedPopulation<S::Packed>>, FileRefusal>
     where
@@ -795,7 +802,7 @@ where
     /// Collects per-file notes, manifests, and missing-file refusals for a closed project read.
     fn collect_inventory_inputs<S, O>(
         &self,
-        req: &ClosedCollectRequest<'_, S, O, I>,
+        req: &ClosedCollectRequest<'_, S, O>,
     ) -> InventoryInputs
     where
         S: Tables,
@@ -857,7 +864,7 @@ where
     /// Probes candidate entries and observes their live entry states for one closed collection pass.
     fn probe_and_observe_entries<S, O>(
         &self,
-        req: &ClosedCollectRequest<'_, S, O, I>,
+        req: &ClosedCollectRequest<'_, S, O>,
         inv_inputs: &InventoryInputs,
         wanted: &[Relation],
     ) -> ObservedEntries
@@ -919,7 +926,7 @@ where
     fn collect_closed_once<S, O>(
         &self,
         store: &mut S,
-        req: &ClosedCollectRequest<'_, S, O, I>,
+        req: &ClosedCollectRequest<'_, S, O>,
         wanted: &[Relation],
     ) -> Result<CollectedPopulation<S::Packed>, FileRefusal>
     where
@@ -990,7 +997,7 @@ where
 
         let mut words = self.dictionaries.layer(&FrozenDictionary::default());
         let mut partials = Vec::new();
-        if let Err(err) = self.writers.drain_into_writers::<S, I>(
+        if let Err(err) = self.writers.drain_into_writers::<S>(
             collector,
             &symbols,
             &all_paths,
@@ -1017,7 +1024,7 @@ where
 
         Ok(CollectedPopulation {
             tables: packed_tables,
-            words: ryo_symbols::intern::service::freeze(words),
+            words: self.dictionaries.freeze(words),
             paths: all_paths,
             partials,
             refused,

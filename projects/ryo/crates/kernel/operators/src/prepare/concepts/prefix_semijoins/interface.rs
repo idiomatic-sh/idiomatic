@@ -2,7 +2,7 @@
 use super::schema::ProbedJoinSpec;
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixCompiler};
 use crate::prepare::concepts::prefix::types::PrefixReg;
-use ryo_symbols::Lookup;
+
 use ryo_tree::Presence;
 
 /// Merge a probed input directly or lower a structural witness.
@@ -11,7 +11,7 @@ pub(crate) trait ProbedJoin {
     fn compile_probed_semijoin(
         &self,
         spec: &ProbedJoinSpec<'_>,
-        symbols: &impl Lookup,
+        symbols: &ryo_symbols::intern::types::Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState>;
     /// Unify the single probed register with the retained host.

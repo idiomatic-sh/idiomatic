@@ -18,8 +18,8 @@ use ruff_python_ast::visitor::source_order::{
 };
 use ruff_python_ast::{AnyNodeRef, HasNodeIndex as _, InterpolatedStringElement};
 use ryo_language::{
-    ByteSpan, CellWord, Cells as _, CellsService, Count, Dictionary, FieldCode, FileId,
-    Intern as _, NameText, NodeId, Offset, Position, Symbol, TextBytes, TreeRead as _,
+    ByteSpan, CellWord, Cells as _, CellsService, Count, Dictionary, FieldCode, FileId, NameText,
+    NodeId, Offset, Position, TreeRead as _,
 };
 
 /// `field` for a token that is an operator of an expression, none for a bracket, a comma and trivia.
@@ -60,19 +60,6 @@ impl NodeIndexServicePort for NodeService {
 }
 
 impl NodeServicePort for NodeService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> =
-        super::types::IdentifierWriter<'i, I, Self>;
-
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::IdentifierWriter {
-            nodes: *self,
-            instruments,
-        }
-    }
-
     fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> Option<Position> {
         node.into().node_index().load().as_u32().map(Position::from)
     }
@@ -259,15 +246,6 @@ impl NodeServicePort for NodeService {
         self.text_between(file, span.start, span.end)
     }
 
-    fn word(
-        &self,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        text: NameText<'_>,
-    ) -> Symbol {
-        let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
-        Symbol::from(u32::from(id))
-    }
-
     fn token_field(&self, parent: AnyNodeRef<'_>, kind: TokenKind, named: Token) -> Field {
         if matches!(parent, AnyNodeRef::ExprName(_)) && named == Token::Name {
             Field::Id
@@ -408,13 +386,16 @@ where
     visitor.leave_node(node);
 }
 
-impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::WriteNode
-    for super::types::IdentifierWriter<'_, I, N>
+impl<
+    I: ryo_language::Instruments,
+    N: NodeServicePort,
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+> super::interface::WriteNode for super::types::IdentifierWriter<I, N, Voc>
 {
     fn identifier_rows(
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::IdentifierRow>,
     ) {
         /// One row of the relation.
@@ -450,7 +431,7 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::WriteNo
                     }
                     rows.write(Row {
                         id: self.nodes.node_cell(syntax, id),
-                        name: self.nodes.word(words, NameText::from(name)),
+                        name: self.spelling.word(words, NameText::from(name)),
                         file: syntax.file,
                         span: self.nodes.span_at(syntax, id),
                     });
@@ -479,7 +460,7 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::WriteNo
                 );
                 rows.write(Row {
                     id: self.nodes.node_cell(syntax, id),
-                    name: self.nodes.word(words, NameText::from(name)),
+                    name: self.spelling.word(words, NameText::from(name)),
                     file: syntax.file,
                     span: self.nodes.span_at(syntax, id),
                 });

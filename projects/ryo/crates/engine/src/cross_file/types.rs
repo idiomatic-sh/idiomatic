@@ -210,11 +210,11 @@ impl From<ShardCount> for u32 {
 }
 
 /// Every worker's finalized hand-over handed once to `CrossFile::cross_file`.
-pub struct Handovers<S, I>(pub Vec<Handover<S, I>>)
+pub struct Handovers<S>(pub Vec<Handover<S>>)
 where
     S: Tables;
 
-impl<S, I> fmt::Debug for Handovers<S, I>
+impl<S> fmt::Debug for Handovers<S>
 where
     S: Tables,
 {

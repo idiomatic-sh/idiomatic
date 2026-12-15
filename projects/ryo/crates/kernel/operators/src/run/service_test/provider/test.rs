@@ -45,6 +45,7 @@ fn observe(
     ];
     let kept = project(&["file"]);
     let mut work = crate::test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (&kept, &[PlanInput::Relation(0.into())]),
             (&kept, &[PlanInput::Relation(1.into())]),
@@ -175,6 +176,7 @@ fn fill_survives_lending_and_width_errors() -> Result<(), OperatorFault> {
     let valid = TestTable::from_rows(&shape, &[&[1, 0, 0, 1]]);
     let short = TestTable::from_rows(&declared(&[("node", CellKind::Node)]), &[&[1]]);
     let mut work = crate::test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[(&project(&["file"]), &[PlanInput::Relation(relation)])],
         &[shape],
         vec![short],

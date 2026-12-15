@@ -9,8 +9,6 @@ use crate::domain::format_syntax::types::FormatCharacter;
 use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
 use crate::domain::literal_facts::types::StringValue;
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::NodeServicePort;
 
 use crate::domain::spec_facts::constants::{FSTRING, NO_TEXT};
@@ -117,7 +115,9 @@ impl StandardFormatSpec for StandardFormatSpecService {
 
 /// Project interpolation rows using the selected field and node readers.
 #[derive(Debug)]
-pub(crate) struct FStringWriter<I, G, F> {
+pub(crate) struct FStringWriter<I, G, F, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Worker recorder.
     instruments: I,
     /// Read typed nodes and intern words.
@@ -126,10 +126,13 @@ pub(crate) struct FStringWriter<I, G, F> {
     facts: F,
 }
 
-impl<I, G, F> FStringWriter<I, G, F> {
+impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, G, F>
+    FStringWriter<I, G, F, Voc>
+{
     /// Bind the two readers once per worker.
-    pub(crate) const fn new(nodes: G, facts: F, instruments: I) -> Self {
+    pub(crate) const fn new(spelling: Voc, nodes: G, facts: F, instruments: I) -> Self {
         Self {
+            spelling,
             instruments,
             nodes,
             facts,
@@ -137,16 +140,20 @@ impl<I, G, F> FStringWriter<I, G, F> {
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort, F: SpecFacts> super::interface::WriteFString
-    for FStringWriter<I, G, F>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    G: NodeServicePort,
+    F: SpecFacts,
+> super::interface::WriteFString for FStringWriter<I, G, F, Voc>
 {
     fn conversion_word(
         &self,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         conversion: Option<FormatCharacter>,
     ) -> ryo_language::Symbol {
         let mut buffer = [0_u8; 4];
-        self.nodes.word(
+        self.spelling.word(
             words,
             conversion.map_or(ryo_language::NameText::from(NO_TEXT), |each| {
                 ryo_language::NameText::from(&*each.0.encode_utf8(&mut buffer))
@@ -156,11 +163,11 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, F: SpecFacts> super::inte
 
     fn invalid_type_word(
         &self,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         outcome: StandardSpecOutcome,
     ) -> ryo_language::Symbol {
         let mut buffer = [0_u8; 4];
-        self.nodes.word(
+        self.spelling.word(
             words,
             match outcome {
                 StandardSpecOutcome::InvalidType(character) => {
@@ -176,7 +183,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, F: SpecFacts> super::inte
     fn fstring_rows(
         &self,
         input: super::types::FStringInput<'_, '_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatSpecificationRow>,
     ) {
         let mark = self
@@ -210,7 +217,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, F: SpecFacts> super::inte
                 let (value, outcome) =
                     match LiteralFactsService.format_spec_value(AnyNodeRef::from(&**spec), text) {
                         Some(StringValue::Known(text)) => (
-                            self.nodes.word(words, text),
+                            self.spelling.word(words, text),
                             StandardFormatSpecService.recognize(
                                 FormatSpecText(<&str>::from(text)),
                                 false.into(),
@@ -233,19 +240,19 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, F: SpecFacts> super::inte
                         parent.map_or(-1, |place| i64::try_from(place.0).unwrap_or(i64::MAX)),
                     ),
                     origin: self.nodes.node_cell(syntax, origin),
-                    source_kind: ModelNamesService.fixed_word(
+                    source_kind: self.spelling.fixed_word(
                         words,
                         memo,
                         ryo_language::NameText::from(FSTRING),
                     ),
                     value,
-                    outcome: ModelNamesService.fixed_word(
+                    outcome: self.spelling.fixed_word(
                         words,
                         memo,
                         StandardFormatSpecService.label(outcome),
                     ),
                     invalid_type: self.invalid_type_word(words, outcome),
-                    selector: ModelNamesService.fixed_word(
+                    selector: self.spelling.fixed_word(
                         words,
                         memo,
                         ryo_language::NameText::from(NO_TEXT),

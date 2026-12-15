@@ -24,7 +24,7 @@ use crate::domain::spec_lookup::interface::SpecLookupServicePort;
 use crate::domain::spec_lookup::types::{Declares, Underlying};
 use crate::domain::string_token::interface::StringTokenServicePort;
 use crate::domain::syntax::service::{
-    ancestors, before, kind, kind_bits, node_cell, nodes, parent, span_of, spanned, token, word,
+    ancestors, before, kind, kind_bits, node_cell, nodes, parent, span_of, token, written,
 };
 use crate::domain::syntax::types::{Kind, SiblingOrder};
 use crate::domain::tokens::types::Token;
@@ -149,7 +149,7 @@ impl<
     fn defines_rows(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
+        words: &WalkWords<'_>,
         rows: &mut impl Rows<ryo_language::DefinesRow>,
     ) {
         let mark = self
@@ -225,7 +225,7 @@ impl<
     fn annotates_rows(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
+        words: &WalkWords<'_>,
         rows: &mut impl Rows<ryo_language::AnnotatesRow>,
     ) {
         let mark = self
@@ -241,7 +241,9 @@ impl<
                     rows.write(ryo_language::AnnotatesRow {
                         occurrence: node_cell(tree, annotated.annotation),
                         owner: node_cell(tree, annotated.target),
-                        annotation: spanned(tree, words, annotated.annotation),
+                        annotation: self
+                            .names
+                            .named(words, NameText::from(written(tree, annotated.annotation).0)),
                         file: tree.file,
                         span: span_of(tree, annotated.annotation),
                     });
@@ -251,12 +253,8 @@ impl<
         self.instruments.leave(mark, &[]);
     }
 
-    fn word(
-        &self,
-        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
-        text: SignatureRefinement,
-    ) -> Symbol {
-        word(symbols, NameText::from(text.0))
+    fn word(&self, symbols: &WalkWords<'_>, text: SignatureRefinement) -> Symbol {
+        self.names.named(symbols, NameText::from(text.0))
     }
 
     fn shape(
@@ -459,7 +457,7 @@ impl<
     fn declared_name(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_>,
         declaration: &Declaration,
     ) -> Option<Symbol> {
         match declaration.written {

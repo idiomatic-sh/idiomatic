@@ -11,7 +11,7 @@ use ryo_language::{
     Position, Relation, Rows, Symbol, SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkRow,
     TreeImpact, TreeWrite as _, WalkVocabulary,
 };
-use ryo_symbols::Dictionary;
+use ryo_symbols::intern::types::Dictionary;
 
 use ryo_language::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory,
@@ -51,7 +51,7 @@ where
         method BatchTokenLinkFill, self, kit = self.0;
         fn fill(
             file: &mut Self::File<'_>,
-            _words: &mut Dictionary<I>,
+            _words: &mut Dictionary,
             rows: &mut impl Rows<TokenLinkRow>,
         ) {
             for &(src, dst) in file.links {
@@ -136,7 +136,7 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
     fn token_link(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
@@ -263,8 +263,9 @@ pub(crate) fn write_file_tree(
 }
 
 /// Dictionary order and lookup behavior observed when a worker opens a captured file.
-#[derive(Default)]
-pub(crate) struct LayerObservation {
+pub(crate) struct LayerObservation<D> {
+    /// Operations chosen by this replay.
+    pub(crate) dictionaries: D,
     /// Ordinary spellings in the fact layer in ID order.
     pub(crate) fact: Option<Vec<Vec<u8>>>,
     /// Ordinary spellings in the named layer in ID order.
@@ -274,18 +275,21 @@ pub(crate) struct LayerObservation {
 }
 
 /// Capture all ordinary slots only when both forward and reverse lookups agree.
-fn ordinary_slots(words: &Dictionary<ryo_replay::ComponentKit>) -> Option<Vec<Vec<u8>>> {
-    use ryo_symbols::{Lookup as _, TextId, TextLookup};
-    (0..u64::from(words.count()))
-        .map(|slot| {
-            let id = TextId::from(u32::try_from(slot).ok()?);
-            let text = words.text(id);
-            (words.find(text) == TextLookup::Found(id)).then(|| <&[u8]>::from(text).to_vec())
-        })
-        .collect()
+impl<D: ryo_language::Dictionaries> LayerObservation<D> {
+    /// Check a round trip through the spelling index for each assigned ID.
+    fn ordinary_slots(&self, words: &Dictionary) -> Option<Vec<Vec<u8>>> {
+        use ryo_symbols::lookup::types::{TextId, TextLookup};
+        (0..u64::from(self.dictionaries.count(words)))
+            .map(|slot| {
+                let id = TextId::from(u32::try_from(slot).ok()?);
+                let text = self.dictionaries.text(words, id);
+                (self.dictionaries.find(words, text) == TextLookup::Found(id))
+                    .then(|| <&[u8]>::from(text).to_vec())
+            })
+            .collect()
+    }
 }
-
-impl ryo_language::NumberedConsumer for LayerObservation {
+impl<D: ryo_language::Dictionaries> ryo_language::NumberedConsumer for LayerObservation<D> {
     type Instruments = ryo_replay::ComponentKit;
     fn consume<'file, F>(
         &mut self,
@@ -294,13 +298,14 @@ impl ryo_language::NumberedConsumer for LayerObservation {
     ) where
         F: ryo_language::FactSource<Instruments = ryo_replay::ComponentKit> + ?Sized + 'file,
     {
-        use ryo_symbols::{Intern as _, Lookup as _, TextBytes, TextLookup};
-        self.fact = ordinary_slots(file.fact_words);
-        self.named = ordinary_slots(file.named_words);
+        use ryo_symbols::lookup::types::{TextBytes, TextLookup};
+        self.fact = self.ordinary_slots(file.fact_words);
+        self.named = self.ordinary_slots(file.named_words);
         let path = TextBytes::from(<&[u8]>::from(file.notes.as_slice()));
-        let inserted = file.fact_words.intern(path);
-        self.independent = file.fact_words.find(path) == TextLookup::Found(inserted)
-            && file.named_words.find(path) == TextLookup::Missing;
+        let inserted = self.dictionaries.intern(file.fact_words, path);
+        self.independent = self.dictionaries.find(file.fact_words, path)
+            == TextLookup::Found(inserted)
+            && self.dictionaries.find(file.named_words, path) == TextLookup::Missing;
     }
 }
 

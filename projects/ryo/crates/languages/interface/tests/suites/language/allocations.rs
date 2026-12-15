@@ -17,7 +17,6 @@ use crate::subject::{
 };
 use crate::{blocks, catalog_shape, isolated, live_bytes};
 use instrumentation::Off;
-use ryo_language::DictionaryFactory;
 use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_table::{StoredRead as _, TableColumns as _, Tables};
 
@@ -112,7 +111,7 @@ impl Fillers for AllocatingLanguage {
     }
 
     compact_methods! {
-        fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
+        fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
             ryo_language::FillDispatch::filled(&FunctionFiller { instruments: Off }, file, words, demand, rows)
         }
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
@@ -327,7 +326,7 @@ fn held(language: AllocatingLanguage) -> bool {
     let _profiler = dhat::Profiler::builder().testing().build();
     let Ok(numbered) = NumberedWalk::try_from((
         move || language,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         || ryo_language::SymbolTableService,
         Off,
     )) else {

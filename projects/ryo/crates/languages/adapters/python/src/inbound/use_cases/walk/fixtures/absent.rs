@@ -13,7 +13,7 @@ struct AnswerVisitor<'a, W> {
     /// Relation to query.
     relation: Relation,
     /// Shared words dictionary.
-    words: &'a mut Dictionary<QuietKit>,
+    words: &'a mut Dictionary,
     /// Recorded answer.
     answer: Option<FactAnswer>,
 }

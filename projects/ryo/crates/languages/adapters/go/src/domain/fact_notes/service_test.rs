@@ -110,6 +110,7 @@ fn check_reader_selection() {
     let ordinary = crate::fixtures::contracts::walk();
     let missing = crate::factory::build_walk(
         QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
         crate::domain::language::factory::new,
         ryo_language::TermsService,
         |_| MissingToken,

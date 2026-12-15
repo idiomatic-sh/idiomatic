@@ -17,7 +17,7 @@ use ryo_operators::PreparedProgram;
 use ryo_plan::partition::types::RuleCut;
 use ryo_programs::BoundEmit;
 use ryo_relations::cells::types::FileId;
-use ryo_symbols::Dictionary;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::Tables;
 use std::sync::Arc;
 
@@ -61,12 +61,12 @@ pub(crate) enum RepeatSeeded {
 }
 
 /// Pure request inputs for evaluating one ready cross-file work entry.
-pub(crate) struct ReadyEntryInput<'a, S, H, O, I>
+pub(crate) struct ReadyEntryInput<'a, S, H, O>
 where
     S: Tables,
 {
     /// Coordinator-joined handovers holding per-file frontiers.
-    pub joined: &'a JoinedHandovers<S, I>,
+    pub joined: &'a JoinedHandovers<S>,
     /// Work entry being evaluated.
     pub entry: &'a WorkEntry,
     /// Cross-file request owning the rule and files.
@@ -87,7 +87,7 @@ where
 
 /// Parameters passed to [`super::service::EvaluateService::publish_emit_answer`] for locating,
 /// memoizing, and publishing one rule's emit table.
-pub(crate) struct PublishRequest<'a, S, I>
+pub(crate) struct PublishRequest<'a, S>
 where
     S: Tables,
 {
@@ -116,7 +116,7 @@ where
     /// Resident bytes or deferred disk paths keyed by joined `FileId`.
     pub file_sources: &'a FxHashMap<FileId, FileSource<'a>>,
     /// Worker symbol dictionary used to decode emitted words.
-    pub words: &'a Dictionary<I>,
+    pub words: &'a Dictionary,
     /// Shared answer-side word table reused across published answers.
     pub answer_words: &'a AnswerWords,
 }

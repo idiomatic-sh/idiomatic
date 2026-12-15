@@ -28,7 +28,7 @@ fn materialize_preserves_native_input_faults_without_retaining_partial_tables() 
     use ryo_tree::TreeWrite as _;
 
     let kit = instrumentation::recording::Recorder::default();
-    let kernels = crate::test_worker::kernels(kit.clone());
+    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let mut work = workload(OperatorName::Base, 1, Off).unwrap();
     work.context.bytes.clear();
     work.input.grammar_kinds = crate::test_tables::TestTable::vocabulary([]);
@@ -118,7 +118,7 @@ fn places_skip_unlocated_nodes_and_properties_before_projection() {
     use ryo_table::NO_SPAN;
     use ryo_tree::{EmbeddedMapping, EmbeddedText, TreeWrite as _};
 
-    let kernels = crate::test_worker::kernels(Off);
+    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let mut work = workload(OperatorName::Base, 1, Off).unwrap();
     work.context.bytes = "a\nβ".as_bytes().to_vec();
     let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 4.into());

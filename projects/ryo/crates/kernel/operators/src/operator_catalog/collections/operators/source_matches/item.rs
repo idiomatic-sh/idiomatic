@@ -127,7 +127,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                             fields: &mut row,
                             prefix: 0_usize.into(),
                         },
-                        resources.symbols(),
+                        resources,
                         |matched| {
                             crate::operator_catalog::concepts::columns::service::with_fields(
                                 writer,
@@ -190,7 +190,7 @@ pub(super) fn occurrences(
     regex: &regex::bytes::Regex,
     search: Search<'_>,
     row: OccurrenceRow<'_>,
-    symbols: &mut impl ryo_symbols::Intern,
+    resources: &mut impl Resources,
     mut emit: impl FnMut(&[ryo_table::CellWord]) -> Result<(), OperatorFault>,
 ) -> Result<(), OperatorFault> {
     use crate::operands::types::OptionalColumn::{Unwritten, Written};
@@ -269,7 +269,9 @@ pub(super) fn occurrences(
         if let Some(group) = group {
             append(absolute_span(search.start, &MatchRange(group.range()))?)?;
             if capture_text {
-                append(u64::from(u32::from(symbols.intern(group.as_bytes().into()))).into())?;
+                append(
+                    u64::from(u32::from(resources.intern_word(group.as_bytes().into()))).into(),
+                )?;
             }
             if capture_line {
                 append(line_at(group.start().into())?)?;
@@ -279,7 +281,7 @@ pub(super) fn occurrences(
             let bytes = matched
                 .name(group_output.group.as_ref())
                 .map_or(&[][..], |value| value.as_bytes());
-            append(u64::from(u32::from(symbols.intern(bytes.into()))).into())?;
+            append(u64::from(u32::from(resources.intern_word(bytes.into()))).into())?;
         }
         emit(output)?;
     }
@@ -290,7 +292,7 @@ item!(
     SourceMatchesItem,
     SourceMatches,
     SourceMatchesArguments,
-    |arguments: &SourceMatchesArguments, _, _| {
+    |arguments: &SourceMatchesArguments, _| {
         Ok(
             crate::kernels::concepts::recipe::types::BoundOperation::Pattern(
                 crate::kernels::concepts::binding::service::compile(&arguments.pattern),

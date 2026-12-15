@@ -5,8 +5,7 @@ use crate::{
     test_streams, test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::Intern as _;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _};
 const BINDINGS: &str = "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/binding_schema/test.rs";
 
@@ -38,6 +37,7 @@ fn lazy_bad_patterns() {
                 .collect::<Vec<_>>(),
         );
         let mut work = test_worker::restore(
+            ryo_symbols::factory::new(Off),
             &call,
             [test_streams::relation()],
             std::slice::from_ref(&shape),
@@ -57,7 +57,9 @@ fn lazy_bad_patterns() {
         crate::run::service::ended(&mut work.worker);
         let ids = ["word", "["].map(|word| {
             u64::from(u32::from(
-                work.context.dictionary.intern(word.as_bytes().into()),
+                work.context
+                    .dictionaries
+                    .intern(&mut work.context.dictionary, word.as_bytes().into()),
             ))
         });
         work.input.tables[0] = TestTable::from_rows(&shape, &[&ids[..names.len()]]);
@@ -141,15 +143,20 @@ fn first_invalid_operand_owns_the_emitted_diagnostic() {
             },
         );
         service::emit(&mut logical, 7.into(), id, 0.into());
-        let mut words =
-            DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-        let plan = crate::PrepareService::new(test_worker::kernels(Off), Off)
-            .prepare(&logical, &[], &mut words)
-            .unwrap();
+        let mut words = ryo_symbols::factory::new(Off)
+            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+        let plan = crate::PrepareService::new(
+            test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+            ryo_symbols::factory::new(Off),
+            Off,
+        )
+        .prepare(&logical, &[], &mut words)
+        .unwrap();
         let rule = service::refused(&plan)
             .first()
             .map(|record| record.fault.clone());
         let mut work = test_worker::restore(
+            ryo_symbols::factory::new(Off),
             &call,
             source,
             std::slice::from_ref(&shape),

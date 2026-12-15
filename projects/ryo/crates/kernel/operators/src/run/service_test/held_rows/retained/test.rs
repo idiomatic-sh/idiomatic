@@ -32,6 +32,7 @@ fn file_end_releases_only_produced_outputs() {
         calls.extend(std::iter::repeat_with(|| (prefix("n1"), vec![relation()])).take(other));
         calls.extend([probe(relation()), probe(relation())]);
         let mut work = file(
+            ryo_symbols::factory::new(Off),
             &calls,
             &["n0", "n1", "n2"],
             [("n0", 1), ("n1", 1), ("n2", 1)],
@@ -66,8 +67,7 @@ fn file_end_releases_only_produced_outputs() {
     );
 }
 
-#[test]
-fn real_large_then_small() {
+fn retained_calls() -> [(OperatorCall, Vec<PlanInput<'static>>); 6] {
     let hosted = PlanInput::Hosted(0.into());
     let key_probe = |left| {
         (
@@ -75,7 +75,7 @@ fn real_large_then_small() {
             vec![left, hosted],
         )
     };
-    let calls = [
+    [
         (prefix("n"), vec![hosted]),
         (project(&["name"]), vec![hosted]),
         (project(&["name"]), vec![hosted]),
@@ -89,15 +89,21 @@ fn real_large_then_small() {
         ),
         key_probe(hosted),
         key_probe(node(0)),
-    ];
+    ]
+}
+#[test]
+fn real_large_then_small() {
+    let calls = retained_calls();
     let names = (0..10_000_usize)
         .map(|index| format!("n{index}"))
         .collect::<Vec<_>>();
     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
+    let big_names = names.iter().copied().map(|word| (word, 1));
     let mut big = file(
+        ryo_symbols::factory::new(Off),
         &calls,
         &names,
-        names.iter().copied().map(|word| (word, 1)),
+        big_names,
         Off,
     )
     .unwrap();
@@ -184,6 +190,7 @@ fn prepared_outputs_reuse_worker_storage() {
     ] {
         let calls = [(prefix("n"), vec![relation()]), stage];
         let mut w = file(
+            ryo_symbols::factory::new(Off),
             &calls,
             &["n0", "n1", "n2"],
             [("n0", 1), ("n1", 1), ("n2", 1)],
@@ -230,6 +237,7 @@ fn base_never_returns_provider_tables_to_the_worker_pool() -> Result<(), Operato
             let provider_table = TestTable::from_rows(&shape, &values);
             let address = std::sync::Arc::as_ptr(provider_table.as_ref()).addr();
             let mut work = test_worker::restore(
+                ryo_symbols::factory::new(Off),
                 &OperatorCall::Base(0.into()),
                 [source],
                 std::slice::from_ref(&shape),
@@ -286,6 +294,7 @@ fn base_recycles_a_synthesized_empty_input_once() -> Result<(), OperatorFault> {
     let address = std::sync::Arc::as_ptr(original.as_ref()).addr();
     let base = OperatorCall::Base(0.into());
     let mut work = test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[(&base, &[PlanInput::Hosted(0.into())]), (&base, &[node(0)])],
         &[shape],
         Vec::new(),

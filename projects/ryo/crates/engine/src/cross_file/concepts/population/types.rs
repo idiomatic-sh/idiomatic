@@ -20,7 +20,7 @@ use ryo_relations::{
     cells::types::FileId,
     row_writer::types::Missing,
 };
-use ryo_symbols::{Dictionary, FrozenDictionary};
+use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
 use ryo_table::{CellKind, Count, StoredRead};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -235,12 +235,12 @@ pub(crate) struct PrecollectedProviderOutput {
 }
 
 /// Mutable build accumulator threaded across relation sets during population construction.
-pub(crate) struct PopulationBuild<K, I>
+pub(crate) struct PopulationBuild<K>
 where
     K: StoredRead + Send + Sync + 'static,
 {
     /// Symbol dictionary collecting spellings from precollected tables.
-    pub words: Dictionary<I>,
+    pub words: Dictionary,
     /// Per-relation population parts accumulated so far.
     pub parts: FxHashMap<Relation, PopulationPart<K>>,
     /// Distinct in-visit relations accumulated across eligible sets.
@@ -278,7 +278,7 @@ where
 
 /// Owned per-file project population returned by `CrossFile::project_population` and lent to
 /// per-file scanning through `ProjectTables`.
-pub struct ProjectPopulation<K, I, Sym, P>
+pub struct ProjectPopulation<K, I, Sym, P, D>
 where
     K: StoredRead + Send + Sync + 'static,
     I: Instruments,
@@ -296,14 +296,15 @@ where
     /// Snapshot of relation names and column kinds captured from the injected catalog.
     pub(crate) catalog: PopulationCatalog,
     /// Shared language symbol table reader retained for in-visit project reads.
-    pub(crate) symbols: Arc<Sym>,
+    pub(crate) interner:
+        crate::cross_file::concepts::project_collect::service::SymbolInterner<Sym, D>,
     /// Encoder bound once for all live typed batches on this population.
     pub(crate) projector: P,
     /// Measuring adapter retained for `ProjectTables::file_tables`.
     pub(crate) instruments: I,
 }
 
-impl<K, I, Sym, P> fmt::Debug for ProjectPopulation<K, I, Sym, P>
+impl<K, I, Sym, P, D> fmt::Debug for ProjectPopulation<K, I, Sym, P, D>
 where
     K: StoredRead + Send + Sync + 'static,
     I: Instruments,

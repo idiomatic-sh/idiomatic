@@ -19,7 +19,7 @@ fn rejects_absent_and_list_comparison_operands() {
     const SERVICE: &str = "crates/ryo/crates/operators/src/domain/comparing/service_test.rs";
     const OPERANDS: &str = "crates/ryo/crates/operators/src/domain/operands/service_test.rs";
     const NUMERIC: &str = "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/numeric/item_test.rs";
-    let mut worker = Worker::empty();
+    let mut worker = Worker::empty(ryo_symbols::factory::new(instrumentation::Off));
     for (source, name, literal) in [
         (
             SERVICE,
@@ -47,15 +47,17 @@ fn rejects_absent_and_list_comparison_operands() {
             crate::PlanConstant::List(vec![]),
         ),
     ] {
-        let result =
-            crate::compare::concepts::binding::service::PureBinder::new(instrumentation::Off)
-                .bind_pure(
-                    &crate::PlanExpression::Literal(literal),
-                    &[],
-                    std::iter::empty(),
-                    worker.symbols(),
-                    &mut None,
-                );
+        let result = crate::compare::concepts::binding::service::PureBinder::new(
+            ryo_symbols::factory::new(instrumentation::Off),
+            instrumentation::Off,
+        )
+        .bind_pure(
+            &crate::PlanExpression::Literal(literal),
+            &[],
+            std::iter::empty(),
+            worker.symbols(),
+            &mut None,
+        );
         crate::cases::check(
             source,
             name,
@@ -69,7 +71,7 @@ fn rejects_absent_and_list_comparison_operands() {
 fn an_unlocated_span_keeps_the_executor_text_coercion() {
     const AFFIX: &str = "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/affix/item_test.rs";
     const NUMERIC: &str = "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/numeric/item_test.rs";
-    let mut worker = Worker::empty();
+    let mut worker = Worker::empty(ryo_symbols::factory::new(instrumentation::Off));
     let absent = || Scalar::Value(CellKind::Span, u64::MAX.into());
     let cases = [
         (
@@ -110,7 +112,7 @@ fn an_unlocated_span_keeps_the_executor_text_coercion() {
 /// A missing symbol is rendered through the public lookup contract before applying the function.
 #[test]
 fn checks_the_four_unknown_name_comparisons() {
-    let mut worker = Worker::empty();
+    let mut worker = Worker::empty(ryo_symbols::factory::new(instrumentation::Off));
     let snake = || {
         Scalar::Call(
             Function::Snake,
@@ -174,7 +176,7 @@ fn an_earlier_missing_operand_precedes_a_rejected_literal() {
             &predicate,
             &[],
             &[],
-            &mut Worker::empty(),
+            &mut Worker::empty(ryo_symbols::factory::new(instrumentation::Off)),
         ),
         Err(OperatorFault::MissingInput)
     );

@@ -2,8 +2,6 @@
 use super::constants;
 
 use super::types::{LiteralAnswer, LiteralParseOutcome};
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::NodeServicePort;
 
 use crate::domain::model_names::types::FixedWords;
@@ -23,23 +21,37 @@ fn outcome_name(outcome: LiteralParseOutcome) -> NameText<'static> {
 }
 
 /// Write rows with the syntax reader and recorder selected for this worker.
-pub(super) struct LiteralExpressionParsingService<I, N> {
+pub(super) struct LiteralExpressionParsingService<I, N, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Worker recorder.
     instruments: I,
     /// Syntax reader selected at composition.
     nodes: N,
 }
 
-impl<I: ryo_language::Instruments, N: NodeServicePort> LiteralExpressionParsingService<I, N> {
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    N: NodeServicePort,
+> LiteralExpressionParsingService<I, N, Voc>
+{
     /// Bind the node reader and recorder for this worker.
-    pub(super) const fn new(nodes: N, instruments: I) -> Self {
-        Self { instruments, nodes }
+    pub(super) const fn new(spelling: Voc, nodes: N, instruments: I) -> Self {
+        Self {
+            spelling,
+            instruments,
+            nodes,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, N: NodeServicePort>
-    super::interface::LiteralExpressionParsingServicePort
-    for LiteralExpressionParsingService<I, N>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    N: NodeServicePort,
+> super::interface::LiteralExpressionParsingServicePort
+    for LiteralExpressionParsingService<I, N, Voc>
 {
     type Nodes = N;
 
@@ -47,7 +59,7 @@ impl<I: ryo_language::Instruments, N: NodeServicePort>
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         outcomes: impl Iterator<Item = LiteralAnswer>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::LiteralExpressionParseRow>,
     ) {
@@ -70,12 +82,12 @@ impl<I: ryo_language::Instruments, N: NodeServicePort>
             }
             rows.write(ryo_language::LiteralExpressionParseRow {
                 id: self.nodes.node_cell(syntax, id),
-                dialect: ModelNamesService.fixed_word(
+                dialect: self.spelling.fixed_word(
                     words,
                     memo,
                     NameText::from(constants::PYTHON_STRING_ANNOTATION),
                 ),
-                outcome: ModelNamesService.fixed_word(words, memo, outcome_name(outcome)),
+                outcome: self.spelling.fixed_word(words, memo, outcome_name(outcome)),
                 file: syntax.file,
                 span: self.nodes.span_at(syntax, id),
             });

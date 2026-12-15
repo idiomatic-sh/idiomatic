@@ -11,12 +11,12 @@ use ryo_tree::{FileTreeFactory, FileTrees as _};
 #[test]
 fn kind_and_field_words_come_from_plan_inputs() {
     use crate::{NativeExtent, Resources as _, TextCarriage, TreeForm, TreeInput};
-    use ryo_symbols::Intern as _;
+
     use ryo_table::CellWord;
     use ryo_tree::TreeWrite as _;
     let raw = "a\r\nβ\rc".as_bytes();
-    let spell = |work: &mut builder::Work<Off>, word: &[u8]| {
-        u64::from(u32::from(work.context.symbols().intern(word.into())))
+    let spell = |work: &mut builder::Work<Off, _>, word: &[u8]| {
+        u64::from(u32::from(work.context.intern_word(word.into())))
     };
     for (form, width) in [
         (TreeForm::Elements, 5_u32),
@@ -42,6 +42,7 @@ fn kind_and_field_words_come_from_plan_inputs() {
             columns: &[],
         };
         let mut work = builder::restore_graph(
+            ryo_symbols::factory::new(Off),
             &[(&OperatorCall::Base(0.into()), &[PlanInput::Tree(source)])],
             &[shape],
             vec![table],
@@ -114,6 +115,7 @@ fn places_respect_the_requested_file_extent() -> Result<(), crate::OperatorFault
         columns: &physical,
     });
     let mut work = builder::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[(&OperatorCall::Base(0.into()), &[input])],
         &[locations],
         vec![],
@@ -170,7 +172,7 @@ fn columns(fields: &[(&str, CellKind)]) -> Shape {
 #[test]
 fn file_tree_order_and_roots() -> Result<(), crate::OperatorFault> {
     use crate::{NativeExtent, Resources as _, TreeForm, TreeInput, test_probes, test_streams};
-    use ryo_symbols::Intern as _;
+
     let (tree, ids) = test_probes::hierarchy();
     let element = columns(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
     let edge = columns(&[("parent", CellKind::Node), ("child", CellKind::Node)]);
@@ -191,6 +193,7 @@ fn file_tree_order_and_roots() -> Result<(), crate::OperatorFault> {
     let words = test_streams::equals("kind", "word");
     let edges = test_streams::project(&["child"]);
     let mut work = builder::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (&words, &[input(0_u32, TreeForm::Elements)]),
             (&edges, &[input(1_u32, TreeForm::Edges)]),
@@ -203,10 +206,7 @@ fn file_tree_order_and_roots() -> Result<(), crate::OperatorFault> {
     work.input.extent = NativeExtent::Whole;
     work.input.grammar_kinds =
         TestTable::vocabulary(["unused", "file", "word", "group"].map(|text| {
-            u64::from(u32::from(
-                work.context.symbols().intern(text.as_bytes().into()),
-            ))
-            .into()
+            u64::from(u32::from(work.context.intern_word(text.as_bytes().into()))).into()
         }));
     let all = test_streams::output(&mut work, 0)?;
     let word_ids = [u64::from(ids[1]), u64::from(ids[3])];
@@ -284,6 +284,7 @@ fn children_of_the_native_relation() -> Result<(), crate::OperatorFault> {
     let recorder = instrumentation::recording::Recorder::default();
     let sentinel = TestTable::from_rows(&edge, &[&[1, 99]]);
     let mut work = builder::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[(&call, &inputs), (&anti, &inputs)],
         &shapes,
         vec![

@@ -362,6 +362,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             let summary = FillProbe::new(
                 &crate::factory::build_worker(
                     kit.clone(),
+                    ryo_language::testing::dictionaries::factory::new(kit.clone()),
                     crate::domain::language::factory::new(kit.clone()),
                 ),
                 kit.clone(),

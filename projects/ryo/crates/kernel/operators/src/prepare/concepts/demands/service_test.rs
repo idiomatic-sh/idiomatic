@@ -3,16 +3,19 @@ use super::interface::DemandCollection as _;
 use crate::prepare::service::logical_program;
 use crate::prepare::types::PreparedProgram;
 use rustc_hash::FxHashMap;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 
 #[test]
 fn collects_empty_demands_for_empty_program() {
     let logical = logical_program();
     let mut prepared = PreparedProgram::default();
     let faults = FxHashMap::default();
-    crate::test_worker::kernels(instrumentation::Off)
-        .collect_demands(&mut prepared, &logical, &faults)
-        .expect("empty program collects");
+    crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .collect_demands(&mut prepared, &logical, &faults)
+    .expect("empty program collects");
     assert!(prepared.as_ref().demands.is_empty());
 }
 
@@ -56,12 +59,16 @@ fn test_select_fixture() -> (
 
 #[test]
 fn extracts_wildcard_free_equal_and_in_tests() {
-    use super::service::tests;
     use crate::compare::types::{
         Comparator, ExpressionColumn, ExpressionPair, Function, PlanConstant, PlanExpression,
         RowComparison, SourceAlias,
     };
-    use ryo_symbols::{FrozenDictionary, Lookup as _};
+    use crate::prepare::concepts::demands::interface::DemandSummary as _;
+    use ryo_symbols::lookup::types::FrozenDictionary;
+    let binder = crate::compare::concepts::binding::service::PureBinder::new(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
 
     let (shape, select) = test_select_fixture();
     let col = |name: &str| {
@@ -87,7 +94,7 @@ fn extracts_wildcard_free_equal_and_in_tests() {
         })
     };
     let mut symbols =
-        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let expr = PlanExpression::And(ExpressionPair {
         left: Box::new(PlanExpression::And(ExpressionPair {
             left: Box::new(eq(col("kind"), lit("function_definition"))),
@@ -99,7 +106,7 @@ fn extracts_wildcard_free_equal_and_in_tests() {
         })),
     });
     let mut out = Vec::new();
-    tests(&select, &[&shape], &expr, &mut symbols, &mut out);
+    binder.tests(&select, &[&shape], &expr, &mut symbols, &mut out);
     assert_eq!(out.len(), 3);
     assert_eq!(out[0].function, Function::GlobAny);
     assert_eq!(out[0].column, 0.into());
@@ -107,7 +114,7 @@ fn extracts_wildcard_free_equal_and_in_tests() {
         out[0]
             .literals
             .iter()
-            .map(|id| <&[u8]>::from(symbols.text(*id)))
+            .map(|id| <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(&symbols[*id])))
             .collect::<Vec<_>>(),
         vec![b"function_definition".as_slice()]
     );
@@ -117,7 +124,7 @@ fn extracts_wildcard_free_equal_and_in_tests() {
         out[1]
             .literals
             .iter()
-            .map(|id| <&[u8]>::from(symbols.text(*id)))
+            .map(|id| <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(&symbols[*id])))
             .collect::<Vec<_>>(),
         vec![b"name".as_slice(), b"body".as_slice()]
     );
@@ -127,7 +134,7 @@ fn extracts_wildcard_free_equal_and_in_tests() {
         out[2]
             .literals
             .iter()
-            .map(|id| <&[u8]>::from(symbols.text(*id)))
+            .map(|id| <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(&symbols[*id])))
             .collect::<Vec<_>>(),
         vec![b"foo".as_slice(), b"bar".as_slice()]
     );
@@ -135,12 +142,16 @@ fn extracts_wildcard_free_equal_and_in_tests() {
 
 #[test]
 fn skips_wildcard_literals_in_equal_and_in() {
-    use super::service::tests;
     use crate::compare::types::{
         Comparator, ExpressionColumn, ExpressionPair, PlanConstant, PlanExpression, RowComparison,
         SourceAlias,
     };
-    use ryo_symbols::FrozenDictionary;
+    use crate::prepare::concepts::demands::interface::DemandSummary as _;
+    use ryo_symbols::lookup::types::FrozenDictionary;
+    let binder = crate::compare::concepts::binding::service::PureBinder::new(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
 
     let (shape, select) = test_select_fixture();
     let col = |name: &str| {
@@ -166,10 +177,10 @@ fn skips_wildcard_literals_in_equal_and_in() {
         })
     };
     let mut symbols =
-        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     for wildcard in ["a*b", "a?b", "a[0]", "a]b", "{a,b}", "a\\b"] {
         let mut rejected = Vec::new();
-        tests(
+        binder.tests(
             &select,
             &[&shape],
             &eq(col("text"), lit(wildcard)),
@@ -177,7 +188,7 @@ fn skips_wildcard_literals_in_equal_and_in() {
             &mut rejected,
         );
         assert!(rejected.is_empty(), "wildcard {wildcard} must not emit");
-        tests(
+        binder.tests(
             &select,
             &[&shape],
             &in_list("text", &["plain", wildcard]),
@@ -197,7 +208,11 @@ fn collect_demands_rejects_missing_graph_inputs_and_retains_admission_faults() {
     use crate::prepare::types::Producer;
     use crate::{OperatorFault, OperatorName};
     let kit = instrumentation::recording::Recorder::default();
-    let planner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
+    let planner = crate::PrepareService::new(
+        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
+        kit.clone(),
+    );
     let mut work =
         crate::test_operations::workload(OperatorName::Words, 2, instrumentation::Off).unwrap();
     let mut logical = logical_program();

@@ -48,7 +48,9 @@ fn shape(names: &[(&str, CellKind)]) -> Shape {
     )
 }
 
-fn stop(work: &mut Work<Off>) -> StopAnswer {
+fn stop(
+    work: &mut Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+) -> StopAnswer {
     StopsService::new(crate::FunctionItems::all(), Off).stopped(
         &work.plan,
         work.node,
@@ -64,6 +66,7 @@ fn stops_no_rows_leaf_only_after_relation_is_already_filled() {
     let table = TestTable::from_rows(&schema, &[]);
     let base = OperatorCall::Base(0.into());
     let mut work = worker::restore(
+        ryo_symbols::factory::new(Off),
         &base,
         [PlanInput::Relation(0.into())],
         &[schema],
@@ -95,6 +98,7 @@ fn stops_literal_absent_leaf_is_non_filling_and_uses_already_filled_relation() {
     let source = TestTable::from_rows(&schema, &[&[48]]);
     let call = select(equals("name", "field"));
     let mut work = worker::restore(
+        ryo_symbols::factory::new(Off),
         &call,
         [PlanInput::Relation(0.into())],
         &[schema],
@@ -138,6 +142,7 @@ fn file_path_mismatch_stops_only_the_open_file() {
         ("django/input.py", StopAnswer::Proceed),
     ] {
         let mut work = worker::restore(
+            ryo_symbols::factory::new(Off),
             &select(equals("file", path)),
             [catalog],
             std::slice::from_ref(&schema),
@@ -193,6 +198,7 @@ fn general_file_domain_does_not_falsely_reject_foreign_or_absent_file_rows() {
         probe: crate::ProbeMark::Unmarked,
     });
     let mut work = worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[(
             &join_call,
             &[PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
@@ -219,7 +225,6 @@ fn general_file_domain_does_not_falsely_reject_foreign_or_absent_file_rows() {
 
 #[test]
 fn stops_kinds_absent() {
-    use ryo_symbols::Intern as _;
     use ryo_tree::TreeWrite as _;
     let schema = shape(&[("kind", CellKind::Symbol)]);
     let source = TestTable::from_rows(&schema, &[&[0]]);
@@ -231,6 +236,7 @@ fn stops_kinds_absent() {
         columns: &[1.into()],
     };
     let mut work = worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[(&select(equals("kind", "Class")), &[PlanInput::Tree(tree)])],
         &[schema],
         vec![source],
@@ -238,7 +244,7 @@ fn stops_kinds_absent() {
     )
     .unwrap();
     work.input.extent = crate::NativeExtent::Whole;
-    let id = crate::Resources::symbols(&mut work.context).intern(b"Class".as_slice().into());
+    let id = crate::Resources::intern_word(&mut work.context, b"Class".as_slice().into());
     work.input.grammar_kinds = TestTable::vocabulary([u64::from(u32::from(id)).into()]);
     assert_eq!(stop(&mut work), StopAnswer::Empty);
     let mut write = ryo_tree::tree_write::service::writer(&mut work.input.tree, 1.into());
@@ -262,7 +268,15 @@ fn stops_leaf_order() {
         relation: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 0.into(),
     };
-    let mut work = worker::restore(&select(test), [catalog], &[schema], vec![source], Off).unwrap();
+    let mut work = worker::restore(
+        ryo_symbols::factory::new(Off),
+        &select(test),
+        [catalog],
+        &[schema],
+        vec![source],
+        Off,
+    )
+    .unwrap();
     work.input.fail_next_fill = true;
     assert_eq!(stop(&mut work), StopAnswer::Empty);
     assert!(
@@ -280,6 +294,7 @@ fn a_file_reads_only_the_tests_decided_for_it() {
     let shape = shape(&[("word", CellKind::Number)]);
     for (right, expected) in [(1, StopAnswer::Proceed), (2, StopAnswer::Empty)] {
         let mut worker = worker::restore(
+            ryo_symbols::factory::new(Off),
             &select(PlanExpression::Compare(RowComparison {
                 comparator: crate::Comparator::Equal,
                 left: Box::new(numeric(1)),
@@ -307,7 +322,6 @@ fn a_file_reads_only_the_tests_decided_for_it() {
 /// syntax predicate yields 0 rows, must evaluate syntax first and never fill `semantic_rel`.
 #[test]
 fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
-    use ryo_symbols::Intern as _;
     use ryo_tree::TreeWrite as _;
 
     let sem_schema = shape(&[("id", CellKind::Node), ("val", CellKind::Symbol)]);
@@ -329,6 +343,7 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
     let base_sem = OperatorCall::Base(0.into());
     let rare_syntax = select(equals("kind", "RareKind"));
     let mut work_absent = worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (&base_sem, &[PlanInput::Relation(0.into())]),
             (&rare_syntax, &[PlanInput::Tree(tree_input)]),
@@ -347,7 +362,7 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
     .unwrap();
     work_absent.input.extent = crate::NativeExtent::Whole;
     let rare_id =
-        crate::Resources::symbols(&mut work_absent.context).intern(b"RareKind".as_slice().into());
+        crate::Resources::intern_word(&mut work_absent.context, b"RareKind".as_slice().into());
     work_absent.input.grammar_kinds = TestTable::vocabulary([u64::from(u32::from(rare_id)).into()]);
     work_absent.input.fail_next_fill = true;
     assert_eq!(stop(&mut work_absent), StopAnswer::Empty);
@@ -368,6 +383,7 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
         right: Box::new(equals("text", "missing_word")),
     }));
     let mut work_runtime = worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (&base_sem, &[PlanInput::Relation(0.into())]),
             (&selective_syntax, &[PlanInput::Tree(tree_input)]),
@@ -385,8 +401,8 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
     )
     .unwrap();
     work_runtime.input.extent = crate::NativeExtent::Whole;
-    let present_id = crate::Resources::symbols(&mut work_runtime.context)
-        .intern(b"PresentKind".as_slice().into());
+    let present_id =
+        crate::Resources::intern_word(&mut work_runtime.context, b"PresentKind".as_slice().into());
     work_runtime.input.grammar_kinds =
         TestTable::vocabulary([u64::from(u32::from(present_id)).into()]);
     work_runtime.context.bytes = b"other_word".to_vec();
@@ -419,6 +435,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
         columns: vec!["name".to_owned().into()],
     });
     let mut work = worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (&base, &[PlanInput::Relation(0.into())]),
             (&project, &[PlanInput::Node(0.into())]),
@@ -471,6 +488,7 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
     let base_a = OperatorCall::Base(0.into());
     let base_b = OperatorCall::Base(1.into());
     let mut work = worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (&base_a, &[PlanInput::Relation(0.into())]),
             (&base_b, &[PlanInput::Relation(1.into())]),
@@ -577,6 +595,7 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
 
     // Tree input is SingleFileClean -> STOP_FLAG_FILE must be set and stop on mismatched open file.
     let mut clean_work = worker::restore(
+        ryo_symbols::factory::new(Off),
         &call,
         [tree_input],
         std::slice::from_ref(&file_schema),
@@ -603,15 +622,16 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
 
     // Unqualified Relation input is FileDomain::General -> STOP_FLAG_FILE must NOT be set,
     // and rows carrying foreign file words must not be rejected before reading rows.
-    let foreign_word = ryo_symbols::Intern::intern(
-        &mut clean_work.context.dictionary,
-        ryo_symbols::TextBytes::from(b"other.py".as_slice()),
+    let foreign_word = crate::Resources::intern_word(
+        &mut clean_work.context,
+        ryo_symbols::lookup::types::TextBytes::from(b"other.py".as_slice()),
     );
     let general_table = TestTable::from_rows(
         &file_schema,
         &[&[0, 0, 0, u64::from(u32::from(foreign_word))]],
     );
     let mut general_work = worker::restore(
+        ryo_symbols::factory::new(Off),
         &call,
         [PlanInput::Relation(0.into())],
         std::slice::from_ref(&file_schema),
@@ -637,7 +657,7 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
     use crate::prepare::concepts::stop_meta::service::has_stop_flag;
     use crate::prepare::constants::STOP_FLAG_KIND;
     use crate::prepare::types::{StopDeps, StopFlags, TreeForm};
-    use ryo_symbols::Intern as _;
+
     use ryo_tree::{Presence, TreeWrite as _};
     let elements_schema = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
     let tree_input = PlanInput::Tree(TreeInput {
@@ -661,6 +681,7 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
     let scan = select(in_kinds);
     let downstream = select(equals("kind", "call"));
     let mut work = worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (&scan, &[tree_input]),
             (&downstream, &[PlanInput::Node(0.into())]),
@@ -688,8 +709,8 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
     );
     // Set Whole native extent and grammar_kinds vocabulary (only "other" present, none of call/import/class).
     work.input.extent = crate::NativeExtent::Whole;
-    let call_id = crate::Resources::symbols(&mut work.context).intern(b"call".as_slice().into());
-    let other_id = crate::Resources::symbols(&mut work.context).intern(b"other".as_slice().into());
+    let call_id = crate::Resources::intern_word(&mut work.context, b"call".as_slice().into());
+    let other_id = crate::Resources::intern_word(&mut work.context, b"other".as_slice().into());
     work.input.grammar_kinds = TestTable::vocabulary([
         u64::from(u32::from(other_id)).into(),
         u64::from(u32::from(call_id)).into(),

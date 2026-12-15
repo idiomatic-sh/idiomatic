@@ -49,8 +49,18 @@ where
     NoteRequest::Unwanted
 }
 
-impl<Pass, Nodes, I, S, L, H, P, O, X> NumberedConsumer
-    for VisitConsumer<'_, '_, Pass, Nodes, I, S, L, H, P, O, X>
+impl<
+    Pass,
+    Nodes,
+    I,
+    S,
+    L,
+    H,
+    P,
+    O,
+    X,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+> NumberedConsumer for VisitConsumer<'_, '_, Pass, Nodes, I, S, L, H, P, O, X, D>
 where
     S: Tables,
     L: Locate,
@@ -94,23 +104,26 @@ where
 }
 
 /// Constructed sub-service owning per-file reader delivery and evaluation dispatch.
-pub(crate) struct FileLendService<Pass, Nodes, Sym, L, I> {
+pub(crate) struct FileLendService<Pass, Nodes, Sym, L, I, D> {
     /// Per-file evaluation child service.
-    eval: EvaluationService<Pass, Nodes, L, I>,
+    eval: EvaluationService<Pass, Nodes, L, I, D>,
     /// Language symbol table collaborator for clearing per-visit arenas.
     symbols: Sym,
     /// Measuring adapter.
     instruments: I,
 }
 
-impl<Pass, Nodes, Sym, L, I> core::fmt::Debug for FileLendService<Pass, Nodes, Sym, L, I> {
+impl<Pass, Nodes, Sym, L, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
+    core::fmt::Debug for FileLendService<Pass, Nodes, Sym, L, I, D>
+{
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(FileLendService))
             .finish_non_exhaustive()
     }
 }
 
-impl<Pass, Nodes, Sym, L, I> FileLendService<Pass, Nodes, Sym, L, I>
+impl<Pass, Nodes, Sym, L, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
+    FileLendService<Pass, Nodes, Sym, L, I, D>
 where
     Sym: SymbolTable,
     L: Locate,
@@ -118,8 +131,14 @@ where
 {
     /// Constructs a [`FileLendService`] owning `pass`, `nodes`, `symbols`, and `instruments`.
     #[must_use = "Store FileLendService inside ScanService."]
-    pub(crate) fn new(pass: Pass, nodes: Nodes, symbols: Sym, instruments: I) -> Self {
-        let eval = EvaluationService::new(pass, nodes, instruments.clone());
+    pub(crate) fn new(
+        pass: Pass,
+        nodes: Nodes,
+        symbols: Sym,
+        dictionaries: D,
+        instruments: I,
+    ) -> Self {
+        let eval = EvaluationService::new(pass, nodes, dictionaries, instruments.clone());
         Self {
             eval,
             symbols,

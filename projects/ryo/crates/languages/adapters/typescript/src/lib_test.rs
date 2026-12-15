@@ -245,7 +245,7 @@ fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() -> Answe
             files: ryo_language::factory::new(trace.clone()).files(),
             context: ryo_language::factory::new(trace.clone()).context(),
         },
-        ryo_language::DictionaryFactory::new(trace.clone()),
+        ryo_language::testing::dictionaries::factory::new(trace.clone()),
         &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
     .expect("link TypeScript");
@@ -256,7 +256,7 @@ fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() -> Answe
             files: ryo_language::factory::new(trace.clone()).files(),
             context: ryo_language::factory::new(trace.clone()).context(),
         },
-        ryo_language::DictionaryFactory::new(trace.clone()),
+        ryo_language::testing::dictionaries::factory::new(trace.clone()),
         &mut RootCapturingRegistrar::default(),
     )
     .expect("register TypeScript");
@@ -272,7 +272,7 @@ fn linked_succeeds() -> Answer {
             files: ryo_language::factory::new(RootQuietInstruments).files(),
             context: ryo_language::factory::new(RootQuietInstruments).context(),
         },
-        ryo_language::DictionaryFactory::new(RootQuietInstruments),
+        ryo_language::testing::dictionaries::factory::new(RootQuietInstruments),
         &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
     .expect("factory::new must succeed");
@@ -289,7 +289,7 @@ fn register_delivers_typescript_walk() -> Answer {
             files: ryo_language::factory::new(RootQuietInstruments).files(),
             context: ryo_language::factory::new(RootQuietInstruments).context(),
         },
-        ryo_language::DictionaryFactory::new(RootQuietInstruments),
+        ryo_language::testing::dictionaries::factory::new(RootQuietInstruments),
         &mut registrar,
     )
     .expect("factory::new must succeed");
@@ -395,8 +395,12 @@ fn an_invalid_host_stays_claimed_but_yields_no_partial_script() -> Answer {
     use ryo_language::{ByteSlice, SourcePath};
     let readers = crate::factory::build_worker(
         RootQuietInstruments,
+        ryo_language::testing::dictionaries::factory::new(RootQuietInstruments),
         crate::domain::language::factory::new(RootQuietInstruments),
-        crate::factory::tree_readers(RootQuietInstruments),
+        crate::factory::tree_readers(
+            RootQuietInstruments,
+            ryo_language::testing::dictionaries::factory::new(RootQuietInstruments),
+        ),
     );
     let mut recognized = 0_usize;
     let malformed = ByteSlice::from(b"<script>let a;</script>\xff".as_slice());

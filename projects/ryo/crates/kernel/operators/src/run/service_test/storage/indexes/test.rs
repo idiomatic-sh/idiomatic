@@ -21,6 +21,7 @@ const METER: &str =
 #[test]
 fn lent_and_refused() {
     let mut work = file(
+        ryo_symbols::factory::new(Off),
         &[(all_selected(), vec![relation()])],
         &["one"],
         [("one", 1)],
@@ -51,6 +52,7 @@ fn lent_and_refused() {
 #[test]
 fn file_disposes_materialized_nodes() {
     let mut work = file(
+        ryo_symbols::factory::new(Off),
         &[(all_selected(), vec![relation()])],
         &["one"],
         [("one", 1)],
@@ -211,7 +213,14 @@ fn whole_chain_and_end() {
             (all_selected(), vec![relation()]),
             (project(&["node"]), vec![node(0)]),
         ];
-        let mut work = file(&calls, &["one"], std::iter::repeat_n(("one", 1), size), Off).unwrap();
+        let mut work = file(
+            ryo_symbols::factory::new(Off),
+            &calls,
+            &["one"],
+            std::iter::repeat_n(("one", 1), size),
+            Off,
+        )
+        .unwrap();
         let answer = output(&mut work, 1).unwrap();
         assert_eq!(answer.len(), size);
         assert!(

@@ -6,7 +6,7 @@ use crate::test_streams::{
 };
 use crate::{OperatorFault, PlanConstant};
 use instrumentation::Off;
-use ryo_symbols::{Lookup as _, TextLookup};
+use ryo_symbols::lookup::types::TextLookup;
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/streaming/stages/test.rs";
 #[test]
@@ -19,6 +19,7 @@ fn columns_and_order() {
         (extend(vec![("n", number(7))]), vec![node(2)]),
     ];
     let mut w = file(
+        ryo_symbols::factory::new(Off),
         &calls,
         &["abc", "ab", "xab", "abab", "a", "b"],
         names.map(|spelling| (spelling, 0)),
@@ -61,6 +62,7 @@ fn consecutive_extensions_keep_values() {
         ),
     ];
     let mut w = file(
+        ryo_symbols::factory::new(Off),
         &calls,
         &["abc", "ab", "xab", "abab", "a", "b"],
         names.map(|spelling| (spelling, 0)),
@@ -86,6 +88,7 @@ fn consecutive_extensions_keep_values() {
 fn duplicates_across_original_chunks() {
     let names = ["a", "b", "ab"];
     let mut w = file(
+        ryo_symbols::factory::new(Off),
         &[
             (between(), vec![relation()]),
             (project(&["name", "between"]), vec![node(0)]),
@@ -120,6 +123,7 @@ fn expression_refusal_on_reached_extend() {
     // which kernel ran first without mistaking two equal errors for a precedence observation.
     let marker = |text: &str| PlanConstant::Text(text.to_owned().into());
     let mut w = file(
+        ryo_symbols::factory::new(Off),
         &[
             (
                 extend(vec![
@@ -142,7 +146,7 @@ fn expression_refusal_on_reached_extend() {
     )
     .unwrap();
     assert_eq!(
-        w.context.symbols().find(b"upstream-mark".as_slice().into()),
+        w.context.find_word(b"upstream-mark".as_slice().into()),
         TextLookup::Missing
     );
     crate::cases::check(
@@ -152,16 +156,15 @@ fn expression_refusal_on_reached_extend() {
         &output(&mut w, 1),
     );
     assert!(matches!(
-        w.context.symbols().find(b"upstream-mark".as_slice().into()),
+        w.context.find_word(b"upstream-mark".as_slice().into()),
         TextLookup::Found(_)
     ));
     assert_eq!(
-        w.context
-            .symbols()
-            .find(b"downstream-mark".as_slice().into()),
+        w.context.find_word(b"downstream-mark".as_slice().into()),
         TextLookup::Missing
     );
     let mut empty = file(
+        ryo_symbols::factory::new(Off),
         &[
             (equals("name", "b"), vec![relation()]),
             (extend(vec![("first", PlanConstant::Absent)]), vec![node(0)]),
@@ -179,6 +182,7 @@ fn expression_refusal_on_reached_extend() {
         &output(&mut empty, 2),
     );
     let mut invalid_span = file(
+        ryo_symbols::factory::new(Off),
         &[
             (between(), vec![relation()]),
             (extend(vec![("out", PlanConstant::Absent)]), vec![node(0)]),
@@ -200,6 +204,7 @@ fn expression_refusal_on_reached_extend() {
 fn schema_admission_before_row_binding() {
     let names = ["abc", "ab", "xab", "abab"];
     let mut w = file(
+        ryo_symbols::factory::new(Off),
         &[
             (
                 extend(vec![("missing", PlanConstant::Absent)]),
@@ -227,7 +232,7 @@ fn tokens_are_split_after_the_native_tree_is_read() {
         NativeExtent, NodeTable, OperatorCall, PlanExpression, PlanInput, Resources as _, TreeForm,
         TreeInput,
     };
-    use ryo_symbols::Intern as _;
+
     use ryo_tree::TreeWrite as _;
     let shape = syntax_shape();
     let tree = TreeInput {
@@ -250,6 +255,7 @@ fn tokens_are_split_after_the_native_tree_is_read() {
         (&test, &[node(1)][..]),
     ];
     let mut w = crate::test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &calls,
         std::slice::from_ref(&shape),
         vec![TestTable::from_rows(&shape, &[])],
@@ -257,12 +263,10 @@ fn tokens_are_split_after_the_native_tree_is_read() {
     )
     .unwrap();
     w.input.extent = NativeExtent::Whole;
-    w.input.grammar_kinds = TestTable::vocabulary(["", "file", "word", "other"].map(|kind| {
-        u64::from(u32::from(
-            w.context.symbols().intern(kind.as_bytes().into()),
-        ))
-        .into()
-    }));
+    w.input.grammar_kinds =
+        TestTable::vocabulary(["", "file", "word", "other"].map(|kind| {
+            u64::from(u32::from(w.context.intern_word(kind.as_bytes().into()))).into()
+        }));
     w.input.text_policy = vec![
         crate::TextCarriage::Omitted,
         crate::TextCarriage::Omitted,

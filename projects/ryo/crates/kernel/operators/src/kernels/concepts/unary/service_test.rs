@@ -5,33 +5,39 @@ use crate::test_operations::workload;
 use crate::test_worker::execute;
 use crate::{NodeTable, OperatorName};
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 
 #[test]
 fn runs_unary_kernels_end_to_end() {
-    assert_ne!(
-        std::any::type_name_of_val(
-            &|ctx: &mut super::types::UnaryContext<'_, crate::test_worker::Context>,
-              scratch: &mut super::types::UnaryScratch<'_>,
-              op,
-              recipe,
-              source: &crate::test_tables::TestReader<'_, false>,
-              out: &mut crate::test_tables::TestWriter| {
-                crate::test_worker::kernels(Off).execute_unary::<crate::test_tables::Store, _>(
-                    ctx, scratch, op, recipe, source, out,
-                )
-            }
-        ),
-        ""
-    );
-    assert_ne!(
-        std::any::type_name_of_val(
-            &|buffers, node, op, source: &crate::test_tables::TestReader<'_, false>| {
-                open::<crate::test_tables::Store>(buffers, node, op, source)
-            }
-        ),
-        ""
-    );
+    fn check_types<Words>(_: Words)
+    where
+        Words: ryo_symbols::intern::interface::InternServicePort,
+    {
+        assert_ne!(
+            std::any::type_name_of_val(
+                &|ctx: &mut super::types::UnaryContext<'_, crate::test_worker::Context<Words>>,
+                  scratch: &mut super::types::UnaryScratch<'_>,
+                  op,
+                  recipe,
+                  source: &crate::test_tables::TestReader<'_, false>,
+                  out: &mut crate::test_tables::TestWriter| {
+                    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+                        .execute_unary::<crate::test_tables::Store, _>(
+                        ctx, scratch, op, recipe, source, out,
+                    )
+                }
+            ),
+            ""
+        );
+        assert_ne!(
+            std::any::type_name_of_val(
+                &|buffers, node, op, source: &crate::test_tables::TestReader<'_, false>| {
+                    open::<crate::test_tables::Store>(buffers, node, op, source)
+                }
+            ),
+            ""
+        );
+    }
+    check_types(ryo_symbols::factory::new(Off));
     for name in [
         OperatorName::Project,
         OperatorName::Extend,
@@ -51,14 +57,17 @@ fn runs_unary_kernels_end_to_end() {
 
 #[test]
 fn execute_unary_preserves_rows_or_fault_across_service_spans() {
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
     for outcome in ["Succeeded", "Failed"] {
         let kit = instrumentation::recording::Recorder::default();
         let mut work = workload(OperatorName::Words, 1, kit.clone()).unwrap();
         if outcome == "Failed" {
-            work.context.dictionary =
-                DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-            let id = work.context.dictionary.intern([0xff].as_slice().into());
+            work.context.dictionary = ryo_symbols::factory::new(Off)
+                .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+            let id = work
+                .context
+                .dictionaries
+                .intern(&mut work.context.dictionary, [0xff].as_slice().into());
             assert_eq!(u32::from(id), 0);
             assert!(matches!(
                 execute(&mut work),

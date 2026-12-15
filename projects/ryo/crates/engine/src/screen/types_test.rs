@@ -104,7 +104,7 @@ fn worker_cleanup_forgets_file_results_and_only_invalidates_ephemeral_words() {
     use super::concepts::evaluate::types::TaggedSlot;
     use super::concepts::screen_cleanup::interface::ScreenCleanup as _;
     use super::concepts::witness_scratch::interface::WitnessScratch as _;
-    use ryo_symbols::{TextCount, TextId};
+    use ryo_symbols::lookup::types::{TextCount, TextId};
     use ryo_tree::Presence;
 
     let binding = BindingNumber(Count::from(0_usize));

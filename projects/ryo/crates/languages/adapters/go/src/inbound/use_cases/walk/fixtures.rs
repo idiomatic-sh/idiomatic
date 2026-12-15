@@ -14,7 +14,7 @@ pub(crate) struct FillSummary {
     /// The actual columns written by the worker.
     pub(crate) sink: ColumnSink,
     /// Dictionary resolving the worker's symbols.
-    pub(crate) lookup: ryo_language::FrozenDictionary,
+    pub(crate) lookup: ryo_language::Dictionary,
     /// Node positions in the reference traversal order.
     pub(crate) positions: Vec<u32>,
     /// Unknown reasons from the worker.
@@ -38,7 +38,7 @@ pub(crate) struct DemandVisitor<'a, W: ryo_language::Fillers> {
     /// Observed answer returned by `facts.fill`.
     pub(crate) answer: Option<FactAnswer>,
     /// Worker-local symbols.
-    words: ryo_language::Dictionary<W::Instruments>,
+    words: ryo_language::Dictionary,
     /// Written columns.
     sink: ColumnSink,
 }
@@ -58,22 +58,22 @@ impl<W: ryo_language::Fillers> ryo_language::ParsedVisitServicePort<W> for Deman
 }
 
 /// A worker paired with the instruments used for file storage.
-pub(crate) struct Reader<W: WalkProviderServicePort> {
+pub(crate) struct Reader<W: WalkProviderServicePort, D> {
     /// Configured Go worker.
     walk: W,
     /// File trees recording storage activity.
     trees: ryo_language::FileTreeFactory<W::Instruments>,
     /// Dictionaries recording storage activity.
-    dictionaries: ryo_language::DictionaryFactory<W::Instruments>,
+    dictionaries: D,
 }
 
-impl<W: WalkProviderServicePort> Reader<W> {
+impl<W: WalkProviderServicePort, D: ryo_language::Dictionaries> Reader<W, D> {
     /// Bind the worker and storage instruments before running any cases.
-    pub(crate) fn new(walk: W, storage: W::Instruments) -> Self {
+    pub(crate) fn new(dictionaries: D, walk: W, storage: W::Instruments) -> Self {
         Self {
             walk,
-            trees: ryo_language::FileTreeFactory::new(storage.clone()),
-            dictionaries: ryo_language::DictionaryFactory::new(storage),
+            trees: ryo_language::FileTreeFactory::new(storage),
+            dictionaries,
         }
     }
 
@@ -119,7 +119,7 @@ impl<W: WalkProviderServicePort> Reader<W> {
             answer,
             columns: Count::from(visitor.sink.columns.len()),
             rows: Count::from(visitor.sink.columns.first().map_or(0, Vec::len)),
-            lookup: ryo_language::freeze(visitor.words),
+            lookup: visitor.words,
             sink: visitor.sink,
             positions: crate::fixtures::decode::dfs_order_map(&file_tree),
             unknowns: walk.unknown_reasons(),
@@ -178,7 +178,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &ryo_language::FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();

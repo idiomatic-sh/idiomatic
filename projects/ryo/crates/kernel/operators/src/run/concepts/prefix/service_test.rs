@@ -42,8 +42,10 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
     use crate::{NodeTable, OperatorFault, TextCarriage};
     use ryo_tree::TreeWrite as _;
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::test_worker::kernels(kit.clone());
+    let owner =
+        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
     let mut work = crate::test_worker::restore_graph(
+        ryo_symbols::factory::new(instrumentation::Off),
         &[(
             &crate::OperatorCall::Base(0.into()),
             &[crate::PlanInput::Relation(0.into())],
@@ -71,7 +73,7 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         hit_end: PrefixHitOffset(1),
         ..Default::default()
     });
-    let attempt = |state: &mut crate::test_worker::Work<instrumentation::Off>| {
+    let attempt = |state: &mut crate::test_worker::Work<instrumentation::Off, _>| {
         owner.try_materialize(
             &state.plan,
             state.node,

@@ -204,7 +204,7 @@ where
     fn context(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Option<Symbol> {
         let word = reference_fact(tree, at)?.flags;
@@ -214,7 +214,7 @@ where
     fn state(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         index: &BindingIndex,
         at: Position,
     ) -> Symbol {
@@ -260,11 +260,7 @@ where
         above
     }
 
-    fn certainty(
-        &self,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
-        candidates: &[BoundName],
-    ) -> Symbol {
+    fn certainty(&self, symbols: &mut WordSink<'_>, candidates: &[BoundName]) -> Symbol {
         let word = if candidates.len() > 1 {
             ALTERNATIVE
         } else {

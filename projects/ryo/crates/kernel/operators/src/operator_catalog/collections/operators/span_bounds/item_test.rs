@@ -142,6 +142,7 @@ fn physical_text_map_dispatch() {
     for (label, point, call, row) in calls {
         let recorder = instrumentation::recording::Recorder::default();
         let mut worker = crate::test_worker::restore(
+            ryo_symbols::factory::new(instrumentation::Off),
             &call,
             [PlanInput::Relation(0.into())],
             std::slice::from_ref(&schema),

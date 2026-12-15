@@ -4,7 +4,6 @@ use crate::language_capture::{LanguageFixture, check_operation_count, decode_cap
 use crate::store_table::{PreparedShape, Store, open_worker};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_language::DictionaryFactory;
 use ryo_language::{
     ByteSlice, Catalog as _, ColumnNumber, ColumnSet, Demand, FactAnswer, FactSource, FieldRequest,
     FileCompleteness, FileId, FileTree, LanguageNaming, NO_SYMBOL, NoteRequest, NumberedConsumer,
@@ -111,12 +110,12 @@ pub(crate) struct WalkObserved {
 }
 
 /// Prepared state for one `WalkReplay` iteration.
-pub(crate) struct WalkPrepared<I>
+pub(crate) struct WalkPrepared<I, D>
 where
     I: Instruments,
 {
     /// Constructed `NumberedWalk` bound to the replay's measuring kit.
-    walk: NumberedWalk<BatchWalkFactory<I>, I, DictionaryFactory<I>, SymbolTableService>,
+    walk: NumberedWalk<BatchWalkFactory<I>, I, D, SymbolTableService>,
     /// Worker factory for each replay tree.
     trees: FileTreeFactory<I>,
     /// Multi-file batch descriptors (`path`, `source`).
@@ -126,21 +125,23 @@ where
 /// Replay `WalkUseCase` + `NumberedWalk` single-parse visits across all four corpora.
 pub(crate) struct WalkReplay;
 
-impl<I: Instruments> ReplayCase<I> for WalkReplay {
+impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>> ReplayCase<I, (I, D)>
+    for WalkReplay
+{
     const OPERATION: OperationId = OperationId::new("language.walk.visit_batch");
-    type Prepared = WalkPrepared<I>;
+    type Prepared = WalkPrepared<I, D>;
     type Expected = WalkObserved;
     type Output<'a> = Result<WalkObserved, ReplayError>;
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        (kit, dictionaries): (I, D),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         check_fixture_reset_guard()?;
         let fixture: LanguageFixture = decode_capture(capture)?;
         check_operation_count(
             capture,
-            <Self as ReplayCase<I>>::OPERATION,
+            <Self as ReplayCase<I, (I, D)>>::OPERATION,
             fixture.files.len(),
         )?;
         let (files, elements, token_words, filled_rows) = fixture.expected.walk();
@@ -160,7 +161,7 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
         }
         let walk = NumberedWalk::try_from((
             BatchWalkFactory::new(kit.clone(), files_map),
-            DictionaryFactory::new(kit.clone()),
+            dictionaries,
             || SymbolTableService,
             kit.clone(),
         ))
@@ -310,7 +311,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     }
     let Ok(walk) = NumberedWalk::try_from((
         BatchWalkFactory::new(Off, files_map),
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         || SymbolTableService,
         Off,
     )) else {
@@ -420,14 +421,9 @@ impl NumberedConsumer for NumberedObservation {
 }
 
 /// Own the source and the reader's output so all spelling lookups happen after timing.
-pub(crate) struct SingleVisit {
+pub(crate) struct SingleVisit<D> {
     /// Worker-bound numbered walker.
-    walk: NumberedWalk<
-        BatchWalkFactory<ComponentKit>,
-        ComponentKit,
-        DictionaryFactory<ComponentKit>,
-        SymbolTableService,
-    >,
+    walk: NumberedWalk<BatchWalkFactory<ComponentKit>, ComponentKit, D, SymbolTableService>,
     /// Path supplied to the walk.
     path: String,
     /// File bytes that token extents address.
@@ -442,16 +438,23 @@ pub(crate) struct SingleVisit {
 
 /// Replay the first file's complete numbered tree and word sequence.
 pub(crate) struct NumberedReplay;
-impl ReplayCase<RecordingKit> for NumberedReplay {
+impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>>
+    ReplayCase<RecordingKit, (ComponentKit, D)> for NumberedReplay
+{
     const OPERATION: OperationId = OperationId::new("language.walk");
-    type Prepared = SingleVisit;
+    type Prepared = SingleVisit<D>;
     type Expected = (String, Vec<String>);
-    type Output<'a> = (&'a SingleVisit, Result<(), WalkError>);
+    type Output<'a> = (&'a SingleVisit<D>, Result<(), WalkError>);
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        (kit, dictionaries): (ComponentKit, D),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        SingleVisit::prepare(Self::OPERATION, capture, &kit)
+        SingleVisit::prepare(
+            <Self as ReplayCase<RecordingKit, (ComponentKit, D)>>::OPERATION,
+            capture,
+            kit,
+            dictionaries,
+        )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let request = WalkRequest {
@@ -536,12 +539,13 @@ impl ReplayCase<RecordingKit> for NumberedReplay {
     }
 }
 
-impl SingleVisit {
+impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>> SingleVisit<D> {
     /// Prepare the first file with a selected worker clock.
     fn prepare(
         operation: OperationId,
         capture: &Capture,
-        kit: &RecordingKit,
+        kit: ComponentKit,
+        dictionaries: D,
     ) -> Result<Preparation<Self, (String, Vec<String>)>, ReplayError> {
         check_operation_count(capture, operation, 1)?;
         let record = decode_capture(capture)?
@@ -562,10 +566,10 @@ impl SingleVisit {
         if elements.is_empty() {
             return Err(ReplayError::new("missing first file elements"));
         }
-        let kit = kit.at_point(operation.into());
+
         let walk = NumberedWalk::try_from((
             BatchWalkFactory::new(kit.clone(), HashMap::from([(0_u32, record)])),
-            DictionaryFactory::new(kit.clone()),
+            dictionaries,
             || SymbolTableService,
             kit.clone(),
         ))
@@ -580,7 +584,7 @@ impl SingleVisit {
                 walk,
                 path,
                 source,
-                tree: FileTreeFactory::new(kit.clone()).empty(),
+                tree: FileTreeFactory::new(kit).empty(),
                 symbols: Symbols::default(),
                 observed,
             },
@@ -591,29 +595,38 @@ impl SingleVisit {
 
 /// Measure either word interning or the complete numbered visitor during the same typed visit.
 pub(crate) struct VisitReplay<const NUMBERED_VISIT: bool>;
-impl<const NUMBERED_VISIT: bool> ReplayCase<RecordingKit> for VisitReplay<NUMBERED_VISIT> {
+impl<const NUMBERED_VISIT: bool, D: ryo_language::Dictionaries<Instruments = ComponentKit>>
+    ReplayCase<RecordingKit, (ComponentKit, D)> for VisitReplay<NUMBERED_VISIT>
+{
     const OPERATION: OperationId = OperationId::new(if NUMBERED_VISIT {
         "language.numbered_visit"
     } else {
         "language.token_words"
     });
-    type Prepared = SingleVisit;
+    type Prepared = SingleVisit<D>;
     type Expected = (String, Vec<String>);
-    type Output<'a> = (&'a SingleVisit, Result<(), WalkError>);
+    type Output<'a> = (&'a SingleVisit<D>, Result<(), WalkError>);
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        (kit, dictionaries): (ComponentKit, D),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        SingleVisit::prepare(Self::OPERATION, capture, &kit)
+        SingleVisit::prepare(
+            <Self as ReplayCase<RecordingKit, (ComponentKit, D)>>::OPERATION,
+            capture,
+            kit,
+            dictionaries,
+        )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        NumberedReplay::run(state)
+        <NumberedReplay as ReplayCase<RecordingKit, (ComponentKit, D)>>::run(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        NumberedReplay::verify(expected, actual, checks);
+        <NumberedReplay as ReplayCase<RecordingKit, (ComponentKit, D)>>::verify(
+            expected, actual, checks,
+        );
     }
 }
 
@@ -634,21 +647,28 @@ impl ryo_replay::Counterexample<VocabularyReplay> for FrozenSlots {
     }
 }
 
-impl ReplayCase<RecordingKit> for VocabularyReplay {
+impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>>
+    ReplayCase<RecordingKit, (ComponentKit, D)> for VocabularyReplay
+{
     const OPERATION: OperationId = OperationId::new("language.vocabulary.freeze");
     type Prepared = (
         BatchWalkFactory<ComponentKit>,
         ComponentKit,
+        D,
         String,
         Vec<u8>,
     );
     type Expected = FrozenSlots;
-    type Output<'a> = Result<crate::numbered_fake::LayerObservation, ReplayError>;
+    type Output<'a> = Result<crate::numbered_fake::LayerObservation<D>, ReplayError>;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        (kit, dictionaries): (ComponentKit, D),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        check_operation_count(
+            capture,
+            <Self as ReplayCase<RecordingKit, (ComponentKit, D)>>::OPERATION,
+            1,
+        )?;
         let record = decode_capture(capture)?
             .files
             .into_iter()
@@ -656,7 +676,7 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
             .ok_or_else(|| ReplayError::new("missing vocabulary input"))?;
         let path = record.path.clone();
         let source = record.source.clone();
-        let kit = kit.at_point("language.vocabulary.freeze");
+
         let expected = str::from_utf8(capture.file("base-words.capture")?)
             .map_err(|error| ReplayError::new(error.to_string()))?
             .lines()
@@ -666,16 +686,17 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
             prepared: (
                 BatchWalkFactory::new(kit.clone(), HashMap::from([(0, record)])),
                 kit,
+                dictionaries,
                 path,
                 source,
             ),
             expected: FrozenSlots(expected),
         })
     }
-    fn run((factory, kit, path, source): &mut Self::Prepared) -> Self::Output<'_> {
+    fn run((factory, kit, dictionaries, path, source): &mut Self::Prepared) -> Self::Output<'_> {
         let walk = NumberedWalk::try_from((
             factory.clone(),
-            DictionaryFactory::new(kit.clone()),
+            dictionaries.clone(),
             || SymbolTableService,
             kit.clone(),
         ))
@@ -692,7 +713,12 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
             notes: NoteRequest::Wanted,
             words: WordRequest::Unwanted,
         };
-        let mut observed = crate::numbered_fake::LayerObservation::default();
+        let mut observed = crate::numbered_fake::LayerObservation {
+            dictionaries: dictionaries.clone(),
+            fact: None,
+            named: None,
+            independent: false,
+        };
         walk.open_typed()
             .visit(
                 visit,

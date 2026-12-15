@@ -4,8 +4,6 @@
 
 use super::interface::{StatementFlow, TerminalFacts};
 use super::types::{AlternativeCoverage, Ending};
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::Numbered;
 use crate::domain::terminal_flow::constants::{
@@ -47,22 +45,36 @@ fn always_breaks(statements: &[Stmt]) -> Breaks {
 
 /// The `terminal_facts` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct TerminalFactsService<I, G> {
+pub(crate) struct TerminalFactsService<I, G, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Syntax node access selected by the provider.
     nodes: G,
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I: ryo_language::Instruments, G: NodeServicePort> TerminalFactsService<I, G> {
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    G: NodeServicePort,
+> TerminalFactsService<I, G, Voc>
+{
     /// Bind one writer to the linked provider.
     #[must_use = "returns the bound writer"]
-    pub(crate) const fn new(nodes: G, instruments: I) -> Self {
-        Self { nodes, instruments }
+    pub(crate) const fn new(spelling: Voc, nodes: G, instruments: I) -> Self {
+        Self {
+            spelling,
+            nodes,
+            instruments,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort> TerminalFacts
-    for TerminalFactsService<I, G>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    G: NodeServicePort,
+> TerminalFacts for TerminalFactsService<I, G, Voc>
 {
     type Flow<'i>
         = TerminalFlowService<'i, I>
@@ -85,7 +97,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> TerminalFacts
     fn rows(
         &self,
         file: &crate::domain::node::types::SyntaxFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         memo: &mut crate::domain::model_names::types::FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::FunctionTerminalRow>,
     ) {
@@ -103,7 +115,9 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> TerminalFacts
                 };
                 rows.write(ryo_language::FunctionTerminalRow {
                     id: self.nodes.node_cell(file, id),
-                    outcome: ModelNamesService.fixed_word(words, memo, self.outcome(function)),
+                    outcome: self
+                        .spelling
+                        .fixed_word(words, memo, self.outcome(function)),
                     file: file.file,
                     span: self.nodes.span_at(file, id),
                 });

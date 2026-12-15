@@ -5,8 +5,7 @@ use crate::{
     test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::Intern as _;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 use serde::Deserialize;
 const SOURCE: &str =
@@ -64,11 +63,16 @@ fn declaration(keyed: bool) -> OperatorCall {
     })
 }
 fn execute(case: &Case, guarded: bool) -> Result<Vec<Vec<u64>>, OperatorFault> {
-    let mut dict = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
+    let fixture_words = ryo_symbols::factory::new(Off);
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let ids: Vec<_> = case
         .words
         .iter()
-        .map(|word| u64::from(u32::from(dict.intern(word.as_bytes().into()))))
+        .map(|word| {
+            u64::from(u32::from(
+                fixture_words.intern(&mut dict, word.as_bytes().into()),
+            ))
+        })
         .collect();
     let id = |n: u64| {
         *ids.get(usize::try_from(n).unwrap())
@@ -123,7 +127,14 @@ fn execute(case: &Case, guarded: bool) -> Result<Vec<Vec<u64>>, OperatorFault> {
     } else {
         vec![(&call, &sources[..])]
     };
-    let mut worker = test_worker::using_dictionary(&steps, &shapes, tables, Off, dict)?;
+    let mut worker = test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
+        &steps,
+        &shapes,
+        tables,
+        Off,
+        dict,
+    )?;
     match test_worker::execute(&mut worker)? {
         crate::NodeTable::Materialized(result) => {
             let mut rows = result.rows_as_words();

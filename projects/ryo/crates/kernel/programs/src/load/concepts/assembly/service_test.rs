@@ -1,7 +1,7 @@
 //! Unit tests for dictionary seeding, own-plan preparation, bases, and refusal isolation
 //! exercised through the real production [`LoadService`] wiring.
 
-use super::service::seed_dictionary;
+use super::service::LoadAssembly;
 use crate::cases::{
     MockLower, MockPrepare, SAMPLE_QUERY, TestEnv, assert_refused_ordinals, base, catalog_rel,
     empty_catalog, local_rule, lock, make_plan, plan_rel, prepared_with_refused_rules, rule_id,
@@ -36,7 +36,7 @@ use ryo_ryoql::{
     Attribution, ByteOffset, ParseService, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace,
     QueryView, RuleText, SyntaxService,
 };
-use ryo_symbols::{Lookup as _, TextBytes, TextLookup};
+use ryo_symbols::lookup::types::{TextBytes, TextLookup};
 use ryo_table::{ColumnName, NameText};
 use std::sync::atomic::Ordering;
 
@@ -77,12 +77,14 @@ impl Terms for SampleTerms {
 }
 
 /// Production [`LoadEnv`] wired with [`SampleTerms`], [`MockLower`], and [`MockPrepare`].
-struct AssemblyTestEnv;
-impl LoadEnv for AssemblyTestEnv {
-    type Dictionaries = ryo_symbols::DictionaryFactory<Self::Instruments>;
+struct AssemblyTestEnv<D>(std::marker::PhantomData<D>);
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> LoadEnv
+    for AssemblyTestEnv<D>
+{
+    type Dictionaries = D;
     type Parse = ParseService<SyntaxService<TestEnv>, Off>;
     type Lower = MockLower;
-    type Prepare = MockPrepare;
+    type Prepare = crate::cases::Scripted<D>;
     type Terms = SampleTerms;
     type Instruments = Off;
 }
@@ -94,15 +96,15 @@ fn load_with_specs(
     prepare: MockPrepare,
     hosted_decls: &[HostedRelation],
 ) -> LoadedRules {
-    let loader = LoadService::<AssemblyTestEnv>::new(
+    let loader = LoadService::<AssemblyTestEnv<_>>::new(
         ParseService::new(
             SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
         MockLower::with_plan(plan_data),
-        prepare,
+        prepare.bind(ryo_symbols::factory::new(Off)),
         SampleTerms,
-        ryo_symbols::DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let catalog = empty_catalog();
@@ -186,23 +188,44 @@ fn adm_unplanned(
 
 #[test]
 fn seed_words_are_the_declared_words() {
-    use ryo_symbols::Dictionaries as _;
-    let mut words =
-        ryo_symbols::DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let sentinel = seed_dictionary(&mut words, SampleTerms.declared_terms());
-    let frozen = ryo_symbols::intern::service::freeze(words);
-    assert_eq!(frozen.text(sentinel), TextBytes::from(&b""[..]));
+    use ryo_symbols::intern::interface::InternServicePort as _;
+    let mut words = ryo_symbols::factory::new(Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let assembly = LoadAssembly::new(
+        MockLower::empty(),
+        MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
+        SampleTerms,
+        ryo_symbols::factory::new(Off),
+        Off,
+    );
+    let sentinel = assembly.seed_dictionary(&mut words, SampleTerms.declared_terms());
+    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
+        &ryo_symbols::factory::new(Off),
+        words,
+    );
+    assert_eq!(
+        TextBytes::from(&frozen[sentinel]),
+        TextBytes::from(&b""[..])
+    );
     let empty = make_plan(Vec::new(), Vec::new(), Vec::new());
     let loaded = load_emitting(empty, &[], MockPrepare::default(), &[]).programs;
     let (dict, absent) = (symbols(&loaded), absent_word(&loaded));
-    assert_eq!(dict.text(absent), TextBytes::from(&b""[..]));
+    assert_eq!(TextBytes::from(&dict[absent]), TextBytes::from(&b""[..]));
     assert_ne!(
-        dict.find(TextBytes::from(&b""[..])),
+        ryo_symbols::lookup::interface::LookupServicePort::find(
+            &ryo_symbols::factory::new(Off),
+            dict,
+            TextBytes::from(&b""[..])
+        ),
         TextLookup::Found(absent)
     );
     for word in [&b"declared-alpha"[..], &b"declared-beta"[..]] {
         assert!(matches!(
-            dict.find(TextBytes::from(word)),
+            ryo_symbols::lookup::interface::LookupServicePort::find(
+                &ryo_symbols::factory::new(Off),
+                dict,
+                TextBytes::from(word)
+            ),
             TextLookup::Found(_)
         ));
     }
@@ -222,7 +245,11 @@ fn load_seeds_ordinary_empty_links_and_terms() {
         &b"declared-beta"[..],
     ] {
         assert!(matches!(
-            dict.find(TextBytes::from(word)),
+            ryo_symbols::lookup::interface::LookupServicePort::find(
+                &ryo_symbols::factory::new(Off),
+                dict,
+                TextBytes::from(word)
+            ),
             TextLookup::Found(_)
         ));
     }
@@ -261,8 +288,8 @@ fn each_rule_keeps_its_load_time_plan() {
     assert!(loaded.refused.is_empty());
     let _p = plan(&loaded.programs, ord0);
     assert!(matches!(
-        symbols(&loaded.programs).find(TextBytes::from(&b"own-plan-literal"[..])),
-        TextLookup::Found(id) if u64::from(u32::from(id)) < u64::from(symbols(&loaded.programs).count())
+        ryo_symbols::lookup::interface::LookupServicePort::find(&ryo_symbols::factory::new(Off),symbols(&loaded.programs),TextBytes::from(&b"own-plan-literal"[..])),
+        TextLookup::Found(id) if u64::from(u32::from(id)) < u64::from(ryo_symbols::lookup::types::TextCount::from(symbols(&loaded.programs)))
     ));
     assert_eq!(hosted(&loaded.programs, ord0), &[HostedNumber::from(0_u32)]);
     let bl = bases(&loaded.programs, ord0);
@@ -467,11 +494,11 @@ fn compact_plan_deduplicates_shared_steps_and_materializes_losslessly() {
 #[test]
 fn build_reports_empty_lowering_and_assembly_once() {
     let kit = instrumentation::recording::Recorder::default();
-    let owner = super::service::LoadAssembly::new(
+    let owner = LoadAssembly::new(
         MockLower::empty(),
-        MockPrepare::default(),
+        MockPrepare::default().bind(ryo_symbols::factory::new(kit.clone())),
         SampleTerms,
-        ryo_symbols::DictionaryFactory::new(kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
         kit.clone(),
     );
     let loaded = owner.build(

@@ -281,7 +281,7 @@ fn check_population(
                 Off,
             ),
             instruments: Off,
-            dictionaries: ryo_symbols::DictionaryFactory::new(Off),
+            dictionaries: ryo_symbols::factory::new(Off),
         });
     if builder.supports_in_visit(
         inventory,
@@ -350,7 +350,7 @@ where
         .collect();
     let svc = CrossFileService::new(CrossFileParts {
         populations: ProjectPopulationFactory::default(),
-        dictionaries: ryo_symbols::DictionaryFactory::new(kit.clone()),
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
         trees: ryo_tree::FileTreeFactory::new(kit.clone()),
         language: BenchLanguagePort(memberships, PhantomData),
         stores: Store::default(),

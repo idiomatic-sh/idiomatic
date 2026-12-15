@@ -73,11 +73,12 @@ fn subject(input: Input) -> Result<Value, Failure> {
     with_file(source, &mut |file| {
         let mut index = crate::domain::model::types::KeyTable::default();
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &ryo_language::FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
         let state = super::factory::new(
+            crate::fixtures::contracts::spelling(),
             NodeService,
             crate::domain::constant_numbers::factory::new(QuietKit),
             QuietKit,
@@ -121,11 +122,16 @@ fn refused_pending() -> Failure {
     ));
     with_file("1\n2\n3\n", &mut |file| {
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &ryo_language::FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
         let state = super::factory::new(
+            crate::domain::model_names::factory::new(
+                crate::domain::model_names::service::ModelNamesService,
+                ryo_language::testing::dictionaries::factory::new(probe.clone()),
+                probe.clone(),
+            ),
             NodeService,
             crate::domain::constant_numbers::factory::new(probe.clone()),
             probe.clone(),
@@ -145,11 +151,12 @@ fn refused_pending() -> Failure {
     let mut one = crate::domain::model::types::KeyTable::default();
     with_file("x\ny\n3\n", &mut |file| {
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &ryo_language::FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
         let state = super::factory::new(
+            crate::fixtures::contracts::spelling(),
             NodeService,
             crate::domain::constant_numbers::factory::new(QuietKit),
             QuietKit,
@@ -232,12 +239,14 @@ fn check(service: &impl KeyFactsServicePort) {
 #[test]
 fn succeeds() {
     check(&super::factory::new(
+        crate::fixtures::contracts::spelling(),
         crate::domain::node::factory::new(),
         crate::domain::constant_numbers::factory::new(QuietKit),
         QuietKit,
     ));
     let calls = std::cell::Cell::new(0);
     check(&super::factory::new(
+        crate::fixtures::contracts::spelling(),
         crate::domain::node::factory::new(),
         ObservedNumbers {
             inner: crate::domain::constant_numbers::factory::new(QuietKit),
@@ -263,11 +272,16 @@ fn preflight() -> Failure {
     ));
     with_file("1\n2\n", &mut |file| {
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &ryo_language::FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
         let state = super::factory::new(
+            crate::domain::model_names::factory::new(
+                crate::domain::model_names::service::ModelNamesService,
+                ryo_language::testing::dictionaries::factory::new(probe.clone()),
+                probe.clone(),
+            ),
             NodeService,
             crate::domain::constant_numbers::factory::new(probe.clone()),
             probe.clone(),

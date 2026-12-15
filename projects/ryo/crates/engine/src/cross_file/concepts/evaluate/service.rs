@@ -129,7 +129,7 @@ pub(crate) struct EvaluateService<F, Cat, Op, R, L, B, I, T, D> {
     /// Per-rule memory/work budget guard.
     budget: B,
     /// Framing sub-service for host/frontier/fact binding.
-    framing: FramingService<Cat, Op, I>,
+    framing: FramingService<Cat, Op, I, D>,
     /// Readiness sub-service for withheld and partial-read evaluation.
     readiness: ReadinessService<Cat, Op>,
     /// Last-reader sub-service for releasing carried tables immediately after their final reader.
@@ -159,7 +159,7 @@ where
     R: Run<F::Store>,
     L: Locate + Clone,
     B: RuleBudget,
-    D: ryo_symbols::Dictionaries<Instruments = I>,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     T: ryo_tree::FileTrees<Instruments = I>,
     I: Instruments + Clone,
 {
@@ -182,6 +182,7 @@ where
         let framing = FramingService::new(
             Arc::clone(&catalog),
             Arc::clone(&operators),
+            dictionaries.clone(),
             instruments.clone(),
         );
         let readiness = ReadinessService::new(Arc::clone(&catalog), operators);
@@ -209,7 +210,7 @@ where
     /// Propagates [`CrossFileError::MemoryRead`] if any rule's budget check returns a read error.
     pub(crate) fn run_shard<H, O>(
         &self,
-        data: &ShardData<'_, F::Store, H, O, I>,
+        data: &ShardData<'_, F::Store, H, O>,
         ordinal: ShardOrdinal,
         width: ShardCount,
     ) -> Result<JobAnswers<F::Store>, CrossFileError>
@@ -255,7 +256,7 @@ where
     /// Evaluates one work entry inside a shard, always calling `request_ended` on every exit.
     fn evaluate_work_entry<H, O>(
         &self,
-        data: &ShardData<'_, F::Store, H, O, I>,
+        data: &ShardData<'_, F::Store, H, O>,
         entry: &WorkEntry,
         scratch: &mut ShardScratch<'_, F::Store, L, I>,
         memos: &mut GroupMemos<F::Store>,
@@ -363,7 +364,7 @@ where
     /// Core evaluation of a ready entry; `evaluate_work_entry` ensures `request_ended` runs on all exits.
     fn evaluate_ready_entry<H, O>(
         &self,
-        input: &ReadyEntryInput<'_, F::Store, H, O, I>,
+        input: &ReadyEntryInput<'_, F::Store, H, O>,
         scratch: &mut ShardScratch<'_, F::Store, L, I>,
         memos: &mut GroupMemos<F::Store>,
     ) -> Result<RuleAnswer<F::Store>, FileRefusal>
@@ -445,7 +446,7 @@ where
     /// and returning missed candidates for post-run retention.
     fn seed_reusable_nodes<H, O>(
         &self,
-        input: &ReadyEntryInput<'_, F::Store, H, O, I>,
+        input: &ReadyEntryInput<'_, F::Store, H, O>,
         framed: &FramedEval<'_, F::Store>,
         reusable: MemoAdmissionGate,
         scratch: &mut ShardScratch<'_, F::Store, L, I>,
@@ -493,7 +494,7 @@ where
     /// Runs the operator plan (or seeds from repeat/node memos) for a framed entry.
     fn execute_or_reuse_plan<H, O>(
         &self,
-        input: &ReadyEntryInput<'_, F::Store, H, O, I>,
+        input: &ReadyEntryInput<'_, F::Store, H, O>,
         framed: &FramedEval<'_, F::Store>,
         reusable: MemoAdmissionGate,
         scratch: &mut ShardScratch<'_, F::Store, L, I>,
@@ -545,6 +546,7 @@ where
             empty_tree: &empty_tree,
         };
         let mut phase_resources = PhaseResources {
+            dictionaries: &self.dictionaries,
             symbols: &mut scratch.words,
             base_paths: scratch.paths.base_paths,
             extra_paths: &scratch.paths.extra_paths,
@@ -585,7 +587,7 @@ where
     /// Locates candidate emit rows when the emit node materialized a table.
     fn locate_emit_table<O>(
         buffers: &mut FileBuffers<F::Store>,
-        req: &PublishRequest<'_, F::Store, I>,
+        req: &PublishRequest<'_, F::Store>,
         observe: &O,
         locate_cache: &mut LocateCache<L, I>,
     ) -> Result<Option<LocatedEmit<<F::Store as PackTables>::Table>>, FileRefusal>
@@ -621,7 +623,7 @@ where
     pub(crate) fn publish_emit_answer<O>(
         &self,
         buffers: &mut FileBuffers<F::Store>,
-        req: &PublishRequest<'_, F::Store, I>,
+        req: &PublishRequest<'_, F::Store>,
         observe: &O,
         locate_cache: &mut LocateCache<L, I>,
         evaluated_memo: &mut EvaluatedMemo<F::Store>,

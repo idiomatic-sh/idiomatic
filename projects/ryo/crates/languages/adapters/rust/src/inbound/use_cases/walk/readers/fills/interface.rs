@@ -102,7 +102,7 @@ macro_rules! declare_fill {
             fn $method<S>(
                 &self,
                 open: impl FnOnce() -> S,
-                words: &mut Dictionary<I>,
+                words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill

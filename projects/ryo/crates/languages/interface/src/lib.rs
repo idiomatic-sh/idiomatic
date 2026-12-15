@@ -5,6 +5,8 @@ pub mod author;
 pub mod connection;
 pub mod factory;
 pub mod project;
+#[cfg(feature = "testing")]
+pub mod testing;
 pub mod walk;
 
 pub use author::concepts::builders::interface::Builders;
@@ -98,7 +100,7 @@ pub use connection::errors::{ProjectError, WalkError};
 pub use connection::interface::{
     Connection, FactSource, FileNotes, FillDispatch, FillItem, Fillers, KeyedFillDispatch,
     KeyedFillItem, NamedFills, NamedWriter, NoSyntaxRenderer, ParsedNoteWriter, SourceNoteWriter,
-    SyntaxRenderer,
+    SyntaxRenderer, SyntaxWriter,
 };
 pub use connection::service::ConnectionService;
 pub use connection::types::{
@@ -217,10 +219,13 @@ pub use ryo_relations::{
         ParameterKind, ReasonName, Symbol, UnknownName, UnknownReason, ValueKind,
     },
 };
-pub use ryo_symbols::intern::service::{base, clear, freeze, share};
+
 pub use ryo_symbols::{
-    BodyMatch, Dictionaries, Dictionary, DictionaryFactory, FrozenDictionary, Intern, Lookup,
-    TextBytes, TextCount, TextId, TextLookup,
+    intern::{interface::InternServicePort as Dictionaries, types::Dictionary},
+    lookup::{
+        interface::LookupServicePort as Lookup,
+        types::{BodyMatch, FrozenDictionary, TextBytes, TextCount, TextId, TextLookup},
+    },
 };
 pub use ryo_table::table::service::{
     cell_word_from_le_bytes, count_from_le_bytes, name_literal, position_from_le_bytes,

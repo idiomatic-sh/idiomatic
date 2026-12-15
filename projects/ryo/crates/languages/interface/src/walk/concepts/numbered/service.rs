@@ -46,7 +46,6 @@ use ryo_relations::{
     description::types::LanguageName,
     terms::types::{AbsenceCause, Symbol, UnknownName},
 };
-use ryo_symbols::Dictionary;
 use ryo_table::Count;
 use ryo_tree::{FileTree, KindBits};
 
@@ -95,7 +94,7 @@ where
     where
         Self: 'a,
         W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-        D: ryo_symbols::Dictionaries<Instruments = I>,
+        D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
         P: ProjectEngine + 'static;
 }
 
@@ -104,7 +103,7 @@ impl<W, I, D, P, S: SymbolTable + Send + Sync + 'static> RegistrationServicePort
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
-    D: ryo_symbols::Dictionaries<Instruments = I>,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     P: ProjectEngine + 'static,
 {
     type Registered = LanguageConnection<I>;
@@ -122,7 +121,7 @@ where
 impl<W, I, D, S: SymbolTable + Send + Sync + 'static> NumberedWalk<W, I, D, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: ryo_symbols::Dictionaries<Instruments = I>,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments,
 {
     /// Bind the registrar's symbol policy to an already checked walk.
@@ -189,7 +188,7 @@ where
 impl<W, I, D, S: SymbolTable + Send + Sync + 'static> WalkEngine for NumberedWalk<W, I, D, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: ryo_symbols::Dictionaries<Instruments = I>,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments,
 {
     type Instruments = I;
@@ -237,7 +236,10 @@ where
         self.walk.recognizes(path)
     }
     fn render_support(&self) -> RenderSupport {
-        <W::Worker as Fillers>::Renderer::SUPPORT
+        match <W::Worker as Fillers>::Renderer::RENDER {
+            Some(_) => RenderSupport::Supported,
+            None => RenderSupport::Unsupported,
+        }
     }
     fn skips(&self) -> &'static [SkippedDirectory] {
         self.walk.skips()
@@ -263,7 +265,7 @@ impl<W, I, D, S: SymbolTable + Send + Sync + 'static> TypedReader
     for TypedWalkReader<'_, W, I, D, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: ryo_symbols::Dictionaries<Instruments = I>,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments,
 {
     type Instruments = I;
@@ -305,8 +307,8 @@ where
         }
 
         let clear_start = instruments.enter(PointName::from(LanguagePoint::WalkClear));
-        ryo_symbols::intern::service::clear(&mut self.fact_words);
-        ryo_symbols::intern::service::clear(&mut self.named_words);
+        self.walk.dictionaries.clear(&mut self.fact_words);
+        self.walk.dictionaries.clear(&mut self.named_words);
         instruments.leave(clear_start, &[]);
 
         let writer_start = instruments.enter(PointName::from(LanguagePoint::WalkWriter));
@@ -341,12 +343,9 @@ where
         };
 
         self.scratch.reset_after_file();
-        shrink_reader_buffers(
-            &mut self.words,
-            &mut self.notes,
-            &mut self.fact_words,
-            &mut self.named_words,
-        );
+        shrink_reader_buffers(&mut self.words, &mut self.notes);
+        self.walk.dictionaries.clear(&mut self.fact_words);
+        self.walk.dictionaries.clear(&mut self.named_words);
 
         let checked = match outcome {
             Ok(()) if usize::from(visits) != 1_usize => Err(WalkError::Unsupported),
@@ -392,7 +391,7 @@ impl<W, I, D, S: SymbolTable + Send + Sync + 'static> NumberedReader
     for TypedWalkReader<'_, W, I, D, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: ryo_symbols::Dictionaries<Instruments = I>,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     I: Instruments,
 {
     type Instruments = I;
@@ -409,12 +408,7 @@ where
 }
 
 /// Clears per-visit reader buffers and shrinks oversized allocations back to soft caps.
-fn shrink_reader_buffers(
-    words: &mut Vec<Symbol>,
-    notes: &mut Bytes,
-    fact_words: &mut Dictionary<impl Instruments>,
-    named_words: &mut Dictionary<impl Instruments>,
-) {
+fn shrink_reader_buffers(words: &mut Vec<Symbol>, notes: &mut Bytes) {
     words.clear();
     if words.capacity() > TRIGGER_WORDS {
         words.shrink_to(RETAIN_WORDS);
@@ -424,6 +418,4 @@ fn shrink_reader_buffers(
     if notes_vec.capacity() > TRIGGER_NOTES_BYTES {
         notes_vec.shrink_to(RETAIN_NOTES_BYTES);
     }
-    ryo_symbols::intern::service::clear(fact_words);
-    ryo_symbols::intern::service::clear(named_words);
 }

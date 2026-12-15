@@ -349,7 +349,7 @@ impl<
     fn parameter_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<ParameterRow>,
     ) {
         let start_point = self
@@ -421,7 +421,7 @@ impl<
     fn annotates_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<AnnotatesRow>,
     ) {
         let start_point = self

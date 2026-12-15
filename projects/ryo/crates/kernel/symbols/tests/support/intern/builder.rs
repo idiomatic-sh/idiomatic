@@ -1,8 +1,10 @@
 // Decode a pinned reference dictionary and restore its state outside the measured calls.
 
 use ryo_replay::{Capture, OperationId, ReplayError};
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextId, intern::service::freeze};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+
 use std::ops::Range;
 
 /// Shared by the package's Cargo contract and benchmark targets.
@@ -25,7 +27,7 @@ pub(crate) struct CapturedWords {
     /// Number of original slots recorded before any calls.
     pub initial: u64,
     /// Starting layer and frozen base.
-    pub words: Dictionary<instrumentation::Off>,
+    pub words: Dictionary,
     /// Ordered dictionary mutations and hits.
     pub calls: Vec<Call>,
     /// Longest contiguous run of read-only hits.
@@ -34,6 +36,7 @@ pub(crate) struct CapturedWords {
 
 /// Restore the base (shared) and initial writable slots from the reference binary.
 pub(crate) fn restore(capture: &Capture) -> Result<CapturedWords, ReplayError> {
+    let symbols = ryo_symbols::factory::new(instrumentation::Off);
     let mut reader = capture.file("words.bin")?;
     if take(&mut reader, 4)? != b"RYS1" {
         return Err(ReplayError::new("unknown symbol capture version"));
@@ -64,15 +67,17 @@ pub(crate) fn restore(capture: &Capture) -> Result<CapturedWords, ReplayError> {
         .checked_add(hit_count)
         .filter(|end| *end <= call_count)
         .ok_or_else(|| ReplayError::new("symbol lookup interval exceeds capture"))?;
-    let mut base = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let mut base = symbols.layer(&FrozenDictionary::default());
     for id in 0..base_count {
-        if base.intern(spelling(&mut reader)?.into()) != TextId::from(id) {
+        if symbols.intern(&mut base, spelling(&mut reader)?.into()) != TextId::from(id) {
             return Err(ReplayError::new("noncontiguous captured base"));
         }
     }
-    let mut words = DictionaryFactory::new(instrumentation::Off).layer(&freeze(base));
+    let mut words = symbols.layer(&symbols.freeze(base));
     for id in 0..own_count {
-        if words.intern(spelling(&mut reader)?.into()) != TextId::from(base_count + id) {
+        if symbols.intern(&mut words, spelling(&mut reader)?.into())
+            != TextId::from(base_count + id)
+        {
             return Err(ReplayError::new("noncontiguous captured layer"));
         }
     }

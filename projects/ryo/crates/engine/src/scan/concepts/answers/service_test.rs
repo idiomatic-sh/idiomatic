@@ -22,7 +22,7 @@ use ryo_operators::{
 };
 use ryo_programs::BoundEmit;
 use ryo_relations::cells::types::FileId;
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
+use ryo_symbols::{lookup::types::{FrozenDictionary, TextBytes}, intern::interface::InternServicePort as _};
 use ryo_table::StoreFactory as _;
 use ryo_table::{
     ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape,
@@ -55,8 +55,8 @@ fn prepared_for_shape(shape: Shape) -> PreparedProgram {
     );
     let kernels = crate::scan::service_test::test_kernels();
     let prepare = PrepareService::new(kernels, Off);
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     prepare.prepare(&logical, &[], &mut dict).expect("prepare")
@@ -206,8 +206,8 @@ fn publish_every_row_and_one_per_key_lexicographic_dedup() {
         },
     ]);
     let plan = prepared_for_shape(shape.clone());
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     let absent = dict.reserve(TextBytes::from(&b""[..]));
@@ -320,8 +320,8 @@ fn publish_listed_admits_primitive_subjects_and_reports_invalid_file() {
         subject: ColumnNumber::from(0_u32),
         key: Box::new([]),
     };
-    let dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
+    let dict = ryo_symbols::intern::interface::InternServicePort::layer(
+        &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
     );
     let words = AnswerWords::new();

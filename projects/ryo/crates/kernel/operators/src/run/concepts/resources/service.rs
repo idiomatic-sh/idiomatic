@@ -30,7 +30,7 @@ pub fn capture_path(path: ::std::sync::Arc<::std::path::Path>) -> super::types::
 }
 /// Borrow the native encoded path spelling without making a second path buffer.
 #[must_use = "the borrowed bytes are the path representation"]
-pub fn bytes(path: &super::types::CapturePath) -> ryo_symbols::TextBytes<'_> {
+pub fn bytes(path: &super::types::CapturePath) -> ryo_symbols::lookup::types::TextBytes<'_> {
     path.as_ref().0.as_os_str().as_encoded_bytes().into()
 }
 

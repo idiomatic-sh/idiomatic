@@ -13,9 +13,9 @@ use ryo_operators::{
     ProjectArguments, StepScope,
 };
 use ryo_programs::BoundEmit;
-use ryo_symbols::Dictionaries as _;
-use ryo_symbols::DictionaryFactory;
-use ryo_symbols::FrozenDictionary;
+use ryo_symbols::intern::interface::InternServicePort as _;
+
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 
 type TestStore = Store;
@@ -43,7 +43,7 @@ fn publish_request_holds_bound_emit_and_scope() {
         },
     );
     let prepare = crate::scan::service_test::test_prepare();
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     let emit = BoundEmit {
         node: PlanNodeId::from(0_u32),

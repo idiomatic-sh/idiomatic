@@ -10,19 +10,17 @@ use super::interface::{
 };
 use super::types::{
     FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, FillExtent, NamedRequest,
-    RenderSupport,
 };
 use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
 use ryo_operators::{Demand, RenderOutcome, RenderReason, RenderRequest};
-use ryo_relations::catalog::types::SyntaxErrorRow;
 use ryo_relations::{
     catalog::interface::RelationsItem, catalog::types::CatalogMembership, catalog::types::Relation,
-    cells::types::FileId, row_writer::interface::Rows, terms::types::AbsenceCause,
+    row_writer::interface::Rows, terms::types::AbsenceCause,
 };
-use ryo_symbols::{Dictionary, TextId};
+use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
 use ryo_table::TableFill;
 use ryo_tree::FileTree;
 
@@ -31,17 +29,7 @@ use ryo_tree::FileTree;
 pub struct ConnectionService;
 
 impl<W: Fillers + ?Sized> SyntaxRenderer<W> for NoSyntaxRenderer {
-    const SUPPORT: RenderSupport = RenderSupport::Unsupported;
-
-    fn render(
-        _file: &mut W::File<'_>,
-        _request: RenderRequest<'_>,
-        _words: &mut Dictionary<W::Instruments>,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::Unsupported(RenderReason::from(
-            UNRENDERED_LANGUAGE_REASON,
-        )))
-    }
+    const RENDER: Option<super::interface::SyntaxWriter<W>> = None;
 }
 
 impl Connection for ConnectionService {
@@ -53,16 +41,6 @@ impl Connection for ConnectionService {
             names.0.len(),
         );
         TextId::from(place.saturating_add(1_u32))
-    }
-
-    fn syntax_error_rows(
-        &self,
-        tree: &FileTree<impl Instruments>,
-        file: FileId,
-        words: &mut Dictionary<impl Instruments>,
-        rows: &mut impl Rows<SyntaxErrorRow>,
-    ) {
-        crate::author::concepts::diagnostics::service::write_rows(tree, file, words, rows);
     }
 }
 
@@ -116,7 +94,7 @@ macro_rules! fill_arm {
             struct Arm<'a, 'f, W: Fillers<Instruments=I>, I: Instruments> {
                 worker: &'a W,
                 file: &'a mut W::File<'f>,
-                words: &'a mut Dictionary<I>,
+                words: &'a mut Dictionary,
                 demand: &'a Demand,
             }
             impl<W: Fillers<Instruments=I>, I: Instruments> crate::connection::concepts::filler_writer::service::FillRunner<Item>
@@ -154,7 +132,7 @@ macro_rules! file_source_answers {
                 &mut self,
                 relation: Relation,
                 demand: &Demand,
-                words: &mut Dictionary<I>,
+                words: &mut Dictionary,
                 out: &mut (impl TableFill + ?Sized),
             ) -> FillResult {
                 let worker = self.worker;
@@ -182,7 +160,7 @@ macro_rules! file_source_answers {
                 &mut self,
                 relation: Relation,
                 demand: &Demand,
-                words: &mut Dictionary<I>,
+                words: &mut Dictionary,
                 out: &mut dyn TableFill,
             ) -> FactAnswer {
                 let point = PointName::from(LanguagePoint::Fill(relation));
@@ -211,7 +189,7 @@ macro_rules! file_source_answers {
 
             fn named(
                 &mut self,
-                request: NamedRequest<'_, '_, I>,
+                request: NamedRequest<'_, '_>,
                 out: &mut [&mut dyn TableFill],
             ) -> Vec<Result<FileRows, WalkError>> {
                 let point = PointName::from(LanguagePoint::Named);
@@ -219,7 +197,7 @@ macro_rules! file_source_answers {
                 let expected = request.relations.len();
                 let raw_replies = match W::named() {
                     NamedFills::Unsupported => vec![Err(WalkError::Unsupported); expected],
-                    NamedFills::Provider(fill) => fill(self.file, request, out),
+                    NamedFills::Provider(fill) => fill(self.worker,self.file, request, out),
                 };
                 let replies = if raw_replies.len() == expected {
                     raw_replies
@@ -248,11 +226,11 @@ macro_rules! file_source_answers {
             fn render(
                 &mut self,
                 request: RenderRequest<'_>,
-                words: &mut Dictionary<I>,
+                words: &mut Dictionary,
             ) -> Result<RenderOutcome, WalkError> {
-                match W::Renderer::SUPPORT {
-                    RenderSupport::Supported => W::Renderer::render(self.file, request, words),
-                    RenderSupport::Unsupported => Ok(RenderOutcome::Unsupported(
+                match W::Renderer::RENDER {
+                    Some(render) => render(self.worker,self.file,request,words),
+                    None => Ok(RenderOutcome::Unsupported(
                         RenderReason::from(UNRENDERED_LANGUAGE_REASON),
                     )),
                 }
@@ -335,7 +313,7 @@ where
     fn filled(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<Self::Instruments>,
+        words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
     ) -> Fill {
@@ -354,7 +332,7 @@ where
     fn filled_keyed(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<Self::Instruments>,
+        words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
     ) -> Fill {

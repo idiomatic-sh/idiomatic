@@ -15,7 +15,7 @@ use ryo_relations::{
     CatalogService, DescriptionService,
     catalog::types::{Expansions, Relation},
 };
-use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup};
+use ryo_symbols::{intern::{types::Dictionary, interface::InternServicePort as _}, lookup::{interface::LookupServicePort as _, types::{TextBytes, TextId, TextLookup}}};
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, NameText, Offset, RowCount,
     RowNumber, StoreFactory as _, StoredRead as _, TableColumns as _, TableFill as _, Tables as _,
@@ -173,7 +173,7 @@ where
     pub empty_table: TestTable<C>,
     pub tables: HashMap<Relation, TestTable<C>>,
     pub rows_known: HashMap<Relation, RowsKnown>,
-    pub dict: Dictionary<Off>,
+    pub dict: Dictionary,
     pub field_words: Cow<'static, [CellWord]>,
     pub domain_demand: DomainDemand,
     pub text_probes: std::cell::Cell<usize>,
@@ -185,7 +185,7 @@ impl FakeScreenFile<NoCount> {
         tree: FileTree<Off>,
         source: &[u8],
         path: &str,
-        dict: Dictionary<Off>,
+        dict: Dictionary,
         words: Option<Vec<TextId>>,
     ) -> Self {
         Self::with_counter(tree, source, path, dict, words, NoCount)
@@ -201,7 +201,7 @@ where
         tree: FileTree<Off>,
         source: &[u8],
         path: &str,
-        dict: Dictionary<Off>,
+        dict: Dictionary,
         words: Option<Vec<TextId>>,
         counter: C,
     ) -> Self {
@@ -365,7 +365,7 @@ where
 
 /// Projects token spellings into `dict` aligned with tree positions `(root + tokens)`.
 pub(crate) fn project_words(
-    dict: &mut Dictionary<Off>,
+    dict: &mut Dictionary,
     source: &[u8],
     tokens: &[(u16, Option<u16>, u32, u32)],
 ) -> Vec<TextId> {

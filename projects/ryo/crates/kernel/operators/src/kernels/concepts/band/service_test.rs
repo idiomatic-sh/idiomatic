@@ -215,6 +215,7 @@ fn sorted_band_matches_oracle_across_comparators_extremes_and_probe_modes() {
             for project_probed in [false, true] {
                 let call = band_call(op_lo, op_hi, probe.clone(), project_probed);
                 let mut work = test_worker::restore(
+                    ryo_symbols::factory::new(Off),
                     &call,
                     [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
                     &[lhs_shape.clone(), rhs_shape.clone()],
@@ -341,6 +342,7 @@ fn equijoin_reuses_selective_partner_prefilter_and_composite_keys_with_exact_par
         count: CountMark::Unmarked,
     });
     let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &call,
         [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
         &[lhs_shape, rhs_shape],
@@ -405,6 +407,7 @@ fn single_file_equijoin_skips_file_postings_index() {
         count: CountMark::Unmarked,
     });
     let mut file_work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &file_call,
         [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
         &[file_shape.clone(), file_shape],
@@ -681,7 +684,7 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
     };
     use ryo_table::{KeyReach, TableColumns as _};
     let kit = instrumentation::recording::Recorder::default();
-    let kernels = test_worker::kernels(kit.clone());
+    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let shape = schema(&[("n", CellKind::Number)]);
     let table = TestTable::from_rows(&shape, &[&[3]]);
     let readers = [table.reader(), table.reader()];

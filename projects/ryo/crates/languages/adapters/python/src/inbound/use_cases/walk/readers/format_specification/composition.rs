@@ -1,7 +1,5 @@
 //! Inject the brace grammar into a language fact reader, independently of lint call policy.
 use super::constants::PARTIAL_CAUSE;
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::NodeServicePort;
 
 use crate::domain::standard_format_spec::interface::StandardFormatSpec as _;
@@ -26,9 +24,11 @@ use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
 use ryo_language::TreeRead as _;
 
 /// Reads the standard format specifications of whole string carriers through an injected brace port.
-pub(crate) struct FormatSpecificationReader<'p, B, I, G> {
+pub(crate) struct FormatSpecificationReader<'p, B, I, G, Voc> {
     /// Selected syntax reader.
     pub(crate) nodes: &'p G,
+    /// Worker name encoder.
+    pub(crate) spelling: &'p Voc,
 
     /// File-level interpolation analysis linked to this worker.
     pub(crate) writer: &'p I,
@@ -36,7 +36,12 @@ pub(crate) struct FormatSpecificationReader<'p, B, I, G> {
     pub(crate) port: &'p B,
 }
 
-impl<B, I: WriteFString, G: NodeServicePort> FormatSpecificationReader<'_, B, I, G>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    B,
+    I: WriteFString,
+    G: NodeServicePort,
+> FormatSpecificationReader<'_, B, I, G, Voc>
 where
     B: BraceFormatOutboundPort,
 {
@@ -49,7 +54,7 @@ where
             impl crate::domain::model_view::interface::BuildModel,
             impl NodeServicePort,
         >,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatSpecificationRow>,
     ) {
         let memo = &mut file.model.words.get_mut().fixed;
@@ -57,6 +62,7 @@ where
         let target = StandardFormatTarget::from(file.target);
         let whole = ryo_language::SyntaxCompleteness::Complete;
         let brace = BraceFormatReader {
+            spelling: self.spelling,
             port: self.port,
             nodes: self.nodes,
         };
@@ -80,11 +86,11 @@ where
                     ordinal: ryo_language::Integer::from(i64::try_from(field.ordinal.0).unwrap_or(i64::MAX)),
                     parent_ordinal: parent_ordinal(&field.context),
                     origin: self.nodes.node_cell(&syntax, id),
-                    source_kind: ModelNamesService.fixed_word(words, memo, ryo_language::NameText::from(BRACE_STRING)),
-                    value: self.nodes.word(words, ryo_language::NameText::from(spec.0.as_ref())),
-                    outcome: ModelNamesService.fixed_word(words, memo, StandardFormatSpecService.label(outcome)),
+                    source_kind: self.spelling.fixed_word(words, memo, ryo_language::NameText::from(BRACE_STRING)),
+                    value: self.spelling.word(words, ryo_language::NameText::from(spec.0.as_ref())),
+                    outcome: self.spelling.fixed_word(words, memo, StandardFormatSpecService.label(outcome)),
                     invalid_type: self.writer.invalid_type_word(words, outcome),
-                    selector: self.nodes.word(words, ryo_language::NameText::from(field.selector_text.0.as_ref())),
+                    selector: self.spelling.word(words, ryo_language::NameText::from(field.selector_text.0.as_ref())),
                     conversion: self.writer.conversion_word(words, field.conversion),
                     file: syntax.file,
                     span: self.nodes.span_at(&syntax, id),

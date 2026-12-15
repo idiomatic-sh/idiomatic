@@ -174,9 +174,11 @@ pub(super) struct NodeCollector<'t, 'v> {
 
 /// Writes one batch with the worker's instruments.
 #[derive(Debug)]
-pub(crate) struct IdentifierWriter<'i, I, N> {
+pub(crate) struct IdentifierWriter<I, N, Voc> {
+    /// Dictionary for worker names.
+    pub(crate) spelling: Voc,
     /// Reader that opened this batch.
     pub(crate) nodes: N,
     /// Kit selected when linking the provider.
-    pub(crate) instruments: &'i I,
+    pub(crate) instruments: I,
 }

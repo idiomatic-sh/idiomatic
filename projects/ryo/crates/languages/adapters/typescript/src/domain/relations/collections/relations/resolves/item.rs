@@ -37,7 +37,7 @@ where
         method ResolvesItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut Dictionary<I>,
+            words: &mut Dictionary,
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             self.resolutions.resolves_rows(file, words, rows);

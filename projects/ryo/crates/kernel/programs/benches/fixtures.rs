@@ -15,7 +15,7 @@ use ryo_plan::{
     partition::types::RuleCut,
 };
 use ryo_programs::load::service::{LoadEnv, LoadService};
-use ryo_programs::{LinkedLanguage, Load as _, LoadRequest, LoadedRules, PackSource, RuleSource};
+use ryo_programs::{LinkedLanguage, LoadRequest, LoadedRules, PackSource, RuleSource};
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     description::types::{KindVocabulary, KindWord, LanguageName},
@@ -105,13 +105,15 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for BenchLowerEnv {
 }
 
 /// Production [`LoadEnv`] wiring real domain collaborators over measuring adapter `I`.
-pub(crate) struct BenchLoadEnv<I>(PhantomData<I>);
+pub(crate) struct BenchLoadEnv<I, D>(PhantomData<(I, D)>);
 
-impl<I: Instruments> LoadEnv for BenchLoadEnv<I> {
-    type Dictionaries = ryo_symbols::DictionaryFactory<Self::Instruments>;
+impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>> LoadEnv
+    for BenchLoadEnv<I, D>
+{
+    type Dictionaries = D;
     type Parse = ParseService<SyntaxService<BenchSyntaxEnv>, Off>;
     type Lower = LowerService<BenchLowerEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
     type Terms = TermsService;
     type Instruments = I;
 }
@@ -157,7 +159,7 @@ pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
 }
 
 /// Construct the production [`LoadService`] over measuring adapter `kit`.
-pub(crate) fn build_loader<I>(kit: I) -> LoadService<BenchLoadEnv<I>>
+pub(crate) fn build_loader<I>(kit: I) -> impl ryo_programs::Load
 where
     I: Instruments,
 {
@@ -179,20 +181,23 @@ where
         ),
         Off,
     );
+    let dictionaries = ryo_symbols::factory::new(kit.clone());
     let prepare = PrepareService::new(
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            dictionaries.clone(),
             Off,
         ),
+        dictionaries.clone(),
         Off,
     );
-    LoadService::<BenchLoadEnv<I>>::new(
+    LoadService::<BenchLoadEnv<I, _>>::new(
         parse,
         build_lower(),
         prepare,
         TermsService,
-        ryo_symbols::DictionaryFactory::new(kit.clone()),
+        dictionaries,
         kit,
     )
 }
@@ -383,13 +388,10 @@ pub(crate) fn generate_rules(size: u32) -> Result<CorpusInputs, ReplayError> {
 }
 
 /// Execute one [`LoadService::load`] call over `inputs`.
-pub(crate) fn run_corpus_load<I>(
-    loader: &LoadService<BenchLoadEnv<I>>,
+pub(crate) fn run_corpus_load(
+    loader: &impl ryo_programs::Load,
     inputs: &CorpusInputs,
-) -> LoadedRules
-where
-    I: Instruments,
-{
+) -> LoadedRules {
     let sources: Vec<RuleSource<'_>> = inputs
         .rule_ids
         .iter()
