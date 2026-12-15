@@ -369,7 +369,7 @@ fn generate() -> io::Result<()> {
         let manifest_path = entry.path().join("Cargo.toml");
         let manifest_file = match manifest_path.metadata() {
             Ok(metadata) => metadata.is_file(),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Err(manifest_error) if manifest_error.kind() == io::ErrorKind::NotFound => {
                 // Only ignore directories without either a manifest or provider sources.
                 let source = entry.path().join("src");
                 match source.symlink_metadata() {
