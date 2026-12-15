@@ -11,7 +11,8 @@ use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::kernels::types::{KernelRun, PreparedStep};
 use ryo_operators::prefix::interface::PrefixServicePort;
-use ryo_operators::run::interface::{RunDriverServicePort, RunServicePort};
+use ryo_operators::run::concepts::run_driver::interface::RunDriverServicePort;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     AntijoinArguments, Comparator, CountMark, ExpressionColumn, ExpressionPair, FunctionItems,
     LogicalNode, NativeExtent, NodeTable, OperatorCall, OperatorFault, OperatorShape,

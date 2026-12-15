@@ -6,7 +6,8 @@ use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::interface::{PlanInputs, RunDriverServicePort};
+use crate::run::concepts::run_driver::interface::RunDriverServicePort;
+use crate::run::interface::PlanInputs;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// A single execution retains exclusive access to the worker up to publication or rollback.

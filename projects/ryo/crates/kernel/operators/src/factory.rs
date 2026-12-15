@@ -45,11 +45,12 @@ use crate::prepare::concepts::{
 };
 use crate::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, snapshot, step_snapshot};
 use crate::prepare::service::PrepareService;
+use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::concepts::{
     prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
     prefix_union,
 };
-use crate::run::interface::{PlanInputs, Resources, RunDriverServicePort};
+use crate::run::interface::{PlanInputs, Resources};
 use crate::scalar_match::interface::ScalarMatchServicePort;
 use crate::worker::interface::WorkerServicePort;
 use instrumentation::Instruments;
