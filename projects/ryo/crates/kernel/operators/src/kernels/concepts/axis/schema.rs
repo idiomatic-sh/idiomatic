@@ -50,3 +50,21 @@ pub(crate) struct VisitedNodes {
     /// Active epoch stamp (always >= 1 when live).
     pub(crate) visit_epoch: VisitEpoch,
 }
+
+impl Default for VisitedNodes {
+    fn default() -> Self {
+        Self {
+            node_slots: Vec::new(),
+            visited_count: VisitedCount(0),
+            visit_epoch: VisitEpoch(1),
+        }
+    }
+}
+/// Whether an axis node's domain input covers every node reached over the native tree extent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TreeDomainCoverage {
+    /// Domain admits every reached node; domain materialization can be skipped.
+    Universal,
+    /// Domain may filter reached nodes; domain input must be evaluated.
+    Filtered,
+}

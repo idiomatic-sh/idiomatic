@@ -1,16 +1,15 @@
-//! Walk a nonempty source over the supplied domain or a native tree domain.
+//! Execute the configured hierarchy traversal.
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use crate::operator_catalog::types::AxisArguments;
+use crate::prepare::types::{BoundNode, PreparedProgram};
 
 /// Walk a nonempty source over the supplied domain or a native tree domain.
-pub(crate) trait AxisKernelServicePort {
-    /// Walk a nonempty source over the supplied domain or a native tree domain.
-    fn run_axis<T>(
-        &self,
-        source: &impl TableRead,
-        domain: Option<T>,
-        walk: impl FnOnce(Option<T>) -> Result<(), OperatorFault>,
-    ) -> Result<(), OperatorFault>
-    where
-        T: TableRead;
+pub(crate) trait AxisKernelServicePort<'scan> {
+    /// Run one measured walk with the selected worker.
+    fn run_axis(
+        self,
+        program: &PreparedProgram,
+        node: &BoundNode,
+        args: &AxisArguments,
+    ) -> Result<(), OperatorFault>;
 }

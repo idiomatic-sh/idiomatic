@@ -1,7 +1,7 @@
 //! Pure kernel readiness checks, pull planning, and standard operator execution over opened readers.
 use super::schema::{KernelDispatch, PullKind, PullRequest};
-use crate::kernels::concepts::axis::interface::AxisServicePort as _;
 use crate::kernels::concepts::axis::service as axis_kernel;
+use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort as _;
 use crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort as _;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
@@ -185,7 +185,7 @@ where
         Call::Axis(args) if primary_nonempty => {
             let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
             if axis_kernel::is_universal_tree_domain(run.program, node, args, run.inputs, extent)
-                == axis_kernel::TreeDomainCoverage::Universal
+                == crate::kernels::concepts::axis::schema::TreeDomainCoverage::Universal
             {
                 Ok(None)
             } else {
@@ -347,7 +347,7 @@ where
     if primary_nonempty && count == 0 {
         let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
         if axis_kernel::is_universal_tree_domain(run.program, node, args, run.inputs, extent)
-            == axis_kernel::TreeDomainCoverage::Universal
+            == crate::kernels::concepts::axis::schema::TreeDomainCoverage::Universal
         {
             return Ok(None);
         }
@@ -515,54 +515,9 @@ impl<Owner: ObservationServicePort + UnaryBindingServicePort + PairedBindingServ
     {
         let result = {
             let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
-            let outcome = self.run_axis(source, domain, |domain| {
-                if let Some(domain) = domain {
-                    let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
-                    if let NativeExtent::Filled = extent {
-                        let Some(edge_rows) = edge_rows else {
-                            return Err(OperatorFault::MissingInput);
-                        };
-                        self.run_filled::<S, P>(
-                            args,
-                            &node.source_shapes,
-                            source,
-                            &domain,
-                            edge_rows,
-                            &mut out,
-                        )?;
-                    } else {
-                        axis_kernel::run_tree::<S, P>(
-                            args,
-                            &node.source_shapes,
-                            source,
-                            &domain,
-                            run.inputs,
-                            extent,
-                            &mut out,
-                        )?;
-                    }
-                } else {
-                    let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
-                    if axis_kernel::is_universal_tree_domain(
-                        run.program,
-                        node,
-                        args,
-                        run.inputs,
-                        extent,
-                    ) == axis_kernel::TreeDomainCoverage::Universal
-                    {
-                        axis_kernel::run_tree_universal::<S, P>(
-                            args,
-                            &node.source_shapes,
-                            source,
-                            run.inputs,
-                            extent,
-                            &mut out,
-                        )?;
-                    }
-                }
-                Ok(())
-            });
+            let outcome = self
+                .axis::<S, _, _>(source, domain.as_ref(), edge_rows, run.inputs, &mut out)
+                .run_axis(run.program, node, args);
             self.finish_lazy(out, outcome)?
         };
         publish_optional(run, result);

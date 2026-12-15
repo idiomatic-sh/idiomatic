@@ -12,11 +12,12 @@ use crate::run::types::{NativeExtent, RunPhase};
 use ryo_relations::cells::types::NodeId;
 use ryo_table::{
     column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
     table::{
         schema::{ColumnNumber, Shape},
         types::{CellKind, CellWord},
     },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
+    table_columns::interface::TableColumnsServicePort as _,
     table_read::interface::TableReadServicePort as TableRead,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
@@ -28,15 +29,7 @@ use super::schema::{
     VisitedIndex, VisitedMask, VisitedNodes, VisitedSlot,
 };
 
-/// Create an empty generation-stamped visited set.
-fn visited_new() -> VisitedNodes {
-    VisitedNodes {
-        node_slots: Vec::new(),
-        visited_count: VisitedCount(0),
-        visit_epoch: VisitEpoch(1),
-    }
-}
-
+use super::schema::TreeDomainCoverage;
 /// Hash a `NodeId` into a power-of-two slot index without lossy casts.
 #[inline]
 fn visited_index(node: NodeId, mask: VisitedMask) -> VisitedIndex {
@@ -146,7 +139,7 @@ pub(crate) enum Links<'a, P, R> {
 fn edge_relation_input(
     program: &PreparedProgram,
     node: &BoundNode,
-) -> Option<crate::steps::types::RelationInput> {
+) -> Result<Option<crate::steps::types::RelationInput>, OperatorFault> {
     let producer = match node.sources.get(1) {
         Some(BoundSource::Tree {
             form: TreeForm::Edges,
@@ -156,7 +149,8 @@ fn edge_relation_input(
             let up = program
                 .as_ref()
                 .nodes
-                .get(crate::prepare::concepts::demands::service::plan_index(*id).0)?;
+                .get(crate::prepare::concepts::demands::service::plan_index(*id).0)
+                .ok_or(OperatorFault::NotRun)?;
             matches!(
                 (&up.call, up.sources.first()),
                 (
@@ -172,10 +166,10 @@ fn edge_relation_input(
         }
         _ => None,
     };
-    match producer {
+    Ok(match producer {
         Some(crate::prepare::types::Producer::Relation(id)) => Some(*id),
         _ => None,
-    }
+    })
 }
 
 /// Direct native tree source resolved at an input ordinal of a bound node.
@@ -186,15 +180,6 @@ struct DirectTreeInput<'p> {
     form: TreeForm,
     /// Physical column mapping for this tree projection.
     columns: &'p [ColumnNumber],
-}
-
-/// Whether an axis node's domain input covers every node reached over the native tree extent.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TreeDomainCoverage {
-    /// Domain admits every reached node; domain materialization can be skipped.
-    Universal,
-    /// Domain may filter reached nodes; domain input must be evaluated.
-    Filtered,
 }
 
 /// Resolve a direct `Tree` or single-hop `Base(Tree)` input at `ordinal` of `node`.
@@ -261,7 +246,7 @@ where
     {
         return TreeDomainCoverage::Filtered;
     }
-    let Some(edge_rel) = edge_relation_input(program, node) else {
+    let Ok(Some(edge_rel)) = edge_relation_input(program, node) else {
         return TreeDomainCoverage::Filtered;
     };
     let Some(dom_shape) = node.source_shapes.get(2) else {
@@ -356,40 +341,9 @@ where
     S: Tables,
     P: PlanInputs<S>,
 {
-    let edge_input = match node.sources.get(1) {
-        Some(BoundSource::Tree {
-            form: TreeForm::Edges,
-            ..
-        }) => node.producers.get(1),
-        Some(BoundSource::Node(id)) => {
-            let Some(parent) = program
-                .as_ref()
-                .nodes
-                .get(crate::prepare::concepts::demands::service::plan_index(*id).0)
-            else {
-                return Err(OperatorFault::NotRun);
-            };
-            if matches!(
-                (&parent.call, parent.sources.first()),
-                (
-                    Call::Base(_),
-                    Some(BoundSource::Tree {
-                        form: TreeForm::Edges,
-                        ..
-                    })
-                )
-            ) {
-                parent.producers.first()
-            } else {
-                None
-            }
-        }
-        _ => None,
-    };
+    let edge_input = edge_relation_input(program, node)?;
     Ok(match (inputs.phase(), edge_input) {
-        (RunPhase::File(_), Some(crate::prepare::types::Producer::Relation(id))) => {
-            inputs.native_extent(*id)
-        }
+        (RunPhase::File(_), Some(id)) => inputs.native_extent(id),
         _ => NativeExtent::Filled,
     })
 }
@@ -575,224 +529,260 @@ where
 /// Maximum contiguous domain row count scanned linearly before building a postings index.
 const SMALL_DOMAIN_SCAN_LIMIT: usize = 4;
 
-/// Emit axis matches after applying the domain and existence policy.
-fn axis_run<S, P, R>(
-    args: &AxisArguments,
-    input: &impl TableColumns,
-    shape: &Shape,
-    domain: &impl TableRead,
-    domain_shape: &Shape,
-    links: &Links<'_, P, R>,
-    writer: &mut impl RowWriteServicePort,
-) -> Result<(), OperatorFault>
+/// Readers and output bound for a single hierarchy operation.
+pub(super) struct AxisService<'scan, 'src, 'extra, I, S, P, W>
 where
-    S: Tables,
-    P: PlanInputs<S>,
-    R: TableRead,
+    S: Tables + 'src + 'extra,
 {
-    let domain_id = borrowed_ordinal(domain_shape, AXIS_ID)?;
-    let domain_rows = usize::from(domain.rows());
-    if domain_rows <= SMALL_DOMAIN_SCAN_LIMIT {
-        let cursor = domain.column(domain_id);
-        return match cursor.direct_slice() {
-            ryo_table::table::types::DirectSlice::Contiguous(slice) => {
-                let ids = slice.get(..domain_rows).unwrap_or(slice);
-                axis_run_filtered::<S, P, R>(args, input, shape, links, writer, |node| {
-                    ids.contains(&CellWord::from(u64::from(node)))
-                        .then_some(node)
-                })
-            }
-            ryo_table::table::types::DirectSlice::Translated => {
-                let mut ids = [CellWord::from(u64::MAX); SMALL_DOMAIN_SCAN_LIMIT];
-                for (idx, slot) in ids.iter_mut().take(domain_rows).enumerate() {
-                    if let Ok(row_u32) = u32::try_from(idx) {
-                        *slot = cursor.at(ryo_table::table::types::RowNumber::from(row_u32));
-                    }
-                }
-                let slice = ids.get(..domain_rows).unwrap_or(&ids);
-                axis_run_filtered::<S, P, R>(args, input, shape, links, writer, |node| {
-                    slice
-                        .contains(&CellWord::from(u64::from(node)))
-                        .then_some(node)
-                })
-            }
-        };
-    }
-    axis_run_filtered::<S, P, R>(args, input, shape, links, writer, |node| {
-        domain
-            .find(domain_id, u64::from(node).into())
-            .next()
-            .is_some()
-            .then_some(node)
-    })
+    /// Selected recording scope.
+    kit: &'scan I,
+    /// Starting nodes and their original projected cells.
+    input: &'scan S::Reader<'src>,
+    /// Optional restriction on the destination nodes.
+    domain: Option<&'scan S::Reader<'extra>>,
+    /// Materialized hierarchy when native traversal is unavailable.
+    edges: Option<S::Reader<'extra>>,
+    /// File and native tree selected for this operation.
+    inputs: &'scan P,
+    /// Exclusive result destination.
+    writer: &'scan mut W,
 }
-
-/// Emit axis matches filtered by `allowed`, supporting both indexed domains and universal tree walks.
-fn axis_run_filtered<S, P, R>(
-    args: &AxisArguments,
-    input: &impl TableColumns,
-    shape: &Shape,
-    links: &Links<'_, P, R>,
-    writer: &mut impl RowWriteServicePort,
-    allowed: impl Fn(NodeId) -> Option<NodeId>,
-) -> Result<(), OperatorFault>
+impl<'scan, 'src, 'extra, I, S, P, W> AxisService<'scan, 'src, 'extra, I, S, P, W>
 where
-    S: Tables,
+    I: instrumentation::Instruments,
+    'src: 'scan,
+    'extra: 'scan,
+    S: Tables + 'src + 'extra,
     P: PlanInputs<S>,
-    R: TableRead,
+    W: RowWriteServicePort,
 {
-    let src = input.column(borrowed_ordinal(shape, AXIS_ID)?);
-    let output_columns = input.all_columns()?;
-    let mut seen = visited_new();
-    let mut stack = Vec::new();
-    let mut queue = VecDeque::new();
-    for row_number in row_numbers(input.rows())? {
-        let start = NodeId::from(u64::from(src.at(row_number)));
-        let mut emit = |candidate: NodeId| {
-            let node = CellWord::from(u64::from(candidate));
-            let row = input.with_field(&output_columns, row_number, CellKind::Node, node);
-            RowWriteServicePort::append(writer, &row);
-        };
-        visited_clear(&mut seen);
-        stack.clear();
-        stack.push(start);
-        match args.direction {
-            Direction::NextSibling | Direction::PreviousSibling => {
-                if let Some(candidate) = sibling::<S, P, R>(links, start, args.direction)?
-                    && allowed(candidate).is_some()
-                {
-                    emit(candidate);
+    /// Borrow the complete traversal context until publication.
+    pub(super) fn new(
+        kit: &'scan I,
+        input: &'scan S::Reader<'src>,
+        domain: Option<&'scan S::Reader<'extra>>,
+        edges: Option<S::Reader<'extra>>,
+        inputs: &'scan P,
+        writer: &'scan mut W,
+    ) -> Self {
+        Self {
+            kit,
+            input,
+            domain,
+            edges,
+            inputs,
+            writer,
+        }
+    }
+    /// Select the domain lookup once per walk.
+    fn axis_run<R>(
+        &mut self,
+        args: &AxisArguments,
+        shape: &Shape,
+        domain_shape: &Shape,
+        links: &Links<'_, P, R>,
+    ) -> Result<(), OperatorFault>
+    where
+        R: TableRead,
+    {
+        let domain = self.domain.ok_or(OperatorFault::MissingInput)?;
+        let domain_id = borrowed_ordinal(domain_shape, AXIS_ID)?;
+        let domain_rows = usize::from(domain.rows());
+        if domain_rows <= SMALL_DOMAIN_SCAN_LIMIT {
+            let cursor = domain.column(domain_id);
+            return match cursor.direct_slice() {
+                ryo_table::table::types::DirectSlice::Contiguous(slice) => {
+                    let ids = slice.get(..domain_rows).unwrap_or(slice);
+                    self.axis_run_filtered(args, shape, links, |node| {
+                        ids.contains(&CellWord::from(u64::from(node)))
+                            .then_some(node)
+                    })
                 }
-            }
-            Direction::NearestAncestor => {
-                nearest::<S, P, R>(links, start, &mut seen, &mut queue, &allowed, &mut emit);
-            }
-            Direction::Deep => {
-                let Links::Tree(inputs, _) = links else {
-                    return Err(OperatorFault::WrongOperation);
-                };
-                let tree = inputs.tree();
-                let Ok(origin) = u32::try_from(u64::from(start)) else {
-                    continue;
-                };
-                stack.clear();
-                descendants::<S, P, R>(links, start, &mut stack);
-                while let Some(candidate) = stack.pop() {
-                    let position = u32::try_from(u64::from(candidate))
-                        .map_err(|_overflow| OperatorFault::WrongBinding)?;
-                    if u32::from(
-                        ryo_tree::tree_read::types::Element::from((tree, position.into())).parent,
-                    ) != origin
+                ryo_table::table::types::DirectSlice::Translated => {
+                    let mut ids = [CellWord::from(u64::MAX); SMALL_DOMAIN_SCAN_LIMIT];
+                    for (idx, slot) in ids.iter_mut().take(domain_rows).enumerate() {
+                        if let Ok(row_u32) = u32::try_from(idx) {
+                            *slot = cursor.at(ryo_table::table::types::RowNumber::from(row_u32));
+                        }
+                    }
+                    let slice = ids.get(..domain_rows).unwrap_or(&ids);
+                    self.axis_run_filtered(args, shape, links, |node| {
+                        slice
+                            .contains(&CellWord::from(u64::from(node)))
+                            .then_some(node)
+                    })
+                }
+            };
+        }
+        self.axis_run_filtered(args, shape, links, |node| {
+            domain
+                .find(domain_id, u64::from(node).into())
+                .next()
+                .is_some()
+                .then_some(node)
+        })
+    }
+
+    /// Emit axis matches filtered by `allowed`, supporting both indexed domains and universal tree walks.
+    fn axis_run_filtered<R>(
+        &mut self,
+        args: &AxisArguments,
+        shape: &Shape,
+        links: &Links<'_, P, R>,
+        allowed: impl Fn(NodeId) -> Option<NodeId>,
+    ) -> Result<(), OperatorFault>
+    where
+        R: TableRead,
+    {
+        let input = self.input;
+        let writer = &mut *self.writer;
+        let src = input.column(borrowed_ordinal(shape, AXIS_ID)?);
+        let output_columns = input.all_columns()?;
+        let mut seen = VisitedNodes::default();
+        let mut stack = Vec::new();
+        let mut queue = VecDeque::new();
+        for row_number in row_numbers(input.rows())? {
+            let start = NodeId::from(u64::from(src.at(row_number)));
+            let mut emit = |candidate: NodeId| {
+                let node = CellWord::from(u64::from(candidate));
+                let row = input.with_field(&output_columns, row_number, CellKind::Node, node);
+                RowWriteServicePort::append(writer, &row);
+            };
+            visited_clear(&mut seen);
+            stack.clear();
+            stack.push(start);
+            match args.direction {
+                Direction::NextSibling | Direction::PreviousSibling => {
+                    if let Some(candidate) = sibling::<S, P, R>(links, start, args.direction)?
                         && allowed(candidate).is_some()
                     {
                         emit(candidate);
-                        if args.exists == ExistsMark::Marked {
-                            break;
-                        }
                     }
-                    descendants::<S, P, R>(links, candidate, &mut stack);
                 }
-            }
-            direction @ (Direction::Parent
-            | Direction::Child
-            | Direction::Ancestor
-            | Direction::Descendant) => {
-                let transitive = matches!(direction, Direction::Ancestor | Direction::Descendant);
-                while let Some(candidate) = stack.pop() {
-                    let visit = |neighbor| {
-                        if visited_insert(&mut seen, neighbor) == NodeEncounter::AlreadyVisited {
-                            return ControlFlow::Continue(());
-                        }
-                        if let Some(reached) = allowed(neighbor) {
-                            emit(reached);
+                Direction::NearestAncestor => {
+                    nearest::<S, P, R>(links, start, &mut seen, &mut queue, &allowed, &mut emit);
+                }
+                Direction::Deep => {
+                    let Links::Tree(inputs, _) = links else {
+                        return Err(OperatorFault::WrongOperation);
+                    };
+                    let tree = inputs.tree();
+                    let Ok(origin) = u32::try_from(u64::from(start)) else {
+                        continue;
+                    };
+                    stack.clear();
+                    descendants::<S, P, R>(links, start, &mut stack);
+                    while let Some(candidate) = stack.pop() {
+                        let position = u32::try_from(u64::from(candidate))
+                            .map_err(|_overflow| OperatorFault::WrongBinding)?;
+                        if u32::from(
+                            ryo_tree::tree_read::types::Element::from((tree, position.into()))
+                                .parent,
+                        ) != origin
+                            && allowed(candidate).is_some()
+                        {
+                            emit(candidate);
                             if args.exists == ExistsMark::Marked {
-                                return ControlFlow::Break(());
+                                break;
                             }
                         }
-                        if transitive {
-                            stack.push(neighbor);
+                        descendants::<S, P, R>(links, candidate, &mut stack);
+                    }
+                }
+                direction @ (Direction::Parent
+                | Direction::Child
+                | Direction::Ancestor
+                | Direction::Descendant) => {
+                    let transitive =
+                        matches!(direction, Direction::Ancestor | Direction::Descendant);
+                    while let Some(candidate) = stack.pop() {
+                        let visit = |neighbor| {
+                            if visited_insert(&mut seen, neighbor) == NodeEncounter::AlreadyVisited
+                            {
+                                return ControlFlow::Continue(());
+                            }
+                            if let Some(reached) = allowed(neighbor) {
+                                emit(reached);
+                                if args.exists == ExistsMark::Marked {
+                                    return ControlFlow::Break(());
+                                }
+                            }
+                            if transitive {
+                                stack.push(neighbor);
+                            }
+                            ControlFlow::Continue(())
+                        };
+                        if neighbors::<S, P, R>(links, candidate, direction, visit).is_break() {
+                            break;
                         }
-                        ControlFlow::Continue(())
-                    };
-                    if neighbors::<S, P, R>(links, candidate, direction, visit).is_break() {
-                        break;
                     }
                 }
             }
         }
+        Ok(())
     }
-    Ok(())
 }
-
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::AxisServicePort for Owner
+impl<'scan, 'src, 'extra, I, S, P, W> super::interface::AxisServicePort<'scan>
+    for AxisService<'scan, 'src, 'extra, I, S, P, W>
+where
+    I: instrumentation::Instruments,
+    'src: 'scan,
+    'extra: 'scan,
+    S: Tables + 'src + 'extra,
+    P: PlanInputs<S>,
+    W: RowWriteServicePort,
 {
-    fn run_filled<S, P>(
-        &self,
+    type Kit = I;
+    fn observer(&self) -> &'scan I {
+        self.kit
+    }
+    fn walk(
+        mut self,
+        program: &PreparedProgram,
+        node: &BoundNode,
         args: &AxisArguments,
-        shapes: &[Shape],
-        source: &S::Reader<'_>,
-        domain: &S::Reader<'_>,
-        edge_rows: S::Reader<'_>,
-        out: &mut impl RowWriteServicePort,
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-        P: PlanInputs<S>,
-    {
-        use instrumentation::Instruments as _;
-        self.operation_observer().measure_result(
+    ) -> Result<(), OperatorFault> {
+        if usize::from(self.input.rows()) == 0
+            || self
+                .domain
+                .is_some_and(|domain| usize::from(domain.rows()) == 0)
+        {
+            return Ok(());
+        }
+        let extent = axis_extent(program, node, self.inputs)?;
+        if self.domain.is_some() {
+            if matches!(extent, NativeExtent::Filled) {
+                return self.run_filled(args, &node.source_shapes);
+            }
+            let [s0, _, s2, ..] = node.source_shapes.as_slice() else {
+                return Err(OperatorFault::MissingInput);
+            };
+            let links = tree_links::<S, P, S::Reader<'_>>(self.inputs, extent);
+            return self.axis_run(args, s0, s2, &links);
+        }
+        if is_universal_tree_domain(program, node, args, self.inputs, extent)
+            == TreeDomainCoverage::Universal
+        {
+            let Some(s0) = node.source_shapes.first() else {
+                return Err(OperatorFault::MissingInput);
+            };
+            let links = tree_links::<S, P, S::Reader<'_>>(self.inputs, extent);
+            self.axis_run_filtered(args, s0, &links, Some)?;
+        }
+        Ok(())
+    }
+    fn run_filled(mut self, args: &AxisArguments, shapes: &[Shape]) -> Result<(), OperatorFault> {
+        let edge_rows = self.edges.take().ok_or(OperatorFault::MissingInput)?;
+        self.kit.measure_result(
             concat!(module_path!(), stringify!(::run_filled)).into(),
             || {
                 let [s0, s1, s2, ..] = shapes else {
                     return Err(OperatorFault::MissingInput);
                 };
                 let links = row_links::<P, _>(edge_rows, s1)?;
-                axis_run::<S, P, _>(args, source, s0, domain, s2, &links, out)
+                self.axis_run(args, s0, s2, &links)
             },
         )
     }
 }
-
-/// Execute an axis kernel over the native syntax tree extent.
-pub(crate) fn run_tree<S, P>(
-    args: &AxisArguments,
-    shapes: &[Shape],
-    source: &S::Reader<'_>,
-    domain: &S::Reader<'_>,
-    inputs: &P,
-    extent: NativeExtent,
-    out: &mut impl RowWriteServicePort,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-    P: PlanInputs<S>,
-{
-    let [s0, _, s2, ..] = shapes else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let links = tree_links::<S, P, S::Reader<'_>>(inputs, extent);
-    axis_run::<S, P, _>(args, source, s0, domain, s2, &links, out)
-}
-
-/// Execute an axis kernel over the native syntax tree when the domain admits every reached node.
-pub(crate) fn run_tree_universal<S, P>(
-    args: &AxisArguments,
-    shapes: &[Shape],
-    source: &S::Reader<'_>,
-    inputs: &P,
-    extent: NativeExtent,
-    out: &mut impl RowWriteServicePort,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-    P: PlanInputs<S>,
-{
-    let Some(s0) = shapes.first() else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let links = tree_links::<S, P, S::Reader<'_>>(inputs, extent);
-    axis_run_filtered::<S, P, _>(args, source, s0, &links, out, Some)
-}
-
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;

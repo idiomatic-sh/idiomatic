@@ -195,3 +195,35 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         )
     }
 }
+
+use crate::kernels::concepts::axis::interface::AxisServicePort;
+use crate::run::interface::PlanInputs;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
+    crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort for Owner
+{
+    fn axis<'scan, 'src, 'extra, S, P, W>(
+        &'scan self,
+        input: &'scan S::Reader<'src>,
+        domain: Option<&'scan S::Reader<'extra>>,
+        edges: Option<S::Reader<'extra>>,
+        inputs: &'scan P,
+        writer: &'scan mut W,
+    ) -> impl AxisServicePort<'scan> + 'scan
+    where
+        'src: 'scan,
+        'extra: 'scan,
+        S: Tables + 'src + 'extra,
+        P: PlanInputs<S>,
+        W: crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
+    {
+        crate::kernels::concepts::axis::factory::new::<_, S, _, _>(
+            self.operation_observer(),
+            input,
+            domain,
+            edges,
+            inputs,
+            writer,
+        )
+    }
+}

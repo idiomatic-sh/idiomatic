@@ -1,0 +1,25 @@
+//! Open a hierarchy worker for the lifetime of the selected readers.
+use crate::kernels::concepts::axis::interface::AxisServicePort;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::run::interface::PlanInputs;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+
+/// Use the instrumentation selected by the parent kernel.
+pub(crate) fn new<'scan, 'src, 'extra, I, S, P, W>(
+    kit: &'scan I,
+    input: &'scan S::Reader<'src>,
+    domain: Option<&'scan S::Reader<'extra>>,
+    edges: Option<S::Reader<'extra>>,
+    inputs: &'scan P,
+    writer: &'scan mut W,
+) -> impl AxisServicePort<'scan> + 'scan
+where
+    I: instrumentation::Instruments,
+    'src: 'scan,
+    'extra: 'scan,
+    S: Tables + 'src + 'extra,
+    P: PlanInputs<S>,
+    W: RowWriteServicePort,
+{
+    super::service::AxisService::<I, S, P, W>::new(kit, input, domain, edges, inputs, writer)
+}

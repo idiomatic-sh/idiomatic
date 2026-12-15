@@ -1,25 +1,25 @@
-//! Materialized hierarchy traversal over table readers.
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+//! Materialized or native hierarchy traversal.
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AxisArguments;
-use crate::run::interface::PlanInputs;
-use ryo_table::{
-    table::schema::Shape, worker_tables::interface::WorkerTablesServicePort as Tables,
-};
+use crate::prepare::types::{BoundNode, PreparedProgram};
 
-/// Walk edges without materializing an intermediate graph.
-pub(crate) trait AxisServicePort {
-    /// Execute an axis kernel over a materialized edge relation reader.
-    fn run_filled<S, P>(
-        &self,
+/// An invocation with its actual readers and output writer selected.
+pub(crate) trait AxisServicePort<'scan> {
+    /// Recorder supplied by the worker.
+    type Kit: instrumentation::Instruments + 'scan;
+    /// Borrow the worker recorder throughout the walk.
+    fn observer(&self) -> &'scan Self::Kit;
+    /// Evaluate only when the source and any materialized domain are nonempty.
+    fn walk(
+        self,
+        program: &PreparedProgram,
+        node: &BoundNode,
         args: &AxisArguments,
-        shapes: &[Shape],
-        source: &S::Reader<'_>,
-        domain: &S::Reader<'_>,
-        edge_rows: S::Reader<'_>,
-        out: &mut impl RowWriteServicePort,
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-        P: PlanInputs<S>;
+    ) -> Result<(), OperatorFault>;
+    /// Traverse the materialized hierarchy, checking all three source shapes.
+    fn run_filled(
+        self,
+        args: &AxisArguments,
+        shapes: &[ryo_table::table::schema::Shape],
+    ) -> Result<(), OperatorFault>;
 }

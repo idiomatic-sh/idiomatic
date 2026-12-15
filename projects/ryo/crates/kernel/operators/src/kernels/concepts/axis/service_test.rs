@@ -27,13 +27,8 @@ fn resolves_axis_extent_and_executes_axis_workload() {
 
 #[test]
 fn run_filled_reports_malformed_inputs_and_tree_only_directions() {
-    check_directions(crate::builder::empty_tree());
-}
-fn check_directions<Tree>(_: Tree)
-where
-    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
-{
     use super::interface::AxisServicePort as _;
+    use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort as _;
     use crate::{Direction, OperatorCall, OperatorFault, test_tables, test_worker};
     use ryo_table::table_write::interface::TableWriteServicePort as _;
     let work = workload(OperatorName::Axis, 4, Off).unwrap();
@@ -48,14 +43,15 @@ where
         let mut call = *args;
         call.direction = direction;
         let mut out = test_tables::TestWriter::new(&bound.shape);
-        let result = kernels.run_filled::<test_tables::Store, test_worker::Inputs<Tree>>(
-            &call,
-            shapes,
-            &tables[0].reader(),
-            &tables[2].reader(),
-            tables[1].reader(),
-            &mut out,
-        );
+        let result = kernels
+            .axis::<test_tables::Store, _, _>(
+                &tables[0].reader(),
+                Some(&tables[2].reader()),
+                Some(tables[1].reader()),
+                &work.input,
+                &mut out,
+            )
+            .run_filled(&call, shapes);
         assert_eq!(out.finish().rows_as_words(), Vec::<Vec<u64>>::new());
         result
     };

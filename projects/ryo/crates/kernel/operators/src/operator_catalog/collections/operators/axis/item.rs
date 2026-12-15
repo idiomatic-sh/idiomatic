@@ -31,30 +31,20 @@ fn shape(_: &AxisArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
 
 item!(AxisItem, Axis, AxisArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort for Owner
+use crate::prepare::types::{BoundNode, PreparedProgram};
+impl<'scan, Worker: crate::kernels::concepts::axis::interface::AxisServicePort<'scan>>
+    crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort<'scan> for Worker
 {
-    /// Walk a nonempty source over the supplied domain or a native tree domain.
-    fn run_axis<T>(
-        &self,
-        source: &impl ryo_table::table_read::interface::TableReadServicePort,
-        domain: Option<T>,
-        walk: impl FnOnce(Option<T>) -> Result<(), OperatorFault>,
-    ) -> Result<(), OperatorFault>
-    where
-        T: ryo_table::table_read::interface::TableReadServicePort,
-    {
+    fn run_axis(
+        self,
+        program: &PreparedProgram,
+        node: &BoundNode,
+        args: &AxisArguments,
+    ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
-        self.operation_observer()
+        self.observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                if usize::from(source.rows()) == 0
-                    || domain
-                        .as_ref()
-                        .is_some_and(|rows| usize::from(rows.rows()) == 0)
-                {
-                    return Ok(());
-                }
-                walk(domain)
+                self.walk(program, node, args)
             })
     }
 }
