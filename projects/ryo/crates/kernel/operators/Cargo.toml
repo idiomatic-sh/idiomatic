@@ -27,6 +27,8 @@ instrumentation = { package = "idiomatic-instrumentation", path = "../../../../.
 ryo_table = { package = "idiomatic-sh-ryo-table", version = "0.2.0", path = "../table/interface" }
 
 [dev-dependencies]
+ryo_store = { package = "idiomatic-sh-ryo-store", path = "../table/adapters/store", version = "0.2.0" }
+ryo_column_pool = { package = "idiomatic-sh-ryo-column-pool", path = "../table/adapters/column_pool", version = "0.2.0" }
 dhat.workspace = true
 serde.workspace = true
 divan.workspace = true

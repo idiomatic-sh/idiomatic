@@ -18,6 +18,7 @@ mod ordered_current;
 mod ordered_study;
 /// Isolated benchmark and replay suites per concept.
 mod suites;
+use instrumentation::Off;
 use std::io;
 use suites::{compare, kernels, operator_catalog, prepare, run, stops};
 
@@ -69,7 +70,23 @@ fn replay() -> Result<(), ReplayError> {
             fixtures::bind_worker,
         )?;
     suite.run_corpus_matrix_with::<run::UnionReplay, _>(&run_dir, fixtures::bind_worker)?;
-    suite.run_corpus_matrix_with::<run::WorkerWriteReplay, _>(&run_dir, fixtures::bind_worker)?;
+    suite.run_corpus_matrix_with::<run::WorkerWriteReplay, _>(&run_dir, |kit| {
+        use ryo_table::table::interface::TableServicePort as _;
+        let table =
+            ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+        let stores = ryo_store::factory::new(
+            ryo_column_pool::factory::new(Off),
+            table.clone().row_key(),
+            table.clone().row_lookup(),
+            table,
+            kit.at_point("store.tables.pack"),
+        );
+        (
+            stores,
+            ryo_symbols::factory::new(Off),
+            builder::empty_tree(),
+        )
+    })?;
     suite
         .run_corpus_matrix_with::<run::BoundItemReplay<true>, _>(&run_dir, fixtures::bind_worker)?;
     suite.run_corpus_matrix_with::<run::BoundItemReplay<false>, _>(
