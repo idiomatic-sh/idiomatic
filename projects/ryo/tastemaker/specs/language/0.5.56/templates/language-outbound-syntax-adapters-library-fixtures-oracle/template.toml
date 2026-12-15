@@ -1,0 +1,34 @@
+description = "Compare syntax rows with an independent reading of the source."
+why = "The same comparator is required in the scaffold and the completed adapter. The provider chooses the independent reference and row representations. A separate rule checks that the comparator reads both inputs."
+content = '''
+//! Report discrepancies between observed rows and the independent reference.
+{% if scaffold | default(false) %}
+use crate::fixtures::contract::OracleRows;
+{% endif %}
+pub(crate) fn oracle(text: &str, rows: &OracleRows) -> Vec<String> {
+    compile_error!("TM: compare rows with the independent reading and test a deliberately incorrect row")
+}
+'''
+
+[given]
+file = 'src/outbound/syntax/adapters/{library}/fixtures/oracle.rs'
+
+[[scenarios]]
+id = "comparison"
+scenario = "The library compares emitted rows to its own reference."
+given.files.'src/outbound/syntax/adapters/demo_parser/fixtures/oracle.rs' = '''
+pub(crate) fn oracle(rows: &OracleRows, expected: &Reference) -> Vec<String> {
+    differences(rows, expected)
+}
+'''
+
+[[scenarios]]
+id = "missing-comparator"
+scenario = "Imports alone cannot implement the comparison."
+given.files.'src/outbound/syntax/adapters/demo_parser/fixtures/oracle.rs' = "use crate::fixtures::contract::OracleRows;"
+then.findings = [{ rule = "#template", path = "src/outbound/syntax/adapters/demo_parser/fixtures/oracle.rs" }]
+
+[[scenarios]]
+id = "file-missing"
+scenario = "A selected syntax library requires its comparison."
+then.findings = [{ rule = "#count", path = "." }]

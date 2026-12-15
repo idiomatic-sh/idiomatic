@@ -208,6 +208,7 @@ rules = [
   { rule = "idiomatic.arch/case-expectation@0.1.0", include = ["src/outbound/*/*_test.rs", "src/outbound/*/*_test/**/*.rs"], description = "A row of a part's table expects a value or an error variant, never any success. (Held over the language's port parts.)" },
   { rule = "adapter-name", include = ["src/outbound/*/adapters/*/adapter.rs"], description = "An adapter.rs holds one struct named <Port><Dir>Adapter that implements the trait of its port; any other struct in it is a handle that implements a trait the port returns. (Held over the language's adapter parts.)" },
   { rule = "settings-name", include = ["src/outbound/*/adapters/*/settings.rs"], description = "An adapter's settings are one struct named <Port><Dir>Settings. (Held over the language's adapter parts.)" },
+  { rule = "oracle-inputs", include = ["src/outbound/syntax/adapters/*/fixtures/oracle.rs"], description = "Check both inputs to the independent syntax comparison." },
   { rule = "library-walk-is-its-own", include = ["src/outbound/syntax/adapters/*/fixtures/walk.rs", "src/outbound/syntax/adapters/*/fixtures/oracle.rs"], description = "A syntax adapter's walk and oracle name nothing of the adapter, its schemas or the element table: they are the library's own tree and reading, which the conformance holds ours to." },
   { rule = "adapter-test-holds-the-standard", include = ["src/outbound/syntax/adapters/*/adapter_test.rs"], description = "A syntax adapter's test compares the whole tree of every file pinned in `tests/fixtures/standard/` with the standard's dump, and has a negative control: a tree that is not the standard's is reported as a difference." },
   { rule = "idiomatic.arch/crate-readme@0.1.0", include = ["README.md"], description = "Explain the provider’s purpose and show one runnable example." },
@@ -2329,8 +2330,7 @@ use crate::fixtures::contract::OracleRows;
 /// What the library reads in `text` that `rows` do not say: the differences, none when the rows agree.
 #[must_use]
 pub(crate) fn oracle(text: &str, rows: &OracleRows) -> Vec<String> {
-    let _ = (text, rows);
-    Vec::new()
+    compare(rows, parser::read(text))
 }
 '''
 files.'demo/src/outbound/syntax/adapters/demo_parser/fixtures/walk.rs' = '''

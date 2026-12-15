@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 4 | 2 in Ryo |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 62 | 1 |
+| [Asset bugs](#asset-bugs) | 63 | 1 |
 | [Asset updates](#asset-updates) | 1 | 8 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [x] **A syntax oracle can discard both inputs and report success** · Verified locally. The same template requires the oracle function at generation and check time. Imports alone fail. The input rule rejects missing reads, wildcard discards, drops, shadowing, nested helpers and a discarded comparison followed by an empty vector. The rule cannot prove that the computed differences are correct. Keep runtime mismatch checks.
 - [x] **Renaming an edge builder bypasses composition** · Verified locally. The check follows functions returning a command or entry port. Changing the helper name, returning a port with a Send bound or wrapping it in Result still requires passing the adjacent factory to compose. A public helper fails separately. This checks written calls, not runtime data flow.
 - [x] **An edge service can implement an unrelated contract** · Verified locally. Each command and SDK entry requires the service named by the operation, its constructor, the operation method and the direct import from its own interface. Two completed examples passed. All 16 changes to their declarations, ownership or composition failed. Both qualified foreign implementations and mismatched service names failed through the enclosing templates.
 - [ ] **A selected embedded or manifest adapter receives only a module** · Reproduced on [#1010](https://github.com/idiomatic-sh/idiomatic/pull/1010). A parent language scaffold selecting either specialized port writes the adapter module without its three required children. The ordinary port control writes all four files. Verify both specialized cases and a sibling before closure.

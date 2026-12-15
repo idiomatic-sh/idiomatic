@@ -1,3 +1,7 @@
+## 0.5.56
+
+Require an independent syntax comparator that reads both inputs.
+
 ## 0.5.55
 
 Render the implementation prompt when scaffolding a selected member. Keep the constructor declaration visible to the checker.

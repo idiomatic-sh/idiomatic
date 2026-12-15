@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Provider syntax comparisons.** A comment-only comparison file and a comparator discarding both inputs previously passed. TM now requires the canonical oracle declaration and checks that the comparator uses both inputs. Opus review prompted tests for shadowing and nested helper reads. The combined rule and template rejected all three unconditional-success production helpers (Markdown, Python and TypeScript). HTML compares against a pinned reference under the name `against`. Its only new finding is the canonical name. Retain its independent comparison when renaming the function and updating the caller.
+
+All 397 packages validated locally. Ryo moved from 9,949 to 9,953 active findings with 30 suppressed. Across six fresh designs the second generation preserved all 280 files, including edits to 20 factories. Asymptote passed the four scoped repository checks. [#1012](https://github.com/idiomatic-sh/idiomatic/pull/1012) passed its repository, pull request, Tastemaker and Asymptote jobs. Its Ryo Linux job was still running at the checkpoint. Neither engine patch has been published. The production migration remains paused.
+
 **CLI commands and SDK entries.** Each edge operation now requires its own port, implementation, constructor and composition. Two completed operations passed and 16 altered declarations failed. Opus raised questions about qualified and mismatched implementations, Send bounds and Result wrappers. All eight probes failed as required under the combined specs. Both documentation examples compiled with warnings denied, ran and rejected private imports with E0603.
 
 TM 0.1.7 validated 397 packages. The full Ryo scan rose from 9,914 to 9,949 active findings with 30 suppressed. The 35 additional findings comprise 15 SDK service declarations, 10 command declarations, six composition violations and four missing command composition declarations. No production code changed. Remote checks and published releases are tracked separately.
