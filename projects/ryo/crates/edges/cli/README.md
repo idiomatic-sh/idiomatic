@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo
 
-The `ryo` command lets developers validate RyoQL queries and run them against a repository from a shell. Rust callers can capture the same output and exit status in memory.
+The `ryo` command lets developers validate RyoQL queries and run them against a repository from a shell. Rust callers can capture the same output and exit status in memory. Replace `CliRunner::new` with `ryo_cli::factory::new` and import `CliRunnerServicePort`. The returned runner accepts repeated commands. Its `cli.runner` timing includes parsing, command execution and output, so adding its child timings would count that work twice.
 
 ## Usage example
 

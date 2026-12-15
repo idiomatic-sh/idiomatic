@@ -88,7 +88,7 @@ where
         let machine = self.machine;
         let connect = &self.connect;
         let present = &self.present;
-        let render_kit = self.kit.clone();
+        let render_kit = &self.kit;
         // Convert command panics to outcomes before returning to the recorder, so
         // it can close this attempt even when a provider fails during connection.
         let outcome = self
@@ -104,7 +104,12 @@ where
                         Ok(cli) => cli,
                         Err(error) => return usage(&error),
                     };
-                    let render = present(cli.output.format(), run_slot, destination, render_kit);
+                    let render = present(
+                        cli.output.format(),
+                        run_slot,
+                        destination,
+                        render_kit.clone(),
+                    );
                     let shown = render.progress_shown();
                     crate::output::progress::with_progress(shown, || {
                         let registered = match connect() {
