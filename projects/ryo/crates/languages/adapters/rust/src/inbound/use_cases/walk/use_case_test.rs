@@ -549,30 +549,21 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
         ryo_language::DecodedService,
     );
     let ordinary = walk();
-    for (relation, columns, own, expanded, cells, derived) in [
+    for (relation, columns, [own, expanded, cells, derived]) in [
         (
             Relation::Comment,
             ryo_language::Comment::columns().len(),
-            1,
-            0,
-            1,
-            1,
+            [1, 0, 1, 1],
         ),
         (
             Relation::Function,
             ryo_language::Function::columns().len(),
-            1,
-            0,
-            1,
-            0,
+            [1, 0, 1, 0],
         ),
         (
             Relation::NumericLiteral,
             ryo_language::NumericLiteral::columns().len(),
-            0,
-            1,
-            2,
-            2,
+            [0, 1, 2, 2],
         ),
     ] {
         let path = SourcePath::from("sample.rs");
