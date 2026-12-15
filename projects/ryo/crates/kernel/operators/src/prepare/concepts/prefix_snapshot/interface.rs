@@ -8,7 +8,7 @@ use crate::prepare::types::BoundNode;
 use regex::bytes::Regex;
 
 /// Project compiled matchers into their persistent representation.
-pub(crate) trait PrefixSnapshotServicePort {
+pub trait PrefixSnapshotServicePort {
     /// Extract compiled matchers in program order.
     fn snap_matchers(&self, matchers: &[PrefixMatcher]) -> Vec<PrefixMatcherSnapshot>;
     /// Snapshot a [`SyntaxPrefixProgram`], interning compiled regexes and globs into `pools`.
@@ -19,6 +19,9 @@ pub(crate) trait PrefixSnapshotServicePort {
     ) -> SyntaxPrefixSnapshot;
 
     /// Validate a stored prefix against restored nodes and pools.
+    ///
+    /// # Errors
+    /// Rejects inconsistent node counts, invalid pool entries or invalid matcher references.
     fn restore_prefix(
         &self,
         snap: SyntaxPrefixSnapshot,

@@ -5,12 +5,24 @@ use crate::prepare::concepts::prefix_snapshot::interface::PrefixSnapshotServiceP
 use crate::prepare::concepts::step_snapshot::interface::StepSnapshotServicePort;
 use instrumentation::Instruments;
 
-/// Keep the selected dependencies for both encoding and restoration.
-pub(crate) fn new<S, P, I>(
-    steps: S,
-    prefixes: P,
-    instruments: I,
-) -> impl SnapshotServicePort + Clone
+/// Use the selected step and prefix services for both directions of the prepared plan format.
+///
+/// ```
+/// use instrumentation::Off;
+/// use ryo_operators::prepare::concepts::{
+///     prefix_pattern_snapshot, prefix_snapshot, snapshot, step_snapshot,
+/// };
+/// use ryo_operators::prepare::concepts::snapshot::interface::SnapshotServicePort;
+///
+/// fn codec() -> impl SnapshotServicePort {
+///     let steps = step_snapshot::factory::new(Off);
+///     let patterns = prefix_pattern_snapshot::factory::new(Off);
+///     let prefixes = prefix_snapshot::factory::new(steps.clone(), patterns, Off);
+///     snapshot::factory::new(steps, prefixes, Off)
+/// }
+/// let _codec = codec();
+/// ```
+pub fn new<S, P, I>(steps: S, prefixes: P, instruments: I) -> impl SnapshotServicePort + Clone
 where
     S: StepSnapshotServicePort + Clone,
     P: PrefixSnapshotServicePort + Clone,

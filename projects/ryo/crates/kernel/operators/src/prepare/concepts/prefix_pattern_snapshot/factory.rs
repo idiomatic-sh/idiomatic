@@ -3,8 +3,8 @@ use super::interface::PrefixPatternSnapshotServicePort;
 use super::service::PrefixPatternSnapshotService;
 use instrumentation::Instruments;
 
-/// Keep the selected dependencies for both encoding and restoration.
-pub(crate) fn new<I>(instruments: I) -> impl PrefixPatternSnapshotServicePort + Clone
+/// Encode and validate compiled conditions and tree patterns with the selected recorder.
+pub fn new<I>(instruments: I) -> impl PrefixPatternSnapshotServicePort + Clone
 where
     I: Instruments,
 {

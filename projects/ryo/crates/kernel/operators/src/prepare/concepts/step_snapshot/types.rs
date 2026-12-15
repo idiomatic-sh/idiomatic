@@ -16,8 +16,8 @@ use ryo_table::table::types::{Count, ShapeColumn};
 pub(crate) struct SnapshotShapeKey(pub(super) Vec<ShapeColumn>);
 
 /// Deduplicating pool builder used while snapshotting a [`crate::PreparedProgram`].
-#[derive(Default)]
-pub(crate) struct PoolEncoder {
+#[derive(Debug, Default)]
+pub struct PoolEncoder {
     /// Interned schemas in insertion order.
     pub(crate) shapes: Vec<Shape>,
     /// Lookup from column slice to `ShapePoolId`.
@@ -41,7 +41,8 @@ pub(crate) struct PoolEncoder {
 }
 
 /// Restored shared pools indexed during prepared-program restoration.
-pub(crate) struct RestoredPools {
+#[derive(Debug)]
+pub struct RestoredPools {
     /// Restored `Shape` handles.
     pub(crate) shapes: Vec<Shape>,
     /// Compiled `regex::bytes::Regex` handles compiled once per unique pattern.

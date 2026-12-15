@@ -3,8 +3,8 @@ use super::interface::StepSnapshotServicePort;
 use super::service::StepSnapshotService;
 use instrumentation::Instruments;
 
-/// Keep the selected dependencies for both encoding and restoration.
-pub(crate) fn new<I>(instruments: I) -> impl StepSnapshotServicePort + Clone
+/// Encode and validate prepared nodes with the selected recorder.
+pub fn new<I>(instruments: I) -> impl StepSnapshotServicePort + Clone
 where
     I: Instruments,
 {

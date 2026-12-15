@@ -1,5 +1,5 @@
-/// Internal program preparation sub-concepts.
-pub(crate) mod concepts;
+/// Program preparation and snapshot services.
+pub mod concepts;
 /// Wire names and static stop-flag masks observed at the prepare boundary.
 pub(crate) mod constants;
 

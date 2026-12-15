@@ -9,7 +9,7 @@ use crate::prepare::types::BoundNode;
 use regex::bytes::Regex;
 
 /// Extract a complete sequence of steps before encoding prefix matchers.
-pub(crate) trait StepSnapshotServicePort {
+pub trait StepSnapshotServicePort {
     /// Preserve the execution order and pool references of each step.
     fn snapshot_nodes(
         &self,
@@ -18,8 +18,14 @@ pub(crate) trait StepSnapshotServicePort {
     ) -> Vec<BoundNodeSnapshot>;
 
     /// Compile each distinct regular expression once.
+    ///
+    /// # Errors
+    /// Returns a compilation error for an invalid regular expression.
     fn compile_regex(&self, pattern: &PatternString) -> Result<Regex, PreparedRestoreFault>;
     /// Decode and check the shared compiled glob.
+    ///
+    /// # Errors
+    /// Rejects invalid patterns and out-of-range or misaligned glob bounds.
     fn compile_glob_entry(
         &self,
         entry: GlobPoolEntry,
@@ -29,6 +35,9 @@ pub(crate) trait StepSnapshotServicePort {
     /// Reuse a glob across steps and prefixes.
     fn intern_glob(&self, pools: &mut PoolEncoder, program: &TextGlobProgram) -> GlobPoolId;
     /// Validate dependencies in topological order.
+    ///
+    /// # Errors
+    /// Rejects invalid node references, pooled values or step metadata.
     fn restore_nodes(
         &self,
         nodes: Vec<BoundNodeSnapshot>,
