@@ -1,7 +1,7 @@
 //! The `nodes` vocabulary cases: each node is in the standard's category.
 
 use super::constants::STANDARD;
-use super::service::category;
+use super::interface::NodesServicePort as _;
 use super::types::{Category, Node};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
@@ -35,8 +35,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Classifies `node` into its CSS Syntax Level 3 category.
-const fn subject(node: Input) -> Value {
-    category(node)
+fn subject(node: Input) -> Value {
+    super::factory::new(crate::fixtures::contract::QuietKit).category(node)
 }
 
 #[test]

@@ -99,13 +99,15 @@ pub(super) struct Recovered<'a>(pub &'a str);
 
 /// One stylesheet writer bound to the worker and its open output.
 #[derive(Debug)]
-pub(super) struct SheetWriter<'a, I, T, W, O> {
+pub(super) struct SheetWriter<'a, I, T, W, U, O> {
     /// Measuring kit supplied by the language composition root.
     pub(super) instruments: &'a I,
     /// Source prefix reader chosen at provider composition.
     pub(super) trees: &'a T,
     /// Resolves URLs against the path of each stylesheet.
     pub(super) targets: &'a W,
+    /// Classifies opening and closing tokens.
+    pub(super) tokens: &'a U,
     /// Open numbered tree for this file.
     pub(super) out: O,
 }

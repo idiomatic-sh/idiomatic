@@ -45,10 +45,3 @@ pub(crate) enum Category {
     /// A component value: a function or a simple block (the preserved tokens are tokens).
     ComponentValue,
 }
-
-/// Measures the owned string rows emitted for each file on this worker.
-#[derive(Clone, Debug)]
-pub(in crate::domain) struct StringWriter<I> {
-    /// Selected by the worker's composition root.
-    pub(in crate::domain) instruments: I,
-}

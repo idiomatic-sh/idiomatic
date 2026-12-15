@@ -61,7 +61,11 @@ fn succeeds() {
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
     );
-    let targets = crate::fixtures::contracts::targets(QuietKit, view.clone());
+    let targets = crate::fixtures::contracts::targets(
+        QuietKit,
+        view.clone(),
+        crate::domain::tokens::factory::new(QuietKit),
+    );
     let readers = crate::factory::build_readers(
         QuietKit,
         ryo_language::DiagnosticRowsService::new(

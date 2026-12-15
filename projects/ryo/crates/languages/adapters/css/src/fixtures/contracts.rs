@@ -1,4 +1,6 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
+use crate::domain::tokens::interface::TokensServicePort;
+use ryo_language::Instruments;
 
 use crate::domain::file_view::types::{CssScratch, ParserScratch};
 use crate::fixtures::contract::QuietKit;
@@ -95,6 +97,8 @@ pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProvide
                 crate::domain::syntax::factory::new,
                 crate::inbound::use_cases::walk::readers::fills::factory::new,
                 crate::domain::file_view::factory::new,
+                crate::domain::nodes::factory::new,
+                crate::domain::tokens::factory::new,
                 crate::domain::walked_targets::factory::new,
                 crate::factory::build_readers,
             ),
@@ -108,7 +112,7 @@ pub(crate) fn worker<I>(
     storage: I,
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I, Scratch = CssScratch>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     let words = ryo_language::testing::dictionaries::factory::new(kit.clone());
     let lookup =
@@ -140,12 +144,14 @@ pub(crate) fn syntax() -> impl SyntaxOutboundPort<QuietKit, Scratch = ParserScra
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
     );
-    let targets = targets(QuietKit, view.clone());
+    let tokens = crate::domain::tokens::factory::new(QuietKit);
+    let targets = targets(QuietKit, view.clone(), tokens.clone());
     crate::outbound::syntax::adapters::cssparser::factory::new(
         QuietKit,
         ryo_language::SourceTextService::owned(QuietKit),
         view,
         targets,
+        tokens,
     )
 }
 
@@ -154,7 +160,7 @@ pub(crate) fn grammar<I>(
     kit: I,
 ) -> impl ryo_language::walk::interface::SyntaxServicePort + Clone + Send + Sync + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     let trees = ryo_language::testing::trees::factory::new(kit.clone());
     crate::domain::syntax::factory::new(
@@ -170,7 +176,7 @@ pub(crate) fn view<I>(
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
 ) -> impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I> + Clone
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     crate::domain::file_view::factory::new(
         kit.clone(),
@@ -184,11 +190,17 @@ where
 pub(crate) fn targets<I>(
     kit: I,
     view: impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I> + Clone,
+    tokens: impl TokensServicePort + Clone,
 ) -> impl crate::domain::walked_targets::interface::WalkedTargetsServicePort<I> + Clone
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    crate::domain::walked_targets::factory::new(kit, view, ryo_language::TargetsService, |reason| {
-        ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason)
-    })
+    crate::domain::walked_targets::factory::new(
+        kit.clone(),
+        crate::domain::nodes::factory::new(kit),
+        tokens,
+        view,
+        ryo_language::TargetsService,
+        |reason| ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason),
+    )
 }

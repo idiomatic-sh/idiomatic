@@ -18,8 +18,8 @@ sha256 = "3a6806c27191af81054f27ce176d6c8b0da0b3d66595763e9ae535ddb57f347c"
 "fill.string_literal" = "src/domain/relations/collections/relations/string_literal/item.rs"
 
 [operations]
-"nodes.owned_string_rows" = 1
-"rows.string_literal" = 1
+"nodes.owned_string_rows" = 4
+"rows.string_literal" = 4
 "fill.string_literal" = 1
 
 [[points]]
@@ -33,32 +33,33 @@ counts = {}
 "rows.string_literal" = ["decoded-rows"]
 "fill.string_literal" = ["decoded-rows"]
 
-[entry_clocks]
+# 3 decoded rows and one terminal pull per stream.
+[batch_clocks]
 "nodes.owned_string_rows" = "ryo_css::domain::nodes::service::emit_owned_string_rows"
 "rows.string_literal" = "ryo_css::domain::walked_targets::service::TargetWriter.string_literal_rows"
 
 [[points]]
 operation = "rows.string_literal"
 point = "ryo_css::domain::walked_targets::service::TargetWriter.string_literal_rows"
-calls = 1
+calls = 4
 counts = {}
 
 [[points]]
 operation = "fill.string_literal"
 point = "ryo_css::domain::walked_targets::service::TargetWriter.string_literal_rows"
-calls = 1
+calls = 4
 counts = {}
 
 [[points]]
 operation = "nodes.owned_string_rows"
 point = "ryo_css::domain::nodes::service::emit_owned_string_rows"
-calls = 1
+calls = 4
 counts = {}
 
 [[points]]
 operation = "fill.string_literal"
 point = "ryo_css::domain::nodes::service::emit_owned_string_rows"
-calls = 1
+calls = 4
 counts = {}
 
 [[points]]

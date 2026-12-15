@@ -15,7 +15,7 @@ use crate::domain::file_view::types::ParserScratch;
 use crate::domain::file_view::types::{OpenClosing, OpenFrame, TextBuffer};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Field, Kind, kind_bits};
-use crate::domain::tokens::service::mirror;
+use crate::domain::tokens::interface::TokensServicePort;
 use crate::domain::walked_targets::interface::WalkedTargetsServicePort;
 use cssparser::{
     AtRuleParser, BasicParseErrorKind, CowRcStr, DeclarationParser, Delimiter, ParseError, Parser,
@@ -27,24 +27,27 @@ use ryo_language::{Offset, SyntaxAcceptance};
 
 /// The worker owns its dependencies. A file reader borrows them and binds its output.
 #[derive(Debug)]
-pub(super) struct SyntaxCssparserAdapter<I, T, V, W> {
+pub(super) struct SyntaxCssparserAdapter<I, T, V, W, U> {
     /// The worker's measuring kit.
     instruments: I,
     /// Source prefix reader.
     trees: T,
     /// Resolves URLs against the stylesheet path.
     targets: W,
+    /// Matches block delimiters.
+    tokens: U,
     /// Records decoded text in the walked file.
     view: V,
 }
 
-impl<I, T, V, W> SyntaxCssparserAdapter<I, T, V, W> {
+impl<I, T, V, W, U> SyntaxCssparserAdapter<I, T, V, W, U> {
     /// Bind the parser inputs selected by the provider.
-    pub(super) const fn new(instruments: I, trees: T, view: V, targets: W) -> Self {
+    pub(super) const fn new(instruments: I, trees: T, view: V, targets: W, tokens: U) -> Self {
         Self {
             instruments,
             trees,
             targets,
+            tokens,
             view,
         }
     }
@@ -55,32 +58,33 @@ impl<
     T: Trees + Send + Sync + 'static,
     V: FileViewServicePort<Instruments = I>,
     W: WalkedTargetsServicePort<I>,
-> SyntaxOutboundPort<I> for SyntaxCssparserAdapter<I, T, V, W>
+    U: TokensServicePort,
+> SyntaxOutboundPort<I> for SyntaxCssparserAdapter<I, T, V, W, U>
 {
     type Scratch = ParserScratch;
-    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxCssparserReader<'a, Tree, I, T, V, W>;
+    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxCssparserReader<'a, Tree, I, T, V, W, U>;
 }
 
 /// A single stylesheet borrows the configured parser and the engine's open output.
-pub(super) struct SyntaxCssparserReader<'a, Tree, I, T, V, W> {
+pub(super) struct SyntaxCssparserReader<'a, Tree, I, T, V, W, U> {
     /// Worker configuration shared across reads.
-    parser: &'a SyntaxCssparserAdapter<I, T, V, W>,
+    parser: &'a SyntaxCssparserAdapter<I, T, V, W, U>,
     /// Destination for this file's syntax.
     builder: &'a mut Tree,
     /// Parser workspace reused across files.
     scratch: &'a mut ParserScratch,
 }
 
-impl<'a, Tree, I, T, V, W>
+impl<'a, Tree, I, T, V, W, U>
     From<(
-        &'a SyntaxCssparserAdapter<I, T, V, W>,
+        &'a SyntaxCssparserAdapter<I, T, V, W, U>,
         &'a mut Tree,
         &'a mut ParserScratch,
-    )> for SyntaxCssparserReader<'a, Tree, I, T, V, W>
+    )> for SyntaxCssparserReader<'a, Tree, I, T, V, W, U>
 {
     fn from(
         (parser, builder, scratch): (
-            &'a SyntaxCssparserAdapter<I, T, V, W>,
+            &'a SyntaxCssparserAdapter<I, T, V, W, U>,
             &'a mut Tree,
             &'a mut ParserScratch,
         ),
@@ -98,8 +102,9 @@ impl<
     T: Trees + Send + Sync,
     V: FileViewServicePort<Instruments = I>,
     W: WalkedTargetsServicePort<I>,
+    U: TokensServicePort,
     Tree: ryo_language::TreeRead,
-> SyntaxReadServicePort for SyntaxCssparserReader<'_, Tree, I, T, V, W>
+> SyntaxReadServicePort for SyntaxCssparserReader<'_, Tree, I, T, V, W, U>
 {
     fn read(
         &mut self,
@@ -142,6 +147,7 @@ impl<
             instruments: &self.parser.instruments,
             trees: &self.parser.trees,
             targets: &self.parser.targets,
+            tokens: &self.parser.tokens,
             out: Numbered::new(
                 builder,
                 request.source,
@@ -240,17 +246,6 @@ fn target<'a>(
     Some(NameText::from(text.0.as_str()))
 }
 
-/// The kind of the token that closes the block `token` opens: its mirror; nothing for a token that opens none.
-const fn closer(token: Kind) -> Option<Kind> {
-    match token {
-        Kind::Token(lexeme) => match mirror(lexeme) {
-            Some(closed) => Some(Kind::Token(closed)),
-            None => None,
-        },
-        Kind::Node(_) | Kind::Extra(_) => None,
-    }
-}
-
 /// Advances `scan` past leading whitespace, comments, CDO (`<!--`), and CDC (`-->`).
 fn skip_sheet_trivia(scan: &mut Parser<'_>) {
     loop {
@@ -313,7 +308,8 @@ impl<
     Tree: ryo_language::TreeRead,
     V: FileViewServicePort,
     W: WalkedTargetsServicePort<V::Instruments>,
-> QualifiedRuleParser<'i> for Writer<'_, '_, Numbered<'_, '_, '_, Tree, V>, W>
+    U: TokensServicePort,
+> QualifiedRuleParser<'i> for Writer<'_, '_, Numbered<'_, '_, '_, Tree, V>, W, U>
 {
     type Prelude = ();
     type QualifiedRule = ();
@@ -344,7 +340,8 @@ impl<
     Tree: ryo_language::TreeRead,
     V: FileViewServicePort,
     W: WalkedTargetsServicePort<V::Instruments>,
-> AtRuleParser<'i> for Writer<'_, '_, Numbered<'_, '_, '_, Tree, V>, W>
+    U: TokensServicePort,
+> AtRuleParser<'i> for Writer<'_, '_, Numbered<'_, '_, '_, Tree, V>, W, U>
 {
     type Prelude = Body;
     type AtRule = ();
@@ -392,7 +389,8 @@ impl<
     Tree: ryo_language::TreeRead,
     V: FileViewServicePort,
     W: WalkedTargetsServicePort<V::Instruments>,
-> DeclarationParser<'i> for Writer<'_, '_, Numbered<'_, '_, '_, Tree, V>, W>
+    U: TokensServicePort,
+> DeclarationParser<'i> for Writer<'_, '_, Numbered<'_, '_, '_, Tree, V>, W, U>
 {
     type Declaration = ();
     type Error = ();
@@ -422,7 +420,8 @@ impl<
     Tree: ryo_language::TreeRead,
     V: FileViewServicePort,
     W: WalkedTargetsServicePort<V::Instruments>,
-> RuleBodyItemParser<'_, (), ()> for Writer<'_, '_, Numbered<'_, '_, '_, Tree, V>, W>
+    U: TokensServicePort,
+> RuleBodyItemParser<'_, (), ()> for Writer<'_, '_, Numbered<'_, '_, '_, Tree, V>, W, U>
 {
     fn parse_declarations(&self) -> bool {
         true
@@ -434,9 +433,11 @@ impl<
 }
 
 /// The writer of the tree: the library's callbacks, and the tokens between them.
-struct Writer<'t, 's, O, W> {
+struct Writer<'t, 's, O, W, U> {
     /// Resolves decoded target tokens for the current file.
     resolver: &'s W,
+    /// Matches nested delimiters.
+    vocabulary: &'s U,
     /// The tree, which every node and token is written through.
     out: O,
     /// The text the parser reads: the file after its byte order mark, up to its first byte that is not UTF-8.
@@ -461,7 +462,8 @@ impl<
     Tree: ryo_language::TreeRead,
     V: FileViewServicePort,
     W: WalkedTargetsServicePort<V::Instruments>,
-> Writer<'_, '_, Numbered<'_, '_, '_, Tree, V>, W>
+    U: TokensServicePort,
+> Writer<'_, '_, Numbered<'_, '_, '_, Tree, V>, W, U>
 {
     /// The offset in the file of a place of `text`.
     fn offset(&self, at: ByteIndex) -> Offset {
@@ -516,7 +518,10 @@ impl<
                 }
             }
             last = end;
-            if let Some(closing) = closer(kind) {
+            if let Kind::Token(lexeme) = kind
+                && let Some(closed) = self.vocabulary.mirror(lexeme)
+            {
+                let closing = Kind::Token(closed);
                 let mut inside = None;
                 let nested: Result<(), ParseError<()>> = parser.parse_nested_block(|inner| {
                     inside = Some(self.tokens(inner, shift, limit));
@@ -719,9 +724,10 @@ impl<
     I: ryo_language::Instruments,
     T: Trees,
     W: WalkedTargetsServicePort<I>,
+    U: TokensServicePort,
     Tree: ryo_language::TreeRead,
     V: FileViewServicePort<Instruments = I>,
-> SheetWriter<'_, I, T, W, Numbered<'b, 't, 'd, Tree, V>>
+> SheetWriter<'_, I, T, W, U, Numbered<'b, 't, 'd, Tree, V>>
 {
     /// Reads `text` into `out`, which holds the stylesheet node open, and closes the stylesheet.
     fn sheet_into(
@@ -751,6 +757,7 @@ impl<
         buffers.targets.path_parts.clear();
         let mut writer = Writer {
             resolver: self.targets,
+            vocabulary: self.tokens,
             out: self.out,
             text: CssText(sheet),
             location: at,

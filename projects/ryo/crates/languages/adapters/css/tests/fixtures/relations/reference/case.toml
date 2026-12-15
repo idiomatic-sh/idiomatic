@@ -18,8 +18,8 @@ sha256 = "ff485e67eace19fbe2eeaed20821e6a8b6530fa7ba4807f749597b48d2a7115b"
 "fill.reference" = "src/domain/relations/collections/relations/reference/item.rs"
 
 [operations]
-"tokens.url_rows" = 1
-"rows.reference" = 1
+"tokens.url_rows" = 3
+"rows.reference" = 3
 "fill.reference" = 1
 
 [[points]]
@@ -33,32 +33,33 @@ counts = {}
 "rows.reference" = ["decoded-rows"]
 "fill.reference" = ["decoded-rows"]
 
-[entry_clocks]
+# 2 decoded rows and one terminal pull per stream.
+[batch_clocks]
 "tokens.url_rows" = "ryo_css::domain::tokens::service::emit_url_rows"
 "rows.reference" = "ryo_css::domain::walked_targets::service::TargetWriter.reference_rows"
 
 [[points]]
 operation = "rows.reference"
 point = "ryo_css::domain::walked_targets::service::TargetWriter.reference_rows"
-calls = 1
+calls = 3
 counts = {}
 
 [[points]]
 operation = "fill.reference"
 point = "ryo_css::domain::walked_targets::service::TargetWriter.reference_rows"
-calls = 1
+calls = 3
 counts = {}
 
 [[points]]
 operation = "tokens.url_rows"
 point = "ryo_css::domain::tokens::service::emit_url_rows"
-calls = 1
+calls = 3
 counts = {}
 
 [[points]]
 operation = "fill.reference"
 point = "ryo_css::domain::tokens::service::emit_url_rows"
-calls = 1
+calls = 3
 counts = {}
 
 [[points]]

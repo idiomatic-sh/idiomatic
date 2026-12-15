@@ -46,6 +46,8 @@ where
             crate::domain::syntax::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
             crate::domain::file_view::factory::new,
+            crate::domain::nodes::factory::new,
+            crate::domain::tokens::factory::new,
             crate::domain::walked_targets::factory::new,
             build_readers,
         ),

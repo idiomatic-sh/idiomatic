@@ -261,9 +261,14 @@ fn check_writer_rounds() -> Result<(), String> {
         let events = log.snapshot()?;
         assert_lifo_and_points_paired(&events, 1);
         let [(_, import), (_, reference), (_, literal)] = writers;
-        let ordered = [
-            import, import, reference, URLS, reference, URLS, literal, OWNERS, literal, OWNERS,
-        ];
+        let [imports, references, strings] = expected;
+        let mut ordered = vec![import; 2 * (imports + 1)];
+        for _ in 0..2 * (references + 1) {
+            ordered.extend([reference, URLS]);
+        }
+        for _ in 0..2 * (strings + 1) {
+            ordered.extend([literal, OWNERS]);
+        }
         let actual: Vec<_> = events
             .iter()
             .filter_map(|event| match event {
@@ -271,7 +276,10 @@ fn check_writer_rounds() -> Result<(), String> {
                 Event::Enter(_) | Event::Leave(..) => None,
             })
             .collect();
-        assert_eq!(actual, ordered, "one writer per request for {source}");
+        assert_eq!(
+            actual, ordered,
+            "one pull per row and one for exhaustion on each traversal of {source}"
+        );
     }
     Ok(())
 }

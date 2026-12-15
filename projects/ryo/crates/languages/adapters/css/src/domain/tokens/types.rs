@@ -92,10 +92,3 @@ pub(crate) enum Token {
     #[strum(serialize = "}-token")]
     RightCurly,
 }
-
-/// Measures the URL rows emitted for each file on this worker.
-#[derive(Clone, Debug)]
-pub(in crate::domain) struct UrlWriter<I> {
-    /// Selected by the worker's composition root.
-    pub(in crate::domain) instruments: I,
-}

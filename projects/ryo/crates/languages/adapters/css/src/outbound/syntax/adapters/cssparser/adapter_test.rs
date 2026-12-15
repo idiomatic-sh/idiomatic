@@ -6,7 +6,6 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Kind, kind_name, kind_of};
-use crate::domain::tokens::service::mirror;
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of, read, request};
 use ryo_language::{Count, FileColumns, Position, SourcePath};
@@ -200,9 +199,19 @@ fn project(elements: &FileColumns, text: &str, at: Position, out: &mut Vec<Shape
     let of = |position: &Position| kind_of(ryo_language::Element::from((elements, *position)).kind);
     let closer = match (node, kids.first().map(of)) {
         (Node::Function, _) => Some(Token::RightParenthesis),
-        (Node::SimpleBlock, Some(Kind::Token(opener))) => mirror(opener),
-        (Node::Stylesheet | Node::QualifiedRule | Node::AtRule | Node::Declaration, _)
-        | (Node::SimpleBlock, None | Some(Kind::Node(_) | Kind::Extra(_))) => None,
+        (Node::SimpleBlock, Some(Kind::Token(Token::LeftCurly))) => Some(Token::RightCurly),
+        (Node::SimpleBlock, Some(Kind::Token(Token::LeftSquare))) => Some(Token::RightSquare),
+        (Node::SimpleBlock, Some(Kind::Token(Token::LeftParenthesis | Token::Function))) => {
+            Some(Token::RightParenthesis)
+        }
+        (
+            Node::Stylesheet
+            | Node::QualifiedRule
+            | Node::AtRule
+            | Node::Declaration
+            | Node::SimpleBlock,
+            _,
+        ) => None,
     };
     let mut important = false;
     match node {
@@ -426,12 +435,14 @@ fn check_source_reader() {
         parser.clone(),
         ryo_language::testing::dictionaries::factory::new(parser.clone()),
     );
-    let targets = crate::fixtures::contracts::targets(parser.clone(), view.clone());
+    let tokens = crate::domain::tokens::factory::new(parser.clone());
+    let targets = crate::fixtures::contracts::targets(parser.clone(), view.clone(), tokens.clone());
     let plain = super::factory::new(
         parser.clone(),
         ryo_language::LosslessTreesService,
         view.clone(),
         targets.clone(),
+        tokens.clone(),
     );
     let expected = elements_of(parser.clone(), &plain, source);
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
@@ -441,6 +452,7 @@ fn check_source_reader() {
         ryo_language::SourceTextService::owned(reader.clone()),
         view,
         targets,
+        tokens,
     );
     let actual = elements_of(parser.clone(), &measured, source);
     assert_eq!(actual, expected);

@@ -17,7 +17,7 @@ sha256 = "d2c15469dd24867b851a3cc7ea462f74b14157beb5d9a6258507fee1d98ba831"
 "fill.static_import" = "src/domain/relations/collections/relations/static_import/item.rs"
 
 [operations]
-"rows.static_import" = 1
+"rows.static_import" = 3
 "fill.static_import" = 1
 
 [[points]]
@@ -30,19 +30,20 @@ counts = {}
 "rows.static_import" = ["decoded-rows"]
 "fill.static_import" = ["decoded-rows"]
 
-[entry_clocks]
+# 2 decoded rows and one terminal pull per stream.
+[batch_clocks]
 "rows.static_import" = "ryo_css::domain::walked_targets::service::TargetWriter.static_import_rows"
 
 [[points]]
 operation = "rows.static_import"
 point = "ryo_css::domain::walked_targets::service::TargetWriter.static_import_rows"
-calls = 1
+calls = 3
 counts = {}
 
 [[points]]
 operation = "fill.static_import"
 point = "ryo_css::domain::walked_targets::service::TargetWriter.static_import_rows"
-calls = 1
+calls = 3
 counts = {}
 
 [[points]]

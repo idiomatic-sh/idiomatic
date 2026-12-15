@@ -6,10 +6,12 @@ use crate::domain::file_view::types::{ParserScratch, Syntax, TextBuffer};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::contract::{read, request};
 use ryo_language::{
-    ByteSlice, Count, FileId, Flag, Missing, NameText, ReportText, Rows, SourcePath, TargetReach,
-    TextId, WrittenTarget,
+    ByteSlice, Count, FileId, Flag, NameText, SourcePath, TargetReach, TextId, WrittenTarget,
 };
 
+use ryo_language::{
+    ByteSpan, NodeId, Offset, ReferenceRow, StaticImportRow, StringLiteralRow, Symbol,
+};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -43,21 +45,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(true),
     },
 ];
-
-/// Collect complete rows, rejecting partial answers.
-struct Captured<R>(Vec<R>);
-
-impl<R> Rows<R> for Captured<R> {
-    fn write(&mut self, row: R) {
-        self.0.push(row);
-    }
-    fn partial(&mut self, report: ReportText<'_>, _missing: Missing) {
-        panic!("unexpected partial result: {report:?}")
-    }
-    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, _missing: Missing) {
-        panic!("unexpected partial result for {file:?}: {report:?}")
-    }
-}
 
 /// Independent counters expose both classifier calls and completed batch measurements.
 #[derive(Default)]
@@ -128,6 +115,41 @@ impl ryo_language::Targets for Probe {
     }
 }
 
+/// Every traversal records each row and one terminal pull.
+fn check_counts(probe: &Probe, expected: usize) {
+    assert_eq!(
+        [probe.imports(), probe.strings(), probe.references()],
+        [expected * 2, expected * 3, expected * 3]
+    );
+}
+
+/// Parse the worker fixture with independent recorder and link observations.
+fn parser(
+    storage: Probe,
+    parser_probe: Probe,
+) -> impl ryo_language::walk::interface::SyntaxOutboundPort<Probe, Scratch = ParserScratch> {
+    let view = crate::fixtures::contracts::view(
+        storage.clone(),
+        ryo_language::testing::dictionaries::factory::new(storage.clone()),
+    );
+    let tokens = crate::domain::tokens::factory::new(storage.clone());
+    let targets = super::factory::new(
+        storage.clone(),
+        crate::domain::nodes::factory::new(storage.clone()),
+        tokens.clone(),
+        view.clone(),
+        parser_probe,
+        |reason| ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason),
+    );
+    crate::outbound::syntax::adapters::cssparser::factory::new(
+        storage.clone(),
+        ryo_language::SourceTextService::owned(storage),
+        view,
+        targets,
+        tokens,
+    )
+}
+
 /// Check classification and real typed rows independently of the parser's own instruments.
 fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
     let mut out = TextBuffer::default();
@@ -145,23 +167,8 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
     assert_eq!(out.0, "src/logo.png?v=1");
 
     let storage = Probe::default();
-    let view = crate::fixtures::contracts::view(
-        storage.clone(),
-        ryo_language::testing::dictionaries::factory::new(storage.clone()),
-    );
     let parser_probe = Probe::default();
-    let targets = super::factory::new(
-        storage.clone(),
-        view.clone(),
-        parser_probe.clone(),
-        |reason| ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason),
-    );
-    let adapter = crate::outbound::syntax::adapters::cssparser::factory::new(
-        storage.clone(),
-        ryo_language::SourceTextService::owned(storage.clone()),
-        view,
-        targets,
-    );
+    let adapter = parser(storage.clone(), parser_probe.clone());
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
         storage.clone(),
     ));
@@ -186,37 +193,75 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
         &ryo_language::testing::dictionaries::factory::new(storage),
         &ryo_language::FrozenDictionary::default(),
     );
-    let mut imports = Captured(Vec::new());
-    let mut strings = Captured(Vec::new());
-    let mut refs = Captured(Vec::new());
-    assert_eq!(
-        (probe.imports(), probe.strings(), probe.references()),
-        (0, 0, 0)
-    );
-    assert_ne!(probe.imports(), 1);
-    service.static_import_rows(syntax, &mut words, &mut imports);
-    assert_eq!(probe.imports(), 1);
-    assert_ne!(probe.strings(), 1);
-    service.string_literal_rows(syntax, &mut words, &mut strings);
-    assert_eq!(probe.strings(), 1);
-    assert_ne!(probe.references(), 1);
-    service.reference_rows(syntax, &mut words, &mut refs);
-    assert_eq!(probe.references(), 1);
+    check_counts(probe, 0);
+    assert_ne!(probe.imports(), 2);
+    let imports = service
+        .static_import_rows(syntax, &mut words)
+        .collect::<Vec<_>>();
+    assert_eq!(probe.imports(), 2);
+    assert_ne!(probe.strings(), 3);
+    let strings = service
+        .string_literal_rows(syntax, &mut words)
+        .collect::<Vec<_>>();
+    assert_eq!(probe.strings(), 3);
+    assert_ne!(probe.references(), 3);
+    let refs = service
+        .reference_rows(syntax, &mut words)
+        .collect::<Vec<_>>();
+    assert_eq!(probe.references(), 3);
 
-    let lookup = &words;
-    let name = |symbol: ryo_language::Symbol| {
+    check_spellings(&words, &imports, &strings, &refs);
+    // Read the same file again with a warm dictionary. The fixture numbers nodes from 700.
+    let expected_imports = expected_imports();
+    let expected_strings = expected_strings();
+    let expected_refs = expected_refs();
+    assert_eq!(
+        service
+            .static_import_rows(syntax, &mut words)
+            .collect::<Vec<_>>(),
+        expected_imports
+    );
+    assert_eq!(
+        service
+            .string_literal_rows(syntax, &mut words)
+            .collect::<Vec<_>>(),
+        expected_strings
+    );
+    assert_eq!(
+        service
+            .reference_rows(syntax, &mut words)
+            .collect::<Vec<_>>(),
+        expected_refs
+    );
+    check_counts(probe, 2);
+    let mut partial = service.reference_rows(syntax, &mut words);
+    assert_eq!(probe.references(), 6);
+    assert_eq!(partial.next(), expected_refs.first().copied());
+    assert_eq!(probe.references(), 7);
+    drop(partial);
+    assert_eq!(probe.references(), 7);
+}
+
+/// Check the first traversal by spelling, independently of the symbol numbering.
+fn check_spellings(
+    lookup: &ryo_language::Dictionary,
+    imports: &[StaticImportRow],
+    strings: &[StringLiteralRow],
+    refs: &[ReferenceRow],
+) {
+    let name = |symbol: Symbol| {
         <&[u8]>::from(ryo_language::TextBytes::from(
             &lookup[TextId::from(u32::from(symbol))],
         ))
     };
-    let [import] = imports.0.as_slice() else {
+    let [import] = imports else {
         panic!("expected one import")
     };
-    assert_eq!(import.binding, ryo_language::Symbol::from(907_u32));
-    assert_eq!(import.occurrence, ryo_language::NodeId::from(701_u64));
-    assert_eq!(import.owner, ryo_language::NodeId::from(700_u64));
+    assert_eq!(import.binding, Symbol::from(907_u32));
+    assert_eq!(import.occurrence, NodeId::from(701_u64));
+    assert_eq!(import.owner, NodeId::from(700_u64));
     assert_eq!(name(import.target), b"a.css");
-    let [specifier, overlay] = strings.0.as_slice() else {
+    let [specifier, overlay] = strings else {
         panic!("expected two string literals")
     };
     assert_eq!(specifier.import, Flag::Raised);
@@ -224,8 +269,66 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
     assert_eq!(name(specifier.value), b"a.css");
     assert_eq!(overlay.import, Flag::Lowered);
     assert_eq!(name(overlay.value), b"overlay.png");
-    let names: Vec<_> = refs.0.iter().map(|row| name(row.target)).collect();
+    let names: Vec<_> = refs.iter().map(|row| name(row.target)).collect();
     assert_eq!(names, [b"bg.png".as_slice(), b"overlay.png".as_slice()]);
+}
+/// File-relative half-open range of one CSS token or rule.
+fn span(start: u32, end: u32) -> ByteSpan {
+    ByteSpan {
+        start: Offset::from(start),
+        end: Offset::from(end),
+    }
+}
+fn expected_imports() -> [StaticImportRow; 1] {
+    let file = FileId::from(0_u32);
+    [StaticImportRow {
+        occurrence: NodeId::from(701_u64),
+        owner: NodeId::from(700_u64),
+        binding: Symbol::from(907_u32),
+        target: Symbol::from(0_u32),
+        file,
+        span: span(0, 15),
+    }]
+}
+fn expected_strings() -> [StringLiteralRow; 2] {
+    let file = FileId::from(0_u32);
+    [
+        StringLiteralRow {
+            occurrence: NodeId::from(708_u64),
+            owner: NodeId::from(701_u64),
+            value: Symbol::from(0_u32),
+            file,
+            span: span(8, 15),
+            import: Flag::Raised,
+        },
+        StringLiteralRow {
+            occurrence: NodeId::from(727_u64),
+            owner: NodeId::from(704_u64),
+            value: Symbol::from(1_u32),
+            file,
+            span: span(94, 107),
+            import: Flag::Lowered,
+        },
+    ]
+}
+fn expected_refs() -> [ReferenceRow; 2] {
+    let file = FileId::from(0_u32);
+    [
+        ReferenceRow {
+            occurrence: NodeId::from(723_u64),
+            owner: NodeId::from(704_u64),
+            target: Symbol::from(2_u32),
+            file,
+            span: span(77, 88),
+        },
+        ReferenceRow {
+            occurrence: NodeId::from(705_u64),
+            owner: NodeId::from(704_u64),
+            target: Symbol::from(1_u32),
+            file,
+            span: span(90, 108),
+        },
+    ]
 }
 
 fn subject(service: &impl WalkedTargetsServicePort<QuietKit>, input: Input) -> Value {
@@ -241,15 +344,15 @@ fn subject(service: &impl WalkedTargetsServicePort<QuietKit>, input: Input) -> V
 }
 
 /// Offset the encoded node so the default production codec cannot satisfy the expectation.
-fn numbered(base: u64, file: FileId, at: ryo_language::Position) -> ryo_language::NodeId {
+fn numbered(base: u64, file: FileId, at: ryo_language::Position) -> NodeId {
     assert_eq!(file, FileId::from(0_u32));
-    ryo_language::NodeId::from(base + u64::from(u32::from(at)))
+    NodeId::from(base + u64::from(u32::from(at)))
 }
 
 /// Return a distinctive symbol for the binding supplied by the worker.
-fn binding(reason: ryo_language::UnknownReason) -> ryo_language::Symbol {
+fn binding(reason: ryo_language::UnknownReason) -> Symbol {
     assert_eq!(reason, super::constants::EVERY_RULE);
-    ryo_language::Symbol::from(907_u32)
+    Symbol::from(907_u32)
 }
 
 #[test]
@@ -265,17 +368,33 @@ fn succeeds() {
         |base, file, at| numbered(*base, file, at),
     );
     check(
-        &super::factory::new(Probe::clone(&probe), view, probe.clone(), binding),
+        &super::factory::new(
+            Probe::clone(&probe),
+            crate::domain::nodes::factory::new(probe.clone()),
+            crate::domain::tokens::factory::new(probe.clone()),
+            view,
+            probe.clone(),
+            binding,
+        ),
         &probe,
     );
     let plain_view = crate::fixtures::contracts::view(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
     );
-    let standard = crate::fixtures::contracts::targets(QuietKit, plain_view.clone());
-    let observed = super::factory::new(QuietKit, plain_view, probe.clone(), |reason| {
-        ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason)
-    });
+    let standard = crate::fixtures::contracts::targets(
+        QuietKit,
+        plain_view.clone(),
+        crate::domain::tokens::factory::new(QuietKit),
+    );
+    let observed = super::factory::new(
+        QuietKit,
+        crate::domain::nodes::factory::new(QuietKit),
+        crate::domain::tokens::factory::new(QuietKit),
+        plain_view,
+        probe.clone(),
+        |reason| ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason),
+    );
     run(CASES, Word::Succeeds, |input| Ok(subject(&standard, input)));
     run(CASES, Word::Succeeds, |input| Ok(subject(&observed, input)));
     assert_eq!(probe.classifications(), 1 + CASES.len());
@@ -288,10 +407,10 @@ fn measured_reference_rows() {
     );
     let reader = crate::fixtures::reading::new(point.worker(), point.storage());
     let summary = point
-        .verify_once(|| {
+        .verify_calls(2, || {
             reader.read_at::<ryo_language::Reference>("site.css", b"a{background:url(bg.png)}")
         })
-        .expect("one reference batch");
+        .expect("one reference and exhaustion");
     assert_eq!(summary.row_count, 1);
 }
 
@@ -300,13 +419,13 @@ fn measured_url_rows() {
     let point = ryo_replay::PointProbe::new("ryo_css::domain::tokens::service::emit_url_rows");
     let reader = crate::fixtures::reading::new(point.worker(), point.storage());
     let summary = point
-        .verify_once(|| {
+        .verify_calls(3, || {
             reader.read_at::<ryo_language::Reference>(
                 "site.css",
                 br#"a{background:url(bg.png),url("overlay.png")}"#,
             )
         })
-        .expect("one URL batch");
+        .expect("two URL rows and exhaustion");
     assert_eq!(summary.row_count, 2);
 }
 
@@ -316,9 +435,9 @@ fn measured_owned_string_rows() {
         ryo_replay::PointProbe::new("ryo_css::domain::nodes::service::emit_owned_string_rows");
     let reader = crate::fixtures::reading::new(point.worker(), point.storage());
     let summary = point
-        .verify_once(|| {
+        .verify_calls(2, || {
             reader.read_at::<ryo_language::StringLiteral>("site.css", br#"a{content:"hi"}"#)
         })
-        .expect("one string batch");
+        .expect("one string and exhaustion");
     assert_eq!(summary.row_count, 1);
 }
