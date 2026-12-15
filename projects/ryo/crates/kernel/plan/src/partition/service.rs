@@ -62,12 +62,12 @@ pub fn partitioned_rule(cut: RuleCut, slice: RuleSlice, scopes: Vec<StepScope>) 
 
 /// Borrow the bytes of a [`KeyBytes`] for interning at load time.
 #[must_use = "Inspecting key bytes without using them has no effect."]
-pub fn bytes(key: &KeyBytes) -> ryo_symbols::TextBytes<'_> {
-    ryo_symbols::TextBytes::from(key.as_ref().as_ref())
+pub fn bytes(key: &KeyBytes) -> ryo_symbols::lookup::types::TextBytes<'_> {
+    ryo_symbols::lookup::types::TextBytes::from(key.as_ref().as_ref())
 }
 
-impl<'a> From<ryo_symbols::TextBytes<'a>> for KeyBytes {
-    fn from(value: ryo_symbols::TextBytes<'a>) -> Self {
+impl<'a> From<ryo_symbols::lookup::types::TextBytes<'a>> for KeyBytes {
+    fn from(value: ryo_symbols::lookup::types::TextBytes<'a>) -> Self {
         let raw: &[u8] = value.into();
         Self::from(KeyStorage::from(Box::from(raw)))
     }

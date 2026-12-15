@@ -326,7 +326,7 @@ macro_rules! dispatch {
             fn $method<S, N>(
                 &self,
                 file: &mut TypeScriptWalkFile<'_, S, S::Projection, N, I>,
-                words: &mut Dictionary<I>,
+                words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill where S: LazyFactsServicePort<I> {

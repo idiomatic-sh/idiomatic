@@ -312,7 +312,7 @@ macro_rules! written {
             fn $module(
                 &self,
                 file: &mut Self::File<'_>,
-                words: &mut Dictionary<I>,
+                words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
@@ -329,7 +329,7 @@ macro_rules! absent {
             fn $module(
                 &self,
                 _file: &mut Self::File<'_>,
-                _words: &mut Dictionary<I>,
+                _words: &mut Dictionary,
                 _demand: &Demand,
                 _rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
