@@ -293,7 +293,7 @@ where
         let [row] = current else {
             return Err(OperatorFault::ShapeMismatch);
         };
-        Ok(resources::first(seen, keys, *row))
+        Ok(groups::first(seen, keys, *row))
     }
 }
 impl<I, O, S, W, R> SelectionPathsServicePort for SelectionScanService<'_, I, O, S, W, R>
