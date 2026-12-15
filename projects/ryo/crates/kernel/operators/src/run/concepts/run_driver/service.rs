@@ -1,7 +1,8 @@
 //! Evaluate demanded producers in dependency order.
 use super::interface::RunDriverServicePort;
+use crate::kernels::concepts::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::kernels::interface::KernelsServicePort;
-use crate::kernels::types::Evaluation;
+use crate::kernels::types::KernelRun;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::types::StepScope;
@@ -51,33 +52,12 @@ impl<K, T, E: EvaluateServicePort, I: Instruments> RunDriverService<K, T, E, I> 
     }
 }
 
-/// Sparsely release only the physical file-local frame slots written during the current file,
 /// Build the single `ROWS_OUT` instrumentation count payload.
 fn rows_out_count(count: RowCount) -> [MeasurementCount; 1] {
     [MeasurementCount {
         name: crate::run::constants::ROWS_OUT.into(),
         value: u64::try_from(usize::from(count)).unwrap_or(u64::MAX).into(),
     }]
-}
-
-/// Finalize a completed kernel evaluation by installing its output and updating run counts.
-fn commit_output<D, S, P, R>(
-    evaluator: &impl EvaluateServicePort,
-    run: Evaluation<'_, D, S, P, R>,
-    node: PlanNodeId,
-    lifetime: StepScope,
-    answer: Result<(), OperatorFault>,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-{
-    answer?;
-    if matches!(run.output, NodeTable::Absent) {
-        return Err(OperatorFault::NotRun);
-    }
-    evaluator.install(run.buffers, node, run.output, lifetime);
-    run.buffers.counted(node);
-    Ok(())
 }
 
 /// Maximum cell count (`rows * width.max(1)`) retained until `request_ended` for cross-file
@@ -292,34 +272,37 @@ macro_rules! evaluate_demanded {
             let kernel_start = $self.instruments.enter(
                 crate::run::types::OperatorsPoint::Kernel(step.as_ref().as_ref().name).into(),
             );
-            let mut run =
-                crate::kernels::types::KernelRun::from(crate::kernels::types::Evaluation {
-                    driver: $self,
-                    program: $program,
-                    node: $node,
-                    buffers: $buffers,
-                    inputs: $inputs,
-                    resources: $resources,
-                    excluded,
-                    frame_slots: &frame_slots,
-                    primary_reader,
-                    rows_in: 0_u64.into(),
-                    output: NodeTable::Absent,
-                });
-            let answer = $self.kernels.kernel(&step, &mut run);
-            let run = crate::kernels::types::Evaluation::from(run);
-            let rows_out = output_rows(run.buffers, &run.output);
+            let run = KernelRun {
+                program: $program,
+                node: $node,
+                buffers: $buffers,
+                excluded,
+                frame_slots: &frame_slots,
+                primary_reader,
+                rows_in: 0_u64.into(),
+                output: NodeTable::Absent,
+            };
+            let result = K::new(&$self.kernels, $self, $inputs, $resources).kernel(&step, run);
+            let rows_out = output_rows($buffers, &result.output);
             $self.instruments.leave(
                 kernel_start,
                 &[
                     MeasurementCount {
                         name: crate::run::constants::ROWS_IN.into(),
-                        value: run.rows_in,
+                        value: result.rows_in,
                     },
                     rows_out_count(rows_out)[0],
                 ],
             );
-            commit_output(&$self.evaluator, run, $node, lifetime, answer)
+            result.answer?;
+            if matches!(result.output, NodeTable::Absent) {
+                return Err(OperatorFault::NotRun);
+            }
+            $self
+                .evaluator
+                .install($buffers, $node, result.output, lifetime);
+            $buffers.counted($node);
+            Ok(())
         })();
         release_temporaries($buffers, mark);
         if evaluated && excluded.is_none() && outcome.is_ok() {

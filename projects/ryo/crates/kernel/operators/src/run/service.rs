@@ -409,6 +409,7 @@ fn shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
     }
 }
 
+/// Sparsely release only the physical file-local frame slots written during the current file,
 /// keeping the `frame` buffer intact to avoid per-file full-length clears and resizes.
 fn clear_dirty<S>(store: &mut S, frame: &mut [FrameSlotEntry<S::Table>], dirty: &mut Vec<FrameSlot>)
 where
