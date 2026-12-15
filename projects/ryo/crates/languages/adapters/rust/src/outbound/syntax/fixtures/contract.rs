@@ -9,8 +9,8 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::{
-    ByteSlice, Count, FileTree, Instruments, Position, PropertyId, PropertyText, TreeRead as _,
-    TreeText as _, WalkError, WalkRequest,
+    ByteSlice, Count, FileColumns, Instruments, Position, PropertyId, PropertyText, WalkError,
+    WalkRequest,
 };
 
 /// One ordinary Rust source request for the parser.
@@ -24,27 +24,35 @@ fn request(source: &[u8]) -> WalkRequest<'_> {
 }
 
 /// Bind the same writer and parser storage as a worker visit.
-pub(crate) fn parsed<I, S>(adapter: &S, kit: I, source: &[u8]) -> (FileTree<I>, ParserScratch)
+pub(crate) fn parsed<I, S>(
+    adapter: &S,
+    kit: I,
+    source: &[u8],
+) -> (impl ryo_language::TreeRead + use<I, S>, ParserScratch)
 where
     I: Instruments,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
 {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit));
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(kit));
     let mut scratch = ParserScratch::default();
     {
-        let mut writer = ryo_language::writer(&mut tree, Count::from(kinds().count()));
+        let writer = ryo_language::TreeRead::writer(&mut tree, Count::from(kinds().count()));
         let request = request(source);
-        let result = S::Reader::from((adapter, &mut writer, &mut scratch)).read(&request);
+        let result = S::Reader::from((adapter, writer, &mut scratch)).read(&request);
         assert_eq!(result, Ok(()));
-        let built = ryo_language::finished(&mut writer);
-        assert_eq!(built.element_count(), scratch.written);
+        let built = ryo_language::TreeRead::finished(writer).as_ref();
+        assert_eq!(
+            ryo_language::FileSummary::from(built).elements,
+            scratch.written
+        );
     }
     (tree, scratch)
 }
 
 /// Visit all elements in storage order including expansion segments.
-pub(crate) fn positions(tree: &FileTree<impl Instruments>) -> impl Iterator<Item = Position> {
-    (0..u32::try_from(usize::from(tree.element_count())).expect("small fixture"))
+pub(crate) fn positions(tree: &FileColumns) -> impl Iterator<Item = Position> {
+    (0..u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements))
+        .expect("small fixture"))
         .map(Position::from)
 }
 
@@ -209,27 +217,33 @@ pub(crate) fn made_by(
 }
 
 /// Decode each written element and check the bitset used by field classification.
-fn observed(tree: &FileTree<QuietKit>, scratch: &ParserScratch, source: &str) -> Vec<Made> {
+fn observed(
+    worker: &impl ryo_language::TreeRead,
+    scratch: &ParserScratch,
+    source: &str,
+) -> Vec<Made> {
+    let tree = worker.as_ref();
     positions(tree)
         .map(|at| {
-            let span = tree.span_of(at);
+            let span = ryo_language::Element::from((tree, at)).span;
             let start = usize::try_from(u32::from(span.start)).expect("small sample");
             let finish = usize::try_from(u32::from(span.end)).expect("small sample");
             let slice = source.get(start..finish).expect("valid sample span");
-            let origin = tree
-                .embedded_segments()
+            let origin = ryo_language::EmbeddedSpans::from(tree)
                 .find(|seg| (seg.root..seg.end).contains(&at))
                 .map_or(ElementSource::File, |seg| {
-                    ElementSource::Expansion(kind_of(tree.kind_of(seg.host)))
+                    ElementSource::Expansion(kind_of(
+                        ryo_language::Element::from((tree, seg.host)).kind,
+                    ))
                 });
-            let kind = kind_of(tree.kind_of(at));
+            let kind = kind_of(ryo_language::Element::from((tree, at)).kind);
             let index = usize::try_from(u32::from(at)).expect("small sample");
             let mask = scratch.token_bits.get(index / 64).expect("token bitset").0;
             assert_eq!(
                 mask & (1_u64 << (index % 64)) != 0,
                 matches!(kind, Kind::Token(_))
             );
-            let value = match tree.property_of(at, PropertyId::from(0_u16)) {
+            let value = match worker.property_of(at, PropertyId::from(0_u16)) {
                 PropertyText::Recorded(decoded) => {
                     Decoding::Decoded(Box::leak(<&str>::from(decoded).to_owned().into_boxed_str()))
                 }
@@ -252,23 +266,24 @@ fn check_reuse<S>(adapter: &S)
 where
     S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
 {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut scratch = ParserScratch::default();
     for case in CASES.iter().rev() {
         let (text, _) = (case.input)();
         let Expect::Value(expected) = case.expect else {
             panic!("expected a successful syntax case")
         };
-        let mut writer = ryo_language::writer(&mut tree, Count::from(kinds().count()));
+        let writer = ryo_language::TreeRead::writer(&mut tree, Count::from(kinds().count()));
         {
-            let mut bound = S::Reader::from((adapter, &mut writer, &mut scratch));
+            let mut bound = S::Reader::from((adapter, writer, &mut scratch));
             assert_eq!(bound.read(&request(text.as_bytes())), Ok(()));
             assert_eq!(
                 bound.read(&request(b"fn main() {}")),
                 Err(WalkError::Library)
             );
         }
-        let built = ryo_language::finished(&mut writer);
+        let built = ryo_language::TreeRead::finished(writer);
         assert_eq!(usize::from(scratch.written), expected.len());
         assert_eq!(observed(built, &scratch, text), expected);
     }

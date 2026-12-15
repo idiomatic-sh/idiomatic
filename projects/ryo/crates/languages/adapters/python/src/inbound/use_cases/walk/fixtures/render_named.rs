@@ -5,10 +5,9 @@ use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::fixtures::contracts::walk as python_walk;
 use ryo_language::walk::interface::WalkProviderServicePort as _;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, FileTree, LanguageNaming, NoteRequest, Offset, ProjectUse,
-    Relation, RenderContext, RenderOutcome, RenderRequest, SourcePath, TableFill, TreeRead as _,
-    VisitRequest, WalkError, WalkRequest, WordRequest, name_ref_literal,
-    unknown_reason_from_le_bytes,
+    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, Offset, ProjectUse, Relation,
+    RenderContext, RenderOutcome, RenderRequest, SourcePath, TableFill, VisitRequest, WalkError,
+    WalkRequest, WordRequest, name_ref_literal, unknown_reason_from_le_bytes,
 };
 
 /// Verifies `uses_project()` reports `ProjectUse::Reads` both directly and via `linked()`.
@@ -32,8 +31,8 @@ pub(in super::super) fn check_uses_project() -> String {
 
 /// Checks unsupported-render reason 24 against `semantics/unsupported.py`.
 fn check_unsupported_render_reason(
-    reader: &mut dyn ryo_language::NumberedReader<Instruments = QuietKit>,
-    tree: &mut FileTree<QuietKit>,
+    reader: &mut dyn ryo_language::NumberedReader,
+
     symbols: &mut ryo_language::Symbols,
     faults: &mut Vec<String>,
 ) -> Result<(), WalkError> {
@@ -50,12 +49,15 @@ fn check_unsupported_render_reason(
         notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
-    reader.visit(unsupported_request, tree, symbols, &mut |file, _symbols| {
-        let count = u32::try_from(usize::from(file.tree.node_count())).unwrap_or(u32::MAX);
+    reader.visit(unsupported_request, symbols, &mut |file, _symbols| {
+        let count = u32::try_from(usize::from(
+            ryo_language::FileSummary::from(file.tree).nodes,
+        ))
+        .unwrap_or(u32::MAX);
         let target_pos = (0..count)
             .map(ryo_language::Position::from)
             .find(|&pos| {
-                let span = file.tree.span_of(pos);
+                let span = ryo_language::Element::from((file.tree, pos)).span;
                 span.start == Offset::from(9_u32) && span.end == Offset::from(21_u32)
             })
             .unwrap_or(ryo_language::Position::from(0_u32));
@@ -92,7 +94,7 @@ pub(in super::super) fn check_render_in_request_order() -> Result<String, WalkEr
     };
     let source = b"def f(a):\n    return (a + 1).real\n";
     let mut reader = connection.walk().open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+
     let mut symbols = ryo_language::Symbols::default();
     let visit_request = VisitRequest {
         request: WalkRequest {
@@ -106,15 +108,11 @@ pub(in super::super) fn check_render_in_request_order() -> Result<String, WalkEr
         words: WordRequest::Unwanted,
     };
     let mut faults = Vec::new();
-    reader.visit(
-        visit_request,
-        &mut tree,
-        &mut symbols,
-        &mut |file, _symbols| {
-            let count = u32::try_from(usize::from(file.tree.node_count())).unwrap_or(u32::MAX);
+    reader.visit(visit_request, &mut symbols, &mut |file, _symbols| {
+            let count = u32::try_from(usize::from(ryo_language::FileSummary::from(file.tree).nodes)).unwrap_or(u32::MAX);
             let paren_pos = (0..count)
                 .map(ryo_language::Position::from)
-                .find(|&pos| file.tree.span_of(pos).start == Offset::from(21_u32))
+                .find(|&pos| ryo_language::Element::from((file.tree,pos)).span.start == Offset::from(21_u32))
                 .unwrap_or(ryo_language::Position::from(0_u32));
             let requests = [
                 RenderRequest {
@@ -182,16 +180,15 @@ pub(in super::super) fn check_render_in_request_order() -> Result<String, WalkEr
             if !rendered_any {
                 faults.push("python failed to produce any Rendered outcome".to_owned());
             }
-        },
-    )?;
-    check_unsupported_render_reason(&mut *reader, &mut tree, &mut symbols, &mut faults)?;
+        })?;
+    check_unsupported_render_reason(&mut *reader, &mut symbols, &mut faults)?;
     Ok(faults.join("\n"))
 }
 
 /// Verifies named-fill schema mismatch (wrong columns) and short `out` slice return one result per
 /// requested relation without truncating.
 fn check_named_schema_mismatch(
-    file: &mut ryo_language::NumberedFile<'_, QuietKit>,
+    file: &mut ryo_language::NumberedFile<'_>,
     named_words: &mut ryo_language::Dictionary,
     path: &str,
     faults: &mut Vec<String>,
@@ -225,7 +222,7 @@ pub(in super::super) fn check_ordered_named_results() -> Result<String, WalkErro
         Err(error) => return Ok(format!("linked failed: {error}")),
     };
     let mut reader = connection.walk().open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+
     let mut symbols = ryo_language::Symbols::default();
     let unknown_decl = ryo_language::FileRelation {
         name: name_ref_literal(b"no-such-named-relation"),
@@ -253,51 +250,46 @@ pub(in super::super) fn check_ordered_named_results() -> Result<String, WalkErro
             notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         };
-        reader.visit(
-            request,
-            &mut tree,
-            &mut symbols,
-            &mut |mut file, _symbols| {
-                let mut cat_sink = ColumnSink::default();
-                let demand = crate::fixtures::walking::whole_demand(Relation::Function);
-                let _unused =
-                    file.facts
-                        .fill(Relation::Function, &demand, file.fact_words, &mut cat_sink);
-                if cat_sink.columns.first().map_or(0_usize, Vec::len) < 1_usize {
-                    faults.push(format!("missing Function rows for {path}"));
-                }
-                let mut named_words = ryo_language::Dictionaries::layer(
-                    &ryo_language::testing::dictionaries::factory::new(QuietKit),
-                    &ryo_language::FrozenDictionary::default(),
-                );
-                let mut indent_sink = ColumnSink::default();
-                let mut unknown_sink = ColumnSink::default();
-                let mut sinks: [&mut dyn TableFill; 2] = [&mut indent_sink, &mut unknown_sink];
-                let named_refs = [&both[0], &both[1]];
-                let named_req = ryo_language::NamedRequest {
-                    relations: &named_refs,
-                    words: &mut named_words,
-                };
-                let results = file.facts.named(named_req, &mut sinks);
-                if results.len() != 2_usize {
-                    faults.push(format!("expected 2 named results for {path}"));
-                    return;
-                }
-                if let Err(err) = &results[0] {
-                    faults.push(format!("indent-region failed for {path}: {err:?}"));
-                }
-                if !matches!(results[1], Err(WalkError::Unsupported)) {
-                    faults.push(format!(
-                        "unknown named relation did not return Unsupported: {:?}",
-                        results[1]
-                    ));
-                }
-                if indent_sink.columns.first().map_or(0_usize, Vec::len) < 1_usize {
-                    faults.push(format!("indent-region emitted no rows for {path}"));
-                }
-                check_named_schema_mismatch(&mut file, &mut named_words, path, &mut faults);
-            },
-        )?;
+        reader.visit(request, &mut symbols, &mut |mut file, _symbols| {
+            let mut cat_sink = ColumnSink::default();
+            let demand = crate::fixtures::walking::whole_demand(Relation::Function);
+            let _unused =
+                file.facts
+                    .fill(Relation::Function, &demand, file.fact_words, &mut cat_sink);
+            if cat_sink.columns.first().map_or(0_usize, Vec::len) < 1_usize {
+                faults.push(format!("missing Function rows for {path}"));
+            }
+            let mut named_words = ryo_language::Dictionaries::layer(
+                &ryo_language::testing::dictionaries::factory::new(QuietKit),
+                &ryo_language::FrozenDictionary::default(),
+            );
+            let mut indent_sink = ColumnSink::default();
+            let mut unknown_sink = ColumnSink::default();
+            let mut sinks: [&mut dyn TableFill; 2] = [&mut indent_sink, &mut unknown_sink];
+            let named_refs = [&both[0], &both[1]];
+            let named_req = ryo_language::NamedRequest {
+                relations: &named_refs,
+                words: &mut named_words,
+            };
+            let results = file.facts.named(named_req, &mut sinks);
+            if results.len() != 2_usize {
+                faults.push(format!("expected 2 named results for {path}"));
+                return;
+            }
+            if let Err(err) = &results[0] {
+                faults.push(format!("indent-region failed for {path}: {err:?}"));
+            }
+            if !matches!(results[1], Err(WalkError::Unsupported)) {
+                faults.push(format!(
+                    "unknown named relation did not return Unsupported: {:?}",
+                    results[1]
+                ));
+            }
+            if indent_sink.columns.first().map_or(0_usize, Vec::len) < 1_usize {
+                faults.push(format!("indent-region emitted no rows for {path}"));
+            }
+            check_named_schema_mismatch(&mut file, &mut named_words, path, &mut faults);
+        })?;
     }
     Ok(faults.join("\n"))
 }

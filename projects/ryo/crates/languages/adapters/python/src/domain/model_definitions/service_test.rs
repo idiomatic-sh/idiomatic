@@ -64,7 +64,7 @@ fn subject((source, name): Input) -> Value {
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let mut words = Vec::new();
     viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
+        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
         source,
         FileId::from(0),
         &mut |view| {
@@ -92,7 +92,7 @@ fn subject((source, name): Input) -> Value {
 /// Exercise the production port against a parsed module with known bindings.
 fn check(service: &impl ModelDefinitionsServicePort) {
     use crate::outbound::syntax::fixtures::model_view::{IndexedModel, module};
-    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
     let parsed = module(crate::fixtures::contracts::REBIND, fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, FileId::from(0));
@@ -170,7 +170,7 @@ fn routed_deletion(source: &str) -> Option<u32> {
         "ryo_python::domain::model_definitions::service::ModelDefinitionsService.routed";
     const BIND: &str =
         "ryo_python::domain::model_declarations::service::ModelDeclarationsService.binding_scope";
-    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
     let parsed = module(source, fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let file = indexed.view(&mut fixture, FileId::from(0));

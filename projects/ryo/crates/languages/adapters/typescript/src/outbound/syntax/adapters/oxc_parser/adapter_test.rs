@@ -10,10 +10,7 @@ use crate::domain::syntax::service::kind_name;
 use crate::domain::syntax::types::{Dialect, PatternNode};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of, read, request};
-use ryo_language::{
-    Count, FileTree, Instruments, MeasurementCount, OutcomeName, PointName, TreeText as _,
-    finished, writer,
-};
+use ryo_language::{Count, FileColumns, Instruments, MeasurementCount, OutcomeName, PointName};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use strum::EnumCount as _;
@@ -143,25 +140,25 @@ fn subject(ask: Input) -> Value {
             }
         }
         Ask::SemanticEarlyErrorDeferredToLazyPass => {
-            let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-                crate::fixtures::contract::QuietKit,
-            ));
+            let mut tree = ryo_language::FileTrees::empty(
+                &ryo_language::testing::trees::factory::new(crate::fixtures::contract::QuietKit),
+            );
             let kind_count =
                 Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
-            let mut file_writer = writer(&mut tree, kind_count);
+            let file_writer = ryo_language::TreeRead::writer(&mut tree, kind_count);
             let mut scratch = ParserScratch::default();
             let source = "let dup = 1;\nlet dup = 2;\n";
             let walked = read(
                 &adapter,
-                &mut file_writer,
+                &mut *file_writer,
                 &mut scratch,
                 &request(source.as_bytes(), "sample.ts"),
             );
             if let Err(err) = walked {
                 return format!("walk failed unexpectedly: {err:?}");
             }
-            let finalized = finished(&mut file_writer);
-            let parse_errors = usize::from(finalized.syntax_error_count());
+            let finalized = ryo_language::TreeRead::finished(file_writer).as_ref();
+            let parse_errors = usize::from(ryo_language::FileSummary::from(finalized).errors);
             if parse_errors != 0_usize {
                 return format!("syntax-only read unexpectedly ran oxc_semantic ({parse_errors})");
             }
@@ -234,13 +231,14 @@ fn check_piggybacked_semantics() -> String {
     ];
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     for (path, dialect, source) in samples {
-        let mut tree =
-            ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
-        let mut file_writer = writer(&mut tree, kind_count);
+        let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+            log.clone(),
+        ));
+        let file_writer = ryo_language::TreeRead::writer(&mut tree, kind_count);
         let mut scratch = ParserScratch::default();
         if let Err(err) = read(
             &adapter,
-            &mut file_writer,
+            &mut *file_writer,
             &mut scratch,
             &request(source.as_bytes(), path),
         ) {
@@ -249,6 +247,7 @@ fn check_piggybacked_semantics() -> String {
         assert_eq!(
             log.completed(),
             [
+                PointName::from("tree.trees.empty"),
                 PointName::from("language.source.prefix"),
                 PointName::from(
                     "ryo_typescript::outbound::syntax::adapters::oxc_parser::arena::service::OxcPasses.build_arena"
@@ -264,7 +263,7 @@ fn check_piggybacked_semantics() -> String {
                 ),
             ]
         );
-        let finalized = finished(&mut file_writer);
+        let finalized = ryo_language::TreeRead::finished(file_writer).as_ref();
         assert_eq!(
             log.completed(),
             [
@@ -316,12 +315,12 @@ fn check_flow_passes<S>(
     adapter: &S,
     log: &OxcPassLog,
     script: ScriptInput<'_>,
-    finalized: &FileTree<OxcPassLog>,
+    finalized: &FileColumns,
     scratch: &mut S::Projection,
     standalone: &SemanticFacts,
 ) -> Result<(), String>
 where
-    S: LazyFactsServicePort<OxcPassLog>,
+    S: LazyFactsServicePort,
 {
     let dialect = script.dialect;
     let pass = PointName::from(
@@ -423,14 +422,15 @@ fn flow_uses_its_own_source_reader() {
         ryo_language::TreesService,
         ryo_language::SourceTextService::owned(log.clone()),
     );
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
-    let mut file_writer = writer(&mut tree, kind_count);
+    let file_writer = ryo_language::TreeRead::writer(&mut tree, kind_count);
     let mut scratch = ParserScratch::default();
     let source = b"const n = 1;";
     read(
         &adapter,
-        &mut file_writer,
+        &mut *file_writer,
         &mut scratch,
         &request(source, "sample.ts"),
     )
@@ -445,7 +445,7 @@ fn flow_uses_its_own_source_reader() {
             },
             scope: FlowScope::GraphOnly,
         },
-        finished(&mut file_writer),
+        ryo_language::TreeRead::finished(file_writer).as_ref(),
         &mut scratch.projection,
         &mut FlowFacts::default(),
         None,

@@ -39,6 +39,8 @@ fn succeeds() {
     let (views, syntax) = crate::factory::tree_readers(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+            .clone(),
     );
     let assembly = crate::domain::word_assembly::factory::new(
         QuietKit,
@@ -160,7 +162,7 @@ fn check(service: &impl NameFactsServicePort) {
 }
 
 /// A typed parameter followed by a derived class.
-fn declarations() -> fixture::SyntaxSample {
+fn declarations() -> fixture::SyntaxSample<impl ryo_language::TreeRead> {
     use crate::domain::nodes::types::Node;
     use crate::domain::tokens::types::Token;
     use fixture::Element::{Branch, Leaf};

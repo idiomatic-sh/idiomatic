@@ -129,7 +129,7 @@ fn subject(input: Input) -> Value {
             let mut model = super::types::LexicalModel::default();
             let mut names = NameTable::default();
             viewed(
-                &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
+                &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
                 "from source import *\n",
                 FileId::from(0),
                 &mut |view| {
@@ -151,7 +151,7 @@ fn subject(input: Input) -> Value {
         Question::Scopes(source) => {
             let mut scopes = Vec::new();
             viewed(
-                &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
+                &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
                 source,
                 FileId::from(0),
                 &mut |view| {

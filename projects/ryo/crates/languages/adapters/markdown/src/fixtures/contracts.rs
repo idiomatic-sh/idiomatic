@@ -5,8 +5,7 @@ use crate::fixtures::contract::QuietKit;
 use ryo_language::ProjectInputsServicePort as _;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
-pub(crate) fn linked()
--> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
+pub(crate) fn linked() -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError> {
     let kit = QuietKit;
     let dependencies = ryo_language::ProjectDependencies {
         files: ryo_language::factory::new(kit).files(),
@@ -17,7 +16,10 @@ pub(crate) fn linked()
         kit,
         dependencies,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        &mut ryo_language::OrdinaryRegistration(
+            ryo_language::SymbolTableService,
+            ryo_language::testing::trees::factory::new(kit),
+        ),
     )
 }
 
@@ -81,16 +83,17 @@ pub(crate) fn parse<I>(
     kit: I,
     source: &[u8],
 ) -> (
-    ryo_language::FileTree<I>,
+    impl ryo_language::TreeRead,
     crate::domain::file_view::types::Decodings,
 )
 where
     I: ryo_language::Instruments,
 {
     use crate::outbound::syntax::fixtures::contract::read;
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit.clone()));
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(kit.clone()));
     let mut scratch = MarkdownScratch::default();
-    let mut sink = ryo_language::writer(&mut tree, ryo_language::Count::from(64_usize));
+    let sink = ryo_language::TreeRead::writer(&mut tree, ryo_language::Count::from(64_usize));
     let adapter = crate::factory::build_syntax(
         kit.clone(),
         crate::factory::build_view(
@@ -98,7 +101,7 @@ where
             ryo_language::testing::dictionaries::factory::new(kit),
         ),
     );
-    read(&adapter, source, &mut sink, &mut scratch.parser);
-    let _table = ryo_language::finished(&mut sink);
+    read(&adapter, source, sink, &mut scratch.parser);
+    let _table = ryo_language::TreeRead::finished(sink).as_ref();
     (tree, scratch.parser.decodings)
 }

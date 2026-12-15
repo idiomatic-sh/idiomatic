@@ -8,9 +8,7 @@ use ryo_language::{CatalogMembership, Count, RelationsItem, SourcePath};
 /// The path every source is read as, which a file cell of a row shows.
 pub(crate) const SHOWN: &str = "item.rs";
 
-impl<W: WalkProviderServicePort<Instruments = I>, I: ryo_language::Instruments>
-    FillProbe<'_, W, I>
-{
+impl<W: WalkProviderServicePort, T: ryo_language::TreeRead> FillProbe<'_, W, T> {
     /// Walk one file through the bound worker and check its complete answer.
     pub(crate) fn read<Item>(self, shown: &str, source: &str) -> Vec<Vec<Cell>>
     where

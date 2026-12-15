@@ -6,11 +6,11 @@ use super::fixtures::walk::{
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::{kind_name, kind_of};
-use crate::fixtures::contract::{QuietKit, Walked};
+use crate::fixtures::contract::Walked;
 use crate::fixtures::reading::{parser_with, tree_of};
 use crate::outbound::syntax::fixtures::contract::{self, check};
 
-use ryo_language::{ElementForm, FileTree, Position, TreeRead as _, TreeText as _};
+use ryo_language::{ElementForm, FileColumns, Position, TreeRead as _, TreeText as _};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -72,13 +72,13 @@ enum Seen {
 
 /// Visits `tree` in pre-order (root, then children in source order), passing `(position, depth)` to `visit`.
 fn preorder(
-    tree: &FileTree<QuietKit>,
+    tree: &FileColumns,
     at: Position,
     depth_val: usize,
     visit: &mut impl FnMut(Position, usize),
 ) {
     visit(at, depth_val);
-    for &child in tree.children_of(at) {
+    for &child in ryo_language::Element::from((tree, at)).children {
         preorder(tree, child, depth_val + 1, visit);
     }
 }
@@ -86,20 +86,25 @@ fn preorder(
 /// The elements of the table, one line each: how deep, its kind and the bytes it spans.
 fn outline(bytes: &[u8]) -> Vec<String> {
     let tree = tree_of(bytes);
-    if usize::from(tree.element_count()) == 0 {
+    if usize::from(ryo_language::FileSummary::from(tree.as_ref()).elements) == 0 {
         return Vec::new();
     }
     let mut lines = Vec::new();
-    preorder(&tree, Position::from(0_u32), 0, &mut |at, depth_val| {
-        let span = tree.span_of(at);
-        lines.push(format!(
-            "{}{} {}..{}",
-            " ".repeat(depth_val),
-            <&str>::from(kind_name(kind_of(tree.kind_of(at)))),
-            u32::from(span.start),
-            u32::from(span.end)
-        ));
-    });
+    preorder(
+        tree.as_ref(),
+        Position::from(0_u32),
+        0,
+        &mut |at, depth_val| {
+            let span = ryo_language::Element::from((tree.as_ref(), at)).span;
+            lines.push(format!(
+                "{}{} {}..{}",
+                " ".repeat(depth_val),
+                <&str>::from(kind_name(kind_of(tree.kind_of(at)))),
+                u32::from(span.start),
+                u32::from(span.end)
+            ));
+        },
+    );
     lines
 }
 
@@ -122,22 +127,27 @@ fn kinds(bytes: &[u8]) -> Vec<String> {
 fn ours(bytes: &[u8]) -> Walked {
     let tree = tree_of(bytes);
     let mut lines = Vec::new();
-    if usize::from(tree.element_count()) > 0 {
-        preorder(&tree, Position::from(0_u32), 0, &mut |at, depth_val| {
-            let span = tree.span_of(at);
-            lines.push(format!(
-                "tree {} {} {} {} {}",
-                depth_val,
-                if tree.form_of(at) == ElementForm::Token {
-                    "T"
-                } else {
-                    "N"
-                },
-                <&str>::from(kind_name(kind_of(tree.kind_of(at)))),
-                u32::from(span.start),
-                u32::from(span.end)
-            ));
-        });
+    if usize::from(ryo_language::FileSummary::from(tree.as_ref()).elements) > 0 {
+        preorder(
+            tree.as_ref(),
+            Position::from(0_u32),
+            0,
+            &mut |at, depth_val| {
+                let span = ryo_language::Element::from((tree.as_ref(), at)).span;
+                lines.push(format!(
+                    "tree {} {} {} {} {}",
+                    depth_val,
+                    if tree.form_of(at) == ElementForm::Token {
+                        "T"
+                    } else {
+                        "N"
+                    },
+                    <&str>::from(kind_name(kind_of(tree.kind_of(at)))),
+                    u32::from(span.start),
+                    u32::from(span.end)
+                ));
+            },
+        );
     }
     parsed(&lines.join("\n"))
 }
@@ -145,13 +155,13 @@ fn ours(bytes: &[u8]) -> Walked {
 /// Whether the tokens of the table the adapter reads `bytes` into, joined, are `bytes`.
 fn spelled(bytes: &[u8]) -> bool {
     let tree = tree_of(bytes);
-    if usize::from(tree.element_count()) == 0 {
+    if usize::from(ryo_language::FileSummary::from(tree.as_ref()).elements) == 0 {
         return bytes.is_empty();
     }
     let mut joined = Vec::new();
-    preorder(&tree, Position::from(0_u32), 0, &mut |at, _| {
+    preorder(tree.as_ref(), Position::from(0_u32), 0, &mut |at, _| {
         if tree.form_of(at) == ElementForm::Token {
-            let span = tree.span_of(at);
+            let span = ryo_language::Element::from((tree.as_ref(), at)).span;
             let (start, end) = (
                 usize::try_from(u32::from(span.start)).unwrap_or(0),
                 usize::try_from(u32::from(span.end)).unwrap_or(0),
@@ -443,20 +453,25 @@ import "f\x6dt"
 "#;
     let tree = tree_of(source);
     let mut strings = Vec::new();
-    preorder(&tree, Position::from(0_u32), 0, &mut |at, _depth| {
-        if kind_of(tree.kind_of(at))
-            == crate::domain::syntax::types::Kind::Token(
-                crate::domain::tokens::types::Token::String,
-            )
-        {
-            let span = tree.span_of(at);
-            strings.push((
-                u32::from(span.start),
-                u32::from(span.end),
-                tree.decoded_of(at),
-            ));
-        }
-    });
+    preorder(
+        tree.as_ref(),
+        Position::from(0_u32),
+        0,
+        &mut |at, _depth| {
+            if kind_of(ryo_language::Element::from((tree.as_ref(), at)).kind)
+                == crate::domain::syntax::types::Kind::Token(
+                    crate::domain::tokens::types::Token::String,
+                )
+            {
+                let span = ryo_language::Element::from((tree.as_ref(), at)).span;
+                strings.push((
+                    u32::from(span.start),
+                    u32::from(span.end),
+                    tree.decoded_of(at),
+                ));
+            }
+        },
+    );
     assert_eq!(
         strings,
         [(17_u32, 25_u32, ryo_language::TokenText::AsWritten)]

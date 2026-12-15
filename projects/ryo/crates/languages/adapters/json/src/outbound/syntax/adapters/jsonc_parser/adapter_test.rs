@@ -15,8 +15,8 @@ use crate::outbound::syntax::fixtures::contract;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use ryo_language::{ByteSpan, Dictionary, NodeId, Offset, Symbol};
 use ryo_language::{
-    Count, FileId, FileTree, FrozenDictionary, Missing, Position, ReportText, Rows, SourcePath,
-    SyntaxErrorRow, TextId, TreeRead as _, TreeText as _, finished, writer,
+    Count, FileColumns, FileId, FrozenDictionary, Missing, Position, ReportText, Rows, SourcePath,
+    SyntaxErrorRow, TextId,
 };
 use std::path::{Path, PathBuf};
 
@@ -143,27 +143,27 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// The file tree the adapter walks `bytes` into, as a file read in `dialect`.
-fn read(bytes: &[u8], dialect: Dialect) -> FileTree<crate::fixtures::contract::QuietKit> {
-    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+fn read(bytes: &[u8], dialect: Dialect) -> impl ryo_language::TreeRead {
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
         crate::fixtures::contract::QuietKit,
     ));
-    let mut builder = writer(&mut table, Count::from(64_usize));
+    let builder = ryo_language::TreeRead::writer(&mut table, Count::from(64_usize));
     contract::read(
         &syntax(),
-        &mut builder,
+        &mut *builder,
         &contract::request(bytes, dialect),
         &mut JsonScratch::default(),
     );
-    let _built = finished(&mut builder);
+    let _built = ryo_language::TreeRead::finished(builder).as_ref();
     table
 }
 
 /// Whether the table says something is wrong with the file: a diagnostic, or an `error` token.
-fn says_wrong(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
-    usize::from(table.syntax_error_count()) > 0
-        || (0..usize::from(table.element_count())).any(|at| {
+fn says_wrong(table: &FileColumns) -> bool {
+    usize::from(ryo_language::FileSummary::from(table).errors) > 0
+        || (0..usize::from(ryo_language::FileSummary::from(table).elements)).any(|at| {
             let pos = Position::from(u32::try_from(at).unwrap_or(u32::MAX));
-            Kind::from(table.kind_of(pos)) == Kind::Extra(Extra::Error)
+            Kind::from(ryo_language::Element::from((table, pos)).kind) == Kind::Extra(Extra::Error)
         })
 }
 
@@ -172,13 +172,13 @@ fn against(bytes: &[u8], dialect: Dialect, dump: &str) -> Option<String> {
     let elements = read(bytes, dialect);
     if dump.starts_with("refused") {
         return match dialect {
-            Dialect::Strict => (!says_wrong(&elements))
+            Dialect::Strict => (!says_wrong(elements.as_ref()))
                 .then(|| "the standard refuses it and we read it clean".to_owned()),
             Dialect::Jsonc => None,
         };
     }
     let mut tree = Vec::new();
-    ours(&elements, Position::from(0_u32), &mut tree);
+    ours(elements.as_ref(), Position::from(0_u32), &mut tree);
     match (tree.pop(), dumped(dump)) {
         (Some(mine), Some(raw)) => {
             let mut theirs = Vec::new();
@@ -243,7 +243,7 @@ fn reports(text: &str, dialect: Dialect) -> String {
             crate::fixtures::contract::QuietKit,
             ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
         ),
-        &table,
+        ryo_language::FileDiagnostics::from(table.as_ref()),
         FileId::from(0_u32),
         &mut words,
         &mut kept,
@@ -361,7 +361,14 @@ fn check_source_reader() {
     let view = crate::domain::file_view::factory::new(
         parser.clone(),
         ryo_language::testing::dictionaries::factory::new(parser.clone()),
-        crate::domain::syntax::factory::new(parser.clone(), ryo_language::CellsService),
+        crate::domain::syntax::factory::new(
+            parser.clone(),
+            ryo_language::CellsService,
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                parser.clone(),
+            ))
+            .clone(),
+        ),
     );
     let plain = super::factory::new(parser.clone(), view.clone(), ryo_language::TreesService);
     let expected = super::fixtures::unicode_member();
@@ -397,43 +404,39 @@ struct ObservedView<V> {
     records: std::sync::Arc<std::sync::Mutex<Vec<(u32, u32, String)>>>,
 }
 
-impl<I, V> crate::domain::file_view::interface::FileViewServicePort<I> for ObservedView<V>
+impl<I, V> crate::domain::file_view::interface::FileViewServicePort for ObservedView<V>
 where
     I: ryo_language::Instruments,
-    V: crate::domain::file_view::interface::FileViewServicePort<I>,
+    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
 {
+    type Instruments = I;
     type Reader<'worker, 'f>
         = ObservedReader<'worker, 'f, Self>
     where
         Self: 'worker;
 
-    fn kind(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Kind {
+    fn kind(&self, syntax: &JsonSyntax<'_>, at: Position) -> Kind {
         self.inner.kind(syntax, at)
     }
-    fn children<'f>(&self, syntax: &JsonSyntax<'f, I>, at: Position) -> &'f [Position] {
+    fn children<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> &'f [Position] {
         self.inner.children(syntax, at)
     }
-    fn parent(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Position {
+    fn parent(&self, syntax: &JsonSyntax<'_>, at: Position) -> Position {
         self.inner.parent(syntax, at)
     }
-    fn between<'f>(
-        &self,
-        syntax: &JsonSyntax<'f, I>,
-        start: Offset,
-        end: Offset,
-    ) -> ElementText<'f> {
+    fn between<'f>(&self, syntax: &JsonSyntax<'f>, start: Offset, end: Offset) -> ElementText<'f> {
         self.inner.between(syntax, start, end)
     }
-    fn written<'f>(&self, syntax: &JsonSyntax<'f, I>, at: Position) -> ElementText<'f> {
+    fn written<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> ElementText<'f> {
         self.inner.written(syntax, at)
     }
-    fn decoded<'f>(&self, syntax: &JsonSyntax<'f, I>, at: Position) -> Option<DecodedString<'f>> {
+    fn decoded<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> Option<DecodedString<'f>> {
         self.inner.decoded(syntax, at)
     }
-    fn span_at(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> ByteSpan {
+    fn span_at(&self, syntax: &JsonSyntax<'_>, at: Position) -> ByteSpan {
         self.inner.span_at(syntax, at)
     }
-    fn node_cell(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> NodeId {
+    fn node_cell(&self, syntax: &JsonSyntax<'_>, at: Position) -> NodeId {
         self.inner.node_cell(syntax, at)
     }
     fn word(&self, words: &mut Dictionary, text: ElementText<'_>) -> Symbol {
@@ -472,13 +475,9 @@ impl<'worker, 'f, W> From<(&'worker W, &'f mut JsonScratch)> for ObservedReader<
 impl<'f, I: ryo_language::Instruments, V> FileViewReadServicePort<'f, I>
     for ObservedReader<'_, 'f, ObservedView<V>>
 where
-    V: crate::domain::file_view::interface::FileViewServicePort<I>,
+    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
 {
-    fn open(
-        self,
-        table: &'f FileTree<I>,
-        request: &ryo_language::WalkRequest<'f>,
-    ) -> JsonFile<'f, I> {
+    fn open(self, table: &'f FileColumns, request: &ryo_language::WalkRequest<'f>) -> JsonFile<'f> {
         V::Reader::from((&self.worker.inner, self.scratch)).open(table, request)
     }
 }
@@ -490,7 +489,12 @@ fn check_recording_view() {
     let view = crate::domain::file_view::factory::new(
         kit,
         ryo_language::testing::dictionaries::factory::new(kit),
-        crate::domain::syntax::factory::new(kit, ryo_language::CellsService),
+        crate::domain::syntax::factory::new(
+            kit,
+            ryo_language::CellsService,
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(kit))
+                .clone(),
+        ),
     );
     let plain = super::factory::new(kit, view.clone(), ryo_language::TreesService);
     let expected = super::fixtures::escaped_value();

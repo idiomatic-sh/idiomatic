@@ -48,7 +48,7 @@ fn check(service: &impl ScopeLookupServicePort) {
     use ryo_language::{Cells as _, CellsService, Position};
     let source = b"package p\nfunc f(a, b int) {}\n";
     let table = tree_of(source);
-    let tree = walked(&table, source);
+    let tree = walked(table.as_ref(), source);
     let node = |kind, i| position(&tree, Kind::Node(kind), i);
     let function = node(Node::FuncDecl, 0);
     let body = node(Node::BlockStmt, 0);

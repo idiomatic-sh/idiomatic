@@ -12,7 +12,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading::{position, tree_of, walked};
-use ryo_language::{ByteSlice, Count, FileId, Offset, Position, finished, writer};
+use ryo_language::{ByteSlice, Count, FileId, Offset, Position};
 
 type Input = ();
 type Value = Option<Listing>;
@@ -27,10 +27,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 fn subject((): Input) -> Value {
     let service = super::factory::new(QuietKit);
-    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut builder = writer(&mut table, Count::from(kinds().count()));
+    let mut table =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = ryo_language::TreeRead::writer(&mut table, Count::from(kinds().count()));
     let mut out = GoTreeWriter {
-        builder: &mut builder,
+        builder: &mut *builder,
     };
     out.enter(Kind::Node(Node::StructType), Offset::from(0_u32));
     out.token(
@@ -42,7 +43,7 @@ fn subject((): Input) -> Value {
     out.enter(Kind::Node(Node::FieldList), Offset::from(7_u32));
     out.leave(Offset::from(9_u32));
     out.leave(Offset::from(9_u32));
-    let built = finished(&mut builder);
+    let built = ryo_language::TreeRead::finished(builder).as_ref();
     let tree = WalkedTree {
         table: built,
         source: ByteSlice::from(b"struct {}".as_slice()),
@@ -60,7 +61,7 @@ fn succeeds() {
 fn check(service: &impl SignatureLookupServicePort) {
     let source = b"package p\nfunc f(a, b int) {}\n";
     let table = tree_of(source);
-    let tree = walked(&table, source);
+    let tree = walked(table.as_ref(), source);
     let node = |kind, i| position(&tree, Kind::Node(kind), i);
     let function = node(Node::FuncDecl, 0);
     let list = node(Node::FieldList, 0);

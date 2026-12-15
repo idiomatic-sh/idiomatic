@@ -16,7 +16,7 @@ use ryo_language::{
     ByteSlice, Count, FieldRequest, FileId, FrozenDictionary, Missing, ReportText, Rows,
     SourcePath, Symbol, TextId, WalkRequest,
 };
-use ryo_language::{ByteSpan, Dictionary, FileTree, Instruments, NameText, NodeId, Position};
+use ryo_language::{ByteSpan, Dictionary, FileColumns, Instruments, NameText, NodeId, Position};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -55,23 +55,26 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// Verify the four writers share the same node identities, dictionary and section owner.
 fn check(service: &impl WalkedValuesServicePort<QuietKit>, probe: &ViewProbe) {
     let source = SAMPLE;
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut writer = ryo_language::writer(&mut tree, Count::from(64_usize));
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let writer = ryo_language::TreeRead::writer(&mut tree, Count::from(64_usize));
     let request = WalkRequest {
         path: SourcePath::from("doc.html"),
         file: FileId::from(7_u32),
         source: ByteSlice::from(source),
         fields: FieldRequest::Wanted,
     };
-    read(&syntax(), &mut writer, &request).expect("HTML syntax");
+    read(&syntax(), writer, &request).expect("HTML syntax");
     let mut scratch = HtmlScratch::default();
     let view = file_view::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+            .clone(),
         |file, at| ryo_language::Cells::node_id(&ryo_language::CellsService, file, at),
     );
     let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
-        .open(ryo_language::finished(&mut writer), &request);
+        .open(ryo_language::TreeRead::finished(writer).as_ref(), &request);
     let mut words = ryo_language::Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
@@ -141,6 +144,8 @@ fn succeeds() {
     let view = file_view::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+            .clone(),
         |file, at| ryo_language::Cells::node_id(&ryo_language::CellsService, file, at),
     );
     check(
@@ -164,15 +169,18 @@ fn direct_readers_use_the_injected_view() {
         source: ByteSlice::from(source.as_slice()),
         fields: FieldRequest::Wanted,
     };
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut writer = ryo_language::writer(&mut tree, Count::from(32_usize));
-    read(&syntax(), &mut writer, &request).expect("HTML syntax");
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let writer = ryo_language::TreeRead::writer(&mut tree, Count::from(32_usize));
+    read(&syntax(), writer, &request).expect("HTML syntax");
     let mut scratch = HtmlScratch::default();
     let probe = ViewProbe::default();
     let marker = NodeId::from(901_u64);
     let view = file_view::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+            .clone(),
         move |_, _| marker,
     );
     let readers = crate::factory::build_readers(
@@ -181,7 +189,7 @@ fn direct_readers_use_the_injected_view() {
         ObservedView::new(view.clone(), &probe),
     );
     let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
-        .open(ryo_language::finished(&mut writer), &request);
+        .open(ryo_language::TreeRead::finished(writer).as_ref(), &request);
     let mut words = ryo_language::Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
@@ -289,35 +297,35 @@ impl<I: Instruments, V: FileViewServicePort<I>> FileViewServicePort<I> for Obser
     where
         Self: 'worker;
 
-    fn kind(&self, tree: &FileTree<I>, at: Position) -> Kind {
+    fn kind(&self, tree: &FileColumns, at: Position) -> Kind {
         self.inner.kind(tree, at)
     }
     fn children<'t>(
         &self,
-        tree: &'t FileTree<I>,
+        tree: &'t FileColumns,
         at: Position,
     ) -> impl Iterator<Item = Position> + use<'t, I, V> {
         self.inner.children(tree, at)
     }
-    fn parent(&self, tree: &FileTree<I>, at: Position) -> Position {
+    fn parent(&self, tree: &FileColumns, at: Position) -> Position {
         self.inner.parent(tree, at)
     }
-    fn elements(&self, tree: &FileTree<I>) -> impl Iterator<Item = Position> {
+    fn elements(&self, tree: &FileColumns) -> impl Iterator<Item = Position> {
         let _previous = self.probe.traversals.fetch_add(1, Ordering::Relaxed);
         self.inner.elements(tree)
     }
     fn property<'t>(
         &self,
-        tree: &'t FileTree<I>,
+        tree: &'t FileColumns,
         at: Position,
         property: Property,
     ) -> NameText<'t> {
         self.inner.property(tree, at, property)
     }
-    fn target<'t>(&self, tree: &'t FileTree<I>, at: Position) -> NameText<'t> {
+    fn target<'t>(&self, tree: &'t FileColumns, at: Position) -> NameText<'t> {
         self.inner.target(tree, at)
     }
-    fn span_at(&self, tree: &FileTree<I>, at: Position) -> ByteSpan {
+    fn span_at(&self, tree: &FileColumns, at: Position) -> ByteSpan {
         self.inner.span_at(tree, at)
     }
     fn node_cell(&self, file: FileId, at: Position) -> NodeId {
@@ -349,7 +357,7 @@ impl<'f, I: Instruments, V> FileViewReadServicePort<'f, I>
 where
     V: FileViewServicePort<I>,
 {
-    fn open(self, tree: &'f FileTree<I>, request: &WalkRequest<'f>) -> HtmlFile<'f, I> {
+    fn open(self, tree: &'f FileColumns, request: &WalkRequest<'f>) -> HtmlFile<'f> {
         V::Reader::from((&self.worker.inner, self.scratch)).open(tree, request)
     }
 }

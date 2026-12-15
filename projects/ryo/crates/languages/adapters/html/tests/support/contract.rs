@@ -5,9 +5,9 @@ use super::tables_fake::ColumnSink;
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
     CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Demand, Dictionary,
-    FileTree, Flag, Instruments, Integer, KindBits, LanguageConnection, MeasurementCount, NO_FILE,
-    NO_SPAN, NO_SYMBOL, NameText, Offset, OutcomeName, PointName, Position, Symbol, Terms as _,
-    TermsService, TextCarriage, TextId, TreeRead as _, UnknownName, Value,
+    FileColumns, Flag, Instruments, Integer, KindBits, LanguageConnection, MeasurementCount,
+    NO_FILE, NO_SYMBOL, NameText, Offset, OutcomeName, PointName, Position, Symbol, Terms as _,
+    TermsService, TextCarriage, TextId, UnknownName, Value,
 };
 use std::collections::BTreeSet;
 
@@ -141,7 +141,7 @@ pub(crate) struct Count(pub(crate) i64);
 /// Node position constructor for fixture `expected.rs` files.
 #[must_use = "returns an expected node Position cell"]
 pub(crate) const fn node(place: u32) -> Position {
-    ryo_language::position_from_le_bytes(place.to_le_bytes())
+    Position(place)
 }
 
 /// Symbol text constructor for fixture `expected.rs` files.
@@ -343,10 +343,10 @@ pub(crate) fn offset_to_point(bytes: &[u8], offset: Offset) -> Point {
     Point { line, column }
 }
 
-/// Converts a `ByteSpan` into `Cell::Unlocated` when `NO_SPAN`, or `Cell::Span`.
+/// Converts a `ByteSpan` into `Cell::Unlocated` when `ryo_language::ByteSpan::NO_SPAN`, or `Cell::Span`.
 #[must_use = "returns the decoded Span or Unlocated cell"]
 pub(crate) fn span_cell(bytes: &[u8], span_val: ryo_language::ByteSpan) -> Cell {
-    if span_val == NO_SPAN {
+    if span_val == ryo_language::ByteSpan::NO_SPAN {
         Cell::Unlocated
     } else {
         Cell::Span(
@@ -442,19 +442,19 @@ pub(crate) fn decode_columns(
 
 /// Records every spelled kind seen with a present token word in `tree` into `seen_spelled`.
 pub(crate) fn record_spelled_kinds(
-    tree: &FileTree<impl Instruments>,
+    tree: &FileColumns,
     words: &[Symbol],
     kinds: &[NameText<'static>],
     seen_spelled: &mut BTreeSet<String>,
 ) {
-    let total = usize::from(tree.element_count());
+    let total = usize::from(ryo_language::FileSummary::from(tree).elements);
     for raw in 0..total {
         let sym = words.get(raw).copied().unwrap_or(NO_SYMBOL);
         if sym == NO_SYMBOL {
             continue;
         }
         let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-        let kind_idx = usize::from(u16::from(tree.kind_of(pos)));
+        let kind_idx = usize::from(u16::from(ryo_language::Element::from((tree, pos)).kind));
         if let Some(name) = kinds.get(kind_idx) {
             let _inserted = seen_spelled.insert(<&str>::from(*name).to_owned());
         }
@@ -463,7 +463,7 @@ pub(crate) fn record_spelled_kinds(
 
 /// Verifies that every spelled kind in `linked.walk().vocabulary().kinds` was observed in `seen_spelled`.
 pub(crate) fn verify_spelled_kind_coverage(
-    linked: &LanguageConnection<impl Instruments>,
+    linked: &LanguageConnection,
     seen_spelled: &BTreeSet<String>,
 ) -> Result<(), String> {
     let walk = linked.walk();
@@ -489,7 +489,7 @@ pub(crate) fn verify_spelled_kind_coverage(
 }
 
 /// Build the provider with the same instrumentation for files and dictionaries.
-pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection<I>, ryo_language::FixedNamesError>
+pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection, ryo_language::FixedNamesError>
 where
     I: Instruments,
 {
@@ -499,10 +499,13 @@ where
     };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
     ryo_html::factory::new(
-        kit,
+        kit.clone(),
         dependencies,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        &mut ryo_language::OrdinaryRegistration(
+            ryo_language::SymbolTableService,
+            ryo_language::testing::trees::factory::new(kit),
+        ),
     )
 }
 

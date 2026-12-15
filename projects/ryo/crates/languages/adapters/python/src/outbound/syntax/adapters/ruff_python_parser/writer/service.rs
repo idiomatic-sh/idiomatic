@@ -317,7 +317,8 @@ pub(in super::super) trait ModuleWriter<I, N, G> {
         &self,
         walker: &mut Walker<'_, 't, Tree, N, G>,
         module: &'t ruff_python_ast::Mod,
-    ) where Tree: ryo_language::TreeRead;
+    ) where
+        Tree: ryo_language::TreeRead;
 }
 
 impl<
@@ -330,7 +331,9 @@ impl<
         &self,
         walker: &mut Walker<'_, 't, Tree, N, G>,
         module: &'t ruff_python_ast::Mod,
-    ) where Tree: ryo_language::TreeRead {
+    ) where
+        Tree: ryo_language::TreeRead,
+    {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

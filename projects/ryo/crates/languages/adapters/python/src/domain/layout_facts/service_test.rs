@@ -145,7 +145,11 @@ fn check(service: &impl LayoutFactsServicePort) {
         source,
         ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
     );
-    let fixture = crate::fixtures::syntax_files::SyntaxFixture::new(source, parsed.syntax());
+    let fixture = crate::fixtures::syntax_files::SyntaxFixture::new(
+        source,
+        parsed.syntax(),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+    );
     let file = fixture.file();
     let first = Position::from(2);
     let last = Position::from(3);

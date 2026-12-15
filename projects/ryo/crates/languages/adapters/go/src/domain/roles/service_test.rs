@@ -91,13 +91,14 @@ fn check(service: &impl RolesServicePort) {
             .collect(),
     );
     assert_eq!(service.vocabulary(), expected);
-    let mut target = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut builder = ryo_language::writer(
+    let mut target =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = ryo_language::TreeRead::writer(
         &mut target,
         Count::from(crate::domain::syntax::service::kinds().count()),
     );
     let mut out = crate::domain::modfile::types::GoTreeWriter {
-        builder: &mut builder,
+        builder: &mut *builder,
     };
     out.enter(Kind::Node(Node::ValueSpec), Offset::from(0_u32));
     out.enter(Kind::Node(Node::Ident), Offset::from(0_u32));
@@ -105,14 +106,14 @@ fn check(service: &impl RolesServicePort) {
     out.leave(Offset::from(1_u32));
     assert_eq!(
         service.classify(
-            &mut builder,
+            builder,
             ByteSlice::from(b"x".as_slice()),
             ryo_language::FileId::from(7_u32)
         ),
         Count::from(2_usize)
     );
     assert_eq!(
-        ryo_language::finished(&mut builder).field_of(Position::from(1_u32)),
+        ryo_language::TreeRead::finished(builder).field_of(Position::from(1_u32)),
         FieldCode::from(44_u16)
     );
 }

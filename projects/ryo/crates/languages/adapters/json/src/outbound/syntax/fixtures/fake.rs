@@ -5,7 +5,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{FileTreeWriter, Instruments, Offset, SyntaxAcceptance, TreeWrite as _};
+use ryo_language::{Instruments, Offset, SyntaxAcceptance};
 
 /// Select the fixture parser in place of the library parser.
 pub(crate) struct SyntaxFake;
@@ -19,46 +19,35 @@ impl SyntaxFake {
 
 impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
     type Scratch = ParserScratch;
-    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxFakeReader<'a, Tree>;
 }
 
 /// A fixture parser writing one document to the supplied tree.
-pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+pub(crate) struct SyntaxFakeReader<'a, Tree> {
     /// The output tree for this visit.
-    builder: &'a mut FileTreeWriter<'tree, I>,
+    builder: &'a mut Tree,
     /// Writable storage for this file.
     scratch: &'a mut ParserScratch,
 }
 
-impl<'a, 'tree, I> SyntaxFakeReader<'a, 'tree, I> {
+impl<'a, Tree> SyntaxFakeReader<'a, Tree> {
     /// Retain the writer for one visit.
-    pub(crate) const fn new(
-        builder: &'a mut FileTreeWriter<'tree, I>,
-        scratch: &'a mut ParserScratch,
-    ) -> Self {
+    pub(crate) const fn new(builder: &'a mut Tree, scratch: &'a mut ParserScratch) -> Self {
         Self { builder, scratch }
     }
 }
 
-impl<'a, 'tree, I>
-    From<(
-        &'a SyntaxFake,
-        &'a mut FileTreeWriter<'tree, I>,
-        &'a mut ParserScratch,
-    )> for SyntaxFakeReader<'a, 'tree, I>
+impl<'a, Tree> From<(&'a SyntaxFake, &'a mut Tree, &'a mut ParserScratch)>
+    for SyntaxFakeReader<'a, Tree>
 {
     fn from(
-        (SyntaxFake, builder, scratch): (
-            &'a SyntaxFake,
-            &'a mut FileTreeWriter<'tree, I>,
-            &'a mut ParserScratch,
-        ),
+        (SyntaxFake, builder, scratch): (&'a SyntaxFake, &'a mut Tree, &'a mut ParserScratch),
     ) -> Self {
         Self::new(builder, scratch)
     }
 }
 
-impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
     fn read(
         &mut self,
         request: &ryo_language::WalkRequest<'_>,

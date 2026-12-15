@@ -5,8 +5,8 @@ use super::contract::{QuietKit, all_columns};
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, Coverage, FactAnswer, FieldRequest, FileId,
-    LanguageConnection, LanguageNaming, NoteRequest, Relation, SourcePath, Symbols, TreeRead as _,
-    VisitRequest, WalkRequest, WordRequest,
+    LanguageConnection, LanguageNaming, NoteRequest, Relation, SourcePath, Symbols, VisitRequest,
+    WalkRequest, WordRequest,
 };
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -53,14 +53,14 @@ pub(super) fn generated_go_mod(count: usize) -> String {
 
 /// Walks `source` at `path` filling `relations` and returns `(element_count, per_relation_rows)`.
 fn walk_relations(
-    linked: &LanguageConnection<QuietKit>,
+    linked: &LanguageConnection,
     path: &str,
     source: &str,
     relations: &[Relation],
 ) -> Result<(usize, BTreeMap<Relation, usize>), String> {
     let walk = linked.walk();
     let mut reader = walk.open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+
     let mut symbols = Symbols::default();
     let visit = VisitRequest {
         request: WalkRequest {
@@ -78,9 +78,9 @@ fn walk_relations(
     let mut per_relation = BTreeMap::new();
     let mut sink = ColumnSink::default();
     reader
-        .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+        .visit(visit, &mut symbols, &mut |file, _syms| {
             called = true;
-            elements = usize::from(file.tree.element_count());
+            elements = usize::from(ryo_language::FileSummary::from(file.tree).elements);
             for &rel in relations {
                 sink.recycle();
                 let demand = all_columns(CatalogService.kinds(rel).len());

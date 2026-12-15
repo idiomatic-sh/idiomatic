@@ -6,13 +6,14 @@ use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, Instruments, LanguageBuild, LanguageName, LanguageNaming,
-    LanguageRegistration, NoteRequest, NumberedWalk, ProjectUse, SourcePath, Symbols,
-    TreeRead as _, VisitRequest, WalkEngine as _, WalkFactoryServicePort, WalkRequest, WordRequest,
+    LanguageRegistration, NoteRequest, NumberedWalk, ProjectUse, SourcePath, Symbols, VisitRequest,
+    WalkEngine as _, WalkFactoryServicePort, WalkRequest, WordRequest,
 };
 
 /// Captures registrations handed to `ryo_typescript::factory::new`.
-#[derive(Default)]
-struct RecordingRegistrar {
+struct RecordingRegistrar<T> {
+    /// File storage selected for this provider.
+    trees: T,
     /// Registered language names.
     names: Vec<LanguageName>,
     /// Project usage modes observed on registered walks.
@@ -20,8 +21,8 @@ struct RecordingRegistrar {
 }
 
 /// Inputs held until the provider commits its registration.
-type RegistrationInputs<'a, W, P> = (
-    &'a mut RecordingRegistrar,
+type RegistrationInputs<'a, W, P, T> = (
+    &'a mut RecordingRegistrar<T>,
     LanguageName,
     LanguageBuild,
     W,
@@ -29,22 +30,26 @@ type RegistrationInputs<'a, W, P> = (
 );
 
 /// Retain the concrete walk and project together with the test registrar.
-struct PendingRegistration<'a, W, P>(RegistrationInputs<'a, W, P>);
+struct PendingRegistration<'a, W, P, T>(RegistrationInputs<'a, W, P, T>);
 
-impl<'a, W, P> From<RegistrationInputs<'a, W, P>> for PendingRegistration<'a, W, P> {
-    fn from(inputs: RegistrationInputs<'a, W, P>) -> Self {
+impl<'a, W, P, T> From<RegistrationInputs<'a, W, P, T>> for PendingRegistration<'a, W, P, T> {
+    fn from(inputs: RegistrationInputs<'a, W, P, T>) -> Self {
         Self(inputs)
     }
 }
 
-impl<I: Instruments> LanguageRegistration<I> for RecordingRegistrar {
+impl<I: Instruments, T: ryo_language::FileTrees> LanguageRegistration<I> for RecordingRegistrar<T> {
+    type Trees = T;
+    fn trees(&self) -> &T {
+        &self.trees
+    }
     type Table = ryo_language::SymbolTableService;
     fn symbol_table(&self) -> Self::Table {
         ryo_language::SymbolTableService
     }
     type Registered = LanguageName;
     type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D, ryo_language::SymbolTableService>, P>
+        = PendingRegistration<'a, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
     where
         Self: 'a,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -52,8 +57,8 @@ impl<I: Instruments> LanguageRegistration<I> for RecordingRegistrar {
         P: ProjectEngine + 'static;
 }
 
-impl<I: Instruments, F, P, D> ryo_language::RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D, ryo_language::SymbolTableService>, P>
+impl<I: Instruments, F, P, D, T: ryo_language::FileTrees> ryo_language::RegistrationServicePort
+    for PendingRegistration<'_, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_language::Dictionaries<Instruments = I>,
@@ -74,7 +79,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let language = super::contract::provider(QuietKit)
         .map_err(|err| format!("ryo_typescript::factory::new failed: {err}"))?;
     let mut reader = language.walk().open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+
     let mut symbols = Symbols::default();
     let mut lent = 0_usize;
     let mut element_count = 0_usize;
@@ -90,9 +95,9 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         words: WordRequest::Unwanted,
     };
     reader
-        .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+        .visit(visit, &mut symbols, &mut |file, _syms| {
             lent = lent.saturating_add(1);
-            element_count = usize::from(file.tree.element_count());
+            element_count = usize::from(ryo_language::FileSummary::from(file.tree).elements);
         })
         .map_err(|err| format!("numbered visit of main.ts failed: {err:?}"))?;
     assert_eq!(lent, 1, "the visit must lend the TypeScript file once");
@@ -101,7 +106,11 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         "numbered TypeScript tree must contain elements"
     );
 
-    let mut registrar = RecordingRegistrar::default();
+    let mut registrar = RecordingRegistrar {
+        trees: ryo_language::testing::trees::factory::new(QuietKit),
+        names: Vec::new(),
+        uses: Vec::new(),
+    };
     let registered = ryo_typescript::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {

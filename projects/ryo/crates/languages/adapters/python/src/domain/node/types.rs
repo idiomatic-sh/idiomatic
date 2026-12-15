@@ -43,8 +43,7 @@ pub(crate) struct WalkedTree<'t> {
 }
 
 /// One walked file as a filler reads it: the engine's node table, the typed node of each syntax node and the text.
-#[derive(Debug)]
-#[derive(Clone,Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct SyntaxFile<'f> {
     /// The node table the walk wrote.
     pub(crate) table: &'f FileColumns,
@@ -60,7 +59,6 @@ pub(crate) struct SyntaxFile<'f> {
     /// Whether the file was read whole.
     pub(crate) completeness: Wholeness,
 }
-
 
 /// A syntax node of a walked file: its id and its typed node.
 #[derive(Clone, Copy, Debug, PartialEq)]

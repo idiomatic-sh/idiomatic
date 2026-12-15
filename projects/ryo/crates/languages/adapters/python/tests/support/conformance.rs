@@ -19,7 +19,7 @@ use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     AnalyzedSourceRow, ByteSlice, Bytes, Catalog as _, CatalogService, CellKind, ColumnNumber,
     ColumnSet, Coverage, Demand, EntryObservation, FactAnswer, FieldRequest, FileId,
-    FilePackageRow, FilePath, FileRelation, FileRows, FileTree, GivenProjectInventory, Instruments,
+    FilePackageRow, FilePath, FileRelation, FileRows, GivenProjectInventory, Instruments,
     LanguageNaming, LanguageRegistration, ManifestDiagnosticRow, ManifestFile, ManifestText,
     MeasurementCount, Missing, ModuleIdentityRow, NamedRequest, NoteRequest, NumberedWalk,
     ObservedEntries, ObservedEntryState, OutcomeName, PackageDependencyRow, PointName,
@@ -182,15 +182,16 @@ impl Instruments for QuietKit {
 }
 
 /// Minimal `LanguageRegistration` capturing the registered language name.
-#[derive(Default)]
-struct CapturingRegistrar {
+struct CapturingRegistrar<T> {
+    /// File storage selected for this provider.
+    trees: T,
     /// Registered names in call order.
     names: Vec<String>,
 }
 
 /// Inputs held until the provider commits its registration.
-type RegistrationInputs<'a, W, P> = (
-    &'a mut CapturingRegistrar,
+type RegistrationInputs<'a, W, P, T> = (
+    &'a mut CapturingRegistrar<T>,
     ryo_language::LanguageName,
     ryo_language::LanguageBuild,
     W,
@@ -198,22 +199,26 @@ type RegistrationInputs<'a, W, P> = (
 );
 
 /// Retain the concrete walk and project together with the test registrar.
-struct PendingRegistration<'a, W, P>(RegistrationInputs<'a, W, P>);
+struct PendingRegistration<'a, W, P, T>(RegistrationInputs<'a, W, P, T>);
 
-impl<'a, W, P> From<RegistrationInputs<'a, W, P>> for PendingRegistration<'a, W, P> {
-    fn from(inputs: RegistrationInputs<'a, W, P>) -> Self {
+impl<'a, W, P, T> From<RegistrationInputs<'a, W, P, T>> for PendingRegistration<'a, W, P, T> {
+    fn from(inputs: RegistrationInputs<'a, W, P, T>) -> Self {
         Self(inputs)
     }
 }
 
-impl<I: Instruments> LanguageRegistration<I> for CapturingRegistrar {
+impl<I: Instruments, T: ryo_language::FileTrees> LanguageRegistration<I> for CapturingRegistrar<T> {
+    type Trees = T;
+    fn trees(&self) -> &T {
+        &self.trees
+    }
     type Table = SymbolTableService;
     fn symbol_table(&self) -> Self::Table {
         SymbolTableService
     }
     type Registered = String;
     type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D, SymbolTableService>, P>
+        = PendingRegistration<'a, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
     where
         Self: 'a,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -221,8 +226,8 @@ impl<I: Instruments> LanguageRegistration<I> for CapturingRegistrar {
         P: ryo_language::connection::concepts::manifest::interface::ProjectEngine + 'static;
 }
 
-impl<I: Instruments, F, P, D> ryo_language::RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D, SymbolTableService>, P>
+impl<I: Instruments, F, P, D, T: ryo_language::FileTrees> ryo_language::RegistrationServicePort
+    for PendingRegistration<'_, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_language::Dictionaries<Instruments = I>,
@@ -364,16 +369,14 @@ pub(super) fn all_columns_demand(relation: Relation) -> Demand {
 }
 
 /// Walks all inputs for a single catalog relation fixture and checks decoded rows cell-for-cell.
-fn check_one_catalog_relation<I>(
-    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
-    reader: &mut dyn ryo_language::NumberedReader<Instruments = I>,
-    tree: &mut FileTree<I>,
+fn check_one_catalog_relation(
+    language: &crate::support::contract::FixtureLanguage,
+    reader: &mut dyn ryo_language::NumberedReader,
+
     symbols: &mut Symbols,
     relations_dir: &Path,
     item: super::relations::RelationFixture,
-) where
-    I: Instruments,
-{
+) {
     let walk = language.walk();
     let vocabulary = walk.vocabulary();
     let unknowns = walk.unknown_reasons();
@@ -413,7 +416,7 @@ fn check_one_catalog_relation<I>(
             notes: NoteRequest::Unwanted,
             words: WordRequest::Wanted,
         };
-        let visited = reader.visit(request, tree, symbols, &mut |file, visit_syms| {
+        let visited = reader.visit(request, symbols, &mut |file, visit_syms| {
             let dfs_map = dfs_order_map(file.tree);
             if let Some(native) = tree_rel {
                 let view = TreeView {
@@ -466,13 +469,12 @@ use super::contract::normalize_rows;
 
 /// Verifies every catalog relation Python answers cell-for-cell against its `expected.rs`.
 fn check_catalog_relation_fixtures(
-    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage,
     relations_dir: &Path,
 ) {
     let walk = language.walk();
     let all = CatalogService.all();
     let mut reader = walk.open();
-    let mut tree = language.tree();
     let mut symbols = Symbols::default();
 
     let fixtures = catalog_fixtures();
@@ -494,20 +496,13 @@ fn check_catalog_relation_fixtures(
     );
 
     for item in fixtures {
-        check_one_catalog_relation(
-            language,
-            &mut *reader,
-            &mut tree,
-            &mut symbols,
-            relations_dir,
-            item,
-        );
+        check_one_catalog_relation(language, &mut *reader, &mut symbols, relations_dir, item);
     }
 }
 
 /// Verifies Python's named relation `indent-region` cell-for-cell against `indent_region/expected.rs`.
 fn check_indent_region_fixture(
-    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage,
     relations_dir: &Path,
 ) {
     let shown = "indent_region/input.py";
@@ -524,14 +519,13 @@ fn check_indent_region_fixture(
 
 /// Decodes the production named relation with the same column and DFS mapping as conformance.
 pub(super) fn read_indent_region_fixture(
-    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage,
     shown: &str,
     indent_bytes: &[u8],
 ) -> Result<Vec<Vec<Cell>>, String> {
     let walk = language.walk();
     let unknowns = walk.unknown_reasons();
     let mut reader = walk.open();
-    let mut tree = language.tree();
     let mut symbols = Symbols::default();
 
     let named_decls: &[FileRelation] = walk.named_declarations();
@@ -562,36 +556,31 @@ pub(super) fn read_indent_region_fixture(
         words: WordRequest::Wanted,
     };
     let mut actual_rows: Vec<Vec<Cell>> = Vec::new();
-    let visited = reader.visit(
-        request,
-        &mut tree,
-        &mut symbols,
-        &mut |file, _visit_symbols| {
-            let dfs_map = dfs_order_map(file.tree);
-            let mut sink = ColumnSink::default();
-            let mut sinks: [&mut dyn TableFill; 1] = [&mut sink];
-            let req = NamedRequest {
-                relations: &[indent_decl],
-                words: file.named_words,
-            };
-            let results = file.facts.named(req, &mut sinks);
-            assert_eq!(results.len(), 1_usize, "expected one named relation result");
-            assert!(
-                matches!(results.first(), Some(Ok(FileRows::Complete))),
-                "indent-region named fill must complete: {results:?}"
-            );
-            let lookup = &*file.named_words;
-            let decoded = reading(
-                &sink.columns,
-                &col_kinds,
-                lookup,
-                indent_bytes,
-                shown,
-                unknowns,
-            );
-            actual_rows = remap_nodes(decoded, &dfs_map);
-        },
-    );
+    let visited = reader.visit(request, &mut symbols, &mut |file, _visit_symbols| {
+        let dfs_map = dfs_order_map(file.tree);
+        let mut sink = ColumnSink::default();
+        let mut sinks: [&mut dyn TableFill; 1] = [&mut sink];
+        let req = NamedRequest {
+            relations: &[indent_decl],
+            words: file.named_words,
+        };
+        let results = file.facts.named(req, &mut sinks);
+        assert_eq!(results.len(), 1_usize, "expected one named relation result");
+        assert!(
+            matches!(results.first(), Some(Ok(FileRows::Complete))),
+            "indent-region named fill must complete: {results:?}"
+        );
+        let lookup = &*file.named_words;
+        let decoded = reading(
+            &sink.columns,
+            &col_kinds,
+            lookup,
+            indent_bytes,
+            shown,
+            unknowns,
+        );
+        actual_rows = remap_nodes(decoded, &dfs_map);
+    });
     visited.map_err(|error| format!("indent_region walk failed: {error:?}"))?;
     actual_rows.sort();
     Ok(actual_rows)
@@ -826,7 +815,7 @@ pub(super) struct LoadedManifestCase {
 
 /// Prepare project inputs and notes in the same order as the fixture files.
 fn load_manifest_case(
-    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage,
     raw_files: &[(String, Vec<u8>)],
 ) -> LoadedManifestCase {
     let project_engine = language.project();
@@ -841,7 +830,6 @@ fn load_manifest_case(
     let mut manifests = Vec::new();
     let mut notes = Vec::new();
     let mut reader = walk.open();
-    let mut tree = language.tree();
     let mut symbols = Symbols::default();
 
     for (idx, (rel_path, bytes)) in raw_files.iter().enumerate() {
@@ -868,7 +856,7 @@ fn load_manifest_case(
                 notes: NoteRequest::Wanted,
                 words: WordRequest::Wanted,
             };
-            let visited = reader.visit(req, &mut tree, &mut symbols, &mut |file, _symbols| {
+            let visited = reader.visit(req, &mut symbols, &mut |file, _symbols| {
                 note = file.notes.clone();
             });
             assert!(visited.is_ok(), "workspace file {rel_path} walk failed");
@@ -885,7 +873,7 @@ fn load_manifest_case(
 
 /// Load and check every project input before the selected operation.
 pub(super) fn load_replay_manifest(
-    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage,
     capture: &ryo_replay::Capture,
     folder: &str,
 ) -> Result<LoadedManifestCase, String> {
@@ -912,7 +900,7 @@ fn workspace_scope() -> ProjectSearchScope {
 /// Verifies `tests/fixtures/manifests/workspace` emits exact decoded rows for all 7 non-diagnostic
 /// project relations.
 fn check_workspace_manifest_fixture(
-    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage,
     fixtures: &Path,
     manifest_relations: &[Relation],
 ) {
@@ -959,7 +947,7 @@ fn check_workspace_manifest_fixture(
 
 /// Verifies `tests/fixtures/manifests/invalid-project` emits exact decoded `ManifestDiagnostic` rows.
 fn check_invalid_manifest_fixture(
-    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage,
     fixtures: &Path,
 ) {
     let project_engine = language.project();
@@ -1030,10 +1018,7 @@ fn check_invalid_manifest_fixture(
 }
 
 /// Verifies all 8 project/manifest relations against `tests/fixtures/manifests/{workspace,invalid-project}`.
-fn check_manifest_fixtures(
-    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
-    fixtures: &Path,
-) {
+fn check_manifest_fixtures(language: &crate::support::contract::FixtureLanguage, fixtures: &Path) {
     let project_engine = language.project();
     let manifest_relations = [
         Relation::AnalyzedSource,
@@ -1107,7 +1092,10 @@ fn check_public_api_and_settings() {
         }
     }
 
-    let mut registrar = CapturingRegistrar::default();
+    let mut registrar = CapturingRegistrar {
+        trees: ryo_language::testing::trees::factory::new(QuietKit),
+        names: Vec::new(),
+    };
     let reg1 = ryo_python::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
@@ -1153,7 +1141,7 @@ fn check_public_api_and_settings() {
 
 /// Runs the conformance suite against `language` and `manifest_dir`.
 pub(crate) fn conformance(
-    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage,
     manifest_dir: &str,
 ) {
     let fixtures = Path::new(manifest_dir).join("tests/fixtures");
@@ -1176,7 +1164,6 @@ pub(crate) fn conformance(
     );
     let render_cap = ryo_language::check_render_capability(
         language,
-        language.tree(),
         SourcePath::from("probe.py"),
         ByteSlice::from(b"x = 1\n".as_slice()),
         ryo_language::RenderSupport::Supported,
@@ -1250,7 +1237,7 @@ fn manifest_row(
 
 /// Run one requested relation through the public project port and decode every emitted cell.
 pub(super) fn replay_manifest(
-    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage,
     loaded: &LoadedManifestCase,
     folder: &str,
     relation: Relation,

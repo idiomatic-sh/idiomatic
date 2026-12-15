@@ -6,8 +6,7 @@ use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::walk::interface::SyntaxOutboundPort;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
-pub(crate) fn linked()
--> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
+pub(crate) fn linked() -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError> {
     let kit = QuietKit;
     let dependencies = ryo_language::ProjectDependencies {
         files: ryo_language::factory::new(kit).files(),
@@ -18,7 +17,10 @@ pub(crate) fn linked()
         kit,
         dependencies,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        &mut ryo_language::OrdinaryRegistration(
+            ryo_language::SymbolTableService,
+            ryo_language::testing::trees::factory::new(kit),
+        ),
     )
 }
 

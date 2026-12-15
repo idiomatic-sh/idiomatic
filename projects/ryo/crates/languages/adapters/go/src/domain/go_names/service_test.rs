@@ -64,7 +64,7 @@ fn succeeds() {
 fn check(service: &impl GoNamesServicePort) {
     let source = b"// Package p\npackage p\nimport f \"fmt\"\nfunc run(x int) { f.Print(x) }\n";
     let table = tree_of(source);
-    let tree = walked(&table, source);
+    let tree = walked(table.as_ref(), source);
     let node = |kind, index| position(&tree, Kind::Node(kind), index);
     let seeded = seeded(["f", "fmt", "f.Print", "x", " Package p"]);
     let [alias, path, callee, argument, comment] = seeded.1;

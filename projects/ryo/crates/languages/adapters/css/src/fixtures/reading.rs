@@ -79,7 +79,7 @@ pub(crate) fn file_reader<'worker, 'f, I, V>(
 ) -> V::Reader<'worker, 'f>
 where
     I: Instruments,
-    V: crate::domain::file_view::interface::FileViewServicePort<I>,
+    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
 {
     V::Reader::from((worker, scratch))
 }

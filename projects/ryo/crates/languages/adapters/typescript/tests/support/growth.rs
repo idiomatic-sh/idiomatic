@@ -4,8 +4,8 @@ use super::contract::{QuietKit, all_columns};
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, Coverage, FactAnswer, FieldRequest, FileId,
-    LanguageConnection, LanguageNaming, NoteRequest, Relation, SourcePath, Symbols, TreeRead as _,
-    VisitRequest, WalkRequest, WordRequest,
+    LanguageConnection, LanguageNaming, NoteRequest, Relation, SourcePath, Symbols, VisitRequest,
+    WalkRequest, WordRequest,
 };
 use std::fmt::Write as _;
 
@@ -30,10 +30,7 @@ pub(crate) fn generated_module(count: usize) -> String {
 }
 
 /// Counts total rows written across all non-tree, non-error answered relations plus element count.
-fn measure_size(
-    linked: &LanguageConnection<QuietKit>,
-    count: usize,
-) -> Result<(usize, usize), String> {
+fn measure_size(linked: &LanguageConnection, count: usize) -> Result<(usize, usize), String> {
     let source = generated_module(count);
     let walk = linked.walk();
     let answered: Vec<Relation> = CatalogService
@@ -53,7 +50,7 @@ fn measure_size(
         })
         .collect();
     let mut reader = walk.open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
     let visit = VisitRequest {
@@ -70,8 +67,8 @@ fn measure_size(
     let mut total_rows = 0_usize;
     let mut elements = 0_usize;
     reader
-        .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
-            elements = usize::from(file.tree.element_count());
+        .visit(visit, &mut symbols, &mut |file, _syms| {
+            elements = usize::from(ryo_language::FileSummary::from(file.tree).elements);
             for &rel in &answered {
                 sink.recycle();
                 let demand = all_columns(CatalogService.kinds(rel).len());

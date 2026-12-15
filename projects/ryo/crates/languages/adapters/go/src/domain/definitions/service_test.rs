@@ -12,7 +12,7 @@ use crate::domain::syntax::interface::Output as _;
 use crate::domain::syntax::service::kinds;
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{ByteSlice, Count, FileId, Offset, Position, finished, writer};
+use ryo_language::{ByteSlice, Count, FileId, Offset, Position};
 
 type Input = Node;
 type Value = DeclarationShape;
@@ -40,14 +40,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(node: Input) -> Value {
-    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut builder = writer(&mut table, Count::from(kinds().count()));
+    let mut table =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = ryo_language::TreeRead::writer(&mut table, Count::from(kinds().count()));
     let mut out = GoTreeWriter {
-        builder: &mut builder,
+        builder: &mut *builder,
     };
     out.enter(Kind::Node(node), Offset::from(0_u32));
     out.leave(Offset::from(0_u32));
-    let built = finished(&mut builder);
+    let built = ryo_language::TreeRead::finished(builder).as_ref();
     let tree = WalkedTree {
         table: built,
         source: ByteSlice::from(b"".as_slice()),

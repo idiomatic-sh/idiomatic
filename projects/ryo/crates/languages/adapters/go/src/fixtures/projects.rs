@@ -191,10 +191,8 @@ struct NoteCapture<'a, W> {
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
     for NoteCapture<'_, W>
 {
-    fn visit<'file>(
-        &mut self,
-        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-    ) where
+    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
@@ -218,8 +216,8 @@ where
     }
     let mut scratch = W::Scratch::default();
     let mut file_tree =
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let tree = ryo_language::TreeRead::writer(&mut file_tree, W::KIND_COUNT);
     let mut capture = NoteCapture {
         worker: walker,
         notes: Bytes::default(),
@@ -230,8 +228,8 @@ where
         source: ByteSlice::from(text.as_bytes()),
         fields: FieldRequest::Unwanted,
     };
-    let result = ryo_language::walk::factory::new(walker, &mut tree, &mut scratch, &mut capture)
-        .walk(request);
+    let result =
+        ryo_language::walk::factory::new(walker, tree, &mut scratch, &mut capture).walk(request);
     match result {
         Ok(()) => capture.notes,
         Err(_) => Bytes::default(),

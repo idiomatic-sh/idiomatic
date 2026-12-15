@@ -10,9 +10,7 @@ use crate::domain::standard_library::types::{PythonMajor, PythonMinor, TargetVer
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::syntax_files::with_file;
 use ryo_language::{Count, FieldCode, Flag, Position};
-use ryo_language::{
-    Instruments, MeasurementCount, OutcomeName, PointName, name_literal, position_from_le_bytes,
-};
+use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName};
 use std::cell::RefCell;
 use std::sync::{
     Arc,
@@ -95,16 +93,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Input::Traverse,
         expect: Expect::Value(Value::Annotation([
             EvaluationRow {
-                id: position_from_le_bytes(3_u32.to_le_bytes()),
-                root: position_from_le_bytes(3_u32.to_le_bytes()),
-                evaluation: name_literal(b"eager"),
-                mode: name_literal(b"eager"),
+                id: Position(3_u32),
+                root: Position(3_u32),
+                evaluation: ryo_language::NameText("eager"),
+                mode: ryo_language::NameText("eager"),
             },
             EvaluationRow {
-                id: position_from_le_bytes(7_u32.to_le_bytes()),
-                root: position_from_le_bytes(3_u32.to_le_bytes()),
-                evaluation: name_literal(b"eager"),
-                mode: name_literal(b"eager"),
+                id: Position(7_u32),
+                root: Position(3_u32),
+                evaluation: ryo_language::NameText("eager"),
+                mode: ryo_language::NameText("eager"),
             },
         ])),
     },
@@ -135,7 +133,11 @@ fn check(service: &impl AnnotationEvaluationServicePort) {
         source,
         ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
     );
-    let fixture = crate::fixtures::syntax_files::SyntaxFixture::new(source, parsed.syntax());
+    let fixture = crate::fixtures::syntax_files::SyntaxFixture::new(
+        source,
+        parsed.syntax(),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+    );
     let file = fixture.file();
     let eager = Target {
         future: PostponeFuture::Disabled,
@@ -155,8 +157,8 @@ fn check(service: &impl AnnotationEvaluationServicePort) {
     let expected = [3, 7].map(|id| EvaluationRow {
         id: Position::from(id),
         root: Position::from(3),
-        evaluation: name_literal(b"eager"),
-        mode: name_literal(b"eager"),
+        evaluation: ryo_language::NameText("eager"),
+        mode: ryo_language::NameText("eager"),
     });
     let mut scratch = super::types::AnnotationScratch::default();
     assert_eq!(

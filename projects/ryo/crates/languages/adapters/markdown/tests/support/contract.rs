@@ -5,9 +5,9 @@ use super::tables_fake::ColumnSink;
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
     CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Demand, Dictionary,
-    FileTree, Flag, Instruments, Integer, KindBits, LanguageConnection, MeasurementCount, NO_FILE,
-    NO_SPAN, NO_SYMBOL, Offset, OutcomeName, PointName, Position, Symbol, Terms as _, TermsService,
-    TextCarriage, TextId, TreeRead as _, UnknownName, Value,
+    FileColumns, Flag, Instruments, Integer, KindBits, LanguageConnection, MeasurementCount,
+    NO_FILE, NO_SYMBOL, Offset, OutcomeName, PointName, Position, Symbol, Terms as _, TermsService,
+    TextCarriage, TextId, UnknownName, Value,
 };
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -142,7 +142,7 @@ pub(crate) struct Count(pub(crate) i64);
 /// Node position constructor for fixture `expected.rs` files.
 #[must_use = "constructs an expected node position"]
 pub(crate) const fn node(place: u32) -> Position {
-    ryo_language::position_from_le_bytes(place.to_le_bytes())
+    Position(place)
 }
 
 /// Symbol text constructor for fixture `expected.rs` files.
@@ -377,7 +377,7 @@ fn decode_word(
             }
         }
         Value::Span(span_val) => {
-            if span_val == NO_SPAN {
+            if span_val == ryo_language::ByteSpan::NO_SPAN {
                 Cell::Unlocated
             } else {
                 Cell::Span(
@@ -446,15 +446,15 @@ pub(crate) fn load_unreachable_kinds(fixtures_root: &Path) -> Result<BTreeSet<St
 
 /// Records every spelled kind present in `tree` into `seen`.
 pub(crate) fn record_spelled_kinds(
-    linked: &LanguageConnection<impl Instruments>,
-    tree: &FileTree<impl Instruments>,
+    linked: &LanguageConnection,
+    tree: &FileColumns,
     seen: &mut BTreeSet<u16>,
 ) {
     let walk = linked.walk();
-    let total = usize::from(tree.element_count());
+    let total = usize::from(ryo_language::FileSummary::from(tree).elements);
     for raw in 0..total {
         let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-        let bits = tree.kind_of(pos);
+        let bits = ryo_language::Element::from((tree, pos)).kind;
         if walk.spells(bits) == TextCarriage::Carries {
             let _: bool = seen.insert(u16::from(bits));
         }
@@ -463,7 +463,7 @@ pub(crate) fn record_spelled_kinds(
 
 /// Verifies every spelled grammar kind was observed or listed in `unreachable_kinds.tsv`.
 pub(crate) fn verify_spelled_kind_coverage(
-    linked: &LanguageConnection<impl Instruments>,
+    linked: &LanguageConnection,
     seen: &BTreeSet<u16>,
     exempt: &BTreeSet<String>,
 ) {
@@ -486,7 +486,7 @@ pub(crate) fn verify_spelled_kind_coverage(
 }
 
 /// Build the provider with the same instrumentation for files and dictionaries.
-pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection<I>, ryo_language::FixedNamesError>
+pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection, ryo_language::FixedNamesError>
 where
     I: Instruments,
 {
@@ -496,10 +496,13 @@ where
     };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
     ryo_markdown::factory::new(
-        kit,
+        kit.clone(),
         dependencies,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        &mut ryo_language::OrdinaryRegistration(
+            ryo_language::SymbolTableService,
+            ryo_language::testing::trees::factory::new(kit),
+        ),
     )
 }
 

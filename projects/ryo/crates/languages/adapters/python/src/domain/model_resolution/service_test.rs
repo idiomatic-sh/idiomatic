@@ -53,7 +53,7 @@ fn subject(source: Input) -> Value {
     let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let mut answer = None;
     viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
+        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
         source,
         ryo_language::file_id_from_le_bytes((0_u32).to_le_bytes()),
         &mut |view| {
@@ -79,7 +79,7 @@ fn subject(source: Input) -> Value {
 /// Exercise the production port against a parsed module with known bindings.
 fn check(service: &impl ModelResolutionServicePort) {
     use crate::outbound::syntax::fixtures::model_view::{IndexedModel, module};
-    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
     let parsed = module(crate::fixtures::contracts::REBIND, fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, ryo_language::FileId::from(0));

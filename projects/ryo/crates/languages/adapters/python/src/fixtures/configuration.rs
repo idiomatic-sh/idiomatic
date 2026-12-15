@@ -50,10 +50,7 @@ fn declared_target(text: &str) -> Result<Option<String>, String> {
 }
 
 /// Construct the language for a validated target.
-fn configured<I>(
-    target: PythonTargetVersion,
-    instruments: I,
-) -> Result<ConfiguredFixture<I>, String>
+fn configured<I>(target: PythonTargetVersion, instruments: I) -> Result<ConfiguredFixture, String>
 where
     I: Instruments,
 {
@@ -64,10 +61,13 @@ where
     };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(instruments.clone());
     let language = crate::factory::new(
-        instruments,
+        instruments.clone(),
         dependencies,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        &mut ryo_language::OrdinaryRegistration(
+            ryo_language::SymbolTableService,
+            ryo_language::testing::trees::factory::new(instruments),
+        ),
         settings,
     )
     .map_err(|error| format!("failed to link configured Python target: {error}"))?;
@@ -79,7 +79,7 @@ where
 /// # Errors
 ///
 /// Returns the malformed declaration, unsupported target, or link error.
-pub(crate) fn select<I>(text: &str, instruments: I) -> Result<SelectedFixture<I>, String>
+pub(crate) fn select<I>(text: &str, instruments: I) -> Result<SelectedFixture, String>
 where
     I: Instruments,
 {

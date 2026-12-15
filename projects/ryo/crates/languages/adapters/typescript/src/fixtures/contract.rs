@@ -114,20 +114,15 @@ pub(crate) struct Reading {
 }
 
 /// Run a relation on an already linked worker with separately instrumented tree storage.
-pub(crate) struct RelationProbe<I> {
+pub(crate) struct RelationProbe {
     /// The worker chosen at the test edge.
-    language: ryo_language::LanguageConnection<I>,
-    /// Tree construction with its own recorder.
-    trees: ryo_language::FileTreeFactory<I>,
+    language: ryo_language::LanguageConnection,
 }
 
-impl<I: Instruments> RelationProbe<I> {
+impl RelationProbe {
     /// Bind worker and storage before selecting any input.
-    pub(crate) fn new(
-        language: ryo_language::LanguageConnection<I>,
-        trees: ryo_language::FileTreeFactory<I>,
-    ) -> Self {
-        Self { language, trees }
+    pub(crate) fn new(language: ryo_language::LanguageConnection) -> Self {
+        Self { language }
     }
 
     /// Walks `source` as `path` through `language` and fills relation `R` into a column sink.
@@ -150,7 +145,7 @@ impl<I: Instruments> RelationProbe<I> {
             ryo_language::Coverage::Answers
         );
         let mut reader = walk.open();
-        let mut tree = ryo_language::FileTrees::empty(&self.trees);
+
         let mut symbols = Symbols::default();
         let relation = R::relation();
         let kinds = CatalogService.kinds(relation);
@@ -171,7 +166,7 @@ impl<I: Instruments> RelationProbe<I> {
             words: WordRequest::Wanted,
         };
         let mut summary = None;
-        reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
+        reader.visit(request, &mut symbols, &mut |file, _symbols| {
             let mut sink = ColumnSink::default();
             let words: &mut Dictionary = file.fact_words;
             let answer = file.facts.fill(relation, &demand, words, &mut sink);

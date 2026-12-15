@@ -33,7 +33,7 @@ fn succeeds() {
 fn subject(source: Input) -> Value {
     let service = super::factory::new(QuietKit);
     let table = tree_of(source);
-    let tree = walked(&table, source);
+    let tree = walked(table.as_ref(), source);
     let literal = position(&tree, Kind::Node(Node::BasicLit), 0);
     service.string_token(&tree, literal).is_some()
 }
@@ -41,7 +41,7 @@ fn subject(source: Input) -> Value {
 fn check(service: &impl StringTokenServicePort) {
     let source = b"package p\nvar s, n = `raw`, 2\n";
     let table = tree_of(source);
-    let tree = walked(&table, source);
+    let tree = walked(table.as_ref(), source);
     let literal = position(&tree, Kind::Node(Node::BasicLit), 0);
     let number = position(&tree, Kind::Node(Node::BasicLit), 1);
     let token = position(&tree, Kind::Token(Token::String), 0);

@@ -16,7 +16,7 @@ use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
     FileRelation, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition, Relation,
-    SourcePath, TextCarriage, WalkError, WalkRequest, writer,
+    SourcePath, TextCarriage, WalkError, WalkRequest,
 };
 
 /// Scenarios exercised against `WalkUseCase` and `Fillers`.
@@ -180,8 +180,8 @@ where
     };
     let mut scratch = MarkdownScratch::default();
     let mut file_tree =
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut tree = writer(&mut file_tree, Count::from(kinds().count()));
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let tree = ryo_language::TreeRead::writer(&mut file_tree, Count::from(kinds().count()));
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
         unknown: FileRelation {
@@ -190,7 +190,7 @@ where
         },
         unsupported: Flag::Lowered,
     };
-    ryo_language::walk::factory::new(instance, &mut tree, &mut scratch, &mut visitor)
+    ryo_language::walk::factory::new(instance, &mut *tree, &mut scratch, &mut visitor)
         .walk(request)?;
     Ok(if visitor.unsupported == Flag::Raised {
         "unsupported"
@@ -307,10 +307,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::DeclinesNonMarkdown => {
             let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
             let mut reader = linked.walk().open();
-            let (mut tree, mut symbols) = (
-                ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
-                ryo_language::Symbols::default(),
-            );
+            let mut symbols = ryo_language::Symbols::default();
             reader.visit(
                 ryo_language::VisitRequest {
                     request: WalkRequest {
@@ -323,7 +320,6 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                     notes: NoteRequest::Unwanted,
                     words: ryo_language::WordRequest::Unwanted,
                 },
-                &mut tree,
                 &mut symbols,
                 &mut |_, _| {},
             )?;

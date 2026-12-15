@@ -50,7 +50,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Emits scope rows via `LexicalFactsService::scope_rows` and returns their count.
 fn subject(source: Input) -> usize {
-    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut count = 0_usize;
     viewed(&mut fixture, source, FileId::from(0_u32), &mut |view| {
         let mut sink = ScopeSink::default();
@@ -130,7 +130,7 @@ fn local_name(
 
 /// Check the second definition, its predecessor and the read following both assignments.
 fn check(service: &impl LexicalFactsServicePort) {
-    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
     let parsed = module(REBIND, fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, FileId::from(0));
@@ -277,7 +277,7 @@ fn unknown_path_in_the_qualified_name_reader() {
         &ryo_language::testing::dictionaries::factory::new(point.storage()),
         &ryo_language::FrozenDictionary::default(),
     );
-    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
     let parsed = module("ExceptionGroup\ndynamic\n", fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, FileId::from(0));
@@ -299,7 +299,7 @@ fn single_resolution_works_before_the_resolution_pass() {
         NodeService,
         &crate::factory::model_lookups(ModelLexicalService, QuietKit),
     );
-    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
     let parsed = module(REBIND, fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, FileId::from(0));

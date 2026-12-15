@@ -85,14 +85,20 @@ fn expected_projection() -> Projected<ryo_language::RawFormatFieldRow> {
 /// Check the worker projection on a single string expression.
 fn check(service: &impl RawFormatServicePort) {
     use crate::fixtures::syntax_files::{SyntaxFixture, literal_id};
-    use ryo_language::TreeRead as _;
+
     let expected = expected_projection();
     let source = crate::fixtures::syntax_files::PERCENT_LITERAL;
     let parsed = ruff_python_parser::parse_unchecked(
         source,
         ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
     );
-    let fixture = SyntaxFixture::new(source, parsed.syntax());
+    let fixture = SyntaxFixture::new(
+        source,
+        parsed.syntax(),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+            crate::fixtures::contract::QuietKit,
+        )),
+    );
     let file = fixture.file();
     let id = literal_id(&file);
 
@@ -100,7 +106,10 @@ fn check(service: &impl RawFormatServicePort) {
     let mut memo = crate::domain::model_names::types::FixedWords::default();
 
     let token = ryo_language::Position::from(
-        u32::try_from(usize::from(file.table.node_count())).expect("first token"),
+        u32::try_from(usize::from(
+            ryo_language::FileSummary::from(file.table).nodes,
+        ))
+        .expect("first token"),
     );
     assert_eq!(
         service.source_whole(file.completeness),
@@ -158,6 +167,10 @@ fn succeeds() {
         )],
     );
     check(&super::factory::new(
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+            crate::fixtures::contract::QuietKit,
+        ))
+        .clone(),
         crate::fixtures::contracts::spelling(),
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,

@@ -37,6 +37,10 @@ where
         walk: crate::factory::build_worker(
             worker.clone(),
             ryo_language::testing::dictionaries::factory::new(worker),
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                storage.clone(),
+            ))
+            .clone(),
             language,
         ),
         storage,
@@ -79,7 +83,7 @@ pub(crate) fn file_reader<'worker, 'f, I, V>(
 ) -> V::Reader<'worker, 'f>
 where
     I: Instruments,
-    V: crate::domain::file_view::interface::FileViewServicePort<I>,
+    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
 {
     V::Reader::from((worker, scratch))
 }

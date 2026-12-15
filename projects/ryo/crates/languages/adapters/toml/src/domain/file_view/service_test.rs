@@ -9,10 +9,10 @@ use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
+use ryo_language::ByteSpan;
 use ryo_language::{
     ByteSlice, Count, FileId, FrozenDictionary, NameText, Offset, Position, TreeWrite as _,
 };
-use ryo_language::{ByteSpan, writer};
 
 /// Scenarios exercising `FileViewService`.
 #[derive(Clone, Copy, Debug)]
@@ -55,9 +55,10 @@ fn subject(scenario: Input) -> Value {
     );
     match scenario {
         Scenario::RecordAndDecode => {
-            let mut file_tree =
-                ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-            let mut writer = writer(&mut file_tree, Count::from(32_usize));
+            let mut file_tree = ryo_language::FileTrees::empty(
+                &ryo_language::testing::trees::factory::new(QuietKit),
+            );
+            let writer = ryo_language::TreeRead::writer(&mut file_tree, Count::from(32_usize));
             writer.enter_node(
                 kind_bits(Kind::Node(Node::Toml)),
                 field_bits(Field::None),
@@ -70,7 +71,7 @@ fn subject(scenario: Input) -> Value {
                 Offset::from(6_u32),
             );
             writer.leave_node(Offset::from(6_u32));
-            let table = ryo_language::finished(&mut writer);
+            let table = ryo_language::TreeRead::finished(writer).as_ref();
             let mut decodings = Decodings::default();
             service.record(
                 &mut decodings,
@@ -103,16 +104,17 @@ fn subject(scenario: Input) -> Value {
 }
 
 /// Check the open view, decoded text and relation cells with independent source bytes.
-fn check<I>(service: &impl FileViewServicePort<I>, storage: I)
+fn check<I>(service: &impl FileViewServicePort<Instruments = I>, storage: I)
 where
     I: ryo_language::Instruments + std::fmt::Debug,
 {
     let raw = r#""a\nb""#;
     let decoded_text = "a\nb";
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(storage.clone()));
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+        storage.clone(),
+    ));
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
-    let mut sink = writer(&mut tree, Count::from(32_usize));
+    let sink = ryo_language::TreeRead::writer(&mut tree, Count::from(32_usize));
     sink.enter_node(
         kind_bits(Kind::Node(Node::Toml)),
         field_bits(Field::None),
@@ -150,13 +152,13 @@ where
     };
     assert_eq!(
         crate::fixtures::reading::file_reader(service, &mut scratch)
-            .open(ryo_language::finished(&mut sink), &request)
+            .open(ryo_language::TreeRead::finished(sink).as_ref(), &request)
             .syntax
             .file,
         FileId::from(2_u32)
     );
     let syntax = &TomlSyntax {
-        table: &tree,
+        table: tree.as_ref(),
         text: request.source,
         file: request.file,
         decodings: &scratch.parser.decodings,

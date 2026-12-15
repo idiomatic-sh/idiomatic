@@ -77,7 +77,7 @@ fn reader(
 
 /// Queries `KeyedRowsService::scope_rows_of` for the module scope key.
 fn subject(source: Input) -> usize {
-    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut count = 0_usize;
     viewed(&mut fixture, source, FileId::from(0_u32), &mut |view| {
         let file_id = view.semantics(ModelPart::Lexical).file;
@@ -115,7 +115,7 @@ fn check_index(names: impl FindName + Clone + Send + Sync + 'static) {
     ));
     let service = reader(names, point.worker());
     viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
+        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
         "x = 1\ny = x\n",
         FileId::from(0_u32),
         &mut |view| {
@@ -154,7 +154,7 @@ fn check_index(names: impl FindName + Clone + Send + Sync + 'static) {
 
 /// Check the second definition, its predecessor and the read following both assignments.
 fn check(service: &impl KeyedRowsServicePort) {
-    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
     let parsed = module(REBIND, fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, FileId::from(0));

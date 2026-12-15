@@ -28,8 +28,7 @@ pub(crate) struct OpIndex(pub(crate) usize);
 pub(crate) struct TextBuffer(pub(crate) String);
 
 /// A walked file's syntax: its finished file tree, raw bytes, file identifier, and decoded tokens.
-#[derive(Debug)]
-#[derive(Clone,Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Syntax<'f> {
     /// The finished file tree.
     pub(crate) table: &'f FileColumns,
@@ -40,7 +39,6 @@ pub(crate) struct Syntax<'f> {
     /// What the library decoded of the file's tokens.
     pub(crate) decodings: &'f Decodings,
 }
-
 
 /// The per-file view lent to every CSS relation filler (`Fillers::File`).
 #[derive(Debug)]

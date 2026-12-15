@@ -169,7 +169,10 @@ impl<
         input: &WalkInput<'_>,
         future_annotations: FutureAnnotations,
         mut buffers: WalkBuffers,
-    ) -> ModuleWalkSetup<'b, 't, Tree, N, G> where Tree: ryo_language::TreeRead {
+    ) -> ModuleWalkSetup<'b, 't, Tree, N, G>
+    where
+        Tree: ryo_language::TreeRead,
+    {
         buffers.parents.clear();
         buffers.ends.clear();
         buffers.strings.clear();

@@ -13,7 +13,7 @@ use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::Written;
 use ryo_language::{
     ByteSlice, Count, FieldCode, FileId, Flag, FrozenDictionary, NameText, Offset, Position,
-    Symbol, TextBytes, TreeWrite as _, finished, writer,
+    Symbol, TextBytes, TreeWrite as _,
 };
 use ryo_language::{FileTrees as _, NodeId};
 use strum::EnumCount as _;
@@ -66,6 +66,8 @@ fn succeeds() {
         &super::factory::new(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+                .clone(),
             crate::domain::file_view::factory::new(
                 QuietKit,
                 ryo_language::testing::dictionaries::factory::new(QuietKit),
@@ -87,6 +89,10 @@ fn succeeds() {
                 &super::factory::new(
                     point.worker(),
                     ryo_language::testing::dictionaries::factory::new(point.worker()),
+                    ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                        point.worker(),
+                    ))
+                    .clone(),
                     crate::domain::file_view::factory::new(
                         point.worker(),
                         ryo_language::testing::dictionaries::factory::new(point.worker()),
@@ -103,6 +109,8 @@ fn succeeds() {
     let service = super::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
+            .clone(),
         crate::domain::file_view::factory::new(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
@@ -137,9 +145,10 @@ fn subject(
         end_of_name,
     }: Input,
 ) -> Value {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
-    let mut builder = writer(&mut tree, count);
+    let builder = ryo_language::TreeRead::writer(&mut tree, count);
     let field = FieldCode::from(0_u16);
     builder.enter_node(
         kind_bits(Kind::Node(Node::CallExpression)),
@@ -156,7 +165,7 @@ fn subject(
     }
     builder.leave_node(Offset::from(end_of_name + 15));
     let file = TypeScriptFile {
-        table: finished(&mut builder),
+        table: ryo_language::TreeRead::finished(builder).as_ref(),
         source: ByteSlice::from(source),
         file: FileId::from(0_u32),
         model: &mut ReadIndexes::default(),
@@ -172,12 +181,12 @@ fn subject(
 }
 
 /// Record the numeric value separately from the token's source spelling.
-fn literal<I>(table: &mut ryo_language::FileTree<I>) -> ryo_language::FileTreeWriter<'_, I>
+fn literal<T>(table: &mut T) -> &mut T
 where
-    I: ryo_language::Instruments,
+    T: ryo_language::TreeRead,
 {
     use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
-    let mut builder = writer(
+    let builder = ryo_language::TreeRead::writer(
         table,
         Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT),
     );
@@ -199,13 +208,13 @@ where
 {
     use crate::domain::syntax::{constants::NUMERIC_VALUE, types::Leaf};
     use ryo_language::ParameterKind;
-    let mut table = ryo_language::FileTreeFactory::new(storage.clone()).empty();
-    let mut builder = literal(&mut table);
+    let mut table = ryo_language::testing::trees::factory::new(storage.clone()).empty();
+    let builder = literal(&mut table);
     let literal_kind = Kind::Node(Node::Literal);
     let start = 0_u32.into();
     let end = 3_u32.into();
     let input = TypeScriptFile {
-        table: finished(&mut builder),
+        table: ryo_language::TreeRead::finished(builder).as_ref(),
         source: b"1_0".as_slice().into(),
         file: FileId::from(3_u32),
         model: &mut ReadIndexes::default(),

@@ -8,10 +8,10 @@ use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
 use ryo_language::ParseMemory as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
-    FactAnswer, FieldRequest, FileId, FileRows, FileTree, HeapBytes, LanguageConnection,
-    LanguageNaming, NamedRequest, NoteRequest, NumberedReader, ParseMemoryMultiplier,
-    ParseMemorySample, Relation, ScratchShrinkSample, SourcePath, Symbols, TableFill, VisitRequest,
-    WalkRequest, WordRequest, check_naming_routing, check_parse_memory_multiplier,
+    FactAnswer, FieldRequest, FileId, FileRows, HeapBytes, LanguageConnection, LanguageNaming,
+    NamedRequest, NoteRequest, NumberedReader, ParseMemoryMultiplier, ParseMemorySample, Relation,
+    ScratchShrinkSample, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest, WordRequest,
+    check_naming_routing, check_parse_memory_multiplier,
 };
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -87,7 +87,7 @@ fn rich_python(count: usize) -> String {
 }
 
 /// Collects all non-tree catalog relations answered by `linked`.
-fn non_tree_answered(linked: &LanguageConnection<super::contract::QuietKit>) -> Vec<Relation> {
+fn non_tree_answered(linked: &LanguageConnection) -> Vec<Relation> {
     let walk = linked.walk();
     CatalogService
         .all()
@@ -141,14 +141,14 @@ fn allocation_samples(fixtures_dir: &Path) -> Result<Vec<(String, Vec<u8>)>, Str
 fn walk_and_fill<R>(
     reader: &mut R,
     answered: &[Relation],
-    tree: &mut FileTree<super::contract::QuietKit>,
+
     symbols: &mut Symbols,
     sink: &mut ColumnSink,
     path: &str,
     source: &[u8],
 ) -> Result<usize, String>
 where
-    R: NumberedReader<Instruments = super::contract::QuietKit> + ?Sized,
+    R: NumberedReader + ?Sized,
 {
     let visit = VisitRequest {
         request: WalkRequest {
@@ -164,7 +164,7 @@ where
     let mut called = false;
     let mut rows_written = 0_usize;
     reader
-        .visit(visit, tree, symbols, &mut |file, _syms| {
+        .visit(visit, symbols, &mut |file, _syms| {
             called = true;
             for &rel in answered {
                 sink.recycle();
@@ -187,14 +187,12 @@ where
 /// `DiscardWriter`) vs full `WalkUseCase` comparison (REQ-LANGUAGES-4, decision 11):
 /// 3 paired warm-ups followed by two separate windows of 20 serial traversals per sample.
 fn paired_allocation_comparison(
-    linked: &LanguageConnection<super::contract::QuietKit>,
+    linked: &LanguageConnection,
     samples: &[(String, Vec<u8>)],
 ) -> Result<(), String> {
     let walk = linked.walk();
     let mut reader = walk.open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        super::contract::QuietKit,
-    ));
+
     let mut symbols = Symbols::default();
 
     for (name, bytes) in samples {
@@ -215,7 +213,7 @@ fn paired_allocation_comparison(
         let mut run_walk = || -> Result<(), String> {
             let mut visited = false;
             reader
-                .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+                .visit(visit, &mut symbols, &mut |file, _syms| {
                     visited = true;
                     let _tree = std::hint::black_box(file.tree);
                 })
@@ -298,8 +296,6 @@ fn paired_allocation_comparison(
 
 /// Reusable per-file walk buffers for single-relation column reuse probes.
 struct ReuseBuffers {
-    /// Reusable file tree arena.
-    tree: FileTree<super::contract::QuietKit>,
     /// Reusable symbol table arena.
     symbols: Symbols,
     /// Reusable column buffer pool.
@@ -307,9 +303,8 @@ struct ReuseBuffers {
 }
 impl ReuseBuffers {
     /// Open the worker buffers once outside the measurement loop.
-    fn new(trees: &impl ryo_language::FileTrees<Instruments = super::contract::QuietKit>) -> Self {
+    fn new() -> Self {
         Self {
-            tree: trees.empty(),
             symbols: Symbols::default(),
             sink: ColumnSink::default(),
         }
@@ -363,7 +358,7 @@ fn fill_one_relation<R>(
     probe: ProbeFile<'_>,
 ) -> Result<(usize, u64, u64, usize, bool), String>
 where
-    R: NumberedReader<Instruments = super::contract::QuietKit> + ?Sized,
+    R: NumberedReader + ?Sized,
 {
     let visit = VisitRequest {
         request: WalkRequest {
@@ -385,52 +380,46 @@ where
     let mut warm_fill_retained = 0_usize;
     let mut columns_reused = false;
     reader
-        .visit(
-            visit,
-            &mut bufs.tree,
-            &mut bufs.symbols,
-            &mut |file, _syms| {
-                called = true;
+        .visit(visit, &mut bufs.symbols, &mut |file, _syms| {
+            called = true;
+            bufs.sink.recycle();
+            let pooled = pooled_column_ptrs(&bufs.sink, width);
+            let before_cold = dhat::HeapStats::get();
+            let answer = file
+                .facts
+                .fill(rel, &demand, file.fact_words, &mut bufs.sink);
+            let after_cold = dhat::HeapStats::get();
+            assert!(
+                matches!(answer, FactAnswer::Answered(_)),
+                "column reuse fill did not answer {rel:?}: {answer:?}"
+            );
+            let cold_reused = columns_matched_pool(&bufs.sink, &pooled, width);
+            rows = bufs.sink.columns.first().map_or(0, Vec::len);
+            if probe.measure {
+                cold_fill_blocks = after_cold
+                    .total_blocks
+                    .saturating_sub(before_cold.total_blocks);
                 bufs.sink.recycle();
-                let pooled = pooled_column_ptrs(&bufs.sink, width);
-                let before_cold = dhat::HeapStats::get();
-                let answer = file
+                let warm_pooled = pooled_column_ptrs(&bufs.sink, width);
+                let before_warm = dhat::HeapStats::get();
+                let warm_answer = file
                     .facts
                     .fill(rel, &demand, file.fact_words, &mut bufs.sink);
-                let after_cold = dhat::HeapStats::get();
+                let after_warm = dhat::HeapStats::get();
                 assert!(
-                    matches!(answer, FactAnswer::Answered(_)),
-                    "column reuse fill did not answer {rel:?}: {answer:?}"
+                    matches!(warm_answer, FactAnswer::Answered(_)),
+                    "warm reuse fill did not answer {rel:?}: {warm_answer:?}"
                 );
-                let cold_reused = columns_matched_pool(&bufs.sink, &pooled, width);
-                rows = bufs.sink.columns.first().map_or(0, Vec::len);
-                if probe.measure {
-                    cold_fill_blocks = after_cold
-                        .total_blocks
-                        .saturating_sub(before_cold.total_blocks);
-                    bufs.sink.recycle();
-                    let warm_pooled = pooled_column_ptrs(&bufs.sink, width);
-                    let before_warm = dhat::HeapStats::get();
-                    let warm_answer =
-                        file.facts
-                            .fill(rel, &demand, file.fact_words, &mut bufs.sink);
-                    let after_warm = dhat::HeapStats::get();
-                    assert!(
-                        matches!(warm_answer, FactAnswer::Answered(_)),
-                        "warm reuse fill did not answer {rel:?}: {warm_answer:?}"
-                    );
-                    columns_reused =
-                        cold_reused && columns_matched_pool(&bufs.sink, &warm_pooled, width);
-                    warm_fill_blocks = after_warm
-                        .total_blocks
-                        .saturating_sub(before_warm.total_blocks);
-                    warm_fill_retained =
-                        after_warm.curr_bytes.saturating_sub(before_warm.curr_bytes);
-                } else {
-                    columns_reused = cold_reused;
-                }
-            },
-        )
+                columns_reused =
+                    cold_reused && columns_matched_pool(&bufs.sink, &warm_pooled, width);
+                warm_fill_blocks = after_warm
+                    .total_blocks
+                    .saturating_sub(before_warm.total_blocks);
+                warm_fill_retained = after_warm.curr_bytes.saturating_sub(before_warm.curr_bytes);
+            } else {
+                columns_reused = cold_reused;
+            }
+        })
         .map_err(|err| format!("reuse visit failed for {rel:?} ({}): {err:?}", probe.path))?;
     assert!(called, "reuse visit callback did not run for {rel:?}");
     Ok((
@@ -451,7 +440,7 @@ fn fill_one_indent_region<R>(
     probe: ProbeFile<'_>,
 ) -> Result<(usize, u64, usize), String>
 where
-    R: NumberedReader<Instruments = super::contract::QuietKit> + ?Sized,
+    R: NumberedReader + ?Sized,
 {
     let walk_req = WalkRequest {
         path: SourcePath::from(probe.path),
@@ -472,52 +461,47 @@ where
     let mut fill_retained = 0_usize;
     let mut columns_reused = false;
     reader
-        .visit(
-            visit,
-            &mut bufs.tree,
-            &mut bufs.symbols,
-            &mut |file, _syms| {
-                called = true;
+        .visit(visit, &mut bufs.symbols, &mut |file, _syms| {
+            called = true;
+            bufs.sink.recycle();
+            let pooled = pooled_column_ptrs(&bufs.sink, width);
+            let req = NamedRequest {
+                relations: named,
+                words: file.named_words,
+            };
+            let answers = file.facts.named(req, &mut [&mut bufs.sink]);
+            assert!(
+                matches!(answers.as_slice(), [Ok(FileRows::Complete)]),
+                "indent-region fill must return a single Ok(FileRows::Complete)"
+            );
+            let cold_reused = columns_matched_pool(&bufs.sink, &pooled, width);
+            if probe.measure {
                 bufs.sink.recycle();
-                let pooled = pooled_column_ptrs(&bufs.sink, width);
-                let req = NamedRequest {
+                let warm_pooled = pooled_column_ptrs(&bufs.sink, width);
+                let warm_req = NamedRequest {
                     relations: named,
                     words: file.named_words,
                 };
-                let answers = file.facts.named(req, &mut [&mut bufs.sink]);
+                let before_warm = dhat::HeapStats::get();
+                let warm_answers = file.facts.named(warm_req, &mut [&mut bufs.sink]);
+                let warm_complete = matches!(warm_answers.as_slice(), [Ok(FileRows::Complete)]);
+                drop(warm_answers);
+                let after_warm = dhat::HeapStats::get();
                 assert!(
-                    matches!(answers.as_slice(), [Ok(FileRows::Complete)]),
-                    "indent-region fill must return a single Ok(FileRows::Complete)"
+                    warm_complete,
+                    "warm indent-region fill must return a single Ok(FileRows::Complete)"
                 );
-                let cold_reused = columns_matched_pool(&bufs.sink, &pooled, width);
-                if probe.measure {
-                    bufs.sink.recycle();
-                    let warm_pooled = pooled_column_ptrs(&bufs.sink, width);
-                    let warm_req = NamedRequest {
-                        relations: named,
-                        words: file.named_words,
-                    };
-                    let before_warm = dhat::HeapStats::get();
-                    let warm_answers = file.facts.named(warm_req, &mut [&mut bufs.sink]);
-                    let warm_complete = matches!(warm_answers.as_slice(), [Ok(FileRows::Complete)]);
-                    drop(warm_answers);
-                    let after_warm = dhat::HeapStats::get();
-                    assert!(
-                        warm_complete,
-                        "warm indent-region fill must return a single Ok(FileRows::Complete)"
-                    );
-                    columns_reused =
-                        cold_reused && columns_matched_pool(&bufs.sink, &warm_pooled, width);
-                    fill_blocks = after_warm
-                        .total_blocks
-                        .saturating_sub(before_warm.total_blocks);
-                    fill_retained = after_warm.curr_bytes.saturating_sub(before_warm.curr_bytes);
-                } else {
-                    columns_reused = cold_reused;
-                }
-                rows = bufs.sink.columns.first().map_or(0, Vec::len);
-            },
-        )
+                columns_reused =
+                    cold_reused && columns_matched_pool(&bufs.sink, &warm_pooled, width);
+                fill_blocks = after_warm
+                    .total_blocks
+                    .saturating_sub(before_warm.total_blocks);
+                fill_retained = after_warm.curr_bytes.saturating_sub(before_warm.curr_bytes);
+            } else {
+                columns_reused = cold_reused;
+            }
+            rows = bufs.sink.columns.first().map_or(0, Vec::len);
+        })
         .map_err(|err| format!("indent-region reuse visit failed ({}): {err:?}", probe.path))?;
     assert!(called, "indent-region reuse callback did not run");
     if probe.measure {
@@ -532,12 +516,12 @@ where
 /// Negative control: a sink whose `take()` returns `Vec::new()` must allocate blocks on fill.
 fn check_non_reusing_negative_control<R>(
     reader: &mut R,
-    tree: &mut FileTree<super::contract::QuietKit>,
+
     symbols: &mut Symbols,
     source: &str,
 ) -> Result<(), String>
 where
-    R: NumberedReader<Instruments = super::contract::QuietKit> + ?Sized,
+    R: NumberedReader + ?Sized,
 {
     let demand = all_columns(Relation::Defines);
     let visit = VisitRequest {
@@ -555,7 +539,7 @@ where
     let mut control_blocks = 0_u64;
     let mut control_rows = 0_usize;
     reader
-        .visit(visit, tree, symbols, &mut |file, _syms| {
+        .visit(visit, symbols, &mut |file, _syms| {
             control_called = true;
             let mut non_reusing = NonReusingSink::default();
             let before = dhat::HeapStats::get();
@@ -595,7 +579,7 @@ fn check_catalog_column_reuse<R>(
     second_source: &str,
 ) -> Result<(), String>
 where
-    R: NumberedReader<Instruments = super::contract::QuietKit> + ?Sized,
+    R: NumberedReader + ?Sized,
 {
     let checked_relations = [
         Relation::Defines,
@@ -684,9 +668,7 @@ where
 /// Checks that filling a second, distinct file reuses every pooled column buffer with zero column
 /// reallocations and zero retained heap growth across catalog relations plus `indent-region`, and
 /// verifies a non-reusing sink allocates blocks.
-fn a_second_files_fill_allocates_no_column(
-    linked: &LanguageConnection<super::contract::QuietKit>,
-) -> Result<(), String> {
+fn a_second_files_fill_allocates_no_column(linked: &LanguageConnection) -> Result<(), String> {
     let walk = linked.walk();
     let decls = walk.named_declarations();
     let indent_decl = decls
@@ -699,9 +681,7 @@ fn a_second_files_fill_allocates_no_column(
     let second_source = rich_python(32);
 
     let mut reader = walk.open();
-    let mut bufs = ReuseBuffers::new(&ryo_language::FileTreeFactory::new(
-        super::contract::QuietKit,
-    ));
+    let mut bufs = ReuseBuffers::new();
 
     check_catalog_column_reuse(
         &mut *reader,
@@ -758,26 +738,19 @@ fn a_second_files_fill_allocates_no_column(
         "second file indent-region fill retained {indent_retained} bytes"
     );
 
-    check_non_reusing_negative_control(
-        &mut *reader,
-        &mut bufs.tree,
-        &mut bufs.symbols,
-        &second_source,
-    )?;
+    check_non_reusing_negative_control(&mut *reader, &mut bufs.symbols, &second_source)?;
     Ok(())
 }
 
 /// Checks that `TableFill::take` and `TableFill::column` are crossed once per requested column and
 /// never once per row (REQ-LANGUAGES-4).
 fn a_fill_crosses_once_per_column_and_never_per_row(
-    linked: &LanguageConnection<super::contract::QuietKit>,
+    linked: &LanguageConnection,
 ) -> Result<(), String> {
     let source = rich_python(40);
     let walk = linked.walk();
     let mut reader = walk.open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        super::contract::QuietKit,
-    ));
+
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
     let expected_cols = CatalogService.kinds(Relation::Defines).len();
@@ -795,7 +768,7 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
     };
     let mut called = false;
     reader
-        .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+        .visit(visit, &mut symbols, &mut |file, _syms| {
             called = true;
             sink.recycle();
             let answer = file
@@ -888,15 +861,12 @@ fn assert_leak_free_and_linear(
 const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 74;
 
 /// Enforces the uniform syntax-only parse-memory multiplier contract on a ~250 KB Python module.
-fn check_parse_memory_budget(language: &LanguageConnection<super::contract::QuietKit>) {
+fn check_parse_memory_budget(language: &LanguageConnection) {
     let source = rich_python(650);
     let report = {
         let _peak_profiler = dhat::Profiler::builder().testing().build();
         check_parse_memory_multiplier(
             language,
-            ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-                super::contract::QuietKit,
-            )),
             ParseMemorySample {
                 path: SourcePath::from("parse_memory.py"),
                 source: ByteSlice::from(source.as_bytes()),
@@ -915,14 +885,11 @@ fn check_parse_memory_budget(language: &LanguageConnection<super::contract::Quie
 const SCRATCH_SHRINK_MAX_RETAINED_BYTES: usize = 512 * 1024;
 
 /// Verifies the Shield C high-water scratch shrink contract and C2 naming routing contract.
-fn check_scratch_shrink_and_naming(language: &LanguageConnection<super::contract::QuietKit>) {
+fn check_scratch_shrink_and_naming(language: &LanguageConnection) {
     let large_source = rich_python(650);
     let tiny_source = b"def greet(name: str) -> str:\n    return name\n";
     let routing = check_naming_routing(
         language,
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-            super::contract::QuietKit,
-        )),
         SourcePath::from("routing.py"),
         SourcePath::from("routing.unknown"),
         ByteSlice::from(tiny_source.as_slice()),
@@ -933,20 +900,17 @@ fn check_scratch_shrink_and_naming(language: &LanguageConnection<super::contract
     );
     let report = {
         let _shrink_profiler = dhat::Profiler::builder().testing().build();
-        ryo_language::ParseMemoryService::new(
-            ryo_language::FileTreeFactory::new(super::contract::QuietKit),
-            &super::contract::QuietKit,
-        )
-        .check_scratch_high_water_shrink(
-            language,
-            ScratchShrinkSample {
-                path: SourcePath::from("shrink.py"),
-                large_source: ByteSlice::from(large_source.as_bytes()),
-                tiny_source: ByteSlice::from(tiny_source.as_slice()),
-                max_retained_bytes: HeapBytes::from(SCRATCH_SHRINK_MAX_RETAINED_BYTES),
-            },
-            || HeapBytes::from(dhat::HeapStats::get().curr_bytes),
-        )
+        ryo_language::ParseMemoryService::new(&super::contract::QuietKit)
+            .check_scratch_high_water_shrink(
+                language,
+                ScratchShrinkSample {
+                    path: SourcePath::from("shrink.py"),
+                    large_source: ByteSlice::from(large_source.as_bytes()),
+                    tiny_source: ByteSlice::from(tiny_source.as_slice()),
+                    max_retained_bytes: HeapBytes::from(SCRATCH_SHRINK_MAX_RETAINED_BYTES),
+                },
+                || HeapBytes::from(dhat::HeapStats::get().curr_bytes),
+            )
     };
     assert!(
         matches!(report, Ok(ok) if usize::from(ok.large_elements) > 0),
@@ -956,10 +920,7 @@ fn check_scratch_shrink_and_naming(language: &LanguageConnection<super::contract
 
 /// Runs the DHAT paired parser comparison, zero-allocation reuse, column-crossing, leak-freedom,
 /// and linear allocation scaling proofs on `language`.
-pub(crate) fn allocations_of_linked(
-    language: &LanguageConnection<super::contract::QuietKit>,
-    manifest_dir: &str,
-) {
+pub(crate) fn allocations_of_linked(language: &LanguageConnection, manifest_dir: &str) {
     let profiler = dhat::Profiler::builder().testing().build();
     let fixtures_dir = Path::new(manifest_dir).join("tests/fixtures/allocation");
     let samples = match allocation_samples(&fixtures_dir) {
@@ -987,9 +948,7 @@ pub(crate) fn allocations_of_linked(
         let small_source = rich_python(16);
         let large_source = rich_python(64);
         let mut reader = walk.open();
-        let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-            super::contract::QuietKit,
-        ));
+
         let mut symbols = Symbols::default();
         let mut sink = ColumnSink::default();
 
@@ -1002,7 +961,6 @@ pub(crate) fn allocations_of_linked(
             let warmed = walk_and_fill(
                 &mut *reader,
                 &answered,
-                &mut tree,
                 &mut symbols,
                 &mut sink,
                 name,
@@ -1015,7 +973,6 @@ pub(crate) fn allocations_of_linked(
         let small_rows = walk_and_fill(
             &mut *reader,
             &answered,
-            &mut tree,
             &mut symbols,
             &mut sink,
             "small.py",
@@ -1027,7 +984,6 @@ pub(crate) fn allocations_of_linked(
         let large_rows = walk_and_fill(
             &mut *reader,
             &answered,
-            &mut tree,
             &mut symbols,
             &mut sink,
             "large.py",

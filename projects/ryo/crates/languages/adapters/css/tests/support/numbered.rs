@@ -7,15 +7,18 @@ use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, Instruments, LanguageBuild, LanguageName, LanguageNaming,
     LanguageRegistration, NoteRequest, NumberedWalk, ProjectEngine, SourcePath, Symbols,
-    TreeRead as _, VisitRequest, WalkEngine as _, WalkFactoryServicePort, WalkRequest, WordRequest,
+    VisitRequest, WalkEngine as _, WalkFactoryServicePort, WalkRequest, WordRequest,
 };
 
 /// Minimal `LanguageRegistration` capturing the concrete registered walk name and kind count.
-struct CaptureRegistration;
+struct CaptureRegistration<T> {
+    /// File storage selected for this provider.
+    trees: T,
+}
 
 /// Inputs held until the provider commits its registration.
-type RegistrationInputs<'a, W, P> = (
-    &'a mut CaptureRegistration,
+type RegistrationInputs<'a, W, P, T> = (
+    &'a mut CaptureRegistration<T>,
     LanguageName,
     LanguageBuild,
     W,
@@ -23,22 +26,28 @@ type RegistrationInputs<'a, W, P> = (
 );
 
 /// Retain the concrete walk and project together with the test registrar.
-struct PendingRegistration<'a, W, P>(RegistrationInputs<'a, W, P>);
+struct PendingRegistration<'a, W, P, T>(RegistrationInputs<'a, W, P, T>);
 
-impl<'a, W, P> From<RegistrationInputs<'a, W, P>> for PendingRegistration<'a, W, P> {
-    fn from(inputs: RegistrationInputs<'a, W, P>) -> Self {
+impl<'a, W, P, T> From<RegistrationInputs<'a, W, P, T>> for PendingRegistration<'a, W, P, T> {
+    fn from(inputs: RegistrationInputs<'a, W, P, T>) -> Self {
         Self(inputs)
     }
 }
 
-impl<I: Instruments> LanguageRegistration<I> for CaptureRegistration {
+impl<I: Instruments, T: ryo_language::FileTrees> LanguageRegistration<I>
+    for CaptureRegistration<T>
+{
+    type Trees = T;
+    fn trees(&self) -> &T {
+        &self.trees
+    }
     type Table = ryo_language::SymbolTableService;
     fn symbol_table(&self) -> Self::Table {
         ryo_language::SymbolTableService
     }
     type Registered = (LanguageName, usize);
     type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D, ryo_language::SymbolTableService>, P>
+        = PendingRegistration<'a, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
     where
         Self: 'a,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -46,8 +55,8 @@ impl<I: Instruments> LanguageRegistration<I> for CaptureRegistration {
         P: ProjectEngine + 'static;
 }
 
-impl<I: Instruments, F, P, D> ryo_language::RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D, ryo_language::SymbolTableService>, P>
+impl<I: Instruments, F, P, D, T: ryo_language::FileTrees> ryo_language::RegistrationServicePort
+    for PendingRegistration<'_, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_language::Dictionaries<Instruments = I>,
@@ -63,7 +72,9 @@ where
 
 /// Runs the numbered visit integration check.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
-    let mut registrar = CaptureRegistration;
+    let mut registrar = CaptureRegistration {
+        trees: ryo_language::testing::trees::factory::new(QuietKit),
+    };
     let (reg_name, reg_kinds) = ryo_css::factory::new(
         QuietKit,
         ryo_language::ProjectDependencies {
@@ -106,7 +117,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     );
 
     let mut reader = walk.open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+
     let mut symbols = Symbols::default();
     let source = b"a { color: red !important; }\n";
     let visit = VisitRequest {
@@ -122,14 +133,14 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     };
     let mut lent = 0_usize;
     reader
-        .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+        .visit(visit, &mut symbols, &mut |file, _syms| {
             lent += 1;
-            let count = usize::from(file.tree.element_count());
+            let count = usize::from(ryo_language::FileSummary::from(file.tree).elements);
             assert!(count > 0, "numbered file tree must hold elements");
             assert_eq!(
                 file.words.len(),
                 count,
-                "numbered words slice must align with FileTree element_count"
+                "numbered words slice must align with FileColumns element_count"
             );
         })
         .map_err(|err| format!("numbered visit failed: {err:?}"))?;

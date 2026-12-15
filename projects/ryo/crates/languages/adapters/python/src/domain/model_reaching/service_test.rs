@@ -21,7 +21,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_name_bound_twice_and_deleted_is_one_mutated_name"),
         word: Word::Succeeds,
         input: || "x = 1\nx = 2\ndel x\nprint(x)\n",
-        expect: Expect::Value(ryo_language::count_from_le_bytes((1_usize).to_le_bytes())),
+        expect: Expect::Value(Count(1_usize)),
     },
     Case {
         name: CaseName(
@@ -29,13 +29,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         ),
         word: Word::Succeeds,
         input: || "x = 1\ndef f():\n    x = 2\n",
-        expect: Expect::Value(ryo_language::count_from_le_bytes((3_usize).to_le_bytes())),
+        expect: Expect::Value(Count(3_usize)),
     },
     Case {
         name: CaseName("a_source_that_only_reads_mutates_nothing"),
         word: Word::Succeeds,
         input: || "print(x)\n",
-        expect: Expect::Value(ryo_language::count_from_le_bytes((0_usize).to_le_bytes())),
+        expect: Expect::Value(Count(0_usize)),
     },
 ];
 
@@ -44,7 +44,7 @@ fn subject(source: Input) -> Value {
         crate::factory::model_lookups(ModelLexicalService, crate::fixtures::contract::QuietKit);
     let mut reach = ReachModel::default();
     viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
+        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(
             crate::fixtures::contract::QuietKit,
         )),
         source,

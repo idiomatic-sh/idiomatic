@@ -9,8 +9,8 @@ use crate::domain::syntax::types::{Dialect, Kind, ScriptPath};
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{
-    FieldCode, FileTree, FileTreeWriter, IdentifierTest, NameText, Offset, SourceWords,
-    SyntaxAcceptance, TreeWrite as _, WalkError, WordForm,
+    FieldCode, FileColumns, IdentifierTest, NameText, Offset, SourceWords, SyntaxAcceptance,
+    WalkError, WordForm,
 };
 
 /// Identifier classifier for `SyntaxFake`.
@@ -38,32 +38,24 @@ pub(crate) struct SyntaxFake;
 
 impl<I: ryo_language::Instruments> SyntaxOutboundPort<I> for SyntaxFake {
     type Scratch = ParserScratch<()>;
-    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxFakeReader<'a, Tree>;
 }
 
 /// A single visit to a file using the worker's parser storage.
-pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+pub(crate) struct SyntaxFakeReader<'a, Tree> {
     /// Explicit grammar selected by the walk.
     dialect: Option<Dialect>,
     /// Numbered syntax output.
-    builder: &'a mut FileTreeWriter<'tree, I>,
+    builder: &'a mut Tree,
     /// Storage retained across visits.
     scratch: &'a mut ParserScratch<()>,
 }
 
-impl<'a, 'tree, I>
-    From<(
-        &'a SyntaxFake,
-        &'a mut FileTreeWriter<'tree, I>,
-        &'a mut ParserScratch<()>,
-    )> for SyntaxFakeReader<'a, 'tree, I>
+impl<'a, Tree> From<(&'a SyntaxFake, &'a mut Tree, &'a mut ParserScratch<()>)>
+    for SyntaxFakeReader<'a, Tree>
 {
     fn from(
-        (_parser, builder, scratch): (
-            &'a SyntaxFake,
-            &'a mut FileTreeWriter<'tree, I>,
-            &'a mut ParserScratch<()>,
-        ),
+        (_parser, builder, scratch): (&'a SyntaxFake, &'a mut Tree, &'a mut ParserScratch<()>),
     ) -> Self {
         Self {
             builder,
@@ -74,12 +66,12 @@ impl<'a, 'tree, I>
 }
 
 impl<I: ryo_language::Instruments> ScriptParserServicePort<I> for SyntaxFake {
-    fn with_dialect<'a, 'tree>(
-        reader: Self::Reader<'a, 'tree>,
+    fn with_dialect<Tree>(
+        reader: Self::Reader<'_, Tree>,
         dialect: Dialect,
-    ) -> Self::Reader<'a, 'tree>
+    ) -> Self::Reader<'_, Tree>
     where
-        'tree: 'a,
+        Tree: ryo_language::TreeRead,
     {
         SyntaxFakeReader {
             dialect: Some(dialect),
@@ -88,7 +80,7 @@ impl<I: ryo_language::Instruments> ScriptParserServicePort<I> for SyntaxFake {
     }
 }
 
-impl<I: ryo_language::Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
     fn read(&mut self, request: &ryo_language::WalkRequest<'_>) -> Result<(), WalkError> {
         let _dialect = self
             .dialect
@@ -140,13 +132,13 @@ impl<I: ryo_language::Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_
     }
 }
 
-impl<I: ryo_language::Instruments> LazyFactsServicePort<I> for SyntaxFake {
+impl LazyFactsServicePort for SyntaxFake {
     type Projection = ();
 
     fn read_semantics(
         &self,
         _script: ScriptInput<'_>,
-        _tree: &FileTree<I>,
+        _tree: &FileColumns,
         _scratch: &mut Self::Projection,
         out: &mut SemanticFacts,
     ) {
@@ -158,7 +150,7 @@ impl<I: ryo_language::Instruments> LazyFactsServicePort<I> for SyntaxFake {
     fn read_flow(
         &self,
         input: FlowInput<'_>,
-        _tree: &FileTree<I>,
+        _tree: &FileColumns,
         _scratch: &mut Self::Projection,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
@@ -189,7 +181,7 @@ impl<I: ryo_language::Instruments> LazyFactsServicePort<I> for SyntaxFake {
     fn read_patterns(
         &self,
         _text: ryo_language::ByteSlice<'_>,
-        _tree: &FileTree<I>,
+        _tree: &FileColumns,
         _decoded: &TokenSpellings,
         _semantics: Option<&SemanticFacts>,
         out: &mut PatternFacts,

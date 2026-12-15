@@ -160,10 +160,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         Given::UnsupportedFile => {
             let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
             let mut reader = linked.walk().open();
-            let (mut tree, mut symbols) = (
-                ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
-                Symbols::default(),
-            );
+            let mut symbols = Symbols::default();
             reader.visit(
                 VisitRequest {
                     request: WalkRequest {
@@ -176,7 +173,6 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                     notes: NoteRequest::Unwanted,
                     words: WordRequest::Unwanted,
                 },
-                &mut tree,
                 &mut symbols,
                 &mut |_, _| {},
             )?;
@@ -200,26 +196,16 @@ struct FailingSyntax(Arc<AtomicUsize>);
 
 impl SyntaxOutboundPort<RecordingKit> for FailingSyntax {
     type Scratch = ParserScratch;
-    type Reader<'a, 'tree: 'a> = FailingReader<'a>;
+    type Reader<'a, Tree: ryo_language::TreeRead> = FailingReader<'a>;
 }
 
 /// A reader that cannot produce a usable syntax tree.
 struct FailingReader<'a>(&'a AtomicUsize);
 
-impl<'a, 'tree: 'a>
-    From<(
-        &'a FailingSyntax,
-        &'a mut ryo_language::FileTreeWriter<'tree, RecordingKit>,
-        &'a mut ParserScratch,
-    )> for FailingReader<'a>
+impl<'a, Tree: ryo_language::TreeRead>
+    From<(&'a FailingSyntax, &'a mut Tree, &'a mut ParserScratch)> for FailingReader<'a>
 {
-    fn from(
-        (parser, _, _): (
-            &'a FailingSyntax,
-            &'a mut ryo_language::FileTreeWriter<'tree, RecordingKit>,
-            &'a mut ParserScratch,
-        ),
-    ) -> Self {
+    fn from((parser, _, _): (&'a FailingSyntax, &'a mut Tree, &'a mut ParserScratch)) -> Self {
         Self(&parser.0)
     }
 }
@@ -236,10 +222,8 @@ impl SyntaxReadServicePort for FailingReader<'_> {
 struct NoVisit;
 
 impl<W: WalkProviderServicePort> ryo_language::ParsedVisitServicePort<W> for NoVisit {
-    fn visit<'file>(
-        &mut self,
-        _file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
-    ) where
+    fn visit<'file>(&mut self, _file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    where
         W: 'file,
     {
         panic!("visited a failed CSS parse");
@@ -268,9 +252,10 @@ fn failed_parse() -> Result<bool, WalkError> {
         view,
         super::readers::fills::factory::new(point.worker(), readers),
     );
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(point.storage()));
-    let mut writer = ryo_language::writer(&mut tree, Count::from(kind_count(&worker)));
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+        point.storage(),
+    ));
+    let writer = ryo_language::TreeRead::writer(&mut tree, Count::from(kind_count(&worker)));
     let request = crate::outbound::syntax::fixtures::contract::request(
         b"a {}",
         SourcePath::from("failed.css"),
@@ -279,7 +264,7 @@ fn failed_parse() -> Result<bool, WalkError> {
         .verify_once(|| {
             ryo_language::walk::factory::new(
                 &worker,
-                &mut writer,
+                writer,
                 &mut CssScratch::default(),
                 &mut NoVisit,
             )

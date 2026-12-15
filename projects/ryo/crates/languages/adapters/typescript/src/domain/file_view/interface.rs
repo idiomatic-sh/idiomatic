@@ -52,7 +52,9 @@ pub(crate) trait ScriptParserServicePort<I: ryo_language::Instruments>:
     fn with_dialect<Tree>(
         reader: Self::Reader<'_, Tree>,
         dialect: Dialect,
-    ) -> Self::Reader<'_, Tree> where Tree: ryo_language::TreeRead;
+    ) -> Self::Reader<'_, Tree>
+    where
+        Tree: ryo_language::TreeRead;
 }
 
 /// TypeScript analysis available on demand after the shared syntax reader finishes.

@@ -27,7 +27,7 @@ const FLOW_RELATIONS: [Relation; 6] = [
 pub(in super::super) fn check_flow_incomplete_partial() -> String {
     let source = "def f(x):\n    y = x + 1\n    return y\n";
     let walk = crate::fixtures::contracts::walk_with_nodes(crate::domain::node::factory::new());
-    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut buffers = FillBuffers::default();
     let mut issues = Vec::new();
     let mut ran = false;

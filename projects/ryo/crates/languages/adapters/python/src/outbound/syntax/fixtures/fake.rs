@@ -12,8 +12,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{
-    FieldCode, FileTreeWriter, Instruments, Offset, Position, SyntaxCompleteness, TreeWrite as _,
-    WalkError, WalkRequest,
+    FieldCode, Instruments, Offset, Position, SyntaxCompleteness, WalkError, WalkRequest,
 };
 
 /// Test double writing a module root and optional single token.
@@ -28,32 +27,24 @@ impl SyntaxFake {
 
 impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
     type Scratch = PythonScratch;
-    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxFakeReader<'a, Tree>;
 }
 
 /// Borrow one destination and retain the completed module for the visitor.
-pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+pub(crate) struct SyntaxFakeReader<'a, Tree> {
     /// File tree under construction.
-    builder: Option<&'a mut FileTreeWriter<'tree, I>>,
+    builder: Option<&'a mut Tree>,
     /// Shared language model.
     scratch: &'a mut PythonScratch,
     /// The module once read.
     ast: Option<WalkedAst>,
 }
 
-impl<'a, 'tree, I>
-    From<(
-        &'a SyntaxFake,
-        &'a mut FileTreeWriter<'tree, I>,
-        &'a mut PythonScratch,
-    )> for SyntaxFakeReader<'a, 'tree, I>
+impl<'a, Tree> From<(&'a SyntaxFake, &'a mut Tree, &'a mut PythonScratch)>
+    for SyntaxFakeReader<'a, Tree>
 {
     fn from(
-        (SyntaxFake, builder, scratch): (
-            &'a SyntaxFake,
-            &'a mut FileTreeWriter<'tree, I>,
-            &'a mut PythonScratch,
-        ),
+        (SyntaxFake, builder, scratch): (&'a SyntaxFake, &'a mut Tree, &'a mut PythonScratch),
     ) -> Self {
         Self {
             builder: Some(builder),
@@ -63,7 +54,7 @@ impl<'a, 'tree, I>
     }
 }
 
-impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         if self.ast.is_some() {
             return Err(WalkError::Library);
@@ -134,10 +125,18 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
 }
 
 impl<I: Instruments> ParsedModuleServicePort<I> for SyntaxFake {
-    fn parsed<'r>(reader: &'r mut Self::Reader<'_, '_>) -> Result<ParsedModule<'r, I>, WalkError> {
+    fn parsed<'r, Tree>(
+        reader: &'r mut Self::Reader<'_, Tree>,
+    ) -> Result<ParsedModule<'r>, WalkError>
+    where
+        Tree: ryo_language::TreeRead,
+    {
         let ast = reader.ast.as_ref().ok_or(WalkError::Library)?;
         Ok(ParsedModule {
-            table: ryo_language::finished(reader.builder.take().ok_or(WalkError::Library)?),
+            table: ryo_language::TreeRead::finished(
+                reader.builder.take().ok_or(WalkError::Library)?,
+            )
+            .as_ref(),
             ast,
             model: &mut reader.scratch.model,
             built: Built::default(),
