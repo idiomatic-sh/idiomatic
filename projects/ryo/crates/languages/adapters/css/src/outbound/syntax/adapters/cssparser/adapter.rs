@@ -1,7 +1,7 @@
 //! The syntax port, implemented with `cssparser`, Servo's CSS Syntax Level 3 parser.
 
 use super::constants::{
-    BYTE_ORDER_MARK, CHARSET, CUSTOM_PROPERTY, IMPORT, NOT_UTF8, RULE_BODIES, URL,
+    BYTE_ORDER_MARK, CHARSET, CUSTOM_PROPERTY, IMPORT, NOT_UTF8, POINT_SHEET_INTO, RULE_BODIES, URL,
 };
 use super::schemas::{decoded_text, error_message, met, pieces, token_kind};
 use super::types::{
@@ -730,10 +730,9 @@ impl<
         at: SourcePath<'_>,
         buffers: WriterBuffers<'_>,
     ) -> Numbered<'b, 't, 'd, Tree, V> {
-        // Keep the existing replay clock stable when the writer moves between modules.
-        let mark = self.instruments.enter(ryo_language::PointName::from(
-            "ryo_css::outbound::syntax::adapters::cssparser::writer::service::SheetWriter.sheet_into",
-        ));
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(POINT_SHEET_INTO));
         let readable: &str = self.trees.readable_text(text).0.into();
         let (base, sheet) = match readable.strip_prefix(BYTE_ORDER_MARK) {
             Some(rest) => (BYTE_ORDER_MARK.len_utf8(), rest),

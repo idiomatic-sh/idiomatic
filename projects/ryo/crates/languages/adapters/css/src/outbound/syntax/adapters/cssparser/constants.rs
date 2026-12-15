@@ -84,3 +84,7 @@ pub(super) const URL: &str = "url";
 
 /// Empty text fallback for non-token declaration words.
 pub(super) const EMPTY: &str = "";
+
+/// Preserve the original replay clock across the move into the parser adapter.
+pub(super) const POINT_SHEET_INTO: &str =
+    "ryo_css::outbound::syntax::adapters::cssparser::writer::service::SheetWriter.sheet_into";

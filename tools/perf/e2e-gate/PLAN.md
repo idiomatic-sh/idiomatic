@@ -27,6 +27,8 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**CSS syntax worker.** The worker owns the parser and traversal state and lends a numbered reader for each stylesheet. Its sheet clock retains the original identifier while the source mapping follows the adapter. All 1,624 captures paired across 946 operations. CSS tests, formatting, strict Clippy, 227 audit checks and 206 sample checks passed. The focused comparison removed 54 of 81 findings. Four extra reports in the reduced tree concern missing registration and imports. Opus flagged the remaining concrete cell encoder choice in provider wiring. Provider composition and node, token and target services still need work.
+
 **Store worker contracts.** The tests check the injected pool and recorder by identity, follow an actual allocation through recycling, verify the acquisition span and distinguish two populated dictionary slots. Four deliberate wiring mutations failed. The scoped service contract reports fell from 16 to 13. The reduced tree adds unrelated orphan reports, so only the full scan can establish a workspace delta. Opus review led to checking the acquisition span separately. Remote checks are pending.
 
 **Column ownership.** The worker loan test now makes its Option operation explicit. A focused comparison went from two false reports to zero. The same rule now rejects qualified fill calls that previously escaped it. All 395 definitions and five file lending tests passed locally, along with formatting and strict engine Clippy. Opus review prompted additional import and argument cases. General method receiver resolution remains open. Await the integrated TM scan and remote checks.
