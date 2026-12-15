@@ -8,11 +8,14 @@ impl std::fmt::Display for Failing {
         Err(std::fmt::Error)
     }
 }
-fn check(service: &mut impl super::super::super::interface::TreeReadServicePort) {
+fn check(
+    service: &mut impl super::super::super::interface::TreeReadServicePort,
+    staged: &TokenLog,
+) {
     let _sink = service.writer(8.into());
-    let root = ryo_table::table::types::Position::from(0);
-    let child = ryo_table::table::types::Position::from(1);
-    let one = ryo_table::table::types::Count::from(1);
+    let root = Position::from(0);
+    let child = Position::from(1);
+    let one = Count::from(1);
     assert_ne!(service.element_count(), one);
     service.enter_node(1.into(), 0.into(), 0.into());
     assert_eq!(service.element_count(), one);
@@ -37,7 +40,7 @@ fn check(service: &mut impl super::super::super::interface::TreeReadServicePort)
     assert_ne!(service.syntax_error_count(), one);
     service.diagnose(0.into(), 1.into(), "bad".into());
     assert_eq!(service.syntax_error_count(), one);
-    let two = ryo_table::table::types::Count::from(2);
+    let two = Count::from(2);
     assert_ne!(service.syntax_error_count(), two);
     service.diagnose_with_metadata(0.into(), 1.into(), "detail".into(), meta);
     assert_eq!(service.syntax_error_count(), two);
@@ -50,17 +53,19 @@ fn check(service: &mut impl super::super::super::interface::TreeReadServicePort)
     service.enter_implied_node(2.into(), 0.into());
     assert_eq!(service.implied_of(child), implied);
     service.leave_node(0.into());
-    let unlocated = ryo_table::table::types::Position::from(2);
+    let unlocated = Position::from(2);
     let absent = ByteSpan::NO_SPAN;
     assert_ne!(service.span_of(unlocated), absent);
     service.enter_unlocated_node(3.into(), 0.into());
     assert_eq!(service.span_of(unlocated), absent);
     service.leave_node(0.into());
-    let four = ryo_table::table::types::Count::from(4);
-    assert_ne!(service.element_count(), four);
+    verify_count(service, 3.into());
+    let decoded = Some(expected_token(4.into(), 0.into(), 2.into()));
+    assert_ne!(staged.last(), decoded);
     service.decoded_token(4.into(), 0.into(), 0.into(), 1.into(), "a".into());
+    assert_eq!(staged.last(), decoded);
     service.leave_node(1.into());
-    assert_eq!(service.element_count(), four);
+    verify_count(service, 4.into());
     assert_eq!(
         service.embed(
             root,
@@ -73,7 +78,7 @@ fn check(service: &mut impl super::super::super::interface::TreeReadServicePort)
     );
     service.enter_node(5.into(), 0.into(), 0.into());
     service.enter_node(6.into(), 0.into(), 0.into());
-    let embedded_child = ryo_table::table::types::Position::from(5);
+    let embedded_child = Position::from(5);
     let span = ByteSpan {
         start: 0.into(),
         end: 1.into(),
@@ -81,11 +86,13 @@ fn check(service: &mut impl super::super::super::interface::TreeReadServicePort)
     assert_ne!(service.span_of(embedded_child), span);
     service.leave_node(1.into());
     assert_eq!(service.span_of(embedded_child), span);
-    let seven = ryo_table::table::types::Count::from(7);
-    assert_ne!(service.element_count(), seven);
+    verify_count(service, 6.into());
+    let pending = Some(expected_token(2.into(), 4.into(), 1.into()));
+    assert_ne!(staged.last(), pending);
     service.token(2.into(), 0.into(), 0.into(), 1.into());
+    assert_eq!(staged.last(), pending);
     service.leave_node(1.into());
-    assert_eq!(service.element_count(), seven);
+    verify_count(service, 7.into());
     let _read = service.finished();
     assert_eq!(
         (service.form_of(6.into()), service.decoded_of(3.into())),
@@ -95,26 +102,33 @@ fn check(service: &mut impl super::super::super::interface::TreeReadServicePort)
 #[test]
 fn unlocated_and_implied_nodes_retain_distinct_spans() {
     use ryo_table::table::interface::TableServicePort as _;
-    check(&mut super::super::super::factory::new(
-        instrumentation::Off,
-        ryo_table::factory::new(
-            instrumentation::Off,
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        )
-        .row_lookup(),
-        crate::numbering::factory::new(instrumentation::Off),
-        crate::tree_lookup::factory::new(
+    let staged = TokenLog::default();
+    check(
+        &mut super::super::super::factory::new(
             instrumentation::Off,
             ryo_table::factory::new(
                 instrumentation::Off,
                 ryo_table::row_lookup::types::IndexSpare::default(),
             )
             .row_lookup(),
-            crate::numbering::factory::new(instrumentation::Off),
-            crate::tree_text::factory::new(instrumentation::Off),
+            RecordingNumbering::new(
+                &staged,
+                crate::numbering::factory::new(instrumentation::Off),
+            ),
+            crate::tree_lookup::factory::new(
+                instrumentation::Off,
+                ryo_table::factory::new(
+                    instrumentation::Off,
+                    ryo_table::row_lookup::types::IndexSpare::default(),
+                )
+                .row_lookup(),
+                crate::numbering::factory::new(instrumentation::Off),
+                crate::tree_text::factory::new(instrumentation::Off),
+            ),
+            crate::tree_write::factory::new(instrumentation::Off),
         ),
-        crate::tree_write::factory::new(instrumentation::Off),
-    ));
+        &staged,
+    );
 }
 
 #[test]
@@ -130,3 +144,117 @@ use crate::{
     tree_events::interface::TreeEventsServicePort as _,
     tree_read::interface::TreeReadServicePort as _, trees::interface::TreesServicePort as _,
 };
+
+use crate::numbering::{interface::NumberingServicePort, types::StagedToken};
+use ryo_table::table::types::{Count, Offset, Position};
+use std::sync::{Arc, Mutex};
+
+/// Observe the actual pending entry before closing its segment assigns final positions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TokenObservation {
+    kind: KindBits,
+    field: FieldCode,
+    parent: Position,
+    ordinal: ChildOrdinal,
+    span: ByteSpan,
+}
+
+#[derive(Clone, Default)]
+struct TokenLog(Arc<Mutex<Option<TokenObservation>>>);
+
+impl TokenLog {
+    fn last(&self) -> Option<TokenObservation> {
+        *self.0.lock().expect("read staged token")
+    }
+}
+
+#[derive(Clone)]
+struct RecordingNumbering<N> {
+    log: TokenLog,
+    numbering: N,
+}
+
+impl<N> RecordingNumbering<N> {
+    fn new(log: &TokenLog, numbering: N) -> Self {
+        Self {
+            log: log.clone(),
+            numbering,
+        }
+    }
+}
+
+impl<N: NumberingServicePort> NumberingServicePort for RecordingNumbering<N> {
+    fn stage(
+        &self,
+        stage: &mut Staging,
+        columns: &mut FileColumns,
+        kind: KindBits,
+        field: FieldCode,
+        start: Offset,
+        end: Offset,
+    ) -> StagedToken {
+        let outcome = self
+            .numbering
+            .stage(stage, columns, kind, field, start, end);
+        if let StagedToken::Pending(slot) = outcome {
+            let entry =
+                &stage.pending[usize::try_from(u32::from(slot)).expect("pending token index")];
+            *self.log.0.lock().expect("record staged token") = Some(TokenObservation {
+                kind: entry.kind,
+                field: entry.field,
+                parent: entry.parent,
+                ordinal: entry.ordinal,
+                span: entry.span,
+            });
+        }
+        outcome
+    }
+    fn attach(
+        &self,
+        stage: &mut Staging,
+        columns: &mut FileColumns,
+        kind: KindBits,
+        field: FieldCode,
+        start: Offset,
+    ) {
+        self.numbering.attach(stage, columns, kind, field, start);
+    }
+    fn close(&self, stage: &mut Staging, columns: &mut FileColumns, end: Offset) {
+        self.numbering.close(stage, columns, end);
+    }
+    fn reset(&self, columns: &mut FileColumns) {
+        self.numbering.reset(columns);
+    }
+    fn trim(&self, stage: &mut Staging, columns: &mut FileColumns) {
+        self.numbering.trim(stage, columns);
+    }
+    fn kinds<'a>(&self, set: &'a KindsPresent) -> impl Iterator<Item = KindBits> + 'a {
+        self.numbering.kinds(set)
+    }
+    fn presence_of(&self, set: &KindsPresent, kind: KindBits) -> Presence {
+        self.numbering.presence_of(set, kind)
+    }
+    fn intersects(&self, set: &KindsPresent, clause: &KindsPresent) -> Presence {
+        self.numbering.intersects(set, clause)
+    }
+    fn publish(&self, stage: &mut Staging, columns: &mut FileColumns) -> Count {
+        self.numbering.publish(stage, columns)
+    }
+}
+
+fn verify_count(service: &impl super::super::super::interface::TreeReadServicePort, count: Count) {
+    assert_eq!(service.element_count(), count);
+}
+
+fn expected_token(kind: KindBits, parent: Position, ordinal: ChildOrdinal) -> TokenObservation {
+    TokenObservation {
+        kind,
+        field: FieldCode::NO_FIELD,
+        parent,
+        ordinal,
+        span: ByteSpan {
+            start: 0.into(),
+            end: 1.into(),
+        },
+    }
+}

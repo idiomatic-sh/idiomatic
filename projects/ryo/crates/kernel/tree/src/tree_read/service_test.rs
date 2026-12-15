@@ -530,10 +530,13 @@ fn interrupt(service: &mut impl super::interface::TreeReadServicePort) {
 }
 fn check(service: &mut impl super::interface::TreeReadServicePort) {
     use crate::tree_lookup::interface::TreeLookupServicePort as _;
-    let columns = FileColumns::default();
+    let columns = FileColumns {
+        present: [KindBits::from(2)].into_iter().collect(),
+        ..FileColumns::default()
+    };
     assert_eq!(
-        service.lookup().presence_of(&columns, 0.into()),
-        Presence::Absent
+        service.lookup().presence_of(&columns, 2.into()),
+        Presence::Present
     );
 
     assert_eq!(
@@ -693,5 +696,25 @@ fn publishing_an_unpaired_column_cannot_duplicate_postings() {
     assert_eq!(
         sink.finished().ids_of_field(3.into()),
         [0, 1, 2, 3, 4].map(Into::into)
+    );
+}
+
+#[test]
+fn lookup_uses_supplied_columns_when_the_worker_holds_a_different_file() {
+    use crate::tree_lookup::interface::TreeLookupServicePort as _;
+    let mut tree = trees(instrumentation::Off).empty();
+    let writer = tree.writer(2.into());
+    writer.enter_node(1.into(), FieldCode::NO_FIELD, 0.into());
+    writer.leave_node(1.into());
+    let read = writer.finished();
+    assert_eq!(read.presence_of(1.into()), Presence::Present);
+    let empty = FileColumns::default();
+    assert_eq!(
+        read.lookup().presence_of(&empty, 1.into()),
+        Presence::Absent
+    );
+    assert_eq!(
+        read.lookup().presence_of(&empty, 0.into()),
+        Presence::Absent
     );
 }

@@ -3,6 +3,10 @@ use crate::tree_read::types::*;
 
 fn check(service: &mut impl super::super::super::interface::TreeReadServicePort) {
     let _sink = service.writer(8.into());
+    assert_eq!(
+        service.diagnostics().collect::<Vec<_>>(),
+        Vec::<Diagnostic<'_>>::new()
+    );
     let root = ryo_table::table::types::Position::from(0);
     let one = ryo_table::table::types::Count::from(1);
     service.enter_node(1.into(), 0.into(), 0.into());

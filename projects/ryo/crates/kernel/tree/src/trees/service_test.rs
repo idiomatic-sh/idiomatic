@@ -1,14 +1,24 @@
 //! Each request gets independent file and offset state.
 use crate::{
     locate::{interface::LocateServicePort as _, types::Place},
-    tree_read::interface::TreeReadServicePort as _,
+    tree_read::{
+        interface::TreeReadServicePort as _,
+        types::{FileColumns, KindBits, Presence},
+    },
 };
 fn check(service: &impl super::interface::TreesServicePort) {
     use crate::tree_lookup::interface::TreeLookupServicePort as _;
-    let columns = crate::tree_read::types::FileColumns::default();
+    let columns = FileColumns {
+        present: [KindBits::from(2)].into_iter().collect(),
+        ..FileColumns::default()
+    };
     assert_eq!(
         service.lookup().presence_of(&columns, 0.into()),
-        crate::tree_read::types::Presence::Absent
+        Presence::Absent
+    );
+    assert_eq!(
+        service.lookup().presence_of(&columns, 2.into()),
+        Presence::Present
     );
 
     assert_eq!(service.empty().element_count(), 0.into());
