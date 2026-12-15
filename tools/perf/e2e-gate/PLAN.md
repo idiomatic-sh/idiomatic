@@ -27,6 +27,12 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**[Integrated enforcement scan](https://github.com/idiomatic-sh/idiomatic/commit/0a67203685947af2f90dace9ccd535ee293fcaeb).** TM 0.1.8 exited 1 after 7m04s. **9,426 active and 30 suppressed** across 20 crates, down 121 active from 9,547. The comparison removed 131 reports and added 10. Two are existing length messages with changed counts. Eight need follow-up, comprising three port references in the query adapter, two operation dependencies, two edge catalog constructions and one shared test factory call. The counts precede the CSS clock correction and final loader tests. Recheck those changes in the next integrated scan.
+
+**Programs loader.** The CLI, SDK, replay and test callers now pass compiler services, catalog, vocabulary, dictionary and recorder to `ryo_programs::factory::new`. This replaces the public Load, LoadEnv and LoadService API. Internally, tests substitute parsing, assembly and admission independently and check order, measurements and rejection details. External callers can substitute the public inputs only. Nested factories remain crate-private. The original Programs selectors remain.
+
+**Verification.** Published through [#1058](https://github.com/idiomatic-sh/idiomatic/pull/1058). Local Asymptote formatting, Clippy and main tests passed on the combined code with the final CSS and loader changes. All 1,624 timing captures paired. Programs passed 73 tests, three doctests, 486 replay audit checks and 454 sample checks. Opus review prompted stronger refusal checks. Remote CI is separate and still pending. Next address the query adapter dependencies, provider construction and test composition. Performance tuning remains on hold.
+
 **CSS syntax worker.** The worker owns the parser and traversal state and lends a numbered reader for each stylesheet. Its sheet clock retains the original identifier while the source mapping follows the adapter. All 1,624 captures paired across 946 operations. CSS tests, formatting, strict Clippy, 227 audit checks and 206 sample checks passed. The focused comparison removed 54 of 81 findings. Four extra reports in the reduced tree concern missing registration and imports. Opus flagged the remaining concrete cell encoder choice in provider wiring. Provider composition and node, token and target services still need work.
 
 **Store worker contracts.** The tests check the injected pool and recorder by identity, follow an actual allocation through recycling, verify the acquisition span and distinguish two populated dictionary slots. Four deliberate wiring mutations failed. The scoped service contract reports fell from 16 to 13. The reduced tree adds unrelated orphan reports, so only the full scan can establish a workspace delta. Opus review led to checking the acquisition span separately. Remote checks are pending.
@@ -233,16 +239,16 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 
 | Area | Crate path under `crates/` | Active | Suppressed |
 |---|---|---:|---:|
-| Adapters | `engine` | 1,312 | 9 |
+| Adapters | `engine` | 1,310 | 9 |
 | Adapters | `languages/interface` | 794 | 10 |
-| Adapters | `kernel/table/adapters/store` | 16 | 0 |
+| Adapters | `kernel/table/adapters/store` | 13 | 0 |
 | Adapters | `kernel/table/adapters/column_pool` | 0 | 0 |
-| Edges | `edges/sdk` | 575 | 3 |
-| Edges | `edges/cli` | 342 | 2 |
+| Edges | `edges/sdk` | 570 | 3 |
+| Edges | `edges/cli` | 337 | 2 |
 | Kernel | `kernel/operators` | 2,195 | 5 |
 | Kernel | `kernel/plan` | 590 | 0 |
 | Kernel | `kernel/ryoql` | 312 | 0 |
-| Kernel | `kernel/programs` | 169 | 0 |
+| Kernel | `kernel/programs` | 112 | 0 |
 | Kernel | `kernel/relations` | 163 | 0 |
 | Kernel | `kernel/table/interface` | 0 | 0 |
 | Kernel | `kernel/tree` | 0 | 0 |
@@ -253,12 +259,12 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/go` | 260 | 0 |
 | Providers | `languages/adapters/toml` | 89 | 0 |
 | Providers | `languages/adapters/html` | 86 | 0 |
-| Providers | `languages/adapters/css` | 81 | 0 |
+| Providers | `languages/adapters/css` | 27 | 0 |
 | Providers | `languages/adapters/markdown` | 61 | 0 |
 | Providers | `languages/adapters/json` | 6 | 0 |
-| Workflows | `workflows/query` | 582 | 1 |
+| Workflows | `workflows/query` | 587 | 1 |
 | Workflows | `workflows/validate` | 0 | 0 |
-| **Total** | **20 crates with remaining work** | **9,547** | **30** |
+| **Total** | **20 crates with remaining work** | **9,426** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 

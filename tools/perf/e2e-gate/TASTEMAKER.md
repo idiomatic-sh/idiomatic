@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 88 | 7 |
+| [Asset bugs](#asset-bugs) | 88 | 9 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,8 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [ ] **Nested factory visibility prevents external substitutions** · The domain shape exposes only the crate factory. Programs tests can substitute assembly, admission and parsing internally. External callers can inject the public loader inputs but cannot replace those three components independently. Verify a complete caller-driven substitution before claiming this guarantee.
+- [ ] **A shared test helper is treated as production construction** · The same factory call passes in service_test.rs and fails in a cfg(test) cases.rs module and in production service.rs. A minimal compiled reproduction verifies the discrepancy. Distinguish test wiring from construction inside an operation and preserve the production rejection.
 - [ ] **Method names falsely taint independent expected values** · In the store bind_words checker, renaming the local translations binding to map adds a service-contract-test report. An unrelated earlier .map call has the same spelling. Track bindings separately from method names and retain negative controls for oracle reuse.
 - [x] **Qualified table fill calls escaped cell ownership** · The no-cell-copies rule now follows qualified table fill calls, including renamed imports. Thirteen new examples cover table buffers and unrelated values. All 395 definitions validated locally.
 - [ ] **An optional worker loan looks like an owned table column** · An explicit Option::take in the file lending test removed both reports in a focused check. The rule still cannot infer every receiver of an unqualified .take() call. Keep this open until an ambiguous receiver can be classified without changing the caller.
