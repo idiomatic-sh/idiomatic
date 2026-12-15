@@ -10,8 +10,8 @@ use crate::run::schema::ResolvedInput;
 use crate::run::types::RunPhase;
 use crate::test_tables::Store;
 use crate::{
-    FunctionItems, operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName,
-    run::types::NodeTable, test_operations,
+    compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorName, run::types::NodeTable, test_operations,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

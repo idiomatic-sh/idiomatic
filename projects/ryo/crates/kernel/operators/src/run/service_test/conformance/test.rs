@@ -4,16 +4,16 @@ use crate::operator_catalog::types::OperatorName::{Project, Select};
 use crate::prepare::service;
 use crate::test_tables::TestTable;
 use crate::{
-    OperatorItems, cases, compare::types::PlanExpression, compare::types::SourceAlias,
+    cases, compare::types::PlanExpression, compare::types::SourceAlias,
     operands::types::OptionalColumn, operands::types::SelectedColumns, operands::types::StepInputs,
     operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
-    operator_catalog::types::SourceMatchesArguments, operator_catalog::types::SpanBoundsArguments,
-    operator_catalog::types::UnionArguments, operator_catalog::types::WorklistArguments,
-    prepare::interface::PrepareServicePort as _, prepare::types::LogicalNode,
-    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::StepScope,
-    run::types::NodeTable, test_dispatch, test_streams, test_worker,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
+    operator_catalog::types::OperatorName, operator_catalog::types::SourceMatchesArguments,
+    operator_catalog::types::SpanBoundsArguments, operator_catalog::types::UnionArguments,
+    operator_catalog::types::WorklistArguments, prepare::interface::PrepareServicePort as _,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::StepScope, run::types::NodeTable, test_dispatch, test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;

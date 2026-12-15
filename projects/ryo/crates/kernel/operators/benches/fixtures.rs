@@ -18,12 +18,12 @@ use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::run::concepts::run_driver::interface::RunDriverServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    FunctionItems, compare::collections::functions::interface::ScalarFamily,
-    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::ExpressionPair,
-    compare::types::PlanExpression, compare::types::PlanNumber, compare::types::RowComparison,
-    compare::types::SourceAlias, compare::types::WholeNumber, operands::types::CountMark,
-    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectItem,
-    operands::types::SelectedColumns,
+    compare::collections::functions::interface::ScalarFamily, compare::types::Comparator,
+    compare::types::ExpressionColumn, compare::types::ExpressionPair,
+    compare::types::FunctionItems, compare::types::PlanExpression, compare::types::PlanNumber,
+    compare::types::RowComparison, compare::types::SourceAlias, compare::types::WholeNumber,
+    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectItem, operands::types::SelectedColumns,
     operator_catalog::collections::operators::interface::OperatorShape,
     operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
     operator_catalog::types::OperatorCall, operator_catalog::types::OrderArguments,

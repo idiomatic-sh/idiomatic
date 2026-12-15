@@ -13,9 +13,11 @@ use crate::operator_catalog::collections::operators::interface::{
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::{
     compare::types::{Function, PredicateOutcome},
-    operands::types::StepInputs, operator_catalog::errors::OperatorFault,
+    operands::types::StepInputs,
+    operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName,
     operator_catalog::types::RowsArguments,
 };
 use instrumentation::recording::Recorder;

@@ -4,7 +4,7 @@ use super::interface::RunDriverServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::run::interface::{RunServicePort as _, WorkerFrameServicePort as _};
 use crate::test_tables::Store;
-use crate::{FunctionItems, run::types::FileBuffers};
+use crate::{compare::types::FunctionItems, run::types::FileBuffers};
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName,
     run::types::NodeTable, stops::types::StopAnswer, test_operations, test_worker,

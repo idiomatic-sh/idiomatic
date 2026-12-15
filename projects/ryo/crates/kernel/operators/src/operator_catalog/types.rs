@@ -606,3 +606,16 @@ pub enum SelectedRecipe {
     /// Resolve each cell in row order against this worker's dictionary.
     Rows(SharedRows),
 }
+
+/// The built-in set of typed operator factories has fixed dispatch.
+/// Callers select a different vocabulary by supplying their own operator bindings.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct OperatorItems;
+impl OperatorItems {
+    /// Select all catalog operators for this owner.
+    #[must_use]
+    pub const fn all() -> Self {
+        Self
+    }
+}

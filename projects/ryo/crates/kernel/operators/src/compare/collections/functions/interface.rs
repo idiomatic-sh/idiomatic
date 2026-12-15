@@ -65,7 +65,7 @@ pub(crate) enum FunctionKind {
 /// ```compile_fail,E0271
 /// use instrumentation::Off;
 /// use ryo_operators::kernels::interface::KernelsServicePort;
-/// use ryo_operators::{FunctionItems, compare::collections::functions::interface::ScalarFamily};
+/// use ryo_operators::{compare::types::FunctionItems, compare::collections::functions::interface::ScalarFamily};
 /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// struct OtherSelection;
 /// fn mismatched<Store: WorkerTablesServicePort, K: KernelsServicePort<Store> + ScalarFamily<Selection = OtherSelection>>(kernels: K,prefix:impl ryo_operators::prefix::interface::PrefixServicePort) {

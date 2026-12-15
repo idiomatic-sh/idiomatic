@@ -5,9 +5,10 @@ use crate::compare::concepts::binding::service_test::PureBinder;
 use crate::compare::service_test::comparators::fixtures::PureComparison;
 use crate::compare::types::{Membership, Scalar};
 use crate::{
-    FunctionItems, compare::interface::CompareServicePort as _, compare::types::Comparator,
-    compare::types::Function, compare::types::PlanConstant, compare::types::PlanExpression,
-    compare::types::PlanNumber, compare::types::PredicateOutcome, run::interface::Resources as _,
+    compare::interface::CompareServicePort as _, compare::types::Comparator,
+    compare::types::Function, compare::types::FunctionItems, compare::types::PlanConstant,
+    compare::types::PlanExpression, compare::types::PlanNumber, compare::types::PredicateOutcome,
+    run::interface::Resources as _,
 };
 use Cell::{Flag, Text, Whole};
 use Comparator::{Equal, Greater, GreaterOrEqual, Less, NotEqual};

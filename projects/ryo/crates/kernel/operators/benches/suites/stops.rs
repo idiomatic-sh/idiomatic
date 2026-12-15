@@ -7,7 +7,7 @@ use instrumentation::{Instruments, Off};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    FunctionItems, operator_catalog::types::OperatorCall,
+    compare::types::FunctionItems, operator_catalog::types::OperatorCall,
     operator_catalog::types::ProjectArguments, prepare::types::PlanInput, stops::types::StopAnswer,
 };
 use ryo_replay::{

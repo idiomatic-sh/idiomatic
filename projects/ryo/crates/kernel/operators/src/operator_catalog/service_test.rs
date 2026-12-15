@@ -3,11 +3,11 @@ use super::errors::OperatorFault;
 use super::interface::OperatorCatalogServicePort;
 use super::types::{OperatorWord, ProjectArguments};
 use crate::{
-    OperatorItems, operands::types::StepInputs, operator_catalog::errors::InvalidPatternFault,
+    operands::types::StepInputs, operator_catalog::errors::InvalidPatternFault,
     operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::UnsupportedRenderFault,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorLookup,
-    operator_catalog::types::OperatorName, operator_catalog::types::SetArguments,
-    operator_catalog::types::WorklistArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
+    operator_catalog::types::OperatorLookup, operator_catalog::types::OperatorName,
+    operator_catalog::types::SetArguments, operator_catalog::types::WorklistArguments,
 };
 use CellKind::{File, Node, Number};
 use instrumentation::Off;

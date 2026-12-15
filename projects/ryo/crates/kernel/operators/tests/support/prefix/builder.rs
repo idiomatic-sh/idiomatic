@@ -8,7 +8,7 @@ use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::prepare::service as plan;
 use ryo_operators::run::interface::{RunServicePort as _, WorkerFrameServicePort as _};
 use ryo_operators::{
-    FunctionItems, compare::types::Comparator, compare::types::ExpressionColumn,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::FunctionItems,
     compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
     compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
     operands::types::RowCondition, operands::types::SelectedColumns,

@@ -24,7 +24,7 @@ use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs};
 use crate::{
-    FunctionItems, prepare::types::PreparedProgram, run::types::NativeExtent,
+    compare::types::FunctionItems, prepare::types::PreparedProgram, run::types::NativeExtent,
     run::types::NodeTable, test_worker as builder,
 };
 use instrumentation::Off;

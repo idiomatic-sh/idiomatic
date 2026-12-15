@@ -30,11 +30,11 @@ use crate::run::types::{
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::{
-    FunctionItems, operator_catalog::errors::WithheldInput, prepare::types::BoundObservationPlace,
-    prepare::types::Demand, prepare::types::FrontierPlace, prepare::types::HostedNumber,
-    prepare::types::InputNumber, run::types::CapturePath, run::types::FileBuffers,
-    run::types::RenderOutcome, run::types::RenderRequest, steps::types::RelationInput,
-    test_worker as builder,
+    compare::types::FunctionItems, operator_catalog::errors::WithheldInput,
+    prepare::types::BoundObservationPlace, prepare::types::Demand, prepare::types::FrontierPlace,
+    prepare::types::HostedNumber, prepare::types::InputNumber, run::types::CapturePath,
+    run::types::FileBuffers, run::types::RenderOutcome, run::types::RenderRequest,
+    steps::types::RelationInput, test_worker as builder,
 };
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};

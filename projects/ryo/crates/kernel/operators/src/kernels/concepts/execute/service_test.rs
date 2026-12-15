@@ -8,7 +8,10 @@ use crate::operator_catalog::types::OperatorName;
 use crate::run::interface::FrameAccess as _;
 use crate::run::types::NodeTable;
 use crate::test_tables::Store;
-use crate::{FunctionItems, OperatorItems, run::types::FileBuffers, test_operations};
+use crate::{
+    compare::types::FunctionItems, operator_catalog::types::OperatorItems, run::types::FileBuffers,
+    test_operations,
+};
 use instrumentation::Off;
 use std::cell::OnceCell;
 

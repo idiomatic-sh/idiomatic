@@ -2,10 +2,11 @@
 #![cfg(test)]
 use crate::prepare::service;
 use crate::{
-    OperatorItems, cases, operator_catalog::errors::OperatorFault,
+    cases, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
-    operator_catalog::types::OperatorLookup, operator_catalog::types::OperatorName,
-    prepare::types::PlanInput, run::types::NodeTable, test_operations, test_worker,
+    operator_catalog::types::OperatorItems, operator_catalog::types::OperatorLookup,
+    operator_catalog::types::OperatorName, prepare::types::PlanInput, run::types::NodeTable,
+    test_operations, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;

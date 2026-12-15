@@ -2,7 +2,7 @@
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::{Inputs, Work};
 use crate::{
-    FunctionItems, compare::collections::functions::interface::ScalarFamily,
+    compare::collections::functions::interface::ScalarFamily, compare::types::FunctionItems,
     operands::types::CountedRows, operator_catalog::errors::OperatorFault,
     operator_catalog::types::GroupCountArguments, operator_catalog::types::OperatorCall,
     operator_catalog::types::UnionArguments, prepare::types::PlanInput,

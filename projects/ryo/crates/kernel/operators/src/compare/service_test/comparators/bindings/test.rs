@@ -8,7 +8,7 @@ use crate::compare::service_test::comparators::fixtures::PureComparison;
 use crate::compare::types::Comparator::{Equal, NotEqual};
 use crate::compare::types::Scalar;
 use crate::{
-    FunctionItems, compare::types::Function, compare::types::PlanConstant,
+    compare::types::Function, compare::types::FunctionItems, compare::types::PlanConstant,
     compare::types::PlanExpression, operator_catalog::errors::OperatorFault,
     run::interface::Resources as _,
 };

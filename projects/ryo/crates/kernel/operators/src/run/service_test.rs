@@ -1,5 +1,5 @@
 //! Observe the actual worker's early exits and request/file frame boundaries.
-use crate::compare::service::FunctionItems;
+use crate::compare::types::FunctionItems;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::StepScope;

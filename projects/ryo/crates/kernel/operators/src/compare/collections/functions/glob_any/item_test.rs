@@ -6,8 +6,8 @@ use crate::compare::concepts::glob_pattern::types::{GlobText, TextGlobProgram};
 use crate::compare::service as compare;
 use crate::compare::types::LiteralText;
 use crate::{
-    FunctionItems, compare::interface::CompareServicePort as _, compare::types::Function,
-    compare::types::PredicateOutcome,
+    compare::interface::CompareServicePort as _, compare::types::Function,
+    compare::types::FunctionItems, compare::types::PredicateOutcome,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

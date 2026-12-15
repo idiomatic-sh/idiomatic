@@ -1,6 +1,6 @@
 //! Verify ordered-pair and set-algebra kernels execute against worker buffers.
 use super::interface::OrderedSetsServicePort as _;
-use crate::FunctionItems;
+use crate::compare::types::FunctionItems;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;

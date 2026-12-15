@@ -3,7 +3,7 @@ use divan::Divan;
 use fixtures::DirectKernel;
 use instrumentation::Instruments;
 use ordered_study::Study;
-use ryo_operators::FunctionItems;
+use ryo_operators::compare::types::FunctionItems;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     operator_catalog::types::OperatorName,

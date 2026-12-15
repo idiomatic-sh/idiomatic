@@ -10,7 +10,7 @@ use ryo_operators as op;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::{RunServicePort, WorkerFrameServicePort as _};
 use ryo_operators::{
-    FunctionItems, compare::types::Comparator, compare::types::SharedExpression,
+    compare::types::Comparator, compare::types::FunctionItems, compare::types::SharedExpression,
     compare::types::SourceAlias, operands::types::CaptureSeparator, operands::types::CountMark,
     operands::types::Direction, operands::types::ExistsMark, operands::types::ProbeMark,
     operands::types::RowCondition, operands::types::SelectedColumns, operands::types::SharedItems,

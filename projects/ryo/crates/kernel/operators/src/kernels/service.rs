@@ -17,7 +17,7 @@ use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePor
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
-use crate::compare::service::FunctionItems;
+use crate::compare::types::FunctionItems;
 use crate::compare::types::Scalar;
 use crate::compare::types::{BoundComparison, Function};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
@@ -74,7 +74,7 @@ use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::service::OperatorItems;
+use crate::operator_catalog::types::OperatorItems;
 use crate::operator_catalog::types::{
     AntijoinArguments, OperatorCall, OperatorName, SelectArguments, SelectedRecipe,
 };

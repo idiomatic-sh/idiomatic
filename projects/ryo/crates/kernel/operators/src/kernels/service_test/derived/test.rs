@@ -6,13 +6,14 @@ use crate::prepare::service;
 use crate::run::interface::FrameAccess as _;
 use crate::test_tables::TestTable;
 use crate::{
-    OperatorItems, cases, kernels::types::KernelRun, operator_catalog::errors::NoColumnNamedFault,
+    cases, kernels::types::KernelRun, operator_catalog::errors::NoColumnNamedFault,
     operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
-    operator_catalog::types::OrderArguments, prepare::interface::PrepareServicePort as _,
-    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
-    prepare::types::StepScope, run::types::NodeTable, test_dispatch, test_streams, test_worker,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
+    operator_catalog::types::OperatorName, operator_catalog::types::OrderArguments,
+    prepare::interface::PrepareServicePort as _, prepare::types::LogicalNode,
+    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::StepScope,
+    run::types::NodeTable, test_dispatch, test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

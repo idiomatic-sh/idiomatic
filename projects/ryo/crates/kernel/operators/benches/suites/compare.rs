@@ -13,12 +13,13 @@ use ryo_operators::compare::service as compare;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    FunctionItems, compare::interface::CompareServicePort, compare::types::BoundComparison,
-    compare::types::ExpressionColumn, compare::types::Function, compare::types::PlanExpression,
-    compare::types::PredicateOutcome, compare::types::SourceAlias, operands::types::CountMark,
-    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectedColumns,
-    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
-    operator_catalog::types::SelectArguments, prepare::types::PlanInput, run::types::NodeTable,
+    compare::interface::CompareServicePort, compare::types::BoundComparison,
+    compare::types::ExpressionColumn, compare::types::Function, compare::types::FunctionItems,
+    compare::types::PlanExpression, compare::types::PredicateOutcome, compare::types::SourceAlias,
+    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectedColumns, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::SelectArguments,
+    prepare::types::PlanInput, run::types::NodeTable,
 };
 use ryo_replay::{
     Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,

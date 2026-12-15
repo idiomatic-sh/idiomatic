@@ -15,7 +15,7 @@ use crate::run::types::RunPhase;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs, Work};
 use crate::{
-    FunctionItems, compare::types::Comparator, compare::types::ExpressionColumn,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::FunctionItems,
     compare::types::PlanExpression, compare::types::RowComparison, compare::types::SourceAlias,
     operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
     operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,

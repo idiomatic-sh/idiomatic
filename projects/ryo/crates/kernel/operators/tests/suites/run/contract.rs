@@ -17,20 +17,20 @@ use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::CapturePath;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    FunctionItems, OperatorItems,
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::FunctionCall,
-    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
-    compare::types::SourceAlias, operands::types::CountMark, operands::types::EdgeKeys,
-    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectSource,
-    operands::types::SelectedColumns, operands::types::StepInputs,
+    compare::types::FunctionItems, compare::types::PlanConstant, compare::types::PlanExpression,
+    compare::types::RowComparison, compare::types::SourceAlias, operands::types::CountMark,
+    operands::types::EdgeKeys, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectSource, operands::types::SelectedColumns, operands::types::StepInputs,
     operator_catalog::collections::operators::interface::OperatorBindings,
     operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
     operator_catalog::types::EdgeArguments, operator_catalog::types::OperatorCall,
-    operator_catalog::types::OperatorName, operator_catalog::types::RenderSyntaxArguments,
-    operator_catalog::types::RowsArguments, operator_catalog::types::SelectArguments,
-    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
-    prepare::types::StepScope, run::types::NodeTable,
+    operator_catalog::types::OperatorItems, operator_catalog::types::OperatorName,
+    operator_catalog::types::RenderSyntaxArguments, operator_catalog::types::RowsArguments,
+    operator_catalog::types::SelectArguments, prepare::types::LogicalNode,
+    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::StepScope,
+    run::types::NodeTable,
 };
 use ryo_replay::{Capture, OperationId, RecordingKit};
 use ryo_symbols::intern::interface::InternServicePort;

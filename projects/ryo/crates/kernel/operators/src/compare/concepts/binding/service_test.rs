@@ -14,7 +14,7 @@ use crate::operator_catalog::concepts::select_execution::service as select_execu
 use crate::operator_catalog::errors::OperatorFault;
 use crate::test_worker::Context;
 use crate::{
-    FunctionItems, operands::types::CountMark, operands::types::ProbeMark,
+    compare::types::FunctionItems, operands::types::CountMark, operands::types::ProbeMark,
     operands::types::RowCondition, operands::types::SelectedColumns,
     operator_catalog::types::SelectArguments,
 };

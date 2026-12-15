@@ -17,9 +17,9 @@ use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::worker::interface::WorkerServicePort;
 use ryo_operators::{
-    FunctionItems, OperatorItems,
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
-    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
     prepare::interface::PrepareServicePort as _, prepare::types::BoundObservationPlace,
     prepare::types::Demand, prepare::types::FrontierPlace, prepare::types::HostedNumber,
     prepare::types::InputNumber, prepare::types::LogicalNode, prepare::types::PlanInput,

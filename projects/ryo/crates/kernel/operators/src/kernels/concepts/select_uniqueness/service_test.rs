@@ -18,7 +18,7 @@ use crate::run::interface::RunServicePort;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs, Work};
 use crate::{
-    FunctionItems, compare::types::ExpressionColumn, compare::types::LiteralText,
+    compare::types::ExpressionColumn, compare::types::FunctionItems, compare::types::LiteralText,
     compare::types::PlanExpression, compare::types::RowComparison, compare::types::SourceAlias,
     operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
     operator_catalog::types::CaptureArguments, operator_catalog::types::GroupCountArguments,

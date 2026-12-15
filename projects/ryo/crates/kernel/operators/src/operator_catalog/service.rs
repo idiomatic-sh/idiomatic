@@ -2,6 +2,7 @@
 use super::collections::operators;
 use super::collections::operators::interface::OperatorSelection;
 use super::schema::OperatorList;
+use super::types::OperatorItems;
 use crate::operands::types::{ItemStorage, SelectItem, SharedItems, StepInputs};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::interface::OperatorCatalogServicePort;
@@ -96,18 +97,6 @@ macro_rules! dispatch {
         fn spelling(name:OperatorName)->OperatorWord<'static>{match name{OperatorName::Join=>super::constants::JOIN_SPELLING,$(OperatorName::$variant=>$word,)+}.into()}
         pub(crate) fn identity(call: &OperatorCall) -> OperatorName {
             match call { $(OperatorCall::$variant(arguments) => operators::$module::factory::new(arguments).name(),)+ }
-        }
-        /// The built-in set of typed operator factories has fixed dispatch.
-        /// Callers select a different vocabulary by supplying their own operator bindings.
-        #[derive(Clone, Copy, Debug)]
-        #[non_exhaustive]
-        pub struct OperatorItems;
-        impl OperatorItems {
-            /// Select all catalog operators for this owner.
-            #[must_use]
-            pub const fn all() -> Self {
-                Self
-            }
         }
         impl OperatorBindings<OperatorCall> for OperatorItems {
             fn sources(&self, call: &OperatorCall) -> StepInputs {

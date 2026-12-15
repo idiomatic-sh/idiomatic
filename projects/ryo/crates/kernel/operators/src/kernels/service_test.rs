@@ -1,6 +1,5 @@
 //! Run the real dispatch boundary with one swapped operation.
 use super::service::KernelsService;
-use crate::OperatorItems;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
@@ -16,6 +15,7 @@ use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServ
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::{Evaluation, KernelOutcome};
+use crate::operator_catalog::types::OperatorItems;
 use crate::prepare::service as prepare;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
@@ -25,7 +25,7 @@ use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::test_tables::{Store, TestTable};
 use crate::{
-    FunctionItems, compare::collections::functions::interface::ScalarFamily,
+    compare::collections::functions::interface::ScalarFamily, compare::types::FunctionItems,
     kernels::types::KernelRun, kernels::types::PreparedStep,
     operator_catalog::collections::operators::interface::OperatorShape,
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,

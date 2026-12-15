@@ -10,7 +10,7 @@ use ryo_table::table::types::CellWord;
 /// Shape derivation requires the selected operator bindings.
 ///
 /// ```compile_fail,E0061
-/// use ryo_operators::{operator_catalog::collections::operators::interface::OperatorBindings, operator_catalog::types::OperatorCall, OperatorItems};
+/// use ryo_operators::{operator_catalog::collections::operators::interface::OperatorBindings, operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems};
 /// fn unbound(call: &OperatorCall) {
 ///     let _ = <OperatorItems as OperatorBindings<OperatorCall>>::shape_of(call, &[]);
 /// }
@@ -21,7 +21,7 @@ use ryo_table::table::types::CellWord;
 /// ```compile_fail,E0061
 /// use instrumentation::Off;
 /// use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
-/// use ryo_operators::{OperatorItems};
+/// use ryo_operators::{operator_catalog::types::OperatorItems};
 /// use ryo_relations::catalog::interface::CatalogServicePort;
 /// fn mismatched<K: KernelPrepareServicePort>(kernel: K, catalog: impl CatalogServicePort + Sync) {
 ///     let _ = ryo_operators::prepare::factory::new(kernel, ryo_symbols::factory::new(Off), catalog, Off, OperatorItems::all());

@@ -1,9 +1,9 @@
 //! The selected predicate policy must reach real literal and alternative binding.
 use instrumentation::Off;
 use ryo_operators::{
-    FunctionItems, compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
+    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::interface::CompareServicePort, compare::service::holds, compare::types::Function,
-    compare::types::PredicateOutcome,
+    compare::types::FunctionItems, compare::types::PredicateOutcome,
 };
 
 /// Use the suffix implementation when an authored query asks for a prefix.

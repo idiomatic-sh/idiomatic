@@ -4,15 +4,16 @@ use crate as ops;
 use crate::compare::types::{ExpressionColumn, PlanConstant, SourceAlias};
 use crate::test_admission::{Kind, ORIGINAL, REFUSALS, Supply};
 use crate::{
-    OperatorItems, compare::types::Function, compare::types::FunctionCall,
-    compare::types::PlanExpression, operands::types::RowCondition, operands::types::StepInputs,
+    compare::types::Function, compare::types::FunctionCall, compare::types::PlanExpression,
+    operands::types::RowCondition, operands::types::StepInputs,
     operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
     operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,
-    operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
-    operator_catalog::types::SetArguments, prepare::interface::PrepareServicePort as _,
-    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
-    prepare::types::PreparedProgram, prepare::types::StepScope, test_admission, test_worker,
+    operator_catalog::types::OperatorItems, operator_catalog::types::OperatorName,
+    operator_catalog::types::ProjectArguments, operator_catalog::types::SetArguments,
+    prepare::interface::PrepareServicePort as _, prepare::types::LogicalNode,
+    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::PreparedProgram,
+    prepare::types::StepScope, test_admission, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

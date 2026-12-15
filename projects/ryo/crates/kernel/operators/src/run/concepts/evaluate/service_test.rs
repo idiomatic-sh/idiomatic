@@ -12,7 +12,7 @@ use crate::run::types::{NodeRows, NodeTable, RunPhase};
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs};
 use crate::{
-    FunctionItems, operator_catalog::types::OperatorName,
+    compare::types::FunctionItems, operator_catalog::types::OperatorName,
     prepare::interface::PrepareServicePort as _, prepare::types::PreparedProgram,
     prepare::types::StepScope, run::interface::Resources as _, run::types::NativeExtent,
     steps::types::PlanNodeId, test_operations, test_worker,

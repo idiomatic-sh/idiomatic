@@ -1,15 +1,16 @@
 //! Source-bound prechecks cannot turn a disjunction across two columns into a rejection.
 use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
 use crate::{
-    OperatorItems, compare::types::ExpressionColumn, compare::types::ExpressionPair,
-    compare::types::Function, compare::types::FunctionCall, compare::types::PlanConstant,
-    compare::types::PlanExpression, compare::types::SourceAlias, operands::types::CountMark,
-    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectSource,
-    operands::types::SelectedColumns, operator_catalog::interface::OperatorCatalogServicePort as _,
+    compare::types::ExpressionColumn, compare::types::ExpressionPair, compare::types::Function,
+    compare::types::FunctionCall, compare::types::PlanConstant, compare::types::PlanExpression,
+    compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
+    operands::types::RowCondition, operands::types::SelectSource, operands::types::SelectedColumns,
+    operator_catalog::interface::OperatorCatalogServicePort as _,
     operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,
-    operator_catalog::types::ProjectArguments, operator_catalog::types::SelectArguments,
-    operator_catalog::types::UnionArguments, prepare::service::PrepareService,
-    prepare::types::ColumnOrigin, prepare::types::Gate, prepare::types::StepScope,
+    operator_catalog::types::OperatorItems, operator_catalog::types::ProjectArguments,
+    operator_catalog::types::SelectArguments, operator_catalog::types::UnionArguments,
+    prepare::service::PrepareService, prepare::types::ColumnOrigin, prepare::types::Gate,
+    prepare::types::StepScope,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

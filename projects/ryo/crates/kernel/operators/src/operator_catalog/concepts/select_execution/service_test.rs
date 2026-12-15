@@ -14,7 +14,7 @@ use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::types::PlanInput;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::TestTable;
-use crate::{FunctionItems, OperatorItems, test_worker};
+use crate::{compare::types::FunctionItems, operator_catalog::types::OperatorItems, test_worker};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;

@@ -6,7 +6,8 @@ use crate::compare::concepts::glob_pattern::types::{
 use crate::compare::service as compare;
 use crate::compare::types::LiteralText;
 use crate::{
-    FunctionItems, compare::interface::CompareServicePort as _, compare::types::PredicateOutcome,
+    compare::interface::CompareServicePort as _, compare::types::FunctionItems,
+    compare::types::PredicateOutcome,
 };
 use instrumentation::recording::Recorder;
 use std::sync::Arc;

@@ -344,7 +344,7 @@ fn kind_name_checks_observe_only_supported_native_columns() {
         file(&mut work, &["", "file", "other"], &[2]);
         recognized.push(matches!(
             crate::stops::factory::new(
-                crate::FunctionItems::all(),
+                crate::compare::types::FunctionItems::all(),
                 crate::builder::prefix(Off, &work.input.tree),
                 Off
             )

@@ -5,12 +5,13 @@ use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
-    OperatorItems, operands::types::Direction, operands::types::ExistsMark,
+    operands::types::Direction, operands::types::ExistsMark,
     operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
     operator_catalog::types::AxisArguments, operator_catalog::types::OperatorCall,
-    operator_catalog::types::OperatorName, prepare::types::Gate, prepare::types::InputSet,
-    prepare::types::PlanInput, test_operations, test_streams, test_worker,
+    operator_catalog::types::OperatorItems, operator_catalog::types::OperatorName,
+    prepare::types::Gate, prepare::types::InputSet, prepare::types::PlanInput, test_operations,
+    test_streams, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

@@ -12,9 +12,9 @@ use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    FunctionItems, OperatorItems, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
-    operator_catalog::types::ProjectArguments,
+    compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
+    operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
     prepare::concepts::snapshot::interface::SnapshotServicePort,
     prepare::concepts::snapshot::types::PartitionSubgraphSnapshot,
     prepare::concepts::snapshot::types::PreparedSnapshot, prepare::interface::PrepareServicePort,

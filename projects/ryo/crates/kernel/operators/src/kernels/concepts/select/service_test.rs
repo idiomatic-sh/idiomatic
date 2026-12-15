@@ -15,13 +15,13 @@ use crate::operands::types::{
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Multiplicity};
 use crate::operator_catalog::types::SelectArguments;
 use crate::run::interface::FrameAccess as _;
-use crate::{FunctionItems, OperatorItems};
 use crate::{
     compare::types::ExpressionColumn, compare::types::PlanExpression, compare::types::SourceAlias,
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
     operator_catalog::types::OperatorName, prepare::types::PlanInput, prepare::types::TreeForm,
     prepare::types::TreeInput, run::types::NodeTable, test_operations, test_worker,
 };
+use crate::{compare::types::FunctionItems, operator_catalog::types::OperatorItems};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::catalog::types::Relation;

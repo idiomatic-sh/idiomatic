@@ -9,7 +9,7 @@ use ryo_operators::operands::types::StepInputs;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_operators::operator_catalog::types::{OperatorCall, OperatorLookup, OperatorName, UnionArguments};
 use ryo_operators::steps::types::StepNumber;
-use ryo_operators::OperatorItems;
+use ryo_operators::operator_catalog::types::OperatorItems;
 
 let catalog = ryo_operators::operator_catalog::factory::new(OperatorItems::all(), instrumentation::Off);
 assert!(matches!(

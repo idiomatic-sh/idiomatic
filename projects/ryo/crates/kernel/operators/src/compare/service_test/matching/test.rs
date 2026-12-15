@@ -2,8 +2,8 @@
 #![cfg(test)]
 use crate::compare::service as compare;
 use crate::{
-    FunctionItems, compare::interface::CompareServicePort as _, compare::types::Function,
-    compare::types::LiteralText, compare::types::PredicateOutcome,
+    compare::interface::CompareServicePort as _, compare::types::Function,
+    compare::types::FunctionItems, compare::types::LiteralText, compare::types::PredicateOutcome,
     operator_catalog::errors::OperatorFault,
 };
 use instrumentation::Off;

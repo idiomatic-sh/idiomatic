@@ -9,7 +9,7 @@ use ops::prepare::service as preparing;
 use ryo_operators as ops;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    FunctionItems, compare::types::Comparator, compare::types::ExpressionColumn,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::FunctionItems,
     compare::types::PlanExpression, compare::types::PlanNumber, compare::types::RowComparison,
     compare::types::SourceAlias, operands::types::CaptureSeparator, operands::types::CountMark,
     operands::types::CountedRows, operands::types::ProbeMark, operands::types::RowCondition,

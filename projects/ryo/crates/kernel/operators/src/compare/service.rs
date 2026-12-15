@@ -5,6 +5,7 @@ use super::collections::functions::interface::{
     ScalarFamily,
 };
 use super::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use super::types::FunctionItems;
 
 use super::schema::{DynamicPatternScope, ScalarCell};
 
@@ -54,17 +55,6 @@ impl From<PlanExpression> for SharedExpression {
     }
 }
 
-/// The standard scalar selection preserves every authored function.
-#[derive(Clone, Debug)]
-#[non_exhaustive]
-pub struct FunctionItems;
-impl FunctionItems {
-    /// Select the complete standard vocabulary.
-    #[must_use = "the selector must be supplied to the scalar worker"]
-    pub const fn all() -> Self {
-        Self
-    }
-}
 impl ScalarSelectionServicePort for FunctionItems {
     fn select(&self, function: Function) -> Function {
         function

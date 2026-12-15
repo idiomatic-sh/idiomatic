@@ -2,7 +2,7 @@
 use super::interface::CompletenessServicePort;
 use super::types::AbsenceSensitivity;
 use crate::operator_catalog::interface::OperatorCatalogServicePort as _;
-use crate::operator_catalog::service::OperatorItems;
+use crate::operator_catalog::types::OperatorItems;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
 use crate::steps::types::RelationInput;
 use instrumentation::Off;

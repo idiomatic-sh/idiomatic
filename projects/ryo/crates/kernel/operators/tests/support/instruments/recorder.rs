@@ -7,11 +7,11 @@ use ops::compare::types::Function;
 use ops::run::interface::RunServicePort as _;
 use ryo_operators as ops;
 use ryo_operators::{
-    FunctionItems, OperatorItems, compare::interface::CompareServicePort as _,
+    compare::interface::CompareServicePort as _, compare::types::FunctionItems,
     operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
-    operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
-    prepare::types::PlanInput, run::types::NodeTable,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
+    operator_catalog::types::ProjectArguments, prepare::types::PlanInput, run::types::NodeTable,
 };
 use ryo_replay::{Capture, Suite};
 use std::collections::{BTreeMap, BTreeSet};

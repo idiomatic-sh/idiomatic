@@ -8,16 +8,16 @@ use ops::compare::types::Comparator::{Equal, Greater};
 use ops::prepare::types::PlanInput::Node;
 use ryo_operators as ops;
 use ryo_operators::{
-    OperatorItems, compare::types::Comparator, compare::types::PlanConstant,
-    compare::types::PlanExpression, compare::types::SourceAlias, operands::types::CountMark,
-    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectedColumns,
+    compare::types::Comparator, compare::types::PlanConstant, compare::types::PlanExpression,
+    compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
+    operands::types::RowCondition, operands::types::SelectedColumns,
     operator_catalog::collections::operators::interface::OperatorBindings as _,
     operator_catalog::collections::operators::interface::OperatorSelection as _,
     operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort, operator_catalog::types::OperatorCall,
-    operator_catalog::types::ProjectArguments, operator_catalog::types::SelectArguments,
-    operator_catalog::types::UnionArguments, prepare::types::PlanInput, prepare::types::TreeForm,
-    run::types::TextCarriage,
+    operator_catalog::types::OperatorItems, operator_catalog::types::ProjectArguments,
+    operator_catalog::types::SelectArguments, operator_catalog::types::UnionArguments,
+    prepare::types::PlanInput, prepare::types::TreeForm, run::types::TextCarriage,
 };
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
