@@ -51,6 +51,7 @@ pub use author::concepts::trees::interface::Trees;
 pub use author::concepts::trees::service::{LosslessTreesService, SourceTextService};
 pub use author::concepts::trees::types::{Lossless, ReadableText};
 pub use author::errors::FixedNamesError;
+pub use author::interface::AuthorInputsServicePort;
 pub use author::types::{
     ByteSlice, Bytes, CheckedNames, DependencyFingerprint, EntryObservation, FilePath, FixedNames,
     FixedWord, GivenProjectInventory, ManifestName, NameNote, ObservedEntries, ObservedEntryState,

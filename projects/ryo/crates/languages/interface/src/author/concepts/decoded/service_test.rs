@@ -1,6 +1,6 @@
 //! Unit tests for `DecodedService`: decoded tokens, binary64 spellings, and exactness checks.
 use super::interface::Decoded as _;
-use super::service::{Binary64Writer, DecodedService};
+use super::service::DecodedService;
 use super::types::{DecodedText, FloatBits, FloatBuffer};
 use crate::author::concepts::builders::interface::Builders as _;
 use crate::author::concepts::builders::service::BuildersService;
@@ -331,7 +331,7 @@ fn removing_leading_zeros_preserves_zero_in_each_radix() {
 #[test]
 fn binary64_writer_preserves_negative_zero_and_reuses_the_worker_and_buffer() {
     let kit = LeafLog::default();
-    let writer = Binary64Writer::new(&kit);
+    let writer = super::factory::new(kit.clone());
     let mut buffer = FloatBuffer::default();
     for (value, expected) in [
         (123.125_f64, "123.125"),

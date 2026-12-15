@@ -55,20 +55,38 @@ pub struct DecodedService;
 
 /// Format binary64 values on the worker which requested the literal rows.
 #[derive(Debug)]
-pub struct Binary64Writer<'i, I: Instruments> {
-    /// Borrowed from the caller for the duration of the request.
-    instruments: &'i I,
+pub struct Binary64Writer<I> {
+    /// Retained by the selected provider worker.
+    instruments: I,
 }
-impl<'i, I: Instruments> Binary64Writer<'i, I> {
-    /// Use the requesting worker without copying the kit.
+impl<I> Binary64Writer<I> {
+    /// Bind the worker recorder before the first request.
     #[must_use = "bind the worker to the binary64 writer"]
-    pub const fn new(instruments: &'i I) -> Self {
+    pub const fn new(instruments: I) -> Self {
         Self { instruments }
+    }
+}
+
+impl<I: Instruments> Decoded for Binary64Writer<I> {
+    fn decoded_at<'e>(&self, elements: &'e Elements, at: Position) -> DecodedText<'e> {
+        DecodedService.decoded_at(elements, at)
+    }
+
+    fn exact_digits(&self, written: NameText<'_>, bits: FloatBits) -> Flag {
+        DecodedService.exact_digits(written, bits)
+    }
+
+    fn property_at<'e>(
+        &self,
+        elements: &'e Elements,
+        at: Position,
+        property: PropertyId,
+    ) -> DecodedText<'e> {
+        DecodedService.property_at(elements, at, property)
     }
 
     /// Write the canonical spelling into the caller's scratch buffer.
-    #[must_use = "the returned text borrows the formatted portion of the buffer"]
-    pub fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b> {
+    fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b> {
         self.instruments.measure_leaf(
             PointName::from(concat!(
                 module_path!(),

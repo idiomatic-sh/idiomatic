@@ -1,9 +1,11 @@
 //! Bind the shared language inputs to the recorder selected by the caller.
 use crate::author::concepts::symbol_table::interface::{SymbolTable, TokenWordWorkers};
 use crate::author::concepts::symbol_table::service::TokenWordsService;
-use crate::author::concepts::{files, project_context, shapes};
+use crate::author::concepts::{decoded, files, project_context, shapes};
+use crate::author::interface::AuthorInputsServicePort;
 use crate::project::interface::{ProjectEntryServicePort, ProjectUseCase};
 use crate::walk::interface::WalkProviderServicePort;
+use crate::{Decoded, FilesServicePort, ProjectContextServicePort, ShapesServicePort};
 use crate::{
     Instruments, LinkedProject, NumberedWalk, ProjectInputsServicePort,
     WalkDependenciesServicePort, WalkFactoryServicePort, WalkSelection,
@@ -15,7 +17,7 @@ pub fn new<I, P, W>(
     input: impl Into<WalkSelection<I, P, W>>,
 ) -> impl ProjectInputsServicePort<
     Registration = impl WalkDependenciesServicePort<I, Project = P, Worker = W>,
->
+> + AuthorInputsServicePort
 where
     I: Instruments,
 {
@@ -27,13 +29,53 @@ where
     let registration = move |observer| {
         crate::walk::concepts::walk_dependencies::factory::new(observer, project, worker)
     };
-    crate::project::concepts::inputs::factory::new(
+    LanguageSelection {
         kit,
-        files::factory::new,
-        project_context::factory::new,
-        shapes::factory::new,
-        registration,
-    )
+        project: move |kit| {
+            crate::project::concepts::inputs::factory::new(
+                kit,
+                files::factory::new,
+                project_context::factory::new,
+                shapes::factory::new,
+                registration,
+            )
+        },
+    }
+}
+
+/// A single-use selection. Only the selected service takes the recorder.
+struct LanguageSelection<I, F> {
+    kit: I,
+    project: F,
+}
+
+impl<I: Instruments, F> AuthorInputsServicePort for LanguageSelection<I, F> {
+    fn decoded(self) -> impl Decoded + Send + Sync + 'static {
+        decoded::factory::new(self.kit)
+    }
+}
+
+impl<I, F, P> ProjectInputsServicePort for LanguageSelection<I, F>
+where
+    F: FnOnce(I) -> P,
+    P: ProjectInputsServicePort,
+{
+    type Registration = P::Registration;
+    fn registration(self) -> Self::Registration {
+        (self.project)(self.kit).registration()
+    }
+
+    fn files(self) -> impl FilesServicePort + Send + Sync + 'static {
+        (self.project)(self.kit).files()
+    }
+
+    fn context(self) -> impl ProjectContextServicePort + Send + Sync + 'static {
+        (self.project)(self.kit).context()
+    }
+
+    fn shapes(self) -> impl ShapesServicePort + Send + Sync + 'static {
+        (self.project)(self.kit).shapes()
+    }
 }
 
 impl<P: ProjectUseCase, I: Instruments, D> LinkedProject<P, I, D> {

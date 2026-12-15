@@ -4,6 +4,7 @@ pub mod concepts;
 pub mod errors;
 #[cfg(test)]
 mod errors_test;
+pub mod interface;
 mod schema;
 #[cfg(test)]
 mod schema_test;

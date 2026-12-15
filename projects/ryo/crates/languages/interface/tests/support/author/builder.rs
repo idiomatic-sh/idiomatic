@@ -1,13 +1,13 @@
 //! Prepare independent author requests, invoke the public author services and check their answers.
 use crate::language_capture;
 use ryo_language::author::concepts::builders::service::TableBuilderService;
-use ryo_language::author::concepts::decoded::service::Binary64Writer;
 use ryo_language::author::concepts::element_reads::service::FirstTokenService;
 use ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService;
 use ryo_language::author::concepts::flow::service::FlowWordsService;
 use ryo_language::author::concepts::names::service::NameCompletionService;
 use ryo_language::author::concepts::notes::service::NoteAssignmentService;
 use ryo_language::author::concepts::targets::service::TargetResolutionService;
+use ryo_language::{AuthorInputsServicePort as _, Decoded as _};
 use ryo_language::{
     Builders as _, BuildersService, ByteSlice, ElementReads as _, ElementReadsService, Elements,
     ExpansionMarks as _, FirstToken, FloatBits, FloatBuffer, Flow as _, FlowEdgeKind, FlowStepKind,
@@ -597,7 +597,9 @@ impl ReplayCase<RecordingKit> for Binary64Replay {
         })
     }
     fn run((bits, buffer, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        Binary64Writer::new(kit).binary64_text(*bits, buffer)
+        ryo_language::factory::new(kit.clone())
+            .decoded()
+            .binary64_text(*bits, buffer)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
