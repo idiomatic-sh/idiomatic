@@ -7,11 +7,14 @@ use crate::operator_catalog::collections::operators::interface::OperatorsItem as
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::test_tables::{TestTable, TestWriter};
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::{
-    intern::interface::InternServicePort as _,
-    lookup::{interface::LookupServicePort as _, types::TextLookup},
+use ryo_symbols::lookup::{interface::LookupServicePort as _, types::TextLookup};
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
 };
-use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
 
 const DFS: &str = "crates/ryo/crates/derived/src/domain/dfs/service_test.rs";
 const WALK: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/ordered_walk/item_test.rs";
@@ -129,8 +132,7 @@ fn domain_physical_plan_collections_kernels_ordered_walk_item_test_succeeds() {
         &Ok(false),
         &crate::test_dispatch::union_entered("operators.kernel.ordered-dfs"),
     );
-    let mut dict = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let made = fixture_words.intern(&mut dict, b"made".as_slice().into());
     // The original Name was resolved through its bytes, independently of the made symbol.
     let name_bytes = [b"ma".as_slice(), b"de".as_slice()].concat();
@@ -235,7 +237,7 @@ fn absent_order_and_repeated_signed_order_have_different_faults() {
 #[test]
 fn partitioned_walk_binds_columns_once_across_sort_visits_and_emission() {
     use crate::test_tables::{PORTS, PortCall, Store};
-    use ryo_table::Tables as _;
+    use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
     for key_count in [0_u32, 2, 6] {
         for edge_count in [0_u64, 1, 64] {
             let keys: Vec<_> = (0..key_count).map(|i| format!("key{i}").into()).collect();
@@ -332,7 +334,7 @@ fn partitioned_walk_binds_columns_once_across_sort_visits_and_emission() {
 #[test]
 fn aliased_walk_arguments_open_each_physical_column_once() {
     use crate::test_tables::{PORTS, PortCall, Store};
-    use ryo_table::Tables as _;
+    use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
     let roots_shape = schema(&[("from", CellKind::Number), ("unused", CellKind::Number)]);
     let edges_shape = schema(&[

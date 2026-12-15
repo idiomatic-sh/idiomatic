@@ -6,8 +6,10 @@ use crate::test_worker::{self, Work};
 use crate::{OperatorCall as Call, PlanConstant, PlanInput};
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ColumnName, ShapeColumn},
+};
 type Steps = Vec<(Call, Vec<PlanInput<'static>>)>;
 fn name(value: &str) -> ColumnName {
     value.to_owned().into()
@@ -244,10 +246,13 @@ pub(crate) fn prepared(
     steps: &Steps,
     spellings: &[&str],
     recorder: Recorder,
-) -> Work<Recorder, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
+) -> Work<
+    Recorder,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
+    impl ryo_symbols::intern::interface::InternServicePort + use<>,
+> {
     let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
-    let mut dict = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let mut id = |word: &str| {
         u64::from(u32::from(
             fixture_words.intern(&mut dict, word.as_bytes().into()),
@@ -331,6 +336,7 @@ pub(crate) fn prepared(
         .map(|(call, inputs)| (call, inputs.as_slice()))
         .collect::<Vec<_>>();
     let mut work = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &refs,
         &shapes,

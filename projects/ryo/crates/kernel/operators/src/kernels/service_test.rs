@@ -7,7 +7,10 @@ use crate::{
     test_worker,
 };
 use instrumentation::{Instruments, Off};
-use ryo_table::{CellKind, CellWord, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, CellWord, ShapeColumn},
+};
 
 fn unary() -> (Shape, OperatorCall, OperatorCall) {
     let shape = Shape::from(vec![ShapeColumn {
@@ -33,6 +36,7 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
     let both = [sources[0], sources[0]];
     let input = TestTable::from_rows(&shape, &[&[41]]);
     let mut work = test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&project, &sources), (&union, &both)],
         &[shape],
@@ -144,6 +148,7 @@ fn swapped_kernel_answers_its_operator() {
     let external = crate::PlanInput::Relation(0.into());
     let table = TestTable::from_rows(&shape, &[&[41], &[43]]);
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &project,
         [external],

@@ -3,7 +3,6 @@
 use crate::run::service::{counts, ended};
 use crate::test_streams::{equals, node, output, project, relation, with_definitions};
 use instrumentation::{Instruments, Off, recording::Recorder};
-use ryo_symbols::intern::interface::InternServicePort as _;
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/fed/counters/test.rs";
 fn observed<I>(kit: I) -> ([(u64, u64); 2], Vec<usize>)
@@ -11,9 +10,10 @@ where
     I: Instruments,
 {
     use ryo_symbols::intern::interface::InternServicePort as _;
+
     let fixture_words = ryo_symbols::factory::new(Off);
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary =
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let [kind, first, second, name_a, name_b, _never] =
         ["kind", "r1", "r2", "a", "b", "zzz"].map(|word| {
             u64::from(u32::from(
@@ -32,6 +32,7 @@ where
         (equals("name", "zzz"), vec![node(0)]),
     ];
     let mut w = with_definitions(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
         &physical,

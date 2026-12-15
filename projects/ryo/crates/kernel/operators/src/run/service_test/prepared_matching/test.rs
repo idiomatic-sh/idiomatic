@@ -9,8 +9,10 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 const ORIGIN: &str = "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/prepared_matching/test.rs";
 const UNCLOSED: &str = "regex parse error:\n    [\n    ^\nerror: unclosed character class";
@@ -53,8 +55,8 @@ fn run(
     files: usize,
 ) -> Result<Vec<Result<Vec<String>, String>>, OperatorFault> {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary =
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let ids = subject
         .iter()
         .map(|spelling| {
@@ -73,6 +75,7 @@ fn run(
     );
     let shadow = select(shadow);
     let mut worker = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (primary, &[PlanInput::Relation(0.into())]),

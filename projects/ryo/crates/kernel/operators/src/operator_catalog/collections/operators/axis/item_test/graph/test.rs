@@ -6,7 +6,15 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as _,
+};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 
 #[derive(Clone, Copy)]
 enum Edges {
@@ -78,6 +86,7 @@ fn graph(source: Edges, dir: Direction) -> Result<Vec<Vec<u64>>, OperatorFault> 
         stored
     };
     let mut work = test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &steps,
         &[id.clone(), id, source_shape],
@@ -115,7 +124,10 @@ fn physical_axes() -> Result<(), OperatorFault> {
 }
 
 /// The immutable projection ordinals of Elements are id, kind, text, file and span.
-fn native_elements(relation: u32, cols: &[ryo_table::ColumnNumber]) -> PlanInput<'_> {
+fn native_elements(
+    relation: u32,
+    cols: &[ryo_table::table::schema::ColumnNumber],
+) -> PlanInput<'_> {
     PlanInput::Tree(crate::TreeInput {
         relation: relation.into(),
         catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
@@ -143,9 +155,6 @@ enum Traversal {
     Join,
 }
 fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>>), OperatorFault> {
-    use ryo_symbols::intern::interface::InternServicePort as _;
-    use ryo_table::{StoredRead as _, Tables as _};
-    use ryo_tree::TreeWrite as _;
     let fixture_words = ryo_symbols::factory::new(Off);
     let elements = shape(&[
         ("id", CellKind::Node),
@@ -195,8 +204,7 @@ fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>
         }
         Traversal::Join => steps.push((&joined, join_inputs.as_slice())),
     }
-    let mut words = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut words = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let kinds = ["", "root", "token"].map(|spelling| {
         u64::from(u32::from(
             fixture_words.intern(&mut words, spelling.as_bytes().into()),
@@ -204,6 +212,7 @@ fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>
         .into()
     });
     let mut worker = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &steps,
         &[edges, elements, by_kind],
@@ -211,11 +220,11 @@ fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>
         Off,
         words,
     )?;
-    let mut writer = ryo_tree::tree_write::service::writer(&mut worker.input.tree, 1.into());
+    let writer = worker.input.tree.writer(1.into());
     writer.enter_node(1.into(), 0.into(), 0.into());
     writer.token(2.into(), 0.into(), 0.into(), 1.into());
     writer.leave_node(1.into());
-    let _finished = ryo_tree::tree_write::service::finished(&mut writer);
+    let _finished = writer.finished();
     worker.context.bytes = b"x".to_vec();
     worker.input.extent = crate::NativeExtent::Whole;
     worker.input.grammar_kinds = TestTable::vocabulary(kinds.iter().copied());
@@ -225,7 +234,8 @@ fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>
         crate::TextCarriage::Carries,
     ];
     let output = crate::prepare::service::shape(&worker.plan, worker.node);
-    let schema = ryo_table::table::service::columns(output)
+    let schema = output
+        .as_ref()
         .iter()
         .map(|col| col.kind)
         .collect::<Vec<_>>();
@@ -291,3 +301,5 @@ fn domain_axis_service_test_succeeds() -> Result<(), OperatorFault> {
     );
     Ok(())
 }
+
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;

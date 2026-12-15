@@ -26,6 +26,7 @@ pub(crate) fn stopped(bencher: divan::Bencher<'_, '_>, size: u32, empty: bool) {
     let node = [ops::PlanInput::Node(0.into())];
     let mut work = crate::fixtures::checked(
         crate::builder::restore_graph(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(instrumentation::Off),
             &[(&call, &ext), (&call, &node)],
             &[schema],
@@ -73,13 +74,16 @@ use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, Re
 
 /// The original projection produced fifteen rows, so its source must pass admission.
 pub(crate) struct StopsReplay;
-impl<Words: ryo_symbols::intern::interface::InternServicePort, I: Instruments>
-    ReplayCase<I, (I, Words)> for StopsReplay
+impl<
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Words: ryo_symbols::intern::interface::InternServicePort,
+    I: Instruments,
+> ReplayCase<I, (I, Words, Tree)> for StopsReplay
 {
     const OPERATION: OperationId = OperationId::new("stop-project");
     type Prepared = (
         ryo_operators::StopsService<I>,
-        crate::builder::Work<I, Words>,
+        crate::builder::Work<I, Tree, Words>,
     );
     type Expected = ryo_operators::StopAnswer;
     type Output<'a>
@@ -88,15 +92,16 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, I: Instruments>
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (I, Words),
+        kit: (I, Words, Tree),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries) = kit;
+        let (kit, dictionaries, file_tree) = kit;
         let result = crate::fixtures::prepare(
+            file_tree,
             dictionaries.clone(),
             capture,
             kit.clone(),
             true,
-            <Self as ReplayCase<I, (I, Words)>>::OPERATION,
+            <Self as ReplayCase<I, (I, Words, Tree)>>::OPERATION,
         )?;
         let answer = if result.expected.rows == 0 {
             return Err(crate::fixtures::err(

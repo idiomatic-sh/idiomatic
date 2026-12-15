@@ -1,11 +1,13 @@
 //! Shared worker fixture for comparator unit tests.
 use crate::{OperatorFault, RenderOutcome, RenderRequest, RenderRows, Resources};
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::{
     intern::types::Dictionary,
     lookup::types::{FrozenDictionary, TextBytes, TextId},
 };
-use ryo_table::{CellWord, ColumnRead, RowNumber};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    table::types::{CellWord, RowNumber},
+};
 
 /// Literal expressions never request a table cursor or a rendered document.
 #[derive(Clone, Copy)]
@@ -14,8 +16,8 @@ impl ColumnRead for Unread {
     fn at(&self, _row: RowNumber) -> CellWord {
         match *self {}
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 impl RenderRows for Unread {

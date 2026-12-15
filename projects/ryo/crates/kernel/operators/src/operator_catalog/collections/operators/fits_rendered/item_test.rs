@@ -84,12 +84,15 @@ impl crate::Resources for InvalidDocument {
 
     type Instruments = instrumentation::Off;
     type Render<'a> = Self;
-    fn path(&self, _file: ryo_table::CellWord) -> ryo_symbols::lookup::types::TextBytes<'_> {
+    fn path(
+        &self,
+        _file: ryo_table::table::types::CellWord,
+    ) -> ryo_symbols::lookup::types::TextBytes<'_> {
         panic!("empty input cannot read paths")
     }
     fn capture_path(
         &self,
-        _file: ryo_table::CellWord,
+        _file: ryo_table::table::types::CellWord,
     ) -> Result<crate::CapturePath, OperatorFault> {
         panic!("empty input cannot capture paths")
     }
@@ -117,9 +120,9 @@ impl crate::RenderRows for InvalidDocument {
 }
 #[test]
 fn source_not_text_before_rows() {
-    let shape: ryo_table::Shape = vec![ryo_table::ShapeColumn {
+    let shape: ryo_table::table::schema::Shape = vec![ryo_table::table::types::ShapeColumn {
         name: "span".to_owned().into(),
-        kind: ryo_table::CellKind::Span,
+        kind: ryo_table::table::types::CellKind::Span,
     }]
     .into();
     let source = crate::test_tables::TestTable::from_rows(&shape, &[]);

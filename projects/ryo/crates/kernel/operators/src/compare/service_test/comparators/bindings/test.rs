@@ -12,7 +12,7 @@ use crate::{
     Comparator::{Equal, NotEqual},
     Function, OperatorFault, Resources as _,
 };
-use ryo_table::CellKind;
+use ryo_table::table::types::CellKind;
 /// Unbound query parameters and a collection supplied as a scalar fail during binding.
 #[test]
 fn rejects_absent_and_list_comparison_operands() {

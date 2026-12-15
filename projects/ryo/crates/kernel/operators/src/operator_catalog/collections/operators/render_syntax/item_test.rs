@@ -3,9 +3,9 @@
 #[test]
 fn physical_render() -> Result<(), crate::OperatorFault> {
     let source = "crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/render/item_test.rs";
-    let shape = ryo_table::Shape::from(vec![ryo_table::ShapeColumn {
+    let shape = ryo_table::table::schema::Shape::from(vec![ryo_table::table::types::ShapeColumn {
         name: "node".to_owned().into(),
-        kind: ryo_table::CellKind::Node,
+        kind: ryo_table::table::types::CellKind::Node,
     }]);
     let call = crate::OperatorCall::RenderSyntax(crate::RenderSyntaxArguments {
         from: 0.into(),
@@ -41,7 +41,7 @@ fn operator_contract() {
         crate::cases::sample!(RenderSyntax, super::factory::new),
         crate::OperatorName::RenderSyntax,
         &[0],
-        crate::cases::appended(&[("output", ryo_table::CellKind::Symbol)]),
+        crate::cases::appended(&[("output", ryo_table::table::types::CellKind::Symbol)]),
         crate::cases::Recipe::Read,
     );
 }

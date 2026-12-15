@@ -8,10 +8,10 @@ use crate::{
 };
 use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::{
-    intern::interface::InternServicePort as _, lookup::interface::LookupServicePort as _,
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
 };
-use ryo_table::{CellKind, Shape, ShapeColumn};
 
 /// The first relation and a dependency on a prior node in the restored graph.
 pub(crate) fn relation() -> PlanInput<'static> {
@@ -22,14 +22,17 @@ pub(crate) fn node(ordinal: u32) -> PlanInput<'static> {
 }
 
 /// Original Defines rows have node, three copies of the name, node, file and span.
-pub(crate) fn file<'a, I, Words>(
+pub(crate) fn file<'a, Tree, I, Words, Rows>(
+    file_tree: Tree,
     fixture_words: Words,
     calls: &[(OperatorCall, Vec<PlanInput<'static>>)],
     vocabulary: &[&str],
-    rows: impl IntoIterator<Item = (&'a str, u64)>,
+    rows: Rows,
     kit: I,
-) -> Result<Work<I, Words>, OperatorFault>
+) -> Result<Work<I, Tree, Words>, OperatorFault>
 where
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Rows: IntoIterator<Item = (&'a str, u64)>,
     I: Instruments,
     Words: ryo_symbols::intern::interface::InternServicePort,
 {
@@ -49,17 +52,19 @@ where
             [at, id, id, id, at, 0, span]
         })
         .collect::<Vec<_>>();
-    with_definitions(fixture_words, calls, &physical, kit, dictionary)
+    with_definitions(file_tree, fixture_words, calls, &physical, kit, dictionary)
 }
 
-pub(crate) fn with_definitions<I, Words>(
+pub(crate) fn with_definitions<Tree, I, Words>(
+    file_tree: Tree,
     dictionaries: Words,
     calls: &[(OperatorCall, Vec<PlanInput<'static>>)],
     physical: &[[u64; 7]],
     kit: I,
     dictionary: ryo_symbols::intern::types::Dictionary,
-) -> Result<Work<I, Words>, OperatorFault>
+) -> Result<Work<I, Tree, Words>, OperatorFault>
 where
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     I: Instruments,
     Words: ryo_symbols::intern::interface::InternServicePort,
 {
@@ -72,7 +77,15 @@ where
         .iter()
         .map(|(call, inputs)| (call, inputs.as_slice()))
         .collect::<Vec<_>>();
-    test_worker::using_dictionary(dictionaries, &steps, &[shape], vec![table], kit, dictionary)
+    test_worker::using_dictionary(
+        file_tree,
+        dictionaries,
+        &steps,
+        &[shape],
+        vec![table],
+        kit,
+        dictionary,
+    )
 }
 
 /// Declared layout of each original Defines row.
@@ -162,6 +175,7 @@ pub(crate) fn faulting(
     filter_fault: usize,
 ) -> Work<
     instrumentation::recording::Recorder,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort,
     impl ryo_symbols::intern::interface::InternServicePort,
 > {
     fault_program(total, map_fault, filter_fault, false)
@@ -174,6 +188,7 @@ pub(crate) fn fault_program(
     has_tail: bool,
 ) -> Work<
     instrumentation::recording::Recorder,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort,
     impl ryo_symbols::intern::interface::InternServicePort,
 > {
     let filter = select(PlanExpression::Call(crate::FunctionCall {
@@ -185,6 +200,7 @@ pub(crate) fn fault_program(
         calls.push((extend(vec![("one", number(1))]), vec![node(1)]));
     }
     file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &calls,
         &["a", "["],
@@ -203,7 +219,11 @@ pub(crate) fn fault_program(
     .unwrap()
 }
 pub(crate) fn output<I>(
-    work: &mut Work<I, impl ryo_symbols::intern::interface::InternServicePort>,
+    work: &mut Work<
+        I,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
     ordinal: u32,
 ) -> Result<Vec<Vec<u64>>, OperatorFault>
 where
@@ -216,7 +236,11 @@ where
     }
 }
 pub(crate) fn text<I>(
-    work: &mut Work<I, impl ryo_symbols::intern::interface::InternServicePort>,
+    work: &mut Work<
+        I,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
     id: u64,
 ) -> Vec<u8>
 where
@@ -237,6 +261,7 @@ pub(crate) fn three_stages(size: usize) -> (u64, Vec<Vec<u64>>) {
         (project(&["name", "seven"]), vec![node(1)]),
     ];
     let mut work = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &calls,
         &names,
@@ -327,9 +352,10 @@ pub(crate) fn relational(
     input: &[(&str, &str)],
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     use ryo_symbols::intern::interface::InternServicePort as _;
+
     let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
-    let mut dictionary = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary =
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let mut identifier = |text: &str| {
         u64::from(u32::from(
             fixture_words.intern(&mut dictionary, text.as_bytes().into()),
@@ -370,6 +396,7 @@ pub(crate) fn relational(
         .map(|(call, inputs)| (call, inputs.as_slice()))
         .collect::<Vec<_>>();
     let mut work = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &calls,
         &[shape],

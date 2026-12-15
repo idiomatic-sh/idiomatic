@@ -56,12 +56,16 @@ use crate::operator_catalog::collections::operators::interface::OperatorsItem;
 use crate::{
     OperatorCall, OperatorCatalog as _, OperatorCatalogService, OperatorFault, OperatorName,
 };
-use ryo_table::{CellKind, Shape, ShapeColumn, table::service::columns};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 /// Expected new columns following the entire input schema, in declaration order.
 pub(crate) fn appended(fields: &[(&str, CellKind)]) -> Shape {
     let input = crate::test_operations::schema();
-    columns(&input)
+    input
+        .as_ref()
         .iter()
         .cloned()
         .chain(fields.iter().map(|(name, kind)| ShapeColumn {
@@ -168,7 +172,7 @@ pub(crate) fn check_operator<'a, T>(
     } else {
         sources.len()
     };
-    let reversed = Shape::from(columns(&input).iter().rev().cloned().collect::<Vec<_>>());
+    let reversed = Shape::from(input.as_ref().iter().rev().cloned().collect::<Vec<_>>());
     let mut shapes = vec![&input; count];
     if let Some(right) = shapes.get_mut(1) {
         *right = &reversed;

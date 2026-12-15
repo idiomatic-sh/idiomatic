@@ -8,7 +8,7 @@ use crate::operator_catalog::types::ExtendArguments;
 use crate::prepare::concepts::prefix::schema::PrefixCompiler;
 use crate::prepare::concepts::prefix::types::{PrefixOutCol, PrefixTextId};
 use crate::steps::types::StepNumber;
-use ryo_table::{CellKind, CellWord, ColumnName};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName};
 
 #[test]
 fn extend_values_handle_number_flag_text_and_reject_absent() {

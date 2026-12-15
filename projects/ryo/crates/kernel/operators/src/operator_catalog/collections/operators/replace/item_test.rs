@@ -5,9 +5,11 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 const ITEM: &str = "crates/ryo/crates/operators/src/domain/replace/service_test.rs";
 const EXECUTION: &str =
@@ -32,8 +34,7 @@ fn replace_input(
         name: "original".to_owned().into(),
         kind: CellKind::Symbol,
     }]);
-    let mut words = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut words = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let original = fixture_words.reserve(&mut words, text.into());
     let original_word = input_cell(original);
     let source = TestTable::from_rows(&shape, &[&[original_word]]);
@@ -45,6 +46,7 @@ fn replace_input(
         output: "result".to_owned().into(),
     });
     let mut work = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],

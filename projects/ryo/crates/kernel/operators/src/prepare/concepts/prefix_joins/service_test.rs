@@ -8,7 +8,7 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::concepts::prefix_fields::service::field_always;
 use crate::prepare::concepts::prefix_patterns::service::is_connected;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn connectivity_requires_link_between_all_registers() {
@@ -49,7 +49,10 @@ fn connectivity_requires_link_between_all_registers() {
 fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() {
     use crate::prepare::service as plan;
     use crate::{PlanInput, Prepare as _};
-    use ryo_table::{CellKind, Shape, ShapeColumn};
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
     let kit = instrumentation::recording::Recorder::default();
     let owner = crate::PrepareService::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone()),

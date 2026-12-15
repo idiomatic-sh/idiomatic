@@ -7,7 +7,10 @@ use crate::{
     test_worker,
 };
 use instrumentation::Off;
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ColumnName, ShapeColumn},
+};
 
 fn names(words: &[&str]) -> Vec<ColumnName> {
     words.iter().map(|name| (*name).to_owned().into()).collect()
@@ -31,7 +34,7 @@ fn read(
     operation: &OperatorCall,
     sources_with_shapes: Vec<(Shape, TestTable)>,
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
-    use ryo_table::StoredRead as _;
+    use ryo_table::stored_read::interface::StoredReadServicePort as _;
     let (shapes, tables): (Vec<_>, Vec<_>) = sources_with_shapes.into_iter().unzip();
     let identities = tables
         .iter()
@@ -45,6 +48,7 @@ fn read(
     let sources = (0..u32::try_from(tables.len()).expect("fixture relation count"))
         .map(|index| PlanInput::Relation(index.into()));
     let work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         operation,
         sources,
@@ -52,7 +56,7 @@ fn read(
         tables,
         Off,
     )?;
-    let mut inputs = test_worker::Inputs::<true>::from(work.input);
+    let mut inputs = test_worker::Inputs::<_, true>::from(work.input);
     let mut buffers = crate::FileBuffers::from(Store::<true>::default());
     let mut context = work.context;
     let _prior = PORTS.replace(Some(Vec::new()));

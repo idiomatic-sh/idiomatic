@@ -7,7 +7,6 @@ use crate::test_operations::workload;
 use crate::{OperatorName, StepScope};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_tree::{FileTreeFactory, FileTrees as _};
 
 #[test]
 fn evaluates_demanded_node_and_records_step_counts() {
@@ -52,7 +51,10 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
     use crate::test_tables::{Store, TestTable};
     use crate::test_worker::{self, Context, Inputs};
     use crate::{Prepare as _, Resources as _};
-    use ryo_table::{CellKind, Shape, ShapeColumn};
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
 
     let shape = Shape::from(vec![ShapeColumn {
         name: "x".to_owned().into(),
@@ -119,7 +121,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
         closed: false,
         file: 0.into(),
         fail_next_fill: false,
-        tree: FileTreeFactory::new(Off).empty(),
+        tree: crate::builder::empty_tree(),
         grammar_kinds: TestTable::vocabulary([]),
         grammar_fields: TestTable::vocabulary([]),
         text_policy: Vec::new(),
@@ -146,7 +148,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
 }
 
 fn prepare_cross_file_chain<K>(
-    shape: &ryo_table::Shape,
+    shape: &ryo_table::table::schema::Shape,
     kernels: K,
     context: &mut crate::test_worker::Context<
         impl ryo_symbols::intern::interface::InternServicePort,
@@ -207,7 +209,10 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     use crate::run::types::NodeRows;
     use crate::test_tables::{Store, TestTable};
     use crate::test_worker::{self, Context, Inputs};
-    use ryo_table::{CellKind, Shape, ShapeColumn};
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
 
     let shape = Shape::from(vec![ShapeColumn {
         name: "x".to_owned().into(),
@@ -239,7 +244,7 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
         closed: true,
         file: 0.into(),
         fail_next_fill: false,
-        tree: FileTreeFactory::new(Off).empty(),
+        tree: crate::builder::empty_tree(),
         grammar_kinds: TestTable::vocabulary([]),
         grammar_fields: TestTable::vocabulary([]),
         text_policy: Vec::new(),

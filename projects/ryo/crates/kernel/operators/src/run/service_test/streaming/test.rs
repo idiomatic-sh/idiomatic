@@ -17,6 +17,7 @@ fn capture_reader() {
         (project(&["name", "b"]), vec![node(1)]),
     ];
     let mut w = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
         &names,
@@ -67,6 +68,7 @@ fn names_minted_across_rows() {
         right: Box::new(predicate(Function::EndsWith, "b", "b")),
     }));
     let mut w = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(capture(), vec![relation()]), (select, vec![node(0)])],
         &names,
@@ -108,6 +110,7 @@ fn expanding_capture() {
         (equals("a", "x"), vec![node(0)]),
     ];
     let mut w = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
         &[&name, "x"],
@@ -165,6 +168,7 @@ fn fanout_of_one_left_row() {
         ),
     ];
     let mut w = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
         &["x", "y"],
@@ -185,19 +189,21 @@ fn fanout_of_one_left_row() {
 }
 
 /// A complete-width declaration and a one-column-short physical table, exactly as the old lender produced.
-fn declared(kinds: &[(&str, ryo_table::CellKind)]) -> ryo_table::Shape {
-    ryo_table::Shape::from(
+fn declared(
+    kinds: &[(&str, ryo_table::table::types::CellKind)],
+) -> ryo_table::table::schema::Shape {
+    ryo_table::table::schema::Shape::from(
         kinds
             .iter()
-            .map(|&(name, kind)| ryo_table::ShapeColumn {
+            .map(|&(name, kind)| ryo_table::table::types::ShapeColumn {
                 name: name.to_owned().into(),
                 kind,
             })
             .collect::<Vec<_>>(),
     )
 }
-fn defines_shape() -> ryo_table::Shape {
-    use ryo_table::CellKind::{File, Node, Span, Symbol};
+fn defines_shape() -> ryo_table::table::schema::Shape {
+    use ryo_table::table::types::CellKind::{File, Node, Span, Symbol};
     declared(&[
         ("id", Node),
         ("kind", Symbol),
@@ -208,15 +214,16 @@ fn defines_shape() -> ryo_table::Shape {
         ("span", Span),
     ])
 }
-fn short(shape: &ryo_table::Shape) -> crate::test_tables::TestTable {
-    let columns = ryo_table::table::service::columns(shape);
-    let narrow = ryo_table::Shape::from(columns[..columns.len() - 1].to_vec());
+fn short(shape: &ryo_table::table::schema::Shape) -> crate::test_tables::TestTable {
+    let columns = shape.as_ref();
+    let narrow = ryo_table::table::schema::Shape::from(columns[..columns.len() - 1].to_vec());
     crate::test_tables::TestTable::from_rows(&narrow, &[&vec![0; columns.len() - 1]])
 }
 #[test]
 fn short_projection_head() {
     let shape = defines_shape();
     let mut w = crate::test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &project(&["id"]),
         [relation()],
@@ -238,7 +245,7 @@ fn short_projection_head() {
 }
 #[test]
 fn short_probe_right() {
-    use ryo_table::CellKind::{File, Flag, Node, Span, Symbol};
+    use ryo_table::table::types::CellKind::{File, Flag, Node, Span, Symbol};
     let defines = defines_shape();
     let comment = declared(&[
         ("id", Node),
@@ -251,6 +258,7 @@ fn short_probe_right() {
     let incomplete = short(&comment);
     let right = crate::PlanInput::Relation(1.into());
     let mut w = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&crate::run::service_test::all_selected(), &[relation()]),

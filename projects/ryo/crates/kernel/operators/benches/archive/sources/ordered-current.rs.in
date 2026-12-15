@@ -10,7 +10,7 @@ use ryo_operators::{
     NodeTable, OperatorCall, OperatorCatalog as _, OperatorCatalogService, OperatorName, PlanInput,
 };
 use ryo_symbols::intern::{interface::InternServicePort as _, types::Dictionary};
-use ryo_table::StoredRead as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use std::io;
 
 /// Restore the same three exact byte strings in both runs.
@@ -66,6 +66,7 @@ pub(super) fn study(study: &Study) -> io::Result<()> {
         let (words, ids) = dictionary();
         assert_eq!(symbols, ids, "preparation changed symbol identities");
         builder::using_dictionary(
+            builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &[(&call, &inputs)],
             &[shape.clone(), shape.clone()],
@@ -75,7 +76,7 @@ pub(super) fn study(study: &Study) -> io::Result<()> {
         )
         .map_err(io::Error::other)
     };
-    let execute = |work: &mut builder::Work<Off, _>, verify: bool| {
+    let execute = |work: &mut builder::Work<Off, _, _>, verify: bool| {
         let answer = builder::execute(work).map_err(io::Error::other)?;
         let NodeTable::Materialized(table) = &answer else {
             return Err(io::Error::other("ordered study returned no rows"));

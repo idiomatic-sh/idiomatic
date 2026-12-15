@@ -9,7 +9,7 @@ use crate::prepare::concepts::prefix::types::{
     PrefixPhysicalCol, PrefixReg, ProbeStep,
 };
 use crate::prepare::concepts::prefix_fields::service::field_always;
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn converts_linear_and_sibling_chains_into_existential_checks() {
@@ -85,7 +85,10 @@ fn bind_sibling_requires_a_single_strict_ordinal_comparison_on_one_parent() {
     use crate::compare::types::Scalar;
     use crate::prepare::concepts::prefix::schema::PrefixColMap;
     use crate::prepare::concepts::prefix_patterns::service::edges_source_chain;
-    use ryo_table::{CellKind, Shape, ShapeColumn};
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
     let kit = instrumentation::recording::Recorder::default();
     let owner = crate::PrepareService::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone()),

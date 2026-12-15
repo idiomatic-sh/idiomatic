@@ -7,11 +7,12 @@ use instrumentation::Off;
 
 #[test]
 fn runs_ordered_and_set_kernels_end_to_end() {
-    fn check_types<Words>(_: Words)
+    fn check_types<Tree, Words>(_: Tree, _: Words)
     where
+        Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
         Words: ryo_symbols::intern::interface::InternServicePort,
     {
-        type Eval<'a, D> = crate::kernels::types::Evaluation<
+        type Eval<'a, D, Tree> = crate::kernels::types::Evaluation<
             'a,
             crate::RunService<
                 crate::KernelsService<crate::CompareService<Off>, Off, D>,
@@ -19,11 +20,11 @@ fn runs_ordered_and_set_kernels_end_to_end() {
                 Off,
             >,
             crate::test_tables::Store,
-            crate::test_worker::Inputs,
+            crate::test_worker::Inputs<Tree>,
             crate::test_worker::Context<D>,
         >;
         assert_ne!(
-            std::any::type_name_of_val(&|run: &mut Eval<'_, Words>, node, step, sources| {
+            std::any::type_name_of_val(&|run: &mut Eval<'_, Words, Tree>, node, step, sources| {
                 crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
                     .union_many(run, node, step, sources)
             }),
@@ -31,7 +32,7 @@ fn runs_ordered_and_set_kernels_end_to_end() {
         );
         assert_ne!(
             std::any::type_name_of_val(
-                &|run: &mut Eval<'_, Words>,
+                &|run: &mut Eval<'_, Words, Tree>,
                   node,
                   args,
                   left: &crate::test_tables::TestReader<'_>,
@@ -43,7 +44,7 @@ fn runs_ordered_and_set_kernels_end_to_end() {
             ""
         );
     }
-    check_types(ryo_symbols::factory::new(Off));
+    check_types(crate::builder::empty_tree(), ryo_symbols::factory::new(Off));
     for name in [
         OperatorName::Union,
         OperatorName::Antijoin,

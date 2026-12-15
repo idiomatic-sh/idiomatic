@@ -3,8 +3,15 @@ use super::schema::Components;
 use crate::cases::check;
 use crate::kernels::concepts::traversal::service::emit_components as emit;
 use crate::test_tables::{TestTable, TestWriter};
-use ryo_table::TableColumns as _;
-use ryo_table::{CellKind, CellWord, ColumnRead, RowNumber, Shape, ShapeColumn, TableWrite as _};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    table::{
+        schema::Shape,
+        types::{CellKind, CellWord, RowNumber, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+};
 use std::cell::Cell;
 const ORIGINAL: &str = "crates/ryo/crates/derived/src/domain/cycle_adjacency/service_test.rs";
 
@@ -22,8 +29,8 @@ impl ColumnRead for Counted<'_> {
             .to_owned()
             .into()
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 fn endpoints() -> Shape {
@@ -294,8 +301,8 @@ fn domain_adjacency_service_test_succeeds() {
 fn domain_adjacency_service_test_refuses() {
     let shape = endpoints();
     let table = TestTable::from_rows(&shape, &[&[1, 2]]);
-    let start = ryo_table::ColumnName::from("from".to_owned());
-    let missing = ryo_table::ColumnName::from("missing-endpoint".to_owned());
+    let start = ryo_table::table::types::ColumnName::from("from".to_owned());
+    let missing = ryo_table::table::types::ColumnName::from("missing-endpoint".to_owned());
     let reader = table.reader();
     let fault = crate::kernels::concepts::traversal::service::index_reachable(
         &mut crate::kernels::schema::GraphScratch::default(),
@@ -308,9 +315,9 @@ fn domain_adjacency_service_test_refuses() {
         &shape,
     );
     let actual = match fault {
-        Err(super::schema::GraphFault::Table(ryo_table::TableError::NoSuchColumn {
-            name, ..
-        })) => Some(name),
+        Err(super::schema::GraphFault::Table(
+            ryo_table::table::errors::TableError::NoSuchColumn { name, .. },
+        )) => Some(name),
         _ => None,
     };
     check(

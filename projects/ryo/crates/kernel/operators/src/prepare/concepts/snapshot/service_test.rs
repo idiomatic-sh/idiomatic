@@ -41,9 +41,12 @@ use crate::steps::types::{RelationInput, StepNumber};
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
-use ryo_table::{CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
-use ryo_tree::Presence;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{CellKind, CellWord, ColumnName, Count, ShapeColumn},
+};
+use ryo_tree::tree_read::types::Presence;
 
 /// Build a canonical `Elements` schema for syntax prefix tests.
 fn elements_shape() -> Shape {
@@ -143,7 +146,7 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
         ryo_symbols::factory::new(Off),
         Off,
     );
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let fn_kind = fixture_words.intern(&mut dict, b"fn_item".as_slice().into());
     let base_call = OperatorCall::Base(RelationInput::from(0_u32));
     let filter_call = sample_filter_call();

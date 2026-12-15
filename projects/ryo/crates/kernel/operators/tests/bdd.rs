@@ -207,7 +207,13 @@ async fn main() -> std::io::Result<()> {
 use builder::{execute, kernels, restore};
 use instrumentation::Off;
 use ryo_operators::{self as ops, Prepare as _};
-use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    },
+};
 use tables::TestTable;
 /// Prepare a two-step program against its declared dependency.
 fn plan(input: &str) -> String {
@@ -291,6 +297,7 @@ fn observe(input: &str) -> String {
         Vec::new()
     };
     match restore(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &select,
         [ops::PlanInput::Relation(0.into())],

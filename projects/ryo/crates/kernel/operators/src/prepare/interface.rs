@@ -18,7 +18,7 @@
 /// use instrumentation::Off;
 /// use ryo_operators::{KernelPrepare, OperatorItems, PrepareService};
 /// fn mismatched<K: KernelPrepare>(kernel: K) {
-///     let _ = PrepareService::<K, Off>::new(OperatorItems::all(), kernel, Off);
+///     let _ = PrepareService::<K, Off, _>::new(OperatorItems::all(), kernel, ryo_symbols::factory::new(Off), Off);
 /// }
 /// ```
 ///

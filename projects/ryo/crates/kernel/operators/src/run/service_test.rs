@@ -32,7 +32,13 @@ use crate::run::concepts::evaluate::interface::OutputInstallation as _;
 use crate::test_streams::all_selected;
 use crate::{NodeRows, NodeTable, OperatorCall, PlanInput, ProjectArguments};
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    },
+};
 use tables::TestTable;
 use test_tables as tables;
 use test_worker as builder;
@@ -40,7 +46,11 @@ use test_worker as builder;
 /// Project a second node from the first over the given source rows.
 fn projections(
     source_rows: &[&[u64]],
-) -> builder::Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
+) -> builder::Work<
+    Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
+    impl ryo_symbols::intern::interface::InternServicePort + use<>,
+> {
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("entity").into(),
         kind: CellKind::Node,
@@ -53,6 +63,7 @@ fn projections(
     let external = [PlanInput::Relation(0.into())];
     let producer = [PlanInput::Node(0.into())];
     builder::restore_graph(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&call, &external), (&call, &producer)],
         &[shape],
@@ -153,6 +164,7 @@ fn a_direct_projection_preserves_the_first_occurrence_of_each_row() {
         columns: vec![String::from("entity").into()],
     });
     let mut work = builder::restore(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &project,
         [PlanInput::Relation(0.into())],
@@ -182,6 +194,7 @@ fn fill_once_per_relation_per_file() {
         extra: Vec::new(),
     });
     let mut work = builder::restore_graph(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&union, &relation)],
         &[shape],
@@ -242,6 +255,7 @@ fn view_lent_unmade_then_made_once() {
         columns: vec![String::from("id").into()],
     });
     let mut work = builder::restore_graph(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&base, &[PlanInput::Relation(0.into())]),
@@ -288,9 +302,13 @@ mod tree_rows;
 fn worker_storage_retains_column_order_and_bind_identity() {
     use crate::run::service as worker;
     use ryo_table::{
-        AnswerLocation, AnswerWrite, CellWord, PopulationEquality, TableFill, TableWrite,
-        WordRenumbering,
-        table::service::{reserved_words, word_map},
+        answer_write::interface::AnswerWriteServicePort as AnswerWrite,
+        table::{
+            interface::TableServicePort as _,
+            types::{AnswerLocation, CellWord, PopulationEquality, WordRenumbering},
+        },
+        table_fill::interface::TableFillServicePort as TableFill,
+        table_write::interface::TableWriteServicePort as TableWrite,
     };
     let shape = |fields: &[(&str, CellKind)]| {
         Shape::from(
@@ -310,17 +328,18 @@ fn worker_storage_retains_column_order_and_bind_identity() {
     assert_eq!(bad.take().len(), 0);
     assert!(matches!(
         worker::filled(buffers, bad),
-        Err(ryo_table::TableError::WrongColumnCount { .. })
+        Err(ryo_table::table::errors::TableError::WrongColumnCount { .. })
     ));
     let mut filled = worker::write_filled(buffers, &one);
     TableFill::column(&mut filled, vec![1.into(), 0.into()]);
     let slot = worker::filled(buffers, filled).expect("one complete column");
     let raw = worker::raw(buffers, &slot);
     assert_eq!(raw.cell(0.into(), 0.into()), 1.into());
+    let tables = ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
     worker::bind_words(buffers, &slot, || {
-        word_map(
+        tables.word_map(
             WordRenumbering(&[47.into(), 31.into()]),
-            reserved_words(CellWord::from(99)),
+            tables.reserved_words(CellWord::from(99)),
         )
     });
     worker::bind_words(buffers, &slot, || {
@@ -354,7 +373,7 @@ fn worker_storage_retains_column_order_and_bind_identity() {
     let opened = TableWrite::finish(worker::write_prefix(buffers, &two, &reader));
     assert_eq!(opened.rows_as_words(), Vec::<Vec<u64>>::new());
     let mut prefix = worker::write_prefix(buffers, &two, &reader);
-    prefix.append(&reader);
+    crate::operator_catalog::concepts::columns::interface::RowWrite::append(&mut prefix, &reader);
     TableWrite::column(&mut prefix, vec![11.into(), 13.into()]);
     let extended = TableWrite::finish(prefix);
     assert_eq!(extended.rows_as_words(), [vec![31, 11], vec![47, 13]]);
@@ -422,7 +441,7 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
     let coloring = FrameColoring::Colored(Arc::new(SlotColoring {
         fingerprint: ColoringFingerprint(1_u64),
         node_to_slot: Box::from([FrameSlot(0_u32), FrameSlot(0_u32), FrameSlot(1_u32)]),
-        slot_count: ryo_table::Count::from(2_usize),
+        slot_count: ryo_table::table::types::Count::from(2_usize),
     }));
     set_coloring(buffers, coloring.clone());
     assert_eq!(buffers.as_ref().frame.len(), 2_usize);
@@ -509,7 +528,7 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
     let coloring_a = FrameColoring::Colored(Arc::new(SlotColoring {
         fingerprint: ColoringFingerprint(7_u64),
         node_to_slot: Box::from([FrameSlot(0_u32), FrameSlot(0_u32)]),
-        slot_count: ryo_table::Count::from(1_usize),
+        slot_count: ryo_table::table::types::Count::from(1_usize),
     }));
     set_coloring(buffers, coloring_a);
 
@@ -574,7 +593,7 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
     let coloring_b = FrameColoring::Colored(Arc::new(SlotColoring {
         fingerprint: ColoringFingerprint(7_u64),
         node_to_slot: Box::from([FrameSlot(0_u32), FrameSlot(u32::MAX)]),
-        slot_count: ryo_table::Count::from(1_usize),
+        slot_count: ryo_table::table::types::Count::from(1_usize),
     }));
     set_coloring(buffers, coloring_b);
     assert!(matches!(
@@ -608,6 +627,7 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
         columns: vec![String::from("a").into(), String::from("b").into()],
     });
     let mut work_one = builder::restore(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &project_one,
         [PlanInput::Relation(0.into())],
@@ -617,6 +637,7 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
     )
     .unwrap();
     let mut work_two = builder::restore(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &project_two,
         [PlanInput::Relation(0.into())],

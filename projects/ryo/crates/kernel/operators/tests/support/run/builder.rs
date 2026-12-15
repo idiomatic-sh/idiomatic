@@ -2,9 +2,7 @@
 use crate::tables::{Store, TestTable};
 use instrumentation::Instruments;
 use ryo_operators::{self as ops, PlanInputs, Prepare as _, Resources, Run as _};
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellWord, Shape};
-use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_table::table::{schema::Shape, types::CellWord};
 
 /// Inject the same observer into scalar comparison and kernel execution.
 pub(crate) fn kernels<I, Words>(
@@ -29,7 +27,7 @@ where
     )
 }
 /// File-local resources lent to the evaluation worker.
-pub(crate) struct Inputs<const COUNTED: bool = false> {
+pub(crate) struct Inputs<Tree, const COUNTED: bool = false> {
     /// Supplied tables indexed by relation or input ordinal.
     pub tables: Vec<TestTable>,
     /// Output tables published by earlier hosted nodes.
@@ -41,7 +39,7 @@ pub(crate) struct Inputs<const COUNTED: bool = false> {
     /// Request one refused fill from the relation provider.
     pub fail_next_fill: bool,
     /// Native tree for the current file.
-    pub tree: ryo_tree::FileTree<instrumentation::Off>,
+    pub tree: Tree,
     /// Interned tree-syntax kind names.
     pub grammar_kinds: TestTable,
     /// Interned tree-syntax field names.
@@ -52,8 +50,8 @@ pub(crate) struct Inputs<const COUNTED: bool = false> {
     pub extent: ops::NativeExtent,
 }
 /// Replay the same physical input against the counted store without changing any rows or resources.
-impl From<Inputs> for Inputs<true> {
-    fn from(input: Inputs) -> Self {
+impl<Tree> From<Inputs<Tree>> for Inputs<Tree, true> {
+    fn from(input: Inputs<Tree>) -> Self {
         let Inputs {
             tables,
             hosted,
@@ -80,9 +78,11 @@ impl From<Inputs> for Inputs<true> {
         }
     }
 }
-impl<const COUNTED: bool> PlanInputs<Store<COUNTED>> for Inputs<COUNTED> {
+impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort, const COUNTED: bool>
+    PlanInputs<Store<COUNTED>> for Inputs<Tree, COUNTED>
+{
     type Instruments = instrumentation::Off;
-    type Tree = ryo_tree::FileTree<instrumentation::Off>;
+    type Tree = Tree;
     fn facts(&self, relation: ops::RelationInput) -> ops::FactRows<TestTable> {
         match usize::try_from(u32::from(relation))
             .ok()
@@ -171,7 +171,6 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> ops::RenderRows
         requests: impl Iterator<Item = ops::RenderRequest<'a>>,
         mut each: impl FnMut(ops::RenderOutcome) -> Result<(), ops::OperatorFault>,
     ) -> Result<(), ops::OperatorFault> {
-        use ryo_symbols::intern::interface::InternServicePort as _;
         for request in requests {
             let text = self
                 .rendered
@@ -230,20 +229,23 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for Con
     }
 }
 /// Compile the caller's real operation and run it on its borrowed tables using an injected observer.
-pub(crate) fn restore<I, Words>(
+pub(crate) fn restore<Tree, I, Words>(
+    file_tree: Tree,
     dictionaries: Words,
     op: &ops::OperatorCall,
     inputs: impl IntoIterator<Item = ops::PlanInput<'static>>,
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-) -> Result<Work<I, Words>, ops::OperatorFault>
+) -> Result<Work<I, Tree, Words>, ops::OperatorFault>
 where
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     I: Instruments,
     Words: ryo_symbols::intern::interface::InternServicePort,
 {
     let sources = inputs.into_iter().collect::<Vec<_>>();
     restore_graph(
+        file_tree,
         dictionaries,
         &[(op, sources.as_slice())],
         shapes,
@@ -252,35 +254,39 @@ where
     )
 }
 /// Prepare a genuine multi-node graph; call sites may hold or release intermediate results.
-pub(crate) fn restore_graph<'plan, I, Words>(
+pub(crate) fn restore_graph<'plan, Tree, I, Words>(
+    file_tree: Tree,
     dictionaries: Words,
     steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-) -> Result<Work<I, Words>, ops::OperatorFault>
+) -> Result<Work<I, Tree, Words>, ops::OperatorFault>
 where
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     I: Instruments,
     Words: ryo_symbols::intern::interface::InternServicePort,
 {
     let base = dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
-    using_dictionary(dictionaries, steps, shapes, tables, kit, base)
+    using_dictionary(file_tree, dictionaries, steps, shapes, tables, kit, base)
 }
 /// Prepare operations using the same dictionary that supplied the fixture's stored word IDs.
-pub(crate) fn using_dictionary<'plan, I, Words>(
+pub(crate) fn using_dictionary<'plan, Tree, I, Words>(
+    file_tree: Tree,
     dictionaries: Words,
     steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
     dictionary: ryo_symbols::intern::types::Dictionary,
-) -> Result<Work<I, Words>, ops::OperatorFault>
+) -> Result<Work<I, Tree, Words>, ops::OperatorFault>
 where
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     I: Instruments,
     Words: ryo_symbols::intern::interface::InternServicePort,
 {
     with_selection(
-        dictionaries,
+        (file_tree, dictionaries),
         steps,
         shapes,
         tables,
@@ -290,16 +296,17 @@ where
     )
 }
 /// Prepare and execute with the same configured scalar selection.
-pub(crate) fn with_selection<'plan, I, Fns, Words>(
-    dictionaries: Words,
+pub(crate) fn with_selection<'plan, Tree, I, Fns, Words>(
+    (file_tree, dictionaries): (Tree, Words),
     steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
     dictionary: ryo_symbols::intern::types::Dictionary,
     items: Fns,
-) -> Result<Work<I, Words, Fns>, ops::OperatorFault>
+) -> Result<Work<I, Tree, Words, Fns>, ops::OperatorFault>
 where
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     I: Instruments,
     Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
     Words: ryo_symbols::intern::interface::InternServicePort,
@@ -387,7 +394,7 @@ where
             closed: false,
             file: 0.into(),
             fail_next_fill: false,
-            tree: FileTreeFactory::new(instrumentation::Off).empty(),
+            tree: file_tree,
             grammar_kinds: TestTable::vocabulary([]),
             grammar_fields: TestTable::vocabulary([]),
             text_policy: Vec::new(),
@@ -405,7 +412,7 @@ type Driver<I, Words, Fns> = ops::RunService<
 >;
 
 /// Prepared graph, physical worker and file inputs for a single invocation.
-pub(crate) struct Work<I: Instruments, Words, Fns = ops::FunctionItems> {
+pub(crate) struct Work<I: Instruments, Tree, Words, Fns = ops::FunctionItems> {
     /// Execution services built with the caller’s observer.
     pub driver: Driver<I, Words, Fns>,
     /// Retained file-local tables and intermediate results.
@@ -413,17 +420,18 @@ pub(crate) struct Work<I: Instruments, Words, Fns = ops::FunctionItems> {
     /// Compiled logical program.
     pub plan: ops::PreparedProgram,
     /// Physical sources visible to this invocation.
-    pub input: Inputs,
+    pub input: Inputs<Tree>,
     /// Render and dictionary resources for this file.
     pub context: Context<Words>,
     /// Final requested output node.
     pub node: ops::PlanNodeId,
 }
 /// Evaluate the last node and read its recorded table.
-pub(crate) fn execute<I, Fns, Words>(
-    work: &mut Work<I, Words, Fns>,
+pub(crate) fn execute<Tree, I, Fns, Words>(
+    work: &mut Work<I, Tree, Words, Fns>,
 ) -> Result<ops::NodeTable<TestTable>, ops::OperatorFault>
 where
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     I: Instruments,
     Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
     Words: ryo_symbols::intern::interface::InternServicePort,
@@ -431,11 +439,12 @@ where
     at(work, work.node)
 }
 /// Evaluate the requested node in the existing worker.
-pub(crate) fn at<I, Fns, Words>(
-    work: &mut Work<I, Words, Fns>,
+pub(crate) fn at<Tree, I, Fns, Words>(
+    work: &mut Work<I, Tree, Words, Fns>,
     node: ops::PlanNodeId,
 ) -> Result<ops::NodeTable<TestTable>, ops::OperatorFault>
 where
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     I: Instruments,
     Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
     Words: ryo_symbols::intern::interface::InternServicePort,
@@ -448,4 +457,16 @@ where
         &mut work.context,
     )?;
     Ok(ops::run::service::table(&work.worker, node))
+}
+
+/// Select the same unmeasured file storage for every operator fixture.
+pub(crate) fn empty_tree() -> impl ryo_tree::tree_read::interface::TreeReadServicePort {
+    use ryo_table::table::interface::TableServicePort as _;
+    use ryo_tree::trees::interface::TreesServicePort as _;
+    let lookup = ryo_table::factory::new(
+        instrumentation::Off,
+        ryo_table::row_lookup::types::IndexSpare::default(),
+    )
+    .row_lookup();
+    ryo_tree::factory::new(instrumentation::Off, lookup).empty()
 }

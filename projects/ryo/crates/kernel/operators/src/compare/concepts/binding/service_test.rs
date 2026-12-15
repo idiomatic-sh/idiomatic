@@ -6,7 +6,10 @@ use crate::compare::types::{
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 /// Minimal `ScalarWords` implementation for binding unit tests.
 struct TestWords<Words>(ryo_symbols::intern::types::Dictionary, Words);
@@ -21,7 +24,10 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> super::interface:
         self.1.intern(&mut self.0, text)
     }
     type Instruments = instrumentation::Off;
-    fn path(&self, _file: ryo_table::CellWord) -> ryo_symbols::lookup::types::TextBytes<'_> {
+    fn path(
+        &self,
+        _file: ryo_table::table::types::CellWord,
+    ) -> ryo_symbols::lookup::types::TextBytes<'_> {
         b"".as_slice().into()
     }
     fn symbols(&mut self) -> &mut ryo_symbols::intern::types::Dictionary {

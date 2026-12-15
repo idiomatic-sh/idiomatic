@@ -6,18 +6,22 @@ use crate::{
     Function, FunctionCall, OperatorCall, PlanExpression, PlanInput, SetArguments, StepInputs,
 };
 use instrumentation::Off;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 type Steps = Vec<(OperatorCall, Vec<PlanInput<'static>>)>;
 pub(crate) fn paired(
     calls: &Steps,
     size: usize,
-) -> Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
+) -> Work<
+    Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
+    impl ryo_symbols::intern::interface::InternServicePort + use<>,
+> {
     let names = (0..size.div_ceil(2))
         .map(|i| format!("n{i}"))
         .collect::<Vec<_>>();
     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
     file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         calls,
         &names,
@@ -59,12 +63,20 @@ pub(crate) fn candidate_rows(size: usize) -> Vec<Vec<u64>> {
         .map(|i| vec![i, i / 2, i / 2, i / 2, i, 0, 1])
         .collect()
 }
-pub(crate) fn wide_tree() -> Work<Off, impl ryo_symbols::intern::interface::InternServicePort> {
+pub(crate) fn wide_tree() -> Work<
+    Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort,
+    impl ryo_symbols::intern::interface::InternServicePort,
+> {
     use crate::test_tables::TestTable;
     use crate::{NativeExtent, TreeForm, TreeInput};
     use ryo_symbols::intern::interface::InternServicePort as _;
-    use ryo_table::{CellKind, Shape, ShapeColumn};
-    use ryo_tree::TreeWrite as _;
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
+    use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+
     let fixture_words = ryo_symbols::factory::new(Off);
     let shape = |fields: &[(&str, CellKind)]| {
         Shape::from(
@@ -93,8 +105,7 @@ pub(crate) fn wide_tree() -> Work<Off, impl ryo_symbols::intern::interface::Inte
         ("field", CellKind::Symbol),
         ("file", CellKind::File),
     ]);
-    let mut dict = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let word = u64::from(u32::from(
         fixture_words.intern(&mut dict, b"word".as_slice().into()),
     ));
@@ -130,6 +141,7 @@ pub(crate) fn wide_tree() -> Work<Off, impl ryo_symbols::intern::interface::Inte
         &[("left", "l", "node"), ("right", "r", "parent")],
     );
     let mut worker = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&all_selected(), &[relation()][..]),
@@ -144,7 +156,7 @@ pub(crate) fn wide_tree() -> Work<Off, impl ryo_symbols::intern::interface::Inte
     .unwrap();
     worker.input.extent = NativeExtent::Whole;
     worker.input.grammar_fields = TestTable::vocabulary([field.into()]);
-    let mut tree = ryo_tree::tree_write::service::writer(&mut worker.input.tree, 5_101.into());
+    let tree = worker.input.tree.writer(5_101.into());
     tree.enter_node(1.into(), 0.into(), 0.into());
     for i in 0..1_700_u32 {
         let at = i * 5;
@@ -154,7 +166,7 @@ pub(crate) fn wide_tree() -> Work<Off, impl ryo_symbols::intern::interface::Inte
         tree.leave_node((at + 4).into());
     }
     tree.leave_node(8_500.into());
-    let _sealed = ryo_tree::tree_write::service::finished(&mut tree);
+    let _sealed = tree.finished();
     worker
 }
 
@@ -189,7 +201,7 @@ pub(crate) fn left_columns() -> [(&'static str, &'static str, &'static str); 7] 
 /// Build fresh tables for all source identities using one stable spelling map.
 pub(crate) fn indexed_inputs(
     names: &[&str],
-    shape: &ryo_table::Shape,
+    shape: &ryo_table::table::schema::Shape,
     shared: bool,
 ) -> Vec<crate::test_tables::TestTable> {
     use crate::test_tables::TestTable;
@@ -219,9 +231,17 @@ pub(crate) fn indexed_worker(
     calls: &Steps,
     names: &[&str],
     shared: bool,
-) -> Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
+) -> Work<
+    Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
+    impl ryo_symbols::intern::interface::InternServicePort + use<>,
+> {
     use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
-    use ryo_table::{CellKind, Shape, ShapeColumn};
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
+
     let fixture_words = ryo_symbols::factory::new(Off);
     let shape = Shape::from(
         [
@@ -239,7 +259,7 @@ pub(crate) fn indexed_worker(
         })
         .to_vec(),
     );
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
     for name in ["n1", "n2", "a"] {
         let _key = fixture_words.intern(&mut dict, name.as_bytes().into());
     }
@@ -248,6 +268,7 @@ pub(crate) fn indexed_worker(
         .map(|(call, inputs)| (call, inputs.as_slice()))
         .collect::<Vec<_>>();
     test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &steps,
         &vec![shape.clone(); 4],
@@ -292,7 +313,11 @@ pub(crate) fn join_steps(last: PlanInput<'static>) -> Steps {
 }
 
 pub(crate) fn populated(
-    worker: &Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+    worker: &Work<
+        Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
 ) -> usize {
     let mut separate = std::collections::HashSet::new();
     for table in &worker.input.tables[1..] {
@@ -328,10 +353,14 @@ pub(crate) fn tree_edges() -> Vec<Vec<u64>> {
 
 /// Install a valid posting list from different rows in the same table slot, without altering call inputs.
 pub(crate) fn plant_foreign_postings(
-    worker: &Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
-    shape: &ryo_table::Shape,
+    worker: &Work<
+        Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
+    shape: &ryo_table::table::schema::Shape,
 ) {
-    use ryo_table::TableRead as _;
+    use ryo_table::table_read::interface::TableReadServicePort as _;
     // Keep the bound plan and the real rows intact, but plant genuine postings from different rows
     // into just the last probe's right table. All stored row positions stay in bounds.
     let last = worker.input.tables[3].reader();
@@ -376,27 +405,23 @@ pub(crate) fn self_pattern() -> OperatorCall {
 /// Build the original file("word",group("word")) over the bytes "abcd".
 /// Build 139 stores nodes before tokens. Recover the historical encounter ordinals
 /// from these four distinct kind/span pairs, independently of the axis under test.
-pub(crate) fn hierarchy() -> (ryo_tree::FileTree<Off>, [u32; 4]) {
-    use ryo_tree::{
-        TreeRead as _, TreeWrite as _,
-        tree_write::service::{finished, writer},
-    };
-    let mut file = FileTreeFactory::new(Off).empty();
-    let mut sink = writer(&mut file, 4.into());
+pub(crate) fn hierarchy(
+    file: &mut impl ryo_tree::tree_read::interface::TreeReadServicePort,
+) -> [u32; 4] {
+    let sink = file.writer(4.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     sink.token(2.into(), 0.into(), 0.into(), 1.into());
     sink.enter_node(3.into(), 0.into(), 1.into());
     sink.token(2.into(), 0.into(), 1.into(), 2.into());
     sink.leave_node(2.into());
     sink.leave_node(2.into());
-    let tree = finished(&mut sink);
-    let ids = [(1, 0), (2, 0), (3, 1), (2, 1)].map(|(kind, start)| {
+    let tree = sink.finished();
+    [(1, 0), (2, 0), (3, 1), (2, 1)].map(|(kind, start)| {
         (0_u32..4)
             .find(|at| {
                 tree.kind_of((*at).into()) == kind.into()
                     && tree.span_of((*at).into()).start == start.into()
             })
             .expect("one original kind and span")
-    });
-    (file, ids)
+    })
 }

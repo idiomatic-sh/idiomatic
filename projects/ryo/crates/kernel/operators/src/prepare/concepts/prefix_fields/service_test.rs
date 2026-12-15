@@ -10,15 +10,14 @@ use crate::prepare::concepts::prefix::types::{
     FieldCondition, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
-use ryo_table::{CellKind, CellWord};
-use ryo_tree::Presence;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::types::{CellKind, CellWord};
+use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn field_algebra_preserves_empty_and_disjunction_semantics() {
     let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
-    let mut dict =
-        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let empty_id = fixture_words.intern(&mut dict, [].as_slice().into());
     let left_id = fixture_words.intern(&mut dict, b"left".as_slice().into());
     let right_id = fixture_words.intern(&mut dict, b"right".as_slice().into());

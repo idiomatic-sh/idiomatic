@@ -44,7 +44,7 @@ use ryo_table::table::schema::Shape;
 /// A stored row view must expose its cells. Reporting its dimensions alone leaves a method missing.
 ///
 /// ```compile_fail,E0046
-/// # use ryo_table::{CellKind, ColumnNumber, Count, RowCount, StoredRead};
+/// # use ryo_table::{table::{schema::ColumnNumber,types::{CellKind,Count,RowCount}},stored_read::interface::StoredReadServicePort as StoredRead};
 /// struct Dimensions<R>(R);
 /// impl<R: StoredRead> StoredRead for Dimensions<R> {
 ///     fn width(&self) -> Count { self.0.width() }
@@ -56,7 +56,7 @@ use ryo_table::table::schema::Shape;
 /// Reading a borrowed cell cannot request an additional table store.
 ///
 /// ```compile_fail,E0050
-/// # use ryo_table::{CellKind, CellWord, ColumnNumber, Count, RowCount, RowNumber, StoredRead, Tables};
+/// # use ryo_table::{table::{schema::ColumnNumber,types::{CellKind,CellWord,Count,RowCount,RowNumber}},stored_read::interface::StoredReadServicePort as StoredRead, worker_tables::interface::WorkerTablesServicePort as Tables};
 /// struct Acquiring<R, S>(R, S);
 /// impl<R: StoredRead, S: Tables> StoredRead for Acquiring<R, S> {
 /// #   fn width(&self) -> Count { self.0.width() }

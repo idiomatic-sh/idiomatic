@@ -4,8 +4,10 @@ use crate::{
     test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 const EXEC: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/digest/test.rs";
 const REDUCTION: &str = "crates/ryo/crates/operators/src/domain/reduction/service_test.rs";
@@ -28,6 +30,7 @@ fn digest(input: &[&[u64]], column: &str, provide: bool) -> Result<Vec<Vec<u64>>
         count: "count".to_owned().into(),
     });
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &call,
         [if provide {
@@ -177,10 +180,11 @@ fn historical_group_digest() {
 #[test]
 fn repeated_number_or_spelling_keeps_one_digest() -> Result<(), OperatorFault> {
     use ryo_symbols::intern::interface::InternServicePort as _;
+
     let fixture_words = ryo_symbols::factory::new(Off);
     let numeric = digest(&[&[0, 7], &[1, 7]], "value", true)?;
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary =
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let first_id = u64::from(u32::from(
         fixture_words.intern(&mut dictionary, b"a".as_slice().into()),
     ));
@@ -206,6 +210,7 @@ fn repeated_number_or_spelling_keeps_one_digest() -> Result<(), OperatorFault> {
         count: "count".to_owned().into(),
     });
     let mut worker = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&call, &[PlanInput::Supplied(0.into())])],
         &[shape],
@@ -247,7 +252,7 @@ fn operator_contract() {
 /// Exercise the digest writer for the historical aggregate field-order contract.
 pub(crate) fn check_digest_order(source_path: &str) {
     use crate::test_dispatch::numeric_shape;
-    use ryo_table::TableWrite as _;
+    use ryo_table::table_write::interface::TableWriteServicePort as _;
     let mut writer = crate::test_tables::TestWriter::new(&numeric_shape(2));
     let source = TestTable::from_rows(&numeric_shape(0), &[&[]]);
     let keys: &[crate::test_tables::TestCursor<'_>] = &[];

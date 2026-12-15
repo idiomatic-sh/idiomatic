@@ -41,15 +41,17 @@ use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::{
-    intern::{interface::InternServicePort as _, types::Dictionary},
-    lookup::{
-        interface::LookupServicePort as _,
-        types::{FrozenDictionary, TextBytes},
-    },
+    intern::types::Dictionary,
+    lookup::types::{FrozenDictionary, TextBytes},
 };
-use ryo_table::{CellKind, CellWord, ColumnName, ColumnNumber, Count, Offset, Shape, ShapeColumn};
-use ryo_tree::{EmbeddedMapping, EmbeddedText, FileTree, Presence, TreeWrite as _};
-use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{CellKind, CellWord, ColumnName, Count, Offset, ShapeColumn},
+};
+use ryo_tree::{
+    tree_events::interface::TreeEventsServicePort as _,
+    tree_read::types::{EmbeddedMapping, EmbeddedText, Presence},
+};
 use std::sync::Arc;
 
 /// Deterministic xorshift64 seed for the prefix differential oracle.
@@ -166,9 +168,9 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for Syn
 }
 
 /// Minimal `PlanInputs` backed by a real `FileTree` plus optional filled fallback table.
-struct SynthInputs<'a> {
+struct SynthInputs<'a, T> {
     /// Finished syntax tree.
-    tree: &'a FileTree<Off>,
+    tree: &'a T,
     /// Open file word.
     file: CellWord,
     /// Dictionary words indexed by `KindBits`.
@@ -181,9 +183,9 @@ struct SynthInputs<'a> {
     filled: Vec<TestTable>,
 }
 
-impl PlanInputs<Store> for SynthInputs<'_> {
+impl<T: TreeReadServicePort> PlanInputs<Store> for SynthInputs<'_, T> {
     type Instruments = Off;
-    type Tree = FileTree<Off>;
+    type Tree = T;
     fn tree(&self) -> &Self::Tree {
         self.tree
     }
@@ -239,13 +241,13 @@ impl PlanInputs<Store> for SynthInputs<'_> {
 }
 
 /// Bundled context for parity assertion between prefix ON and baseline OFF.
-struct ParityRun<'a> {
+struct ParityRun<'a, T> {
     /// Compiled program under test.
     program: &'a PreparedProgram,
     /// Root plan node evaluated.
     root: PlanNodeId,
     /// Synthetic syntax tree.
-    tree: &'a FileTree<Off>,
+    tree: &'a T,
     /// Synthetic source bytes.
     source: &'a [u8],
     /// Frozen base dictionary.
@@ -340,15 +342,15 @@ fn intern_kind_words(dict: &mut Dictionary) -> TestTable {
 }
 
 /// Build a synthetic `FileTree` + UTF-8 source buffer with optional decoded tokens, embedded
-/// segments, `NO_SPAN`, and out-of-bounds spans.
+/// segments, `ryo_table::table::types::ByteSpan::NO_SPAN`, and out-of-bounds spans.
 fn build_synthetic_tree(
     rng: &mut Rng,
     with_embedded: bool,
     inject_bad_span: bool,
     inject_no_span: bool,
-) -> (FileTree<Off>, Vec<u8>) {
+) -> (impl TreeReadServicePort, Vec<u8>) {
     let mut source = Vec::new();
-    let mut tree = FileTreeFactory::new(Off).empty();
+    let mut tree = builder::empty_tree();
     let mut spans = Vec::new();
     for &sp in SPELLINGS {
         let start = u32::try_from(source.len()).unwrap();
@@ -358,7 +360,7 @@ fn build_synthetic_tree(
         spans.push((start, end));
     }
     let total_end = u32::try_from(source.len()).unwrap();
-    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(32_usize));
+    let sink = tree.writer(Count::from(32_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
     let own_count = 6 + rng.pick(12);
     for idx in 0..own_count {
@@ -367,8 +369,8 @@ fn build_synthetic_tree(
             (total_end + 5, total_end + 12)
         } else if inject_no_span && idx == own_count / 3 {
             (
-                u32::from(ryo_table::NO_SPAN.start),
-                u32::from(ryo_table::NO_SPAN.end),
+                u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.start),
+                u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.end),
             )
         } else {
             spans[rng.pick(spans.len())]
@@ -426,7 +428,7 @@ fn build_synthetic_tree(
         }
         sink.leave_node(Offset::from(total_end));
     }
-    let _done = ryo_tree::tree_write::service::finished(&mut sink);
+    let _done = sink.finished();
     (tree, source)
 }
 
@@ -558,7 +560,7 @@ fn extract_decoded_rows(
     let NodeTable::Materialized(tbl) = table_val else {
         return Vec::new();
     };
-    let cols = ryo_table::table::service::columns(shape);
+    let cols = shape.as_ref();
     tbl.rows_as_words()
         .into_iter()
         .map(|row| {
@@ -583,7 +585,9 @@ fn extract_decoded_rows(
 }
 
 /// Execute `run.root` with prefix ON vs OFF and assert bit-for-bit identical rows or faults.
-fn assert_prefix_parity(run: &ParityRun<'_>) -> Result<Vec<Vec<String>>, OperatorFault> {
+fn assert_prefix_parity(
+    run: &ParityRun<'_, impl TreeReadServicePort>,
+) -> Result<Vec<Vec<String>>, OperatorFault> {
     let runner = RunService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(crate::FunctionItems::all(), Off),
@@ -958,10 +962,7 @@ fn prepare_differential_case(
     let program = prep
         .prepare(&logical, prep_kinds, &mut prep_dict)
         .expect("prepare synthetic prefix plan");
-    let prep_frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        prep_dict,
-    );
+    let prep_frozen = ryo_symbols::factory::new(Off).freeze(prep_dict);
     (program, root_id, prep_frozen, antijoin_table)
 }
 
@@ -987,7 +988,7 @@ fn run_differential_case(
     let inject_no_span = case_idx % 13 == 2;
     let (tree, source) = build_synthetic_tree(rng, with_embedded, inject_bad_span, inject_no_span);
     assert_eq!(
-        ryo_tree::tree_read::service::has_embedded_segments(&tree),
+        tree.has_embedded_segments(),
         if with_embedded {
             Presence::Present
         } else {
@@ -1045,16 +1046,13 @@ fn run_differential_case(
 fn shield_a_prefix_differential_oracle_300_plans() {
     let fixture_words = ryo_symbols::factory::new(Off);
     let mut rng = Rng(SEED);
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let kind_vocab = intern_kind_words(&mut dict);
     let kind_words = kind_vocab.vocabulary_words();
     for &sp in SPELLINGS {
         let _id = fixture_words.intern(&mut dict, sp.as_bytes().into());
     }
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = fixture_words.freeze(dict);
     let prep = PrepareService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
@@ -1112,9 +1110,9 @@ fn make_id_text_select(cond: PlanExpression) -> OperatorCall {
 }
 
 /// Build the hand-crafted tree exercising `Omitted`, `Decoded`, `AsWritten`, and embedded `Own`/`Whole`.
-fn build_direct_reference_tree(source: &[u8]) -> FileTree<Off> {
-    let mut tree = FileTreeFactory::new(Off).empty();
-    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(16_usize));
+fn build_direct_reference_tree(source: &[u8]) -> impl TreeReadServicePort {
+    let mut tree = builder::empty_tree();
+    let sink = tree.writer(Count::from(16_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
     sink.token(1_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(8));
     sink.token(2_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(8));
@@ -1149,7 +1147,7 @@ fn build_direct_reference_tree(source: &[u8]) -> FileTree<Off> {
         "decoded_secret".into(),
     );
     sink.leave_node(Offset::from(17));
-    let _done = ryo_tree::tree_write::service::finished(&mut sink);
+    let _done = sink.finished();
     tree
 }
 
@@ -1219,10 +1217,7 @@ fn prefix_direct_reference_oracle_decoded_omitted_embedded_and_faults() {
     let kind_vocab = intern_kind_words(&mut dict);
     let kind_words = kind_vocab.vocabulary_words();
     let tree = build_direct_reference_tree(&source);
-    assert_eq!(
-        ryo_tree::tree_read::service::has_embedded_segments(&tree),
-        Presence::Present
-    );
+    assert_eq!(tree.has_embedded_segments(), Presence::Present);
     let text_kinds = [
         TextCarriage::Omitted,
         TextCarriage::Carries,
@@ -1233,10 +1228,7 @@ fn prefix_direct_reference_oracle_decoded_omitted_embedded_and_faults() {
     ];
     let (program, [node_omitted_hit, node_omitted_miss, node_decoded]) =
         prepare_direct_reference_program(&mut dict);
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     let run_query = |root, extent| {
         assert_prefix_parity(&ParityRun {
             program: &program,
@@ -1357,21 +1349,18 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     let kind_words = kind_vocab.vocabulary_words();
     let text_kinds = [TextCarriage::Carries; 6];
     let source = b"eval exec".to_vec();
-    let mut tree = FileTreeFactory::new(Off).empty();
-    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(6_000_usize));
+    let mut tree = builder::empty_tree();
+    let sink = tree.writer(Count::from(6_000_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
     for _ in 0_usize..5_000_usize {
         sink.token(1_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(4));
     }
     sink.token(2_u16.into(), 0_u16.into(), Offset::from(5), Offset::from(9));
     sink.leave_node(Offset::from(9));
-    let _done = ryo_tree::tree_write::service::finished(&mut sink);
+    let _done = sink.finished();
 
     let (program, first_node, second_node) = prepare_coloring_test_program(kind_words, &mut dict);
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     let runner = RunService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(crate::FunctionItems::all(), Off),
@@ -1466,7 +1455,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
 #[test]
 fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let root_word = CellWord::from(u64::from(u32::from(
         fixture_words.intern(&mut dict, b"root".as_slice().into()),
     )));
@@ -1482,14 +1471,14 @@ fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
         TextCarriage::Carries,
     ];
     let source = b"eval".to_vec();
-    let mut tree = FileTreeFactory::new(Off).empty();
-    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(8_usize));
+    let mut tree = builder::empty_tree();
+    let sink = tree.writer(Count::from(8_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
     sink.token(1_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(4));
     sink.token(2_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(4));
     sink.token(3_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(4));
     sink.leave_node(Offset::from(4));
-    let _done = ryo_tree::tree_write::service::finished(&mut sink);
+    let _done = sink.finished();
 
     let cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let tree_in = PlanInput::Tree(TreeInput {
@@ -1529,10 +1518,7 @@ fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
     )
     .prepare(&logical, kind_words, &mut dict)
     .expect("prepare");
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = fixture_words.freeze(dict);
     let rows_out = assert_prefix_parity(&ParityRun {
         program: &program,
         root: sel_id,
@@ -1556,10 +1542,10 @@ fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
 }
 
 /// Build a tiny tree whose `ident` token has a valid span (`0..4`) and `invoke` has an out-of-bounds span (`0..99`).
-fn build_invalid_invoke_span_tree() -> (FileTree<Off>, Vec<u8>) {
+fn build_invalid_invoke_span_tree() -> (impl TreeReadServicePort, Vec<u8>) {
     let source = b"eval".to_vec();
-    let mut tree = FileTreeFactory::new(Off).empty();
-    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+    let mut tree = builder::empty_tree();
+    let sink = tree.writer(Count::from(4_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
     sink.token(1_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(4));
     sink.token(
@@ -1569,7 +1555,7 @@ fn build_invalid_invoke_span_tree() -> (FileTree<Off>, Vec<u8>) {
         Offset::from(99),
     );
     sink.leave_node(Offset::from(4));
-    let _done = ryo_tree::tree_write::service::finished(&mut sink);
+    let _done = sink.finished();
     (tree, source)
 }
 
@@ -1644,10 +1630,7 @@ fn prefix_chained_select_narrowing_preserves_invalid_span_fault() {
     )
     .prepare(&logical, kind_words, &mut dict)
     .expect("prepare");
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     let outcome = assert_prefix_parity(&ParityRun {
         program: &program,
         root: second_id,
@@ -1747,10 +1730,7 @@ fn prefix_negated_kind_and_false_or_preserve_invalid_span_fault() {
     )
     .prepare(&logical, kind_words, &mut dict)
     .expect("prepare");
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     for root in [not_ne_id, false_or_id, true_and_or_id] {
         let outcome = assert_prefix_parity(&ParityRun {
             program: &program,
@@ -1766,3 +1746,5 @@ fn prefix_negated_kind_and_false_or_preserve_invalid_span_fault() {
         assert!(matches!(outcome, Err(OperatorFault::InvalidSpan)));
     }
 }
+
+use ryo_tree::tree_read::interface::TreeReadServicePort;

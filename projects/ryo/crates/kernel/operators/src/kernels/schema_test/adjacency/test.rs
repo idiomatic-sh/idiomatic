@@ -4,7 +4,11 @@ use crate::kernels::concepts::storage::schema::{GraphFault, PartitionedVertex, V
 use crate::kernels::concepts::traversal::service::{index, scratch_edges, scratch_walk};
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::{cases::check, test_tables::TestTable};
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn, TableError};
+use ryo_table::table::{
+    errors::TableError,
+    schema::Shape,
+    types::{CellKind, ColumnName, ShapeColumn},
+};
 
 const ORIGINAL: &str = "crates/ryo/crates/derived/src/domain/closure_adjacency/service_test.rs";
 
@@ -261,7 +265,7 @@ fn domain_partition_service_test_succeeds() {
             let group = crate::operator_catalog::concepts::columns::service::lookup_partition(
                 &scratch_edges(&adjacency).groups,
                 bound.keys.as_ref(),
-                &[ryo_table::CellWord::from(key)],
+                &[ryo_table::table::types::CellWord::from(key)],
             )
             .expect("present partition");
             let slot = scratch_edges(&adjacency)
@@ -335,7 +339,7 @@ fn domain_physical_plan_types_walk_scratch_value_test_succeeds() {
 fn domain_physical_plan_types_visited_set_value_test_succeeds() {
     use crate::kernels::concepts::traversal::service::{meet, reset_search};
     use crate::kernels::schema::Search;
-    use ryo_table::RowHit;
+    use ryo_table::table::types::RowHit;
     const ORIGINAL_SET: &str =
         "crates/ryo/crates/operators/src/domain/physical_plan/types/visited_set/value_test.rs";
     let mut search = Search::default();

@@ -3,8 +3,11 @@ use super::schema::Key;
 use super::service::{checked_semantic_key, part};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
-use ryo_table::{CellKind, CellWord, ColumnRead, RowNumber};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    table::types::{CellKind, CellWord, RowNumber},
+};
 
 #[derive(Clone, Copy)]
 struct SliceColumn<'a>(&'a [CellWord]);
@@ -13,16 +16,15 @@ impl ColumnRead for SliceColumn<'_> {
     fn at(&self, row: RowNumber) -> CellWord {
         self.0[usize::try_from(u32::from(row)).unwrap_or_default()]
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 
 #[test]
 fn orders_symbols_lexically_and_numbers_signed() {
     let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
-    let mut dict =
-        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let zebra = CellWord::from(u64::from(u32::from(
         fixture_words.intern(&mut dict, b"zebra".as_slice().into()),
     )));

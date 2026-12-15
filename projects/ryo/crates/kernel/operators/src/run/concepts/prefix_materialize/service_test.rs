@@ -10,8 +10,6 @@ use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
 use ryo_symbols::intern::interface::InternServicePort as _;
 
-use ryo_tree::{FileTreeFactory, FileTrees as _};
-
 #[test]
 fn try_materialize_returns_none_when_suspended_or_unbound() {
     let mut buffers = crate::FileBuffers::from(Store::<false>::default());
@@ -23,7 +21,7 @@ fn try_materialize_returns_none_when_suspended_or_unbound() {
         closed: false,
         file: 0.into(),
         fail_next_fill: false,
-        tree: FileTreeFactory::new(instrumentation::Off).empty(),
+        tree: builder::empty_tree(),
         grammar_kinds: TestTable::vocabulary([]),
         grammar_fields: TestTable::vocabulary([]),
         text_policy: Vec::new(),
@@ -58,10 +56,13 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
         PrefixDedup, PrefixOutCol, PrefixPhysicalCol, PrefixReg, SyntaxPrefixProgram,
     };
     use crate::{NodeTable, OperatorFault, TextCarriage};
-    use ryo_tree::{Presence, TreeWrite as _};
+    use ryo_tree::{
+        tree_events::interface::TreeEventsServicePort as _, tree_read::types::Presence,
+    };
     let kit = instrumentation::recording::Recorder::default();
     let owner = builder::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
     let mut work = builder::restore_graph(
+        builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &[(
             &crate::OperatorCall::Base(0.into()),
@@ -73,12 +74,12 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
     )
     .unwrap();
     {
-        let mut tree = ryo_tree::tree_write::service::writer(&mut work.input.tree, 3.into());
+        let tree = work.input.tree.writer(3.into());
         tree.enter_node(0.into(), 0.into(), 0.into());
         tree.token(1.into(), 0.into(), 0.into(), 1.into());
         tree.token(1.into(), 0.into(), 1.into(), 2.into());
         tree.leave_node(2.into());
-        let _root = ryo_tree::tree_write::service::finished(&mut tree);
+        let _root = tree.finished();
     }
     work.input.text_policy = vec![TextCarriage::Omitted, TextCarriage::Carries];
     work.context.bytes = b"a".to_vec();
@@ -117,3 +118,5 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
     assert_eq!(point.outcomes["Failed"], 1);
     assert_eq!(point.outcomes["Succeeded"], 1);
 }
+
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;

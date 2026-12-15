@@ -7,8 +7,8 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::types::RunPhase;
 use instrumentation::Instruments as _;
 
-use ryo_table::{column_read::interface::ColumnReadServicePort as _, table::types::CellWord};
 use ryo_symbols::lookup::types::{TextBytes, TextCount};
+use ryo_table::{column_read::interface::ColumnReadServicePort as _, table::types::CellWord};
 
 use crate::operator_catalog::types::CaptureArguments;
 
@@ -287,10 +287,6 @@ impl<Owner: OperationInstruments> CaptureKernel for Owner {
             })
     }
 }
-
-use ryo_symbols::lookup::types::TextBytes;
-
-use ryo_symbols::lookup::types::TextCount;
 
 use crate::operator_catalog::concepts::columns::service::selected;
 

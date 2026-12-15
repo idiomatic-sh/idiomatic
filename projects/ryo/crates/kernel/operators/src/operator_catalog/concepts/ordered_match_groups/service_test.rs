@@ -4,14 +4,17 @@ use crate::operator_catalog::collections::operators::ordered_match::{
 };
 use crate::{OperatorFault, test_tables::TestTable};
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ColumnName, ShapeColumn},
+};
 
 #[test]
 fn equal_reserved_spellings_are_one_key_and_do_not_hide_a_duplicate() {
     use ryo_symbols::intern::interface::InternServicePort as _;
+
     let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
-    let mut words = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut words = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let first = i64::from(u32::from(
         fixture_words.intern(&mut words, b"same".as_slice().into()),
     ));

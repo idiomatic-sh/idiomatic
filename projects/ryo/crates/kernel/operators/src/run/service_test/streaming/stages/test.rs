@@ -19,6 +19,7 @@ fn columns_and_order() {
         (extend(vec![("n", number(7))]), vec![node(2)]),
     ];
     let mut w = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
         &["abc", "ab", "xab", "abab", "a", "b"],
@@ -62,6 +63,7 @@ fn consecutive_extensions_keep_values() {
         ),
     ];
     let mut w = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
         &["abc", "ab", "xab", "abab", "a", "b"],
@@ -88,6 +90,7 @@ fn consecutive_extensions_keep_values() {
 fn duplicates_across_original_chunks() {
     let names = ["a", "b", "ab"];
     let mut w = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (between(), vec![relation()]),
@@ -123,6 +126,7 @@ fn expression_refusal_on_reached_extend() {
     // which kernel ran first without mistaking two equal errors for a precedence observation.
     let marker = |text: &str| PlanConstant::Text(text.to_owned().into());
     let mut w = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (
@@ -164,6 +168,7 @@ fn expression_refusal_on_reached_extend() {
         TextLookup::Missing
     );
     let mut empty = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (equals("name", "b"), vec![relation()]),
@@ -182,6 +187,7 @@ fn expression_refusal_on_reached_extend() {
         &output(&mut empty, 2),
     );
     let mut invalid_span = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (between(), vec![relation()]),
@@ -204,6 +210,7 @@ fn expression_refusal_on_reached_extend() {
 fn schema_admission_before_row_binding() {
     let names = ["abc", "ab", "xab", "abab"];
     let mut w = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (
@@ -233,7 +240,7 @@ fn tokens_are_split_after_the_native_tree_is_read() {
         TreeInput,
     };
 
-    use ryo_tree::TreeWrite as _;
+    use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
     let shape = syntax_shape();
     let tree = TreeInput {
         relation: 0.into(),
@@ -255,6 +262,7 @@ fn tokens_are_split_after_the_native_tree_is_read() {
         (&test, &[node(1)][..]),
     ];
     let mut w = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
         std::slice::from_ref(&shape),
@@ -273,7 +281,7 @@ fn tokens_are_split_after_the_native_tree_is_read() {
         crate::TextCarriage::Carries,
         crate::TextCarriage::Omitted,
     ];
-    let mut writer = ryo_tree::tree_write::service::writer(&mut w.input.tree, 5_101.into());
+    let writer = w.input.tree.writer(5_101.into());
     writer.enter_node(1.into(), 0.into(), 0.into());
     let mut bytes = Vec::new();
     let mut expected = Vec::new();
@@ -295,7 +303,7 @@ fn tokens_are_split_after_the_native_tree_is_read() {
         writer.leave_node((offset + 4).into());
     }
     writer.leave_node(8_500.into());
-    let _tree = ryo_tree::tree_write::service::finished(&mut writer);
+    let _tree = writer.finished();
     w.context.bytes = bytes;
     let NodeTable::Materialized(table) = crate::test_worker::at(&mut w, 2.into()).unwrap() else {
         panic!("tree capture rows missing")
@@ -313,8 +321,11 @@ fn tokens_are_split_after_the_native_tree_is_read() {
     );
 }
 
-fn syntax_shape() -> ryo_table::Shape {
-    use ryo_table::{CellKind, Shape, ShapeColumn};
+fn syntax_shape() -> ryo_table::table::schema::Shape {
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
     Shape::from(
         [
             ("node", CellKind::Node),
@@ -330,3 +341,5 @@ fn syntax_shape() -> ryo_table::Shape {
         .to_vec(),
     )
 }
+
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;

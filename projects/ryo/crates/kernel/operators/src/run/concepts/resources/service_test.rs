@@ -2,7 +2,10 @@
 use super::service::{ODD_K_64, bytes, capture_path, first};
 use crate::run::concepts::row_groups::interface::DistinctProjection as _;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
-use ryo_table::{CellWord, ColumnRead, RowNumber};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    table::types::{CellWord, RowNumber},
+};
 use std::{path::Path, sync::Arc};
 
 #[derive(Clone, Copy)]
@@ -16,8 +19,8 @@ impl ColumnRead for SliceColumn<'_> {
             .unwrap_or_else(|| u64::MAX.into())
     }
 
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Contiguous(self.0)
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Contiguous(self.0)
     }
 }
 

@@ -4,8 +4,10 @@ use instrumentation::Instruments;
 use ryo_operators as ops;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError, Suite};
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 /// Register the historical profile under its original operation name.
 pub(crate) fn register<W>(suite: &mut Suite<W>) -> Result<(), ReplayError>
@@ -89,8 +91,8 @@ pub(crate) struct FunctionFacts {
 
 /// Reconstruct the historical facts from the authenticated file.
 pub(crate) fn decode(text: &[u8]) -> Result<FunctionFacts, ops::OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     // build 139's Function fixture records node, name, file and span for all four rows.
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     let shape = Shape::from(
         [
             ("id", CellKind::Node),
@@ -118,8 +120,7 @@ pub(crate) fn decode(text: &[u8]) -> Result<FunctionFacts, ops::OperatorFault> {
         u64::try_from(prefix.iter().map(|prior| prior.len()).sum::<usize>() + column - 1)
             .map_err(|_overflow| ops::OperatorFault::InvalidSpan)
     };
-    let mut symbols = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut symbols = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let rows = [
         (1, "outer", 1, 1, 29),
         (14, "inner", 1, 14, 27),
@@ -184,6 +185,7 @@ where
         symbols,
     } = facts;
     let mut worker = builder::using_dictionary(
+        builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &[(&call, &[ops::PlanInput::Relation(0.into())])],
         &[shape],

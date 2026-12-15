@@ -29,7 +29,10 @@ fn single_source_projection_skips_distinct_when_retaining_elements_id() {
     use crate::{
         ExpressionColumn, OperatorCall, PlanExpression, PlanInput, SourceAlias, TreeForm, TreeInput,
     };
-    use ryo_table::{CellKind, Shape, ShapeColumn};
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
 
     let elem_shape = Shape::from(vec![
         ShapeColumn {
@@ -74,6 +77,7 @@ fn single_source_projection_skips_distinct_when_retaining_elements_id() {
     let drop_id = select_cols(&["kind"]);
     let tree_cols = [0.into(), 1.into(), 2.into()];
     let work = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (
@@ -116,7 +120,7 @@ fn build_selection_preserves_deferred_fault_and_records_both_decisions() {
     use super::interface::SelectionPlanning as _;
     use crate::compare::types::Scalar;
     use crate::operator_catalog::collections::operators::select::types::Candidates;
-    use ryo_table::CellKind;
+    use ryo_table::table::types::CellKind;
     let work = workload(OperatorName::Select, 1, Off).unwrap();
     let bound = crate::prepare::service::bound_node(&work.plan, work.node);
     let kit = instrumentation::recording::Recorder::default();

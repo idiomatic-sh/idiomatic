@@ -18,7 +18,10 @@ use crate::test_worker;
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{CellKind, RowHit, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, RowHit, ShapeColumn},
+};
 
 #[test]
 fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
@@ -66,7 +69,7 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
         count: CountMark::Unmarked,
     };
     let shape = projected(&args, &[&left_shape, &right_shape]).expect("projected shape");
-    assert_eq!(ryo_table::table::service::columns(&shape).len(), 3);
+    assert_eq!(shape.as_ref().len(), 3);
 
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kernels = KernelsService::new(
@@ -79,6 +82,7 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
     let left = TestTable::from_rows(&left_shape, &[&[1], &[2]]);
     let right = TestTable::from_rows(&right_shape, &[&[2, 9]]);
     let work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &call,
         [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],

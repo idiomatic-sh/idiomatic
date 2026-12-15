@@ -6,7 +6,10 @@ use crate::{
 };
 use instrumentation::Off;
 const OTHER_FILE: u64 = 1_u64 << 32;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 const COMPUTED: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/axis/test.rs";
 const ORIGINAL: &str =
@@ -51,6 +54,7 @@ fn computed_axis(
         exists: ExistsMark::Unmarked,
     });
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &axis,
         [0, 1, 2].map(|slot| PlanInput::Relation(slot.into())),

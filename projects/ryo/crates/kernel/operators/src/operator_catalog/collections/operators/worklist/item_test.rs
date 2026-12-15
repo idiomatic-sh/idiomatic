@@ -8,8 +8,14 @@ use crate::test_tables::{TestTable, TestWriter};
 use crate::{OperatorCall, OperatorFault, StepInputs};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
-use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::TextLookup};
-use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
+use ryo_symbols::lookup::types::TextLookup;
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+};
 
 const QUEUED: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/queued_walk/item_test.rs";
 
@@ -149,8 +155,7 @@ fn domain_physical_plan_collections_kernels_queued_walk_item_test_succeeds() {
 #[test]
 fn canonical_text_state_joins_with_its_original_name() {
     let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
-    let mut dict = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let least = u64::from(u32::from(
         fixture_words.intern(&mut dict, b"least".as_slice().into()),
     ));
@@ -262,7 +267,10 @@ pub(crate) fn check_traversal(
         Scheduled, TransitionOutput,
     };
     use crate::test_tables::Store;
-    use ryo_table::{TableColumns as _, Tables as _};
+    use ryo_table::{
+        table_columns::interface::TableColumnsServicePort as _,
+        worker_tables::interface::WorkerTablesServicePort as _,
+    };
 
     let lattice_shape = Shape::from(vec![
         ShapeColumn {
@@ -330,6 +338,6 @@ pub(crate) fn check_traversal(
             kinds: [CellKind::Number, CellKind::Number],
         },
     );
-    let table = ryo_table::TableWrite::finish(writer);
+    let table = ryo_table::table_write::interface::TableWriteServicePort::finish(writer);
     assert_eq!(table.rows_as_words(), vec![vec![7, 10, 10, 20, 1, 0, 1]]);
 }

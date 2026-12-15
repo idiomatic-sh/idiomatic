@@ -9,8 +9,11 @@ use ryo_relations::{
     catalog::interface::Catalog as _,
     catalog::types::{FactForm, Relation},
 };
-use ryo_table::{CellKind, CellWord, ColumnNumber, Shape, ShapeColumn};
-use ryo_tree::TreeWrite as _;
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{CellKind, CellWord, ShapeColumn},
+};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/tree_cells/service_test.rs";
 
@@ -60,6 +63,7 @@ fn read_ab(form: TreeForm, projection: &[ColumnNumber]) -> Result<Vec<Vec<u64>>,
         columns: projection,
     });
     let mut work = test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&OperatorCall::Base(0.into()), &[source])],
         &[shape],
@@ -85,12 +89,12 @@ fn read_ab(form: TreeForm, projection: &[ColumnNumber]) -> Result<Vec<Vec<u64>>,
         TextCarriage::Carries,
         TextCarriage::Carries,
     ];
-    let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 2.into());
+    let writer = work.input.tree.writer(2.into());
     writer.enter_node(1.into(), 0.into(), 0.into());
     writer.token(2.into(), 0.into(), 0.into(), 1.into());
     writer.token(3.into(), 0.into(), 1.into(), 2.into());
     writer.leave_node(2.into());
-    let _root = ryo_tree::tree_write::service::finished(&mut writer);
+    let _root = writer.finished();
     let NodeTable::Materialized(result) = test_worker::execute(&mut work)? else {
         return Err(OperatorFault::NotRun);
     };
@@ -146,3 +150,5 @@ fn operator_contract() {
         crate::cases::Recipe::Read,
     );
 }
+
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;

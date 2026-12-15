@@ -5,7 +5,10 @@ use crate::test_tables::TestTable;
 use crate::test_worker;
 use crate::{AxisArguments, Direction, ExistsMark, OperatorCall, OperatorFault, PlanInput};
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 const SOURCE: &str = "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/contract_timing/test.rs";
 type Answer = Result<(Vec<CellKind>, Vec<Vec<u64>>), OperatorFault>;
@@ -29,16 +32,20 @@ fn function() -> Shape {
 }
 fn evaluate(
     work: Result<
-        test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+        test_worker::Work<
+            Off,
+            impl ryo_tree::tree_read::interface::TreeReadServicePort,
+            impl ryo_symbols::intern::interface::InternServicePort,
+        >,
         OperatorFault,
     >,
 ) -> Answer {
     let mut work = work?;
-    let kinds =
-        ryo_table::table::service::columns(crate::prepare::service::shape(&work.plan, work.node))
-            .iter()
-            .map(|column| column.kind)
-            .collect();
+    let kinds = crate::prepare::service::shape(&work.plan, work.node)
+        .as_ref()
+        .iter()
+        .map(|column| column.kind)
+        .collect();
     let node = u32::from(work.node);
     Ok((kinds, output(&mut work, node)?))
 }
@@ -55,6 +62,7 @@ fn projected(name: &str, short: bool) -> Answer {
         TestTable::from_rows(&shape, &[&[1, 0, 0, 0], &[2, 0, 0, 0]])
     };
     evaluate(test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &project(&[name]),
         [PlanInput::Relation(0.into())],
@@ -98,6 +106,7 @@ fn walked(
     });
     // Authored positional field requests on Axis moved to the input projection in the named DSL.
     let result = evaluate(test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&project(&[root_column]), &[PlanInput::Relation(0.into())]),
@@ -225,6 +234,7 @@ fn stored_prefix_admission() -> Result<(), OperatorFault> {
         let store = TestTable::from_rows(&shape, &[&[1, 0, 0, 0]]);
         let observe = instrumentation::recording::Recorder::default();
         let mut work = test_worker::restore(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &project(&[column]),
             [PlanInput::Relation(0.into())],

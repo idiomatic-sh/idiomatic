@@ -35,6 +35,7 @@ fn succeeds() {
             calls.push((project(&["node"]), vec![node(0)]));
         }
         let mut worker = file(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &calls,
             &["a"],

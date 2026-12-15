@@ -24,8 +24,7 @@ fn literals(names: &[&str], rows: &[&[&str]]) -> SharedRows {
 fn literal_width_before_intern() {
     let fixture_words = ryo_symbols::factory::new(Off);
     let arguments = literals(&["one", "two"], &[&["old", "again"], &["wrong"]]);
-    let mut symbols = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut symbols = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let result =
         crate::operator_catalog::collections::operators::interface::OperatorRecipe::bind_item(
             &test_worker::kernels(fixture_words.clone(), Off),
@@ -65,6 +64,7 @@ fn literal_rows_lend_ordered_symbol_identities_to_the_store() -> Result<(), Oper
     );
     let call = OperatorCall::Rows(arguments);
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &call,
         [],
@@ -91,6 +91,7 @@ fn literal_rows_lend_ordered_symbol_identities_to_the_store() -> Result<(), Oper
 fn zero_width_literal_rows_still_count_as_rows() -> Result<(), OperatorFault> {
     let call = OperatorCall::Rows(literals(&[], &[&[], &[]]));
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &call,
         [],
@@ -116,6 +117,7 @@ fn rows_succeeds() -> Result<(), OperatorFault> {
         &[&["a::Parse", "languages"], &["b::Lint", "linter"]],
     ));
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &call,
         [],
@@ -146,6 +148,7 @@ fn rows_succeeds() -> Result<(), OperatorFault> {
     );
     let empty_call = OperatorCall::Rows(literals(&["path"], &[]));
     let mut empty = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &empty_call,
         [],
@@ -169,7 +172,7 @@ fn operator_contract() {
         crate::cases::sample!(Rows, super::factory::new),
         crate::OperatorName::Rows,
         &[],
-        crate::cases::projected(&[("name", ryo_table::CellKind::Symbol)]),
+        crate::cases::projected(&[("name", ryo_table::table::types::CellKind::Symbol)]),
         crate::cases::Recipe::Rows,
     );
 }

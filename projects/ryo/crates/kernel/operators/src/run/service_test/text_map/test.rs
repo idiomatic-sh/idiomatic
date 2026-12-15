@@ -5,8 +5,10 @@ use crate::test_worker::{self, Work};
 use crate::{NodeTable, OperatorCall, OperatorFault, OptionalColumn, PlanInput, Resources as _};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 const ORIGINAL: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/text_map/test.rs";
@@ -47,7 +49,11 @@ fn replace(column: &str, pattern: &str) -> OperatorCall {
 fn work(
     steps: &[(&OperatorCall, &[PlanInput<'_>])],
     input: &[(&str, u64)],
-) -> Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
+) -> Work<
+    Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
+    impl ryo_symbols::intern::interface::InternServicePort + use<>,
+> {
     let fixture_words = ryo_symbols::factory::new(Off);
     let shape: Shape = [
         ("text", CellKind::Symbol),
@@ -60,8 +66,7 @@ fn work(
     })
     .to_vec()
     .into();
-    let mut dict = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     for spelling in ORIGINAL_WORDS {
         let _id = fixture_words.intern(&mut dict, spelling.as_bytes().into());
     }
@@ -77,6 +82,7 @@ fn work(
         &rows.iter().map(<[_; 3]>::as_slice).collect::<Vec<_>>(),
     );
     let mut work = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         steps,
         &[shape],
@@ -91,11 +97,19 @@ fn work(
 fn single(
     call: &OperatorCall,
     input: &[(&str, u64)],
-) -> Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
+) -> Work<
+    Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
+    impl ryo_symbols::intern::interface::InternServicePort + use<>,
+> {
     work(&[(call, &[PlanInput::Relation(0.into())])], input)
 }
 fn rows(
-    work: &mut Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+    work: &mut Work<
+        Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     match test_worker::execute(work)? {
         NodeTable::Materialized(table) => Ok(table.rows_as_words()),
@@ -105,7 +119,11 @@ fn rows(
 }
 fn spelling(
     id: u64,
-    work: &mut Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+    work: &mut Work<
+        Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
 ) -> Vec<u8> {
     let id = u32::try_from(id).unwrap().into();
     <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(

@@ -20,7 +20,7 @@ fn collects_empty_demands_for_empty_program() {
 }
 
 fn test_select_fixture() -> (
-    ryo_table::Shape,
+    ryo_table::table::schema::Shape,
     crate::operator_catalog::types::SelectArguments,
 ) {
     use crate::compare::types::SourceAlias;
@@ -28,7 +28,10 @@ fn test_select_fixture() -> (
         CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
     };
     use crate::operator_catalog::types::SelectArguments;
-    use ryo_table::{CellKind, Shape, ShapeColumn};
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
 
     let shape = Shape::from(vec![
         ShapeColumn {
@@ -59,16 +62,16 @@ fn test_select_fixture() -> (
 
 #[test]
 fn extracts_wildcard_free_equal_and_in_tests() {
-    let binder = crate::compare::concepts::binding::service::PureBinder::new(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    );
     use crate::compare::types::{
         Comparator, ExpressionColumn, ExpressionPair, Function, PlanConstant, PlanExpression,
         RowComparison, SourceAlias,
     };
     use crate::prepare::concepts::demands::interface::DemandSummary as _;
     use ryo_symbols::lookup::types::FrozenDictionary;
+    let binder = crate::compare::concepts::binding::service::PureBinder::new(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
 
     let (shape, select) = test_select_fixture();
     let col = |name: &str| {
@@ -142,16 +145,16 @@ fn extracts_wildcard_free_equal_and_in_tests() {
 
 #[test]
 fn skips_wildcard_literals_in_equal_and_in() {
-    let binder = crate::compare::concepts::binding::service::PureBinder::new(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    );
     use crate::compare::types::{
         Comparator, ExpressionColumn, ExpressionPair, PlanConstant, PlanExpression, RowComparison,
         SourceAlias,
     };
     use crate::prepare::concepts::demands::interface::DemandSummary as _;
     use ryo_symbols::lookup::types::FrozenDictionary;
+    let binder = crate::compare::concepts::binding::service::PureBinder::new(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
 
     let (shape, select) = test_select_fixture();
     let col = |name: &str| {

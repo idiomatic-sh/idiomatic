@@ -11,8 +11,10 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 const PREPARED: &str =
     "crates/ryo/crates/operators/src/domain/patterns/types/prepared/value_test.rs";
 
@@ -47,6 +49,7 @@ fn replacement_owns_the_compiled_pattern_before_workers_start() {
         output: "out".to_owned().into(),
     });
     let mut work = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
@@ -116,10 +119,7 @@ fn bad_shared_pattern_is_reported_only_by_workers_that_reach_it() {
 fn regex_and_glob_bindings_repeat_across_files_and_remain_separate() {
     let build = |function: Function, pattern: &str| {
         let (words, ids) = dictionary(&["é\u{2003}雪", "a.rs"]);
-        let base = ryo_symbols::intern::interface::InternServicePort::freeze(
-            &ryo_symbols::factory::new(Off),
-            words,
-        );
+        let base = ryo_symbols::factory::new(Off).freeze(words);
         let layered = ryo_symbols::factory::new(Off).layer(&base);
         let shape = Shape::from(vec![ShapeColumn {
             name: String::from("text").into(),
@@ -150,6 +150,7 @@ fn regex_and_glob_bindings_repeat_across_files_and_remain_separate() {
             count: CountMark::Unmarked,
         });
         test_worker::using_dictionary(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &[(&call, &[PlanInput::Relation(0.into())])],
             &[shape],
@@ -239,6 +240,7 @@ fn text_glob_polarity_and_regex_family_keep_their_own_meanings() {
         count: CountMark::Unmarked,
     });
     let mut work = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&negative, &[PlanInput::Relation(0.into())])],
         &[text],
@@ -366,6 +368,7 @@ fn axis_reads_the_domain_filtered_by_its_prepared_regex() {
         exists: crate::ExistsMark::Unmarked,
     });
     let mut work = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&filter, &[PlanInput::Relation(2.into())]),

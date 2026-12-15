@@ -1,11 +1,17 @@
 //! Original named span contracts, executed through the destination’s column writer.
 use crate::OperatorFault;
 use crate::test_tables::{TestTable, TestWriter};
-use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+};
 const ORIGIN: &str = "crates/ryo/crates/operators/src/domain/span_between/service_test.rs";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cell {
-    /// A stretch of a file, in bytes, as the engine holds it: `NO_SPAN` when the parser gave none.
+    /// A stretch of a file, in bytes, as the engine holds it: `ryo_table::table::types::ByteSpan::NO_SPAN` when the parser gave none.
     Span(u32, u32),
     /// A whole number.
     Number(u64),

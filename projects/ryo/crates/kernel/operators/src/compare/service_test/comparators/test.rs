@@ -4,7 +4,7 @@ use super::fixtures::{Unread, Worker};
 use crate::compare::{service::CompareService, types::Scalar};
 use crate::{Comparator, Function, Resources as _};
 use instrumentation::Off;
-use ryo_table::CellKind;
+use ryo_table::table::types::CellKind;
 
 /// Original operand type before the caller interns and binds it.
 #[derive(Clone, Copy)]
@@ -210,13 +210,13 @@ fn integer_successor_crosses_the_whole_number_range() {
 
 /// A column whose original captured words are selected by the actual row ordinal.
 #[derive(Clone, Copy)]
-struct Words<'a>(&'a [ryo_table::CellWord]);
-impl ryo_table::ColumnRead for Words<'_> {
-    fn at(&self, row: ryo_table::RowNumber) -> ryo_table::CellWord {
+struct Words<'a>(&'a [ryo_table::table::types::CellWord]);
+impl ryo_table::column_read::interface::ColumnReadServicePort for Words<'_> {
+    fn at(&self, row: ryo_table::table::types::RowNumber) -> ryo_table::table::types::CellWord {
         self.0[usize::try_from(u32::from(row)).expect("fixture ordinal fits")]
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 
@@ -225,7 +225,7 @@ fn compares_with_the_current_rows_pattern() {
     const SOURCE: &str = "crates/ryo/crates/operators/src/domain/comparing/service_test.rs";
     let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
     let [main, glob_m, glob_o, bracket] = ["main", "m*", "o*", "["].map(|text| {
-        ryo_table::CellWord::from(u64::from(u32::from(
+        ryo_table::table::types::CellWord::from(u64::from(u32::from(
             worker.intern_word(text.as_bytes().into()),
         )))
     });
@@ -272,7 +272,7 @@ fn compares_a_fixed_name_to_the_original_three_rows() {
         "crates/ryo/crates/operators/src/domain/comparing/service_test/names_test.rs";
     let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
     let words = ["main", "maiX", "other"].map(|text| {
-        ryo_table::CellWord::from(u64::from(u32::from(
+        ryo_table::table::types::CellWord::from(u64::from(u32::from(
             worker.intern_word(text.as_bytes().into()),
         )))
     });

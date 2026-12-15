@@ -7,7 +7,6 @@ use crate::{
 use crate::{cases::check, test_probes, test_streams as streams, test_worker};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::intern::interface::InternServicePort as _;
 
 const OWNER: &str = "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test.rs";
 const KEYED: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/keyed_select/item_test.rs";
@@ -34,6 +33,7 @@ fn shared_literal_postings() -> Result<(), OperatorFault> {
         .map(|word| (streams::equals("name", word), vec![streams::relation()]))
         .collect();
     let mut worker = streams::file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
         &words,
@@ -93,6 +93,7 @@ fn literal_lookup_and_scan() -> Result<(), OperatorFault> {
         ];
         let restore = |steps: &[(OperatorCall, Vec<PlanInput<'static>>)]| {
             streams::file(
+                crate::builder::empty_tree(),
                 ryo_symbols::factory::new(Off),
                 steps,
                 &["n1", "n2"],
@@ -128,8 +129,7 @@ fn literal_lookup_and_scan() -> Result<(), OperatorFault> {
 
 fn stage_faults(total: usize, early: usize, late: usize) -> Result<[String; 3], OperatorFault> {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let mut symbols = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut symbols = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     for key in ["a", "(", "["] {
         let _word = fixture_words.intern(&mut symbols, key.as_bytes().into());
     }
@@ -154,6 +154,7 @@ fn stage_faults(total: usize, early: usize, late: usize) -> Result<[String; 3], 
         (second, vec![streams::relation()]),
     ];
     let mut work = streams::with_definitions(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
         &physical,
@@ -195,12 +196,12 @@ fn whole_stage_faults() -> Result<(), OperatorFault> {
         (guard.clone(), vec![streams::relation()]),
         (guard, vec![streams::relation()]),
     ];
-    let mut dict = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     for word in ["[", "a", "n1"] {
         let _id = fixture_words.intern(&mut dict, word.as_bytes().into());
     }
     let mut work = streams::with_definitions(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
         &[[0, 0, 0, 2, 0, 0, 1], [1, 1, 1, 2, 1, 0, 1]],
@@ -237,6 +238,7 @@ fn existence_answers() -> Result<(), OperatorFault> {
     let semi = OperatorCall::Intersection(test_probes::set());
     let call = |op: &OperatorCall, right: &[&[u64]]| {
         let mut worker = test_worker::restore(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             op,
             [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
@@ -289,6 +291,7 @@ fn source_population_and_distinct_empty_projection() -> Result<(), OperatorFault
         (streams::project(&[]), vec![streams::relation()]),
     ];
     let mut work = streams::file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
         &["n1", "n2"],

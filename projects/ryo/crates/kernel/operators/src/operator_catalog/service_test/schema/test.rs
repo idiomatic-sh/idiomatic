@@ -5,7 +5,7 @@ use crate::{
     OperatorName, cases::check, prepare::service, test_operations, test_worker,
 };
 use instrumentation::Off;
-use ryo_table::{StoredRead as _, table::service::columns};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
 
 const METADATA: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/metadata/use_case_test.rs";
@@ -103,15 +103,15 @@ fn executable_shapes(size: u32) -> usize {
                 assert!(
                     table
                         .names()
-                        .eq(columns(&expected).iter().map(|col| col.name.as_ref())),
+                        .eq(expected.as_ref().iter().map(|col| col.name.as_ref())),
                     "{kind:?} names"
                 );
                 assert_eq!(
                     usize::from(table.width()),
-                    columns(&expected).len(),
+                    expected.as_ref().len(),
                     "{kind:?} width"
                 );
-                for (index, column) in columns(&expected).iter().enumerate() {
+                for (index, column) in expected.as_ref().iter().enumerate() {
                     assert_eq!(
                         table.kind(u32::try_from(index).unwrap().into()),
                         column.kind,
@@ -142,6 +142,7 @@ fn missing_hosted_source() {
     let call = crate::test_streams::project(&["key"]);
     let shape = test_operations::schema();
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &call,
         [crate::PlanInput::Hosted(0.into())],

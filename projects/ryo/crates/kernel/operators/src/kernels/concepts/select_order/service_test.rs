@@ -11,7 +11,10 @@ use crate::{
     RowComparison, SourceAlias, TreeForm, TreeInput,
 };
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 fn eq_col_text(column: &str, text: &str) -> PlanExpression {
     PlanExpression::Compare(RowComparison {
@@ -67,8 +70,11 @@ fn partner_kept_and_reader_order_preserve_schema_positions() {
     );
 }
 
-fn unfilled_join()
--> crate::test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort> {
+fn unfilled_join() -> crate::test_worker::Work<
+    Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort,
+    impl ryo_symbols::intern::interface::InternServicePort,
+> {
     let semantic_shape = Shape::from(vec![ShapeColumn {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
@@ -112,6 +118,7 @@ fn unfilled_join()
     });
     let tree_cols = [0.into(), 1.into()];
     restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&semantic_base, &[PlanInput::Relation(0.into())]),
