@@ -176,3 +176,47 @@ fn operator_contract() {
         crate::cases::Recipe::Rows,
     );
 }
+
+/// Preserve the identity and schema while supplying a different prepared spelling.
+struct ChangedSpelling<'a>(&'a SharedRows);
+
+impl super::super::interface::OperatorsItem for ChangedSpelling<'_> {
+    const NAME: crate::OperatorName = crate::OperatorName::Rows;
+    fn name(&self) -> crate::OperatorName {
+        Self::NAME
+    }
+    fn inputs(&self) -> crate::StepInputs {
+        super::factory::new(self.0).inputs()
+    }
+    fn shape(&self, inputs: &[&ryo_table::Shape]) -> Result<ryo_table::Shape, OperatorFault> {
+        super::factory::new(self.0).shape(inputs)
+    }
+    fn prepare(
+        &self,
+        inputs: &[&ryo_table::Shape],
+    ) -> Result<crate::operator_catalog::types::SelectedRecipe, OperatorFault> {
+        let changed = literals(&["name"], &[&["substituted"]]);
+        super::factory::new(&changed).prepare(inputs)
+    }
+}
+
+#[test]
+fn item_contract_rejects_an_altered_selected_spelling() {
+    let failure = std::panic::catch_unwind(|| {
+        crate::cases::check_operator(
+            &crate::cases::operator_calls(),
+            crate::cases::sample!(Rows, ChangedSpelling),
+            crate::OperatorName::Rows,
+            &[],
+            crate::cases::projected(&[("name", ryo_table::CellKind::Symbol)]),
+            crate::cases::Recipe::Rows,
+        );
+    })
+    .expect_err("checking a fresh catalog would conceal the wrong spelling");
+    assert!(
+        failure
+            .downcast_ref::<String>()
+            .expect("spelling mismatch")
+            .contains("selected row spelling")
+    );
+}
