@@ -255,7 +255,7 @@ fn plan(input: &str) -> String {
     match PrepareService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
-        ryo_relations::factory::new(Off),
+        builder::relation_catalog(Off),
         Off,
     )
     .prepare(&graph, &[], &mut symbols)

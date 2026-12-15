@@ -328,7 +328,7 @@ fn build_declared_work<'plan>(
     let plan = PrepareService::new(
         kernels.clone(),
         ryo_symbols::factory::new(Off),
-        ryo_relations::factory::new(Off),
+        builder::relation_catalog(Off),
         Off,
     )
     .prepare(&logical, &[], Resources::symbols(&mut context))

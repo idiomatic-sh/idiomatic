@@ -1039,7 +1039,7 @@ fn shield_a_prefix_differential_oracle_300_plans() {
     let prep = PrepareService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
-        ryo_relations::factory::new(Off),
+        builder::relation_catalog(Off),
         Off,
     );
     let mut coverage = OracleCoverage::default();
@@ -1187,7 +1187,7 @@ fn prepare_direct_reference_program(dict: &mut Dictionary) -> (PreparedProgram, 
     let program = PrepareService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
-        ryo_relations::factory::new(Off),
+        builder::relation_catalog(Off),
         Off,
     )
     .prepare(&logical, &[], dict)
@@ -1320,7 +1320,7 @@ fn prepare_coloring_test_program(
     let program = PrepareService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
-        ryo_relations::factory::new(Off),
+        builder::relation_catalog(Off),
         Off,
     )
     .prepare(&logical, kind_words, dict)
@@ -1509,7 +1509,7 @@ fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
     let program = PrepareService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
-        ryo_relations::factory::new(Off),
+        builder::relation_catalog(Off),
         Off,
     )
     .prepare(&logical, kind_words, &mut dict)
@@ -1622,7 +1622,7 @@ fn prefix_chained_select_narrowing_preserves_invalid_span_fault() {
     let program = PrepareService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
-        ryo_relations::factory::new(Off),
+        builder::relation_catalog(Off),
         Off,
     )
     .prepare(&logical, kind_words, &mut dict)
@@ -1723,7 +1723,7 @@ fn prefix_negated_kind_and_false_or_preserve_invalid_span_fault() {
     let program = PrepareService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
-        ryo_relations::factory::new(Off),
+        builder::relation_catalog(Off),
         Off,
     )
     .prepare(&logical, kind_words, &mut dict)

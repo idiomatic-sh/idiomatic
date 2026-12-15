@@ -139,7 +139,7 @@ fn authored_rule_ordinals_reach_only_their_roots() {
     let plan = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
-        ryo_relations::factory::new(Off),
+        crate::builder::relation_catalog(Off),
         Off,
     )
     .prepare(&authored, &[], work.context.symbols())

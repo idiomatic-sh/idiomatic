@@ -21,7 +21,7 @@ fn refresh_unfiltered_text_tracks_finite_kind_constraint() {
     let planner = PrepareService::new(
         crate::test_worker::kernels(words.clone(), Off),
         words,
-        ryo_relations::factory::new(Off),
+        crate::builder::relation_catalog(Off),
         Off,
     );
     check(&super::factory::new(
@@ -54,7 +54,7 @@ fn unify_single_reg_probed_declines_missing_registers_or_unsatisfiable_fields() 
     let owner = PrepareService::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
-        ryo_relations::factory::new(kit.clone()),
+        crate::builder::relation_catalog(kit.clone()),
         kit.clone(),
     );
     check_unification(&super::factory::new(
@@ -118,7 +118,7 @@ fn antijoin_with_a_union_excludes_each_right_branch() {
     let planner = PrepareService::new(
         crate::test_worker::kernels(words.clone(), Off),
         words,
-        ryo_relations::factory::new(Off),
+        crate::builder::relation_catalog(Off),
         Off,
     );
     check_antijoin(&super::factory::new(

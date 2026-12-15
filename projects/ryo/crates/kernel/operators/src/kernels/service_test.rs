@@ -204,7 +204,7 @@ fn swapped_kernel_answers_its_operator() {
     let plan = PrepareService::new(
         swapped.clone(),
         ryo_symbols::factory::new(Off),
-        ryo_relations::factory::new(Off),
+        crate::builder::relation_catalog(Off),
         Off,
     )
     .prepare(&logical, &[], work.context.symbols())

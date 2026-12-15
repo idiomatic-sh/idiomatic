@@ -100,7 +100,7 @@ where
     let plan = PrepareService::new(
         builder::kernels(words.clone(), Off),
         words,
-        ryo_relations::factory::new(Off),
+        builder::relation_catalog(Off),
         Off,
     )
     .prepare(&logical, kinds.vocabulary_words(), &mut context.dictionary)

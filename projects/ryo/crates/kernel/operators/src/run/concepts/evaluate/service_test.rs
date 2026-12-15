@@ -106,7 +106,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
     let plan = PrepareService::new(
         kernels.clone(),
         ryo_symbols::factory::new(Off),
-        ryo_relations::factory::new(Off),
+        crate::builder::relation_catalog(Off),
         Off,
     )
     .prepare(&logical, &[], context.symbols())
@@ -199,7 +199,7 @@ where
     let plan = PrepareService::new(
         kernels,
         ryo_symbols::factory::new(Off),
-        ryo_relations::factory::new(Off),
+        crate::builder::relation_catalog(Off),
         Off,
     )
     .prepare(&logical, &[], context.symbols())

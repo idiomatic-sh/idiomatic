@@ -89,7 +89,7 @@ where
     let plan = PrepareService::new(
         kernels,
         dictionaries.clone(),
-        ryo_relations::factory::new(kit.clone()),
+        builder::relation_catalog(kit.clone()),
         kit,
     )
     .prepare(&logical, grammar_kinds.vocabulary_words(), &mut dictionary)?;

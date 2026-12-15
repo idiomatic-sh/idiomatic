@@ -22,8 +22,9 @@ use ryo_table::table::types::CellWord;
 /// use instrumentation::Off;
 /// use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 /// use ryo_operators::{OperatorItems, PrepareService};
-/// fn mismatched<K: KernelPrepareServicePort>(kernel: K) {
-///     let _ = PrepareService::new(kernel, ryo_symbols::factory::new(Off), ryo_relations::factory::new(Off), Off, OperatorItems::all());
+/// use ryo_relations::catalog::interface::CatalogServicePort;
+/// fn mismatched<K: KernelPrepareServicePort>(kernel: K, catalog: impl CatalogServicePort + Sync) {
+///     let _ = PrepareService::new(kernel, ryo_symbols::factory::new(Off), catalog, Off, OperatorItems::all());
 /// }
 /// ```
 ///

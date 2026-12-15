@@ -19,6 +19,8 @@ use ryo_operators::{
     RelationInput, RenderOutcome, RenderRequest, RenderRows, Resources, RunPhase,
     ScalarSelectionServicePort, StepScope, TextCarriage,
 };
+use ryo_relations::catalog::interface::CatalogServicePort;
+use ryo_relations::terms::collections::vocabularies;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup};
@@ -471,13 +473,8 @@ where
         dictionary,
         bytes: b"fixture text".to_vec(),
     };
-    let plan = PrepareService::new(
-        kernels,
-        dictionaries,
-        ryo_relations::factory::new(kit.clone()),
-        kit,
-    )
-    .prepare(&logical, &[], context.symbols())?;
+    let plan = PrepareService::new(kernels, dictionaries, relation_catalog(kit.clone()), kit)
+        .prepare(&logical, &[], context.symbols())?;
     Ok(Work {
         worker: driver,
         plan,
@@ -549,4 +546,25 @@ where
     Tree: TreeReadServicePort,
 {
     ops::factory::new(kit, tree.lookup().clone()).prefix()
+}
+
+/// Assemble the real readers selected for the worker fixtures and operator replays.
+pub(crate) fn relation_catalog(
+    instruments: impl Instruments,
+) -> impl CatalogServicePort + Send + Sync {
+    let writer = ryo_relations::row_writer::factory::new(instruments.clone());
+    let description = ryo_relations::description::factory::new(instruments.clone());
+    let terms = ryo_relations::terms::factory::new(
+        instruments.clone(),
+        vocabularies::declaration_kind::factory::new(instruments.clone()),
+        vocabularies::parameter_kind::factory::new(instruments.clone()),
+        vocabularies::value_kind::factory::new(instruments.clone()),
+        vocabularies::mapping_kind::factory::new(instruments.clone()),
+        vocabularies::dependency_kind::factory::new(instruments.clone()),
+        vocabularies::dependency_origin::factory::new(instruments.clone()),
+    );
+    let cells = ryo_relations::cells::factory::new(instruments.clone());
+    let form =
+        ryo_relations::form::factory::new(cells.clone(), writer.clone(), instruments.clone());
+    ryo_relations::factory::new(description, terms, cells, writer, form, instruments)
 }

@@ -26,7 +26,7 @@ fn extend_values_handle_number_flag_text_and_reject_absent() {
     let binder = PrepareService::new(
         crate::test_worker::kernels(words.clone(), Off),
         words,
-        ryo_relations::factory::new(Off),
+        crate::builder::relation_catalog(Off),
         Off,
     );
     check_constants(&super::factory::new(
@@ -94,7 +94,7 @@ fn register_union_matcher_declines_an_empty_union_without_visiting_branches() {
     let owner = PrepareService::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
-        ryo_relations::factory::new(kit.clone()),
+        crate::builder::relation_catalog(kit.clone()),
         kit.clone(),
     );
     let owner = super::factory::new(owner.operation_observer(), owner.literals(), &owner, &owner);
@@ -123,7 +123,7 @@ fn register_distinct_kind_filters() {
     let service = PrepareService::new(
         crate::test_worker::kernels(words.clone(), kit),
         words,
-        ryo_relations::factory::new(kit),
+        crate::builder::relation_catalog(kit),
         kit,
     );
     check(&super::factory::new(

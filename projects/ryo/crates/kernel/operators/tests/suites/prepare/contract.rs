@@ -16,7 +16,7 @@ fn missing_relation_refuses_its_consumers_without_losing_an_independent_rule() {
     let prepare = PrepareService::new(
         crate::builder::kernels(words.clone(), Off),
         words,
-        ryo_relations::factory::new(Off),
+        crate::builder::relation_catalog(Off),
         Off,
     );
     let mut logical = plan::logical_program();

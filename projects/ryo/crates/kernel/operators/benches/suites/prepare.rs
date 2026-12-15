@@ -40,7 +40,7 @@ pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
             PrepareService::new(
                 hint::black_box(kernels.clone()),
                 dictionaries.clone(),
-                ryo_relations::factory::new(Off),
+                crate::builder::relation_catalog(Off),
                 Off,
             )
         });
@@ -102,7 +102,7 @@ pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
     let service = PrepareService::new(
         kernels,
         dictionaries.clone(),
-        ryo_relations::factory::new(Off),
+        crate::builder::relation_catalog(Off),
         Off,
     );
     let call = OperatorCall::Project(ProjectArguments {
@@ -137,7 +137,7 @@ pub(crate) fn kernel_prepare(bencher: Bencher<'_, '_>, size: u32) {
     let service = PrepareService::new(
         kernels.clone(),
         dictionaries.clone(),
-        ryo_relations::factory::new(Off),
+        crate::builder::relation_catalog(Off),
         Off,
     );
     let schema = crate::test_operations::schema();

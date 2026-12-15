@@ -62,7 +62,7 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
     let owner = PrepareService::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
-        ryo_relations::factory::new(kit.clone()),
+        crate::builder::relation_catalog(kit.clone()),
         kit.clone(),
     );
     let alias = |name: &str| SourceAlias::Written(name.to_owned().into());

@@ -22,7 +22,7 @@ use std::collections::BTreeSet;
 
 /// The actual Function and Resolves schema from the same catalog used by the compiler.
 fn shape(relation: Relation) -> Shape {
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let catalog_reader = crate::builder::relation_catalog(Off);
     Shape::from(
         catalog_reader
             .columns(relation)
@@ -213,7 +213,7 @@ fn a_bad_admitted_select_preserves_its_own_step_and_authored_sources_without_any
     let symbols = ryo_symbols::factory::new(Off);
     let mut words = symbols.layer(&FrozenDictionary::default());
     let kernels = test_worker::kernels(symbols.clone(), Off);
-    let plan = PrepareService::new(kernels, symbols, ryo_relations::factory::new(Off), Off)
+    let plan = PrepareService::new(kernels, symbols, crate::builder::relation_catalog(Off), Off)
         .prepare(&logical, &[], &mut words)
         .unwrap();
     original_rule_faults(&plan);

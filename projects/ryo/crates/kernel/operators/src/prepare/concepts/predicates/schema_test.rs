@@ -20,7 +20,7 @@ fn extracts_literal_glob_and_prefix_tests_from_select() {
     let binder = PrepareService::new(
         crate::test_worker::kernels(words.clone(), Off),
         words,
-        ryo_relations::factory::new(Off),
+        crate::builder::relation_catalog(Off),
         Off,
     );
     let shape = Shape::from(vec![ShapeColumn {

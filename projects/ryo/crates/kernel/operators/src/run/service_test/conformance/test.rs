@@ -328,7 +328,7 @@ fn six_positive_operators_report_their_scoped_source_reads() {
         let plan = PrepareService::new(
             test_worker::kernels(ryo_symbols::factory::new(Off), Off),
             ryo_symbols::factory::new(Off),
-            ryo_relations::factory::new(Off),
+            crate::builder::relation_catalog(Off),
             Off,
         )
         .prepare(&logical, &[], &mut words)

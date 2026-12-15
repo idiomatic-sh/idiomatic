@@ -106,7 +106,7 @@ fn emitted(
     work.plan = PrepareService::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
-        ryo_relations::factory::new(Off),
+        crate::builder::relation_catalog(Off),
         Off,
     )
     .prepare(&logical, &[], work.context.symbols())?;

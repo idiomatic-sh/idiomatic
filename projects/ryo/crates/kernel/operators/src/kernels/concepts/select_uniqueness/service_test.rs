@@ -263,7 +263,7 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once() -> Result
     let prepare = PrepareService::new(
         kernels,
         ryo_symbols::factory::new(Off),
-        ryo_relations::factory::new(Off),
+        crate::builder::relation_catalog(Off),
         Off,
     );
     let plan = prepare.prepare(&logical, &[], &mut dictionary)?;
@@ -401,7 +401,7 @@ fn build_group_min_pair_plan(
     let prepare = PrepareService::new(
         kernels,
         ryo_symbols::factory::new(Off),
-        ryo_relations::factory::new(Off),
+        crate::builder::relation_catalog(Off),
         Off,
     );
     let plan = prepare.prepare(&logical, &[], &mut dictionary)?;

@@ -68,7 +68,7 @@ fn extracts_wildcard_free_equal_and_in_tests() {
     let binder = PrepareService::new(
         crate::test_worker::kernels(words.clone(), Off),
         words,
-        ryo_relations::factory::new(Off),
+        crate::builder::relation_catalog(Off),
         Off,
     );
 
@@ -147,7 +147,7 @@ fn skips_wildcard_literals_in_equal_and_in() {
     let binder = PrepareService::new(
         crate::test_worker::kernels(words.clone(), Off),
         words,
-        ryo_relations::factory::new(Off),
+        crate::builder::relation_catalog(Off),
         Off,
     );
 
@@ -205,7 +205,7 @@ fn collect_demands_rejects_missing_graph_inputs_and_retains_admission_faults() {
     let planner = PrepareService::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
-        ryo_relations::factory::new(kit.clone()),
+        crate::builder::relation_catalog(kit.clone()),
         kit.clone(),
     );
     let mut work = crate::test_operations::workload(OperatorName::Words, 2, Off).unwrap();

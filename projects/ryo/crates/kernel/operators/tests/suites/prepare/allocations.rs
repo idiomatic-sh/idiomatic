@@ -22,7 +22,7 @@ fn forward_reference_fails_before_graph_allocation() {
     let prepare = PrepareService::new(
         crate::builder::kernels(words.clone(), Off),
         words,
-        ryo_relations::factory::new(Off),
+        crate::builder::relation_catalog(Off),
         Off,
     );
     let mut logical = plan::logical_program();

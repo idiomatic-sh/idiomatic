@@ -122,7 +122,7 @@ fn domain_tree_cells_service_test_succeeds() {
         &Err(OperatorFault::ShapeMismatch),
         &read_ab(TreeForm::Elements, &[5.into()]),
     );
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let catalog_reader = crate::builder::relation_catalog(Off);
     let node_tables = [
         Relation::SyntaxTree,
         Relation::SyntaxChild,

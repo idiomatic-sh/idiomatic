@@ -469,7 +469,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     let prepare = PrepareService::new(
         swapped,
         ryo_symbols::factory::new(Off),
-        ryo_relations::factory::new(Off),
+        builder::relation_catalog(Off),
         Off,
     );
     let mut logical = ops::logical_program();

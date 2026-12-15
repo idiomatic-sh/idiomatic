@@ -238,7 +238,7 @@ impl SelectGraph {
         let prepare = PrepareService::new(
             kernels,
             dictionaries,
-            ryo_relations::factory::new(kit.clone()),
+            builder::relation_catalog(kit.clone()),
             kit,
         );
         let plan = Prepare::prepare(&prepare, &logical, &[], Resources::symbols(&mut context))?;

@@ -31,7 +31,7 @@ fn csr_dispatch_indexes_each_matching_kind() {
     let service = PrepareService::new(
         crate::test_worker::kernels(words.clone(), kit),
         words,
-        ryo_relations::factory::new(kit),
+        crate::builder::relation_catalog(kit),
         kit,
     );
     let empty = service
@@ -89,7 +89,7 @@ fn distinct_projection_can_cross_a_fused_union_but_all_cannot() {
     let owner = PrepareService::new(
         crate::test_worker::kernels(words.clone(), kit),
         words.clone(),
-        ryo_relations::factory::new(kit),
+        crate::builder::relation_catalog(kit),
         kit,
     );
     let shape = Shape::from(vec![ShapeColumn {
