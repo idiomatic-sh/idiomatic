@@ -1,56 +1,44 @@
-//! Public session report sink constructors for [`crate::resources::query::run::types::Linter`].
+//! Apply the selected round filter before forwarding each tally.
 
-use super::super::InstrumentsOff;
-use super::composition::{
-    build_check_session_line, build_check_session_line_silent, build_node_counters_event,
-    build_node_counters_event_silent, build_off,
-};
-use super::connections::connect;
-use super::types::{CheckSessionLineReport, NodeCountersEventReport, OffReport, ReportPoint};
-use instrumentation::Instruments;
+use super::interface::ReportDelivery;
+use super::interface::ReportEntryServicePort;
+use super::schemas::read;
+use super::types::RoundPolicy;
 use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
+use ryo_query::outbound::session_report::types::RoundTally;
+
+/// A bound sink and its policy for zero-call rounds.
+pub(super) struct ReportEntryService<R> {
+    /// Reporting adapter selected at construction.
+    sink: R,
+    /// Determines whether empty rounds are meaningful for this sink.
+    policy: RoundPolicy,
+}
+
+impl<R: SessionReportOutboundPort> ReportEntryService<R> {
+    /// Bind the selected sink and filter for this session.
+    pub(super) const fn new(sink: R, policy: RoundPolicy) -> Self {
+        Self { sink, policy }
+    }
+}
+
+impl<R: SessionReportOutboundPort> ReportEntryServicePort for ReportEntryService<R> {
+    fn report(&self, tally: &RoundTally) -> ReportDelivery {
+        match read(self.policy, tally.calls) {
+            Ok(_calls) => {
+                self.sink.round(tally);
+                ReportDelivery::Forwarded
+            }
+            Err(_empty) => ReportDelivery::Filtered,
+        }
+    }
+}
+
+use super::types::{ReportPoint, SessionLineWriter};
+use instrumentation::Instruments;
 use std::io::{self, Write};
 
-/// Returns a report sink that discards every round tally.
-#[must_use = "pass the session report sink into Linter::instrumented"]
-pub fn off() -> OffReport<InstrumentsOff, impl SessionReportOutboundPort> {
-    build_off()
-}
-
-/// Returns a cloneable `CHECK_SESSION live` report sink using silent instrumentation.
-#[must_use = "clone the report sink, pass one clone to Linter::instrumented, and write after the run"]
-pub fn check_session_line() -> CheckSessionLineReport<InstrumentsOff> {
-    build_check_session_line_silent(connect())
-}
-
-/// Returns a cloneable `CHECK_SESSION live` report sink instrumented with `kit`.
-#[must_use = "clone the report sink, pass one clone to Linter::instrumented, and write after the run"]
-pub fn check_session_line_with<I>(kit: I) -> CheckSessionLineReport<I>
-where
-    I: Instruments,
-{
-    build_check_session_line(connect(), kit)
-}
-
-/// Returns a report sink emitting `ryo::node_counters` tracing events using silent instrumentation.
-#[must_use = "pass the session report sink into Linter::instrumented"]
-pub fn node_counters_event()
--> NodeCountersEventReport<InstrumentsOff, impl SessionReportOutboundPort> {
-    build_node_counters_event_silent()
-}
-
-/// Returns a report sink emitting `ryo::node_counters` tracing events instrumented with `kit`.
-#[must_use = "pass the session report sink into Linter::instrumented"]
-pub fn node_counters_event_with<I>(
-    kit: I,
-) -> NodeCountersEventReport<I, impl SessionReportOutboundPort>
-where
-    I: Instruments,
-{
-    build_node_counters_event(kit)
-}
-
-impl<I: Instruments> CheckSessionLineReport<I> {
+impl<I: Instruments> SessionLineWriter<I> {
     /// Formats the recorded `CHECK_SESSION live` summary lines into `writer`.
     ///
     /// # Errors

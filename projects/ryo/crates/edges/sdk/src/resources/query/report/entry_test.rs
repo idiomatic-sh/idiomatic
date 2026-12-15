@@ -1,9 +1,7 @@
 //! Unit tests for `query report` selectors, `RoundCountSchema` production filtering, and
-//! `CheckSessionLineReport` formatting.
+//! session history formatting.
 
-use super::entry::{
-    check_session_line, check_session_line_with, node_counters_event, node_counters_event_with, off,
-};
+use super::types::ReportAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_query::{RoundTally, SessionReportOutboundPort as _};
@@ -40,17 +38,17 @@ impl Instruments for ReportKit {
 /// Report selector scenario exercised by one `CASES` row.
 #[derive(Clone, Copy, Debug)]
 enum ReportChoice {
-    /// Selects `report::off()`.
+    /// Selects `ReportAdapter::off()`.
     Off,
-    /// Selects `report::check_session_line()` with a 1-call round tally.
+    /// Selects `ReportAdapter::check_session_line()` with a 1-call round tally.
     CheckSessionLine,
-    /// Selects `report::check_session_line()` with a 0-call tally (ignored by `RoundCountSchema`).
+    /// Selects `ReportAdapter::check_session_line()` with a 0-call tally (ignored by `RoundCountSchema`).
     CheckSessionLineSkipsEmptyRound,
-    /// Selects `report::check_session_line_with(kit)`.
+    /// Selects `ReportAdapter::check_session_line_with(kit)`.
     CheckSessionLineWith,
-    /// Selects `report::node_counters_event()`.
+    /// Selects `ReportAdapter::node_counters_event()`.
     NodeCountersEvent,
-    /// Selects `report::node_counters_event_with(kit)` verifying the `"emitted"` outcome.
+    /// Selects `ReportAdapter::node_counters_event_with(kit)` verifying the `"emitted"` outcome.
     NodeCountersEventWith,
 }
 
@@ -145,11 +143,11 @@ fn subject(choice: ReportChoice) -> Result<ReportOutcome, &'static str> {
     };
     match choice {
         ReportChoice::Off => {
-            off().round(&one_call);
+            ReportAdapter::off().round(&one_call);
             Ok(ReportOutcome::Accepted)
         }
         ReportChoice::CheckSessionLine => {
-            let report: super::types::CheckSessionLineReport = check_session_line();
+            let report = ReportAdapter::check_session_line();
             let sink = report.clone();
             sink.round(&one_call);
             let mut out = Vec::new();
@@ -162,7 +160,7 @@ fn subject(choice: ReportChoice) -> Result<ReportOutcome, &'static str> {
             })
         }
         ReportChoice::CheckSessionLineSkipsEmptyRound => {
-            let report = check_session_line();
+            let report = ReportAdapter::check_session_line();
             report.round(&RoundTally::default());
             let mut out = Vec::new();
             report.write(&mut out).map_err(|_err| "write failed")?;
@@ -175,7 +173,7 @@ fn subject(choice: ReportChoice) -> Result<ReportOutcome, &'static str> {
         }
         ReportChoice::CheckSessionLineWith => {
             let kit = ReportKit::default();
-            let report = check_session_line_with(kit.clone());
+            let report = ReportAdapter::check_session_line_with(kit.clone());
             report.round(&one_call);
             let mut out = Vec::new();
             report.write(&mut out).map_err(|_err| "write failed")?;
@@ -198,12 +196,12 @@ fn subject(choice: ReportChoice) -> Result<ReportOutcome, &'static str> {
             })
         }
         ReportChoice::NodeCountersEvent => {
-            node_counters_event().round(&one_call);
+            ReportAdapter::node_counters_event().round(&one_call);
             Ok(ReportOutcome::Accepted)
         }
         ReportChoice::NodeCountersEventWith => {
             let kit = ReportKit::default();
-            node_counters_event_with(kit.clone()).round(&one_call);
+            ReportAdapter::node_counters_event_with(kit.clone()).round(&one_call);
             let outcomes = kit
                 .outcomes
                 .lock()

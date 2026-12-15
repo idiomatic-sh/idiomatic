@@ -221,10 +221,11 @@ where
     })
     .lower()
 }
-use crate::query::{Cache, CacheEntryServicePort};
+use crate::query::CacheEntryServicePort;
 use crate::resources::query::cache::{
     composition as cache_composition, connections as cache_connections,
-    types::{CacheInputs, CachePoint, CacheSettingsSchema},
+    connections::CacheOpenerServicePort,
+    types::{CacheInputs, CacheSettingsSchema},
 };
 use ryo_query::outbound::cache::{
     factory as stores,
@@ -232,52 +233,94 @@ use ryo_query::outbound::cache::{
 };
 use std::path::PathBuf;
 
-impl Cache<()> {
+/// Open the discard store on the caller's kit.
+struct DiscardCacheFactory<I>(I);
+
+impl<I: Instruments> CacheOpenerServicePort for DiscardCacheFactory<I> {
+    type Kit = I;
+    fn memory_meter(&self) -> Option<I> {
+        None
+    }
+    fn open(self) -> impl ryo_query::CacheOutboundPort {
+        stores::discard(self.0)
+    }
+}
+
+/// Open memory storage inside the SDK construction measurement.
+struct MemoryCacheFactory<I>(I);
+
+impl<I: Instruments> CacheOpenerServicePort for MemoryCacheFactory<I> {
+    type Kit = I;
+    fn memory_meter(&self) -> Option<I> {
+        Some(self.0.clone())
+    }
+    fn open(self) -> impl ryo_query::CacheOutboundPort {
+        stores::memory(self.0)
+    }
+}
+
+/// Open disk storage with the identity used for pack caching.
+struct DiskCacheFactory<I>(CacheLocation, I);
+
+impl<I: Instruments> CacheOpenerServicePort for DiskCacheFactory<I> {
+    type Kit = I;
+    fn memory_meter(&self) -> Option<I> {
+        None
+    }
+    fn open(self) -> impl ryo_query::CacheOutboundPort {
+        stores::file(self.0, self.1)
+    }
+}
+
+impl crate::query::CacheAdapter<()> {
     /// Returns a store that keeps nothing between rounds; suitable for single-call processes.
     #[must_use = "pass the store into Linter::new or Linter::instrumented"]
-    pub fn off() -> Cache<impl CacheEntryServicePort> {
+    pub fn off() -> crate::query::CacheAdapter<impl CacheEntryServicePort> {
         Self::off_with(instrumentation::Off)
     }
 
     /// Returns a discard store reporting its cache operations on the caller's kit.
     #[must_use = "pass the store into Linter::new or Linter::instrumented"]
-    pub fn off_with<I>(kit: I) -> Cache<impl CacheEntryServicePort>
+    pub fn off_with<I>(kit: I) -> crate::query::CacheAdapter<impl CacheEntryServicePort>
     where
         I: Instruments,
     {
-        Cache {
-            entry: cache_composition::build(stores::discard(kit)),
+        crate::query::CacheAdapter {
+            entry: cache_composition::build(DiscardCacheFactory(kit)),
             inputs: CacheInputs::InProcess,
         }
     }
 
     /// Returns an in-process store that reuses findings across repeated rounds on one `Linter`.
     #[must_use = "pass the store into Linter::new or Linter::instrumented"]
-    pub fn memory() -> Cache<impl CacheEntryServicePort> {
+    pub fn memory() -> crate::query::CacheAdapter<impl CacheEntryServicePort> {
         Self::memory_with(instrumentation::Off)
     }
 
     /// Returns an in-process findings store instrumented with `kit`.
     #[must_use = "pass the store into Linter::new or Linter::instrumented"]
-    pub fn memory_with<I>(kit: I) -> Cache<impl CacheEntryServicePort>
+    pub fn memory_with<I>(kit: I) -> crate::query::CacheAdapter<impl CacheEntryServicePort>
     where
         I: Instruments,
     {
-        kit.clone().measure(CachePoint::Memory.into(), || Cache {
-            entry: cache_composition::build(stores::memory(kit)),
+        crate::query::CacheAdapter {
+            entry: cache_composition::build(MemoryCacheFactory(kit)),
             inputs: CacheInputs::InProcess,
-        })
+        }
     }
 
     /// Returns a persistent store at `directory` scoped to the running binary's build identity.
     #[must_use = "pass the store into Linter::new or Linter::instrumented"]
-    pub fn at(directory: PathBuf) -> Cache<impl CacheEntryServicePort> {
+    pub fn at(directory: PathBuf) -> crate::query::CacheAdapter<impl CacheEntryServicePort> {
         Self::at_with(directory, instrumentation::Off)
     }
 
     /// Returns a persistent store at `directory` instrumented with `kit`.
     #[must_use = "pass the store into Linter::new or Linter::instrumented"]
-    pub fn at_with<I>(directory: PathBuf, kit: I) -> Cache<impl CacheEntryServicePort>
+    pub fn at_with<I>(
+        directory: PathBuf,
+        kit: I,
+    ) -> crate::query::CacheAdapter<impl CacheEntryServicePort>
     where
         I: Instruments,
     {
@@ -289,15 +332,82 @@ impl Cache<()> {
         directory: PathBuf,
         build: CacheBuild,
         kit: impl Instruments,
-    ) -> Cache<impl CacheEntryServicePort> {
+    ) -> crate::query::CacheAdapter<impl CacheEntryServicePort> {
         let connections = cache_connections::connect();
         let location = CacheLocation::from(CacheSettingsSchema { directory, build });
-        Cache {
-            entry: cache_composition::build(stores::file(location.clone(), kit)),
+        crate::query::CacheAdapter {
+            entry: cache_composition::build(DiskCacheFactory(location.clone(), kit)),
             inputs: CacheInputs::Disk {
                 connections,
                 location,
             },
+        }
+    }
+}
+
+use crate::query::ReportEntryServicePort;
+use crate::resources::query::report::{
+    composition as report_composition, connections as report_connections,
+    types::{RoundPolicy, SessionLineWriter},
+};
+use ryo_query::outbound::session_report::factory as sinks;
+use std::sync::Arc;
+
+impl crate::query::ReportAdapter<()> {
+    /// Returns a report sink that discards every round tally.
+    #[must_use = "pass the session report sink into Linter::instrumented"]
+    pub fn off() -> crate::query::ReportAdapter<impl ReportEntryServicePort> {
+        crate::query::ReportAdapter {
+            writer: (),
+            entry: report_composition::build(sinks::off(instrumentation::Off), RoundPolicy::All),
+        }
+    }
+
+    /// Returns a cloneable `CHECK_SESSION live` sink using silent instrumentation.
+    #[must_use = "clone the sink, pass one clone to Linter::instrumented, and write after the run"]
+    pub fn check_session_line() -> crate::query::ReportAdapter<
+        impl Clone + Send + Sync + std::ops::Deref<Target = impl ReportEntryServicePort>,
+        SessionLineWriter<InstrumentsOff>,
+    > {
+        Self::check_session_line_with(instrumentation::Off)
+    }
+
+    /// Returns a cloneable `CHECK_SESSION live` sink instrumented with `kit`.
+    #[must_use = "clone the sink, pass one clone to Linter::instrumented, and write after the run"]
+    pub fn check_session_line_with<I>(
+        kit: I,
+    ) -> crate::query::ReportAdapter<
+        impl Clone + Send + Sync + std::ops::Deref<Target = impl ReportEntryServicePort>,
+        SessionLineWriter<I>,
+    >
+    where
+        I: Instruments,
+    {
+        let connection = report_connections::connect().into_session_line();
+        let sink = sinks::check_session_line(connection.inner(), kit.clone());
+        crate::query::ReportAdapter {
+            entry: Arc::new(report_composition::build(sink, RoundPolicy::NonEmpty)),
+            writer: SessionLineWriter {
+                connection,
+                instruments: kit,
+            },
+        }
+    }
+
+    /// Returns a sink emitting `ryo::node_counters` events using silent instrumentation.
+    #[must_use = "pass the session report sink into Linter::instrumented"]
+    pub fn node_counters_event() -> crate::query::ReportAdapter<impl ReportEntryServicePort> {
+        Self::node_counters_event_with(instrumentation::Off)
+    }
+
+    /// Returns a sink emitting `ryo::node_counters` events instrumented with `kit`.
+    #[must_use = "pass the session report sink into Linter::instrumented"]
+    pub fn node_counters_event_with(
+        kit: impl Instruments,
+    ) -> crate::query::ReportAdapter<impl ReportEntryServicePort> {
+        crate::query::ReportAdapter {
+            writer: (),
+            entry: report_composition::build(sinks::node_counters_event(kit), RoundPolicy::All),
         }
     }
 }

@@ -11,18 +11,18 @@ use fixtures::{
 };
 use ryo::query::cache::KeptRun as _;
 use ryo::query::{
-    ByteOffset, Cache, CaseSource, Cell, ClosedInventory, ColumnName, Corpus, CorpusListing,
+    ByteOffset, CacheAdapter, CaseSource, Cell, ClosedInventory, ColumnName, Corpus, CorpusListing,
     ExecutablePermission, FilePath, GivenProjectInventory, HostCell, HostColumnName, HostKind,
     HostNumber, HostRelation, HostRelationName, HostRow, HostText, HostedColumn, InstrumentsOff,
     LanguageName, Line, LineColumn, LintEntryServicePort, Linter, MemoryBudget, MemoryBytes,
     NamedQuery, ObservationBinding, ObservationName, OperatorName, PathList, Place, Port,
     ProducerSelection, ProjectAuthorityInputs, ProjectSearchScope, QueryApplicability,
     QueryBundleError, QueryError, QueryModuleCatalog, QueryModuleSource, QueryRequest, QuerySpan,
-    QueryText, QueryView, RefusedKind, RegistrationError, RepositorySource, RowLimit, RowsError,
-    RuleId, RunRequest, Runner, RyoQlQuery, SchedulerOutboundPort as _, SkipReason, Skipped, Slot,
-    SourceLanguage, SourceText, ValidateError, ValidateRequest, Validator, WorkerCount, WorkerPool,
-    Workers, WrittenText, operator_word, query_module_catalog_try_new, query_module_source_try_new,
-    report, with_modules,
+    QueryText, QueryView, RefusedKind, RegistrationError, ReportAdapter, RepositorySource,
+    RowLimit, RowsError, RuleId, RunRequest, Runner, RyoQlQuery, SchedulerOutboundPort as _,
+    SkipReason, Skipped, Slot, SourceLanguage, SourceText, ValidateError, ValidateRequest,
+    Validator, WorkerCount, WorkerPool, Workers, WrittenText, operator_word,
+    query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
 use ryo_language::LanguageBuild;
 use std::collections::BTreeMap;
@@ -105,7 +105,7 @@ fn a_violation_is_reported_with_its_file_and_its_place() {
     let linter = Linter::new(
         demo_registrations(DemoWalk::default()).expect("demo registrations"),
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::off(),
+        CacheAdapter::off(),
     );
     let id = rule_id("no-fn-bad").expect("rule id");
     let query = query_of(FUNCTION_QUERY).expect("query");
@@ -160,17 +160,17 @@ fn multi_worker_rayon_pool_is_deterministic_across_repeated_runs_and_matches_hos
     let one = Linter::new(
         demo_registrations(DemoWalk::default()).expect("demo"),
         WorkerPool::from(Workers(NonZeroUsize::new(1_usize).expect("non-zero"))),
-        Cache::off(),
+        CacheAdapter::off(),
     );
     let four = Linter::new(
         demo_registrations(DemoWalk::default()).expect("demo"),
         WorkerPool::from(Workers(NonZeroUsize::new(4_usize).expect("non-zero"))),
-        Cache::off(),
+        CacheAdapter::off(),
     );
     let default_linter = Linter::new(
         demo_registrations(DemoWalk::default()).expect("demo"),
         default_worker_pool,
-        Cache::off(),
+        CacheAdapter::off(),
     );
 
     let req = walked_request(
@@ -215,7 +215,7 @@ fn worker_pool_over_executes_scan_and_cross_file_jobs_with_exact_counts() {
     let linter = Linter::new(
         demo_registrations(DemoWalk::default()).expect("demo"),
         pool,
-        Cache::off(),
+        CacheAdapter::off(),
     );
     let mut req = walked_request(
         scan_dir.path(),
@@ -250,12 +250,12 @@ fn worker_pool_over_executes_scan_and_cross_file_jobs_with_exact_counts() {
     fs::create_dir_all(dir.path().join("pkg")).expect("mkdir pkg");
     fs::write(dir.path().join(OBSERVED_MANIFEST_PATH), "manifest").expect("write manifest");
 
-    // Closed cross-file query with `Cache::off()` uses the caller's pooled scheduler.
+    // Closed cross-file query with `CacheAdapter::off()` uses the caller's pooled scheduler.
     let cf_scheduler = CountingScheduler::default();
     let cf_linter = Linter::new(
         observing_demo_registrations(InstrumentsOff).expect("observing demo"),
         WorkerPool::over(cf_scheduler.clone(), WorkerCount::from(2_u32)),
-        Cache::off(),
+        CacheAdapter::off(),
     );
     let cf_req = walked_request(
         dir.path(),
@@ -278,13 +278,13 @@ fn worker_pool_over_executes_scan_and_cross_file_jobs_with_exact_counts() {
         "pooled cross-file spread must run on caller's scheduler (1 scan spread + 1 cross-file spread)"
     );
 
-    // With `Cache::at`, closed cross-file spread serializes to 1 worker inline (not caller pool).
+    // With `CacheAdapter::at`, closed cross-file spread serializes to 1 worker inline (not caller pool).
     let disk_scheduler = CountingScheduler::default();
     let disk_store = dir.path().join(".ryo-disk-cache");
     let disk_linter = Linter::new(
         observing_demo_registrations(InstrumentsOff).expect("observing demo"),
         WorkerPool::over(disk_scheduler.clone(), WorkerCount::from(2_u32)),
-        Cache::at(disk_store),
+        CacheAdapter::at(disk_store),
     );
     let disk_report = disk_linter.lint(vec![cf_req])[0]
         .as_ref()
@@ -320,7 +320,7 @@ fn cache_at_replays_warm_run_before_drop_and_skips_store_dir_beneath_root() {
     let first = Linter::instrumented(
         demo_registrations(DemoWalk::new(cold_kit.clone())).expect("demo"),
         WorkerPool::current_thread(cold_kit.clone()),
-        Cache::at_with(store_dir.clone(), cold_kit.clone()),
+        CacheAdapter::at_with(store_dir.clone(), cold_kit.clone()),
         cold_tally.clone(),
     );
     let cold = first.lint(vec![req.clone()])[0]
@@ -345,13 +345,13 @@ fn cache_at_replays_warm_run_before_drop_and_skips_store_dir_beneath_root() {
 
     // Publication finished synchronously before `lint` returned: a second linter sees the warm
     // store while `first` is still alive, with ZERO files parsed and `cache.read=loaded`,
-    // `query.kept=found`. This test FAILS if `Cache::off()` is substituted.
+    // `query.kept=found`. This test FAILS if `CacheAdapter::off()` is substituted.
     let warm_kit = RecordingInstruments::default();
     let warm_tally = RecordingReport::default();
     let second = Linter::instrumented(
         demo_registrations(DemoWalk::new(warm_kit.clone())).expect("demo"),
         WorkerPool::current_thread(warm_kit.clone()),
-        Cache::at_with(store_dir, warm_kit.clone()),
+        CacheAdapter::at_with(store_dir, warm_kit.clone()),
         warm_tally.clone(),
     );
     let warm = second.lint(vec![req.clone()])[0]
@@ -375,11 +375,11 @@ fn cache_at_replays_warm_run_before_drop_and_skips_store_dir_beneath_root() {
     );
     drop(first);
 
-    // With `Cache::off()`, nothing skips `.ryo-cache`, so both files are listed and scanned.
+    // With `CacheAdapter::off()`, nothing skips `.ryo-cache`, so both files are listed and scanned.
     let uncached = Linter::new(
         demo_registrations(DemoWalk::default()).expect("demo"),
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::off(),
+        CacheAdapter::off(),
     );
     let all = uncached.lint(vec![req])[0]
         .as_ref()
@@ -405,7 +405,7 @@ fn cache_at_skips_store_dir_when_root_is_a_symlink() {
     let linter = Linter::new(
         demo_registrations(DemoWalk::default()).expect("demo"),
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::at(store_dir),
+        CacheAdapter::at(store_dir),
     );
     let report = linter.lint(vec![walked_request(
         &symlink_root,
@@ -446,8 +446,8 @@ fn assert_b1_create_delete_invalidation(
             observing_demo_registrations(kit.clone())
                 .map_err(|err| format!("observing demo: {err}"))?,
             WorkerPool::current_thread(kit.clone()),
-            Cache::at_with(store_dir, kit.clone()),
-            report::off(),
+            CacheAdapter::at_with(store_dir, kit.clone()),
+            ReportAdapter::off(),
         );
         check_manifest_rounds(&linter, &kit, &manifest, pkg_req, use_disk_cache)
     } else {
@@ -455,8 +455,8 @@ fn assert_b1_create_delete_invalidation(
             observing_demo_registrations(kit.clone())
                 .map_err(|err| format!("observing demo: {err}"))?,
             WorkerPool::current_thread(kit.clone()),
-            Cache::memory_with(kit.clone()),
-            report::off(),
+            CacheAdapter::memory_with(kit.clone()),
+            ReportAdapter::off(),
         );
         check_manifest_rounds(&linter, &kit, &manifest, pkg_req, use_disk_cache)
     }
@@ -575,13 +575,13 @@ fn b1_reused_linter_invalidates_cache_on_entry_create_delete_and_file_edit() {
             .expect("b1 create/delete invalidation");
     }
 
-    // Content edit invalidation on reused Linter with `Cache::memory_with`.
+    // Content edit invalidation on reused Linter with `CacheAdapter::memory_with`.
     let edit_kit = RecordingInstruments::default();
     let edit_linter = Linter::instrumented(
         demo_registrations(DemoWalk::new(edit_kit.clone())).expect("demo"),
         WorkerPool::current_thread(edit_kit.clone()),
-        Cache::memory_with(edit_kit.clone()),
-        report::off(),
+        CacheAdapter::memory_with(edit_kit.clone()),
+        ReportAdapter::off(),
     );
     let fn_req = walked_request(
         dir.path(),
@@ -618,7 +618,7 @@ fn assert_single_crossing_canonical_aliases(
     let canon_linter = Linter::instrumented(
         demo_registrations(DemoWalk::default()).map_err(|err| format!("demo: {err}"))?,
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::off(),
+        CacheAdapter::off(),
         same_root_tally.clone(),
     );
     let alias_batch = vec![
@@ -675,7 +675,7 @@ fn assert_single_crossing_given_batch(
     let given_linter = Linter::instrumented(
         demo_registrations(DemoWalk::default()).map_err(|err| format!("demo: {err}"))?,
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::off(),
+        CacheAdapter::off(),
         given_tally.clone(),
     );
     let given_batch = vec![
@@ -758,7 +758,7 @@ fn cache_memory_reuses_and_multi_root_batch_deterministically_reorders_and_canon
     let linter = Linter::instrumented(
         demo_registrations(DemoWalk::new(kit.clone())).expect("demo"),
         WorkerPool::current_thread(kit.clone()),
-        Cache::memory_with(kit.clone()),
+        CacheAdapter::memory_with(kit.clone()),
         tally.clone(),
     );
     let id = rule_id("fns").expect("rule id");
@@ -829,7 +829,7 @@ fn b2_concurrent_lint_across_threads_and_inside_rayon_pool_never_deadlocks() {
     let linter = Arc::new(Linter::new(
         demo_registrations(DemoWalk::default()).expect("demo"),
         pool.clone(),
-        Cache::memory(),
+        CacheAdapter::memory(),
     ));
     let id = rule_id("fns").expect("rule id");
     let query = query_of(FUNCTION_QUERY).expect("query");
@@ -874,7 +874,7 @@ fn b2_concurrent_lint_across_threads_and_inside_rayon_pool_never_deadlocks() {
         let nested_linter = Arc::new(Linter::new(
             demo_registrations(DemoWalk::default()).expect("demo"),
             WorkerPool::over(inner_sched, WorkerCount::from(2_u32)),
-            Cache::memory(),
+            CacheAdapter::memory(),
         ));
         let results = outer_sched
             .spread(nested_roots, |_job, repo| {
@@ -928,7 +928,7 @@ fn multi_language_registrations_and_unclaimed_files_work_together() {
     let linter = Linter::new(
         langs,
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::off(),
+        CacheAdapter::off(),
     );
 
     let fn_report = linter.lint(vec![walked_request(
@@ -968,8 +968,8 @@ fn distinct_native_cache_directories_and_configuration_identities_stay_isolated(
     let store_b = dir.path().join("store-b");
     let root = root_path(dir.path());
 
-    let cache_a = Cache::at(store_a);
-    let cache_b = Cache::at(store_b);
+    let cache_a = CacheAdapter::at(store_a);
+    let cache_b = CacheAdapter::at(store_b);
     assert_eq!(
         cache_a.skipped(&root).0,
         vec![FilePath::from(String::from("./store-a"))]
@@ -989,7 +989,7 @@ fn distinct_native_cache_directories_and_configuration_identities_stay_isolated(
         })
         .expect("demo v1"),
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::at(shared_store.clone()),
+        CacheAdapter::at(shared_store.clone()),
     );
     let linter_v2 = Linter::new(
         demo_registrations(DemoWalk {
@@ -1000,7 +1000,7 @@ fn distinct_native_cache_directories_and_configuration_identities_stay_isolated(
         })
         .expect("demo v2"),
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::at(shared_store),
+        CacheAdapter::at(shared_store),
     );
     let mut req = walked_request(
         dir.path(),
@@ -1028,11 +1028,11 @@ fn report_adapters_record_live_session_lines_and_node_counters() {
     fs::write(dir.path().join("one.demo"), "fn_one").expect("write one");
 
     let kit = RecordingInstruments::default();
-    let session = report::check_session_line_with(kit.clone());
+    let session = ReportAdapter::check_session_line_with(kit.clone());
     let linter = Linter::instrumented(
         demo_registrations(DemoWalk::new(kit.clone())).expect("demo"),
         WorkerPool::current_thread(kit.clone()),
-        Cache::memory_with(kit.clone()),
+        CacheAdapter::memory_with(kit.clone()),
         session.clone(),
     );
     let mut req = walked_request(
@@ -1057,8 +1057,8 @@ fn report_adapters_record_live_session_lines_and_node_counters() {
     let events_linter = Linter::instrumented(
         demo_registrations(DemoWalk::new(event_kit.clone())).expect("demo"),
         WorkerPool::current_thread(event_kit.clone()),
-        Cache::off(),
-        report::node_counters_event_with(event_kit.clone()),
+        CacheAdapter::off(),
+        ReportAdapter::node_counters_event_with(event_kit.clone()),
     );
     let _events_report = events_linter.lint(vec![req])[0]
         .as_ref()
@@ -1081,7 +1081,7 @@ fn refused_rule_in_linter_is_attributed_with_exact_validate_span() {
     let linter = Linter::new(
         demo_registrations(DemoWalk::default()).expect("demo"),
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::off(),
+        CacheAdapter::off(),
     );
     let bad_query =
         "let x = select id from \"unknown-relation\";\nemit x subject \"id\" key(\"id\");";
@@ -1123,7 +1123,7 @@ fn invalid_roots_are_refused_with_typed_errors() {
     let linter = Linter::new(
         demo_registrations(DemoWalk::default()).expect("demo"),
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::off(),
+        CacheAdapter::off(),
     );
     let id = rule_id("fns").expect("rule id");
     let query = query_of(FUNCTION_QUERY).expect("query");
@@ -1444,7 +1444,7 @@ fn pass_rule_policies() {
     let linter = Linter::new(
         demo_registrations(DemoWalk::default()).expect("demo"),
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::off(),
+        CacheAdapter::off(),
     );
     let report = linter.lint(vec![QueryRequest {
         project_inputs: ProjectAuthorityInputs {
@@ -1551,7 +1551,7 @@ fn sdk_reexports_modules_host_cell_and_path_list() {
     let linter = Linter::new(
         demo_registrations(DemoWalk::default()).expect("demo registrations"),
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::off(),
+        CacheAdapter::off(),
     );
     let answers = linter.lint(vec![req]);
     let report = answers[0]
@@ -1601,7 +1601,7 @@ fn multi_rule_pack_project_rule_after_file_rules_avoids_missing_input() {
     let linter = Linter::new(
         registrations,
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::off(),
+        CacheAdapter::off(),
     );
     let req = QueryRequest {
         project_inputs: ProjectAuthorityInputs {
@@ -1693,7 +1693,7 @@ fn observation_binding_wires_distinct_producer_output_to_consumer_name() {
     let linter = Linter::new(
         demo_registrations(DemoWalk::default()).expect("demo registrations"),
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::off(),
+        CacheAdapter::off(),
     );
     let req = QueryRequest {
         project_inputs: ProjectAuthorityInputs {
@@ -1788,7 +1788,7 @@ fn filesystem_executable_rules_emit_for_both_true_and_false() {
     let linter = Linter::new(
         demo_registrations(DemoWalk::default()).expect("demo registrations"),
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::off(),
+        CacheAdapter::off(),
     );
     let req = QueryRequest {
         project_inputs: ProjectAuthorityInputs {
@@ -1872,7 +1872,7 @@ fn proved_per_file_project_rule_executes_in_scan_with_zero_handover_and_exact_fi
     let linter = Linter::new(
         module_id_demo_registrations(InstrumentsOff).expect("module_id demo registrations"),
         WorkerPool::current_thread(instruments.clone()),
-        Cache::off(),
+        CacheAdapter::off(),
     );
     let req = QueryRequest {
         project_inputs: ProjectAuthorityInputs {

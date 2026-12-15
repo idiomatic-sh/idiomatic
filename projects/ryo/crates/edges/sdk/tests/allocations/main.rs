@@ -9,7 +9,7 @@
 use instrumentation::Instruments as _;
 use instrumentation::Off as InstrumentsOff;
 use ryo::query::{
-    Cache, CaseSource, ClosedInventory, Corpus, ExecutablePermission, FilePath,
+    CacheAdapter, CaseSource, ClosedInventory, Corpus, ExecutablePermission, FilePath,
     GivenProjectInventory, LanguageName, LanguageRegistrations, LintEntryServicePort, Linter,
     NamedQuery, ProjectAuthorityInputs, ProjectSearchScope, QueryApplicability, QueryRequest,
     QueryText, RepositorySource, RuleId, RyoQlQuery, SourceLanguage, SourceText, ValidateRequest,
@@ -494,7 +494,7 @@ fn sdk_linter_allocations_scale_linearly_and_retain_zero_leak() {
     let linter = Linter::new(
         alloc_languages(),
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::off(),
+        CacheAdapter::off(),
     );
 
     // Warm up SessionCache admissions for all shapes before measuring.
@@ -592,14 +592,14 @@ fn sdk_linter_allocations_scale_linearly_and_retain_zero_leak() {
     assert_warm_memory_and_validate_zero_leak();
 }
 
-/// Proves warm `Cache::memory()` replays allocate less than cold scans and retain zero extra heap,
+/// Proves warm `CacheAdapter::memory()` replays allocate less than cold scans and retain zero extra heap,
 /// and repeated `query::validate` calls retain zero heap.
 fn assert_warm_memory_and_validate_zero_leak() {
-    // 4. Warm `Cache::memory()` replay allocates less than cold scan and retains zero extra heap.
+    // 4. Warm `CacheAdapter::memory()` replay allocates less than cold scan and retains zero extra heap.
     let mem_linter = Linter::new(
         alloc_languages(),
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::memory(),
+        CacheAdapter::memory(),
     );
     let cold_mem = measure_owned_lint(
         &mem_linter,

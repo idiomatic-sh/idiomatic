@@ -5,6 +5,16 @@ use crate::domain::cache::types::normalize_path_with;
 use ryo_language::FilePath;
 use std::path::{Path, PathBuf};
 
+/// A selected store constructor. Opening consumes all of its configuration.
+pub(crate) trait CacheOpenerServicePort {
+    /// Recorder selected for the adapter.
+    type Kit: instrumentation::Instruments;
+    /// Return the caller's recorder for measured memory-cache construction.
+    fn memory_meter(&self) -> Option<Self::Kit>;
+    /// Construct the configured adapter once.
+    fn open(self) -> impl ryo_query::outbound::cache::interface::CacheOutboundPort;
+}
+
 /// Working directory captured at `connect()` time.
 #[derive(Clone, Debug, Default)]
 enum WorkingDir {

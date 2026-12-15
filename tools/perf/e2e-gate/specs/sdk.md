@@ -179,14 +179,14 @@ This example uses the `recording` feature of `idiomatic-instrumentation`.
 
 ```rust
 use instrumentation::recording::Recorder;
-use ryo::query::{LanguageRegistrations, Linter, MemoryBudget, Runner, Validator, WorkerPool, Cache, report};
+use ryo::query::{LanguageRegistrations, Linter, MemoryBudget, Runner, Validator, WorkerPool, CacheAdapter, ReportAdapter};
 
 let recorder = Recorder::default();
 let languages = LanguageRegistrations::instrumented(recorder.clone());
 let pool = WorkerPool::current_thread(recorder.clone());
 let validator = Validator::instrumented(languages.clone());
 let runner = Runner::instrumented(languages.clone(), pool.clone(), MemoryBudget::Unbounded);
-let linter = Linter::instrumented(languages, pool, Cache::off(), report::off());
+let linter = Linter::instrumented(languages, pool, CacheAdapter::off(), ReportAdapter::off());
 ```
 
 To read Rust files, register the Rust provider before constructing the entries. The SDK supplies its recorder, dictionary service and ordinary registrar. The caller selects the manifest classifier and observation context.

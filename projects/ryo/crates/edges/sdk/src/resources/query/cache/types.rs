@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 
 /// A findings store and its matching walk, worker and pack cache policies.
 ///
-/// Select [`Cache::off`], [`Cache::memory`] or [`Cache::at`] before constructing the linter.
+/// Select [`CacheAdapter::off`], [`CacheAdapter::memory`] or [`CacheAdapter::at`] before constructing the linter.
 #[derive(Debug)]
-pub struct Cache<C> {
+pub struct CacheAdapter<C> {
     /// Bound entry for findings operations.
     pub(crate) entry: C,
     /// Storage policy matching the bound entry.
@@ -30,7 +30,7 @@ pub(crate) struct CacheSettingsSchema {
     pub(crate) build: CacheBuild,
 }
 
-impl<C: CacheEntryServicePort> CacheOutboundPort for Cache<C> {
+impl<C: CacheEntryServicePort> CacheOutboundPort for CacheAdapter<C> {
     fn persistence(&self) -> CachePersistence {
         self.entry.persistence()
     }
@@ -44,7 +44,7 @@ impl<C: CacheEntryServicePort> CacheOutboundPort for Cache<C> {
     }
 }
 
-impl<C: CacheEntryServicePort> KeptRun for Cache<C> {
+impl<C: CacheEntryServicePort> KeptRun for CacheAdapter<C> {
     fn skipped(&self, root: &RootPath) -> SkippedDirectories {
         let CacheInputs::Disk {
             connections,

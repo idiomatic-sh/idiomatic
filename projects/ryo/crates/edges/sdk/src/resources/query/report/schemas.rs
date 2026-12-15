@@ -1,6 +1,6 @@
 //! Checked wire shapes for the `query report` entry.
 
-use super::types::RoundPresence;
+use super::types::RoundPolicy;
 use ryo_table::table::types::Count;
 
 #[cfg(test)]
@@ -32,10 +32,10 @@ impl TryFrom<RoundCountSchema> for Count {
     }
 }
 
-/// Checks `rounds` through [`RoundCountSchema`], returning whether at least one round ran.
-pub(super) fn read(rounds: Count) -> RoundPresence {
-    match Count::try_from(RoundCountSchema { rounds }) {
-        Ok(_non_zero) => RoundPresence::NonZero,
-        Err(RoundCountSchemaError::Zero) => RoundPresence::Zero,
+/// Apply the nonempty-round schema only to sinks that require it.
+pub(super) fn read(policy: RoundPolicy, rounds: Count) -> Result<Count, RoundCountSchemaError> {
+    match policy {
+        RoundPolicy::All => Ok(rounds),
+        RoundPolicy::NonEmpty => Count::try_from(RoundCountSchema { rounds }),
     }
 }

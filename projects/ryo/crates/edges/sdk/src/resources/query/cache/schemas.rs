@@ -8,7 +8,7 @@ use std::path::PathBuf;
 #[path = "schemas_test.rs"]
 mod tests;
 
-/// Diagnostic used when a caller passes an empty path to `Cache::at` or `Cache::at_with`.
+/// Diagnostic used when a caller passes an empty path to `CacheAdapter::at` or `CacheAdapter::at_with`.
 const EMPTY_CACHE_DIRECTORY_MESSAGE: &str = "cache directory path must not be empty";
 
 /// Caller-supplied cache directory path before emptiness validation.

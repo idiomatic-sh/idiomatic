@@ -67,7 +67,7 @@ pub(crate) fn normalize_path_with(
 
 /// Findings store supplied by the caller to `Linter::new` and `Linter::instrumented`.
 ///
-/// The three built-in adapters (`Cache::off`, `Cache::memory`, and `Cache::at`) implement this
+/// The three built-in adapters (`CacheAdapter::off`, `CacheAdapter::memory`, and `CacheAdapter::at`) implement this
 /// trait; a caller may also implement it for a custom store.
 pub trait KeptRun: CacheOutboundPort {
     /// Returns the directories a disk walk beneath `root` must skip for this store.

@@ -52,12 +52,12 @@ impl<S> fmt::Debug for WorkerPool<S> {
 /// `Linter` exposes only [`Linter::new`], [`Linter::instrumented`], and [`Linter::lint`]:
 ///
 /// ```
-/// use ryo::query::{InstrumentsOff, LanguageRegistrations, Linter, WorkerPool, Cache};
+/// use ryo::query::{InstrumentsOff, LanguageRegistrations, Linter, WorkerPool, CacheAdapter};
 ///
 /// let linter = Linter::new(
 ///     LanguageRegistrations::instrumented(instrumentation::Off),
 ///     WorkerPool::current_thread(InstrumentsOff),
-///     Cache::off(),
+///     CacheAdapter::off(),
 /// );
 /// assert!(linter.lint(Vec::new()).is_empty());
 /// ```
@@ -65,12 +65,12 @@ impl<S> fmt::Debug for WorkerPool<S> {
 /// Calling non-existent lifecycle methods such as `prepare` is refused at compile time:
 ///
 /// ```compile_fail
-/// use ryo::query::{InstrumentsOff, LanguageRegistrations, Linter, WorkerPool, Cache};
+/// use ryo::query::{InstrumentsOff, LanguageRegistrations, Linter, WorkerPool, CacheAdapter};
 ///
 /// let linter = Linter::new(
 ///     LanguageRegistrations::instrumented(instrumentation::Off),
 ///     WorkerPool::current_thread(InstrumentsOff),
-///     Cache::off(),
+///     CacheAdapter::off(),
 /// );
 /// let _ = linter.prepare();
 /// ```

@@ -20,26 +20,26 @@ pub(crate) fn connect() -> QueryReportConnections {
 
 impl QueryReportConnections {
     /// Consumes these connections and returns the opened `CHECK_SESSION live` handle.
-    #[must_use = "store SessionLineConnection inside CheckSessionLineReport"]
-    pub(super) fn into_session_line(self) -> SessionLineConnection {
+    #[must_use = "share the connection with the session report sink and writer"]
+    pub(crate) fn into_session_line(self) -> SessionLineConnection {
         self.session_line
     }
 }
 
 /// Opaque shareable connection to a bounded `CHECK_SESSION live` tally buffer.
 #[derive(Clone, Debug)]
-pub(super) struct SessionLineConnection(CheckSessionLineConnection);
+pub(crate) struct SessionLineConnection(CheckSessionLineConnection);
 
 impl SessionLineConnection {
     /// Opens a fresh bounded `CHECK_SESSION live` buffer connection.
-    #[must_use = "store SessionLineConnection inside CheckSessionLineReport"]
-    pub(super) fn open() -> Self {
+    #[must_use = "share the connection with the session report sink and writer"]
+    fn open() -> Self {
         Self(CheckSessionLineConnection::new())
     }
 
     /// Returns a clone of the underlying connection handle for composition.
     #[must_use = "pass the cloned handle into ryo_query::outbound::session_report::factory::check_session_line"]
-    pub(super) fn inner(&self) -> CheckSessionLineConnection {
+    pub(crate) fn inner(&self) -> CheckSessionLineConnection {
         self.0.clone()
     }
 
@@ -55,3 +55,7 @@ impl SessionLineConnection {
         self.0.write(writer)
     }
 }
+
+#[cfg(test)]
+#[path = "connections_test.rs"]
+mod tests;

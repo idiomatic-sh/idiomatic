@@ -4,7 +4,7 @@
 use super::super::types::LanguageRegistrations;
 use super::connections::connect;
 use super::interface::CacheEntryServicePort as _;
-use super::types::Cache;
+use super::types::CacheAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::resources::query::run::types::{Linter, WorkerPool};
 use instrumentation::{
@@ -37,10 +37,10 @@ enum CompositionInput {
     },
     /// Real symlinked root tested against a real store directory (both existing and non-existing).
     SymlinkedRootSkip,
-    /// Unidentified build identity passed into `Cache::at_with_build` and `Linter::new` with a real
+    /// Unidentified build identity passed into `CacheAdapter::at_with_build` and `Linter::new` with a real
     /// rule, verifying REQ-SDK-9 (`QueryError::Execution` on runnable requests, empty on empty).
     UnidentifiedBuild,
-    /// Empty path passed into `Cache::at(PathBuf::new())`, verifying `CacheDirectorySchema` refusal.
+    /// Empty path passed into `CacheAdapter::at(PathBuf::new())`, verifying `CacheDirectorySchema` refusal.
     EmptyCacheDirectory,
     /// End-to-end cold run populating `.ryopack` -> delete `findings.bin` -> second `Linter` hits
     /// `.ryopack` and produces identical findings.
@@ -242,7 +242,7 @@ const POLICY_CASES: &[Case<PolicyInput, PolicyValue, PolicyFailure>] = &[
     },
     Case {
         name: CaseName(
-            "Cache::at(empty path) is refused by CacheDirectorySchema as CacheError::Unidentified",
+            "CacheAdapter::at(empty path) is refused by CacheDirectorySchema as CacheError::Unidentified",
         ),
         word: Word::Succeeds,
         input: || CompositionInput::EmptyCacheDirectory,
@@ -352,7 +352,7 @@ fn eval_unidentified_build() -> Result<PolicyValue, PolicyFailure> {
         reason: failure.clone(),
     }
     .to_string();
-    let store = Cache::at_with_build(
+    let store = CacheAdapter::at_with_build(
         dir.path().join(".ryo-cache"),
         CacheBuild::Unavailable(failure),
         InstrumentsOff,
@@ -392,11 +392,11 @@ fn eval_unidentified_build() -> Result<PolicyValue, PolicyFailure> {
     })
 }
 
-/// Evaluates `Cache::at(PathBuf::new())` schema refusal behavior.
+/// Evaluates `CacheAdapter::at(PathBuf::new())` schema refusal behavior.
 fn eval_empty_cache_directory() -> Result<PolicyValue, PolicyFailure> {
     let dir = tempfile::tempdir().map_err(|_err| "tempdir failed")?;
     fs::write(dir.path().join("hello.txt"), "hello").map_err(|_err| "write failed")?;
-    let store = Cache::at(PathBuf::new());
+    let store = CacheAdapter::at(PathBuf::new());
     let read_unidentified = matches!(
         store.read(),
         Err(CacheError::Unidentified { reason }) if reason.as_ref().contains("must not be empty")
@@ -475,7 +475,7 @@ fn eval_pack_cache_cold_to_warm() -> Result<PolicyValue, PolicyFailure> {
     let build = CacheBuild::Explicit(BuildIdentity::from(String::from("sdk-e2e-build-v1")));
 
     let spy_one = OutcomeSpy::default();
-    let store_one = Cache::at_with_build(cache_dir.clone(), build.clone(), spy_one.clone());
+    let store_one = CacheAdapter::at_with_build(cache_dir.clone(), build.clone(), spy_one.clone());
     let linter_one = Linter::instrumented(
         LanguageRegistrations::instrumented(spy_one.clone()),
         WorkerPool::current_thread(spy_one.clone()),
@@ -507,7 +507,7 @@ fn eval_pack_cache_cold_to_warm() -> Result<PolicyValue, PolicyFailure> {
     }
 
     let spy_two = OutcomeSpy::default();
-    let store_two = Cache::at_with_build(cache_dir, build, spy_two.clone());
+    let store_two = CacheAdapter::at_with_build(cache_dir, build, spy_two.clone());
     let linter_two = Linter::instrumented(
         LanguageRegistrations::instrumented(spy_two.clone()),
         WorkerPool::current_thread(spy_two.clone()),
@@ -554,7 +554,7 @@ fn policy(input: PolicyInput) -> Result<PolicyValue, PolicyFailure> {
         }
         CompositionInput::InstrumentedDiscard => {
             let spy = OutcomeSpy::default();
-            let store = Cache::off_with(spy.clone());
+            let store = CacheAdapter::off_with(spy.clone());
             let _empty = store.read().map_err(|_err| "discard read failed")?;
             store
                 .keep(&Kept::default())
@@ -593,6 +593,16 @@ impl ryo_query::CacheOutboundPort for Store {
 
     fn keep(&self, _updates: &Kept) -> Result<(), CacheError> {
         Ok(())
+    }
+}
+
+impl super::connections::CacheOpenerServicePort for Store {
+    type Kit = InstrumentsOff;
+    fn memory_meter(&self) -> Option<Self::Kit> {
+        None
+    }
+    fn open(self) -> impl ryo_query::CacheOutboundPort {
+        self
     }
 }
 

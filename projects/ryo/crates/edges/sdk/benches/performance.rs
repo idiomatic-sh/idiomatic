@@ -8,7 +8,7 @@
 
 use divan::{Bencher, black_box};
 use ryo::query::{
-    Cache, CaseSource, ClosedInventory, Corpus, ExecutablePermission, FilePath,
+    CacheAdapter, CaseSource, ClosedInventory, Corpus, ExecutablePermission, FilePath,
     GivenProjectInventory, InstrumentsOff, LanguageRegistrations, Linter, NamedQuery,
     ProjectAuthorityInputs, ProjectSearchScope, QueryApplicability, QueryRequest, QueryText,
     RepositorySource, RuleId, RyoQlQuery, SourceLanguage, SourceText, ValidateRequest, Validator,
@@ -73,7 +73,7 @@ fn linter_new_composition(bencher: Bencher<'_, '_>) {
         black_box(Linter::new(
             LanguageRegistrations::instrumented(instrumentation::Off),
             WorkerPool::current_thread(InstrumentsOff),
-            Cache::off(),
+            CacheAdapter::off(),
         ))
     });
 }
@@ -84,20 +84,20 @@ fn linter_lint_cold_16_files(bencher: Bencher<'_, '_>) {
     let linter = Linter::new(
         LanguageRegistrations::instrumented(instrumentation::Off),
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::off(),
+        CacheAdapter::off(),
     );
     let request = sample_request(16_usize);
     let _warm = linter.lint(vec![request.clone()]);
     bencher.bench_local(|| black_box(linter.lint(vec![request.clone()])));
 }
 
-/// Benchmarks warm `Cache::memory()` hit replay over 16 files.
+/// Benchmarks warm `CacheAdapter::memory()` hit replay over 16 files.
 #[divan::bench]
 fn linter_lint_warm_memory_16_files(bencher: Bencher<'_, '_>) {
     let linter = Linter::new(
         LanguageRegistrations::instrumented(instrumentation::Off),
         WorkerPool::current_thread(InstrumentsOff),
-        Cache::memory(),
+        CacheAdapter::memory(),
     );
     let request = sample_request(16_usize);
     let _warm = linter.lint(vec![request.clone()]);
@@ -119,6 +119,7 @@ fn query_validate_files(bencher: Bencher<'_, '_>) {
     });
 }
 
+use ryo::query::ReportAdapter;
 use ryo::query::report::{self, RoundTally, SessionReportOutboundPort as _};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -131,7 +132,7 @@ struct ReportReplay;
 
 impl ReplayCase<RecordingKit> for ReportReplay {
     const OPERATION: OperationId = OperationId::new("sdk.report.write");
-    type Prepared = report::CheckSessionLineReport<ComponentKit>;
+    type Prepared = report::SessionLineWriter<ComponentKit>;
     type Expected = Vec<u8>;
     type Output<'a> = std::io::Result<Vec<u8>>;
 
@@ -139,7 +140,7 @@ impl ReplayCase<RecordingKit> for ReportReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let report = report::check_session_line_with(kit.at_point("sdk.report.write"));
+        let report = ReportAdapter::check_session_line_with(kit.at_point("sdk.report.write"));
         let data = str::from_utf8(capture.file("rounds.tsv")?)
             .map_err(|err| ReplayError::new(err.to_string()))?;
         for line in data.lines() {
@@ -161,7 +162,7 @@ impl ReplayCase<RecordingKit> for ReportReplay {
             });
         }
         Ok(Preparation {
-            prepared: report,
+            prepared: report.into_writer(),
             expected: capture.file("report.expected")?.to_vec(),
         })
     }
@@ -322,7 +323,7 @@ impl ReplayCase<RecordingKit> for CacheReplay {
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let store = Cache::memory_with(state.0.clone());
+        let store = CacheAdapter::memory_with(state.0.clone());
         let read = || {
             store
                 .read()
@@ -447,8 +448,8 @@ impl ReplayCase<RecordingKit> for LintReplay {
         let linter = Linter::instrumented(
             LanguageRegistrations::instrumented(state.0.clone()),
             WorkerPool::current_thread(InstrumentsOff),
-            Cache::off(),
-            report::off(),
+            CacheAdapter::off(),
+            ReportAdapter::off(),
         );
         linter.lint(std::mem::take(&mut state.1))
     }

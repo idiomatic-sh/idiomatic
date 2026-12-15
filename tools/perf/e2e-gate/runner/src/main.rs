@@ -8,7 +8,7 @@ use instrumentation::{
 };
 use ryo::query::report::{RoundTally, SessionReportOutboundPort};
 use ryo::query::{
-    Cache, CaseSource, Cell, ClosedInventory, ColumnName, Corpus, CorpusListing,
+    CacheAdapter, CaseSource, Cell, ClosedInventory, ColumnName, Corpus, CorpusListing,
     ExecutablePermission, FilePath, FlagState, GivenProjectInventory, Glob, GlobSchema,
     HostColumnName, HostKind, HostRelation, HostRelationName, HostRow, HostText, HostedColumn,
     InstrumentsOff, LanguageName, LanguageRegistrations, Linter, NamedQuery, ObservationBinding,
@@ -1033,14 +1033,18 @@ fn run_once<K: Instruments>(
             let linter = Linter::instrumented(
                 regs,
                 pool,
-                Cache::at_with(dir.to_path_buf(), kit.clone()),
+                CacheAdapter::at_with(dir.to_path_buf(), kit.clone()),
                 collector.clone(),
             );
             linter.lint(requests)
         }
         None => {
-            let linter =
-                Linter::instrumented(regs, pool, Cache::off_with(kit.clone()), collector.clone());
+            let linter = Linter::instrumented(
+                regs,
+                pool,
+                CacheAdapter::off_with(kit.clone()),
+                collector.clone(),
+            );
             linter.lint(requests)
         }
     };
