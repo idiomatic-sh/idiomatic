@@ -572,6 +572,20 @@ fn check(service: &mut impl super::interface::RowLookupServicePort) {
         crate::table::types::MatchedRows(&[0, 2].map(RowNumber::from))
     );
     assert_eq!(service.key_of([CellWord::from(99)].into_iter()), 99.into());
+    let mut file = IndexSpare::default();
+    assert_eq!(
+        service.build_in(&mut file, [3, 4, 3].map(IndexKey::from).into_iter()),
+        expected
+    );
+    let returned = ColumnIndex::from(PostingStorage {
+        base: 3.into(),
+        present_buckets: 2.into(),
+        null_bucket: NullBucket::Absent,
+        offsets: vec![0.into(), 2.into(), 3.into()],
+        rows: vec![0.into(), 2.into(), 1.into()],
+        spans: rustc_hash::FxHashMap::default(),
+    });
+    assert_eq!(service.recycle_in(&mut file, returned), 6.into());
     assert_eq!(service.give_back(expected), 6.into());
 }
 #[test]
