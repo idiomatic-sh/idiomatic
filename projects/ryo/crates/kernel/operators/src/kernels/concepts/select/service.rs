@@ -1,17 +1,13 @@
 //! Recognize seeded closure joins and project discovered destinations without invoking collaborators.
 use super::interface::SelectServicePort;
 use super::types::{AccessPath, Admission, CandidateSource};
-use crate::compare::types::Scalar;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
-use crate::kernels::concepts::recipe::types::{
-    BoundOperation, PreparedStep, RecipeScope, StepRecipe,
-};
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::kernels::types::Evaluation;
-use crate::operands::types::{EdgeKeys, FileDomain};
+use crate::operands::types::EdgeKeys;
 use crate::operator_catalog::collections::operators::select::types::{
-    Candidates, Multiplicity, ProjectedColumn, Selection,
+    Candidates, ProjectedColumn, Selection,
 };
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 
@@ -20,23 +16,17 @@ use crate::operator_catalog::concepts::select_execution::service::{
     SeedProjection, projected_column,
 };
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::{
-    EdgeArguments, OperatorCall as Call, OperatorName, SelectArguments,
-};
+use crate::operator_catalog::types::{EdgeArguments, OperatorCall as Call, SelectArguments};
 use crate::prepare::types::{BoundNode, Consumers, PreparedProgram, Producer};
-use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use crate::run::types::{FileBuffers, NodeRows};
 use crate::steps::types::PlanNodeId;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Instruments;
-use rustc_hash::FxHashSet;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellKind, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_fill::interface::TableFillServicePort;
-use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -189,57 +179,6 @@ where
     }
 }
 
-/// Open deduplication cursors when a single-source select removes columns.
-pub(crate) fn distinct_columns<'a, S>(
-    select: &Selection,
-    inputs: &'a [S],
-    file_domain: FileDomain,
-) -> Result<Option<Vec<<S as TableColumnsServicePort>::Cursor<'a>>>, OperatorFault>
-where
-    S: TableReadServicePort,
-{
-    match select.multiplicity {
-        Multiplicity::Distinct => {
-            let [source] = inputs else {
-                return Err(OperatorFault::ShapeMismatch);
-            };
-            let has_non_file = file_domain == FileDomain::SingleFileClean
-                && select.values.iter().any(|expr| {
-                    matches!(
-                        expr,
-                        Scalar::Column(_, _, kind)
-                            if *kind != CellKind::File
-                    )
-                });
-            let mut cursors = Vec::with_capacity(select.values.len());
-            for expr in &select.values {
-                match expr {
-                    Scalar::Column(_, column, kind) => {
-                        if has_non_file && *kind == CellKind::File {
-                            continue;
-                        }
-                        cursors.push(source.column(*column));
-                    }
-                    Scalar::Value(..)
-                    | Scalar::Compare(..)
-                    | Scalar::And(..)
-                    | Scalar::Or(..)
-                    | Scalar::Not(_)
-                    | Scalar::Member(..)
-                    | Scalar::MemberSet(..)
-                    | Scalar::Test(..)
-                    | Scalar::RejectedPattern(..)
-                    | Scalar::Call(..) => {
-                        return Err(OperatorFault::ShapeMismatch);
-                    }
-                }
-            }
-            Ok(Some(cursors))
-        }
-        Multiplicity::All => Ok(None),
-    }
-}
-
 /// Index closure edges for a seeded traversal target.
 pub(crate) fn index_seeded<'a, S>(
     graph: &mut GraphScratch,
@@ -289,41 +228,6 @@ where
     )?;
     crate::run::service::publish(run, table);
     Ok(())
-}
-
-/// Check whether the current single-source candidate row has already been emitted.
-pub(crate) fn is_repeated<C>(
-    unique: Option<&[C]>,
-    current: &[RowNumber],
-    seen: &mut DistinctRows,
-) -> Result<Occurrence, OperatorFault>
-where
-    C: ColumnReadServicePort,
-{
-    let Some(keys) = unique else {
-        return Ok(Occurrence::First);
-    };
-    let [one] = current else {
-        return Err(OperatorFault::ShapeMismatch);
-    };
-    Ok(crate::run::concepts::row_groups::service::first(
-        seen, keys, *one,
-    ))
-}
-
-/// Collect all distinct column references across `shapes` for `SelectedColumns::All`.
-pub(crate) fn all_selected_columns(shapes: &[&Shape]) -> Result<Vec<Scalar>, OperatorFault> {
-    let mut names = FxHashSet::default();
-    let mut fields = Vec::new();
-    for (source, shape) in shapes.iter().enumerate() {
-        for (idx, col) in shape.as_ref().iter().enumerate() {
-            if names.insert(&col.name) {
-                let ordinal = u32::try_from(idx).map_err(|_err| OperatorFault::ShapeMismatch)?;
-                fields.push(Scalar::Column(source.into(), ordinal.into(), col.kind));
-            }
-        }
-    }
-    Ok(fields)
 }
 
 impl From<&Candidates> for CandidateSource {
@@ -379,51 +283,4 @@ impl<I: Instruments> SelectServicePort for SelectService<I> {
         kit.leave(start, &[]);
         answer
     }
-}
-
-/// Fork a cached worker-scoped step binding if `node` already carries one in `program`.
-pub(crate) fn fork_worker_binding(
-    program: &PreparedProgram,
-    node: PlanNodeId,
-) -> Result<Option<BoundOperation>, OperatorFault> {
-    let Some(bound) = program
-        .as_ref()
-        .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(node).0)
-    else {
-        return Err(OperatorFault::NotRun);
-    };
-    let existing = bound
-        .binding
-        .as_ref()
-        .filter(|step| step.as_ref().as_ref().scope == RecipeScope::Worker)
-        .map(|step| &step.as_ref().as_ref().data);
-    Ok(match existing {
-        Some(BoundOperation::Select(selection)) => Some(BoundOperation::Select(
-            crate::operator_catalog::concepts::select_execution::service::fork(selection),
-        )),
-        Some(BoundOperation::Pattern(pattern)) => Some(BoundOperation::Pattern(pattern.clone())),
-        None
-        | Some(
-            BoundOperation::Read
-            | BoundOperation::Columns(_)
-            | BoundOperation::Rows(_)
-            | BoundOperation::Ranks(_),
-        ) => None,
-    })
-}
-
-/// Package a bound operation into a `PreparedStep` with graph or worker scope.
-pub(crate) fn wrap_step(name: OperatorName, data: BoundOperation) -> PreparedStep {
-    let worker_scoped = matches!(&data, BoundOperation::Pattern(Ok(_)))
-        || matches!(&data, BoundOperation::Select(sel) if crate::operator_catalog::concepts::select_execution::service::matcher(sel).is_some());
-    PreparedStep::from(StepRecipe {
-        name,
-        scope: if worker_scoped {
-            RecipeScope::Worker
-        } else {
-            RecipeScope::Graph
-        },
-        data,
-    })
 }

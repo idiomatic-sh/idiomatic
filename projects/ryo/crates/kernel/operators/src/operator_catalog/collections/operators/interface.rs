@@ -134,7 +134,7 @@ macro_rules! item {
                 &self,
                 inputs: &[&ryo_table::table::schema::Shape],
                     ) -> Result<crate::operator_catalog::types::SelectedRecipe, crate::operator_catalog::errors::OperatorFault> {
-                ($bind)(self.0, inputs).map(|data| crate::operator_catalog::types::SelectedRecipe::Ready(crate::kernels::concepts::select::service::wrap_step(self.name(), data)))
+                ($bind)(self.0, inputs).map(|data| crate::operator_catalog::types::SelectedRecipe::Ready((self.name(), data).into()))
             }
         }
     };

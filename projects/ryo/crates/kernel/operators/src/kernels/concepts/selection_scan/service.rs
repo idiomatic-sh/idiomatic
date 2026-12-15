@@ -10,7 +10,6 @@ use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort as _;
 use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
 use crate::kernels::concepts::flat_eval::service as flat_eval;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
-use crate::kernels::concepts::select::service as select_kernel;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
@@ -30,7 +29,7 @@ use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{Count, RowHit, RowNumber};
+use ryo_table::table::types::{CellKind, Count, RowHit, RowNumber};
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
@@ -68,10 +67,7 @@ impl ActiveDedupCols {
             let Ok(col_u32) = u32::try_from(idx) else {
                 continue;
             };
-            let is_file = matches!(
-                expr,
-                Scalar::Column(_, _, ryo_table::table::types::CellKind::File)
-            );
+            let is_file = matches!(expr, Scalar::Column(_, _, CellKind::File));
             if elide_file && is_file {
                 continue;
             }
@@ -248,11 +244,28 @@ where
         select: &Selection,
         phase: PairPhase,
     ) -> Result<Option<Vec<S::Cursor<'scan>>>, OperatorFault> {
-        let inputs = self.inputs;
-        if inputs.len() > 1 && select.multiplicity == Multiplicity::Distinct {
+        if self.inputs.len() > 1 || select.multiplicity == Multiplicity::All {
             return Ok(None);
         }
-        select_kernel::distinct_columns(select, inputs, Self::pair_file_domain(phase))
+        let [source] = self.inputs else {
+            return Err(OperatorFault::ShapeMismatch);
+        };
+        let has_non_file = Self::pair_file_domain(phase) == FileDomain::SingleFileClean
+            && select
+                .values
+                .iter()
+                .any(|expr| matches!(expr,Scalar::Column(_, _, kind) if *kind != CellKind::File));
+        let mut cursors = Vec::with_capacity(select.values.len());
+        for expr in &select.values {
+            let Scalar::Column(_, column, kind) = expr else {
+                return Err(OperatorFault::ShapeMismatch);
+            };
+            if has_non_file && *kind == CellKind::File {
+                continue;
+            }
+            cursors.push(source.column(*column));
+        }
+        Ok(Some(cursors))
     }
 
     /// Map a pair execution phase to its single-file elision domain.
@@ -273,11 +286,14 @@ where
     where
         Col: ColumnRead,
     {
-        if unique.is_none() {
+        let Some(keys) = unique else {
             return Ok(Occurrence::First);
-        }
+        };
         seen_state.ensure_clear(seen);
-        select_kernel::is_repeated(unique, current, seen)
+        let [row] = current else {
+            return Err(OperatorFault::ShapeMismatch);
+        };
+        Ok(resources::first(seen, keys, *row))
     }
 }
 impl<I, O, S, W, R> SelectionPathsServicePort for SelectionScanService<'_, I, O, S, W, R>

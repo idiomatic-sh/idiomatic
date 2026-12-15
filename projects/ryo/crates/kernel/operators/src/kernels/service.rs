@@ -212,10 +212,10 @@ impl<Select, Uniqueness, C, I, Words: InternServicePort, Ops: OperatorBindings<O
                     );
                 }
 
-                Ok(crate::kernels::concepts::select::service::wrap_step(
+                Ok(PreparedStep::from((
                     OperatorName::Rows,
                     BoundOperation::Rows(rows.into()),
-                ))
+                )))
             }
         }
     }

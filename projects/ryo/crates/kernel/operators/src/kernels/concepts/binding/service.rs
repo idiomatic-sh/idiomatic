@@ -5,11 +5,12 @@ use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePor
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::compare::schema::{GlobPatternList, PatternBytes};
-use crate::compare::types::{BoundComparison, BoundPredicate, Function, LiteralText};
+use crate::compare::types::{BoundComparison, BoundPredicate, Function, LiteralText, Scalar};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
-use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep};
+use crate::kernels::concepts::recipe::types::{
+    BoundOperation, PreparedStep, RecipeScope, StepRecipe,
+};
 use crate::kernels::concepts::select::interface::SelectServicePort;
-use crate::kernels::concepts::select::service as select_kernel;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort as _;
 use crate::kernels::service::KernelsService;
@@ -20,13 +21,14 @@ use crate::operator_catalog::collections::operators::interface::{
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::operator_catalog::service as operator_catalog;
-use crate::operator_catalog::types::OperatorCall as Call;
+use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
 use crate::prepare::service as prepare;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::OperatorsPoint;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use regex::bytes::Regex;
+use rustc_hash::FxHashSet;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
@@ -34,6 +36,70 @@ use ryo_table::table::types::CellWord;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::sync::PoisonError;
+
+/// Collect all distinct column references across `shapes` for `SelectedColumns::All`.
+fn all_selected_columns(shapes: &[&Shape]) -> Result<Vec<Scalar>, OperatorFault> {
+    let mut names = FxHashSet::default();
+    let mut fields = Vec::new();
+    for (source, shape) in shapes.iter().enumerate() {
+        for (idx, col) in shape.as_ref().iter().enumerate() {
+            if names.insert(&col.name) {
+                let ordinal = u32::try_from(idx).map_err(|_err| OperatorFault::ShapeMismatch)?;
+                fields.push(Scalar::Column(source.into(), ordinal.into(), col.kind));
+            }
+        }
+    }
+    Ok(fields)
+}
+
+/// Package a bound operation into a `PreparedStep` with graph or worker scope.
+impl From<(OperatorName, BoundOperation)> for PreparedStep {
+    fn from((name, data): (OperatorName, BoundOperation)) -> Self {
+        let worker_scoped = matches!(&data, BoundOperation::Pattern(Ok(_)))
+            || matches!(&data, BoundOperation::Select(sel) if crate::operator_catalog::concepts::select_execution::service::matcher(sel).is_some());
+        Self::from(StepRecipe {
+            name,
+            scope: if worker_scoped {
+                RecipeScope::Worker
+            } else {
+                RecipeScope::Graph
+            },
+            data,
+        })
+    }
+}
+
+/// Fork a cached worker-scoped step binding if `node` already carries one in `program`.
+fn fork_worker_binding(
+    program: &PreparedProgram,
+    node: PlanNodeId,
+) -> Result<Option<BoundOperation>, OperatorFault> {
+    let Some(bound) = program
+        .as_ref()
+        .nodes
+        .get(crate::prepare::concepts::demands::service::plan_index(node).0)
+    else {
+        return Err(OperatorFault::NotRun);
+    };
+    let existing = bound
+        .binding
+        .as_ref()
+        .filter(|step| step.as_ref().as_ref().scope == RecipeScope::Worker)
+        .map(|step| &step.as_ref().as_ref().data);
+    Ok(match existing {
+        Some(BoundOperation::Select(selection)) => Some(BoundOperation::Select(
+            crate::operator_catalog::concepts::select_execution::service::fork(selection),
+        )),
+        Some(BoundOperation::Pattern(pattern)) => Some(BoundOperation::Pattern(pattern.clone())),
+        None
+        | Some(
+            BoundOperation::Read
+            | BoundOperation::Columns(_)
+            | BoundOperation::Rows(_)
+            | BoundOperation::Ranks(_),
+        ) => None,
+    })
+}
 
 /// Retain the original pattern and parser diagnostic on failure.
 pub(crate) fn compile(pattern: &LiteralText) -> Result<Regex, OperatorFault> {
@@ -223,8 +289,7 @@ impl<
         let name = operator_catalog::identity(operation);
         self.operation_observer()
             .measure_result(OperatorsPoint::PrepareStep(name).into(), || {
-                let data = if let Some(forked) = select_kernel::fork_worker_binding(program, node)?
-                {
+                let data = if let Some(forked) = fork_worker_binding(program, node)? {
                     Ok(forked)
                 } else if let Call::Replace(arguments) = operation {
                     Ok(BoundOperation::Pattern(compile_cached(
@@ -249,9 +314,7 @@ impl<
                         ) {
                             Ok(SelectBindStep::Done(bound)) => {
                                 let values = match bound.columns {
-                                    BoundColumns::All => {
-                                        select_kernel::all_selected_columns(inputs)?
-                                    }
+                                    BoundColumns::All => all_selected_columns(inputs)?,
                                     BoundColumns::Items(items) => items,
                                 };
                                 break Ok(BoundOperation::Select(self.build_selection(
@@ -298,7 +361,7 @@ impl<
                     }
                     return Ok(step);
                 };
-                Ok(select_kernel::wrap_step(name, data?))
+                Ok(PreparedStep::from((name, data?)))
             })
     }
 }

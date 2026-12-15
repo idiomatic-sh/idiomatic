@@ -36,7 +36,7 @@ impl OperatorsItem for BaseItem<'_> {
     }
     fn prepare(&self, _: &[&Shape]) -> Result<SelectedRecipe, OperatorFault> {
         Ok(SelectedRecipe::Ready(
-            crate::kernels::concepts::select::service::wrap_step(self.name(), BoundOperation::Read),
+            (self.name(), BoundOperation::Read).into(),
         ))
     }
 }
