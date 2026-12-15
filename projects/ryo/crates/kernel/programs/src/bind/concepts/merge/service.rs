@@ -190,8 +190,7 @@ fn publish_one_attempt(
             if let Some(fault) = partial_faults.get(&dense_ordinal) {
                 Err(RuleRefusal::Operator(fault.clone()))
             } else {
-                let emit_node =
-                    ryo_plan::lower::service::node(nodes, attempt.binding, attempt.emit.step);
+                let emit_node = nodes[(attempt.binding, attempt.emit.step)];
                 resolve_emit_keys(program, emit_node, &attempt.emit).map(|keys| {
                     let filled =
                         resolve_filled_reads(program, dense_ordinal, &attempt.filled, None);
@@ -660,7 +659,7 @@ pub(crate) fn remap_slice_plan(
     for worker in merge_rules {
         let loaded = slice_plan.rule_bindings.get(&worker.rule)?;
         let ryo_plan::lower::types::BindingNodes::Present(steps) =
-            ryo_plan::lower::service::binding_nodes(&slice_plan.nodes, loaded.binding)
+            ryo_plan::lower::types::BindingNodes::from((&slice_plan.nodes, loaded.binding))
         else {
             return None;
         };
@@ -669,7 +668,7 @@ pub(crate) fn remap_slice_plan(
     }
     Some(MergedBuild {
         prepared: Ok(Arc::clone(&slice_plan.plan)),
-        nodes: ryo_plan::lower::service::step_nodes(remapped),
+        nodes: StepNodes::from(remapped),
         dense_ordinals: Some(dense_ordinals),
         slice_plan: Some(slice_plan),
     })
@@ -753,7 +752,7 @@ pub(crate) fn try_reuse_shared_plan(
         }
         let loaded = shared.rule_bindings.get(&worker.rule)?;
         let ryo_plan::lower::types::BindingNodes::Present(steps) =
-            ryo_plan::lower::service::binding_nodes(&shared.nodes, loaded.binding)
+            ryo_plan::lower::types::BindingNodes::from((&shared.nodes, loaded.binding))
         else {
             return None;
         };
@@ -762,7 +761,7 @@ pub(crate) fn try_reuse_shared_plan(
     }
     Some(MergedBuild {
         prepared: Ok(Arc::clone(&shared.plan)),
-        nodes: ryo_plan::lower::service::step_nodes(remapped),
+        nodes: StepNodes::from(remapped),
         dense_ordinals: Some(dense_ordinals),
         slice_plan: None,
     })

@@ -112,7 +112,7 @@ impl Bind for EmptyBind {
     ) -> BoundPrograms {
         ryo_programs::bound_programs(
             PreparedProgram::default(),
-            ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+            ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
             Vec::new(),
             Vec::new(),
         )
@@ -528,7 +528,7 @@ fn dispatch_program(local: BindingNumber, split: BindingNumber) -> BoundPrograms
     };
     ryo_programs::bound_programs(
         plan,
-        ryo_plan::lower::service::step_nodes(BTreeMap::from([
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::from([
             (local, vec![node]),
             (split, vec![node]),
         ])),

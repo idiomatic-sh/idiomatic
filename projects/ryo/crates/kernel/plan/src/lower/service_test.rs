@@ -7,7 +7,6 @@ use crate::cases::{
 };
 use crate::lower::errors::PlanError;
 use crate::lower::interface::LowerServicePort;
-use crate::lower::service::{node, step_nodes};
 use crate::lower::types::{
     BindingNumber, BindingSlice, ContextObservation, LowerRequest, ObservationProducer,
     PackPrograms, RuleContext, RuleRole,
@@ -61,22 +60,20 @@ fn check(service: &impl LowerServicePort) {
     );
     assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
     assert_eq!(
-        service.logical(&plan, &[], |_, nodes| super::service::step_nodes_map(
-            &nodes
-        )
-        .keys()
-        .copied()
-        .collect::<Vec<_>>()),
+        service.logical(&plan, &[], |_, nodes| nodes
+            .as_ref()
+            .keys()
+            .copied()
+            .collect::<Vec<_>>()),
         Vec::<BindingNumber>::new()
     );
     let rules = [worker_rule(0, 0, None, BindingSlice::Ordinary)];
     assert_eq!(
-        service.logical(&plan, &rules, |_, nodes| super::service::step_nodes_map(
-            &nodes
-        )
-        .keys()
-        .copied()
-        .collect::<Vec<_>>()),
+        service.logical(&plan, &rules, |_, nodes| nodes
+            .as_ref()
+            .keys()
+            .copied()
+            .collect::<Vec<_>>()),
         vec![BindingNumber(Count::from(0_usize))]
     );
     let query = check_query(ALPHA_ROOT_QUERY);
@@ -172,8 +169,8 @@ emit n subject \"file\" key(\"span\");";
     ];
     let merged_same = service.logical(&plan, &same_alias, |_prog, slots| slots);
     assert_eq!(
-        node(&merged_same, b0, StepNumber::from(0_usize)),
-        node(&merged_same, b1, StepNumber::from(0_usize))
+        merged_same[(b0, StepNumber::from(0_usize))],
+        merged_same[(b1, StepNumber::from(0_usize))]
     );
 
     let diff_alias = [
@@ -182,25 +179,20 @@ emit n subject \"file\" key(\"span\");";
     ];
     let merged_diff = service.logical(&plan, &diff_alias, |_prog, slots| slots);
     assert_ne!(
-        node(&merged_diff, b0, StepNumber::from(0_usize)),
-        node(&merged_diff, b1, StepNumber::from(0_usize))
+        merged_diff[(b0, StepNumber::from(0_usize))],
+        merged_diff[(b1, StepNumber::from(0_usize))]
     );
 
-    // Direct `step_nodes` + `node` round-trip.
+    // Construction and lookup refer to the same merged identifier.
     let custom_node = PlanNodeId::from(42_u32);
-    let constructed = step_nodes(BTreeMap::from([(b0, vec![custom_node])]));
+    let constructed =
+        crate::lower::types::StepNodes::from(BTreeMap::from([(b0, vec![custom_node])]));
+    assert_eq!(constructed[(b0, StepNumber::from(0_usize))], custom_node);
     assert_eq!(
-        node(&constructed, b0, StepNumber::from(0_usize)),
-        custom_node
-    );
-    assert_eq!(
-        super::service::binding_nodes(&constructed, b0),
+        crate::lower::types::BindingNodes::from((&constructed, b0)),
         super::types::BindingNodes::Present([custom_node].as_slice())
     );
-    assert_eq!(
-        super::service::step_nodes_map(&constructed).get(&b0),
-        Some(&vec![custom_node])
-    );
+    assert_eq!(constructed.as_ref().get(&b0), Some(&vec![custom_node]));
 }
 
 #[test]
@@ -477,10 +469,11 @@ emit j subject \"file\" key(\"span\");";
         worker_rule(1, u32::from(slice_plan.rules[0].rule), None, chosen_slice),
     ];
     let slots = lower_service().logical(&slice_plan, &bindings, |_prog, nodes| nodes);
-    let _mapped = node(
-        &slots,
-        BindingNumber(Count::from(1_usize)),
-        StepNumber::from(0_usize),
+    let base = StepNumber::from(0_usize);
+    assert_eq!(
+        slots[(BindingNumber(Count::from(1_usize)), base)],
+        slots[(BindingNumber(Count::from(0_usize)), base)],
+        "the file binding and whole rule share the syntax-tree base"
     );
 }
 

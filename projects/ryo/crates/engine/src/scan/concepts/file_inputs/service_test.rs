@@ -218,7 +218,7 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
         .expect("single-file-column relation");
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
         vec![InputSource::Filled(rel)],
         Vec::new(),
     );
@@ -401,7 +401,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
         .expect("single-file-column relation");
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
         vec![InputSource::Filled(rel)],
         Vec::new(),
     );
@@ -554,7 +554,7 @@ fn prepare_supply_tree_plan(
     // `ryo_programs::bind` sets `inputs[0] = InputSource::Absent` for `SyntaxTree` with `Supply::Tree`.
     let bound = ryo_programs::bound_programs(
         plan,
-        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
         vec![InputSource::Absent],
         Vec::new(),
     );
@@ -727,7 +727,7 @@ fn build_embedded_expansion_tree_and_bound(
     let plan = prepare.prepare(&logical, &[], dict).expect("prepare");
     let bound = ryo_programs::bound_programs(
         plan,
-        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
         vec![InputSource::Absent, InputSource::Absent],
         Vec::new(),
     );
@@ -918,7 +918,7 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
     let rel = Relation::Function;
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
         vec![InputSource::Filled(rel)],
         Vec::new(),
     );
@@ -1017,7 +1017,7 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
     let rel = Relation::Function;
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
         vec![InputSource::Filled(rel)],
         Vec::new(),
     );
@@ -1218,7 +1218,7 @@ fn build_two_rule_column_bound(
         .expect("prepare");
     ryo_programs::bound_programs(
         plan,
-        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
         vec![InputSource::Filled(rel), InputSource::Filled(rel)],
         Vec::new(),
     )

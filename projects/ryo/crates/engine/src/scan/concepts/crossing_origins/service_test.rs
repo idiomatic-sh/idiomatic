@@ -32,7 +32,7 @@ fn registry_deduplicates_unrestricted_identical_crossings_and_skips_demanded() {
     let mut node_map = BTreeMap::new();
     let _old_a = node_map.insert(binding_a, vec![0_u32.into()]);
     let _old_b = node_map.insert(binding_b, vec![0_u32.into()]);
-    let step_nodes = ryo_plan::lower::service::step_nodes(node_map);
+    let step_nodes = ryo_plan::lower::types::StepNodes::from(node_map);
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("id".to_owned()),
         kind: CellKind::Number,

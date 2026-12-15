@@ -7,7 +7,6 @@ use crate::cases::{
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::interface::MergeServicePort;
-use crate::lower::service::node;
 use crate::lower::types::SharedPlanData;
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest};
 use crate::lower::types::{Plan, PlannedRule, RuleEmit};
@@ -39,16 +38,8 @@ fn build_logical_plan_merges_equal_steps_across_bindings() {
     service.logical(&plan, &rules, |_program, step_map| {
         for step in 0..step_count {
             assert_eq!(
-                node(
-                    &step_map,
-                    BindingNumber(Count::from(0_usize)),
-                    StepNumber::from(step)
-                ),
-                node(
-                    &step_map,
-                    BindingNumber(Count::from(1_usize)),
-                    StepNumber::from(step)
-                ),
+                step_map[(BindingNumber(Count::from(0_usize)), StepNumber::from(step))],
+                step_map[(BindingNumber(Count::from(1_usize)), StepNumber::from(step))],
                 "equal steps across bindings must share one merged logical node"
             );
         }

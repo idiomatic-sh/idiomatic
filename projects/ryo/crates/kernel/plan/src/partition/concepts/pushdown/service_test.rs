@@ -7,7 +7,6 @@ use crate::cases::{
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::service::node;
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms};
 use crate::partition::concepts::pushdown::service::CutFilters;
 use crate::partition::types::{RuleCut, RuleSlice};
@@ -248,8 +247,8 @@ emit j1 subject \"file\" key(\"span\");";
         worker_rule(1, 1, None, BindingSlice::Ordinary),
     ];
     let merged = service.logical(&plan, &workers, |_prog, slots| slots);
-    let node0 = node(&merged, BindingNumber(Count::from(0_usize)), cross0);
-    let node1 = node(&merged, BindingNumber(Count::from(1_usize)), cross1);
+    let node0 = merged[(BindingNumber(Count::from(0_usize)), cross0)];
+    let node1 = merged[(BindingNumber(Count::from(1_usize)), cross1)];
     assert_eq!(
         node0, node1,
         "identical pushed PerFile filters across rules must share one merged PlanNodeId"

@@ -5,10 +5,10 @@ use crate::cases::{
 };
 use crate::lower::errors::PlanError;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::service::{node, step_nodes};
 use crate::lower::types::{
-    BaseAlias, BindingNumber, BindingSlice, ContextObservation, ContextValue, EmitSubject,
-    LowerRequest, ObservationProducer, PackAlias, PackPrograms, RuleContext, RuleRole,
+    BaseAlias, BindingNodes, BindingNumber, BindingSlice, ContextObservation, ContextValue,
+    EmitSubject, LowerRequest, ObservationProducer, PackAlias, PackPrograms, RuleContext, RuleRole,
+    StepNodes,
 };
 use crate::partition::types::{RuleCut, RuleSlice};
 use ryo_operators::{OperatorCall, PlanNodeId, RuleOrdinal, StepNumber};
@@ -34,9 +34,33 @@ fn lower_value_wrappers_round_trip() {
     assert_eq!(u32::from(base), 9_u32);
 
     let binding = BindingNumber(Count::from(1_usize));
-    let map = step_nodes(BTreeMap::from([(binding, vec![PlanNodeId::from(3_u32)])]));
+    let map = StepNodes::from(BTreeMap::from([(binding, vec![PlanNodeId::from(3_u32)])]));
     assert_eq!(
-        node(&map, binding, StepNumber::from(0_usize)),
+        map[(binding, StepNumber::from(0_usize))],
+        PlanNodeId::from(3_u32)
+    );
+}
+
+#[test]
+fn binding_lookup_borrows_the_original_nodes_and_distinguishes_empty_from_absent() {
+    let empty = BindingNumber(Count::from(0_usize));
+    let shared = BindingNumber(Count::from(1_usize));
+    let missing = BindingNumber(Count::from(2_usize));
+    let sequence = vec![PlanNodeId::from(7_u32), PlanNodeId::from(3_u32)];
+    let address = sequence.as_ptr();
+    let map = StepNodes::from(BTreeMap::from([(empty, Vec::new()), (shared, sequence)]));
+    assert_eq!(
+        BindingNodes::from((&map, empty)),
+        BindingNodes::Present(&[])
+    );
+    assert_eq!(BindingNodes::from((&map, missing)), BindingNodes::Absent);
+    let BindingNodes::Present(steps) = BindingNodes::from((&map, shared)) else {
+        panic!("expected the shared binding");
+    };
+    assert_eq!(steps.as_ptr(), address);
+    assert_eq!(steps, &[PlanNodeId::from(7_u32), PlanNodeId::from(3_u32)]);
+    assert_eq!(
+        map[(shared, StepNumber::from(1_usize))],
         PlanNodeId::from(3_u32)
     );
 }
@@ -157,16 +181,14 @@ emit u subject \"file\" key(\"span\");";
     ];
     let nodes = service.logical(&plan, &bindings, |_prog, slots| slots);
     assert_eq!(
-        node(
-            &nodes,
+        nodes[(
             BindingNumber(Count::from(0_usize)),
             StepNumber::from(short_idx)
-        ),
-        node(
-            &nodes,
+        )],
+        nodes[(
             BindingNumber(Count::from(1_usize)),
             StepNumber::from(padded_a_idx)
-        ),
+        )],
         "equal select steps at different local step numbers must merge to one PlanNodeId"
     );
 

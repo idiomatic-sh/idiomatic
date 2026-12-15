@@ -104,7 +104,7 @@ fn bound_programs_constructor_exposes_all_selectors() {
     };
     let constructed = bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::service::step_nodes(BTreeMap::from([(b0, vec![node0])])),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::from([(b0, vec![node0])])),
         vec![InputSource::Filled(Relation::Function)],
         vec![entry],
     );

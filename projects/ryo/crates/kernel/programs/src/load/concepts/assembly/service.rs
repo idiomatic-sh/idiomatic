@@ -60,7 +60,7 @@ fn remap_cut(cut: &RuleCut, nodes: &StepNodes, binding: BindingNumber) -> RuleCu
                 .crossing
                 .iter()
                 .map(|crossing| {
-                    let mapped = ryo_plan::lower::service::node(nodes, binding, crossing.step);
+                    let mapped = nodes[(binding, crossing.step)];
                     Crossing {
                         step: node_to_step(mapped),
                         columns: crossing.columns.clone(),
@@ -203,8 +203,7 @@ impl<
                     .relations
                     .get(usize::try_from(u32::from(*input)).unwrap_or(usize::MAX))
             {
-                let node =
-                    ryo_plan::lower::service::node(nodes, binding, StepNumber::from(step_index));
+                let node = nodes[(binding, StepNumber::from(step_index))];
                 rule_bases.push(ProgramBase {
                     name: relation.name.clone(),
                     input: *input,
@@ -241,7 +240,7 @@ impl<
             });
         }
 
-        let mapped_emit_node = ryo_plan::lower::service::node(nodes, binding, emit_info.step);
+        let mapped_emit_node = nodes[(binding, emit_info.step)];
         let mapped_emit = PlanEmit {
             step: node_to_step(mapped_emit_node),
             subject: emit_info.subject.clone(),

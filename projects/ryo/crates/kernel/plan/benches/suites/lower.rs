@@ -8,7 +8,6 @@ use crate::suites::typing::check_queries;
 use instrumentation::{Instruments, Off};
 use ryo_operators::PlanNodeId;
 use ryo_plan::expansion::{service::calls, types::Steps};
-use ryo_plan::lower::service::step_nodes_map;
 use ryo_plan::{
     lower::errors::PlanError,
     lower::interface::LowerServicePort,
@@ -178,7 +177,7 @@ where
     {
         let mut unique_nodes: BTreeSet<PlanNodeId> = BTreeSet::new();
         let mut mapped_steps = 0_usize;
-        let bindings = step_nodes_map(&actual);
+        let bindings = actual.as_ref();
         if bindings.len() != expected.step_counts.len() {
             checks.check(
                 "logical-merged-nodes",

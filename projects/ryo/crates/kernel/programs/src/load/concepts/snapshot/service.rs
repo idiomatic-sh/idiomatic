@@ -84,7 +84,9 @@ impl<
         };
         let shared_plan_id = PlanPoolId(0_u32);
         plans.push(self.plans.snapshot_prepared(&shared.plan));
-        let binding_nodes = ryo_plan::lower::service::step_nodes_map(&shared.nodes)
+        let binding_nodes = shared
+            .nodes
+            .as_ref()
             .iter()
             .map(|(&binding, list)| BindingNodesEntry {
                 binding,
@@ -451,7 +453,7 @@ fn restore_shared_build(
     }
     Ok(Some(SharedLoadedPlan {
         plan,
-        nodes: ryo_plan::lower::service::step_nodes(bindings_map),
+        nodes: ryo_plan::lower::types::StepNodes::from(bindings_map),
         rule_bindings,
     }))
 }

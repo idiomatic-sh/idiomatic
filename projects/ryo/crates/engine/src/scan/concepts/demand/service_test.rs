@@ -83,7 +83,7 @@ fn bound_with_tree_column_subsets(subsets: &[&[u32]]) -> BoundPrograms {
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     ryo_programs::bound_programs(
         plan,
-        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
         sources,
         Vec::new(),
     )
@@ -190,7 +190,7 @@ fn resolve_whole_demand_forwards_incoming_columns_when_plan_has_no_demands() {
     let catalog = CatalogSnapshot::capture(&CatalogService);
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        ryo_plan::lower::types::StepNodes::from(BTreeMap::new()),
         vec![InputSource::Filled(Relation::Function)],
         Vec::new(),
     );

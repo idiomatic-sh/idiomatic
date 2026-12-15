@@ -33,7 +33,7 @@ where
     }
 
     fn session(&self) -> impl StatementTypingServicePort {
-        let point = concat!(module_path!(), stringify!(::session)).into();
+        let point = concat!(module_path!(), stringify!(::), stringify!(session)).into();
         self.instruments
             .measure(point, || (self.statements)(self.instruments()))
     }
