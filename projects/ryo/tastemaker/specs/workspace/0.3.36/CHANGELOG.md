@@ -1,3 +1,7 @@
+## 0.3.36
+
+Track the RyoQL syntax concept at its new owner path for grammar and dependency checks.
+
 ## 0.3.35
 
 Check private role construction using declaration visibility and linked paths.
