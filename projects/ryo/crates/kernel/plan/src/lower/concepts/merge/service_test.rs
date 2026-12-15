@@ -213,13 +213,13 @@ fn repeated_lowering_uses_the_normalizer_chosen_for_each_fixture() {
         shared.clone(),
         crate::factory::new(&first).canonical(),
         crate::PassesService::new(Off),
-        crate::PartitionService::new(Off),
+        crate::factory::new(Off).partition(),
     );
     let right = lower_with(
         shared.clone(),
         crate::factory::new(&second).canonical(),
         crate::PassesService::new(Off),
-        crate::PartitionService::new(Off),
+        crate::factory::new(Off).partition(),
     );
     for (service, expected) in [(&left, [1, 0]), (&right, [1, 1]), (&left, [2, 1])] {
         let plan = service.lower(LowerRequest {

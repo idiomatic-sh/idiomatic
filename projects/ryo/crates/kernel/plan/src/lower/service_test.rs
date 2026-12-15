@@ -27,12 +27,15 @@ use std::collections::BTreeMap;
 #[test]
 fn lower_judge_and_merge_a_single_syntax_selection() {
     use instrumentation::Off;
-    check(&super::factory::new(lower_fixture::lower_parts(
-        Off,
-        crate::factory::new(&Off).canonical(),
-        crate::passes::service::PassesService::new(Off),
-        crate::partition::service::PartitionService::new(Off),
-    )));
+    check(&super::factory::new(
+        lower_fixture::lower_parts(
+            Off,
+            crate::factory::new(&Off).canonical(),
+            crate::passes::service::PassesService::new(Off),
+            crate::factory::new(Off).partition(),
+        ),
+        crate::factory::pushdown(Off),
+    ));
 }
 
 fn check(service: &impl LowerServicePort) {

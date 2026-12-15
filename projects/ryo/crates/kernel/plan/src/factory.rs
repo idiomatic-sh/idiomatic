@@ -7,7 +7,7 @@ use crate::lower::interface::CanonicalServicePort;
 use crate::lower::interface::MergeServicePort;
 use crate::lower::interface::{LowerServicePort, MergeSessionsServicePort};
 use crate::lower::types::LowerParts;
-use crate::partition::interface::Partition;
+use crate::partition::interface::PartitionServicePort;
 use crate::passes::interface::Passes;
 use crate::typing::interface::TypingServicePort;
 
@@ -57,13 +57,14 @@ where
     K: KindCheck,
     T: TypingServicePort,
     P: Passes,
-    R: Partition,
+    R: PartitionServicePort,
     I: Instruments,
 {
     /// Bind the selected lowering graph.
     #[must_use = "Use the planner to lower or judge a query."]
     pub fn lower(self) -> impl LowerServicePort {
-        crate::lower::factory::new(self.inputs)
+        let cut_filters = pushdown(self.inputs.instruments.clone());
+        crate::lower::factory::new(self.inputs, cut_filters)
     }
 }
 
@@ -91,6 +92,17 @@ where
 }
 
 impl<I: Instruments> Planner<I> {
+    /// Bind file locality, project requirements and rule cuts to the same recorder.
+    #[must_use = "Pass the partitioner to the lowerer."]
+    pub fn partition(self) -> impl PartitionServicePort {
+        let instruments = self.inputs;
+        crate::partition::factory::new(
+            instruments.clone(),
+            locality(instruments.clone()),
+            crate::partition::concepts::anchors::factory::new(instruments.clone()),
+            crossings(instruments.clone()),
+        )
+    }
     /// Bind statement sessions to the selected recorder before constructing a type checker.
     #[must_use = "Pass the chosen sessions into the typing service."]
     pub fn sessions(self) -> impl TypingSessionsServicePort<Instruments = I> {
@@ -126,4 +138,44 @@ pub(crate) fn calls(instruments: &impl Instruments) -> impl CallsServicePort {
         patterns::factory::new(instruments),
         reshape::factory::new(instruments),
     )
+}
+
+/// Wire the crossings policy and its direct collaborators.
+pub(crate) fn crossings(
+    instruments: impl Instruments,
+) -> impl crate::partition::concepts::crossings::interface::CrossingsServicePort {
+    crate::partition::concepts::crossings::factory::new(
+        instruments.clone(),
+        demand(instruments.clone()),
+        crate::partition::concepts::columns::factory::new(instruments.clone()),
+        crate::partition::concepts::filters::factory::new(instruments),
+    )
+}
+
+/// Wire the demand policy and its direct collaborators.
+pub(crate) fn demand(
+    instruments: impl Instruments,
+) -> impl crate::partition::concepts::demand::interface::DemandServicePort {
+    crate::partition::concepts::demand::factory::new(
+        instruments.clone(),
+        crate::partition::concepts::origin::factory::new(instruments),
+    )
+}
+
+/// Wire the locality policy and its direct collaborators.
+pub(crate) fn locality(
+    instruments: impl Instruments,
+) -> impl crate::partition::concepts::locality::interface::LocalityServicePort {
+    crate::partition::concepts::locality::factory::new(
+        instruments.clone(),
+        crate::partition::concepts::subtree::factory::new(instruments.clone()),
+        crate::partition::concepts::classify::factory::new(instruments),
+    )
+}
+
+/// Wire the pushdown policy and its direct collaborators.
+pub(crate) fn pushdown(
+    instruments: impl Instruments,
+) -> impl crate::partition::concepts::pushdown::interface::PushdownServicePort {
+    crate::partition::concepts::pushdown::factory::new(instruments.clone(), locality(instruments))
 }

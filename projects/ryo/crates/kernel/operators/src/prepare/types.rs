@@ -265,7 +265,7 @@ pub enum Demand {
 }
 
 /// Ordered column ordinals requested from a producer.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ColumnSet(pub Box<[ryo_table::table::schema::ColumnNumber]>);
 
 /// Borrowed graph compiled for the rules and relations of one language.

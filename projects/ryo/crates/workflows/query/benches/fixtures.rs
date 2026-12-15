@@ -3,7 +3,6 @@
 use crate::outbound::corpus::memory::InnerOff;
 use ryo_operators::{CompareService, KernelsService, OperatorCatalogService, PrepareService};
 use ryo_plan::lower::types::LowerParts;
-use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_programs::selection::interface::SelectionServicePort as _;
@@ -129,7 +128,7 @@ pub(crate) fn real_loader() -> impl ryo_programs::load::interface::LoadServicePo
             ))
             .typing(),
             passes: PassesService::new(InnerOff),
-            partition: PartitionService::new(InnerOff),
+            partition: ryo_plan::factory::new(InnerOff).partition(),
             instruments: InnerOff,
         })
         .lower(),

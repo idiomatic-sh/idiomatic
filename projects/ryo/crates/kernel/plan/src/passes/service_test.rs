@@ -7,7 +7,6 @@ use crate::lower::interface::LowerServicePort as _;
 use crate::lower_fixture::{lower_service, pack_rule, parse_modules, single_pack};
 
 use crate::lower::types::{LowerRequest, PackPrograms, RuleEmit, RuleRole};
-use crate::partition::service::PartitionService;
 use crate::passes::interface::Passes;
 use crate::passes::service::PassesService;
 use instrumentation::Off;
@@ -149,7 +148,7 @@ emit j subject \"file\" key(\"span\");";
         Off,
         crate::factory::new(&Off).canonical(),
         NoopPasses,
-        PartitionService::new(Off),
+        crate::factory::new(Off).partition(),
     );
     let unmarked_plan = noop_service.lower(LowerRequest {
         packs: &[single_pack("join-noop", query)],
@@ -194,7 +193,7 @@ emit filtered subject \"file\" key(\"span\");";
             inner: PassesService::new(log.clone()),
             snapshot: Arc::clone(&snapshot),
         },
-        PartitionService::new(Off),
+        crate::factory::new(Off).partition(),
     );
     let plan = service.lower(LowerRequest {
         packs: &[pack],

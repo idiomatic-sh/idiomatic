@@ -5,7 +5,6 @@ use crate::outbound::check::fixtures::fake::{
     CallLog, CallStep, NoopInstruments, real_check_service,
 };
 use ryo_operators::{CompareService, OperatorCatalogService, OperatorFault, StepCount, StepNumber};
-use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
@@ -98,7 +97,7 @@ pub(crate) fn real_lower_service() -> impl ryo_plan::lower::interface::LowerServ
         ))
         .typing(),
         passes: PassesService::new(NoopInstruments),
-        partition: PartitionService::new(NoopInstruments),
+        partition: ryo_plan::factory::new(NoopInstruments).partition(),
         instruments: NoopInstruments,
     })
     .lower()

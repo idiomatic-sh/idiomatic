@@ -1,21 +1,22 @@
-//! Partition service: decides each rule's file/cross-file cut, crossings, and file slice.
+//! Partitioning service. decides each rule's file/cross-file cut, crossings, and file slice.
+
+use super::interface::PartitionServicePort;
+use crate::partition::concepts::anchors::interface::AnchorsServicePort;
+use crate::partition::concepts::crossings::interface::CrossingsServicePort;
+use crate::partition::concepts::locality::interface::LocalityServicePort;
 
 use crate::expansion::service::{bases, calls, emit, shape};
 use crate::expansion::types::Steps;
 use crate::lower::constants::{PlanCount, PlanPoint};
 use crate::lower::types::RuleEmit;
-use crate::partition::concepts::anchors::service::{
-    ProjectRelations, all_bases_scope_only, has_unsliced_host,
-};
+use crate::partition::concepts::anchors::service::{all_bases_scope_only, has_unsliced_host};
 use crate::partition::concepts::anchors::types::{
     AnchorMode, HeldRead, HeldShape, ScopeOnly, UnslicedHost,
 };
 use crate::partition::concepts::columns::service::{locality_at, shape_columns, step_inputs_of};
 use crate::partition::concepts::columns::types::Locality;
-use crate::partition::concepts::crossings::service::RuleCuts;
-use crate::partition::concepts::locality::service::RuleLocality;
 use crate::partition::constants::FILE_SUBJECT;
-use crate::partition::interface::Partition;
+
 use crate::partition::types::{
     BaseUse, FileSlice, KeyBytes, KeyStorage, PartitionedRule, PartitionedRuleData, RuleCut,
     RuleSlice,
@@ -25,80 +26,41 @@ use ryo_operators::{OperatorCall, RuleOrdinal, StepNumber, StepScope};
 use ryo_relations::catalog::types::Relation;
 use ryo_table::table::types::{CellKind, NameText};
 
-/// Concrete [`Partition`] service deciding cuts and slices from expanded [`Steps`].
+/// Concrete [`PartitionServicePort`] service deciding cuts and slices from expanded [`Steps`].
 #[derive(Debug)]
-pub struct PartitionService<I> {
+pub(super) struct PartitionService<I, Policy, Relations, Cuts> {
     /// Classify ordinary step locality and convert it to worker scopes.
-    locality: RuleLocality<I>,
+    locality: Policy,
     /// Identify project relations held for possible file slicing.
-    relations: ProjectRelations<I>,
+    relations: Relations,
     /// Determine the cut and the dependencies that cross the file boundary.
-    cuts: RuleCuts<I>,
+    cuts: Cuts,
     /// Measuring adapter injected at construction.
     instruments: I,
 }
 
-impl<I> PartitionService<I> {
-    /// Construct the partition service with its measuring adapter.
-    #[must_use = "Constructing PartitionService has no effect unless handed to LowerService."]
-    pub fn new(instruments: I) -> Self
-    where
-        I: Instruments,
-    {
+impl<
+    I: Instruments,
+    Policy: LocalityServicePort,
+    Relations: AnchorsServicePort,
+    Cuts: CrossingsServicePort,
+> PartitionService<I, Policy, Relations, Cuts>
+{
+    /// Bind the supplied recorder and direct collaborators.
+    pub(super) const fn new(
+        instruments: I,
+        locality: Policy,
+        relations: Relations,
+        cuts: Cuts,
+    ) -> Self {
         Self {
-            locality: RuleLocality::new(instruments.clone()),
-            relations: ProjectRelations::new(instruments.clone()),
-            cuts: RuleCuts::new(instruments.clone()),
+            locality,
+            relations,
+            cuts,
             instruments,
         }
     }
-}
 
-/// Construct a [`PartitionedRule`] from its cut, slice, and per-step ordinary scopes.
-#[must_use = "Constructing PartitionedRule has no effect unless returned from Partition::cut."]
-pub fn partitioned_rule(cut: RuleCut, slice: RuleSlice, scopes: Vec<StepScope>) -> PartitionedRule {
-    PartitionedRule::from(PartitionedRuleData { cut, slice, scopes })
-}
-
-/// Borrow the bytes of a [`KeyBytes`] for interning at load time.
-#[must_use = "Inspecting key bytes without using them has no effect."]
-pub fn bytes(key: &KeyBytes) -> ryo_symbols::lookup::types::TextBytes<'_> {
-    ryo_symbols::lookup::types::TextBytes::from(key.as_ref().as_ref())
-}
-
-impl<'a> From<ryo_symbols::lookup::types::TextBytes<'a>> for KeyBytes {
-    fn from(value: ryo_symbols::lookup::types::TextBytes<'a>) -> Self {
-        let raw: &[u8] = value.into();
-        Self::from(KeyStorage::from(Box::from(raw)))
-    }
-}
-
-impl<I: Instruments> Partition for PartitionService<I> {
-    fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
-        let start = self.instruments.enter(PlanPoint::Partition.into());
-        let answer = self.partition_rule(steps, rule);
-        let crossing_count = match &answer.as_ref().cut {
-            RuleCut::FileLocal | RuleCut::ProjectOnly => 0_usize,
-            RuleCut::Split(cut) => cut.crossing.len(),
-        };
-        self.instruments.leave(
-            start,
-            &[
-                MeasurementCount {
-                    name: PlanCount::RowsIn.into(),
-                    value: u64::try_from(calls(steps).len()).unwrap_or(u64::MAX).into(),
-                },
-                MeasurementCount {
-                    name: PlanCount::RowsOut.into(),
-                    value: u64::try_from(crossing_count).unwrap_or(u64::MAX).into(),
-                },
-            ],
-        );
-        answer
-    }
-}
-
-impl<I: Instruments> PartitionService<I> {
     /// Compute the full [`PartitionedRule`] for one rule over expanded steps.
     fn partition_rule(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
         let held = self.relations.project_catalog_relations(steps);
@@ -146,6 +108,56 @@ impl<I: Instruments> PartitionService<I> {
             relations: held.to_vec(),
             steps: sliced_scopes,
         })
+    }
+}
+
+/// Construct a [`PartitionedRule`] from its cut, slice, and per-step ordinary scopes.
+#[must_use = "Constructing PartitionedRule has no effect unless returned from PartitionServicePort::cut."]
+pub fn partitioned_rule(cut: RuleCut, slice: RuleSlice, scopes: Vec<StepScope>) -> PartitionedRule {
+    PartitionedRule::from(PartitionedRuleData { cut, slice, scopes })
+}
+
+/// Borrow the bytes of a [`KeyBytes`] for interning at load time.
+#[must_use = "Inspecting key bytes without using them has no effect."]
+pub fn bytes(key: &KeyBytes) -> ryo_symbols::lookup::types::TextBytes<'_> {
+    ryo_symbols::lookup::types::TextBytes::from(key.as_ref().as_ref())
+}
+
+impl<'a> From<ryo_symbols::lookup::types::TextBytes<'a>> for KeyBytes {
+    fn from(value: ryo_symbols::lookup::types::TextBytes<'a>) -> Self {
+        let raw: &[u8] = value.into();
+        Self::from(KeyStorage::from(Box::from(raw)))
+    }
+}
+
+impl<
+    I: Instruments,
+    Policy: LocalityServicePort,
+    Relations: AnchorsServicePort,
+    Cuts: CrossingsServicePort,
+> PartitionServicePort for PartitionService<I, Policy, Relations, Cuts>
+{
+    fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
+        let start = self.instruments.enter(PlanPoint::Partition.into());
+        let answer = self.partition_rule(steps, rule);
+        let crossing_count = match &answer.as_ref().cut {
+            RuleCut::FileLocal | RuleCut::ProjectOnly => 0_usize,
+            RuleCut::Split(cut) => cut.crossing.len(),
+        };
+        self.instruments.leave(
+            start,
+            &[
+                MeasurementCount {
+                    name: PlanCount::RowsIn.into(),
+                    value: u64::try_from(calls(steps).len()).unwrap_or(u64::MAX).into(),
+                },
+                MeasurementCount {
+                    name: PlanCount::RowsOut.into(),
+                    value: u64::try_from(crossing_count).unwrap_or(u64::MAX).into(),
+                },
+            ],
+        );
+        answer
     }
 }
 

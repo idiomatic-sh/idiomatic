@@ -14,8 +14,7 @@ use ryo_plan::expansion::types::Steps;
 use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::lower::types::LowerParts;
 use ryo_plan::lower::types::{LowerRequest, Plan};
-use ryo_plan::partition::interface::Partition;
-use ryo_plan::partition::service::PartitionService;
+use ryo_plan::partition::interface::PartitionServicePort;
 use ryo_plan::partition::types::{CrossingBound, NodeDemand, PartitionedRule, RuleCut};
 use ryo_plan::passes::service::PassesService;
 use ryo_relations::CatalogService;
@@ -28,15 +27,15 @@ use std::hint::black_box;
 use std::marker::PhantomData;
 use std::sync::Mutex;
 
-/// Stub [`Partition`] returning precomputed [`PartitionedRule`] results during verification.
-struct ReplayPartition {
+/// Stub [`PartitionServicePort`] returning precomputed [`PartitionedRule`] results during verification.
+struct ReplayPartition<P> {
     /// Precomputed partition results drained in rule order.
     queue: Mutex<VecDeque<PartitionedRule>>,
     /// Fallback service if the queue is exhausted.
-    fallback: PartitionService<Off>,
+    fallback: P,
 }
 
-impl Partition for ReplayPartition {
+impl<P: PartitionServicePort> PartitionServicePort for ReplayPartition<P> {
     fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
         let next = self
             .queue
@@ -90,7 +89,7 @@ fn unpack_partitions(inputs: &CorpusInputs, results: Vec<PartitionedRule>) -> Pl
         passes: PassesService::new(Off),
         partition: ReplayPartition {
             queue: Mutex::new(results.into()),
-            fallback: PartitionService::new(Off),
+            fallback: ryo_plan::factory::new(Off).partition(),
         },
         instruments: Off,
     })
@@ -103,16 +102,16 @@ fn unpack_partitions(inputs: &CorpusInputs, results: Vec<PartitionedRule>) -> Pl
     })
 }
 
-/// Replay case measuring [`PartitionService::cut`] over each split corpus rule.
+/// Replay case measuring [`PartitionServicePort::cut`] over each split corpus rule.
 pub(crate) struct PartitionReplay<I>(PhantomData<I>);
 
 /// Prepared state for [`PartitionReplay`] and cut sub-concept replays.
-pub(crate) struct PartitionInput<I>
+pub(crate) struct PartitionInput<P>
 where
-    I: Instruments,
+    P: PartitionServicePort,
 {
-    /// Partition service bound to the active recording kit.
-    partition: PartitionService<I>,
+    /// Partitioner bound to the active recording kit.
+    partition: P,
     /// Restored corpus inputs used outside timing to unpack typed cut fields.
     inputs: CorpusInputs,
     /// Marked per-rule steps captured during preparation.
@@ -137,28 +136,28 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for PartitionExpected {
 }
 
 /// Prepare captured per-rule steps for a partition replay operation.
-fn prepare_partition<I>(
+fn prepare_partition<P>(
     capture: &Capture,
-    kit: I,
+    partition: P,
     operation: OperationId,
-) -> Result<Preparation<PartitionInput<I>, PartitionExpected>, ReplayError>
+) -> Result<Preparation<PartitionInput<P>, PartitionExpected>, ReplayError>
 where
-    I: Instruments,
+    P: PartitionServicePort,
 {
     let inputs = load_inputs(capture)?;
     let rows = expected_lines(capture, "PARTITION\t")?;
-    prepare_cuts(inputs, rows, kit, capture.operation_count(operation)?)
+    prepare_cuts(inputs, rows, partition, capture.operation_count(operation)?)
 }
 
 /// Capture each admitted rule ahead of timing.
-fn prepare_cuts<I>(
+fn prepare_cuts<P>(
     inputs: CorpusInputs,
     rows: Vec<String>,
-    kit: I,
+    partition: P,
     count: u64,
-) -> Result<Preparation<PartitionInput<I>, PartitionExpected>, ReplayError>
+) -> Result<Preparation<PartitionInput<P>, PartitionExpected>, ReplayError>
 where
-    I: Instruments,
+    P: PartitionServicePort,
 {
     let captured = capture_steps(&inputs)?;
     if u64::try_from(captured.rules.len()).ok() != Some(count) {
@@ -173,18 +172,18 @@ where
         .collect();
     Ok(Preparation {
         prepared: PartitionInput {
-            partition: PartitionService::new(kit),
-            rule_steps,
+            partition,
             inputs,
+            rule_steps,
         },
         expected: PartitionExpected { rows },
     })
 }
 
-/// Execute [`PartitionService::cut`] across all captured rules.
-fn run_partition<I>(state: &mut PartitionInput<I>) -> (&CorpusInputs, Vec<PartitionedRule>)
+/// Execute [`PartitionServicePort::cut`] across all captured rules.
+fn run_partition<P>(state: &mut PartitionInput<P>) -> (&CorpusInputs, Vec<PartitionedRule>)
 where
-    I: Instruments,
+    P: PartitionServicePort,
 {
     let results = state
         .rule_steps
@@ -215,12 +214,12 @@ fn verify_partition(
     matches_rows(checks, check_name, &expected.rows, &found);
 }
 
-impl<I> ReplayCase<I> for PartitionReplay<I>
+impl<I, P: PartitionServicePort + 'static> ReplayCase<I, P> for PartitionReplay<I>
 where
     I: Instruments,
 {
     const OPERATION: OperationId = OperationId::new("plan.partition");
-    type Prepared = PartitionInput<I>;
+    type Prepared = PartitionInput<P>;
     type Expected = PartitionExpected;
     type Output<'a>
         = (&'a CorpusInputs, Vec<PartitionedRule>)
@@ -229,9 +228,9 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: P,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_partition(capture, kit, Self::OPERATION)
+        prepare_partition(capture, kit, <Self as ReplayCase<I, P>>::OPERATION)
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -246,11 +245,11 @@ where
     }
 }
 
-/// Measure [`PartitionService::cut`] across `size` rule cuts.
+/// Measure [`PartitionServicePort::cut`] across `size` rule cuts.
 pub(crate) fn partition_cut(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let inputs = default_inputs()?;
     let captured = capture_steps(&inputs)?;
-    let partition = PartitionService::new(Off);
+    let partition = ryo_plan::factory::new(Off).partition();
     bencher.bench_local(|| {
         for (ordinal, _, steps) in captured.rules.iter().cycle().take(usize::from(size)) {
             let partitioned = partition.cut(black_box(steps), black_box(*ordinal));
@@ -593,15 +592,15 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for SliceReplay 
 
 /// Measure one topological pass over the marked primary rule.
 pub(crate) struct TopologicalReplay;
-impl ReplayCase<RecordingKit> for TopologicalReplay {
+impl<P: PartitionServicePort + 'static> ReplayCase<RecordingKit, P> for TopologicalReplay {
     const OPERATION: OperationId = OperationId::new("plan.classify-steps");
-    type Prepared = PartitionInput<ComponentKit>;
+    type Prepared = PartitionInput<P>;
     type Expected = PartitionExpected;
     type Output<'a> = (&'a CorpusInputs, Vec<PartitionedRule>);
 
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: P,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let mut inputs = load_inputs(capture)?;
         inputs.pack.rules.truncate(1);
@@ -610,8 +609,8 @@ impl ReplayCase<RecordingKit> for TopologicalReplay {
         prepare_cuts(
             inputs,
             rows,
-            kit.at_point("ryo_plan::partition::concepts::classify::service::classify"),
-            capture.operation_count(Self::OPERATION)?,
+            kit,
+            capture.operation_count(<Self as ReplayCase<RecordingKit, P>>::OPERATION)?,
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -651,22 +650,22 @@ fn verify_class(
 
 /// Discard the class column after a same-class join.
 pub(crate) struct ConfinedClassReplay;
-impl ReplayCase<RecordingKit> for ConfinedClassReplay {
+impl<P: PartitionServicePort + 'static> ReplayCase<RecordingKit, P> for ConfinedClassReplay {
     const OPERATION: OperationId = OperationId::new("plan.class-local");
-    type Prepared = PartitionInput<ComponentKit>;
+    type Prepared = PartitionInput<P>;
     type Expected = PartitionExpected;
     type Output<'a> = (&'a CorpusInputs, Vec<PartitionedRule>);
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: P,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let inputs = control_inputs(capture, "controls/class-local.ryoql")?;
         let rows = expected_lines(capture, "CLASS-LOCAL\t")?;
         prepare_cuts(
             inputs,
             rows,
-            kit.at_point("ryo_plan::partition::concepts::subtree::service::is_local_class"),
-            capture.operation_count(Self::OPERATION)?,
+            kit,
+            capture.operation_count(<Self as ReplayCase<RecordingKit, P>>::OPERATION)?,
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -682,22 +681,22 @@ impl ReplayCase<RecordingKit> for ConfinedClassReplay {
 
 /// Keep the class column in the emitted result.
 pub(crate) struct EscapedClassReplay;
-impl ReplayCase<RecordingKit> for EscapedClassReplay {
+impl<P: PartitionServicePort + 'static> ReplayCase<RecordingKit, P> for EscapedClassReplay {
     const OPERATION: OperationId = OperationId::new("plan.class-escaped");
-    type Prepared = PartitionInput<ComponentKit>;
+    type Prepared = PartitionInput<P>;
     type Expected = PartitionExpected;
     type Output<'a> = (&'a CorpusInputs, Vec<PartitionedRule>);
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: P,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let inputs = control_inputs(capture, "controls/class-escaped.ryoql")?;
         let rows = expected_lines(capture, "CLASS-ESCAPED\t")?;
         prepare_cuts(
             inputs,
             rows,
-            kit.at_point("ryo_plan::partition::concepts::subtree::service::is_local_class"),
-            capture.operation_count(Self::OPERATION)?,
+            kit,
+            capture.operation_count(<Self as ReplayCase<RecordingKit, P>>::OPERATION)?,
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {

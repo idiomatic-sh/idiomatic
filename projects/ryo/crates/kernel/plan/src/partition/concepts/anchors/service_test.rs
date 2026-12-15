@@ -3,8 +3,9 @@
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::lower_fixture::single_pack;
+use crate::partition::concepts::anchors::interface::AnchorsServicePort;
 use crate::partition::concepts::anchors::service::{
-    ProjectRelations, all_bases_scope_only, anchors, is_wide_base, shape_has_anchor,
+    all_bases_scope_only, anchors, is_wide_base, shape_has_anchor,
 };
 use crate::partition::concepts::anchors::types::{AnchorMode, AnchorStatus, BaseScope, ScopeOnly};
 use instrumentation::Off;
@@ -51,6 +52,15 @@ fn anchor_rules_distinguish_ordinary_and_sliced_modes() {
 
 #[test]
 fn collect_only_project_relations_across_local_and_repeated_reads() {
+    let log = TestEventLog::default();
+    let point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations";
+    assert_eq!(count_enters(&log.events(), point), 0);
+    check(&super::factory::new(log.clone()));
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
+}
+
+fn check(service: &impl AnchorsServicePort) {
     let pack = single_pack(
         "mixed",
         r#"
@@ -72,14 +82,8 @@ emit answer subject file key(id);"#,
         declared: &[],
         bound_observations: &[],
     });
-    let log = TestEventLog::default();
-    let owner = ProjectRelations::new(log.clone());
-    let point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations";
-    assert_eq!(count_enters(&log.events(), point), 0);
     assert_eq!(
-        owner.project_catalog_relations(&expanded.steps),
+        service.project_catalog_relations(&expanded.steps),
         [Relation::ModuleIdentity]
     );
-    assert_eq!(count_enters(&log.events(), point), 1);
-    assert_eq!(count_leaves(&log.events(), point), 1);
 }

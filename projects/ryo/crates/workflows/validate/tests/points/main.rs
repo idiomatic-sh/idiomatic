@@ -18,7 +18,6 @@ use ryo_language::connection::concepts::language_port::types::{
 use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
 use ryo_operators::run::types::StepCount;
 use ryo_operators::{CompareService, LogicalProgram, OperatorCatalogService};
-use ryo_plan::PartitionService;
 use ryo_plan::PassesService;
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::types::{JudgedQuery, UnknownKind};
@@ -358,7 +357,7 @@ fn point_lower() -> impl LowerServicePort {
         ))
         .typing(),
         passes: PassesService::new(InnerOff),
-        partition: PartitionService::new(InnerOff),
+        partition: ryo_plan::factory::new(InnerOff).partition(),
         instruments: InnerOff,
     })
     .lower()

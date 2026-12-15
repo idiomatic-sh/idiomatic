@@ -8,8 +8,9 @@ use crate::lower::types::LowerRequest;
 use crate::lower_fixture::{lower_service, single_pack};
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::columns::types::{Locality, StepReach};
-use crate::partition::concepts::demand::service::{CrossingDemand, collect_ancestor_domains};
-use crate::partition::concepts::locality::service::RuleLocality;
+use crate::partition::concepts::demand::interface::DemandServicePort;
+use crate::partition::concepts::demand::service::collect_ancestor_domains;
+use crate::partition::concepts::locality::interface::LocalityServicePort as _;
 use crate::partition::types::{CrossingBound, NodeDemand, RuleCut};
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, OperatorCatalogService, RuleOrdinal};
@@ -19,6 +20,18 @@ use std::collections::BTreeSet;
 
 #[test]
 fn demand_collectors_return_empty_when_no_crossing_inputs_exist() {
+    let log = TestEventLog::default();
+    let point = "ryo_plan::partition::concepts::demand::service::collect_keyed_domains";
+    assert_eq!(count_enters(&log.events(), point), 0);
+    check(&super::factory::new(
+        log.clone(),
+        crate::partition::concepts::origin::factory::new(log.clone()),
+    ));
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
+}
+
+fn check(service: &impl DemandServicePort) {
     let pack = single_pack("r0", ALPHA_ROOT_QUERY);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let expanded =
@@ -29,7 +42,7 @@ fn demand_collectors_return_empty_when_no_crossing_inputs_exist() {
             bound_observations: &[],
         });
     let rule = RuleOrdinal::from(0_u32);
-    let local = RuleLocality::new(Off).compute_local_steps(
+    let local = crate::factory::locality(Off).compute_local_steps(
         &expanded.steps,
         rule,
         AnchorMode::Ordinary,
@@ -37,23 +50,16 @@ fn demand_collectors_return_empty_when_no_crossing_inputs_exist() {
     );
     let reached = vec![StepReach::Reached; calls(&expanded.steps).len()];
     let empty_cut = BTreeSet::new();
-    let log = TestEventLog::default();
-    let owner = CrossingDemand::new(log.clone());
-    assert!(
-        owner
-            .collect_keyed_domains(&expanded.steps, rule, &local, &reached, &empty_cut)
-            .is_empty()
+    assert_eq!(
+        service.collect_keyed_domains(&expanded.steps, rule, &local, &reached, &empty_cut),
+        std::collections::BTreeMap::new()
     );
-    let point = "ryo_plan::partition::concepts::demand::service::collect_keyed_domains";
-    assert_eq!(count_enters(&log.events(), point), 1);
-    assert_eq!(count_leaves(&log.events(), point), 1);
     assert!(
         collect_ancestor_domains(&expanded.steps, rule, &local, &reached, &empty_cut).is_empty()
     );
-    assert!(
-        owner
-            .collect_reach_domains(&expanded.steps, rule, &local, &reached, &empty_cut)
-            .is_empty()
+    assert_eq!(
+        service.collect_reach_domains(&expanded.steps, rule, &local, &reached, &empty_cut),
+        std::collections::BTreeMap::new()
     );
 }
 
@@ -204,7 +210,7 @@ fn axis_from_equal_to_source_is_refused() {
     let reached = vec![StepReach::Reached; inner.calls.len()];
     let mut inputs = BTreeSet::new();
     let _ins = inputs.insert(base_step);
-    let keyed = CrossingDemand::new(Off).collect_keyed_domains(
+    let keyed = crate::factory::demand(Off).collect_keyed_domains(
         &expanded.steps,
         RuleOrdinal::from(99_u32),
         &local,

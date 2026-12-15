@@ -10,7 +10,7 @@ use ryo_relations::{
 use ryo_table::table::schema::{ColumnNumber, Shape};
 
 /// Where a rule runs.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RuleCut {
     /// Only within each file; the rule never enters the cross-file phase.
     FileLocal,
@@ -21,7 +21,7 @@ pub enum RuleCut {
 }
 
 /// A split rule's cut.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cut {
     /// Each step's scope, indexed by step number.
     pub steps: Vec<StepScope>,
@@ -32,7 +32,7 @@ pub struct Cut {
 }
 
 /// One relation a cross-file reader reads.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Crossing {
     /// The step whose output crosses.
     pub step: StepNumber,
@@ -173,7 +173,7 @@ pub enum BaseUse {
 }
 
 /// Private backing storage for [`PartitionedRule`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PartitionedRuleData {
     /// Where the rule runs and what crosses.
     pub cut: RuleCut,
@@ -184,7 +184,7 @@ pub(crate) struct PartitionedRuleData {
 }
 
 /// One rule's cut, slice, and ordinary per-step scopes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PartitionedRule(PartitionedRuleData);
 
 impl From<PartitionedRuleData> for PartitionedRule {

@@ -1,5 +1,7 @@
 //! Per-operator locality classification for steps whose inputs are already classified.
 
+use super::interface::ClassifyServicePort;
+
 use crate::expansion::service::{bases, calls, shape};
 use crate::expansion::types::Steps;
 use crate::partition::concepts::anchors::service::{
@@ -278,17 +280,20 @@ fn classify_select(
 
 /// Classify a complete topological pass, including propagation of literal inputs.
 #[derive(Debug)]
-pub(crate) struct StepClassifier<I> {
+pub(super) struct ClassifyService<I> {
     /// Shared with the fixed-point solver.
     instruments: I,
 }
-impl<I: Instruments> StepClassifier<I> {
-    /// Bind one adapter for all passes.
-    pub(crate) const fn new(instruments: I) -> Self {
+impl<I: Instruments> ClassifyService<I> {
+    /// Bind the supplied recorder and direct collaborators.
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
+
+impl<I: Instruments> ClassifyServicePort for ClassifyService<I> {
     /// Classify every step in topological order as [`Locality::Local`] or [`Locality::Wide`].
-    pub(crate) fn classify(
+    fn classify(
         &self,
         steps: &Steps,
         mode: AnchorMode,

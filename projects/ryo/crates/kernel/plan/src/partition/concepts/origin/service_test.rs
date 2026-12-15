@@ -7,8 +7,9 @@ use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::LowerRequest;
 use crate::lower_fixture::{lower_service, single_pack};
 use crate::partition::concepts::columns::types::Locality;
+use crate::partition::concepts::origin::interface::OriginServicePort;
 use crate::partition::concepts::origin::service::{
-    NodeOrigins, axis_orientation, native_child_extent, union_demands,
+    axis_orientation, native_child_extent, union_demands,
 };
 use crate::partition::concepts::origin::types::AxisOrientation;
 use crate::partition::types::{CrossingBound, NodeDemand, RuleCut};
@@ -61,7 +62,7 @@ fn node_origin_and_axis_orientation_classify_directions_and_demands() {
         Some(ryo_relations::catalog::types::NodeExtent::Own)
     );
     let local = vec![Locality::Local; calls(&expanded.steps).len()];
-    let origin = NodeOrigins::new(Off).node_origin(
+    let origin = crate::partition::concepts::origin::factory::new(Off).node_origin(
         &expanded.steps,
         &local,
         StepNumber::from(0_usize),
@@ -130,6 +131,15 @@ emit desc subject \"file\" key(\"span\");";
 
 #[test]
 fn node_origin_cycle_guard_terminates_cleanly() {
+    let log = TestEventLog::default();
+    let point = "ryo_plan::partition::concepts::origin::service::node_origin";
+    assert_eq!(count_enters(&log.events(), point), 0);
+    check(&super::factory::new(log.clone()));
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
+}
+
+fn check(service: &impl OriginServicePort) {
     let node_shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from(String::from("id")),
         kind: CellKind::Node,
@@ -188,15 +198,13 @@ fn node_origin_cycle_guard_terminates_cleanly() {
         file_inventory: None,
     });
     let local = vec![Locality::Wide];
-    let log = TestEventLog::default();
-    let result = NodeOrigins::new(log.clone()).node_origin(
-        &steps,
-        &local,
-        StepNumber::from(0_usize),
-        ColumnNumber::from(0_u32),
+    assert_eq!(
+        service.node_origin(
+            &steps,
+            &local,
+            StepNumber::from(0_usize),
+            ColumnNumber::from(0_u32),
+        ),
+        None
     );
-    let point = "ryo_plan::partition::concepts::origin::service::node_origin";
-    assert_eq!(count_enters(&log.events(), point), 1);
-    assert_eq!(count_leaves(&log.events(), point), 1);
-    assert_eq!(result, None, "cycle guard must terminate and return None");
 }

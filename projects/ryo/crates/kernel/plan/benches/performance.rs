@@ -68,9 +68,11 @@ fn replay_core_plans(
     )?;
     suite
         .run_corpus_matrix::<suites::passes::PassesReplay<ryo_replay::RecordingKit>>(subject_dir)?;
-    suite.run_corpus_matrix::<suites::partition::PartitionReplay<ryo_replay::RecordingKit>>(
-        subject_dir,
-    )?;
+    suite
+        .run_corpus_matrix_with::<suites::partition::PartitionReplay<ryo_replay::RecordingKit>, _>(
+            subject_dir,
+            |kit| ryo_plan::factory::new(kit).partition(),
+        )?;
     suite
         .run_corpus_matrix_with::<suites::expansion::ExpansionReplay<ryo_replay::RecordingKit>, _>(
             subject_dir,
@@ -186,9 +188,7 @@ fn replay_partition_and_merge(
             ),
         )
     })?;
-    suite.run_corpus_matrix::<suites::partition::TopologicalReplay>(subject_dir)?;
-    suite.run_corpus_matrix::<suites::partition::ConfinedClassReplay>(subject_dir)?;
-    suite.run_corpus_matrix::<suites::partition::EscapedClassReplay>(subject_dir)?;
+    replay_locality(suite, subject_dir)?;
     suite.run_corpus_matrix_with::<suites::lower::BaseProjectionsReplay, _>(
         subject_dir,
         |kit| {
@@ -362,5 +362,40 @@ fn main() -> io::Result<()> {
         }
         _ => replay().map_err(io::Error::other)?,
     }
+    Ok(())
+}
+
+/// Measure topological classification and both class confinement outcomes.
+fn replay_locality(
+    suite: &mut ryo_replay::Suite,
+    subject_dir: &Path,
+) -> Result<(), ryo_replay::ReplayError> {
+    suite.run_corpus_matrix_with::<suites::partition::TopologicalReplay, _>(
+        subject_dir,
+        |kit| {
+            ryo_plan::factory::new(
+                kit.at_point("ryo_plan::partition::concepts::classify::service::classify"),
+            )
+            .partition()
+        },
+    )?;
+    suite.run_corpus_matrix_with::<suites::partition::ConfinedClassReplay, _>(
+        subject_dir,
+        |kit| {
+            ryo_plan::factory::new(
+                kit.at_point("ryo_plan::partition::concepts::subtree::service::is_local_class"),
+            )
+            .partition()
+        },
+    )?;
+    suite.run_corpus_matrix_with::<suites::partition::EscapedClassReplay, _>(
+        subject_dir,
+        |kit| {
+            ryo_plan::factory::new(
+                kit.at_point("ryo_plan::partition::concepts::subtree::service::is_local_class"),
+            )
+            .partition()
+        },
+    )?;
     Ok(())
 }

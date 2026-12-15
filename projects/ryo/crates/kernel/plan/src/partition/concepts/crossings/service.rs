@@ -1,16 +1,18 @@
 //! Rule cut construction and crossing assembly.
 
+use super::interface::CrossingsServicePort;
+use crate::partition::concepts::columns::interface::ColumnsServicePort;
+use crate::partition::concepts::demand::interface::DemandServicePort;
+use crate::partition::concepts::filters::interface::FiltersServicePort;
+
 use crate::expansion::service::{calls, emit, shape};
 use crate::expansion::types::Steps;
 use crate::lower::types::RuleEmit;
 use crate::partition::concepts::anchors::service::{all_bases_scope_only, has_unsliced_host};
 use crate::partition::concepts::anchors::types::{ScopeOnly, UnslicedHost};
-use crate::partition::concepts::columns::service::{
-    SubjectColumns, locality_at, reach_at, step_inputs_of,
-};
+use crate::partition::concepts::columns::service::{locality_at, reach_at, step_inputs_of};
 use crate::partition::concepts::columns::types::{Locality, StepReach, SubjectUse};
-use crate::partition::concepts::demand::service::{CrossingDemand, collect_ancestor_domains};
-use crate::partition::concepts::filters::service::CrossingFilters;
+use crate::partition::concepts::demand::service::collect_ancestor_domains;
 use crate::partition::types::{Crossing, CrossingBound, Cut, RuleCut};
 use instrumentation::Instruments;
 use ryo_operators::{RuleOrdinal, StepNumber, StepScope, SubjectScope};
@@ -18,30 +20,49 @@ use std::collections::BTreeSet;
 
 /// Determine the cut and the dependencies that cross the file boundary.
 #[derive(Debug)]
-pub(crate) struct RuleCuts<I> {
+pub(super) struct CrossingsService<I, Demand, Subjects, Filters> {
     /// Infer node bounds on inputs consumed across the cut.
-    demand: CrossingDemand<I>,
+    demand: Demand,
     /// Track file columns through the rule.
-    subjects: SubjectColumns<I>,
+    subjects: Subjects,
     /// Projection and key analysis for each crossing.
-    filters: CrossingFilters<I>,
+    filters: Filters,
     /// Shared with the enclosing partition service.
     instruments: I,
 }
 
-impl<I: Instruments> RuleCuts<I> {
-    /// Bind the recorder once for the lifetime of the planner.
-    pub(crate) fn new(instruments: I) -> Self {
+impl<
+    I: Instruments,
+    Demand: DemandServicePort,
+    Subjects: ColumnsServicePort,
+    Filters: FiltersServicePort,
+> CrossingsService<I, Demand, Subjects, Filters>
+{
+    /// Bind the supplied recorder and direct collaborators.
+    pub(super) const fn new(
+        instruments: I,
+        demand: Demand,
+        subjects: Subjects,
+        filters: Filters,
+    ) -> Self {
         Self {
-            demand: CrossingDemand::new(instruments.clone()),
-            subjects: SubjectColumns::new(instruments.clone()),
-            filters: CrossingFilters::new(instruments.clone()),
+            demand,
+            subjects,
+            filters,
             instruments,
         }
     }
+}
 
+impl<
+    I: Instruments,
+    Demand: DemandServicePort,
+    Subjects: ColumnsServicePort,
+    Filters: FiltersServicePort,
+> CrossingsServicePort for CrossingsService<I, Demand, Subjects, Filters>
+{
     /// Compute `RuleCut::{FileLocal, ProjectOnly, Split}` and all crossings for one rule.
-    pub(crate) fn compute_rule_cut(
+    fn compute_rule_cut(
         &self,
         steps: &Steps,
         rule: RuleOrdinal,

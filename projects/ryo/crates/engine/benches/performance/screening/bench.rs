@@ -29,7 +29,6 @@ use ryo_table::{
 };
 
 use ryo_plan::lower::types::LowerParts;
-use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 
@@ -101,7 +100,7 @@ pub(crate) fn build_lower() -> impl ryo_plan::lower::interface::LowerServicePort
         ))
         .typing(),
         passes: PassesService::new(Off),
-        partition: PartitionService::new(Off),
+        partition: ryo_plan::factory::new(Off).partition(),
         instruments: Off,
     })
     .lower()

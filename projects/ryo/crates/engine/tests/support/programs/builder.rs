@@ -9,7 +9,6 @@ use ryo_operators::{
     StepScope,
 };
 use ryo_plan::lower::types::LowerParts;
-use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
@@ -104,7 +103,7 @@ where
         ))
         .typing(),
         passes: PassesService::new(Off),
-        partition: PartitionService::new(Off),
+        partition: ryo_plan::factory::new(Off).partition(),
         instruments,
     })
     .lower()

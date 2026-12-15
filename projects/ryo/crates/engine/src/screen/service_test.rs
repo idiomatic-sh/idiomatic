@@ -61,7 +61,6 @@ use ryo_operators::{
     SelectedColumns, SourceAlias, StepNumber, StepScope, StopsService, TextCarriage, WithheldInput,
 };
 use ryo_plan::lower::types::LowerParts;
-use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
@@ -762,7 +761,7 @@ fn lower_service(instruments: Off) -> impl ryo_plan::lower::interface::LowerServ
         ))
         .typing(),
         passes: PassesService::new(Off),
-        partition: PartitionService::new(Off),
+        partition: ryo_plan::factory::new(Off).partition(),
         instruments,
     })
     .lower()

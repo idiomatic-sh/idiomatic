@@ -4,7 +4,6 @@ use crate::cases::{TestEventLog, TestSyntaxEnv, grammar};
 use crate::lower::interface::CanonicalServicePort;
 use crate::lower::types::LowerParts;
 use crate::lower::types::{PackPrograms, PackRule, RuleContext, RuleId, RuleRole, WrittenText};
-use crate::partition::service::PartitionService;
 use crate::passes::service::PassesService;
 use crate::typing::types::{ClosedWordSet, NativeEdges, TypedStep, TypingState};
 use instrumentation::{Instruments, Off};
@@ -72,7 +71,7 @@ where
     I: Instruments,
     N: CanonicalServicePort + Clone + Send + Sync,
     P: crate::passes::interface::Passes,
-    R: crate::partition::interface::Partition,
+    R: crate::partition::interface::PartitionServicePort,
 {
     crate::factory::new(lower_parts(kit, normalization, passes, partition)).lower()
 }
@@ -96,7 +95,7 @@ where
     I: Instruments,
     N: CanonicalServicePort + Clone + Send + Sync,
     P: crate::passes::interface::Passes,
-    R: crate::partition::interface::Partition,
+    R: crate::partition::interface::PartitionServicePort,
 {
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     LowerParts {
@@ -129,7 +128,7 @@ pub(crate) fn lower_service() -> impl crate::lower::interface::LowerServicePort 
         Off,
         crate::factory::new(&Off).canonical(),
         PassesService::new(Off),
-        PartitionService::new(Off),
+        crate::factory::new(Off).partition(),
     )
 }
 
@@ -141,7 +140,7 @@ pub(crate) fn recording_lower_service(
         log.clone(),
         crate::factory::new(log).canonical(),
         PassesService::new(log.clone()),
-        PartitionService::new(log.clone()),
+        crate::factory::new(log.clone()).partition(),
     )
 }
 

@@ -1,5 +1,7 @@
 //! Shared column lookup, step indexing, and select expression resolution helpers.
 
+use super::interface::ColumnsServicePort;
+
 use crate::expansion::service::{calls, emit, shape};
 use crate::expansion::types::Steps;
 use crate::lower::types::RuleEmit;
@@ -255,18 +257,21 @@ fn observe_subject(state: &mut SubjectUse, column: Option<ColumnNumber>) {
 
 /// Resolve which crossing columns preserve the file subject.
 #[derive(Debug)]
-pub(crate) struct SubjectColumns<I> {
+pub(super) struct ColumnsService<I> {
     /// Shared with the enclosing rule cut.
     instruments: I,
 }
 
-impl<I: Instruments> SubjectColumns<I> {
-    /// Bind the planner's instrumentation.
-    pub(crate) const fn new(instruments: I) -> Self {
+impl<I: Instruments> ColumnsService<I> {
+    /// Bind the supplied recorder and direct collaborators.
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
+
+impl<I: Instruments> ColumnsServicePort for ColumnsService<I> {
     /// Propagate final file-subject column backward to crossing inputs.
-    pub(crate) fn compute_subject_scopes(
+    fn compute_subject_scopes(
         &self,
         steps: &Steps,
         rule: RuleOrdinal,

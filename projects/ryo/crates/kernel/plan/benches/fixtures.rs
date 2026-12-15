@@ -6,7 +6,6 @@ use ryo_operators::{
 };
 use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::lower::types::LowerParts;
-use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
     ArgKey, ArgKeyRef, ArgumentsService, BuildOperatorCall as _, BuildTextCall as _,
@@ -152,7 +151,7 @@ where
         ))
         .typing(),
         passes: PassesService::new(kit.clone()),
-        partition: PartitionService::new(kit.clone()),
+        partition: ryo_plan::factory::new(kit.clone()).partition(),
         instruments: kit,
     })
     .lower()
