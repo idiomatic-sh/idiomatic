@@ -2,7 +2,7 @@
 //! `LanguageRegistrations`, and single-probe memory enforcement.
 
 use super::super::types::LanguageRegistrations;
-use super::composition::{LintEntryService, SdkCheckEnv, SdkLowerEnv, build_runner_with_memory};
+use super::composition::{LintEntryService, build_runner_with_memory};
 use super::connections::{connect, host_parallelism};
 use super::headings::{SdkHeadings, SdkRefusal, collect_named_declarations};
 use super::interface::LintEntryServicePort as _;
@@ -27,10 +27,7 @@ use ryo_language::{
     SyntaxCompleteness, TextBytes, TextCarriage, TreeRead, UnknownName, WalkError, WalkKinds,
     WalkRequest, WalkVocabulary,
 };
-use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::lower::types::LowerParts;
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
+use ryo_operators::CompareService;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::outbound::memory::errors::MemoryError;
 use ryo_query::outbound::memory::types::MemoryFailure;
@@ -42,12 +39,12 @@ use ryo_query::{
     SchedulerError, SchedulerOutboundPort, SourceLanguage, WorkerCount,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, catalog::types::Provenance, cells::types::FileId,
+    DescriptionService, catalog::types::Provenance, cells::types::FileId,
     description::interface::Description as _,
 };
 use ryo_ryoql::{
-    Attribution, ByteOffset, CheckService, QueryOrigin, QuerySourceId, QuerySpan, QueryText,
-    QueryTrace, QueryTraceSite, QueryView, RefusalMessage, RefusedKind, RefusedQuery, RyoQlQuery,
+    Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryText, QueryTrace,
+    QueryTraceSite, QueryView, RefusalMessage, RefusedKind, RefusedQuery, RyoQlQuery,
 };
 use ryo_table::table::types::{CellKind, Count};
 use ryo_tree::tree_read::types::FieldCode;
@@ -899,53 +896,11 @@ fn check_refusal_mapping_spec_parity() -> RunVerdict {
 /// Checks `SdkHeadings` judges with an empty kind vocabulary and refuses conflicting named schemas.
 fn check_headings_spec_parity() -> RunVerdict {
     let kit = InstrumentsOff;
-    let syntax = SharedSyntax(Arc::new(super::composition::build_syntax(kit)));
-    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit);
-    let check = SharedCheck(Arc::new(CheckService::<SdkCheckEnv<InstrumentsOff>>::new(
-        syntax,
-        CatalogService,
-        operators.clone(),
-        ryo_ryoql::ConditionSitesService::new(kit),
-        ryo_ryoql::ObservationInputsService::new(kit),
-        ryo_ryoql::ValidationService::new(CatalogService, operators.clone(), kit),
-        kit,
-    )));
-    let lower = SharedLower(Arc::new(
-        ryo_plan::factory::new(LowerParts {
-            sessions: SdkLowerEnv {
-                catalog: CatalogService,
-                operators: operators.clone(),
-                instruments: kit,
-            },
-            expand: {
-                let arguments = ryo_plan::ArgumentsService::new(kit);
-                let parsers = ryo_plan::ParsersService::new(arguments.clone(), kit);
-                let text = ryo_plan::TextOpsService::new(arguments.clone(), parsers.clone(), kit);
-                let calls = ryo_plan::OperatorsService::new(arguments.clone(), parsers, text, kit);
-                ryo_plan::ExpansionService::new(
-                    CatalogService,
-                    operators.clone(),
-                    arguments,
-                    calls,
-                    kit,
-                )
-            },
-            kind_check: ryo_plan::KindCheckService::new(
-                CatalogService,
-                CompareService::new(ryo_operators::FunctionItems::all(), kit),
-                kit,
-            ),
-            typing: ryo_plan::factory::new((
-                ryo_relations::factory::new(kit),
-                ryo_plan::factory::new(kit).sessions(),
-            ))
-            .typing(),
-            passes: PassesService::new(kit),
-            partition: PartitionService::new(kit),
-            instruments: kit,
-        })
-        .lower(),
-    ));
+    let syntax = SharedSyntax(Arc::new(crate::factory::syntax(kit)));
+    let operators = crate::factory::operator_catalog(kit);
+    let check = SharedCheck(Arc::new(crate::factory::checker(syntax, &operators, kit)));
+    let compare = CompareService::new(ryo_operators::FunctionItems::all(), kit);
+    let lower = SharedLower(Arc::new(crate::factory::lowering(&operators, compare, kit)));
     let headings = SdkHeadings::new(check, lower, Vec::new());
     let unknown_kind_query = RyoQlQuery::try_from(QueryText::from(String::from(
         "let bad = select file, span from \"syntax-tree\" where kind = \"nonexistent-kind\";\nemit bad subject \"file\" key(\"span\");",
@@ -1708,7 +1663,7 @@ fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
 fn subject(case: RunCase) -> Result<RunVerdict, RunCaseError> {
     match case {
         RunCase::Grammar => {
-            crate::cases::check_grammar(super::composition::build_syntax);
+            crate::cases::check_grammar(crate::factory::syntax);
             Ok(RunVerdict::Grammar)
         }
         RunCase::SendSyncPoolSizingAndEmptyLint => Ok(check_send_sync_pool_sizing_and_empty_lint()),

@@ -142,5 +142,7 @@ pub use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 /// Returns the canonical RyoQL catalog spelling for `name`.
 #[must_use = "inspect or display the returned operator spelling"]
 pub fn operator_word(name: OperatorName) -> OperatorWord<'static> {
-    validate::composition::build_operator_word(name)
+    use ryo_operators::OperatorCatalog as _;
+    ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InstrumentsOff)
+        .word(name)
 }

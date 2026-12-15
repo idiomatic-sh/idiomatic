@@ -23,7 +23,9 @@ use super::types::{Linter, Runner, WorkerPool};
 use crate::domain::cache::types::{InProcessStore, KeptRun, SharedKeptRun};
 use crate::domain::capacity::types::ClosedSpreadScheduler;
 use crate::domain::language::types::WorkerFactories;
-use crate::domain::wiring::types::{SdkSyntaxEnv, SharedCheck, SharedLower, SharedSyntax};
+use crate::domain::wiring::types::{
+    SdkCheckEnv, SdkSyntaxEnv, SharedCheck, SharedLower, SharedSyntax,
+};
 use core::marker::PhantomData;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, Off as InstrumentsOff, PointName,
@@ -50,9 +52,6 @@ use ryo_operators::{
 use ryo_operators::{
     prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
 };
-use ryo_plan::lower::types::LowerParts;
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
 use ryo_plan::{lower::interface::LowerServicePort, lower::types::BindingNumber};
 use ryo_programs::bind::interface::BindServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
@@ -78,7 +77,7 @@ use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     description::types::{HostedRelation, KindVocabularies},
 };
-use ryo_ryoql::{CheckEnv, CheckService, RyoQlQuery, RyoQlSyntaxService};
+use ryo_ryoql::{CheckService, RyoQlQuery, RyoQlSyntaxService};
 use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort;
@@ -1289,11 +1288,10 @@ impl<K: Instruments> RunComposer<K> {
         let dictionaries = &workers.dictionaries;
         let prefix =
             ryo_operators::factory::new(self.kit.clone(), workers.trees.lookup().clone()).prefix();
-        let syntax = SharedSyntax(Arc::new(build_syntax(self.kit.clone())));
-        let operator_items = ryo_operators::OperatorItems::all();
+        let syntax = SharedSyntax(Arc::new(crate::factory::syntax(self.kit.clone())));
         let function_items = ryo_operators::FunctionItems::all();
         let compare = CompareService::new(function_items.clone(), self.kit.clone());
-        let operators = OperatorCatalogService::new(operator_items, self.kit.clone());
+        let operators = crate::factory::operator_catalog(self.kit.clone());
         let kernels = KernelsService::new(
             &operators,
             compare.clone(),
@@ -1303,59 +1301,14 @@ impl<K: Instruments> RunComposer<K> {
         let stops = StopsService::new(function_items, prefix, self.kit.clone());
         let run = RunService::new(kernels.clone(), stops, self.kit.clone());
         let prepare = PrepareService::new(kernels, dictionaries.clone(), self.kit.clone());
-        let lower = SharedLower(Arc::new(
-            ryo_plan::factory::new(LowerParts {
-                sessions: SdkLowerEnv {
-                    catalog: CatalogService,
-                    operators: operators.clone(),
-                    instruments: self.kit.clone(),
-                },
-                expand: {
-                    let arguments = ryo_plan::ArgumentsService::new(self.kit.clone());
-                    let parsers =
-                        ryo_plan::ParsersService::new(arguments.clone(), self.kit.clone());
-                    let text = ryo_plan::TextOpsService::new(
-                        arguments.clone(),
-                        parsers.clone(),
-                        self.kit.clone(),
-                    );
-                    let calls = ryo_plan::OperatorsService::new(
-                        arguments.clone(),
-                        parsers,
-                        text,
-                        self.kit.clone(),
-                    );
-                    ryo_plan::ExpansionService::new(
-                        CatalogService,
-                        operators.clone(),
-                        arguments,
-                        calls,
-                        self.kit.clone(),
-                    )
-                },
-                kind_check: ryo_plan::KindCheckService::new(
-                    CatalogService,
-                    compare.clone(),
-                    self.kit.clone(),
-                ),
-                typing: ryo_plan::factory::new((
-                    ryo_relations::factory::new(self.kit.clone()),
-                    ryo_plan::factory::new(self.kit.clone()).sessions(),
-                ))
-                .typing(),
-                passes: PassesService::new(self.kit.clone()),
-                partition: PartitionService::new(self.kit.clone()),
-                instruments: self.kit.clone(),
-            })
-            .lower(),
-        ));
-        let check = SharedCheck(Arc::new(CheckService::<SdkCheckEnv<K>>::new(
+        let lower = SharedLower(Arc::new(crate::factory::lowering(
+            &operators,
+            compare.clone(),
+            self.kit.clone(),
+        )));
+        let check = SharedCheck(Arc::new(crate::factory::checker(
             syntax.clone(),
-            CatalogService,
-            operators.clone(),
-            ryo_ryoql::ConditionSitesService::new(self.kit.clone()),
-            ryo_ryoql::ObservationInputsService::new(self.kit.clone()),
-            ryo_ryoql::ValidationService::new(CatalogService, operators.clone(), self.kit.clone()),
+            &operators,
             self.kit.clone(),
         )));
         let screen = SharedScreen(Arc::new(ScreenService::<SdkScreenEnv<K, Words>>::new(
@@ -1981,85 +1934,8 @@ where
     )
 }
 
-impl<K: Instruments> ryo_ryoql::RyoQlSyntaxEnv for SdkSyntaxEnv<K> {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
-            Self::Instruments,
-        >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
-        Self::Instruments,
-    >;
-    type Instruments = K;
-}
-
-/// Bind the run command's document reader to its recorder.
-pub(super) fn build_syntax<I>(kit: I) -> RyoQlSyntaxService<SdkSyntaxEnv<I>>
-where
-    I: Instruments,
-{
-    RyoQlSyntaxService::<SdkSyntaxEnv<I>>::new(
-        ryo_ryoql::ProgramTextService::new(
-            ryo_ryoql::ProgramLineService::new(
-                ryo_ryoql::QuerySyntaxService::new(
-                    ryo_ryoql::QueryTokensService::new(kit.clone()),
-                    kit.clone(),
-                ),
-                ryo_ryoql::QueryTokensService::new(kit.clone()),
-                kit.clone(),
-            ),
-            ryo_ryoql::ProgramIdentityService::new(kit.clone()),
-            kit.clone(),
-        ),
-        kit,
-    )
-}
-
-/// Static merge session binding plan lowering collaborators and kit `K`.
-#[derive(Debug)]
-pub(super) struct SdkLowerEnv<K> {
-    /// Source of relation descriptions.
-    pub(crate) catalog: CatalogService,
-    /// Operators available for logical merging.
-    pub(crate) operators: OperatorCatalogService<K>,
-    /// Recorder for merge and normalization.
-    pub(crate) instruments: K,
-}
-
-impl<K: Instruments> ryo_plan::lower::interface::MergeSessionsServicePort for SdkLowerEnv<K> {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
-        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
-        ryo_plan::factory::new((
-            &self.catalog,
-            &self.operators,
-            &self.instruments,
-            normalization,
-        ))
-        .merge()
-    }
-}
-
 /// Heading checks share the same checker and lowering graph as the run.
 type RunHeadings<K, L> = SdkHeadings<SharedCheck<CheckService<SdkCheckEnv<K>>>, SharedLower<L>>;
-
-/// Static [`CheckEnv`] binding shared syntax, relation catalog, operator catalog, and kit `K`.
-#[derive(Debug)]
-pub(super) struct SdkCheckEnv<K>(PhantomData<K>);
-
-impl<K: Instruments> CheckEnv for SdkCheckEnv<K> {
-    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
-    type Validation =
-        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
-    type Syntax = SharedSyntax<RyoQlSyntaxService<SdkSyntaxEnv<K>>>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<K>;
-    type Instruments = K;
-}
 
 /// Destinations retained by a reusable query between invocations.
 struct QueryOutputs<C, R> {

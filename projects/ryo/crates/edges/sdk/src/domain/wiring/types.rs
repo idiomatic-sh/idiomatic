@@ -119,6 +119,10 @@ impl<T: LowerServicePort> LowerServicePort for SharedLower<T> {
     }
 }
 
-/// The SDK run composition module selects this grammar for program loading and checking.
+/// The SDK selects this grammar for program loading and checking.
 #[derive(Debug)]
 pub(crate) struct SdkSyntaxEnv<K>(PhantomData<K>);
+
+/// Shared SDK choices for syntax, relation and operator catalogs, and measurements.
+#[derive(Debug)]
+pub(crate) struct SdkCheckEnv<K>(PhantomData<K>);

@@ -157,7 +157,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
     match input {
         ValidateInput::Grammar => {
-            crate::cases::check_grammar(super::composition::build_syntax);
+            crate::cases::check_grammar(crate::factory::syntax);
             Ok(ValidateVerdict::Grammar)
         }
         ValidateInput::OperatorWord => {

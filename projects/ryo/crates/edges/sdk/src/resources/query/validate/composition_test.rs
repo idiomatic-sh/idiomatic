@@ -1,6 +1,5 @@
 //! Substitute the validator without changing the SDK entry or the request.
 
-use super::composition::QueryValidateParts;
 use super::interface::ValidateEntryServicePort as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
@@ -50,21 +49,40 @@ impl Instruments for DispatchLog {
     fn outcome(&self, _: PointName, _: OutcomeName) {}
 }
 
-type Input = ScriptedValidation;
+struct Fixture<W> {
+    workflow: W,
+    instruments: DispatchLog,
+    request: ValidateRequest,
+}
+
+type Input = Fixture<ScriptedValidation>;
 type Value = u64;
 type Failure = ValidateError;
+
+fn fixture(steps: StepCount) -> Input {
+    Input {
+        workflow: ScriptedValidation(steps),
+        instruments: DispatchLog::default(),
+        request: ValidateRequest {
+            text: query(),
+            hosted: Vec::new(),
+            observations: Vec::new(),
+            named: Vec::new(),
+        },
+    }
+}
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("the SDK uses the supplied validator"),
         word: Word::Succeeds,
-        input: || ScriptedValidation(StepCount::from(3_u64)),
+        input: || fixture(StepCount::from(3_u64)),
         expect: Expect::Value(3),
     },
     Case {
         name: CaseName("a replacement validator changes the same request's result"),
         word: Word::Succeeds,
-        input: || ScriptedValidation(StepCount::from(7_u64)),
+        input: || fixture(StepCount::from(7_u64)),
         expect: Expect::Value(7),
     },
 ];
@@ -74,18 +92,9 @@ fn query() -> RyoQlQuery {
 }
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    let log = DispatchLog::default();
-    let parts = QueryValidateParts {
-        workflow: input,
-        instruments: log.clone(),
-    };
-    let entry = super::composition::compose(parts, super::factory::new);
-    let report = entry.validate(ValidateRequest {
-        text: query(),
-        hosted: Vec::new(),
-        observations: Vec::new(),
-        named: Vec::new(),
-    })?;
+    let log = input.instruments.clone();
+    let entry = super::composition::build(input.workflow, input.instruments);
+    let report = entry.validate(input.request)?;
     assert_eq!(
         *log.0.lock().unwrap_or_else(PoisonError::into_inner),
         ["sdk.validate.dispatch"]

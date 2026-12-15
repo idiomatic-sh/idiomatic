@@ -1,10 +1,19 @@
-//! Bind a caller-selected validation workflow to the SDK.
+//! Bind caller-selected workflows and assemble the registered SDK query services.
 
+use crate::domain::wiring::types::{SdkCheckEnv, SdkSyntaxEnv, SharedSyntax};
 use crate::query::{InstrumentsOff, LanguageRegistrations, Validator};
 use crate::resources::query::validate::composition;
 use crate::resources::query::validate::interface::ValidateEntryServicePort;
 use instrumentation::Instruments;
+use ryo_language::{LanguagePortService, Languages};
+use ryo_operators::{CompareService, OperatorCatalogService};
+use ryo_plan::lower::types::LowerParts;
+use ryo_plan::partition::service::PartitionService;
+use ryo_plan::passes::service::PassesService;
+use ryo_relations::CatalogService;
+use ryo_ryoql::{CheckEnv, CheckService, RyoQlSyntaxEnv, RyoQlSyntaxService};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
+use std::sync::Arc;
 
 /// Build a reusable validation entry. Each request passes the SDK schema before
 /// the supplied recorder measures dispatch to the selected workflow.
@@ -49,9 +58,166 @@ impl Validator<()> {
     where
         I: Instruments,
     {
-        let parts = composition::build_registered(languages);
+        let kit = languages.kit;
+        let syntax = SharedSyntax(Arc::new(syntax(kit.clone())));
+        let operators = operator_catalog(kit.clone());
+        let check = checker(syntax, &operators, kit.clone());
+        let compare = CompareService::new(ryo_operators::FunctionItems::all(), kit.clone());
+        let lower = lowering(&operators, compare, kit.clone());
+        let workflow = ryo_validate::factory::new(
+            check,
+            lower,
+            LanguagePortService::new(Languages(languages.connections), kit.clone()),
+            kit.clone(),
+        );
         Validator {
-            inner: new(parts.workflow, parts.instruments),
+            inner: new(workflow, kit),
         }
     }
+}
+
+impl<I: Instruments> RyoQlSyntaxEnv for SdkSyntaxEnv<I> {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
+    type Instruments = I;
+}
+
+impl<I: Instruments> CheckEnv for SdkCheckEnv<I> {
+    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
+    type Validation =
+        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
+    type Syntax = SharedSyntax<RyoQlSyntaxService<SdkSyntaxEnv<I>>>;
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<I>;
+    type Instruments = I;
+}
+
+/// Bind the SDK's RyoQL document reader to its recorder.
+pub(crate) fn syntax<I>(kit: I) -> RyoQlSyntaxService<SdkSyntaxEnv<I>>
+where
+    I: Instruments,
+{
+    RyoQlSyntaxService::<SdkSyntaxEnv<I>>::new(
+        ryo_ryoql::ProgramTextService::new(
+            ryo_ryoql::ProgramLineService::new(
+                ryo_ryoql::QuerySyntaxService::new(
+                    ryo_ryoql::QueryTokensService::new(kit.clone()),
+                    kit.clone(),
+                ),
+                ryo_ryoql::QueryTokensService::new(kit.clone()),
+                kit.clone(),
+            ),
+            ryo_ryoql::ProgramIdentityService::new(kit.clone()),
+            kit.clone(),
+        ),
+        kit,
+    )
+}
+
+/// Static merge session binding plan lowering collaborators and kit `K`.
+#[derive(Debug)]
+struct MergeSessionsService<K> {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<K>,
+    /// Recorder for merge and normalization.
+    instruments: K,
+}
+
+impl<K: Instruments> ryo_plan::lower::interface::MergeSessionsServicePort
+    for MergeSessionsService<K>
+{
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
+}
+
+/// Resolve operator names from the same catalog used for checking and lowering.
+pub(crate) fn operator_catalog<I>(kit: I) -> OperatorCatalogService<I>
+where
+    I: Instruments,
+{
+    OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit)
+}
+
+/// Wire checking to the selected document reader and operator catalog.
+pub(crate) fn checker<I>(
+    syntax: SharedSyntax<RyoQlSyntaxService<SdkSyntaxEnv<I>>>,
+    operators: &OperatorCatalogService<I>,
+    kit: I,
+) -> CheckService<SdkCheckEnv<I>>
+where
+    I: Instruments,
+{
+    CheckService::<SdkCheckEnv<I>>::new(
+        syntax,
+        CatalogService,
+        operators.clone(),
+        ryo_ryoql::ConditionSitesService::new(kit.clone()),
+        ryo_ryoql::ObservationInputsService::new(kit.clone()),
+        ryo_ryoql::ValidationService::new(CatalogService, operators.clone(), kit.clone()),
+        kit,
+    )
+}
+
+/// Bind lowering once to the query's operators, comparisons and recorder.
+pub(crate) fn lowering<I>(
+    operators: &OperatorCatalogService<I>,
+    compare: CompareService<I>,
+    kit: I,
+) -> impl ryo_plan::lower::interface::LowerServicePort + use<I>
+where
+    I: Instruments,
+{
+    ryo_plan::factory::new(LowerParts {
+        sessions: MergeSessionsService {
+            catalog: CatalogService,
+            operators: operators.clone(),
+            instruments: kit.clone(),
+        },
+        expand: {
+            let arguments = ryo_plan::ArgumentsService::new(kit.clone());
+            let parsers = ryo_plan::ParsersService::new(arguments.clone(), kit.clone());
+            let text =
+                ryo_plan::TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
+            let calls =
+                ryo_plan::OperatorsService::new(arguments.clone(), parsers, text, kit.clone());
+            ryo_plan::ExpansionService::new(
+                CatalogService,
+                operators.clone(),
+                arguments,
+                calls,
+                kit.clone(),
+            )
+        },
+        kind_check: ryo_plan::KindCheckService::new(CatalogService, compare, kit.clone()),
+        typing: ryo_plan::factory::new((
+            ryo_relations::factory::new(kit.clone()),
+            ryo_plan::factory::new(kit.clone()).sessions(),
+        ))
+        .typing(),
+        passes: PassesService::new(kit.clone()),
+        partition: PartitionService::new(kit.clone()),
+        instruments: kit,
+    })
+    .lower()
 }
