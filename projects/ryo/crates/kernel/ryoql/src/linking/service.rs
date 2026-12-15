@@ -15,19 +15,17 @@ pub(crate) fn source_id(
     source: &QuerySourceId,
     import: &ImportDeclaration,
 ) -> Result<QuerySourceId, LinkingError> {
-    let module = import.module.as_ref();
-    if module.trim().is_empty() {
-        let error = crate::ryo_ql_syntax::errors::QueryBundleError::BlankSourceId;
-        return Err(located(
-            source,
-            import.span,
-            &[],
-            format!("invalid module id: {error}"),
-        ));
-    }
-    Ok(QuerySourceId::from(
-        crate::query_tokens::types::QueryView::from(module),
-    ))
+    let module = crate::query_tokens::types::QueryView::from(import.module.as_ref());
+    crate::ryo_ql_syntax::schema::CheckedSourceId::try_from(module)
+        .map(|id| id.0)
+        .map_err(|error| {
+            located(
+                source,
+                import.span,
+                &[],
+                format!("invalid module id: {error}"),
+            )
+        })
 }
 
 /// Records one source-to-target import location in a diagnostic trace.
