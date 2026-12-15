@@ -58,11 +58,7 @@ fn table(shape: &Shape, edges: &[[u64; 3]]) -> TestTable {
     )
 }
 fn output(
-    work: &mut Work<
-        impl TreeReadServicePort,
-        impl InternServicePort,
-        impl RunServicePort<Store> + RunServicePort<Store<true>>,
-    >,
+    work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     match test_worker::execute(work)? {
         NodeTable::Materialized(table) => Ok(table.rows_as_words()),
@@ -160,7 +156,7 @@ pub(in crate::run::service_test) fn joined(
     Work<
         impl TreeReadServicePort + use<>,
         impl InternServicePort + use<>,
-        impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
+        impl RunServicePort<Store> + use<>,
     >,
     OperatorFault,
 > {
@@ -222,6 +218,7 @@ fn succeeds() -> Result<(), OperatorFault> {
         let mut run = joined(&edges, &edges, residual, false)?;
         let seeded = output(&mut run)?;
         let NodeTable::Materialized(traced) = crate::test_dispatch::execute_with_driver_cursors(
+            Off,
             joined(&edges, &edges, residual, false)?,
         )?
         else {

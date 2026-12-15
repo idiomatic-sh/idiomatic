@@ -110,7 +110,8 @@ fn projected_file_and_span_reads_preserve_duplicate_drivers_and_exact_endpoints(
         let _tree = writer.finished();
         work.input.extent = NativeExtent::Whole;
         let NodeTable::Materialized(answer) =
-            crate::test_dispatch::execute_with_driver_cursors(work).expect("joined")
+            crate::test_dispatch::execute_with_driver_cursors(recorder.clone(), work)
+                .expect("joined")
         else {
             panic!("no result")
         };

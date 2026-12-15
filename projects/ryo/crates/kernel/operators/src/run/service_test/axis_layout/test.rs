@@ -58,7 +58,7 @@ fn prepared(
 ) -> Work<
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
+    impl RunServicePort<Store> + use<>,
 > {
     let fixture_words = ryo_symbols::factory::new(Off);
     let shape = Shape::from(
@@ -166,11 +166,7 @@ fn empty_graph() -> Vec<Step> {
     ]
 }
 fn shape(
-    work: &Work<
-        impl TreeReadServicePort,
-        impl InternServicePort,
-        impl RunServicePort<Store> + RunServicePort<Store<true>>,
-    >,
+    work: &Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
     n: u32,
 ) -> Vec<CellKind> {
     crate::prepare::service::shape(&work.plan, n.into())

@@ -252,11 +252,7 @@ pub(crate) fn restore<Tree, I, Words, Inputs>(
     tables: Vec<TestTable>,
     kit: I,
 ) -> Result<
-    Work<
-        Tree,
-        Words,
-        impl RunServicePort<Store> + RunServicePort<Store<true>> + use<Tree, I, Words, Inputs>,
-    >,
+    Work<Tree, Words, impl RunServicePort<Store> + use<Tree, I, Words, Inputs>>,
     OperatorFault,
 >
 where
@@ -283,14 +279,7 @@ pub(crate) fn restore_graph<'plan, Tree, I, Words>(
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-) -> Result<
-    Work<
-        Tree,
-        Words,
-        impl RunServicePort<Store> + RunServicePort<Store<true>> + use<Tree, I, Words>,
-    >,
-    OperatorFault,
->
+) -> Result<Work<Tree, Words, impl RunServicePort<Store> + use<Tree, I, Words>>, OperatorFault>
 where
     Tree: TreeReadServicePort,
     I: Instruments,
@@ -308,14 +297,7 @@ pub(crate) fn using_dictionary<'plan, Tree, I, Words>(
     tables: Vec<TestTable>,
     kit: I,
     dictionary: Dictionary,
-) -> Result<
-    Work<
-        Tree,
-        Words,
-        impl RunServicePort<Store> + RunServicePort<Store<true>> + use<Tree, I, Words>,
-    >,
-    OperatorFault,
->
+) -> Result<Work<Tree, Words, impl RunServicePort<Store> + use<Tree, I, Words>>, OperatorFault>
 where
     Tree: TreeReadServicePort,
     I: Instruments,
@@ -342,13 +324,7 @@ pub(crate) fn using_dictionary_bound<'plan, Tree, I, Words, Prefix>(
     kit: I,
     dictionary: Dictionary,
 ) -> Result<
-    Work<
-        Tree,
-        Words,
-        impl RunServicePort<Store, Prefix = Prefix>
-        + RunServicePort<Store<true>, Prefix = Prefix>
-        + use<Tree, I, Words, Prefix>,
-    >,
+    Work<Tree, Words, impl RunServicePort<Store, Prefix = Prefix> + use<Tree, I, Words, Prefix>>,
     OperatorFault,
 >
 where
@@ -381,9 +357,7 @@ pub(crate) fn with_selection<'plan, Tree, I, Fns, Words, Prefix>(
     Work<
         Tree,
         Words,
-        impl RunServicePort<Store, Prefix = Prefix>
-        + RunServicePort<Store<true>, Prefix = Prefix>
-        + use<Tree, I, Words, Prefix, Fns>,
+        impl RunServicePort<Store, Prefix = Prefix> + use<Tree, I, Words, Prefix, Fns>,
     >,
     OperatorFault,
 >
@@ -401,9 +375,10 @@ where
         dictionaries.clone(),
         kit.clone(),
     );
-    let driver = ops::run::factory::new::<Store, Store<true>, _, _, _>(
+    let driver = ops::run::factory::new(
         kernels.clone(),
         StopsService::new(items, prefix, kit.clone()),
+        Store::<false>::default(),
         kit.clone(),
     );
     with_driver(
@@ -495,9 +470,8 @@ where
     )
     .prepare(&logical, &[], context.symbols())?;
     Ok(Work {
-        driver,
+        worker: driver,
         plan,
-        worker: FileBuffers::from(Store::<false>::default()),
         input: Inputs {
             tables,
             hosted: Vec::new(),
@@ -516,10 +490,8 @@ where
 }
 /// Prepared graph, physical worker and file inputs for a single invocation.
 pub(crate) struct Work<Tree, Words, D> {
-    /// Execution services built with the caller’s observer.
-    pub driver: D,
-    /// Retained file-local tables and intermediate results.
-    pub worker: FileBuffers<Store>,
+    /// Worker with its bound table store, execution policy and retained frame.
+    pub worker: D,
     /// Compiled logical program.
     pub plan: PreparedProgram,
     /// Physical sources visible to this invocation.
@@ -550,13 +522,8 @@ where
     D: RunServicePort<Store>,
     Words: InternServicePort,
 {
-    work.driver.run(
-        &work.plan,
-        node,
-        &mut work.worker,
-        &mut work.input,
-        &mut work.context,
-    )?;
+    work.worker
+        .run(&work.plan, node, &mut work.input, &mut work.context)?;
     Ok(work.worker.table(node))
 }
 

@@ -72,7 +72,7 @@ fn projections(
 ) -> Work<
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
+    impl RunServicePort<Store> + use<>,
 > {
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("entity").into(),

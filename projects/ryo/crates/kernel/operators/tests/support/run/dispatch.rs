@@ -6,8 +6,8 @@ use crate::{
     OperatorFault, PlanInput, PlanInputs, PlanNodeId, PreparedProgram, Resources, ScalarFamily,
     StopAnswer, Stops, UnionArguments,
 };
-use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, Off};
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::interface::WorkerFrameServicePort as _;
@@ -200,24 +200,15 @@ pub(crate) fn verify_worker_switches(qualification: &str) {
 /// Run the restored public plan with physical table tracing enabled. The driver
 /// must be opened through the table port and read through its borrowed cursors.
 pub(crate) fn execute_with_driver_cursors(
-    work: Work<
-        impl TreeReadServicePort,
-        impl InternServicePort,
-        impl RunServicePort<Store> + RunServicePort<Store<true>>,
-    >,
+    kit: impl Instruments,
+    work: Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
 ) -> Result<NodeTable<TestTable>, OperatorFault> {
     let address = Arc::as_ptr(work.input.tables[0].as_ref()).addr();
-    let mut buffers = FileBuffers::from(Store::<true>::default());
+    let mut buffers = traced(&work.worker, kit);
     let mut input = Inputs::<_, true>::from(work.input);
     let mut context = work.context;
     let _old = PORTS.replace(Some(Vec::new()));
-    let result = work.driver.run(
-        &work.plan,
-        work.node,
-        &mut buffers,
-        &mut input,
-        &mut context,
-    );
+    let result = buffers.run(&work.plan, work.node, &mut input, &mut context);
     let calls = PORTS.take().expect("started physical reader trace");
     result?;
     assert!(
@@ -255,4 +246,21 @@ impl<S: WorkerTablesServicePort, Prefix: PrefixServicePort> Stops<S> for Proceed
     {
         StopAnswer::Proceed
     }
+}
+
+/// Keep the selected prefix lookup while tracing a fresh store's physical reads.
+pub(crate) fn traced<I>(
+    worker: &impl RunServicePort<Store>,
+    kit: I,
+) -> impl RunServicePort<Store<true>>
+where
+    I: Instruments,
+{
+    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let stops = crate::stops::service::StopsService::new(
+        FunctionItems::all(),
+        worker.prefix().clone(),
+        kit.clone(),
+    );
+    crate::run::factory::new(kernels, stops, Store::<true>::default(), kit)
 }

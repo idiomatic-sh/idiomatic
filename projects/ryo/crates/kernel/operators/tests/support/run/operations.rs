@@ -357,11 +357,7 @@ pub(crate) fn workload<I>(
     size: u32,
     kit: I,
 ) -> Result<
-    Work<
-        impl TreeReadServicePort,
-        impl InternServicePort,
-        impl RunServicePort<Store> + RunServicePort<Store<true>>,
-    >,
+    Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
     OperatorFault,
 >
 where

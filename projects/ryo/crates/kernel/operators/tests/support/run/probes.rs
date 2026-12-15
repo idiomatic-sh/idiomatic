@@ -28,7 +28,7 @@ pub(crate) fn paired(
 ) -> Work<
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
+    impl RunServicePort<Store> + use<>,
 > {
     let names = (0..size.div_ceil(2))
         .map(|i| format!("n{i}"))
@@ -80,11 +80,8 @@ pub(crate) fn candidate_rows(size: usize) -> Vec<Vec<u64>> {
         .map(|i| vec![i, i / 2, i / 2, i / 2, i, 0, 1])
         .collect()
 }
-pub(crate) fn wide_tree() -> Work<
-    impl TreeReadServicePort,
-    impl InternServicePort,
-    impl RunServicePort<Store> + RunServicePort<Store<true>>,
-> {
+pub(crate) fn wide_tree()
+-> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
     let fixture_words = ryo_symbols::factory::new(Off);
     let shape = |fields: &[(&str, CellKind)]| {
         Shape::from(
@@ -239,7 +236,7 @@ pub(crate) fn indexed_worker(
 ) -> Work<
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
+    impl RunServicePort<Store> + use<>,
 > {
     let fixture_words = ryo_symbols::factory::new(Off);
     let shape = Shape::from(
@@ -311,11 +308,7 @@ pub(crate) fn join_steps(last: PlanInput<'static>) -> Steps {
 }
 
 pub(crate) fn populated(
-    worker: &Work<
-        impl TreeReadServicePort,
-        impl InternServicePort,
-        impl RunServicePort<Store> + RunServicePort<Store<true>>,
-    >,
+    worker: &Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
 ) -> usize {
     let mut separate = HashSet::new();
     for table in &worker.input.tables[1..] {
@@ -351,11 +344,7 @@ pub(crate) fn tree_edges() -> Vec<Vec<u64>> {
 
 /// Install a valid posting list from different rows in the same table slot, without altering call inputs.
 pub(crate) fn plant_foreign_postings(
-    worker: &Work<
-        impl TreeReadServicePort,
-        impl InternServicePort,
-        impl RunServicePort<Store> + RunServicePort<Store<true>>,
-    >,
+    worker: &Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
     shape: &Shape,
 ) {
     // Keep the bound plan and the real rows intact, but plant genuine postings from different rows

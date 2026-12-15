@@ -39,11 +39,7 @@ fn function() -> Shape {
 }
 fn evaluate(
     work: Result<
-        Work<
-            impl TreeReadServicePort,
-            impl InternServicePort,
-            impl RunServicePort<Store> + RunServicePort<Store<true>>,
-        >,
+        Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
         OperatorFault,
     >,
 ) -> Answer {

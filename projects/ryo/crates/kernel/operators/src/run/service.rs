@@ -1,9 +1,12 @@
 //! Lifetime and access of a worker's table handles.
 use super::interface::{
-    FrameAccountingServicePort, PlanInputs, Resources, RunServicePort, WorkerFrameServicePort,
+    FrameAccess, FrameAccountingServicePort, PlanInputs, Resources, RunDriverServicePort,
+    RunServicePort, WorkerFrameServicePort,
 };
+use super::schema::{FrameKey, FrameOwner, RunOwner};
 use super::types::Materialization::{Counted, Unseen};
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
+use super::types::{NativeExtent, PrefixPassInput};
 use crate::compare::types::AnswerBank;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::schema::GraphScratch;
@@ -36,6 +39,7 @@ use crate::run::types::{
     StopEpoch as RunStopEpoch, TableHandle,
 };
 use crate::steps::types::PlanNodeId;
+use crate::steps::types::RelationInput;
 use crate::stops::interface::Stops;
 use crate::stops::types::StopAnswer;
 use crate::worker_write::interface::WorkerWriteServicePort;
@@ -48,6 +52,7 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellWord, Count, PackedColumn, RowCount, WordBinding, WordMap};
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeMap;
 use std::panic::AssertUnwindSafe;
 
@@ -131,44 +136,53 @@ impl<'loan, S: Tables> WorkerWriteServicePort for &'loan mut S {
     }
 }
 
-impl<S: Tables> WorkerFrameServicePort<S> for FileBuffers<S> {
-    fn writes(&mut self) -> impl WorkerWriteServicePort<Store = S> + '_ {
-        &mut self.store
+impl<S: Tables, F: FrameOwner<S>> WorkerFrameServicePort<S> for F {
+    fn writes<'loan>(&'loan mut self) -> impl WorkerWriteServicePort<Store = S> + 'loan
+    where
+        S: 'loan,
+    {
+        let frame = self.frame_mut();
+        &mut frame.store
     }
     fn counts(&self) -> RunCounts {
+        let frame = self.frame();
         RunCounts {
-            nodes_made: self.scratch.counts.nodes_made,
-            step_runs: self.scratch.counts.step_runs,
+            nodes_made: frame.scratch.counts.nodes_made,
+            step_runs: frame.scratch.counts.step_runs,
         }
     }
     fn rows(&self, node: PlanNodeId) -> NodeRows<'_, S> {
-        match inputs::stored(self, node) {
+        let frame = self.frame();
+        match inputs::stored(frame, node) {
             NodeTable::Absent => NodeRows::Absent,
             NodeTable::Empty => NodeRows::Empty,
             NodeTable::Materialized(value) => {
-                NodeRows::Materialized(self.store.read(value.as_ref()))
+                NodeRows::Materialized(frame.store.read(value.as_ref()))
             }
         }
     }
     fn table(&self, node: PlanNodeId) -> NodeTable<S::Table> {
-        match inputs::stored(self, node) {
+        let frame = self.frame();
+        match inputs::stored(frame, node) {
             NodeTable::Absent => NodeTable::Absent,
             NodeTable::Empty => NodeTable::Empty,
             NodeTable::Materialized(value) => NodeTable::Materialized(value.as_ref().clone()),
         }
     }
     fn seed(&mut self, node: PlanNodeId, value: S::Table) {
-        let state = &mut self.scratch;
+        let frame = self.frame_mut();
+        let state = &mut frame.scratch;
         inputs::clear_known(&mut state.known, &mut state.known_epoch);
         let _replaced = evaluate::replace_constant(
-            &mut self.store,
+            &mut frame.store,
             &mut state.constants,
             node,
             NodeTable::Materialized(TableHandle::Owned(value)),
         );
     }
     fn set_coloring(&mut self, coloring: FrameColoring) {
-        let state = &mut self.scratch;
+        let frame = self.frame_mut();
+        let state = &mut frame.scratch;
         let unchanged = match (&state.coloring, &coloring) {
             (FrameColoring::Identity, FrameColoring::Identity) => true,
             (FrameColoring::Colored(current), FrameColoring::Colored(next)) => {
@@ -181,7 +195,7 @@ impl<S: Tables> WorkerFrameServicePort<S> for FileBuffers<S> {
         if unchanged {
             return;
         }
-        clear_dirty(&mut self.store, &mut state.frame, &mut state.frame_dirty);
+        clear_dirty(&mut frame.store, &mut state.frame, &mut state.frame_dirty);
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
         inputs::clear_known(&mut state.known, &mut state.known_epoch);
@@ -198,8 +212,9 @@ impl<S: Tables> WorkerFrameServicePort<S> for FileBuffers<S> {
         state.coloring = coloring;
     }
     fn ended(&mut self) {
-        let state = &mut self.scratch;
-        clear_dirty(&mut self.store, &mut state.frame, &mut state.frame_dirty);
+        let frame = self.frame_mut();
+        let state = &mut frame.scratch;
+        clear_dirty(&mut frame.store, &mut state.frame, &mut state.frame_dirty);
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
         state.fills.clear();
@@ -229,8 +244,9 @@ impl<S: Tables> WorkerFrameServicePort<S> for FileBuffers<S> {
         };
     }
     fn clear_file_memo(&mut self) {
-        let state = &mut self.scratch;
-        clear_dirty(&mut self.store, &mut state.frame, &mut state.frame_dirty);
+        let frame = self.frame_mut();
+        let state = &mut frame.scratch;
+        clear_dirty(&mut frame.store, &mut state.frame, &mut state.frame_dirty);
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
         state.fills.clear();
@@ -242,8 +258,9 @@ impl<S: Tables> WorkerFrameServicePort<S> for FileBuffers<S> {
         }
     }
     fn request_ended(&mut self) {
-        let state = &mut self.scratch;
-        clear_constants(&mut self.store, &mut state.constants);
+        let frame = self.frame_mut();
+        let state = &mut frame.scratch;
+        clear_constants(&mut frame.store, &mut state.constants);
         state.protected.clear();
         state.prepared.clear();
         state.steps.clear();
@@ -253,7 +270,8 @@ impl<S: Tables> WorkerFrameServicePort<S> for FileBuffers<S> {
         crate::compare::service::clear_local(&mut state.answers);
     }
     fn protect(&mut self, nodes: &[PlanNodeId]) {
-        let state = &mut self.scratch;
+        let frame = self.frame_mut();
+        let state = &mut frame.scratch;
         for &node in nodes {
             let old_slot = inputs::frame_slot_of(&state.coloring, &state.protected, node);
             if !state.protected.insert(node) {
@@ -269,7 +287,7 @@ impl<S: Tables> WorkerFrameServicePort<S> for FileBuffers<S> {
                     entry.owner = PlanNodeId::from(u32::MAX);
                     let moved = std::mem::replace(&mut entry.value, NodeTable::Absent);
                     let _replaced = evaluate::replace_frame(
-                        &mut self.store,
+                        &mut frame.store,
                         &mut state.frame,
                         &mut state.frame_dirty,
                         new_slot,
@@ -281,7 +299,8 @@ impl<S: Tables> WorkerFrameServicePort<S> for FileBuffers<S> {
         }
     }
     fn release_frame_nodes(&mut self, nodes: &[PlanNodeId]) {
-        let state = &mut self.scratch;
+        let frame = self.frame_mut();
+        let state = &mut frame.scratch;
         for &node in nodes {
             if state.protected.contains(&node) {
                 continue;
@@ -296,7 +315,7 @@ impl<S: Tables> WorkerFrameServicePort<S> for FileBuffers<S> {
                 if let NodeTable::Materialized(TableHandle::Owned(table)) =
                     std::mem::replace(&mut entry.value, NodeTable::Absent)
                 {
-                    self.store.release(table);
+                    frame.store.release(table);
                 }
             }
             #[cfg(debug_assertions)]
@@ -306,7 +325,8 @@ impl<S: Tables> WorkerFrameServicePort<S> for FileBuffers<S> {
         }
     }
     fn with_restricted_frame<R>(&mut self, visit: impl FnOnce(&mut Self) -> R) -> R {
-        let state = &mut self.scratch;
+        let frame = self.frame_mut();
+        let state = &mut frame.scratch;
         let original = std::mem::take(&mut state.frame);
         let original_dirty = std::mem::take(&mut state.frame_dirty);
         #[cfg(debug_assertions)]
@@ -317,12 +337,13 @@ impl<S: Tables> WorkerFrameServicePort<S> for FileBuffers<S> {
         let prefix = state.prefix_mut();
         prefix.suspended_depth.0 = prefix.suspended_depth.0.saturating_add(1);
         let result = std::panic::catch_unwind(AssertUnwindSafe(|| visit(self)));
-        let restored = &mut self.scratch;
+        let frame = self.frame_mut();
+        let restored = &mut frame.scratch;
         if let Some(restored_prefix) = restored.prefix.as_deref_mut() {
             restored_prefix.suspended_depth.0 = restored_prefix.suspended_depth.0.saturating_sub(1);
         }
         clear_dirty(
-            &mut self.store,
+            &mut frame.store,
             &mut restored.frame,
             &mut restored.frame_dirty,
         );
@@ -340,8 +361,9 @@ impl<S: Tables> WorkerFrameServicePort<S> for FileBuffers<S> {
         }
     }
     fn bind_words(&mut self, slot: &S::Validated, make: impl FnOnce() -> WordMap) {
-        if self.store.words_bound(slot) == WordBinding::Unbound {
-            self.store.bind_words(slot, make());
+        let frame = self.frame_mut();
+        if frame.store.words_bound(slot) == WordBinding::Unbound {
+            frame.store.bind_words(slot, make());
         }
     }
 }
@@ -399,7 +421,7 @@ fn shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
 }
 
 /// Immutable collaborators shared by every demanded node.
-pub(super) struct RunService<K, T, E, I> {
+struct RunDriver<K, T, E, I> {
     /// Bind and execute prepared operations.
     kernels: K,
     /// Detect empty results before demanding upstream inputs.
@@ -410,9 +432,9 @@ pub(super) struct RunService<K, T, E, I> {
     instruments: I,
 }
 
-impl<K, T, E: EvaluateServicePort, I: Instruments> RunService<K, T, E, I> {
+impl<K, T, E: EvaluateServicePort, I: Instruments> RunDriver<K, T, E, I> {
     /// Retain the selected collaborators for recursive producer calls.
-    pub(super) fn new(kernels: K, stops: T, evaluator: E, instruments: I) -> Self {
+    fn new(kernels: K, stops: T, evaluator: E, instruments: I) -> Self {
         Self {
             kernels,
             stops,
@@ -806,7 +828,7 @@ macro_rules! evaluate_demanded {
     }};
 }
 
-impl<Store, K, T, E, I> RunServicePort<Store> for RunService<K, T, E, I>
+impl<Store, K, T, E, I> RunDriverServicePort<Store> for RunDriver<K, T, E, I>
 where
     Store: Tables,
     K: KernelsServicePort<Store>,
@@ -852,6 +874,182 @@ where
             inputs,
             resources,
             Some(excluded_files)
+        )
+    }
+}
+
+impl<S: Tables> FrameOwner<S> for FileBuffers<S> {
+    fn inspect(&self, _key: FrameKey) -> &FileBuffers<S> {
+        self
+    }
+    fn borrow_frame(&mut self, _key: FrameKey) -> &mut FileBuffers<S> {
+        self
+    }
+}
+
+/// One worker owns the store, its frame state and the immutable producer policy.
+pub(super) struct RunService<K, T, S: Tables, E, I> {
+    /// Shared producer evaluation logic.
+    driver: RunDriver<K, T, E, I>,
+    /// Frame and table handles for this worker only.
+    frame: FileBuffers<S>,
+}
+impl<K, T, S: Tables, E: EvaluateServicePort, I: Instruments> RunService<K, T, S, E, I> {
+    /// Install all dependencies before accepting any program.
+    pub(super) fn new(kernels: K, stops: T, store: S, evaluator: E, instruments: I) -> Self {
+        Self {
+            driver: RunDriver::new(kernels, stops, evaluator, instruments),
+            frame: FileBuffers::from(store),
+        }
+    }
+}
+impl<K, T, S: Tables, E, I> AsRef<S> for RunService<K, T, S, E, I> {
+    fn as_ref(&self) -> &S {
+        self.frame.as_ref()
+    }
+}
+impl<K, T, S: Tables, E, I> FrameOwner<S> for RunService<K, T, S, E, I> {
+    fn inspect(&self, _key: FrameKey) -> &FileBuffers<S> {
+        &self.frame
+    }
+    fn borrow_frame(&mut self, _key: FrameKey) -> &mut FileBuffers<S> {
+        &mut self.frame
+    }
+}
+impl<K, T, S, E, I> RunOwner<S> for RunService<K, T, S, E, I>
+where
+    S: Tables,
+    K: KernelsServicePort<S>,
+    T: Stops<S>,
+    E: EvaluateServicePort + Sync,
+    I: Instruments,
+{
+    fn execution(
+        &mut self,
+        _key: FrameKey,
+    ) -> (&impl RunDriverServicePort<S>, &mut FileBuffers<S>) {
+        (&self.driver, &mut self.frame)
+    }
+}
+impl<K, T, S, E, I> RunServicePort<S> for RunService<K, T, S, E, I>
+where
+    S: Tables,
+    K: KernelsServicePort<S>,
+    T: Stops<S>,
+    E: EvaluateServicePort + Sync,
+    I: Instruments,
+{
+    type Prefix = T::Prefix;
+    fn prefix(&self) -> &Self::Prefix {
+        self.driver.stops.prefix()
+    }
+    fn run(
+        &mut self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        inputs: &mut impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault> {
+        self.driver
+            .run(program, node, &mut self.frame, inputs, resources)
+    }
+    fn as_of_excluding(
+        &mut self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        excluded_files: &[CellWord],
+        inputs: &mut impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault> {
+        self.driver.as_of_excluding(
+            program,
+            node,
+            excluded_files,
+            &mut self.frame,
+            inputs,
+            resources,
+        )
+    }
+    fn stopped<P, R>(
+        &mut self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        inputs: &mut P,
+        resources: &mut R,
+    ) -> StopAnswer
+    where
+        P: PlanInputs<S>,
+        R: Resources,
+    {
+        self.driver
+            .stops
+            .stopped(program, node, &mut self.frame, inputs, resources)
+    }
+    fn begin_active_selection(&mut self) {
+        self.driver
+            .stops
+            .prefix()
+            .begin_active_selection(&mut self.frame)
+    }
+    fn activate_root(&mut self, program: &PreparedProgram, root: PlanNodeId) {
+        self.driver
+            .stops
+            .prefix()
+            .activate_root(&mut self.frame, program, root)
+    }
+    fn execute_active_pass(
+        &mut self,
+        program: &PreparedProgram,
+        input: &PrefixPassInput<'_>,
+        resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
+    ) {
+        self.driver.stops.prefix().execute_active_pass(
+            program,
+            input,
+            resolve_extent,
+            &mut self.frame,
+        )
+    }
+    fn run_prefix_pass(
+        &mut self,
+        program: &PreparedProgram,
+        active_nodes: &[PlanNodeId],
+        input: &PrefixPassInput<'_>,
+        resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
+    ) {
+        self.driver.stops.prefix().run_prefix_pass(
+            program,
+            active_nodes,
+            input,
+            resolve_extent,
+            &mut self.frame,
+        )
+    }
+    fn is_known_empty(
+        &mut self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        inputs: &impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Presence {
+        self.driver
+            .stops
+            .prefix()
+            .is_known_empty(program, node, &mut self.frame, inputs, resources)
+    }
+    fn try_materialize(
+        &mut self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        inputs: &impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Result<Option<NodeTable<S::Table>>, OperatorFault> {
+        self.driver.stops.prefix().try_materialize(
+            program,
+            node,
+            &mut self.frame,
+            inputs,
+            resources,
         )
     }
 }

@@ -257,7 +257,7 @@ pub(crate) fn prepared(
 ) -> Work<
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
+    impl RunServicePort<Store> + use<>,
 > {
     let fixture_words = ryo_symbols::factory::new(Off);
     let mut dict = fixture_words.layer(&FrozenDictionary::default());

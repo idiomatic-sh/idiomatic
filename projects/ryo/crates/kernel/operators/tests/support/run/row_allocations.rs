@@ -37,11 +37,7 @@ pub(crate) fn shape(names: &[&str]) -> Shape {
 }
 /// Count only allocations between entering and returning from the real public Run call.
 fn read(
-    work: &mut Work<
-        impl TreeReadServicePort,
-        impl InternServicePort,
-        impl RunServicePort<Store> + RunServicePort<Store<true>>,
-    >,
+    work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
 ) -> (u64, usize, Vec<Vec<u64>>) {
     let before = HeapStats::get().total_blocks;
     let result = builder::execute(work).expect("operator fixture must execute");
@@ -213,11 +209,7 @@ fn defines(size: usize, repeat: bool) -> (Shape, TestTable, Dictionary) {
 
 /// Observe every emitted node, then return both the warm block and byte count.
 pub(crate) fn all_emitted(
-    work: &mut Work<
-        impl TreeReadServicePort,
-        impl InternServicePort,
-        impl RunServicePort<Store> + RunServicePort<Store<true>>,
-    >,
+    work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
     row_counts: &[usize],
     mut check: impl FnMut(usize, &TestTable),
 ) -> (u64, u64) {

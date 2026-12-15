@@ -63,7 +63,7 @@ fn prepared(
 ) -> Work<
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
+    impl RunServicePort<Store> + use<>,
 > {
     let fields = [
         ("id", CellKind::Node),
@@ -119,11 +119,7 @@ fn prepared(
 
 /// Provide the language-specific kind names and the exact original source bytes for a new file.
 fn file(
-    work: &mut Work<
-        impl TreeReadServicePort,
-        impl InternServicePort,
-        impl RunServicePort<Store> + RunServicePort<Store<true>>,
-    >,
+    work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
     names: &[&str],
     tokens: &[u16],
 ) {
@@ -156,11 +152,7 @@ fn file(
 }
 
 fn ids(
-    work: &mut Work<
-        impl TreeReadServicePort,
-        impl InternServicePort,
-        impl RunServicePort<Store> + RunServicePort<Store<true>>,
-    >,
+    work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
 ) -> Vec<u64> {
     match test_worker::execute(work).expect("valid kind predicate") {
         NodeTable::Materialized(table) => table

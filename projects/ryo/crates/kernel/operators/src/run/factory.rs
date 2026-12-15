@@ -8,22 +8,19 @@ use crate::stops::interface::Stops;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// Share one evaluator between two physical stores with identical syntax and scalar policies.
-pub fn new<S, U, K, T, I>(
+/// Bind a worker-local store to the selected kernel, stop policy, and recorder.
+pub fn new<S, K, T, I>(
     kernels: K,
     stops: T,
+    store: S,
     instruments: I,
-) -> impl RunServicePort<S, Prefix = <T as Stops<S>>::Prefix>
-+ RunServicePort<U, Prefix = <T as Stops<S>>::Prefix>
+) -> impl RunServicePort<S, Prefix = T::Prefix>
 where
     S: Tables,
-    U: Tables,
-    K: KernelsServicePort<S> + KernelsServicePort<U> + ScalarFamily,
-    T: Stops<S>
-        + Stops<U, Prefix = <T as Stops<S>>::Prefix>
-        + ScalarFamily<Selection = K::Selection>,
+    K: KernelsServicePort<S> + ScalarFamily,
+    T: Stops<S> + ScalarFamily<Selection = K::Selection>,
     I: Instruments,
 {
     let evaluator = evaluate::factory::new(instruments.clone());
-    RunService::new(kernels, stops, evaluator, instruments)
+    RunService::new(kernels, stops, store, evaluator, instruments)
 }

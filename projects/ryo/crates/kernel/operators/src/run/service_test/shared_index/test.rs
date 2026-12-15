@@ -48,7 +48,7 @@ fn matching_files(
 ) -> Work<
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
+    impl RunServicePort<Store> + use<>,
 > {
     let fixture_words = ryo_symbols::factory::new(Off);
     let select = matching_select(pattern);

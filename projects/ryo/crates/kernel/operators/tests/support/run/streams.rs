@@ -37,14 +37,7 @@ pub(crate) fn file<'a, Tree, I, Words, Rows>(
     vocabulary: &[&str],
     rows: Rows,
     kit: I,
-) -> Result<
-    Work<
-        Tree,
-        Words,
-        impl RunServicePort<Store> + RunServicePort<Store<true>> + use<Tree, I, Words, Rows>,
-    >,
-    OperatorFault,
->
+) -> Result<Work<Tree, Words, impl RunServicePort<Store> + use<Tree, I, Words, Rows>>, OperatorFault>
 where
     Tree: TreeReadServicePort,
     Rows: IntoIterator<Item = (&'a str, u64)>,
@@ -86,14 +79,7 @@ pub(crate) fn with_definitions<Tree, I, Words>(
     physical: &[[u64; 7]],
     kit: I,
     dictionary: Dictionary,
-) -> Result<
-    Work<
-        Tree,
-        Words,
-        impl RunServicePort<Store> + RunServicePort<Store<true>> + use<Tree, I, Words>,
-    >,
-    OperatorFault,
->
+) -> Result<Work<Tree, Words, impl RunServicePort<Store> + use<Tree, I, Words>>, OperatorFault>
 where
     Tree: TreeReadServicePort,
     I: Instruments,
@@ -204,11 +190,7 @@ pub(crate) fn faulting(
     total: usize,
     map_fault: usize,
     filter_fault: usize,
-) -> Work<
-    impl TreeReadServicePort,
-    impl InternServicePort,
-    impl RunServicePort<Store> + RunServicePort<Store<true>>,
-> {
+) -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
     fault_program(total, map_fault, filter_fault, false)
 }
 
@@ -217,11 +199,7 @@ pub(crate) fn fault_program(
     map_fault: usize,
     filter_fault: usize,
     has_tail: bool,
-) -> Work<
-    impl TreeReadServicePort,
-    impl InternServicePort,
-    impl RunServicePort<Store> + RunServicePort<Store<true>>,
-> {
+) -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
     let filter = select(PlanExpression::Call(FunctionCall {
         function: Function::Matches,
         arguments: vec![column("name"), column("name")],
@@ -250,11 +228,7 @@ pub(crate) fn fault_program(
     .unwrap()
 }
 pub(crate) fn output(
-    work: &mut Work<
-        impl TreeReadServicePort,
-        impl InternServicePort,
-        impl RunServicePort<Store> + RunServicePort<Store<true>>,
-    >,
+    work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
     ordinal: u32,
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     match test_worker::at(work, ordinal.into())? {
@@ -264,11 +238,7 @@ pub(crate) fn output(
     }
 }
 pub(crate) fn text(
-    work: &mut Work<
-        impl TreeReadServicePort,
-        impl InternServicePort,
-        impl RunServicePort<Store> + RunServicePort<Store<true>>,
-    >,
+    work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
     id: u64,
 ) -> Vec<u8> {
     let bytes = TextBytes::from(&work.context.dictionary[u32::try_from(id).unwrap().into()]);

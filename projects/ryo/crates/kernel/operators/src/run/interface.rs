@@ -1,4 +1,6 @@
 //! Worker data loans and kernel invocation.
+use super::schema::{FrameKey, FrameOwner, RunOwner};
+use super::types::PrefixPassInput;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::types::{
@@ -10,12 +12,14 @@ use crate::run::types::{
 };
 use crate::run::types::{FrameColoring, NodeRows, NodeTable, RunCounts};
 use crate::steps::types::{PlanNodeId, RelationInput};
+use crate::stops::types::StopAnswer;
 use crate::worker_write::interface::WorkerWriteServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::{CellWord, WordMap};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::FileColumns;
+use ryo_tree::tree_read::types::Presence;
 
 /// Evaluate a prepared graph with worker-local buffers.
 ///
@@ -29,7 +33,93 @@ use ryo_tree::tree_read::types::FileColumns;
 /// struct MissingRunner;
 /// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> ryo_operators::run::interface::RunServicePort<S> for MissingRunner {}
 /// ```
-pub trait RunServicePort<S: WorkerTablesServicePort>: Sync {
+pub trait RunServicePort<S: WorkerTablesServicePort>:
+    WorkerFrameServicePort<S> + RunOwner<S> + AsRef<S>
+{
+    /// Borrow the configured syntax worker shared by active scans and lazy probes.
+    type Prefix: PrefixServicePort;
+    /// Borrow the configured syntax worker.
+    fn prefix(&self) -> &Self::Prefix;
+    /// Make the requested node with the worker’s current inputs, or return its fault.
+    ///
+    /// # Errors
+    /// Returns the evaluation fault when a provider or the requested kernel cannot supply its rows.
+    fn run(
+        &mut self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        inputs: &mut impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault>;
+    /// Evaluate the as-of selection while excluding the caller’s named keys.
+    ///
+    /// # Errors
+    /// Returns the evaluation fault when the scoped as-of input or kernel fails.
+    fn as_of_excluding(
+        &mut self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        excluded_files: &[CellWord],
+        inputs: &mut impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault>;
+    /// Advance `active_epoch` and reset `active_list` in O(1) before collecting surviving rule roots.
+    fn begin_active_selection(&mut self);
+    /// Activate all `Gate`-reachable frontier syntax prefix matchers for `root` (cached per worker).
+    fn activate_root(&mut self, program: &PreparedProgram, root: PlanNodeId);
+    /// Run the single-pass syntax prefix scan for all matchers previously activated via `activate_root`.
+    fn execute_active_pass(
+        &mut self,
+        program: &PreparedProgram,
+        input: &PrefixPassInput<'_>,
+        resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
+    );
+
+    /// Run the single-pass syntax prefix scan for an explicit slice of active `PlanNodeId`s.
+    fn run_prefix_pass(
+        &mut self,
+        program: &PreparedProgram,
+        active_nodes: &[PlanNodeId],
+        input: &PrefixPassInput<'_>,
+        resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
+    );
+
+    /// O(1) stop check returning `Presence::Present` iff `node` is proved empty by `PrefixScratch`.
+    /// For deferred `Pending*` tree patterns with tiny anchors (`<= LAZY_STOP_ANCHOR_LIMIT`), evaluates
+    /// lazily on demand and caches the result so dead rules short-circuit inside `StopsService`.
+    fn is_known_empty(
+        &mut self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        inputs: &impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Presence;
+    /// Lazily materialize `node` from `PrefixScratch` on first demand inside `evaluate_demanded!`.
+    ///
+    /// # Errors
+    /// Returns the projection fault if a selected hit cannot be represented.
+    fn try_materialize(
+        &mut self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        inputs: &impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>;
+    /// Consult this worker's early-stop policy before pulling producers.
+    fn stopped<P, R>(
+        &mut self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        inputs: &mut P,
+        resources: &mut R,
+    ) -> StopAnswer
+    where
+        P: PlanInputs<S>,
+        R: Resources;
+}
+
+/// Recursively evaluate producers with the execution’s existing frame.
+pub trait RunDriverServicePort<S: WorkerTablesServicePort>: Sync {
     /// Borrow the configured syntax worker shared by active scans and lazy probes.
     type Prefix: PrefixServicePort;
     /// Borrow the configured syntax worker.
@@ -102,7 +192,7 @@ pub trait PlanInputs<S: WorkerTablesServicePort> {
 }
 
 /// Own one worker's table store and control access to its request and file frames.
-pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
+pub trait WorkerFrameServicePort<S: WorkerTablesServicePort>: FrameOwner<S> {
     /// Lend the selected store's writes without transferring ownership or bypassing word binding.
     ///
     /// ```
@@ -140,7 +230,9 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
     ///     worker.writes().bind_words(slot, map);
     /// }
     /// ```
-    fn writes(&mut self) -> impl WorkerWriteServicePort<Store = S> + '_;
+    fn writes<'loan>(&'loan mut self) -> impl WorkerWriteServicePort<Store = S> + 'loan
+    where
+        S: 'loan;
     /// The observed worker counters, independent of the installed instruments.
     fn counts(&self) -> RunCounts;
     /// Retrieve the current result with a borrowed view; distinguish zero rows from an unrequested node.
@@ -177,4 +269,30 @@ pub(crate) trait FrameAccountingServicePort {
     /// Clear temporary frame slots and cached stop entries for a restricted subgraph without marking
     /// those nodes as statically released, leaving all memo slots unpoisoned for later consumers.
     fn clear_temporary_subgraph(&mut self, nodes: &[PlanNodeId]);
+}
+
+/// Short-lived internal loans for operators sharing a worker's active execution.
+pub(crate) trait FrameAccess<S: WorkerTablesServicePort>: FrameOwner<S> {
+    /// Read retained state without transferring any table.
+    fn frame(&self) -> &FileBuffers<S>;
+    /// Exclusively borrow the active frame.
+    fn frame_mut(&mut self) -> &mut FileBuffers<S>;
+    /// Split the immutable producer driver from its mutable worker state.
+    fn split_frame(&mut self) -> (&impl RunDriverServicePort<S>, &mut FileBuffers<S>)
+    where
+        Self: RunOwner<S>;
+}
+impl<S: WorkerTablesServicePort, T: FrameOwner<S>> FrameAccess<S> for T {
+    fn frame(&self) -> &FileBuffers<S> {
+        self.inspect(FrameKey(()))
+    }
+    fn frame_mut(&mut self) -> &mut FileBuffers<S> {
+        self.borrow_frame(FrameKey(()))
+    }
+    fn split_frame(&mut self) -> (&impl RunDriverServicePort<S>, &mut FileBuffers<S>)
+    where
+        Self: RunOwner<S>,
+    {
+        self.execution(FrameKey(()))
+    }
 }

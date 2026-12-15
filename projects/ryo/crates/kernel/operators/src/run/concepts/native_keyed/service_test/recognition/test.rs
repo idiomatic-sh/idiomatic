@@ -165,11 +165,8 @@ fn original_unsupported_compound_edge_key() {
     );
 }
 
-fn bucket_worker() -> Work<
-    impl TreeReadServicePort,
-    impl InternServicePort,
-    impl RunServicePort<Store> + RunServicePort<Store<true>>,
-> {
+fn bucket_worker()
+-> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
     let shape = super::super::shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
     let source = PlanInput::Tree(TreeInput {
         catalog: Relation::SyntaxTree,

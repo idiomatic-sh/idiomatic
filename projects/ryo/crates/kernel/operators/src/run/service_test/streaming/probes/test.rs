@@ -27,7 +27,7 @@ pub(in crate::run::service_test::streaming) fn anti_fixture(
 ) -> Work<
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
+    impl RunServicePort<Store> + use<>,
 > {
     let schema = Shape::from(vec![
         ShapeColumn {
