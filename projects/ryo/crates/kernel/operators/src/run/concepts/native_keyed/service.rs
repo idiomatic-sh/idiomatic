@@ -3,7 +3,6 @@ use super::interface::NativeKeyedServicePort;
 use super::schema::{BucketedReader, BucketedScan};
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::types::Evaluation;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::concepts::select_execution::service::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
@@ -16,7 +15,7 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable, RunPhase, WriterSlot};
 use crate::steps::types::{RelationInput, SourceOrdinal};
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -445,7 +444,16 @@ where
     Ok(NativePartner::Matched(reader))
 }
 
-impl<Owner: ObservationServicePort> NativeKeyedServicePort for Owner {
+/// Probe the selected native index and record its result.
+pub(super) struct NativeKeyedService<'a, I> {
+    instruments: &'a I,
+}
+impl<'a, I: Instruments> NativeKeyedService<'a, I> {
+    pub(super) fn new(instruments: &'a I) -> Self {
+        Self { instruments }
+    }
+}
+impl<I: Instruments> NativeKeyedServicePort for NativeKeyedService<'_, I> {
     fn select_bucket<'t, D, S, P, R>(
         &self,
         run: &mut Evaluation<'_, D, S, P, R>,
@@ -458,7 +466,7 @@ impl<Owner: ObservationServicePort> NativeKeyedServicePort for Owner {
         P: PlanInputs<S>,
         R: Resources,
     {
-        let kit = self.operation_observer();
+        let kit = self.instruments;
         let point = concat!(module_path!(), stringify!(::select_bucket)).into();
         let start = kit.enter(point);
         let answer = read_bucket(run, ordinal, condition, slot);

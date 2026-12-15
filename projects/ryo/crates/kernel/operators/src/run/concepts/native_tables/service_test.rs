@@ -33,7 +33,7 @@ fn materializes_base_relation_tables() {
 #[test]
 fn materialize_preserves_native_input_faults_without_retaining_partial_tables() {
     let kit = Recorder::default();
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let native_tables = crate::run::concepts::native_tables::factory::new(&kit);
     let mut work = test_operations::workload(OperatorName::Base, 1, Off).unwrap();
     work.context.bytes.clear();
     work.input.grammar_kinds = TestTable::vocabulary([]);
@@ -93,7 +93,7 @@ fn materialize_preserves_native_input_faults_without_retaining_partial_tables() 
             OperatorFault::NotRun,
         ),
     ] {
-        let actual = kernels.materialize(
+        let actual = native_tables.materialize(
             &mut work.worker,
             &work.input,
             &mut work.context,
@@ -117,7 +117,7 @@ fn materialize_preserves_native_input_faults_without_retaining_partial_tables() 
 
 #[test]
 fn places_skip_unlocated_nodes_and_properties_before_projection() {
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let native_tables = super::factory::new(&Off);
     let mut work = test_operations::workload(OperatorName::Base, 1, Off).unwrap();
     work.context.bytes = "a\nβ".as_bytes().to_vec();
     let writer = work.input.tree.writer(4.into());
@@ -172,7 +172,7 @@ fn places_skip_unlocated_nodes_and_properties_before_projection() {
             ],
         ),
     ] {
-        let table = kernels
+        let table = native_tables
             .materialize(
                 &mut work.worker,
                 &work.input,

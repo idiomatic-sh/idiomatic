@@ -50,7 +50,7 @@ fn reads_lent_relation_inputs_for_union() {
 #[test]
 fn resolve_input_counts_only_open_readers_and_reports_rejected_acquisitions() {
     let kit = Recorder::default();
-    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let inputs = super::factory::new(&kit);
     let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
     work.plan.as_mut().nodes.last_mut().unwrap().producers[0] = Producer::Supplied(0.into());
     let mut run = Evaluation {
@@ -68,27 +68,27 @@ fn resolve_input_counts_only_open_readers_and_reports_rejected_acquisitions() {
     };
     let slot = OnceCell::new();
     assert!(matches!(
-        kernels.resolve_input(&mut run, u32::MAX.into(), 0.into(), &slot),
+        inputs.resolve_input(&mut run, u32::MAX.into(), 0.into(), &slot),
         Err(OperatorFault::NotRun)
     ));
     assert!(matches!(
-        kernels.resolve_input(&mut run, work.node, 1.into(), &slot),
+        inputs.resolve_input(&mut run, work.node, 1.into(), &slot),
         Err(OperatorFault::MissingInput)
     ));
     assert!(slot.get().is_none());
     assert!(matches!(
-        kernels.resolve_input(&mut run, work.node, 0.into(), &slot),
+        inputs.resolve_input(&mut run, work.node, 0.into(), &slot),
         Ok(ResolvedInput::Ready(_))
     ));
     assert_eq!(u64::from(run.rows_in), 2);
     assert!(matches!(
-        kernels.resolve_input(&mut run, work.node, 0.into(), &slot),
+        inputs.resolve_input(&mut run, work.node, 0.into(), &slot),
         Err(OperatorFault::WrongBinding)
     ));
     run.inputs.tables.clear();
     let fresh = OnceCell::new();
     assert_eq!(
-        kernels
+        inputs
             .resolve_input(&mut run, work.node, 0.into(), &fresh)
             .err(),
         Some(OperatorFault::Withheld(0.into()))

@@ -1,11 +1,10 @@
 //! Resolve non-node physical inputs, read stored tables, and fill provider relations without invoking collaborators.
 use super::interface::InputsServicePort;
 use crate::kernels::types::Evaluation;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::{BoundSource, Demand, PreparedProgram, Producer, TreeForm};
-use crate::run::concepts::native_tables::interface::NativeTablesServicePort as _;
+use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
 use crate::run::concepts::native_tables::schema::Projection;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
@@ -17,7 +16,7 @@ use crate::run::types::{
 };
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use crate::stops::types::StopAnswer;
-use instrumentation::{CountAmount, Instruments as _};
+use instrumentation::{CountAmount, Instruments};
 use rustc_hash::FxHashSet;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::RowCount;
@@ -226,7 +225,20 @@ where
     None
 }
 
-impl<Owner: ObservationServicePort> InputsServicePort for Owner {
+/// Resolve physical inputs with the selected native reader.
+pub(super) struct InputsService<'a, I, T> {
+    instruments: &'a I,
+    tables: T,
+}
+impl<'a, I: Instruments, T: NativeTablesServicePort> InputsService<'a, I, T> {
+    pub(super) fn new(instruments: &'a I, tables: T) -> Self {
+        Self {
+            instruments,
+            tables,
+        }
+    }
+}
+impl<I: Instruments, T: NativeTablesServicePort> InputsServicePort for InputsService<'_, I, T> {
     fn resolve_input<'p, 't, D, S, P, R>(
         &self,
         run: &mut Evaluation<'p, D, S, P, R>,
@@ -239,7 +251,7 @@ impl<Owner: ObservationServicePort> InputsServicePort for Owner {
         P: PlanInputs<S>,
         R: Resources,
     {
-        self.operation_observer().measure_result(
+        self.instruments.measure_result(
             concat!(module_path!(), stringify!(::resolve_input)).into(),
             || {
                 let Some(bound) = run
@@ -283,7 +295,7 @@ impl<Owner: ObservationServicePort> InputsServicePort for Owner {
                             let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
                                 return Err(OperatorFault::MissingInput);
                             };
-                            self.materialize(
+                            self.tables.materialize(
                                 run.buffers,
                                 run.inputs,
                                 run.resources,

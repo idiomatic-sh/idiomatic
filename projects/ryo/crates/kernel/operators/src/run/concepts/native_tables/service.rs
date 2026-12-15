@@ -2,7 +2,6 @@
 use super::interface::NativeTablesServicePort;
 use super::schema::Projection;
 use crate::compare::types::{LiteralWord, Scalar};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::concepts::select_execution::service::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
@@ -12,7 +11,7 @@ use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::interface::PlanInputs;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent, TextCarriage};
 use crate::steps::types::SourceOrdinal;
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{ByteSpan, CellWord, Count, Offset, Position};
@@ -306,7 +305,16 @@ where
     }))
 }
 
-impl<Owner: ObservationServicePort> NativeTablesServicePort for Owner {
+/// Read and measure the worker’s native relation projections.
+pub(super) struct NativeTablesService<'a, I> {
+    instruments: &'a I,
+}
+impl<'a, I: Instruments> NativeTablesService<'a, I> {
+    pub(super) fn new(instruments: &'a I) -> Self {
+        Self { instruments }
+    }
+}
+impl<I: Instruments> NativeTablesServicePort for NativeTablesService<'_, I> {
     fn materialize<S>(
         &self,
         buffers: &mut FileBuffers<S>,
@@ -319,7 +327,7 @@ impl<Owner: ObservationServicePort> NativeTablesServicePort for Owner {
     where
         S: Tables,
     {
-        self.operation_observer().measure_result(
+        self.instruments.measure_result(
             concat!(module_path!(), stringify!(::materialize)).into(),
             || {
                 let tree = inputs.tree();
