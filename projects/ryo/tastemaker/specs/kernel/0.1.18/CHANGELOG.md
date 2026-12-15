@@ -1,3 +1,7 @@
+## 0.1.18
+
+Require independent evidence for services with both mutations and consuming selectors.
+
 ## 0.1.17
 
 Keep both kernel placements on the same suite scaffolding guidance.

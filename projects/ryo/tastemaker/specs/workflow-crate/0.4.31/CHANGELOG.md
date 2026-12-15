@@ -1,3 +1,7 @@
+## 0.4.31
+
+Require independent evidence for services with both mutations and consuming selectors.
+
 ## 0.4.30
 
 Require each port fake to test its own contract even outside a product workspace.

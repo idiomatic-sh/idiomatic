@@ -1,3 +1,7 @@
+## 0.1.8
+
+Recognize a verified output mutation alongside an independent consuming selector. Distinguish explicit record labels from reads of mutated values.
+
 ## 0.1.7
 
 Accept independently bound fixture values named for the operation while rejecting aliases of the observed result.

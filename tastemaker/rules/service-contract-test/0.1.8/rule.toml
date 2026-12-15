@@ -268,7 +268,13 @@ let locals = select c.owner as checker,c.id as id from checked as c where c.kind
 let local-patterns = select l.checker as checker,l.id as stmt,e.id as id from locals as l join edges as e on l.id=e.parent where glob_any(e.kind,"*-pat");
 let bindings-in-check = axis(from=local-patterns,relation="syntax-child",direction=descendant,domain=words);
 let stores = select b.checker as checker,b.stmt as stmt,w.text as name from bindings-in-check as b join words as w on b.related=w.id;
-let references-in-check = axis(from=locals,relation="syntax-child",direction=descendant,domain=words);
+let record-fields = select id from nodes where kind="record-expr-field";
+let field-tokens = select f.id as field,e.child as token from record-fields as f join "syntax-child" as e on f.id=e.parent;
+let explicit-fields = select f.field as field from field-tokens as f join tree as t on f.token=t.id where t.kind="colon";
+let labels-in-records = select e.id as label from explicit-fields as f join edges as e on f.field=e.parent where e.kind="name-ref";
+let label-words = select e.child as id from labels-in-records as l join "syntax-child" as e on l.label=e.parent;
+let value-words = antijoin(left=words,right=label-words,left-on=["id"],right-on=["id"]);
+let references-in-check = axis(from=locals,relation="syntax-child",direction=descendant,domain=value-words);
 let uses = select r.checker as checker,r.id as stmt,w.text as name from references-in-check as r join words as w on r.related=w.id;
 let source-values = select u.checker as checker,u.stmt as stmt from uses as u join checked-receivers as g on u.checker=g.id and u.name=g.subject;
 let assignments = select s.stmt as src,u.stmt as dst from stores as s join uses as u on s.checker=u.checker and s.name=u.name where s.stmt!=u.stmt;
@@ -394,7 +400,55 @@ let expressions-in-check = select g.id as owner,b.id as id from generic as g joi
 let nested-binaries = axis(from=expressions-in-check,relation="syntax-child",direction=descendant,domain=binary);
 let assigns = select b.owner as owner,e.child as id from nested-binaries as b join "syntax-child" as e on b.related=e.parent;
 let reassigned = select a.owner as owner from assigns as a join tree as t on a.id=t.id where matches(t.text,"^(=|[+*/%&|^-]=|<<=|>>=)$");
-let other-actions = select owner from checked where glob_any(kind,"{call-expr,method-call-expr,block-expr,if-expr,while-expr,loop-expr,for-expr}");
+let nonstandard = select m.site as site from macro-paths as m join edges as e on m.id=e.parent where e.kind="path";
+let qualified-sites = select e.id as site from nonstandard as m join edges as e on m.site=e.parent where e.kind="token-tree";
+let side-statements = select owner as checker,id from checked where glob_any(kind,"{call-expr,method-call-expr,block-expr,if-expr,while-expr,loop-expr,for-expr,bin-expr}");
+let side-effects = select id from nodes where glob_any(kind,"{method-call-expr,bin-expr,ref-expr}");
+let nested-effects = axis(from=side-statements,relation="syntax-child",direction=descendant,domain=side-effects);
+let indirect-writes = select checker,related as id from nested-effects;
+let potential-writes = union(left=side-statements,right=indirect-writes);
+let initializer-inputs = axis(from=locals,relation="syntax-child",direction=descendant,domain=mut-borrows);
+let initializer-writes = select checker,related as id from initializer-inputs;
+let possible-writes = union(left=potential-writes,right=initializer-writes);
+let touched = select s.checker as checker,r.name as name from possible-writes as s join refs as r on s.id=r.id;
+let touched-inputs = select t.checker as checker,s.stmt as stmt from touched as t join stores as s on t.checker=s.checker and t.name=s.name;
+let touched-deps = select t.checker as checker,i.dst as stmt from touched-inputs as t join indirect as i on t.stmt=i.src;
+let touched-stores = union(left=touched-inputs,right=touched-deps);
+let affected = select t.checker as checker,s.name as name from touched-stores as t join stores as s on t.stmt=s.stmt;
+let output-lists = select i.checker as checker,i.id as invocation,i.operation as operation,e.id as id from invoked-op as i join edges as e on i.id=e.parent where e.kind="arg-list";
+let output-refs = select l.checker as checker,l.operation as operation,l.invocation as invocation,e.id as id from output-lists as l join edges as e on l.id=e.parent where e.kind="ref-expr";
+let output-locations = select o.checker as checker,o.operation as operation,o.invocation as invocation,o.id as id from output-refs as o join mut-borrows as b on o.id=b.id;
+let output-counts = group-count(from=output-locations,keys=["invocation"],count="total",distinct="id");
+let multiple-outputs = select invocation from output-counts where total>1;
+let single-outputs = antijoin(left=output-locations,right=multiple-outputs,left-on=["invocation"],right-on=["invocation"]);
+let output-names = select o.checker as checker,o.operation as operation,o.invocation as invocation,r.name as name from single-outputs as o join refs-only as r on o.id=r.id;
+let local-outputs = select o.checker as checker,o.operation as operation,o.invocation as invocation,o.name as name from output-names as o join stores as s on o.checker=s.checker and o.name=s.name;
+let mutations = select o.checker as checker,o.operation as operation,o.name as name,p.pos as pos from local-outputs as o join placed as p on o.invocation=p.id;
+let subjects-read = select owner as checker,site,text as name from tokens where pos=1 and kind="ident";
+let whole-reads = select s.checker as checker,s.site as site,s.name as name from subjects-read as s join tokens as t on s.site=t.site where t.pos=2 and t.kind="comma";
+let expected-state = select s.checker as checker,s.site as site,s.name as name,t.text as answer from whole-reads as s join tokens as t on s.site=t.site where t.pos=3 and glob_any(t.kind,"{ident,int-number,string,true-kw,false-kw}") and s.name!=t.text;
+let plain-state = select s.checker as checker,s.site as site,s.name as name,s.answer as answer from expected-state as s join tokens as t on s.site=t.site where t.pos=4 and glob_any(t.kind,"{comma,r-paren}");
+let stable-state = antijoin(left=plain-state,right=qualified-sites,left-on=["site"],right-on=["site"]);
+let derived-state = select s.site as site from stable-state as s join aliases as a on s.checker=a.checker and s.answer=a.name;
+let output-deps = select u.checker as checker,u.name as name,u.stmt as stmt from uses as u join mutations as m on u.checker=m.checker and u.name=m.name;
+let output-aliases = select d.checker as checker,d.name as name,i.dst as stmt from output-deps as d join indirect as i on d.stmt=i.src;
+let output-uses = union(left=output-deps,right=output-aliases);
+let output-values = select u.checker as checker,u.name as name,s.name as answer from output-uses as u join stores as s on u.checker=s.checker and u.stmt=s.stmt;
+let unmodified-state = antijoin(left=stable-state,right=affected,left-on=["checker","answer"],right-on=["checker","name"]);
+let independent-state = antijoin(left=unmodified-state,right=derived-state,left-on=["site"],right-on=["site"]);
+let distinct-state = antijoin(left=independent-state,right=output-values,left-on=["checker","name","answer"],right-on=["checker","name","answer"]);
+let state-macros = select s.checker as checker,s.site as site,s.name as name,s.answer as answer,e.parent as id from distinct-state as s join "syntax-child" as e on s.site=e.child;
+let state-expressions = select s.checker as checker,s.site as site,s.name as name,s.answer as answer,e.parent as id from state-macros as s join "syntax-child" as e on s.id=e.child;
+let state-lines = select s.checker as checker,s.site as site,s.name as name,s.answer as answer,p.pos as pos from state-expressions as s join placed as p on s.id=p.id;
+let initial-state = select s.checker as checker,s.name as name,s.answer as answer,s.pos as pos from state-lines as s join pre-groups as g on s.site=g.id;
+let final-state = select s.checker as checker,s.name as name,s.answer as answer,s.pos as pos from state-lines as s join groups as g on s.site=g.id;
+let changed = select m.checker as checker,m.operation as operation,m.name as name,m.pos as action,s.pos as start,s.answer as answer from mutations as m join initial-state as s on m.checker=s.checker and m.name=s.name where s.pos<m.pos;
+let surrounded = select c.checker as checker,c.operation as operation,c.action as action,c.start as start,s.pos as endpos from changed as c join final-state as s on c.checker=s.checker and c.name=s.name and c.answer=s.answer where s.pos>c.action;
+let interposed = select s.checker as checker,s.start as start,s.endpos as endpos from surrounded as s join lines as l on s.checker=l.checker where s.start<l.pos and l.pos<s.endpos and l.pos!=s.action;
+let immediate-changes = antijoin(left=surrounded,right=interposed,left-on=["checker","start","endpos"],right-on=["checker","start","endpos"]);
+let proven-writes = select p.id as id from immediate-changes as c join placed as p on c.checker=p.checker and c.action=p.pos;
+let remaining-actions = antijoin(left=checked,right=proven-writes,left-on=["id"],right-on=["id"]);
+let other-actions = select owner from remaining-actions where glob_any(kind,"{call-expr,method-call-expr,block-expr,if-expr,while-expr,loop-expr,for-expr}");
 let obstructed = union(left=other-actions,right=reassigned);
 let by-value-calls = select c.file as file,c.id as call,a.position as position,a.expression as id from checks as c join "call-argument" as a on c.id=a.call;
 let bound-calls = select a.file as file,a.call as call,a.position as position,e.id as id from by-value-calls as a join edges as e on a.id=e.parent where e.kind="path-expr";
@@ -414,8 +468,6 @@ let no-arguments = antijoin(left=chained,right=arguments-of-read,left-on=["site"
 let independent-setup = antijoin(left=no-arguments,right=source-values,left-on=["checker"],right-on=["checker"]);
 let clean-subjects = antijoin(left=independent-setup,right=obstructed,left-on=["checker"],right-on=["owner"]);
 let no-shadows = antijoin(left=clean-subjects,right=shadows,left-on=["checker"],right-on=["checker"]);
-let nonstandard = select m.site as site from macro-paths as m join edges as e on m.id=e.parent where e.kind="path";
-let qualified-sites = select e.id as site from nonstandard as m join edges as e on m.site=e.parent where e.kind="token-tree";
 let direct-subjects = antijoin(left=no-shadows,right=qualified-sites,left-on=["site"],right-on=["site"]);
 let accessed = select c.checker as checker,c.site as site,c.path as path,c.port as port,c.operation as operation,c.file as file from direct-subjects as c join groups as g on c.site=g.id;
 
@@ -434,7 +486,9 @@ let repeated = select c.site as site from called-through as c join answer-terms 
 let from-checker = select u.site as site from uses-in-answer as u join fresh as s on u.checker=s.id and u.name=s.subject;
 let circular-sources = union(left=reused,right=self-derived);
 let circular-checks = union(left=circular-sources,right=from-checker);
-let circular-answers = union(left=circular-checks,right=repeated);
+let changed-answers = select u.site as site from uses-in-answer as u join affected as a on u.checker=a.checker and u.name=a.name;
+let dependent-answers = union(left=circular-checks,right=changed-answers);
+let circular-answers = union(left=dependent-answers,right=repeated);
 let independent-checks = antijoin(left=called-through,right=circular-answers,left-on=["site"],right-on=["site"]);
 let matched-return = select c.checker as checker,s.id as id,c.file as file from independent-checks as c join selectors as s on c.path=s.path and c.port=s.port and c.operation=s.operation and c.method=s.method;
 let returned-proof = select id,file from matched-return;
@@ -529,19 +583,6 @@ let read-cycles = select site from read-terms where name=operation or glob_any(n
 let read-subjects = select t.site as site from read-terms as t join checked-receivers as c on t.checker=c.id and t.name=c.subject;
 let read-aliases = select t.site as site from read-terms as t join aliases as a on t.checker=a.checker and t.name=a.name;
 let dependent-reads = union(left=read-subjects,right=read-aliases);
-let side-statements = select owner as checker,id from checked where glob_any(kind,"{call-expr,method-call-expr,block-expr,if-expr,while-expr,loop-expr,for-expr,bin-expr}");
-let side-effects = select id from nodes where glob_any(kind,"{method-call-expr,bin-expr,ref-expr}");
-let nested-effects = axis(from=side-statements,relation="syntax-child",direction=descendant,domain=side-effects);
-let indirect-writes = select checker,related as id from nested-effects;
-let potential-writes = union(left=side-statements,right=indirect-writes);
-let initializer-inputs = axis(from=locals,relation="syntax-child",direction=descendant,domain=mut-borrows);
-let initializer-writes = select checker,related as id from initializer-inputs;
-let possible-writes = union(left=potential-writes,right=initializer-writes);
-let touched = select s.checker as checker,r.name as name from possible-writes as s join refs as r on s.id=r.id;
-let touched-inputs = select t.checker as checker,s.stmt as stmt from touched as t join stores as s on t.checker=s.checker and t.name=s.name;
-let touched-deps = select t.checker as checker,i.dst as stmt from touched-inputs as t join indirect as i on t.stmt=i.src;
-let touched-stores = union(left=touched-inputs,right=touched-deps);
-let affected = select t.checker as checker,s.name as name from touched-stores as t join stores as s on t.stmt=s.stmt;
 let prior-writes = select t.site as site from read-terms as t join affected as a on t.checker=a.checker and t.name=a.name;
 let circular-projections = union(left=dependent-reads,right=read-cycles);
 let local-buffer-uses = select u.checker as checker,u.stmt as stmt from uses as u join bound-buffers as b on u.checker=b.checker and u.name=b.name;
@@ -595,36 +636,10 @@ let function-results = select r.id as id,r.file as file from invoked-functions a
 let data-views = union(left=field-results,right=stream-results);
 let views = union(left=data-views,right=function-results);
 
-let output-lists = select i.checker as checker,i.id as invocation,i.operation as operation,e.id as id from invoked-op as i join edges as e on i.id=e.parent where e.kind="arg-list";
-let output-refs = select l.checker as checker,l.operation as operation,l.invocation as invocation,e.id as id from output-lists as l join edges as e on l.id=e.parent where e.kind="ref-expr";
-let output-locations = select o.checker as checker,o.operation as operation,o.invocation as invocation,o.id as id from output-refs as o join mut-borrows as b on o.id=b.id;
-let output-names = select o.checker as checker,o.operation as operation,o.invocation as invocation,r.name as name from output-locations as o join refs-only as r on o.id=r.id;
-let local-outputs = select o.checker as checker,o.operation as operation,o.invocation as invocation,o.name as name from output-names as o join stores as s on o.checker=s.checker and o.name=s.name;
-let mutations = select o.checker as checker,o.operation as operation,o.name as name,p.pos as pos from local-outputs as o join placed as p on o.invocation=p.id;
-let subjects-read = select owner as checker,site,text as name from tokens where pos=1 and kind="ident";
-let whole-reads = select s.checker as checker,s.site as site,s.name as name from subjects-read as s join tokens as t on s.site=t.site where t.pos=2 and t.kind="comma";
-let expected-state = select s.checker as checker,s.site as site,s.name as name,t.text as answer from whole-reads as s join tokens as t on s.site=t.site where t.pos=3 and glob_any(t.kind,"{ident,int-number,string,true-kw,false-kw}") and s.name!=t.text;
-let plain-state = select s.checker as checker,s.site as site,s.name as name,s.answer as answer from expected-state as s join tokens as t on s.site=t.site where t.pos=4 and glob_any(t.kind,"{comma,r-paren}");
-let stable-state = antijoin(left=plain-state,right=qualified-sites,left-on=["site"],right-on=["site"]);
-let derived-state = select s.site as site from stable-state as s join aliases as a on s.checker=a.checker and s.answer=a.name;
-let output-deps = select u.checker as checker,u.name as name,u.stmt as stmt from uses as u join mutations as m on u.checker=m.checker and u.name=m.name;
-let output-aliases = select d.checker as checker,d.name as name,i.dst as stmt from output-deps as d join indirect as i on d.stmt=i.src;
-let output-uses = union(left=output-deps,right=output-aliases);
-let output-values = select u.checker as checker,u.name as name,s.name as answer from output-uses as u join stores as s on u.checker=s.checker and u.stmt=s.stmt;
-let unmodified-state = antijoin(left=stable-state,right=affected,left-on=["checker","answer"],right-on=["checker","name"]);
-let independent-state = antijoin(left=unmodified-state,right=derived-state,left-on=["site"],right-on=["site"]);
-let distinct-state = antijoin(left=independent-state,right=output-values,left-on=["checker","name","answer"],right-on=["checker","name","answer"]);
-let state-macros = select s.checker as checker,s.site as site,s.name as name,s.answer as answer,e.parent as id from distinct-state as s join "syntax-child" as e on s.site=e.child;
-let state-expressions = select s.checker as checker,s.site as site,s.name as name,s.answer as answer,e.parent as id from state-macros as s join "syntax-child" as e on s.id=e.child;
-let state-lines = select s.checker as checker,s.site as site,s.name as name,s.answer as answer,p.pos as pos from state-expressions as s join placed as p on s.id=p.id;
-let initial-state = select s.checker as checker,s.name as name,s.answer as answer,s.pos as pos from state-lines as s join pre-groups as g on s.site=g.id;
-let final-state = select s.checker as checker,s.name as name,s.answer as answer,s.pos as pos from state-lines as s join groups as g on s.site=g.id;
-let changed = select m.checker as checker,m.operation as operation,m.name as name,m.pos as action,s.pos as start,s.answer as answer from mutations as m join initial-state as s on m.checker=s.checker and m.name=s.name where s.pos<m.pos;
-let surrounded = select c.checker as checker,c.operation as operation,c.action as action,c.start as start,s.pos as endpos from changed as c join final-state as s on c.checker=s.checker and c.name=s.name and c.answer=s.answer where s.pos>c.action;
-let interposed = select s.checker as checker,s.start as start,s.endpos as endpos from surrounded as s join lines as l on s.checker=l.checker where s.start<l.pos and l.pos<s.endpos and l.pos!=s.action;
-let immediate-changes = antijoin(left=surrounded,right=interposed,left-on=["checker","start","endpos"],right-on=["checker","start","endpos"]);
 let output-checks = select i.operation as operation,g.port as port,g.file as file from immediate-changes as i join generic as g on i.checker=g.id;
-let tested-output = select e.path as path,e.service as service,e.file as file,c.port as port,c.operation as operation from output-checks as c join exercised as e on c.file=e.file;
+let borrowed-output = select e.path as path,e.service as service,e.file as file,c.port as port,c.operation as operation from output-checks as c join exercised as e on c.file=e.file;
+let owned-output = select s.path as path,s.service as service,s.file as file,s.port as port,i.operation as operation from immediate-changes as i join selected-service as s on i.checker=s.checker;
+let tested-output = union(left=borrowed-output,right=owned-output);
 let written-effects = select c.id as id,t.file as file from commands as c join tested-output as t on c.path=t.path and c.service=t.service and c.port=t.port and c.operation=t.operation;
 let projections = union(left=views,right=written-effects);
 let existing-proof = union(left=direct-proof,right=returned-proof);
@@ -2959,3 +2974,270 @@ fn check(reader: &impl ReadServicePort) {
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "command-and-selector-verified"
+scenario = "A verified output command precedes a consuming selector."
+given.files.'src/read/service.rs' = '''
+impl super::interface::InputsServicePort for InputsService {
+    fn reader(self) -> impl crate::reader::interface::ReaderServicePort { Reader }
+    fn apply(&self, out: &mut usize) { *out = 7; }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(super::factory::new(kit)); }
+fn check(input: impl super::interface::InputsServicePort) {
+    let mut out = 0;
+    assert_ne!(out, 7);
+    input.apply(&mut out);
+    assert_eq!(out, 7);
+
+    assert_eq!(input.reader().read(5), 6);
+}
+'''
+
+[[scenarios]]
+id = "command-and-selector-preloaded"
+scenario = "No evidence establishes a change when the observer already matches."
+given.files.'src/read/service.rs' = '''
+impl super::interface::InputsServicePort for InputsService {
+    fn reader(self) -> impl crate::reader::interface::ReaderServicePort { Reader }
+    fn apply(&self, out: &mut usize) { *out = 7; }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(super::factory::new(kit)); }
+fn check(input: impl super::interface::InputsServicePort) {
+    let mut out = 0;
+
+    input.apply(&mut out);
+    assert_eq!(out, 7);
+
+    assert_eq!(input.reader().read(5), 6);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "command-and-selector-derived"
+scenario = "The output of another method cannot be the expected selector answer."
+given.files.'src/read/service.rs' = '''
+impl super::interface::InputsServicePort for InputsService {
+    fn reader(self) -> impl crate::reader::interface::ReaderServicePort { Reader }
+    fn apply(&self, out: &mut usize) { *out = 7; }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(super::factory::new(kit)); }
+fn check(input: impl super::interface::InputsServicePort) {
+    let mut out = 0;
+    assert_ne!(out, 7);
+    input.apply(&mut out);
+    assert_eq!(out, 7);
+
+    assert_eq!(input.reader().read(5), out);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "command-and-selector-reused"
+scenario = "An alias of a mutated output cannot supply the selector answer."
+given.files.'src/read/service.rs' = '''
+impl super::interface::InputsServicePort for InputsService {
+    fn reader(self) -> impl crate::reader::interface::ReaderServicePort { Reader }
+    fn apply(&self, out: &mut usize) { *out = 7; }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(super::factory::new(kit)); }
+fn check(input: impl super::interface::InputsServicePort) {
+    let mut out = 0;
+    assert_ne!(out, 7);
+    input.apply(&mut out);
+    assert_eq!(out, 7);
+    let copy = out;
+    assert_eq!(input.reader().read(5), copy);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "command-and-selector-interference"
+scenario = "Unverified state changes still block the selector."
+given.files.'src/read/service.rs' = '''
+impl super::interface::InputsServicePort for InputsService {
+    fn reader(self) -> impl crate::reader::interface::ReaderServicePort { Reader }
+    fn apply(&self, out: &mut usize) { *out = 7; }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(super::factory::new(kit)); }
+fn check(input: impl super::interface::InputsServicePort) {
+    let mut out = 0;
+    assert_ne!(out, 7);
+    input.apply(&mut out);
+    assert_eq!(out, 7);
+    replace(&mut out);
+    assert_eq!(input.reader().read(5), 6);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "selector-record-field"
+scenario = "A field label is independent of a later output binding."
+given.files.'src/read/service.rs' = '''
+impl super::interface::InputsServicePort for InputsService {
+    fn reader(self) -> impl crate::reader::interface::ReaderServicePort { Reader }
+    fn apply(&self, out: &mut usize) { *out = 7; }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(super::factory::new(kit)); }
+fn check(input: impl super::interface::InputsServicePort) {
+    let answer = Value { out: 6 };
+    let mut out = 0;
+    assert_ne!(out, 7);
+    input.apply(&mut out);
+    assert_eq!(out, 7);
+
+    assert_eq!(input.reader().read(5), answer);
+}
+'''
+
+[[scenarios]]
+id = "selector-record-shorthand"
+scenario = "A shorthand field reads the mutated local."
+given.files.'src/read/service.rs' = '''
+impl super::interface::InputsServicePort for InputsService {
+    fn reader(self) -> impl crate::reader::interface::ReaderServicePort { Reader }
+    fn apply(&self, out: &mut usize) { *out = 7; }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(super::factory::new(kit)); }
+fn check(input: impl super::interface::InputsServicePort) {
+    let mut out = 0;
+    assert_ne!(out, 7);
+    input.apply(&mut out);
+    assert_eq!(out, 7);
+
+    let answer = Value { out };
+    assert_eq!(input.reader().read(5), answer);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "selector-record-value"
+scenario = "An explicit field value can read the mutated local."
+given.files.'src/read/service.rs' = '''
+impl super::interface::InputsServicePort for InputsService {
+    fn reader(self) -> impl crate::reader::interface::ReaderServicePort { Reader }
+    fn apply(&self, out: &mut usize) { *out = 7; }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(super::factory::new(kit)); }
+fn check(input: impl super::interface::InputsServicePort) {
+    let mut out = 0;
+    assert_ne!(out, 7);
+    input.apply(&mut out);
+    assert_eq!(out, 7);
+
+    let answer = Value { next: out };
+    assert_eq!(input.reader().read(5), answer);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "command-and-selector-uncalled"
+scenario = "An uncalled checker does not exercise either operation."
+given.files.'src/read/service.rs' = '''
+impl super::interface::InputsServicePort for InputsService {
+    fn reader(self) -> impl crate::reader::interface::ReaderServicePort { Reader }
+    fn apply(&self, out: &mut usize) { *out = 7; }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+
+fn check(input: impl super::interface::InputsServicePort) {
+    let mut out = 0;
+    assert_ne!(out, 7);
+    input.apply(&mut out);
+    assert_eq!(out, 7);
+
+    assert_eq!(input.reader().read(5), 6);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "command-and-selector-overwritten"
+scenario = "Reassigning the output obstructs an independent selector."
+given.files.'src/read/service.rs' = '''
+impl super::interface::InputsServicePort for InputsService {
+    fn reader(self) -> impl crate::reader::interface::ReaderServicePort { Reader }
+    fn apply(&self, out: &mut usize) { *out = 7; }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(super::factory::new(kit)); }
+fn check(input: impl super::interface::InputsServicePort) {
+    let mut out = 0;
+    assert_ne!(out, 7);
+    input.apply(&mut out);
+    assert_eq!(out, 7);
+
+    out = 6;
+    assert_eq!(input.reader().read(5), 6);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "command-and-selector-computed"
+scenario = "Arithmetic on a changed output cannot supply the expected answer."
+given.files.'src/read/service.rs' = '''
+impl super::interface::InputsServicePort for InputsService {
+    fn reader(self) -> impl crate::reader::interface::ReaderServicePort { Reader }
+    fn apply(&self, out: &mut usize) { *out = 7; }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(super::factory::new(kit)); }
+fn check(input: impl super::interface::InputsServicePort) {
+    let mut out = 0;
+    assert_ne!(out, 7);
+    input.apply(&mut out);
+    assert_eq!(out, 7);
+
+    assert_eq!(input.reader().read(5), out - 1);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "command-and-selector-multi-output"
+scenario = "An additional mutable output lacks a corresponding check."
+given.files.'src/read/service.rs' = '''
+impl super::interface::InputsServicePort for InputsService {
+    fn reader(self) -> impl crate::reader::interface::ReaderServicePort { Reader }
+    fn apply(&self, out: &mut usize, other: &mut usize) { *out = 7; }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(super::factory::new(kit)); }
+fn check(input: impl super::interface::InputsServicePort) {
+    let mut out = 0;
+    let mut other = 1;
+    assert_ne!(out, 7);
+    input.apply(&mut out, &mut other);
+    assert_eq!(out, 7);
+
+    assert_eq!(input.reader().read(5), 6);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]

@@ -1,3 +1,7 @@
+## 0.2.16
+
+Require independent evidence for services with both mutations and consuming selectors.
+
 ## 0.2.15
 
 Attribute concrete selections in macro arguments to the calling scope. Resolve imported implementations and preserve calls on injected values.

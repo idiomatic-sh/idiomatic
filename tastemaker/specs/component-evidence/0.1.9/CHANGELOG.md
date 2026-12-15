@@ -1,3 +1,7 @@
+## 0.1.9
+
+Check mixed service contracts for both output changes and independent selector answers.
+
 ## 0.1.8
 
 Accept independently bound fixture values named for the operation while rejecting aliases of the observed result.

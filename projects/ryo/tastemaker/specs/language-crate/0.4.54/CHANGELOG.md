@@ -1,3 +1,7 @@
+## 0.4.54
+
+Require independent evidence for services with both mutations and consuming selectors.
+
 ## 0.4.53
 
 Require the generated integration test modules, typed expectations and relation registry.

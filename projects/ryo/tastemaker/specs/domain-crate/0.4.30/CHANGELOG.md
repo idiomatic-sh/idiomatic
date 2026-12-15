@@ -1,3 +1,7 @@
+## 0.4.30
+
+Require independent evidence for services with both mutations and consuming selectors.
+
 ## 0.4.29
 
 Use the corrected scaffold command for missing domain service suites.

@@ -1,3 +1,7 @@
+## 0.4.23
+
+Require independent evidence for services with both mutations and consuming selectors.
+
 ## 0.4.22
 
 Require each edge operation to implement its own service port. Keep the public factory as the only route to constructing the operation.
