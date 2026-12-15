@@ -361,8 +361,8 @@ impl<E: RowsEnv> Query<(RowsPorts<E>, E::Instruments)> {
 
 impl<M, I> Query<(M, crate::MemoryBytes, I)>
 where
-    M: crate::MemoryOutboundPort,
-    I: instrumentation::Instruments,
+    M: MemoryOutboundPort,
+    I: Instruments,
 {
     /// Check resident memory against the cap captured by the caller for this run.
     ///
@@ -378,7 +378,7 @@ where
     }
 }
 
-impl<S: crate::SchedulerOutboundPort, I: instrumentation::Instruments> Query<(S, I)> {
+impl<S: SchedulerOutboundPort, I: Instruments> Query<(S, I)> {
     /// Dispatch the engine's cross-file jobs through the selected scheduler and recorder.
     ///
     /// The concrete service stays inside this workflow.
