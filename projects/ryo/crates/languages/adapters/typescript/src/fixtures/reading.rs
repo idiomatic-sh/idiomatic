@@ -1,8 +1,8 @@
 // The unit and integration suites use the same typed oracle, dictionary and tree numbering.
 use ryo_language::{
     ByteSlice, CellKind, CellWord, Cells as _, CellsService, Dictionary, FileColumns, Flag,
-    Integer, NO_FILE, NO_SYMBOL, Offset, Position, Symbol, SymbolTable as _,
-    SymbolTableService, SymbolText, Symbols, Terms as _, TermsService, TextId, UnknownName, Value,
+    Integer, NO_FILE, NO_SYMBOL, Offset, Position, Symbol, SymbolTable as _, SymbolTableService,
+    SymbolText, Symbols, Terms as _, TermsService, TextId, UnknownName, Value,
 };
 
 /// One-based line and column coordinate matching build-139 `Want` debug formatting.

@@ -1,8 +1,8 @@
 // Typed expectations and decoding shared by relation unit tests and provider conformance.
 use ryo_language::{
-    CellKind, CellWord, Cells as _, CellsService, Dictionary, FileColumns, Flag,
-    Integer, NO_FILE, NO_SYMBOL, Offset, Position, Relation, Symbol, Terms as _, TermsService,
-    TextId, UnknownName, Value,
+    CellKind, CellWord, Cells as _, CellsService, Dictionary, FileColumns, Flag, Integer, NO_FILE,
+    NO_SYMBOL, Offset, Position, Relation, Symbol, Terms as _, TermsService, TextId, UnknownName,
+    Value,
 };
 use std::collections::BTreeMap;
 

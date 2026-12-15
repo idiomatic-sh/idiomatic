@@ -29,7 +29,7 @@ const WARMUP_RUNS: usize = 3;
 const WINDOW_RUNS: usize = 20;
 
 /// Reference tree writer used as the parser-only sink in `paired_allocation_comparison`:
-/// walks the raw `tree-sitter-go` CST into a `FileTreeWriter` without any Go domain translation.
+/// walks the raw `tree-sitter-go` CST into the reference tree without any Go domain translation.
 #[derive(Default)]
 struct DiscardWriter {
     /// Count of syntax nodes visited so the traversal cannot be optimized away.
@@ -196,6 +196,7 @@ fn paired_allocation_comparison(
         .map_err(|err| format!("tree-sitter-go set_language failed: {err}"))?;
 
     for (name, bytes) in samples {
+        assert!(!bytes.is_empty(), "empty paired allocation sample {name}");
         let text = std::str::from_utf8(bytes)
             .map_err(|err| format!("allocation sample {name} must be UTF-8: {err}"))?;
         let visit = VisitRequest {
@@ -215,7 +216,11 @@ fn paired_allocation_comparison(
             reader
                 .visit(visit, &mut symbols, &mut |file, _syms| {
                     visited = true;
-                    let _tree = std::hint::black_box(file.tree);
+                    let tree = std::hint::black_box(file.tree);
+                    assert!(
+                        usize::from(ryo_language::FileSummary::from(tree).elements) > 0,
+                        "paired walk published an empty tree for {name}"
+                    );
                 })
                 .map_err(|err| format!("paired walk failed for {name}: {err:?}"))?;
             assert!(visited, "paired walk callback did not execute for {name}");
@@ -230,7 +235,12 @@ fn paired_allocation_comparison(
             let mut discard = DiscardWriter::default();
             discard.read_tree(&parsed, ref_writer);
             let built = ryo_language::TreeRead::finished(ref_writer);
-            let _built = std::hint::black_box(built);
+            let tree = std::hint::black_box(built.as_ref());
+            assert_eq!(
+                usize::from(ryo_language::FileSummary::from(tree).elements),
+                discard.elements,
+                "reference tree must publish every visited element on {name}"
+            );
             assert!(
                 discard.elements > 0,
                 "parser reference traversal visited 0 elements for {name}"
@@ -274,10 +284,9 @@ fn paired_allocation_comparison(
             walk_retained_blocks, 0,
             "paired walk retained {walk_retained_blocks} blocks on {name}"
         );
-        assert!(
-            parser_blocks > 0,
-            "parser reference must allocate non-zero blocks on {name}"
-        );
+        // Both warmed readers may reuse every Rust buffer. The lifecycle and
+        // non-reusing fill controls above establish that DHAT sees allocations.
+        // A zero reference budget therefore requires a zero-allocation walk.
         assert!(
             walk_blocks <= parser_blocks,
             "paired allocation regression on {name}: walk allocated {walk_blocks} Rust heap blocks vs parser's {parser_blocks} blocks over {WINDOW_RUNS} runs"
