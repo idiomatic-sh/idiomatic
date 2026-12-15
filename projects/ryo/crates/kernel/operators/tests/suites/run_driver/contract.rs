@@ -1,5 +1,5 @@
 //! A second demand reads the memo without executing either producer again.
-use crate::{builder, suites::producer};
+use crate::{builder, producer};
 use instrumentation::recording::Recorder;
 use ryo_operators::run::types::NodeTable;
 

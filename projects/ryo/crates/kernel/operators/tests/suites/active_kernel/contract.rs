@@ -1,5 +1,5 @@
 //! The active kernel returns the projected rows and accounts for all input rows.
-use crate::{builder, suites::producer};
+use crate::{builder, producer};
 use instrumentation::recording::Recorder;
 use ryo_operators::run::types::NodeTable;
 

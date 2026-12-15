@@ -13,8 +13,6 @@ mod operator_catalog;
 mod prefix;
 #[path = "prepare/contracts_suite.rs"]
 mod prepare;
-#[path = "producer.rs"]
-mod producer;
 #[path = "run/contracts_suite.rs"]
 mod run;
 #[path = "run_driver/contracts_suite.rs"]
