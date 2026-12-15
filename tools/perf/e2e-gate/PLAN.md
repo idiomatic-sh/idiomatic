@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Consuming service checks above [#1113](https://github.com/idiomatic-sh/idiomatic/pull/1113).** [dd6f7dc46](https://github.com/idiomatic-sh/idiomatic/commit/dd6f7dc46) lets a shared test exercise a consuming Rust operation on two fresh instances from the same factory. Each operation needs both a concrete success and its declared failure. Tests can share setup data. Unrelated actions between observations, reused subjects, discarded setup and borrowed or wrapped receivers cannot supply this proof.
+
+**Local verification.** The 34 new scenarios include state changes flagged in Opus review. TM validated 326 shared and 400 Ryo asset versions, including cached proofs. Taplo passed under Asymptote. Matched operator and table checks recognized exactly two previously missed checks for `AxisServicePort::walk` and `run_filled`. No other finding or suppression changed. The rule checks test structure. Runtime checks remain responsible for behavior, including side effects inside fixture functions. Remote CI is pending.
+
 **Planner marking passes above [#1112](https://github.com/idiomatic-sh/idiomatic/pull/1112).** [bb52c9b0e](https://github.com/idiomatic-sh/idiomatic/commit/bb52c9b0e) binds expressions, reachability, axis selection and select marking at construction. The public caller now uses `ryo_plan::factory::new(kit).passes()` and `PassesServicePort`. The concrete `PassesService` and old `Passes` API are gone. All in-tree consumers migrated.
 
 **Local verification.** Matched planner checks moved from 459 to 388, with 71 removals, no additions and no suppressions. Of those removals, 69 also appear in the earlier workspace report. Seven affected packages passed tests and doctests. All 3,902 planner replay checks passed. After Opus review, 158 planner tests passed with stronger initial event and allocation assertions. Asymptote passed formatting, Clippy and 14 allocation budgets. Remote CI is pending. The workspace scan on #1112 excludes this batch.
