@@ -34,13 +34,7 @@ use ryo_table::{
     table_write::interface::TableWriteServicePort as _,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-use ryo_tree::{
-    tree_read::{
-        interface::TreeReadServicePort as _,
-        types::{Presence, TokenText},
-    },
-    tree_reports::interface::TreeReportsServicePort as _,
-};
+use ryo_tree::tree_read::types::{Presence, TokenText};
 
 /// Slice sorted tree positions to the visible extent (`Own` vs `Whole`).
 pub(crate) fn slice_for_extent(
@@ -58,19 +52,22 @@ pub(crate) fn slice_for_extent(
 
 /// Validate that a `Carries + AsWritten` element span lies inside `source` (`InvalidSpan` otherwise).
 pub(crate) fn validate_text_span<T>(
-    tree: &T,
+    tree: &ryo_tree::tree_read::types::FileColumns,
+    reader: &T,
     source: crate::run::concepts::resources::types::OpenFileBytes<'_>,
     text_kinds: &[TextCarriage],
     at: Position,
 ) -> Result<(), OperatorFault>
 where
-    T: ryo_tree::tree_read::interface::TreeReadServicePort,
+    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
-    let kind = usize::from(u16::from(tree.kind_of(at)));
+    let kind = usize::from(u16::from(
+        ryo_tree::tree_read::types::Element::from((tree, at)).kind,
+    ));
     if text_kinds.get(kind) == Some(&TextCarriage::Carries)
-        && matches!(tree.decoded_of(at), TokenText::AsWritten)
+        && matches!(reader.decoded_of(tree, at), TokenText::AsWritten)
     {
-        let range = tree.span_of(at);
+        let range = ryo_tree::tree_read::types::Element::from((tree, at)).span;
         let start =
             usize::try_from(u32::from(range.start)).map_err(|_ovf| OperatorFault::InvalidSpan)?;
         let end =
@@ -94,11 +91,15 @@ where
     S: Tables,
 {
     let tree = inputs.tree();
-    let own_end = tree.own_end();
-    let elem_limit =
-        Position::from(u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX));
+    let own_end = ryo_tree::tree_read::types::FileSummary::from(tree).own_end;
+    let elem_limit = Position::from(
+        u32::try_from(usize::from(
+            ryo_tree::tree_read::types::FileSummary::from(tree).elements,
+        ))
+        .unwrap_or(u32::MAX),
+    );
     let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
-        < usize::from(tree.element_count())
+        < usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements)
     {
         Presence::Present
     } else {
@@ -118,6 +119,10 @@ where
         kind_words: inputs.kind_words(),
         field_words,
         text_kinds: inputs.text_kinds(),
+    };
+    let pass_in = crate::run::concepts::prefix::service::Scan {
+        file: &pass_in,
+        reader: inputs.tree_reader(),
     };
     let guard_ctx = GuardEvalCtx {
         predicates: &spec.program.predicates,
@@ -183,25 +188,32 @@ where
         PrefixPhysicalCol::Id => Ok(u64::from(u32::from(at)).into()),
         PrefixPhysicalCol::Kind => inputs
             .kind_words()
-            .get(usize::from(u16::from(tree.kind_of(at))))
+            .get(usize::from(u16::from(
+                ryo_tree::tree_read::types::Element::from((tree, at)).kind,
+            )))
             .copied()
             .ok_or(OperatorFault::Unbound),
         PrefixPhysicalCol::File => Ok(spec.file),
         PrefixPhysicalCol::Span => {
-            let range = tree.span_of(at);
+            let range = ryo_tree::tree_read::types::Element::from((tree, at)).span;
             Ok(
                 ((u64::from(u32::from(range.start)) << u32::BITS)
                     | u64::from(u32::from(range.end)))
                 .into(),
             )
         }
-        PrefixPhysicalCol::Ordinal => Ok(u64::from(u32::from(tree.ordinal_of(at))).into()),
+        PrefixPhysicalCol::Ordinal => Ok(u64::from(u32::from(
+            ryo_tree::tree_read::types::Element::from((tree, at)).ordinal,
+        ))
+        .into()),
         PrefixPhysicalCol::Field => {
             let fields = match inputs.field_words() {
                 FieldWords::Fixed(words) | FieldWords::File(words) => words,
             };
             Ok(fields
-                .get(usize::from(u16::from(tree.field_of(at))))
+                .get(usize::from(u16::from(
+                    ryo_tree::tree_read::types::Element::from((tree, at)).field,
+                )))
                 .copied()
                 .unwrap_or_else(|| {
                     let id = resources.intern_word([].as_slice().into());
@@ -209,15 +221,17 @@ where
                 }))
         }
         PrefixPhysicalCol::Text => {
-            let kind = usize::from(u16::from(tree.kind_of(at)));
+            let kind = usize::from(u16::from(
+                ryo_tree::tree_read::types::Element::from((tree, at)).kind,
+            ));
             if inputs.text_kinds().get(kind) == Some(&TextCarriage::Carries) {
-                match tree.decoded_of(at) {
+                match inputs.tree_reader().decoded_of(tree, at) {
                     TokenText::Decoded(text) => {
                         let id = resources.intern_word(<&str>::from(text).as_bytes().into());
                         Ok(u64::from(u32::from(id)).into())
                     }
                     TokenText::AsWritten => {
-                        let range = tree.span_of(at);
+                        let range = ryo_tree::tree_read::types::Element::from((tree, at)).span;
                         let start = usize::try_from(u32::from(range.start))
                             .map_err(|_ovf| OperatorFault::InvalidSpan)?;
                         let end = usize::try_from(u32::from(range.end))
@@ -294,7 +308,11 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
                 field_words,
                 text_kinds: inputs.text_kinds(),
             };
-            self.eval_pending_matcher(
+            crate::run::concepts::prefix::service::PendingScan::new(
+                self.operation_observer(),
+                inputs.tree_reader(),
+            )
+            .eval_pending_matcher(
                 program,
                 matcher_id,
                 &pass_in,
@@ -399,6 +417,7 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
                         {
                             validate_text_span(
                                 inputs.tree(),
+                                inputs.tree_reader(),
                                 resources.source(),
                                 inputs.text_kinds(),
                                 first,
@@ -448,9 +467,9 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
     {
         let tree = inputs.tree();
         let kind_words = inputs.kind_words();
-        let own_end = tree.own_end();
+        let own_end = ryo_tree::tree_read::types::FileSummary::from(tree).own_end;
         let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
-            < usize::from(tree.element_count())
+            < usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements)
         {
             Presence::Present
         } else {
@@ -463,8 +482,12 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
                 .is_ok()
                 && let Ok(code) = u16::try_from(code_idx)
             {
-                let slice =
-                    slice_for_extent(tree.ids_of_kind(code.into()), extent, own_end, has_embedded);
+                let slice = slice_for_extent(
+                    &tree[ryo_tree::tree_read::types::KindBits::from(code)],
+                    extent,
+                    own_end,
+                    has_embedded,
+                );
                 if !slice.is_empty() {
                     slices.push(slice);
                 }
@@ -659,3 +682,5 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
         self.materialize_resolved_state(matcher, state, &spec, buffers, inputs, resources)
     }
 }
+
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;

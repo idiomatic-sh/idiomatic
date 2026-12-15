@@ -23,7 +23,8 @@ fn resolve_text_respects_carriage_and_decoded_override() {
     let read = sink.finished();
 
     let omitted = resolve_text(
-        read,
+        read.as_ref(),
+        read.lookup(),
         OpenFileBytes::from(b"raw".as_slice()),
         1.into(),
         TextCarriage::Omitted,
@@ -31,7 +32,8 @@ fn resolve_text_respects_carriage_and_decoded_override() {
     .expect("omitted");
     assert_eq!(<&[u8]>::from(omitted), b"");
     let decoded = resolve_text(
-        read,
+        read.as_ref(),
+        read.lookup(),
         OpenFileBytes::from(b"raw".as_slice()),
         1.into(),
         TextCarriage::Carries,
@@ -65,7 +67,11 @@ fn eval_condition_signals_fallback_on_missing_text_or_invalid_span() {
     sink.leave_node(99.into());
     let read = sink.finished();
     assert!(matches!(
-        resolve_span(read, OpenFileBytes::from(b"hi".as_slice()), 0.into()),
+        resolve_span(
+            read.as_ref(),
+            OpenFileBytes::from(b"hi".as_slice()),
+            0.into()
+        ),
         SpanBytes::Invalid
     ));
 }

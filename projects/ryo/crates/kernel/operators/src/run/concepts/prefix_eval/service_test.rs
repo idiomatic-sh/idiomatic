@@ -69,11 +69,11 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
     let kind_words = [CellWord::from(100_u64), CellWord::from(101_u64)];
     let text_kinds = [TextCarriage::Omitted, TextCarriage::Carries];
     let kit = instrumentation::recording::Recorder::default();
-    let service = crate::prefix::PrefixService::new(kit.clone());
+    let service = crate::prefix::PrefixService::new(kit.clone(), tree.lookup().clone());
     service.run_active_pass(
         &program,
         &PrefixPassInput {
-            tree: &tree,
+            tree: tree.as_ref(),
             source: OpenFileBytes::from(source.as_slice()),
             kind_words: &kind_words,
             field_words: &[],
@@ -88,7 +88,7 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
         service.run_active_pass(
             &program,
             &PrefixPassInput {
-                tree: &tree,
+                tree: tree.as_ref(),
                 source: OpenFileBytes::from(source.as_slice()),
                 kind_words: words,
                 field_words: &[],

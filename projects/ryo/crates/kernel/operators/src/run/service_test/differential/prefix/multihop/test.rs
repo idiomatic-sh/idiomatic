@@ -159,9 +159,12 @@ struct MultiInputs<'a, T> {
 
 impl<T: TreeReadServicePort> PlanInputs<Store> for MultiInputs<'_, T> {
     type Instruments = Off;
-    type Tree = T;
-    fn tree(&self) -> &Self::Tree {
-        self.tree
+    type TreeReader = T::Lookup;
+    fn tree_reader(&self) -> &Self::TreeReader {
+        self.tree.lookup()
+    }
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+        self.tree.as_ref()
     }
     fn phase(&self) -> RunPhase<'_> {
         RunPhase::File(self.file)
@@ -489,7 +492,7 @@ fn assert_multihop_parity_with_instruments(
     run: &MultiParityRun<'_, impl TreeReadServicePort>,
     instruments: impl instrumentation::Instruments,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
-    let prefix = PrefixService::new(instruments.clone());
+    let prefix = PrefixService::new(instruments.clone(), run.tree.lookup().clone());
     let runner = RunService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(crate::FunctionItems::all(), Off),
@@ -518,7 +521,7 @@ fn assert_multihop_parity_with_instruments(
     prefix.execute_active_pass(
         run.program,
         &PrefixPassInput {
-            tree: run.tree,
+            tree: run.tree.as_ref(),
             source: OpenFileBytes::from(run.source),
             kind_words: run.kind_words,
             field_words: run.field_words,

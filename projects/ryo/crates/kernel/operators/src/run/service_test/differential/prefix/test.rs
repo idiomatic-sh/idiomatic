@@ -185,9 +185,12 @@ struct SynthInputs<'a, T> {
 
 impl<T: TreeReadServicePort> PlanInputs<Store> for SynthInputs<'_, T> {
     type Instruments = Off;
-    type Tree = T;
-    fn tree(&self) -> &Self::Tree {
-        self.tree
+    type TreeReader = T::Lookup;
+    fn tree_reader(&self) -> &Self::TreeReader {
+        self.tree.lookup()
+    }
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
+        self.tree.as_ref()
     }
     fn phase(&self) -> RunPhase<'_> {
         RunPhase::File(self.file)
@@ -615,10 +618,10 @@ fn assert_prefix_parity(
     };
     begin_active_selection(&mut buf_on);
     activate_root(&mut buf_on, run.program, run.root);
-    PrefixService::new(Off).execute_active_pass(
+    PrefixService::new(Off, run.tree.lookup().clone()).execute_active_pass(
         run.program,
         &PrefixPassInput {
-            tree: run.tree,
+            tree: run.tree.as_ref(),
             source: OpenFileBytes::from(run.source),
             kind_words: run.kind_words,
             field_words: &[],
@@ -1376,11 +1379,11 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
             slot_count: Count::from(2_usize),
         })),
     );
-    PrefixService::new(Off).run_prefix_pass(
+    PrefixService::new(Off, tree.lookup().clone()).run_prefix_pass(
         &program,
         &[first_node, second_node],
         &PrefixPassInput {
-            tree: &tree,
+            tree: tree.as_ref(),
             source: OpenFileBytes::from(source.as_slice()),
             kind_words,
             field_words: &[],

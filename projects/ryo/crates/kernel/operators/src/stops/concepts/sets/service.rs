@@ -12,7 +12,7 @@ use ryo_table::{
     table::{schema::ColumnNumber, types::CellWord},
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-use ryo_tree::tree_read::{interface::TreeReadServicePort as _, types::Presence};
+use ryo_tree::tree_read::types::Presence;
 
 /// Fast O(1)/O(log B) membership test against a sparse 64-bit `SymbolSet`, delegating to `compare`.
 #[must_use = "Inspect symbol membership before proving a predicate leaf empty."]
@@ -65,7 +65,7 @@ where
         return StopAnswer::Proceed;
     }
     let kind_words = inputs.kind_words();
-    if inputs.tree().kinds().any(|code| {
+    if inputs.tree_reader().kinds(inputs.tree()).any(|code| {
         let idx = usize::from(u16::from(code));
         idx >= kind_words.len() || kind_words.get(idx) == Some(&word)
     }) {
@@ -106,7 +106,7 @@ where
         return StopAnswer::Proceed;
     }
     let kind_words = inputs.kind_words();
-    if inputs.tree().kinds().any(|code| {
+    if inputs.tree_reader().kinds(inputs.tree()).any(|code| {
         let idx = usize::from(u16::from(code));
         kind_words
             .get(idx)
@@ -155,7 +155,7 @@ where
         return StopAnswer::Proceed;
     }
     let kind_words = inputs.kind_words();
-    if inputs.tree().kinds().any(|code| {
+    if inputs.tree_reader().kinds(inputs.tree()).any(|code| {
         let idx = usize::from(u16::from(code));
         kind_words.get(idx).is_none_or(|present| {
             items
@@ -179,8 +179,9 @@ where
     };
     if names.iter().enumerate().any(|(code, name)| {
         *name == word
-            && u16::try_from(code)
-                .is_ok_and(|code| !inputs.tree().ids_of_field(code.into()).is_empty())
+            && u16::try_from(code).is_ok_and(|code| {
+                !inputs.tree()[ryo_tree::tree_read::types::FieldCode::from(code)].is_empty()
+            })
     }) {
         StopAnswer::Proceed
     } else {
@@ -198,8 +199,9 @@ where
     };
     if names.iter().enumerate().any(|(code, name)| {
         symbol_set_contains(set, *name) == Presence::Present
-            && u16::try_from(code)
-                .is_ok_and(|code| !inputs.tree().ids_of_field(code.into()).is_empty())
+            && u16::try_from(code).is_ok_and(|code| {
+                !inputs.tree()[ryo_tree::tree_read::types::FieldCode::from(code)].is_empty()
+            })
     }) {
         StopAnswer::Proceed
     } else {
@@ -219,8 +221,9 @@ where
         items
             .iter()
             .any(|item| matches!(item, Scalar::Value(Symbol, word) if word == name))
-            && u16::try_from(code)
-                .is_ok_and(|code| !inputs.tree().ids_of_field(code.into()).is_empty())
+            && u16::try_from(code).is_ok_and(|code| {
+                !inputs.tree()[ryo_tree::tree_read::types::FieldCode::from(code)].is_empty()
+            })
     }) {
         StopAnswer::Proceed
     } else {
@@ -307,3 +310,5 @@ where
         | Scalar::Call(..) => StopAnswer::Proceed,
     }
 }
+
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;

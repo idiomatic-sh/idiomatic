@@ -685,14 +685,17 @@ fn activate_prefix(
         impl ryo_tree::tree_read::interface::TreeReadServicePort,
         impl ryo_symbols::intern::interface::InternServicePort,
     >,
-    scan: &ops::prefix::PrefixService<ryo_replay::ComponentKit>,
+    scan: &ops::prefix::PrefixService<
+        ryo_replay::ComponentKit,
+        impl ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    >,
 ) {
     ops::prefix::begin_active_selection(&mut work.worker);
     ops::prefix::activate_root(&mut work.worker, &work.plan, work.node);
     scan.execute_active_pass(
         &work.plan,
         &ops::PrefixPassInput {
-            tree: &work.input.tree,
+            tree: work.input.tree.as_ref(),
             source: work.context.bytes.as_slice().into(),
             kind_words: work.input.grammar_kinds.vocabulary_words(),
             field_words: work.input.grammar_fields.vocabulary_words(),
@@ -715,7 +718,8 @@ where
     Words: ryo_symbols::intern::interface::InternServicePort,
 {
     let mut work = compile_prefix(file_tree, dictionaries, input, kit.clone())?;
-    activate_prefix(&mut work, &ops::prefix::PrefixService::new(kit));
+    let scan = ops::prefix::PrefixService::new(kit, work.input.tree.lookup().clone());
+    activate_prefix(&mut work, &scan);
     Ok(work)
 }
 
@@ -856,7 +860,7 @@ impl<
     type Prepared = (
         crate::builder::Work<ryo_replay::ComponentKit, Tree, Words>,
         PreparedSnapshotGraph<ryo_replay::ComponentKit>,
-        ops::prefix::PrefixService<ryo_replay::ComponentKit>,
+        ops::prefix::PrefixService<ryo_replay::ComponentKit, Tree::Lookup>,
     );
     type Expected = crate::fixtures::Oracle;
     type Output<'a> = Result<
@@ -876,13 +880,14 @@ impl<
             >>::OPERATION,
         )?;
         let observer = kit.at_point(T::POINT);
+        let reader = file_tree.lookup().clone();
         let work = compile_prefix(file_tree, dictionaries.clone(), &input, observer.clone())
             .map_err(crate::fixtures::err)?;
         Ok(Preparation {
             prepared: (
                 work,
                 prepared_snapshots(observer.clone()),
-                ops::prefix::PrefixService::new(observer),
+                ops::prefix::PrefixService::new(observer, reader),
             ),
             expected,
         })

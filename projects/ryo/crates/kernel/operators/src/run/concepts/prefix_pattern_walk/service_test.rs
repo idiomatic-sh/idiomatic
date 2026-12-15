@@ -40,11 +40,15 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
     let kind_words = [CellWord::from(10_u64), CellWord::from(11_u64)];
     let text_kinds = [TextCarriage::Omitted, TextCarriage::Carries];
     let input = PrefixPassInput {
-        tree: &tree,
+        tree: tree.as_ref(),
         source: OpenFileBytes::from(source.as_slice()),
         kind_words: &kind_words,
         field_words: &[],
         text_kinds: &text_kinds,
+    };
+    let input = crate::run::concepts::prefix::service::Scan {
+        reader: tree.lookup(),
+        file: &input,
     };
     let guard_ctx = PatternEvalCtx {
         predicates: &[],
@@ -95,7 +99,7 @@ fn resolve_pattern_dispatch_rebuilds_on_changed_words_and_borrows_exact_matches(
     };
     use crate::run::concepts::prefix::types::PrefixKindDispatch;
     let kit = instrumentation::recording::Recorder::default();
-    let service = crate::prefix::PrefixService::new(kit.clone());
+    let service = crate::StopsService::new(crate::FunctionItems::all(), kit.clone());
     let program = SyntaxPrefixProgram {
         kind_words_snapshot: Box::from([LiteralWord(12)]),
         pattern_dispatch: PatternKindDispatch {

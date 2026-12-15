@@ -26,7 +26,7 @@ impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort, const COUNTED: b
     PlanInputs<Store<COUNTED>> for Host<'_, Tree, COUNTED>
 {
     type Instruments = Off;
-    type Tree = Tree;
+    type TreeReader = Tree::Lookup;
     fn hosted(&self, number: HostedNumber) -> HeldRows<TestTable> {
         self.calls.set(self.calls.get() + 1);
         self.original.hosted(number)
@@ -58,7 +58,10 @@ impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort, const COUNTED: b
         assert_eq!(u32::from(place.rule), 0);
         self.original.hosted(u32::from(place.input).into())
     }
-    fn tree(&self) -> &Self::Tree {
+    fn tree_reader(&self) -> &Self::TreeReader {
+        self.original.tree_reader()
+    }
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
         self.original.tree()
     }
     fn phase(&self) -> RunPhase<'_> {
