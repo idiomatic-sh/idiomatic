@@ -39,8 +39,7 @@ use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePor
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, StepRecipe};
 use crate::kernels::concepts::select::service as select_kernel;
 use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
-use crate::kernels::concepts::select_order::interface::SelectOrderServicePort as _;
-use crate::kernels::concepts::select_order::service as select_order;
+use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::kernels::concepts::subgraph::interface::SubgraphServicePort as _;
@@ -271,6 +270,7 @@ pub(super) struct KernelExecutionService<
     Eval,
     Resolver,
     Native,
+    Order,
 > {
     /// Existing recorder shared by every transition.
     kit: &'scope I,
@@ -282,11 +282,13 @@ pub(super) struct KernelExecutionService<
     resolver: Resolver,
     /// Probe native indexes before materializing a partner.
     native: Native,
+    /// Determine driving and probe sides from the live relation set.
+    order: Order,
     /// The exact frame entered by the driver.
     run: &'scope mut Evaluation<'r, D, Store, P, R>,
 }
-impl<'scope, 'r, I: Instruments, O, D, Store, P, R, Eval, Resolver, Native>
-    KernelExecutionService<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native>
+impl<'scope, 'r, I: Instruments, O, D, Store, P, R, Eval, Resolver, Native, Order>
+    KernelExecutionService<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
     Store: Tables,
 {
@@ -322,6 +324,7 @@ where
         evaluator: Eval,
         resolver: Resolver,
         native: Native,
+        order: Order,
         run: &'scope mut Evaluation<'r, D, Store, P, R>,
     ) -> Self {
         Self {
@@ -330,16 +333,18 @@ where
             evaluator,
             resolver,
             native,
+            order,
             run,
         }
     }
 }
-impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native> KernelInputsServicePort<Store, I>
-    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native>
+impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> KernelInputsServicePort<Store, I>
+    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
     Eval: EvaluateServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
+    Order: SelectOrderServicePort,
     I: Instruments,
     O: ObservationServicePort<Kit = I>,
     Store: Tables + 'r,
@@ -453,12 +458,13 @@ where
         }
     }
 }
-impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native> KernelProjectionServicePort<Store>
-    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native>
+impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> KernelProjectionServicePort<Store>
+    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
     Eval: EvaluateServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
+    Order: SelectOrderServicePort,
     I: Instruments,
     O: ObservationServicePort<Kit = I> + KernelPrepareServicePort + SelectionBindingServicePort,
     Store: Tables + 'r,
@@ -607,12 +613,13 @@ where
         Ok(KernelProgress::Done)
     }
 }
-impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native> PartnerDescentServicePort<'r, Store>
-    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native>
+impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> PartnerDescentServicePort<'r, Store>
+    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
     Eval: EvaluateServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
+    Order: SelectOrderServicePort,
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
@@ -737,7 +744,7 @@ where
             policy,
         } = descent;
         let keyed_ord = sel_key.term.source;
-        let other_ord = select_order::kept_ordinal(keyed_ord);
+        let other_ord = self.order.kept_ordinal(keyed_ord);
         if let Some(missing) = execute::missing_node(self.run, target_id, keyed_ord)? {
             probe.phase = Some(PairProbePhase::Descend {
                 target_id,
@@ -840,8 +847,9 @@ where
             return Err(OperatorFault::NotRun);
         };
         let filtered_read = self.run.buffers.store.read(filtered_source);
-        let readers =
-            select_order::order_pair_readers(frame.other_source, filtered_read, other_read);
+        let readers = self
+            .order
+            .order_pair_readers(frame.other_source, filtered_read, other_read);
         let mut out = writers::lazy_writer_from(&mut self.run.buffers.store, prepared, 0.into());
         let scratch = SelectScratch {
             seen: &mut st.projected,
@@ -1026,12 +1034,13 @@ where
         }
     }
 }
-impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native> PartnerProbeServicePort<'r, Store, I>
-    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native>
+impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> PartnerProbeServicePort<'r, Store, I>
+    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
     Eval: EvaluateServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
+    Order: SelectOrderServicePort,
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
@@ -1073,7 +1082,7 @@ where
             reaches: [KeyReach::EveryPiece; 2],
         };
         if entry.entry_node.producers.len() == 2 {
-            let other_source = select_order::kept_ordinal(entry.keyed_source);
+            let other_source = self.order.kept_ordinal(entry.keyed_source);
             let other_slot = OnceCell::new();
             let other_read = self.pull_ready(entry.entry_id, other_source, &other_slot)?;
             let frame = RestrictedSelectFrame {
@@ -1380,7 +1389,7 @@ where
         kept: &Store::Reader<'r>,
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<PairPartner<'r, Store>, OperatorFault> {
-        let kept_ord = select_order::kept_ordinal(partner);
+        let kept_ord = self.order.kept_ordinal(partner);
         let owner = self.run.node;
         let condition =
             crate::operator_catalog::concepts::select_execution::service::condition(select);
@@ -1471,12 +1480,14 @@ where
         }
     }
 }
-impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native> KernelDispatchServicePort<'r, Store, I>
-    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native>
+impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
+    KernelDispatchServicePort<'r, Store, I>
+    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
     Eval: EvaluateServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
+    Order: SelectOrderServicePort,
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
@@ -1499,14 +1510,14 @@ where
         let owner = self.run.node;
         let condition =
             crate::operator_catalog::concepts::select_execution::service::condition(select);
-        let partner = select_order::choose_pair_partner(
+        let partner = self.order.choose_pair_partner(
             self.run.program,
             node,
-            self.run.buffers,
+            &self.run.buffers.scratch.fills,
             condition,
             &args.probe,
         );
-        let kept_ord = select_order::kept_ordinal(partner);
+        let kept_ord = self.order.kept_ordinal(partner);
         if self.run.primary_reader.is_none() {
             match self.native.select_bucket(
                 self.run,
@@ -1543,11 +1554,12 @@ where
             self.run.output = NodeTable::Empty;
             return Ok(KernelProgress::Done);
         }
-        let sources = select_order::order_pair_readers(partner, kept, matched);
-        let bucketed =
-            select_order::order_pair_readers(partner, state.primary_bucket, partner_bucket);
+        let sources = self.order.order_pair_readers(partner, kept, matched);
+        let bucketed = self
+            .order
+            .order_pair_readers(partner, state.primary_bucket, partner_bucket);
         let reaches = if matches!(self.run.inputs.phase(), RunPhase::AfterLastFile(_)) {
-            let source_tables = select_order::order_pair_readers(
+            let source_tables = self.order.order_pair_readers(
                 partner,
                 self.run.frame_slots[0].get(),
                 self.run.frame_slots[1].get(),
@@ -1944,10 +1956,12 @@ where
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Paired => {
-                let first =
-                    self.owner
-                        .choose_paired_first(self.run.program, node, self.run.buffers);
-                let second = select_order::kept_ordinal(first);
+                let first = self.order.choose_paired_first(
+                    self.run.program,
+                    node,
+                    &self.run.buffers.scratch.fills,
+                );
+                let second = self.order.kept_ordinal(first);
                 if let Some(done) = self.ensure_nonempty_primary(owner, first, state)? {
                     return Ok(done);
                 }
@@ -1961,7 +1975,8 @@ where
                     return Ok(KernelProgress::Done);
                 }
                 let [left, right] =
-                    select_order::order_pair_readers(second, first_reader, second_reader);
+                    self.order
+                        .order_pair_readers(second, first_reader, second_reader);
                 self.run_paired(node, &left, &right)?;
                 Ok(KernelProgress::Done)
             }
@@ -2043,13 +2058,14 @@ where
         self.leave_probe(&mut state);
     }
 }
-impl<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native>
+impl<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
     KernelExecutionServicePort<'scope, 'r>
-    for KernelExecutionService<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native>
+    for KernelExecutionService<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
     Eval: EvaluateServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
+    Order: SelectOrderServicePort,
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort

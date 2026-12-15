@@ -3,17 +3,16 @@
 use super::interface::SelectOrderServicePort;
 use crate::compare::types::Scalar;
 use crate::operands::types::{FileDomain, ProbeMark};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{
     BoundNode, BoundSource, FaultRisk, MultiplicityBlindness, NodeProfile, PreparedProgram,
     ProbeReachability, Producer, RelationDeps, ScanSelectivity, SubgraphWeight, TraversalCost,
 };
-use crate::run::types::FileBuffers;
+use crate::steps::types::RelationInput;
 use crate::steps::types::SourceOrdinal;
-use instrumentation::Instruments as _;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use instrumentation::Instruments;
+use rustc_hash::FxHashSet;
 
 /// Whether a join producer reads directly from a raw unfiltered native syntax tree.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -27,7 +26,7 @@ enum TreeProducer {
 /// Whether a join producer is an unfiltered, not-yet-filled provider relation.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UnfilledRelation {
-    /// Producer reads an unfiltered non-tree relation not yet present in `buffers.fills`.
+    /// Producer reads an unfiltered non-tree relation not yet present in `fills`.
     Unfilled,
     /// Producer is already filled, is a native tree, or is a filtered derived step.
     Other,
@@ -40,32 +39,6 @@ enum BucketFilter {
     Present,
     /// No single-source indexable bucket filter applies to this source.
     Absent,
-}
-
-/// Choose the partner source ordinal (0 or 1) for a two-source select.
-pub(crate) fn partner_ordinal(probe: &ProbeMark) -> SourceOrdinal {
-    match probe {
-        ProbeMark::Probed(id) if usize::from(*id) < 2 => *id,
-        ProbeMark::Unmarked | ProbeMark::Filtered(_) | ProbeMark::Probed(_) => 1.into(),
-    }
-}
-
-/// Choose the driving (kept) input ordinal for a two-source select given `partner`.
-pub(crate) fn kept_ordinal(partner: SourceOrdinal) -> SourceOrdinal {
-    if usize::from(partner) == 0 {
-        1.into()
-    } else {
-        0.into()
-    }
-}
-
-/// Arrange the two opened select readers in schema order (`[0, 1]`) after partner probing.
-pub(crate) fn order_pair_readers<R>(partner: SourceOrdinal, kept: R, matched: R) -> [R; 2] {
-    if usize::from(partner) == 0 {
-        [matched, kept]
-    } else {
-        [kept, matched]
-    }
 }
 
 /// Static profile of producer `ordinal` on `node`.
@@ -159,15 +132,12 @@ fn has_bucket_filter(condition: &Scalar, ordinal: SourceOrdinal) -> BucketFilter
 }
 
 /// Whether producer `ordinal` of `node` is an unfiltered, not-yet-filled non-tree relation.
-fn unfilled_relation_producer<S>(
+fn unfilled_relation_producer(
     program: &PreparedProgram,
     node: &BoundNode,
-    buffers: &FileBuffers<S>,
+    fills: &FxHashSet<RelationInput>,
     ordinal: SourceOrdinal,
-) -> UnfilledRelation
-where
-    S: Tables,
-{
+) -> UnfilledRelation {
     let idx = usize::from(ordinal);
     let relation = match (node.sources.get(idx), node.producers.get(idx)) {
         (Some(BoundSource::Tree { .. }), _) => None,
@@ -190,71 +160,106 @@ where
         }
         _ => None,
     };
-    if relation.is_some_and(|id| !buffers.scratch.fills.contains(&id)) {
+    if relation.is_some_and(|id| !fills.contains(&id)) {
         UnfilledRelation::Unfilled
     } else {
         UnfilledRelation::Other
     }
 }
 
-/// Choose the partner (second-evaluated) ordinal for a two-source `Select`, swapping evaluation
-/// order only when one side strictly dominates the other for short-circuiting or keyed probing:
-/// 1. Unfiltered raw native tree on default-first side vs a selective non-heavy partner;
-/// 2. Unfiltered not-yet-filled provider relation on default-first side vs a selective non-heavy partner;
-/// 3. Heavy graph/axis traversal on default-first side vs a non-heavy, non-unfiltered partner;
-/// 4. Heavy pushable closed partition subgraph on default-first side vs a lighter selective partner.
-pub(crate) fn choose_pair_partner<S>(
-    program: &PreparedProgram,
-    node: &BoundNode,
-    buffers: &FileBuffers<S>,
-    condition: &Scalar,
-    probe: &ProbeMark,
-) -> SourceOrdinal
-where
-    S: Tables,
-{
-    let default_partner = partner_ordinal(probe);
-    let default_first = kept_ordinal(default_partner);
-    let p_first = producer_profile(program, node, default_first);
-    let p_second = producer_profile(program, node, default_partner);
-    if p_first.subgraph_may_fault == FaultRisk::MayFault
-        || p_second.subgraph_may_fault == FaultRisk::MayFault
-    {
-        return default_partner;
-    }
-    let first_raw_tree = is_tree_producer(program, node, default_first) == TreeProducer::RawTree
-        && has_bucket_filter(condition, default_first) == BucketFilter::Absent;
-    let first_unfilled_rel = unfilled_relation_producer(program, node, buffers, default_first)
-        == UnfilledRelation::Unfilled;
-    let second_is_selective = p_second.heavy_traversal == TraversalCost::Light
-        && (p_second.unfiltered_scan == ScanSelectivity::Selective
-            || (is_tree_producer(program, node, default_partner) == TreeProducer::RawTree
-                && has_bucket_filter(condition, default_partner) == BucketFilter::Present));
-    let first_much_heavier = p_first.probe_reachable == ProbeReachability::HeavyPartition
-        && p_first.subgraph_weight.0 >= p_second.subgraph_weight.0.saturating_mul(3).max(48);
-    if (p_first.heavy_traversal == TraversalCost::Heavy
-        || first_raw_tree
-        || first_unfilled_rel
-        || first_much_heavier)
-        && second_is_selective
-    {
-        default_first
-    } else {
-        default_partner
+/// Read the candidate profiles without borrowing the worker table store.
+pub(super) struct SelectOrderService<'a, I> {
+    /// Recorder of the executing worker.
+    kit: &'a I,
+}
+
+impl<'a, I: Instruments> SelectOrderService<'a, I> {
+    /// Use the worker's observer for every ordering decision.
+    pub(super) const fn new(kit: &'a I) -> Self {
+        Self { kit }
     }
 }
 
-impl<Owner: ObservationServicePort> SelectOrderServicePort for Owner {
-    fn choose_paired_first<S>(
+impl<I: Instruments> SelectOrderServicePort for SelectOrderService<'_, I> {
+    /// Choose the partner source ordinal (0 or 1) for a two-source select.
+    fn partner_ordinal(&self, probe: &ProbeMark) -> SourceOrdinal {
+        match probe {
+            ProbeMark::Probed(id) if usize::from(*id) < 2 => *id,
+            ProbeMark::Unmarked | ProbeMark::Filtered(_) | ProbeMark::Probed(_) => 1.into(),
+        }
+    }
+
+    /// Choose the driving (kept) input ordinal for a two-source select given `partner`.
+    fn kept_ordinal(&self, partner: SourceOrdinal) -> SourceOrdinal {
+        if usize::from(partner) == 0 {
+            1.into()
+        } else {
+            0.into()
+        }
+    }
+
+    /// Arrange the two opened select readers in schema order (`[0, 1]`) after partner probing.
+    fn order_pair_readers<R>(&self, partner: SourceOrdinal, kept: R, matched: R) -> [R; 2] {
+        if usize::from(partner) == 0 {
+            [matched, kept]
+        } else {
+            [kept, matched]
+        }
+    }
+
+    /// Choose the partner (second-evaluated) ordinal for a two-source `Select`, swapping evaluation
+    /// order only when one side strictly dominates the other for short-circuiting or keyed probing:
+    /// 1. Unfiltered raw native tree on default-first side vs a selective non-heavy partner;
+    /// 2. Unfiltered not-yet-filled provider relation on default-first side vs a selective non-heavy partner;
+    /// 3. Heavy graph/axis traversal on default-first side vs a non-heavy, non-unfiltered partner;
+    /// 4. Heavy pushable closed partition subgraph on default-first side vs a lighter selective partner.
+    fn choose_pair_partner(
         &self,
         program: &PreparedProgram,
         node: &BoundNode,
-        buffers: &FileBuffers<S>,
-    ) -> SourceOrdinal
-    where
-        S: Tables,
-    {
-        let kit = self.operation_observer();
+        fills: &FxHashSet<RelationInput>,
+        condition: &Scalar,
+        probe: &ProbeMark,
+    ) -> SourceOrdinal {
+        let default_partner = self.partner_ordinal(probe);
+        let default_first = self.kept_ordinal(default_partner);
+        let p_first = producer_profile(program, node, default_first);
+        let p_second = producer_profile(program, node, default_partner);
+        if p_first.subgraph_may_fault == FaultRisk::MayFault
+            || p_second.subgraph_may_fault == FaultRisk::MayFault
+        {
+            return default_partner;
+        }
+        let first_raw_tree = is_tree_producer(program, node, default_first)
+            == TreeProducer::RawTree
+            && has_bucket_filter(condition, default_first) == BucketFilter::Absent;
+        let first_unfilled_rel = unfilled_relation_producer(program, node, fills, default_first)
+            == UnfilledRelation::Unfilled;
+        let second_is_selective = p_second.heavy_traversal == TraversalCost::Light
+            && (p_second.unfiltered_scan == ScanSelectivity::Selective
+                || (is_tree_producer(program, node, default_partner) == TreeProducer::RawTree
+                    && has_bucket_filter(condition, default_partner) == BucketFilter::Present));
+        let first_much_heavier = p_first.probe_reachable == ProbeReachability::HeavyPartition
+            && p_first.subgraph_weight.0 >= p_second.subgraph_weight.0.saturating_mul(3).max(48);
+        if (p_first.heavy_traversal == TraversalCost::Heavy
+            || first_raw_tree
+            || first_unfilled_rel
+            || first_much_heavier)
+            && second_is_selective
+        {
+            default_first
+        } else {
+            default_partner
+        }
+    }
+
+    fn choose_paired_first(
+        &self,
+        program: &PreparedProgram,
+        node: &BoundNode,
+        fills: &FxHashSet<RelationInput>,
+    ) -> SourceOrdinal {
+        let kit = self.kit;
         let point = concat!(module_path!(), stringify!(::choose_paired_first)).into();
         let start = kit.enter(point);
         let first: SourceOrdinal = {
@@ -265,9 +270,8 @@ impl<Owner: ObservationServicePort> SelectOrderServicePort for Owner {
             {
                 0.into()
             } else {
-                let first_unfilled_rel =
-                    unfilled_relation_producer(program, node, buffers, 0.into())
-                        == UnfilledRelation::Unfilled;
+                let first_unfilled_rel = unfilled_relation_producer(program, node, fills, 0.into())
+                    == UnfilledRelation::Unfilled;
                 if (p0.heavy_traversal == TraversalCost::Heavy || first_unfilled_rel)
                     && p1.heavy_traversal == TraversalCost::Light
                     && p1.unfiltered_scan == ScanSelectivity::Selective

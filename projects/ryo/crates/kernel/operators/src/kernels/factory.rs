@@ -33,5 +33,6 @@ where
     let evaluator = crate::run::concepts::evaluate::factory::new(kit.clone());
     let resolver = crate::run::concepts::inputs::factory::new(kit);
     let native = crate::run::concepts::native_keyed::factory::new(kit);
-    KernelExecutionService::new(kit, owner, evaluator, resolver, native, run)
+    let order = super::concepts::select_order::factory::new(kit);
+    KernelExecutionService::new(kit, owner, evaluator, resolver, native, order, run)
 }
