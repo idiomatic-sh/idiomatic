@@ -1529,7 +1529,7 @@ impl<
         R: Resources,
     {
         let st = &mut run.buffers.scratch;
-        let slot = crate::run::concepts::writers::service::ensure_shape(
+        let slot = crate::run::concepts::writers::service::ensure_output_slot(
             &mut run.buffers.store,
             st,
             crate::run::types::WriterSlot::Output(frame.id),
@@ -1788,7 +1788,7 @@ impl<
                 .map(Some)
         } else {
             let st = &mut run.buffers.scratch;
-            let slot = crate::run::concepts::writers::service::ensure_shape(
+            let slot = crate::run::concepts::writers::service::ensure_output_slot(
                 &mut run.buffers.store,
                 st,
                 crate::run::types::WriterSlot::Output(entry.entry_id),
