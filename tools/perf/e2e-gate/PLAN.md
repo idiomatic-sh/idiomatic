@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Operator comparison.** Above [#1093](https://github.com/idiomatic-sh/idiomatic/pull/1093), the worker selects the literal resolver, scalar functions and glob compiler. Expressions and snapshots use the same sparse symbol set. The implementation now borrows the receiving worker's recorder and reads its own dictionary and path. The comparison port and associated types change the operator API. Opus review prompted direct tests for substitution, worker isolation and failed binding. The remaining scalar evaluation loan is still a separate open dependency-inversion issue.
+
+**Evidence.** The matched operators-only TM scan moved from 2,368 to 2,290 findings. The integrated operator, engine, plan and RyoQL run passed 1,292 tests and all 2,201 operator replay checks. Formatting and strict workspace Clippy passed. These are local counts. The full workspace delta, remote CI and the outstanding consumer and timing failures remain open.
+
 **Engine screen composition.** On top of [#1092](https://github.com/idiomatic-sh/idiomatic/pull/1092), the CLI, SDK and query factories select the engine's pricing, compaction, content, witness and guard policies. A worker substitution test proves the selected guard can reject a previously accepted binding. Budget callers now use the returned selector's budget operation. The public compactor must remap witness references and metadata when it changes domain numbering. Opus review prompted checks through the retained roots and corrected cost documentation.
 
 **Local verification.** In the matched engine scope TM fell from 1,262 to 1,198 findings with nine suppressions unchanged. Screen findings fell from 243 to 174. Before integrating the heap fixture fix, 493 engine, query and SDK tests and all 4,172 engine replay checks passed. The Asymptote memory-allocation check held all 14 counters on the combined branch. The full scan including the operator and SDK changes is running. These results do not certify the remote job or the entire workspace.
