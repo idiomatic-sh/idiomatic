@@ -32,7 +32,7 @@ pub(crate) trait PackServicePort: Send + Sync {
         rule: &PackRule,
         lowered: Result<RuleEmit, ExpandedFailure>,
     ) -> Result<ExpandedRule, ExpandedUnplanned>;
-    /// Roll back an unresolved observer when the missing step names a declared observation.
+    /// Retry declared observations only while producer outputs are closed.
     fn defer_observer(
         &self,
         expander: &mut PackExpander<'_>,

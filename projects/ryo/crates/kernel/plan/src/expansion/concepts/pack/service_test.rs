@@ -4,7 +4,7 @@ use super::interface::PackServicePort;
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
 use crate::expansion::concepts::state;
 use crate::expansion::concepts::state::types::{
-    ObservationVisibility, RelationLen, RollbackMark, StepLen,
+    ObservationVisibility, ObservedOutputKey, RelationLen, RollbackMark, StepLen,
 };
 use crate::expansion::concepts::state::types::{ProgramScope, StepBinding};
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
@@ -172,6 +172,13 @@ fn check(service: &impl PackServicePort) {
     );
     assert_eq!(calls(&graph.steps).len(), 2);
     let missing = WrittenText::from(String::from("seen"));
+    graph.observations_open = ObservationVisibility::Open;
+    assert_eq!(
+        service.defer_observer(&mut graph, &mark, &context, &missing),
+        ObserverAction::Record
+    );
+    assert_eq!(calls(&graph.steps).len(), 2);
+    graph.observations_open = ObservationVisibility::Closed;
     assert_eq!(
         service.defer_observer(&mut graph, &mark, &context, &missing),
         ObserverAction::Retry
@@ -196,4 +203,48 @@ fn emit_subject_column_uses_its_zero_based_shape_slot() {
         panic!("written emit")
     };
     assert_eq!(emit.subject_column, ColumnNumber::from(2_u32));
+}
+
+#[test]
+fn a_refused_producer_cannot_publish_a_resolved_observation() {
+    let service = super::factory::new(Off, state::factory::new(Off));
+    for tail in [
+        r#"observe missing as "second"; emit roots subject "file" key("span");"#,
+        r#"emit missing subject "file" key("span");"#,
+    ] {
+        let source = format!(
+            r#"let roots = select id, file, span from "syntax-tree";
+            observe roots as "seen-roots"; {tail}"#
+        );
+        let pack = lower_fixture::single_pack("refused", &source);
+        let rule = &pack.rules[0];
+        let RuleProgram::Parsed(program) = &rule.program else {
+            panic!("parsed producer")
+        };
+        let request = ExpandRequest {
+            pack: &pack,
+            hosted: &[],
+            declared: &[],
+            bound_observations: &[],
+        };
+        let mut graph = service.begin_pack(&request, None);
+        let earlier = ObservedOutputKey {
+            rule: RuleOrdinal::from(7_u32),
+            output: ObservationName::from(String::from("seen-roots")),
+        };
+        let shared = StepNumber::from(0_usize);
+        let _existing = graph.observed.insert(earlier.clone(), shared);
+        let mut scope = ProgramScope::default();
+        let _prior = scope
+            .steps
+            .insert(StepBinding("roots"), StepNumber::from(0_usize));
+        assert_eq!(
+            service.finish_written_program(&mut graph, &scope, rule, program.as_ref()),
+            Err(ExpandedFailure::Lowering(PlanLoweringError::UnknownStep(
+                WrittenText::from(String::from("missing"))
+            )))
+        );
+        assert_eq!(graph.observed.len(), 1, "partial publication after {tail}");
+        assert_eq!(graph.observed.get(&earlier), Some(&shared));
+    }
 }

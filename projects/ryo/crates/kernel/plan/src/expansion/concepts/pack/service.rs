@@ -138,10 +138,12 @@ impl<I: Instruments, S: StateServicePort> PackServicePort for PackService<I, S> 
         context: &RuleContext,
         missing: &WrittenText,
     ) -> ObserverAction {
-        if context.observations.iter().any(|obs| {
-            let name: &str = check::observation_name_text(&obs.name).into();
-            name == missing.as_ref()
-        }) {
+        if expander.observations_open == ObservationVisibility::Closed
+            && context.observations.iter().any(|obs| {
+                let name: &str = check::observation_name_text(&obs.name).into();
+                name == missing.as_ref()
+            })
+        {
             rollback(expander, mark);
             ObserverAction::Retry
         } else {
@@ -156,7 +158,7 @@ impl<I: Instruments, S: StateServicePort> PackServicePort for PackService<I, S> 
         program: &WrittenProgram,
     ) -> Result<RuleEmit, ExpandedFailure> {
         let point = concat!(module_path!(), stringify!(::finish_written_program)).into();
-        self.instruments.measure(point, || {
+        let result = self.instruments.measure(point, || {
             for obs in &program.observations {
                 let step_name = StepBinding(ryo_ql_syntax::step_spelling_text(&obs.step.0).into());
                 let step = self
@@ -197,6 +199,12 @@ impl<I: Instruments, S: StateServicePort> PackServicePort for PackService<I, S> 
                 key: program.emit.key.clone(),
                 subject_column,
             }))
-        })
+        });
+        // A rejected producer must not publish a partial set of named outputs.
+        // Step numbers can be shared across rules, so discard by producer identity.
+        if result.is_err() && !program.observations.is_empty() {
+            expander.observed.retain(|key, _| key.rule != rule.ordinal);
+        }
+        result
     }
 }
