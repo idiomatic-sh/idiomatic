@@ -194,6 +194,19 @@ rules = [{ rule = "local/example-rule", include = ["src"], description = "..." }
 templates = [{ template = "local/example-template", file = "src/example.rs", description = "..." }]
 ```
 
+### Validate as you edit
+
+From the workspace root, run the scenarios for one definition or pass several filters to check related definitions together. Include the owning spec to exercise how it applies the rule or template.
+
+```sh
+tm validate rule/example-rule
+tm validate template/example-template spec/example-spec
+```
+
+Each filter matches part of a definition ID (`<package>/<kind>/<name>@<version>`). TM selects versions matching any filter. Check the reported count and use the full ID when names overlap. “Kept from an earlier run” counts proofs TM reused from its cache.
+
+Run `tm validate` without filters to cover all definitions. Run `tm check` to validate definitions and check the actual files. A path such as `tm check src` limits which findings TM reports. Analysis can still span the workspace.
+
 ### Run
 
 ```console
@@ -209,7 +222,7 @@ local: 2 error(s), 0 suppressed
 ```
 
 - `tm check`: every finding in the workspace, proving first every rule, template and spec as `tm validate` does; `tm check --fix` after editing tastemaker.toml
-- `tm validate`: prove every rule, template and spec by its scenarios, placed or not
+- `tm validate [filters...]` runs [scenarios for selected definitions](#validate-as-you-edit) or all definitions when no filters are given.
 - `tm scaffold <entry> --at <path>`: write the files an entry places that do not exist yet
 - `tm update`: move the versions the lock pins to the latest their package offers; in a package of your own workspace the version it leaves unpinned is then read by no one, so `tm validate` and `tm check` name it and stop (exit 2) until you delete its directory (git keeps it, and a workspace that needs it again pins it)
 - `tm explain`: what applies here; `tm explain <path>` or `tm explain rule` for one

@@ -27,7 +27,11 @@ Generalize by default. Write each asset for every instance of the design, even w
 - **Template** — Give each file one owner. Generate and check its required declarations from one template. Derive names from the instance. Keep mandatory declarations outside generation-only branches. Use the default `contains` for extensible files or `declarations` for an exact set. Scaffold in isolation. Leave domain-specific inputs, behavior, tests and wiring as named blanks. Use `compile_error!` for Rust blanks. Never invent dependencies, choose defaults or provide stubs such as `todo!()` or `unimplemented!()`. Verify that renaming a required declaration fails and a fresh render matches.
 - **Rule** — Check every discovered instance by placement, declaration and implemented contract. Report each missing input at its source with a specific remedy. Reject bypasses such as deleting a required slot, hiding an implementation behind an alias or using a dummy body. Avoid per-instance lists and exceptions.
 
-Prove the lifecycle with `tm validate` scenarios and a fresh scaffold in a disposable workspace.
+**Validate as you edit.** From the product root, run `tm validate rule/<name>` or `tm validate template/<name>`. Include the owning spec explicitly, e.g. `tm validate rule/service-contract-test spec/component-evidence` in Ryo. Filters match substrings of `<package>/<kind>/<name>@<version>`. Use the full ID when names overlap and check the version count. “Kept from an earlier run” means TM reused a cached proof.
+
+Run `tm validate` for all definitions. Before publishing, run `tm check` to validate all definitions and check the actual files. A path filters reported findings and can still require workspace-wide analysis.
+
+Prove the lifecycle with native scenarios and a fresh scaffold in a disposable workspace.
 
 1. **Unfilled** — Generate without a consumer or stand-ins. Require a specific `tm check` finding for each blank. Verify Rust rejects unfinished code for those blanks.
 2. **Filled** — Wire real dependencies at the composition root. Require `tm check`, compilation and tests to pass. Reopen one required blank at a time and verify both TM and Rust reject it for the intended reason.
