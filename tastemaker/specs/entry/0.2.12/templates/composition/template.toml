@@ -1,5 +1,5 @@
 description = "Inject the inbound workflow into a single SDK handle."
-why = "The caller supplies the selected workflow and prepares any client handles before build. The parts and compose function expose substitution to tests. Only build selects production dependencies and passes the adjacent component factory directly to compose. Private helpers only assemble supplied inputs."
+why = "Production and tests supply the workflow and any opened handles to the same build. It forwards every input directly to the adjacent entry factory."
 content = '''
 //! Wiring for {{ resource }} {{ part }}.
 {% if scaffold | default(false) %}
@@ -8,23 +8,11 @@ use super::interface::{ {{- part | pascal }}EntryServicePort, {{ part | pascal }
 compile_error!("TM: import the same {{ part | pascal }}UseCase contract as the entry");
 {%- endif %}
 
-pub(crate) struct {{ resource | pascal }}{{ part | pascal }}Parts<U: {{ part | pascal }}UseCase> {
-    pub(crate) workflow: U,
-    pub(crate) inputs: {{ part | pascal }}Inputs,
-}
-
-pub(crate) fn compose<U: {{ part | pascal }}UseCase, T: {{ part | pascal }}EntryServicePort>(
-    parts: {{ resource | pascal }}{{ part | pascal }}Parts<U>,
-    bind: impl FnOnce(U, {{ part | pascal }}Inputs) -> T,
-) -> T {
-    bind(parts.workflow, parts.inputs)
-}
-
 pub(crate) fn build(
     workflow: impl {{ part | pascal }}UseCase,
     inputs: {{ part | pascal }}Inputs,
 ) -> impl {{ part | pascal }}EntryServicePort {
-    compose({{ resource | pascal }}{{ part | pascal }}Parts { workflow, inputs }, super::factory::new)
+    super::factory::new(workflow, inputs)
 }
 '''
 
@@ -43,53 +31,26 @@ given.files."src/resources/maps/locate/composition.rs" = '''
 use super::interface::{LocateEntryServicePort, LocateInputs};
 use coordinates::interface::LocateUseCase;
 
-pub(crate) struct MapsLocateParts<U: LocateUseCase> {
-    pub(crate) workflow: U,
-    pub(crate) inputs: LocateInputs,
-}
-
-pub(crate) fn compose<U: LocateUseCase, T: LocateEntryServicePort>(
-    parts: MapsLocateParts<U>,
-    bind: impl FnOnce(U, LocateInputs) -> T,
-) -> T {
-    bind(parts.workflow, parts.inputs)
-}
-
 pub(crate) fn build(workflow: impl LocateUseCase, inputs: LocateInputs) -> impl LocateEntryServicePort {
-    compose(MapsLocateParts { workflow, inputs }, super::factory::new)
+    super::factory::new(workflow, inputs)
 }
 '''
 
 [[scenarios]]
-id = "missing-declaration"
-scenario = "The entry omits required declarations."
+id = "renamed-build"
+scenario = "An alternate function name cannot provide the production entry point."
 given.files."src/resources/maps/locate/composition.rs" = '''
-pub(crate) struct MapsLocateParts<U> { pub(crate) workflow: U }
-pub(crate) fn build(workflow: impl LocateUseCase) -> impl LocateEntryServicePort {
-    compose(MapsLocateParts { workflow }, super::factory::new)
+pub(crate) fn wire(workflow: impl LocateUseCase, inputs: LocateInputs) -> impl LocateEntryServicePort {
+    super::factory::new(workflow, inputs)
 }
 '''
-then.findings = [
-  { rule = "composition#template", path = "src/resources/maps/locate/composition.rs" },
-]
+then.findings = [{ rule = "composition#template", path = "src/resources/maps/locate/composition.rs" }]
 
 [[scenarios]]
 id = "missing-build"
-scenario = "Parts and compose still need the one production build."
+scenario = "Importing the contracts leaves the production entry point missing."
 given.files.'src/resources/maps/locate/composition.rs' = '''
 use super::interface::{LocateEntryServicePort, LocateInputs};
 use coordinates::interface::LocateUseCase;
-
-pub(crate) struct MapsLocateParts<U: LocateUseCase> {
-    pub(crate) workflow: U,
-    pub(crate) inputs: LocateInputs,
-}
-
-pub(crate) fn compose<U: LocateUseCase, T: LocateEntryServicePort>(
-    parts: MapsLocateParts<U>,
-    bind: impl FnOnce(U, LocateInputs) -> T,
-) -> T {
-    bind(parts.workflow, parts.inputs)
-}
 '''
 then.findings = [{ rule = "composition#template", path = "src/resources/maps/locate/composition.rs" }]

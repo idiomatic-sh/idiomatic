@@ -93,7 +93,7 @@ pub use ryo_query::outbound::store::adapters::DiskStore;
 pub use ryo_query::inbound::use_cases::query::use_case::QueryUseCaseImpl;
 pub use ryo_query::outbound::store::fixtures::FakeStore;
 pub use ryo_ryoql::syntax::service::with_modules;
-pub use run::composition::compose;
+pub use run::composition::build;
 pub use run::schemas::RequestSchema;
 pub use ryo_query::outbound::store::factory::open;
 pub use ryo_engine::scan::concepts::answers::types::Answer;

@@ -1,6 +1,6 @@
 ## 0.3.16
 
-Use the entry contract with a single production build per operation.
+Use the same build in production and substitution tests for each operation.
 
 ## 0.3.15
 
