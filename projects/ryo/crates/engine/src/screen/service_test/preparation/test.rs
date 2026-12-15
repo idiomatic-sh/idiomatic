@@ -148,6 +148,11 @@ fn supplied_preparation_roles_handle_a_refused_pattern() {
             Event::Finalize
         ]
     );
+    assert_eq!(
+        screens.program.exact.len(),
+        0,
+        "a refused pattern cannot certify a root"
+    );
     assert!(matches!(
         screens.program.patterns.as_slice(),
         [CompiledPattern {
