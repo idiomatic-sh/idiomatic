@@ -24,7 +24,7 @@ use crate::screen::types::{
 };
 use instrumentation::Instruments;
 use ryo_language::{ByteSlice, FactAnswer, FillExtent, SourcePath, UNAVAILABLE_CAPABILITY};
-use ryo_operators::run::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     BoundObservationPlace, CapturePath, Demand, FactRows, FieldWords, FileBuffers, FillMessage,
     FrontierPlace, HeldRows, HostedNumber, InputNumber, NativeExtent, OpenFileBytes, OperatorFault,

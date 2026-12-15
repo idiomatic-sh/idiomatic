@@ -17,7 +17,7 @@ use crate::scan::types::{FileBytes, RequestPlace};
 use instrumentation::{CountAmount, Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, FilePath, SourcePath};
-use ryo_operators::run::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{PlanNodeId, PreparedProgram, RuleOrdinal, StepScope};
 use ryo_programs::{
     Admission, AdmittedRule, BoundEmit, HostFiles, HostSlicing, InventoryNeed, LayoutUse,

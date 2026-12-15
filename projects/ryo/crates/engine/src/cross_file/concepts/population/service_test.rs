@@ -20,7 +20,7 @@ use ryo_language::{
     RootPath, SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
 use ryo_operators::RuleOrdinal;
-use ryo_operators::run::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_programs::programs;
 use ryo_relations::{
     CatalogService, DescriptionService,

@@ -21,7 +21,7 @@ use crate::screen::types::{ScreenScratch, Screens};
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::SourcePath;
-use ryo_operators::run::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     AntijoinArguments, LogicalNode, OperatorCall, PlanInput, PlanInputList, PlanNodeId,
     Prepare as _, PrepareService, PreparedProgram, RelationInput, RunService, StepScope,

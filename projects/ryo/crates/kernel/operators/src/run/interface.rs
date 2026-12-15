@@ -7,16 +7,6 @@ use crate::run::types::{
     FactRows, FieldWords, FileBuffers, HeldRows, NativeExtent, RunPhase, TextCarriage,
 };
 use crate::steps::types::{PlanNodeId, RelationInput};
-use ryo_table::{
-    pack_tables::interface::PackTablesServicePort as PackTables,
-    table::{
-        errors::TableError,
-        schema::Shape,
-        types::{CellWord, PackedColumn, RowCount},
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
-    worker_tables::interface::WorkerTablesServicePort as Tables,
-};
 /// Evaluate a prepared graph with worker-local buffers.
 ///
 /// The catalog and evaluator own the concrete kernel operations. Implementors provide the public call.
@@ -50,7 +40,7 @@ pub trait Run<S: ryo_table::worker_tables::interface::WorkerTablesServicePort>: 
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
-        excluded_files: &[CellWord],
+        excluded_files: &[ryo_table::table::types::CellWord],
         buffers: &mut FileBuffers<S>,
         inputs: &mut impl PlanInputs<S>,
         resources: &mut impl Resources,
@@ -88,7 +78,7 @@ pub trait PlanInputs<S: ryo_table::worker_tables::interface::WorkerTablesService
     /// Report the current file or cross-file phase.
     fn phase(&self) -> RunPhase<'_>;
     /// Borrow the dictionary words identifying kinds.
-    fn kind_words(&self) -> &[CellWord];
+    fn kind_words(&self) -> &[ryo_table::table::types::CellWord];
     /// Read the field names available in this file.
     fn field_words(&self) -> FieldWords<'_>;
     /// Identify the portion of the native tree available to this relation.
@@ -97,57 +87,3 @@ pub trait PlanInputs<S: ryo_table::worker_tables::interface::WorkerTablesService
     fn text_kinds(&self) -> &[TextCarriage];
 }
 pub use crate::run::concepts::resources::interface::{RenderRows, Resources};
-
-/// Writes allowed while the worker retains its prepared shapes and live table handles.
-/// Word-map installation is deliberately reserved for the worker's checked binding operation.
-pub trait WorkerWriteServicePort {
-    /// The worker's selected table implementation.
-    type Store: Tables;
-    /// Prepare a shape using this worker's table representation.
-    fn prepare(&mut self, shape: &Shape) -> <Self::Store as Tables>::Prepared;
-    /// Open a table writer with room for the expected rows.
-    fn write(
-        &mut self,
-        shape: &<Self::Store as Tables>::Prepared,
-        room: RowCount,
-    ) -> <Self::Store as Tables>::Writer;
-    /// Open an untranslated provider fill.
-    fn write_filled(
-        &mut self,
-        shape: &<Self::Store as Tables>::Prepared,
-    ) -> <Self::Store as Tables>::Filler;
-    /// Open a rule answer writer.
-    fn write_answers(
-        &mut self,
-        shape: &<Self::Store as Tables>::Prepared,
-        room: RowCount,
-    ) -> <Self::Store as Tables>::AnswerWriter;
-    /// Recycle a worker-owned table.
-    fn release(&mut self, table: <Self::Store as PackTables>::Table);
-    /// Compose ordered pieces into a population.
-    ///
-    /// # Errors
-    /// Returns the store's refusal when columns disagree with the requested shape.
-    fn population(
-        &mut self,
-        shape: &<Self::Store as Tables>::Prepared,
-        packed: &[&<Self::Store as PackTables>::Packed],
-    ) -> Result<<Self::Store as PackTables>::Table, TableError>;
-    /// Inspect columns before packing a table.
-    fn columns<'t>(
-        &self,
-        table: &'t <Self::Store as PackTables>::Table,
-    ) -> impl TableColumns + Copy + 't + use<'t, Self>
-    where
-        Self::Store: 't;
-    /// Pack the selected and translated columns for transport.
-    ///
-    /// # Errors
-    /// Returns a width or length mismatch if the descriptors do not fit the table.
-    fn pack(
-        &mut self,
-        table: &<Self::Store as PackTables>::Table,
-        origin: CellWord,
-        columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
-    ) -> Result<<Self::Store as PackTables>::Packed, TableError>;
-}

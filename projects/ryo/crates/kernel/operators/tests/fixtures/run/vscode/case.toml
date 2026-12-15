@@ -40,6 +40,7 @@ prepare-union = "src/prepare/service.rs"
 stop-project = "src/stops/service.rs"
 
 [operations]
+"worker.transfer" = 1
 "run.install" = 1
 "prepare.collect-demands" = 1
 "run.resolve-input" = 1
@@ -290,7 +291,14 @@ point = "ryo_operators::prepare::concepts::prefix::service::compile_program"
 calls = 1
 counts = { rows_in = 1, rows_out = 0 }
 
+[[points]]
+operation = "worker.transfer"
+point = "operators.run"
+calls = 1
+counts = { rows_out = 116 }
+
 [expected_outputs]
+"worker.transfer" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.install" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "prepare.collect-demands" = ["ordered-output-names", "global-columns", "rule-columns"]
 "run.resolve-input" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

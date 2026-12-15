@@ -10,7 +10,7 @@ use crate::scan::types::BindingLayout;
 use rustc_hash::{FxHashMap, FxHashSet};
 #[cfg(test)]
 use ryo_operators::Gate;
-use ryo_operators::run::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     FileBuffers, NodeTable, OperatorCatalog, OperatorFault, OperatorName, PlanInputs, PlanNodeId,
     PreparedProgram, Resources, Run, RunPhase,

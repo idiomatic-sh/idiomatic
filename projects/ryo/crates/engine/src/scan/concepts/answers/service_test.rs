@@ -16,7 +16,7 @@ use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::types::{LocatedNodes, NodeSet};
 use instrumentation::Off;
 use ryo_language::SourcePath;
-use ryo_operators::run::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     InputNumber, LogicalNode, OperatorCall, PlanInput, PlanInputList, Prepare as _, PrepareService,
     PreparedProgram, ProjectArguments, StepScope,

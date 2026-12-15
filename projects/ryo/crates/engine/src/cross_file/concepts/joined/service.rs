@@ -19,7 +19,7 @@ use crate::scan::types::RequestPlace;
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_language::{FilePath, SourcePath};
-use ryo_operators::run::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     AdmittedSubjects, BoundObservationPlace, CapturePath, Demand, FactRows, FieldWords,
     FileBuffers, FrontierPlace, HeldRows, HostedNumber, InputNumber, NativeExtent, OpenFileBytes,
