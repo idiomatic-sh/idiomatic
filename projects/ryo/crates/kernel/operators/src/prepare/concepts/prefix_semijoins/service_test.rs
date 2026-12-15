@@ -1,5 +1,6 @@
-use super::interface::PrefixSemijoinsServicePort as _;
+use super::interface::PrefixSemijoinsServicePort;
 use crate::compare::types::LiteralWord;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, RegState};
 use crate::prepare::concepts::prefix::types::{
     CheckPolarity, FieldCondition, PrefixAtom, PrefixMaterializeMode, PrefixReg,
@@ -18,7 +19,14 @@ use ryo_tree::tree_read::types::Presence;
 fn refresh_unfiltered_text_tracks_finite_kind_constraint() {
     let words = ryo_symbols::factory::new(Off);
     let planner = PrepareService::new(crate::test_worker::kernels(words.clone(), Off), words, Off);
-    let service = super::factory::new(&Off, &planner, prefix_probes::factory::new(&Off));
+    check(&super::factory::new(
+        &Off,
+        &planner,
+        prefix_probes::factory::new(&Off),
+    ));
+}
+
+fn check(service: &impl PrefixSemijoinsServicePort) {
     let mut reg = RegState {
         expr: CompiledExpr::True,
         field: prefix_fields::field_always(),
@@ -26,6 +34,7 @@ fn refresh_unfiltered_text_tracks_finite_kind_constraint() {
         reads_base_text: Presence::Present,
         unfiltered_text_source: Presence::Absent,
     };
+    assert_ne!(reg.unfiltered_text_source, Presence::Present);
     service.refresh_unfiltered_text(&mut reg);
     assert_eq!(reg.unfiltered_text_source, Presence::Present);
 
@@ -42,7 +51,19 @@ fn unify_single_reg_probed_declines_missing_registers_or_unsatisfiable_fields() 
         ryo_symbols::factory::new(kit.clone()),
         kit.clone(),
     );
-    let owner = super::factory::new(&kit, &owner, prefix_probes::factory::new(&kit));
+    check_unification(&super::factory::new(
+        owner.operation_observer(),
+        &owner,
+        prefix_probes::factory::new(owner.operation_observer()),
+    ));
+    let snapshot = kit.snapshot().unwrap();
+    let entry = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_semijoins::service::unify_single_reg_probed"];
+    assert_eq!(entry.calls, 4);
+    assert_eq!(entry.outcomes["Unified"], 1);
+    assert_eq!(entry.outcomes["Declined"], 3);
+}
+
+fn check_unification(owner: &impl PrefixSemijoinsServicePort) {
     let shape = Shape::from(vec![ShapeColumn {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
@@ -55,7 +76,7 @@ fn unify_single_reg_probed_declines_missing_registers_or_unsatisfiable_fields() 
         words: Box::new([]),
         matches_empty: Presence::Absent,
     };
-    for (source, index) in [(&missing, 0), (&chain, 1), (&impossible, 0)] {
+    for (source, index) in [(&chain, 1), (&impossible, 0)] {
         assert_eq!(
             owner.unify_single_reg_probed(
                 &mut chain.clone(),
@@ -66,6 +87,15 @@ fn unify_single_reg_probed_declines_missing_registers_or_unsatisfiable_fields() 
             None
         );
     }
+    assert_eq!(
+        owner.unify_single_reg_probed(
+            &mut chain.clone(),
+            &missing,
+            PrefixReg(0),
+            Presence::Present
+        ),
+        None
+    );
     let mut kept = chain.clone();
     let mut probed = chain;
     probed.regs[0].must_have_parent = Presence::Present;
@@ -74,15 +104,20 @@ fn unify_single_reg_probed_declines_missing_registers_or_unsatisfiable_fields() 
         Some(())
     );
     assert_eq!(kept.regs[0].must_have_parent, Presence::Present);
-    let snapshot = kit.snapshot().unwrap();
-    let entry = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_semijoins::service::unify_single_reg_probed"];
-    assert_eq!(entry.calls, 4);
-    assert_eq!(entry.outcomes["Unified"], 1);
-    assert_eq!(entry.outcomes["Declined"], 3);
 }
 
 #[test]
 fn antijoin_with_a_union_excludes_each_right_branch() {
+    let words = ryo_symbols::factory::new(Off);
+    let planner = PrepareService::new(crate::test_worker::kernels(words.clone(), Off), words, Off);
+    check_antijoin(&super::factory::new(
+        &Off,
+        &planner,
+        prefix_probes::factory::new(&Off),
+    ));
+}
+
+fn check_antijoin(service: &impl PrefixSemijoinsServicePort) {
     let shape = Shape::from(vec![ShapeColumn {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
@@ -116,9 +151,18 @@ fn antijoin_with_a_union_excludes_each_right_branch() {
         branch.regs[0].expr = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(kind)));
         branch
     });
-    let words = ryo_symbols::factory::new(Off);
-    let planner = PrepareService::new(crate::test_worker::kernels(words.clone(), Off), words, Off);
-    let service = super::factory::new(&Off, &planner, prefix_probes::factory::new(&Off));
+    assert_eq!(
+        service
+            .compile_antijoin_union(work.plan.as_ref(), bound, &args, &[], &branches[..1])
+            .map(|chain| chain.checks.len()),
+        Some(1_usize)
+    );
+    assert_eq!(
+        service
+            .compile_antijoin_union(work.plan.as_ref(), bound, &args, &[], &[])
+            .map(|chain| chain.checks.len()),
+        None
+    );
     let attempt = |inputs: &[_]| {
         service.compile_antijoin_union(work.plan.as_ref(), bound, &args, &[], inputs)
     };
@@ -130,7 +174,6 @@ fn antijoin_with_a_union_excludes_each_right_branch() {
         assert_eq!(check.host_cond.required_kinds.as_ref(), [LiteralWord(kind)]);
         assert!(check.steps.is_empty());
     }
-    assert!(attempt(&[]).is_none());
     branches[1].mode = PrefixMaterializeMode::Fallback;
     assert!(attempt(&branches).is_none());
 }

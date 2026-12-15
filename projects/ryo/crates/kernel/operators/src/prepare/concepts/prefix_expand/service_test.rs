@@ -4,6 +4,7 @@ use crate::PrepareService;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort as _;
 use crate::compare::types::{LiteralText, LiteralWord, PlanConstant, PlanNumber};
 use crate::operands::types::ExtendedValue;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::types::ExtendArguments;
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, PrefixCompiler};
 use crate::prepare::concepts::prefix::types::{
@@ -23,7 +24,15 @@ use ryo_table::table::types::{CellKind, CellWord, ColumnName, ShapeColumn};
 fn extend_values_handle_number_flag_text_and_reject_absent() {
     let words = ryo_symbols::factory::new(Off);
     let binder = PrepareService::new(crate::test_worker::kernels(words.clone(), Off), words, Off);
-    let binder = super::factory::new(&Off, binder.literals(), &binder, &binder);
+    check_constants(&super::factory::new(
+        &Off,
+        binder.literals(),
+        &binder,
+        &binder,
+    ));
+}
+
+fn check_constants(binder: &impl PrefixExpandServicePort) {
     let dictionary = InternServicePort::layer(
         &ryo_symbols::factory::new(Off),
         &FrozenDictionary::default(),
@@ -46,16 +55,13 @@ fn extend_values_handle_number_flag_text_and_reject_absent() {
             },
         ],
     };
-    let cols = binder
-        .compile_extend_values(&args, &dictionary, &mut compiler)
-        .expect("valid extend");
     assert_eq!(
-        cols,
-        vec![
+        binder.compile_extend_values(&args, &dictionary, &mut compiler),
+        Some(vec![
             PrefixOutCol::Const(CellKind::Number, CellWord::from(7_u64)),
             PrefixOutCol::Const(CellKind::Flag, CellWord::from(1_u64)),
             PrefixOutCol::ConstText(PrefixTextId(0)),
-        ]
+        ])
     );
     assert_eq!(
         binder
@@ -71,10 +77,9 @@ fn extend_values_handle_number_flag_text_and_reject_absent() {
             value: PlanConstant::Absent,
         }],
     };
-    assert!(
-        binder
-            .compile_extend_values(&invalid, &dictionary, &mut compiler)
-            .is_none()
+    assert_eq!(
+        binder.compile_extend_values(&invalid, &dictionary, &mut compiler),
+        None
     );
 }
 
@@ -86,7 +91,7 @@ fn register_union_matcher_declines_an_empty_union_without_visiting_branches() {
         ryo_symbols::factory::new(kit.clone()),
         kit.clone(),
     );
-    let owner = super::factory::new(&kit, owner.literals(), &owner, &owner);
+    let owner = super::factory::new(owner.operation_observer(), owner.literals(), &owner, &owner);
     let mut compiler = PrefixCompiler::default();
     assert!(owner.register_union_matcher(&[], &mut compiler).is_none());
     assert!(compiler.matchers.is_empty());

@@ -1,8 +1,9 @@
 //! Unit proofs for `prepare::concepts::prefix_probes::service` existential and sibling probes.
 #![cfg(test)]
-use super::interface::PrefixProbesServicePort as _;
+use super::interface::PrefixProbesServicePort;
 use super::schema::SiblingSide;
 use crate::compare::types::{Comparator, LiteralWord, Scalar};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, PrefixColMap, RegState,
 };
@@ -12,14 +13,23 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
+use crate::{
+    AntijoinArguments, AxisArguments, Direction, ExistsMark, OperatorCall, PlanInput, TreeForm,
+    TreeInput,
+};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_relations::catalog::types::Relation;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn converts_linear_and_sibling_chains_into_existential_checks() {
+    check(&super::factory::new(&Off));
+}
+
+fn check(service: &impl PrefixProbesServicePort) {
     let reg = |expr: CompiledExpr, must_have_parent: Presence| RegState {
         expr,
         field: prefix_fields::field_always(),
@@ -68,7 +78,29 @@ fn converts_linear_and_sibling_chains_into_existential_checks() {
         dedup: PrefixDedup::None,
         mode: PrefixMaterializeMode::Direct,
     };
-    let check = super::factory::new(&Off)
+    assert_eq!(
+        service
+            .chain_to_existential_check(
+                &sibling_chain,
+                PrefixReg(3),
+                PrefixReg(0),
+                CheckPolarity::NotExists
+            )
+            .map(|probe| probe.polarity),
+        None
+    );
+    assert_eq!(
+        service
+            .chain_to_existential_check(
+                &sibling_chain,
+                PrefixReg(1),
+                PrefixReg(0),
+                CheckPolarity::Exists
+            )
+            .map(|probe| probe.polarity),
+        Some(CheckPolarity::Exists)
+    );
+    let check = service
         .chain_to_existential_check(
             &sibling_chain,
             PrefixReg(1),
@@ -90,7 +122,21 @@ fn converts_linear_and_sibling_chains_into_existential_checks() {
 #[test]
 fn bind_sibling_requires_a_single_strict_ordinal_comparison_on_one_parent() {
     let kit = Recorder::default();
-    let owner = super::factory::new(&kit);
+    let words = ryo_symbols::factory::new(kit.clone());
+    let planner = crate::PrepareService::new(
+        crate::test_worker::kernels(words.clone(), kit.clone()),
+        words,
+        kit.clone(),
+    );
+    check_sibling(&super::factory::new(planner.operation_observer()));
+    let snapshot = kit.snapshot().unwrap();
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_probes::service::bind_sibling"];
+    assert_eq!(point.calls, 5);
+    assert_eq!(point.outcomes["Declined"], 3);
+    assert_eq!(point.outcomes["Bound"], 2);
+}
+
+fn check_sibling(owner: &impl PrefixProbesServicePort) {
     let shape = Shape::from(vec![ShapeColumn {
         name: "ordinal".to_owned().into(),
         kind: CellKind::Number,
@@ -105,12 +151,14 @@ fn bind_sibling_requires_a_single_strict_ordinal_comparison_on_one_parent() {
         },
     };
     let ordinal = |slot: usize| Box::new(Scalar::Column(slot.into(), 0.into(), CellKind::Number));
+    let reversed = Scalar::Compare(Comparator::Less, ordinal(1), ordinal(0));
     let strict = Scalar::Compare(Comparator::Greater, ordinal(1), ordinal(0));
     let inclusive = Scalar::Compare(Comparator::GreaterOrEqual, ordinal(1), ordinal(0));
-    assert!(
+    assert_eq!(
         owner
             .bind_sibling(side(0), side(1), &[&inclusive])
-            .is_none()
+            .map(|probe| probe.host),
+        None
     );
     assert!(
         owner
@@ -129,6 +177,12 @@ fn bind_sibling_requires_a_single_strict_ordinal_comparison_on_one_parent() {
             )
             .is_none()
     );
+    assert_eq!(
+        owner
+            .bind_sibling(side(0), side(1), &[&reversed])
+            .map(|probe| probe.host),
+        Some(PrefixReg(1))
+    );
     let check = owner.bind_sibling(side(0), side(1), &[&strict]).unwrap();
     assert_eq!(check.host, PrefixReg(1));
     assert!(matches!(
@@ -138,9 +192,137 @@ fn bind_sibling_requires_a_single_strict_ordinal_comparison_on_one_parent() {
             ..
         }]
     ));
-    let snapshot = kit.snapshot().unwrap();
-    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_probes::service::bind_sibling"];
-    assert_eq!(point.calls, 4);
-    assert_eq!(point.outcomes["Declined"], 3);
-    assert_eq!(point.outcomes["Bound"], 1);
+}
+
+#[test]
+fn antijoin_accepts_a_shared_id_key_and_declines_unrelated_columns() {
+    check_antijoin(&super::factory::new(&Off));
+}
+
+fn check_antijoin(service: &impl PrefixProbesServicePort) {
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "id".to_owned().into(),
+        kind: CellKind::Node,
+    }]);
+    let chain = prefix_fields::tree_source_chain(0.into(), &[], &shape).unwrap();
+    let args = AntijoinArguments {
+        left: 0.into(),
+        right: 1.into(),
+        left_on: vec!["id".to_owned().into()],
+        right_on: vec!["id".to_owned().into()],
+    };
+    let unknown = AntijoinArguments {
+        right_on: vec!["missing".to_owned().into()],
+        ..args.clone()
+    };
+    assert_eq!(
+        service
+            .resolve_antijoin_pair(&chain, &chain, &shape, &shape, &args)
+            .map(|pair| pair.rhs),
+        Some(PrefixReg(0))
+    );
+    assert_eq!(
+        service
+            .resolve_antijoin_pair(&chain, &chain, &shape, &shape, &unknown)
+            .map(|pair| pair.rhs),
+        None
+    );
+    let source = PlanInput::Tree(TreeInput {
+        relation: 0.into(),
+        catalog: Relation::SyntaxTree,
+        slot: 0.into(),
+        form: TreeForm::Elements,
+        columns: &[],
+    });
+    let work = crate::test_worker::restore(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &OperatorCall::Antijoin(args.clone()),
+        [source, source],
+        &[shape],
+        Vec::new(),
+        Off,
+    )
+    .unwrap();
+    let bound = crate::prepare::service::bound_node(&work.plan, work.node);
+    assert_eq!(
+        service
+            .compile_antijoin(work.plan.as_ref(), bound, &args, &[])
+            .map(|compiled| compiled.checks.len()),
+        Some(1_usize)
+    );
+    assert_eq!(
+        service
+            .compile_antijoin(work.plan.as_ref(), bound, &unknown, &[])
+            .map(|compiled| compiled.checks.len()),
+        None
+    );
+}
+
+#[test]
+fn child_axis_adds_a_related_id_and_deep_axis_falls_back() {
+    check_axis(&super::factory::new(&Off));
+}
+
+fn check_axis(service: &impl PrefixProbesServicePort) {
+    let nodes = Shape::from(vec![ShapeColumn {
+        name: "id".to_owned().into(),
+        kind: CellKind::Node,
+    }]);
+    let edges = Shape::from(
+        ["parent", "child"]
+            .map(|name| ShapeColumn {
+                name: name.to_owned().into(),
+                kind: CellKind::Node,
+            })
+            .to_vec(),
+    );
+    let source = PlanInput::Tree(TreeInput {
+        relation: 0.into(),
+        catalog: Relation::SyntaxTree,
+        slot: 0.into(),
+        form: TreeForm::Elements,
+        columns: &[],
+    });
+    let link = PlanInput::Tree(TreeInput {
+        relation: 1.into(),
+        catalog: Relation::SyntaxChild,
+        slot: 1.into(),
+        form: TreeForm::Edges,
+        columns: &[],
+    });
+    let mut args = AxisArguments {
+        from: 0.into(),
+        relation: 1.into(),
+        domain: 2.into(),
+        direction: Direction::Child,
+        exists: ExistsMark::Unmarked,
+    };
+    let work = crate::test_worker::restore(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &OperatorCall::Axis(args.clone()),
+        [source, link, source],
+        &[nodes, edges],
+        Vec::new(),
+        Off,
+    )
+    .unwrap();
+    let bound = crate::prepare::service::bound_node(&work.plan, work.node);
+    assert_eq!(
+        service
+            .compile_axis(work.plan.as_ref(), bound, &args, &[])
+            .map(|compiled| compiled.output_cols),
+        Some(Box::from([
+            PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id),
+            PrefixOutCol::Tree(PrefixReg(1), PrefixPhysicalCol::Id)
+        ]))
+    );
+    args.direction = Direction::Deep;
+    assert_eq!(
+        service
+            .compile_axis(work.plan.as_ref(), bound, &args, &[])
+            .map(|compiled| compiled.output_cols),
+        None
+    );
 }

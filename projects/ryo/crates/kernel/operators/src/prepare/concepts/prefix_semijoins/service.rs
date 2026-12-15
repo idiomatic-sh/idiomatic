@@ -211,7 +211,7 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort + 
         }
     }
 }
-impl<'a, I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort + Clone>
+impl<'a, I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
     PrefixSemijoinsService<'a, I, P, B>
 {
     /// Bind the worker dependencies for one compilation.
@@ -278,7 +278,7 @@ impl<'a, I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePor
     }
 }
 
-impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort + Clone>
+impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
     PrefixSemijoinsServicePort for PrefixSemijoinsService<'_, I, P, B>
 {
     fn refresh_unfiltered_text(&self, reg: &mut RegState) {

@@ -212,8 +212,6 @@ fn compile_group_count(prev: &ChainState, bound: &BoundNode) -> Option<ChainStat
     })
 }
 
-/// Align one branch's `output_cols` to the `Union` node's physical column order via `mapping`.
-/// Forces `PrefixDedup::Distinct` unless the branch is provably row-unique (`output_determines_all_regs`),
 /// Intern or reuse a deduplicated `SingleNode` [`PrefixMatcherId`].
 fn intern_single_node_matcher(
     compiler: &mut PrefixCompiler,

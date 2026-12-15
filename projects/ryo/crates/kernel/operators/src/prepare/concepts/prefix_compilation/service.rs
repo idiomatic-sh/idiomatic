@@ -166,7 +166,8 @@ fn single_step(chain: ChainState) -> StepResult {
     StepResult::Single(Box::new(chain))
 }
 
-/// so single-branch union materialization never leaks duplicates from bag-valued `Select(All)` branches.
+/// Align output columns to the union's physical order. Unless the projected columns
+/// determine every register, deduplicate even a single branch to preserve set semantics.
 fn align_union_branch(branch: &ChainState, mapping: Option<&[ColumnNumber]>) -> Option<ChainState> {
     if branch.mode != PrefixMaterializeMode::Direct {
         return None;
@@ -649,7 +650,7 @@ impl<
         symbols: &Dictionary,
     ) -> SyntaxPrefixProgram {
         let kit = self.instruments;
-        let point = crate::prepare::concepts::prefix::constants::COMPILE_PROGRAM.into();
+        let point = super::constants::COMPILE_PROGRAM.into();
         let start = kit.enter(point);
         let program = self.build_program(graph, kind_words, symbols);
         kit.leave(
