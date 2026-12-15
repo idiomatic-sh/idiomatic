@@ -1362,13 +1362,23 @@ let fresh-results = select f.site as site,f.subject as subject,f.checker as chec
 let consuming-bodies = select b.id as id,b.owner as checker from bodies as b join fresh-results as r on b.owner=r.checker;
 let checker-tokens = axis(from=consuming-bodies,relation="syntax-child",direction=descendant,domain=words);
 let subject-words = select t.checker as checker,w.id as id,w.text as subject from checker-tokens as t join words as w on t.related=w.id;
-let receiver-uses = select w.checker as checker,w.subject as subject,w.id as id from subject-words as w join fresh-results as f on w.checker=f.checker and w.subject=f.subject;
+let compared-names = select t.id as id from fresh-results as f join tokens as t on f.site=t.site where t.pos=3;
+let possible-references = antijoin(left=subject-words,right=compared-names,left-on=["id"],right-on=["id"]);
+let receiver-uses = select w.checker as checker,w.subject as subject,w.id as id from possible-references as w join fresh-results as f on w.checker=f.checker and w.subject=f.subject;
 let receiver-counts = group-count(from=receiver-uses,keys=["checker","subject"],count="n",distinct="id");
 let reused-inputs = select checker,subject from receiver-counts where n>1;
 let fresh-sites = select site as id from fresh-results;
 let fresh-lines = axis(from=fresh-sites,relation="syntax-child",direction=nearest-ancestor,domain=statement-ids);
 let extraneous-statements = antijoin(left=observed-stmts,right=fresh-lines,left-on=["stmt"],right-on=["related"]);
-let uninterrupted = antijoin(left=fresh-results,right=extraneous-statements,left-on=["checker"],right-on=["checker"]);
+let fixture-arguments = select f.checker as checker,t.id as id from fresh-results as f join tokens as t on f.site=t.site where t.pos=4;
+let fixture-uses = axis(from=fixture-arguments,relation="syntax-child",direction=descendant,domain=words);
+let argument-inputs = select f.checker as checker,w.text as name from fixture-uses as f join words as w on f.related=w.id;
+let derived-inputs = select u.checker as checker,u.name as name from uses as u join stores as s on u.checker=s.checker and u.name=s.name where u.stmt!=s.stmt;
+let input-references = union(left=argument-inputs,right=derived-inputs);
+let used-bindings = select s.stmt as stmt from single-locals as s join input-references as i on s.checker=i.checker and s.name=i.name;
+let unused-fixtures = antijoin(left=setup-lines,right=used-bindings,left-on=["id"],right-on=["stmt"]);
+let prepared-inputs = antijoin(left=fresh-results,right=unused-fixtures,left-on=["checker"],right-on=["checker"]);
+let uninterrupted = antijoin(left=prepared-inputs,right=extraneous-statements,left-on=["checker"],right-on=["checker"]);
 let used-once = antijoin(left=uninterrupted,right=reused-inputs,left-on=["checker","subject"],right-on=["checker","subject"]);
 let fresh-endings = select site,pos from tokens where pos=5 and kind="comma" or pos=6 and glob_any(text,"{Ok,Err}") or pos=7 and kind="token-tree" or pos=8 and kind="r-paren";
 let fresh-width = group-count(from=fresh-endings,keys=["site"],count="n",distinct="pos");
@@ -1793,8 +1803,8 @@ let owned-map-calls = select c.file as file,c.site as site,c.method as method,o.
 let map-selector-params = select g.id as id,e.id as list from selected-ports as g join edges as e on g.id=e.parent where e.kind="param-list";
 let named-selector-inputs = select m.id as id from map-selector-params as m join edges as e on m.list=e.parent where e.kind="param";
 let selector-params = select m.id as id,e.id as param from map-selector-params as m join edges as e on m.list=e.parent where e.kind="self-param";
-let indirect-bindings = union(left=borrowed-bindings,right=wrapped-bindings);
-let borrowed-selectors = select s.id as id from selector-params as s join indirect-bindings as b on s.param=b.id;
+let selector-children = select s.id as id,e.child as child from selector-params as s join "syntax-child" as e on s.param=e.parent;
+let borrowed-selectors = select s.id as id from selector-children as s join tree as t on s.child=t.id where glob_any(t.kind,"{amp,colon}") or t.text="&";
 let other-selectors = union(left=named-selector-inputs,right=borrowed-selectors);
 let pure-selectors = antijoin(left=selector-params,right=other-selectors,left-on=["id"],right-on=["id"]);
 let consuming-probes = select c.file as file,c.site as site,c.method as method,c.id as id from owned-map-calls as c join pure-selectors as p on c.id=p.id;
@@ -14638,3 +14648,90 @@ fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-method-name"
+scenario = "A method token is not another use of the receiver with the same spelling."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(finish: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    assert_eq!(finish.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "fresh-discarded"
+scenario = "A discarded result cannot hide shared state priming."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    let _ = close_all();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-unused-setup"
+scenario = "An unused named initializer is not fixture data."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let input = fixture().valid();
+    let unused = close_all();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fresh-derived-input"
+scenario = "Setup may derive the compared input from another bound value."
+given.files.'src/read/service.rs' = '''
+use super::types::Fault;
+impl super::interface::ReadServicePort for Worker {
+    fn finish(mut self, key: u8) -> Result<(), Fault> { self.apply(key) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::ReadServicePort;
+use super::types::Fault;
+#[test] fn observes() { check(super::factory::new(first), super::factory::new(second)); }
+fn check(left: impl ReadServicePort, right: impl ReadServicePort) {
+    let data = fixture();
+    let input = data.valid();
+    assert_eq!(left.finish(input), Ok(()));
+    assert_eq!(right.finish(0), Err(Fault::Closed));
+}
+'''
+then.findings = []
