@@ -27,6 +27,14 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Worker construction and replay boundaries.** TM 0.1.8 ran for 11m05s on the isolated `7526968be` snapshot. The full scan exited 1 with **9,100 findings in 20 crates and 30 suppressions**. Relative to `a25d1b642`, 97 findings disappeared and 38 appeared. The net reduction was 58 in operators and one in query. The additions were 31 unproved contract methods, four service operations and three changed file-length diagnostics. The inventory below excludes subsequent query fixes and parallel branches. These counts come directly from TM. Asymptote reports changes against a lock and uses a different baseline.
+
+The worker factory takes the recorder and syntax lookup once. The caller consumes the worker to select prefix evaluation or snapshots. This changes the operator API. A snapshot-only caller also supplies a lookup, although it never constructs a prefix graph. Both worker operations have their own recorded cases. All 1,633 previous timing entries paired across the change and the operation count rose from 949 to 951. Codec and query graph construction now precede the replay clock. Older totals can include setup, so a lower total alone would not establish a speedup.
+
+**Local evidence.** Operator tests passed across 682 unit, ten allocation, 20 contract and 29 documentation cases. The two new union regression tests rejected deliberate faults. The integrated worker passed Asymptote test-main. After the query follow-up, formatting, strict Clippy, documentation and the audit of all 165 query captures passed. The final points target passed all four tests with strict Clippy at `259ddbadf`. Opus flagged a silent fallback on unknown fixture modes. The regression covers both missing and misspelled modes and verifies all four legitimate graph labels. Each prepared state runs once. The warm case observed three scans then zero and the edit case three then three. No capture manifests or timing thresholds changed.
+
+**Remote evidence.** [#1075](https://github.com/idiomatic-sh/idiomatic/pull/1075) was updated to `4372ed580`. Its [new run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49554820599) started. The new worker branch still needs remote verification. Next batches cover the related set operators, relations and the store's inherited contract evidence. Keep profiling work on hold while the migration is incomplete.
+
 **Allocation runner placement.** [#1075](https://github.com/idiomatic-sh/idiomatic/pull/1075) at `dd1fa697a` passed four checks but [root CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49551025914/job/152565050482) rejected both new Rust files. The local fix in `8a7adba54` makes the runner and subprocess test required in replay-runner 0.2.4. TM validation rejected unrelated declarations in both slots. Asymptote reported zero findings at the repository root and in Asymptote and Tastemaker. The workspace command still failed on the Ryo member with 9,120 new and 355 resolved against its lock. Remote verification of the corrected revision is pending.
 
 **Allocation isolation.** Parent [#1074](https://github.com/idiomatic-sh/idiomatic/pull/1074) is published. Three GitHub checks passed with Ryo running. On `7619f86ac` Cargo and nextest each executed all seven isolated allocation cases. The replay library passed 81 tests. Asymptote formatting and strict Clippy passed. The earlier integration `c34267d6c` also passed Asymptote test-main. No acceptance window changed.
@@ -295,7 +303,7 @@ TM 0.1.7 validated 395 packages after two specialized specs were replaced by the
 
 Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffold generation preserved 280 files including edits to 20 factories. A filled shared expectation compiled with warnings denied and an edited span failed. The following table covers the combined local workspace scan with these changes. Asymptote 0.2.4 passed EditorConfig, merge-conflict, typos and Taplo. [#1015](https://github.com/idiomatic-sh/idiomatic/pull/1015) documents the focused check and coordinated full scan. The two cold definition checks took 2.97 seconds together. A cached repeat took 0.06 seconds. The last published tool releases are tracked separately from asset verification.
 
-**TM 0.1.8 migration inventory at local snapshot `a25d1b642`.** Each row is the net result for that crate.
+**TM 0.1.8 migration inventory at local snapshot `7526968be`.** Each row is the net result for that crate.
 
 | Area | Crate path under `crates/` | Active | Suppressed |
 |---|---|---:|---:|
@@ -305,7 +313,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Adapters | `kernel/table/adapters/column_pool` | 0 | 0 |
 | Edges | `edges/sdk` | 521 | 3 |
 | Edges | `edges/cli` | 291 | 2 |
-| Kernel | `kernel/operators` | 2,134 | 5 |
+| Kernel | `kernel/operators` | 2,076 | 5 |
 | Kernel | `kernel/plan` | 548 | 0 |
 | Kernel | `kernel/ryoql` | 295 | 0 |
 | Kernel | `kernel/programs` | 105 | 0 |
@@ -322,9 +330,9 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/css` | 27 | 0 |
 | Providers | `languages/adapters/markdown` | 61 | 0 |
 | Providers | `languages/adapters/json` | 6 | 0 |
-| Workflows | `workflows/query` | 585 | 1 |
+| Workflows | `workflows/query` | 584 | 1 |
 | Workflows | `workflows/validate` | 0 | 0 |
-| **Total** | **20 crates with remaining work** | **9,159** | **30** |
+| **Total** | **20 crates with remaining work** | **9,100** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
