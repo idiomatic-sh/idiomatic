@@ -16,9 +16,11 @@ autotests = false
 name = "ryo_{{ lang }}"
 
 [dependencies]
-# Bind the provider contracts and selected parser here.
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface" }
+# Bind the selected parser here.
 
 [dev-dependencies]
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
 # Bind ryo_replay to the workspace replay runner.
 # Bind the allocation and benchmark tools here.
 
@@ -76,6 +78,7 @@ strum.workspace = true
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface" }
 
 [dev-dependencies]
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
 dhat.workspace = true
 divan.workspace = true
@@ -141,6 +144,7 @@ strum.workspace = true
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface" }
 
 [dev-dependencies]
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
 dhat.workspace = true
 divan.workspace = true
@@ -199,6 +203,7 @@ strum.workspace = true
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.2.0" }
 
 [dev-dependencies]
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
 dhat.workspace = true
 divan.workspace = true
@@ -270,6 +275,7 @@ strum.workspace = true
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface" }
 
 [dev-dependencies]
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
 dhat.workspace = true
 divan.workspace = true
@@ -329,6 +335,7 @@ strum.workspace = true
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface" }
 
 [dev-dependencies]
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
 dhat.workspace = true
 divan.workspace = true
