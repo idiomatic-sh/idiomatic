@@ -236,13 +236,7 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
     let hosted = BTreeMap::new();
 
     let inputs = FileInputs {
-        catalog_words: &CatalogWords::new(
-            ryo_symbols::factory::new(Off),
-            crate::scan::service_test::fake_store::table(Off),
-            crate::scan::service_test::fake_store::trees(Off)
-                .lookup()
-                .clone(),
-        ),
+        catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
         path: SourcePath::from("a.src"),
         source: FileBytes::from(&b"abc"[..]),
@@ -444,13 +438,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
             facts: &cache,
             timing: FillTiming::Lazy,
         };
-        let catalog_words = CatalogWords::new(
-            ryo_symbols::factory::new(Off),
-            crate::scan::service_test::fake_store::table(Off),
-            crate::scan::service_test::fake_store::trees(Off)
-                .lookup()
-                .clone(),
-        );
+        let catalog_words = catalog_fixture();
         let outcome = catalog_words.fill_catalog_relation(&fill_req, &mut buffers, &mut run_words);
         let refusal_cell = RefCell::new(None);
         let inputs = FileInputs::<_, ModeFacts, _, _, _> {
@@ -605,13 +593,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     let view_dict = fresh_words();
 
     let mut file_inputs = FileInputs::<_, NoFactSource, _, _, _> {
-        catalog_words: &CatalogWords::new(
-            ryo_symbols::factory::new(Off),
-            crate::scan::service_test::fake_store::table(Off),
-            crate::scan::service_test::fake_store::trees(Off)
-                .lookup()
-                .clone(),
-        ),
+        catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
         path: SourcePath::from("src/tree.src"),
         source: FileBytes::from(&b"foo"[..]),
@@ -783,13 +765,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
         fresh_words(),
     );
     let mut file_inputs = FileInputs::<_, NoFactSource, _, _, _> {
-        catalog_words: &CatalogWords::new(
-            ryo_symbols::factory::new(Off),
-            crate::scan::service_test::fake_store::table(Off),
-            crate::scan::service_test::fake_store::trees(Off)
-                .lookup()
-                .clone(),
-        ),
+        catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
         path: SourcePath::from("src/macro.src"),
         source: FileBytes::from(&b"foo"[..]),
@@ -970,13 +946,7 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
     let view_dict = fresh_words();
 
     let mut inputs = FileInputs {
-        catalog_words: &CatalogWords::new(
-            ryo_symbols::factory::new(Off),
-            crate::scan::service_test::fake_store::table(Off),
-            crate::scan::service_test::fake_store::trees(Off)
-                .lookup()
-                .clone(),
-        ),
+        catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
         path: SourcePath::from("a.src"),
         source: FileBytes::from(&b"abc"[..]),
@@ -1064,13 +1034,7 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
     let view_dict = fresh_words();
     let missing_cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
     let mut missing_inputs = FileInputs::<_, NoFactSource, _, _, _> {
-        catalog_words: &CatalogWords::new(
-            ryo_symbols::factory::new(Off),
-            crate::scan::service_test::fake_store::table(Off),
-            crate::scan::service_test::fake_store::trees(Off)
-                .lookup()
-                .clone(),
-        ),
+        catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
         path: SourcePath::from("missing.src"),
         source: FileBytes::from(&b""[..]),
@@ -1285,22 +1249,14 @@ fn fill_two_rules_with_incoming(
         crate::scan::service_test::fake_store::table(Off).reserved_words(CellWord::from(0_u64));
     let (lang, tree, hosted, walk) = (
         LanguageName::from("test-lang".to_owned()),
-        ryo_tree::trees::interface::TreesServicePort::empty(
-            &crate::scan::service_test::fake_store::trees(Off),
-        ),
+        crate::scan::service_test::fake_store::trees(Off).empty(),
         BTreeMap::new(),
         LanguageWalkSnapshot::default(),
     );
     let cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
     let view_dict = fresh_words();
     let mut inputs = FileInputs {
-        catalog_words: &CatalogWords::new(
-            ryo_symbols::factory::new(Off),
-            crate::scan::service_test::fake_store::table(Off),
-            crate::scan::service_test::fake_store::trees(Off)
-                .lookup()
-                .clone(),
-        ),
+        catalog_words: &catalog_fixture(),
         file: FileId::from(7_u32),
         path: SourcePath::from("a.src"),
         source: FileBytes::from(&b"abc"[..]),
@@ -1481,4 +1437,17 @@ fn file_stores() -> (ryo_operators::FileBuffers<Store>, Store) {
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     (buffers, reader_store)
+}
+
+fn catalog_fixture() -> CatalogWords<
+    impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    impl ryo_table::table::interface::TableServicePort,
+    impl ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+> {
+    use crate::scan::service_test::fake_store::{table, trees};
+    CatalogWords::new(
+        ryo_symbols::factory::new(Off),
+        table(Off),
+        trees(Off).lookup().clone(),
+    )
 }

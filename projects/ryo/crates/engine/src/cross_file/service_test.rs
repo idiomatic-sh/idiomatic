@@ -205,7 +205,7 @@ impl<T: crate::BuildPopulation> crate::BuildPopulation for RecordingBuilder<T> {
     }
 }
 
-struct TestEnv<Sp, B, D, T>(std::marker::PhantomData<fn() -> (Sp, B, D, T)>);
+struct TestEnv<Sp, B, D, T>(std::marker::PhantomData<(Sp, B, D, T)>);
 impl<
     Sp,
     B,

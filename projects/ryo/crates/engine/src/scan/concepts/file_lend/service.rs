@@ -253,9 +253,9 @@ where
             source: ByteSlice::from(source_bytes),
             fields: field_request(demand.needs_fields),
         };
-        let symbols = std::mem::take(&mut core.visit_symbols);
+        let worker_symbols = std::mem::take(&mut core.visit_symbols);
         let mut loan = VisitBuffers {
-            symbols,
+            symbols: worker_symbols,
             table: &self.symbols,
             source_len: Count::from(source_bytes.len()),
             scratch,

@@ -283,7 +283,7 @@ impl Screen for EmptyScreen {
     }
 }
 
-struct PassEnv<D, A, T>(std::marker::PhantomData<fn() -> (D, A, T)>);
+struct PassEnv<D, A, T>(std::marker::PhantomData<(D, A, T)>);
 impl<
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     A: ryo_table::table::interface::TableServicePort,
@@ -1236,7 +1236,7 @@ impl Screen for ChecksReadingFunctionScreen {
     }
 }
 
-struct ChecksFunctionPassEnv<D, A, T>(std::marker::PhantomData<fn() -> (D, A, T)>);
+struct ChecksFunctionPassEnv<D, A, T>(std::marker::PhantomData<(D, A, T)>);
 impl<
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     A: ryo_table::table::interface::TableServicePort,
@@ -1268,6 +1268,23 @@ fn two_load_enabled(places: [BindingPlace; 2]) -> [EnabledRule; 2] {
     ]
 }
 
+fn checks_screening_pass() -> ScreeningPassService<
+    ChecksFunctionPassEnv<
+        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+        impl ryo_table::table::interface::TableServicePort,
+        impl ryo_tree::trees::interface::TreesServicePort,
+    >,
+> {
+    ScreeningPassService::<ChecksFunctionPassEnv<_, _, _>>::new(
+        ChecksReadingFunctionScreen,
+        SymbolTableService,
+        ryo_symbols::factory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
+        &crate::scan::service_test::fake_store::trees(Off),
+        Off,
+    )
+}
+
 #[test]
 fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
     use crate::scan::concepts::screening_pass::interface::ScreeningPass as _;
@@ -1278,10 +1295,7 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
         BindingPlace(Count::from(0_usize)),
         BindingPlace(Count::from(1_usize)),
     ];
-    let bindings = [
-        binding_spec(0, 0, BindingLayout::NoneNeeded),
-        binding_spec(1, 0, BindingLayout::NoneNeeded),
-    ];
+    let bindings = [0_usize, 1].map(|load| binding_spec(load, 0, BindingLayout::NoneNeeded));
     let (hosts, paths) = ([EmptyHost; 0], [SourcePath::from("src/shared.ext")]);
     let (frozen, keys) = make_two_load_frozen(lang, &places, &bindings, &paths, &hosts);
     let (mut scratch, tree) = (
@@ -1327,14 +1341,7 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
         named: vec![&TWO_LOAD_NAMED_SCHEMA],
         ..FileDemand::default()
     };
-    let pass = ScreeningPassService::<ChecksFunctionPassEnv<_, _, _>>::new(
-        ChecksReadingFunctionScreen,
-        SymbolTableService,
-        ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
-        &crate::scan::service_test::fake_store::trees(Off),
-        Off,
-    );
+    let pass = checks_screening_pass();
     let file_lend = crate::scan::concepts::screening_pass::types::FileLend::Lent(
         lent_opt.as_mut().expect("lent").as_walk(),
     );
@@ -1343,32 +1350,28 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
     assert_eq!(lent_opt.as_ref().expect("lent").facts.fill_calls, 1_usize);
     assert_both_groups_have_shared_function_row(&mut scratch, &frozen.catalog, keys);
 
-    let eval_svc = EvaluationService::new(
-        ScreeningPassService::<PassEnv<_, _, _>>::new(
-            EmptyScreen,
-            SymbolTableService,
-            ryo_symbols::factory::new(Off),
-            crate::scan::service_test::fake_store::table(Off),
-            &crate::scan::service_test::fake_store::trees(Off),
-            Off,
-        ),
-        RuleEvalService::new(
-            EmptyRunner,
-            crate::scan::service_test::test_catalog(),
-            ryo_symbols::factory::new(Off),
-            crate::scan::service_test::fake_store::table(Off),
-            crate::scan::service_test::fake_store::trees(Off)
-                .lookup()
-                .clone(),
-            Off,
-        ),
-        ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
-        crate::scan::service_test::fake_store::trees(Off)
-            .lookup()
-            .clone(),
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let table = crate::scan::service_test::fake_store::table(Off);
+    let trees = crate::scan::service_test::fake_store::trees(Off);
+    let reader = trees.lookup().clone();
+    let evaluation_pass = ScreeningPassService::<PassEnv<_, _, _>>::new(
+        EmptyScreen,
+        SymbolTableService,
+        dictionaries.clone(),
+        table.clone(),
+        &trees,
         Off,
     );
+    let executor = RuleEvalService::new(
+        EmptyRunner,
+        crate::scan::service_test::test_catalog(),
+        dictionaries.clone(),
+        table.clone(),
+        reader.clone(),
+        Off,
+    );
+    let eval_svc =
+        EvaluationService::new(evaluation_pass, executor, dictionaries, table, reader, Off);
     let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());
     let file_named = make_two_load_file(paths[0], lang, &[], &observe, &empty_projects, &root);
     eval_svc
@@ -1395,10 +1398,7 @@ fn absent_named_relation_materializes_empty_table_without_language_lend() {
         BindingPlace(Count::from(0_usize)),
         BindingPlace(Count::from(1_usize)),
     ];
-    let bindings = [
-        binding_spec(0, 0, BindingLayout::NoneNeeded),
-        binding_spec(1, 0, BindingLayout::NoneNeeded),
-    ];
+    let bindings = [0_usize, 1].map(|load| binding_spec(load, 0, BindingLayout::NoneNeeded));
     let (hosts, paths) = ([EmptyHost; 0], [SourcePath::from("src/other.rs")]);
     let (frozen, _keys) = make_two_load_frozen(lang, &places, &bindings, &paths, &hosts);
     let mut scratch = open_two_load_scratch(&frozen, &places);

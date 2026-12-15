@@ -284,7 +284,7 @@ impl<K: instrumentation::Instruments> CrossFileSink<TestStore, K> for RecordingS
         self.manifests.push((file, text));
     }
 }
-struct TestEnv<D, A, T>(std::marker::PhantomData<fn() -> (D, A, T)>);
+struct TestEnv<D, A, T>(std::marker::PhantomData<(D, A, T)>);
 impl<
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     A: ryo_table::table::interface::TableServicePort,
