@@ -121,7 +121,10 @@ fn check<'a>(
         candidates: Candidates::All,
         multiplicity: Multiplicity::All,
         condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
-        values: vec![Scalar::Column(1.into(), 0.into(), CellKind::Number)],
+        values: vec![
+            Scalar::Column(0.into(), 0.into(), CellKind::Number),
+            Scalar::Column(1.into(), 0.into(), CellKind::Number),
+        ],
     };
     let spec = SelectSpec {
         select: &recipe,
@@ -142,7 +145,7 @@ fn check<'a>(
 }
 
 #[test]
-fn missing_source_refuses_projection_without_publishing_any_cells() {
+fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan() {
     let [mut good, mut bad, mut vacant] =
         [(); 3].map(|()| test_operations::workload(OperatorName::Select, 4, Off).unwrap());
     let shape = test_dispatch::numeric_shape(1);
@@ -150,7 +153,8 @@ fn missing_source_refuses_projection_without_publishing_any_cells() {
     let empty = TestTable::from_rows(&shape, &[]);
     let readers = [table.reader()];
     let pair = [table.reader(), empty.reader()];
-    let [mut output, mut refused, mut skipped] = [(); 3].map(|()| TestWriter::new(&shape));
+    let [mut output, mut skipped] = [(); 2].map(|()| TestWriter::new(&shape));
+    let mut refused = TestWriter::new(&test_dispatch::numeric_shape(2));
     let kit = Recorder::default();
     let worker = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     check(

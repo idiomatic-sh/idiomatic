@@ -3,6 +3,7 @@ use super::{interface::AxisServicePort, service};
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::service as prepare;
+use crate::prepare::types::BoundNode;
 use crate::test_tables::{Store, TestReader, TestWriter};
 use crate::{
     AxisArguments, Direction, ExistsMark, NativeExtent, NodeTable, OperatorCall, OperatorName,
@@ -80,31 +81,45 @@ fn run_filled_reports_malformed_inputs_and_tree_only_directions() {
     assert_eq!(point.outcomes["Failed"], 6);
 }
 
-/// Compare successful and refused dispatches on independently opened worker loans.
+/// A prepared child traversal can run on any materialized input with these schemas.
+fn materialized_arguments(node: &BoundNode) -> &AxisArguments {
+    let OperatorCall::Axis(args) = &node.call else {
+        panic!("axis fixture");
+    };
+    assert_eq!(
+        *args,
+        AxisArguments {
+            from: 0.into(),
+            relation: 1.into(),
+            direction: Direction::Child,
+            domain: 2.into(),
+            exists: ExistsMark::Unmarked,
+        }
+    );
+    assert_eq!(node.source_shapes, vec![test_operations::schema(); 3]);
+    args
+}
+
+/// Check successful traversals and input validation on independently opened worker loans.
 fn check<'scan>(
     walk: impl AxisServicePort<'scan>,
     missing_edges: impl AxisServicePort<'scan>,
     filled: impl AxisServicePort<'scan>,
     malformed: impl AxisServicePort<'scan>,
 ) {
-    let fixture = test_operations::workload(OperatorName::Axis, 4, Off).unwrap();
+    // Prepare against empty tables so the only possible rows come from the bound readers.
+    let fixture = test_operations::workload(OperatorName::Axis, 0, Off).unwrap();
     let program = &fixture.plan;
     let node = prepare::bound_node(program, fixture.node);
-    let args = AxisArguments {
-        from: 0.into(),
-        relation: 1.into(),
-        direction: Direction::Child,
-        domain: 2.into(),
-        exists: ExistsMark::Unmarked,
-    };
-    assert_eq!(walk.walk(program, node, &args), Ok(()));
+    let args = materialized_arguments(node);
+    assert_eq!(walk.walk(program, node, args), Ok(()));
     assert_eq!(
-        missing_edges.walk(program, node, &args),
+        missing_edges.walk(program, node, args),
         Err(OperatorFault::MissingInput)
     );
-    assert_eq!(filled.run_filled(&args, &node.source_shapes), Ok(()));
+    assert_eq!(filled.run_filled(args, &node.source_shapes), Ok(()));
     assert_eq!(
-        malformed.run_filled(&args, &[]),
+        malformed.run_filled(args, &[]),
         Err(OperatorFault::MissingInput)
     );
 }
@@ -118,6 +133,7 @@ fn direct_and_dispatched_walks_agree_on_materialized_edges() {
     let domain = tables[2].reader();
     let kit = Recorder::default();
     let mut walk = TestWriter::new(&node.shape);
+    let rejected = Recorder::default();
     let mut missing = TestWriter::new(&node.shape);
     let mut filled = TestWriter::new(&node.shape);
     let mut malformed = TestWriter::new(&node.shape);
@@ -130,7 +146,14 @@ fn direct_and_dispatched_walks_agree_on_materialized_edges() {
             &work.input,
             &mut walk,
         ),
-        super::factory::new(&kit, &input, Some(&domain), None, &work.input, &mut missing),
+        super::factory::new(
+            &rejected,
+            &input,
+            Some(&domain),
+            None,
+            &work.input,
+            &mut missing,
+        ),
         super::factory::new(
             &kit,
             &input,
@@ -157,9 +180,37 @@ fn direct_and_dispatched_walks_agree_on_materialized_edges() {
     assert_eq!(filled.finish().rows_as_words(), expected);
     assert_eq!(missing.finish().rows_as_words(), Vec::<Vec<u64>>::new());
     assert_eq!(malformed.finish().rows_as_words(), Vec::<Vec<u64>>::new());
+    assert!(
+        rejected
+            .snapshot()
+            .unwrap()
+            .threads
+            .values()
+            .all(|thread| thread.points.is_empty())
+    );
     let snapshot = kit.snapshot().expect("all admitted traversals closed");
     let point = &snapshot.threads[&thread::current().id()].points["ryo_operators::kernels::concepts::axis::service::run_filled"];
     assert_eq!(point.calls, 3);
     assert_eq!(point.outcomes["Succeeded"], 2);
     assert_eq!(point.outcomes["Failed"], 1);
+
+    let args = materialized_arguments(node);
+    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let mut dispatched = TestWriter::new(&node.shape);
+    kernels
+        .axis::<Store, _, _>(
+            &input,
+            Some(&domain),
+            Some(tables[1].reader()),
+            &work.input,
+            &mut dispatched,
+        )
+        .walk(&work.plan, node, args)
+        .unwrap();
+    assert_eq!(dispatched.finish().rows_as_words(), expected);
+    let after = kit.snapshot().expect("worker dispatch closed");
+    let dispatched_point = &after.threads[&thread::current().id()].points["ryo_operators::kernels::concepts::axis::service::run_filled"];
+    assert_eq!(dispatched_point.calls, 4);
+    assert_eq!(dispatched_point.outcomes["Succeeded"], 3);
+    assert_eq!(dispatched_point.outcomes["Failed"], 1);
 }

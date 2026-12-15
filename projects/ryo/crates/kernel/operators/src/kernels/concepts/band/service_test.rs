@@ -15,11 +15,12 @@ use crate::operands::types::{
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::types::PlanInput;
 use crate::run::types::NodeTable;
 use crate::test_tables::TestTable;
-use crate::{OperatorFault, test_worker};
+use crate::test_worker;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::column_read::interface::ColumnReadServicePort;

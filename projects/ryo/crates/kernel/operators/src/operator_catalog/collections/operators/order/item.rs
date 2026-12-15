@@ -231,10 +231,10 @@ where
                     }
                 }
                 RowWriteServicePort::append(io.writer, source);
-                io.writer
-                    .column(rankings.iter().map(|row| row.rank.get()).collect());
-                io.writer
-                    .column(rankings.into_iter().map(|row| row.step.get()).collect());
+                let ranks = rankings.iter().map(|row| row.rank.get()).collect();
+                io.writer.column(ranks);
+                let steps = rankings.into_iter().map(|row| row.step.get()).collect();
+                io.writer.column(steps);
                 Ok(())
             },
         )

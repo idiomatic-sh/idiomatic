@@ -14,12 +14,12 @@ use ryo_operators::operator_catalog::types::SelectedRecipe;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
     AntijoinArguments, Comparator, CompareService, CountMark, EdgeArguments, EdgeKeys,
-    ExpressionColumn, Function as RyoOperatorsFunction, FunctionCall, FunctionItems,
-    KernelsService, LogicalNode, NodeTable, OperatorBindings, OperatorCall, OperatorCatalogService,
-    OperatorFault, OperatorItems, OperatorName, PlanConstant, PlanExpression, PlanInput,
-    PlanInputList, PrepareService, ProbeMark, RenderSyntaxArguments, RowComparison, RowCondition,
-    RowsArguments, ScalarSelectionServicePort, SelectArguments, SelectSource, SelectedColumns,
-    SourceAlias, StepInputs, StepScope, StopsService,
+    ExpressionColumn, FunctionCall, FunctionItems, KernelsService, LogicalNode, NodeTable,
+    OperatorBindings, OperatorCall, OperatorCatalogService, OperatorFault, OperatorItems,
+    OperatorName, PlanConstant, PlanExpression, PlanInput, PlanInputList, PrepareService,
+    ProbeMark, RenderSyntaxArguments, RowComparison, RowCondition, RowsArguments,
+    ScalarSelectionServicePort, SelectArguments, SelectSource, SelectedColumns, SourceAlias,
+    StepInputs, StepScope, StopsService,
 };
 use ryo_replay::{Capture, OperationId, RecordingKit};
 use ryo_symbols::intern::interface::InternServicePort;
@@ -189,7 +189,7 @@ fn observe_render(kit: &impl Instruments, inputs: &[Shape], tables: Vec<TestTabl
 fn observe_compare(kit: &impl Instruments) {
     let compare = CompareService::new(FunctionItems::all(), kit.clone());
     let starts = compare
-        .bind(RyoOperatorsFunction::StartsWith, b"d".as_slice().into())
+        .bind(Function::StartsWith, b"d".as_slice().into())
         .unwrap();
     assert_eq!(
         ops::compare::service::holds(&starts, b"django".as_slice().into()),
@@ -494,7 +494,7 @@ fn replacement() -> SuffixInsteadOfPrefix {
 }
 
 impl ScalarSelectionServicePort for SuffixInsteadOfPrefix {
-    fn select(&self, function: RyoOperatorsFunction) -> RyoOperatorsFunction {
+    fn select(&self, function: Function) -> Function {
         let _previous = self.selections.fetch_add(1, Ordering::Relaxed);
         self.functions.select(if function == Function::StartsWith {
             Function::EndsWith
@@ -513,7 +513,7 @@ fn selected_scalar_implementation_changes_the_predicate_result() {
     let recorder = Recorder::default();
     let compare = CompareService::new(replacement(), recorder.clone());
     let predicate = compare
-        .bind(RyoOperatorsFunction::StartsWith, b"z".as_slice().into())
+        .bind(Function::StartsWith, b"z".as_slice().into())
         .unwrap();
     let evaluate = |word: &[u8]| ops::compare::service::holds(&predicate, word.into());
     assert_eq!(evaluate(b"az"), ops::PredicateOutcome::Holds);
@@ -527,13 +527,12 @@ fn selected_scalar_implementation_changes_the_predicate_result() {
 #[derive(Clone)]
 struct WrongKind(FunctionItems);
 impl ScalarSelectionServicePort for WrongKind {
-    fn select(&self, function: RyoOperatorsFunction) -> RyoOperatorsFunction {
-        self.0
-            .select(if function == RyoOperatorsFunction::StartsWith {
-                RyoOperatorsFunction::Lower
-            } else {
-                RyoOperatorsFunction::StartsWith
-            })
+    fn select(&self, function: Function) -> Function {
+        self.0.select(if function == Function::StartsWith {
+            Function::Lower
+        } else {
+            Function::StartsWith
+        })
     }
 }
 
@@ -563,7 +562,7 @@ fn literal(text: &str) -> PlanExpression {
 
 fn lower(text: &str) -> PlanExpression {
     PlanExpression::Call(FunctionCall {
-        function: RyoOperatorsFunction::Lower,
+        function: Function::Lower,
         arguments: vec![literal(text)],
     })
 }
@@ -576,11 +575,11 @@ fn scalar_work<Fns>(
 where
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 {
-    predicate_work(RyoOperatorsFunction::StartsWith, subject, right, items)
+    predicate_work(Function::StartsWith, subject, right, items)
 }
 
 fn predicate_work<Fns>(
-    function: RyoOperatorsFunction,
+    function: Function,
     subject: PlanExpression,
     right: PlanExpression,
     items: Fns,
@@ -692,7 +691,7 @@ fn selected_predicate_is_bound_during_preparation() {
 #[derive(Clone)]
 struct PatternChain(FunctionItems, Arc<AtomicUsize>);
 impl ScalarSelectionServicePort for PatternChain {
-    fn select(&self, function: RyoOperatorsFunction) -> RyoOperatorsFunction {
+    fn select(&self, function: Function) -> Function {
         if function == Function::GlobAny {
             let _previous = self.1.fetch_add(1, Ordering::Relaxed);
         }
@@ -761,18 +760,13 @@ fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
         compare.bind_globs(&[]),
         Err(OperatorFault::WrongBinding)
     ));
-    let mut row = predicate_work(
-        RyoOperatorsFunction::GlobAny,
-        column(),
-        lower("never"),
-        items.clone(),
-    );
+    let mut row = predicate_work(Function::GlobAny, column(), lower("never"), items.clone());
     assert!(matches!(
         builder::execute(&mut row),
         Err(OperatorFault::WrongBinding)
     ));
     let mut file = predicate_work(
-        RyoOperatorsFunction::GlobAny,
+        Function::GlobAny,
         literal("aZ"),
         lower("never"),
         items.clone(),

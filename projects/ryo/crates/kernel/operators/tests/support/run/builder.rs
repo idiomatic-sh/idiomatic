@@ -11,15 +11,12 @@ use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::stops::service::StopsService;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    AdmittedSubjects, BoundObservationPlace, CapturePath,
-    CompareService as RyoOperatorsCompareService, Demand, FactRows, FieldWords, FileBuffers,
-    FrontierPlace, FunctionItems, HeldRows, HostedNumber, InputNumber,
-    KernelsService as RyoOperatorsKernelsService, LogicalNode, NativeExtent, NodeTable,
-    OpenFileBytes, OperatorCall, OperatorCatalogService, OperatorFault, OperatorItems, PlanInput,
-    PlanInputList, PlanInputs, PlanNodeId, Prepare as _, PreparedProgram, RelationInput,
-    RenderOutcome, RenderRequest, RenderRows, Resources, Run as _, RunPhase,
-    RunService as RyoOperatorsRunService, ScalarSelectionServicePort, StepScope,
-    StopsService as RyoOperatorsStopsService, TextCarriage,
+    AdmittedSubjects, BoundObservationPlace, CapturePath, Demand, FactRows, FieldWords,
+    FileBuffers, FrontierPlace, FunctionItems, HeldRows, HostedNumber, InputNumber, LogicalNode,
+    NativeExtent, NodeTable, OpenFileBytes, OperatorCall, OperatorCatalogService, OperatorFault,
+    OperatorItems, PlanInput, PlanInputList, PlanInputs, PlanNodeId, Prepare as _, PreparedProgram,
+    RelationInput, RenderOutcome, RenderRequest, RenderRows, Resources, Run as _, RunPhase,
+    ScalarSelectionServicePort, StepScope, TextCarriage,
 };
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -410,8 +407,8 @@ where
         dictionary,
         bytes: b"fixture text".to_vec(),
     };
-    let compare = RyoOperatorsCompareService::new(items.clone(), kit.clone());
-    let kernels = RyoOperatorsKernelsService::new(
+    let compare = CompareService::new(items.clone(), kit.clone());
+    let kernels = KernelsService::new(
         &OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
         compare,
         dictionaries.clone(),
@@ -443,9 +440,9 @@ where
     })
 }
 /// A test worker with the same scalar selection type at each boundary.
-type Driver<I, Words, Prefix, Fns> = RyoOperatorsRunService<
-    RyoOperatorsKernelsService<RyoOperatorsCompareService<I, Fns>, I, Words, OperatorItems, Fns>,
-    RyoOperatorsStopsService<I, Prefix, Fns>,
+type Driver<I, Words, Prefix, Fns> = RunService<
+    KernelsService<CompareService<I, Fns>, I, Words, OperatorItems, Fns>,
+    StopsService<I, Prefix, Fns>,
     I,
 >;
 
