@@ -27,6 +27,8 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Full workspace.** The integrated scan at `9c26ed608` through the SDK cases found 8,474 findings and 29 suppressions, down 159 findings from #1090. It removed 231 and added 72, including 24 contract-test findings. The provider changes are excluded. A real scaffold exposed a stale child spec pin on #1096. Language-crate 0.4.68 now selects language 0.5.64. Both definitions validated and TM resolves the worker-binding rule on the Go provider factory. Check a real placement alongside the version proofs whenever updating a nested spec.
+
 **Outbound collections.** [#1096](https://github.com/idiomatic-sh/idiomatic/pull/1096) also covers ports with several implementations used together. One slot holds a tuple of distinct factories for that port. All 44 worker-binding scenarios validated. The additional cases requested in Opus review reject nested groups, stray tuples, split roles and parser groups.
 
 **Timing investigation.** [#1084](https://github.com/idiomatic-sh/idiomatic/pull/1084) and [#1085](https://github.com/idiomatic-sh/idiomatic/pull/1085) failed remote checks for store reader translation, the heap record count and the two public boundary checks under both feature sets. A local paired replay for #1085 against #1084 passed all four captures. The Django median was 625 ns wall and 875 ns thread CPU on both arms. The CI timing regression remains open. No timing budget changed.
