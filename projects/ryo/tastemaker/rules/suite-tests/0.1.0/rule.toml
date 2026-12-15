@@ -131,7 +131,10 @@ let comparisons = select i.owner as owner,i.site as site from invocations as i j
 let arguments = select c.owner as owner,e.id as id from comparisons as c join edges as e on c.site=e.parent where e.kind="token-tree";
 let operands = select a.owner as owner,a.id as site,e.text as operand from arguments as a join edges as e on a.id=e.parent where e.kind="ident";
 let widths = group-count(from=operands,keys=["owner","site"],count="n",distinct="operand");
-let asserted = select owner from widths where n>1;
+let compared = select owner from widths where n>1;
+let thresholds = select a.id as site from arguments as a join edges as e on a.id=e.parent where e.kind="int-number";
+let bounded = select o.owner as owner from operands as o join thresholds as t on o.site=t.site;
+let asserted = union(left=compared,right=bounded);
 let active = select w.file as file,w.name as name,w.owner as owner from workloads as w join profiled as p on w.owner=p.owner;
 let measured = select w.file as file,w.name as name,w.owner as owner from active as w join asserted as a on w.owner=a.owner;
 let unresolved = antijoin(left=cases,right=measured,left-on=["file","name"],right-on=["file","name"]);
@@ -460,3 +463,18 @@ scenario = "An ordinary harness cannot see the custom registry."
 given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations/main.rs\"\nharness=true\n"
 given.files.'tests/allocations/main.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), n); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[ALLOCATION_CASES]) }"
 then.findings = [{ path = "tests/allocations/main.rs" }]
+
+[[scenarios]]
+id = "zero-allocations"
+scenario = "A single measured getter compared to a zero threshold is evidence."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(blocks(), 0); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+
+[[scenarios]]
+id = "literal-equality"
+scenario = "A constant equality is independent of any observation."
+given.files.'Cargo.toml' = "[[test]]\nname=\"allocations\"\npath=\"tests/allocations.rs\"\nharness=false\n"
+given.files.'tests/allocations.rs' = "mod suites; fn main() -> std::io::Result<()> { ryo_replay::run_allocations(&[suites::io::allocations::ALLOCATION_CASES]) }"
+given.files.'tests/suites/io/allocations.rs' = "fn measure(n: usize) { let _profiler = dhat::Profiler::builder().testing().build(); assert_eq!(1, 1); } ryo_replay::allocation_cases! { fn checks_io() { measure(4); } }"
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]
