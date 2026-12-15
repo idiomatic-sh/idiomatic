@@ -347,8 +347,8 @@ fn worker_publishes_and_receives_the_same_ordered_rows() {
         Rc::clone(&room),
         probe.clone(),
     );
-    let operations = operations(Rc::clone(&context), &probe);
-    let storage = storage(room, &probe, share);
+    let operations = types_test::worker_operations(Rc::clone(&context), &probe);
+    let storage = types_test::column_storage(room, &probe, share);
     check(
         &mut super::factory::new(context, Clone::clone(&probe), operations, storage),
         &probe,
@@ -367,11 +367,14 @@ use ryo_table::answer_write::interface::AnswerWriteServicePort as _;
 use types_test::{SpanProbe, row_span};
 
 fn check<C>(
-    service: &mut impl ryo_table::worker_tables::interface::WorkerTablesServicePort<
+    service: &mut (
+             impl super::interface::StoreServicePort
+             + ryo_table::worker_tables::interface::WorkerTablesServicePort<
         Packed = concepts::packed_table::types::PackedTable,
         Table = WorkerTable<C>,
         Prepared = concepts::prepared_shape::types::PreparedShape,
-    >,
+    >
+         ),
     probe: &SpanProbe,
 ) where
     C: WorkerTableServicePort,
@@ -381,7 +384,8 @@ fn check<C>(
     let width = Count::from(1);
     let rows = RowCount::from(3);
     let origin = CellWord::from(1_u64);
-    let symbol = CellWord::from(2_u64);
+    let symbol = CellWord::from(3_u64);
+    let other = CellWord::from(2_u64);
     let column = ColumnNumber::from(0);
     let key = CellWord::from(9_u64);
     assert_eq!(service.prepare(&shape).shape, shape);
@@ -395,12 +399,13 @@ fn check<C>(
     assert_eq!(service.write_retained(&prepared, rows).take(), empty_column);
     assert_eq!(service.write_filled(&prepared).take(), empty_column);
     let mut writer = service.write(&prepared, rows);
-    TableWriteServicePort::column(&mut writer, vec![symbol, origin, symbol]);
+    TableWriteServicePort::column(&mut writer, vec![symbol, other, symbol]);
     let table = writer.finish();
+    packed::test::check(service, &table);
     assert_eq!(service.read(&table).cell(0.into(), column), symbol);
     let matches = MatchedRows(&[0.into(), 2.into()]);
     assert_eq!(service.read(&table).rows_of(column, symbol), matches);
-    let keys = vec![origin, symbol];
+    let keys = vec![other, symbol];
     assert_eq!(service.each_key(&table, column).collect::<Vec<_>>(), keys);
     assert_eq!(
         RowCount::from(&service.distinct(table.clone())),
@@ -409,7 +414,7 @@ fn check<C>(
     assert_eq!(service.reach(&table, column), KeyReach::EveryPiece);
     let packed = service.pack(&table, origin, [Original]).expect("packed");
     let files = FileRenumbering(&[Half::from(0), Half::from(4)]);
-    let words = WordRenumbering(&[Half::from(0), Half::from(6), Half::from(9)]);
+    let words = WordRenumbering(&[0.into(), 6.into(), 7.into(), 9.into()]);
     let home = HomeFile(4);
     assert_eq!(service.renumber(packed.clone(), files, words).home, home);
     let received = service.renumber(packed, files, words);
@@ -446,17 +451,16 @@ fn check<C>(
     assert_eq!(service.same_rows(&prefix.finish(), &retained_table), same);
     let mut filler = service.write_filled(&prepared);
     filler.column(vec![symbol]);
-    let slot = filler.filled().expect("validated fill");
-    assert_eq!(service.raw(&slot).cell(0.into(), column), symbol);
+    let submitted = &filler.filled().expect("validated fill");
+    assert_eq!(service.raw(submitted).cell(0.into(), column), symbol);
     let dictionary = types_test::table();
     let map = dictionary.word_map(words, dictionary.reserved_words(91.into()));
     let bound = WordBinding::Bound;
-    let submitted = &slot;
     assert_ne!(service.words_bound(submitted), bound);
     service.bind_words(submitted, map);
     assert_eq!(service.words_bound(submitted), bound);
-    assert_eq!(RowCount::from(&service.bound(&slot)), RowCount::from(1));
-    let translated = service.bound(&slot);
+    assert_eq!(RowCount::from(&service.bound(submitted)), RowCount::from(1));
+    let translated = service.bound(submitted);
     assert_eq!(service.same_rows(&translated, &retained_table), same);
     assert_eq!(
         service.write_answers(&prepared, rows).finish().rows(),
@@ -535,62 +539,4 @@ fn distinct_preserves_first_occurrence_order() {
     assert_eq!(reader.cell(0.into(), column), symbol);
     assert_eq!(reader.cell(1.into(), column), origin);
     assert_eq!(service.read(&table).rows(), RowCount::from(3));
-}
-
-fn operations<C>(
-    context: Rc<C>,
-    probe: &SpanProbe,
-) -> super::interface::Operations<
-    impl concepts::distinct::interface::DistinctServicePort<C, Table = WorkerTable<C>>,
-    impl concepts::prepared_shape::interface::PreparedShapeServicePort,
-    impl concepts::worker_reader::interface::WorkerReaderServicePort<C, Table = WorkerTable<C>>,
-    impl concepts::worker_writer::interface::WorkerWriterServicePort<C>,
-    impl concepts::answer_rows::interface::AnswerRowsServicePort,
->
-where
-    C: WorkerTableServicePort<Kit = SpanProbe>,
-{
-    super::interface::Operations {
-        distinct: concepts::distinct::factory::new(
-            Rc::clone(&context),
-            types_test::table().row_key(),
-            probe.clone(),
-        ),
-        shapes: concepts::prepared_shape::factory::new(Off),
-        readers: concepts::worker_reader::factory::new(probe.clone()),
-        writers: concepts::worker_writer::factory::new(context, probe.clone()),
-        answers: concepts::answer_rows::factory::new(
-            |shape, room_count| {
-                concepts::answer_writer::factory::new(
-                    shape,
-                    room_count,
-                    |decl, rows| concepts::answer_reader::factory::new(decl, rows, &Off),
-                    &Off,
-                )
-            },
-            Off,
-        ),
-    }
-}
-fn storage<H>(
-    room: Rc<concepts::worker_room::types::WorkerRoom>,
-    probe: &SpanProbe,
-    share: H,
-) -> super::interface::ColumnStorage<
-    impl concepts::packed_words::interface::PackedWordsServicePort,
-    impl concepts::packed_table::interface::PackedTableServicePort,
-    impl ryo_table::table::interface::TableServicePort,
-    H,
-> {
-    let rooms = Rc::new(concepts::worker_room::factory::new(room, probe.clone()));
-    super::interface::ColumnStorage {
-        encoder: concepts::packed_words::factory::new(Off),
-        receiver: concepts::packed_table::factory::new(
-            rooms,
-            |block| concepts::packed_reader::factory::new(block, &Off),
-            Off,
-        ),
-        translator: types_test::table(),
-        share,
-    }
 }

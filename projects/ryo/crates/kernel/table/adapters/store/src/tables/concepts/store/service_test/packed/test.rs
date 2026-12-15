@@ -1,5 +1,5 @@
 //! Pack one independently supplied column, then inspect the encoded block.
-use crate::tables::concepts::packed_table::types::PackedTable;
+use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
 use crate::tables::types_test::{self, SpanProbe, test_shape};
 use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
@@ -22,20 +22,21 @@ fn checks_the_source_and_encoded_column_against_the_same_fixture() {
         Rc::clone(&room),
         probe.clone(),
     );
-    let operations = super::super::operations(Rc::clone(&context), &probe);
-    let storage = super::super::storage(room, &probe, share);
+    let operations = types_test::worker_operations(Rc::clone(&context), &probe);
+    let storage = types_test::column_storage(room, &probe, share);
     let declaration = test_shape(&[("symbol", CellKind::Symbol)]);
     let table = context.wrap_owned(
         declaration,
         3.into(),
-        vec![vec![2_u64.into(), 1_u64.into(), 2_u64.into()]],
+        vec![vec![3_u64.into(), 2_u64.into(), 3_u64.into()]],
     );
     check(
         &mut super::super::super::factory::new(context, probe.clone(), operations, storage),
         &table,
     );
 }
-fn check<C>(
+/// Exercise both a directly wrapped column and the output of the worker writer.
+pub(in super::super) fn check<C>(
     service: &mut (
              impl super::super::super::interface::StoreServicePort
              + PackTablesServicePort<Table = WorkerTable<C>, Packed = PackedTable>
@@ -48,12 +49,13 @@ fn check<C>(
     let width = Count::from(1);
     let rows = RowCount::from(3);
     let origin = CellWord::from(1_u64);
+    let middle = CellWord::from(2_u64);
     assert_eq!(service.columns(table).rows(), rows);
     assert_eq!(
         service.columns(table).cell(0.into(), 0.into()),
-        CellWord::from(2_u64)
+        CellWord::from(3_u64)
     );
-    assert_eq!(service.columns(table).column(0.into()).at(1.into()), origin);
+    assert_eq!(service.columns(table).column(0.into()).at(1.into()), middle);
     let storage = &table.inner.as_ref().expect("source").storage;
     let wrong = TableError::WrongColumnCount {
         filled: 0.into(),
@@ -84,6 +86,11 @@ fn check<C>(
     );
 
     let packed = service.pack(table, origin, [Original]).expect("packed");
-    assert_eq!(service.packed(&packed).cell(1.into(), 0.into()), origin);
+    assert_eq!(packed.home, HomeFile(1));
+    assert_eq!(service.packed(&packed).cell(1.into(), 0.into()), middle);
+    assert_eq!(
+        service.packed(&packed).cell(2.into(), 0.into()),
+        CellWord::from(3_u64)
+    );
     assert_eq!(service.packed(&packed).rows(), rows);
 }

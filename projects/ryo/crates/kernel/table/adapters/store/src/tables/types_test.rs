@@ -37,7 +37,7 @@ fn store_point_converts_to_stable_point_names() {
     );
 }
 
-use super::concepts::{kept_indexes, population, worker_column, worker_room, worker_table};
+use super::concepts::{self, kept_indexes, population, worker_column, worker_room, worker_table};
 use instrumentation::Off;
 use std::rc::Rc;
 pub(crate) fn table() -> impl ryo_table::table::interface::TableServicePort {
@@ -78,8 +78,8 @@ pub(crate) fn stores(
     kit: impl Instruments,
 ) -> impl ryo_table::tables::interface::TablesServicePort<
     Store = impl ryo_table::worker_tables::interface::WorkerTablesServicePort<
-        Packed = crate::tables::concepts::packed_table::types::PackedTable,
-        Prepared = crate::tables::concepts::prepared_shape::types::PreparedShape,
+        Packed = concepts::packed_table::types::PackedTable,
+        Prepared = concepts::prepared_shape::types::PreparedShape,
         Table = worker_table::interface::WorkerTable<
             impl worker_table::interface::WorkerTableServicePort,
         >,
@@ -172,4 +172,70 @@ fn concrete_worker_and_local_storage_stay_on_the_worker() {
     prepared.require_local();
     let table = worker.write(&prepared, 0.into()).finish();
     table.require_local();
+}
+
+/// Supply the same worker operations for the packing and worker checks.
+pub(crate) fn worker_operations<C>(
+    context: Rc<C>,
+    probe: &SpanProbe,
+) -> concepts::store::interface::Operations<
+    impl concepts::distinct::interface::DistinctServicePort<
+        C,
+        Table = worker_table::interface::WorkerTable<C>,
+    >,
+    impl concepts::prepared_shape::interface::PreparedShapeServicePort,
+    impl concepts::worker_reader::interface::WorkerReaderServicePort<
+        C,
+        Table = worker_table::interface::WorkerTable<C>,
+    >,
+    impl concepts::worker_writer::interface::WorkerWriterServicePort<C>,
+    impl concepts::answer_rows::interface::AnswerRowsServicePort,
+>
+where
+    C: worker_table::interface::WorkerTableServicePort<Kit = SpanProbe>,
+{
+    concepts::store::interface::Operations {
+        distinct: concepts::distinct::factory::new(
+            Rc::clone(&context),
+            table().row_key(),
+            probe.clone(),
+        ),
+        shapes: concepts::prepared_shape::factory::new(Off),
+        readers: concepts::worker_reader::factory::new(probe.clone()),
+        writers: concepts::worker_writer::factory::new(context, probe.clone()),
+        answers: concepts::answer_rows::factory::new(
+            |shape, room_count| {
+                concepts::answer_writer::factory::new(
+                    shape,
+                    room_count,
+                    |decl, rows| concepts::answer_reader::factory::new(decl, rows, &Off),
+                    &Off,
+                )
+            },
+            Off,
+        ),
+    }
+}
+/// Bind the column codec and receiver to this worker's room and share.
+pub(crate) fn column_storage<H>(
+    room: Rc<worker_room::types::WorkerRoom>,
+    probe: &SpanProbe,
+    share: H,
+) -> concepts::store::interface::ColumnStorage<
+    impl concepts::packed_words::interface::PackedWordsServicePort,
+    impl concepts::packed_table::interface::PackedTableServicePort,
+    impl ryo_table::table::interface::TableServicePort,
+    H,
+> {
+    let rooms = Rc::new(worker_room::factory::new(room, probe.clone()));
+    concepts::store::interface::ColumnStorage {
+        encoder: concepts::packed_words::factory::new(Off),
+        receiver: concepts::packed_table::factory::new(
+            rooms,
+            |block| concepts::packed_reader::factory::new(block, &Off),
+            Off,
+        ),
+        translator: table(),
+        share,
+    }
 }
