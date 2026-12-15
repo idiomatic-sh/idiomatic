@@ -5,9 +5,9 @@ use crate::bind::interface::Bind as _;
 use crate::bind::service::{BindEnv, BindService};
 use crate::bind::types::{BindLanguage, BindRequest};
 use crate::cases::{TestEnv, rule_id, sample_language};
-use crate::load::interface::Load as _;
+use crate::load::interface::LoadServicePort as _;
 use crate::load::service::{
-    LoadEnv, LoadService, absent_word, admission, bases, coverage, cut, emit, hosted, plan, symbols,
+    absent_word, admission, bases, coverage, cut, emit, hosted, plan, symbols,
 };
 use crate::load::types::{LoadRequest, PackSource, RuleSource};
 use crate::{ProgramSnapshotService, ProgramSnapshots as _};
@@ -28,20 +28,6 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::table::types::Count;
 use std::sync::Arc;
 
-/// Concrete `LoadEnv` wired with real kernel services for snapshot round-trip tests.
-struct RealLoadEnv<D>(std::marker::PhantomData<D>);
-
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> LoadEnv
-    for RealLoadEnv<D>
-{
-    type Dictionaries = D;
-    type Parse = ParseService<RyoQlSyntaxService<TestEnv>, Off>;
-    type Lower = LowerService<TestEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
-    type Terms = TermsService;
-    type Instruments = Off;
-}
-
 /// Concrete `BindEnv` wired with real kernel services for `try_reuse_shared_plan` verification.
 struct RealBindEnv<D>(std::marker::PhantomData<D>);
 
@@ -55,11 +41,9 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Bi
     type Instruments = Off;
 }
 
-/// Construct a real [`LoadService`] and [`BindService`] backed by all kernel services.
+/// Construct a real [`LoadServicePort`] and [`BindService`] backed by all kernel services.
 fn real_services() -> (
-    LoadService<
-        RealLoadEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
-    >,
+    impl crate::load::interface::LoadServicePort,
     BindService<
         RealBindEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
     >,
@@ -129,11 +113,12 @@ fn real_services() -> (
         Off,
     );
     (
-        LoadService::new(
+        crate::factory::new(
             parse,
             lower_load,
             prepare_load,
             TermsService,
+            CatalogService,
             ryo_symbols::factory::new(Off),
             Off,
         ),
@@ -149,9 +134,7 @@ fn real_services() -> (
 
 /// Compiles two valid `syntax-tree` rules using `loader` and returns the loaded `Programs`.
 fn load_two_sample_rules(
-    loader: &LoadService<
-        RealLoadEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
-    >,
+    loader: &impl crate::load::interface::LoadServicePort,
     language: &crate::load::types::LinkedLanguage,
 ) -> crate::Programs {
     let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");

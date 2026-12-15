@@ -1,4 +1,4 @@
-//! Minimal contract fixture exercising `LoadService` and `BindService` measuring points.
+//! Minimal contract fixture exercising `LoadServicePort` and `BindService` measuring points.
 
 use crate::recorder::Recorder;
 use ryo_operators::{
@@ -15,9 +15,10 @@ use ryo_plan::{
     partition::types::{RuleCut, RuleSlice},
 };
 use ryo_programs::bind::service::{BindEnv, BindService};
-use ryo_programs::load::service::{LoadEnv, LoadService, symbols};
+use ryo_programs::symbols;
 use ryo_programs::{
-    Bind as _, BindLanguage, BindRequest, Load as _, LoadRequest, PackSource, RuleSource,
+    Bind as _, BindLanguage, BindRequest, LoadRequest, PackSource, RuleSource,
+    load::interface::LoadServicePort as _,
 };
 use ryo_relations::{CatalogService, TermsService, description::types::KindVocabularies};
 use ryo_ryoql::{
@@ -135,17 +136,6 @@ impl Prepare for ContractPrepare {
 /// Contract environment implementing both `LoadEnv` and `BindEnv`.
 struct ContractEnv<D>(std::marker::PhantomData<D>);
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>> LoadEnv
-    for ContractEnv<D>
-{
-    type Dictionaries = D;
-    type Parse = ContractParse;
-    type Lower = ContractLower;
-    type Prepare = ContractPrepare;
-    type Terms = TermsService;
-    type Instruments = Recorder;
-}
-
 impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>> BindEnv
     for ContractEnv<D>
 {
@@ -190,11 +180,12 @@ pub(crate) fn run_contract_session(recorder: &Recorder) {
     let lower = ContractLower {
         plan: contract_plan(ord0, ord1),
     };
-    let service = LoadService::<ContractEnv<_>>::new(
+    let service = ryo_programs::factory::new(
         ContractParse,
         lower.clone(),
         ContractPrepare,
         TermsService,
+        CatalogService,
         ryo_symbols::factory::new(recorder.clone()),
         recorder.clone(),
     );

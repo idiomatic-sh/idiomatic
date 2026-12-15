@@ -1,7 +1,9 @@
 //! Session catalog parsing, blank-rule skipping, pack grouping, and shape merging.
+pub(crate) mod factory;
+pub(crate) mod interface;
 
 /// Catalog parsing, grouping, and shape merging operations.
-pub(crate) mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
 /// Parsed pack payloads and request-order records.

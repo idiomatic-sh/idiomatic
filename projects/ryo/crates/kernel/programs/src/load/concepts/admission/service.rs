@@ -4,7 +4,7 @@ use super::types::{CandidateSlot, ClassifiedCandidates};
 use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
 use crate::load::types::{
     Admission, CompactCatalog, CompactPlannedRule, HostFiles, HostSlicing, InventoryNeed,
-    LayoutUse, PoolStepIndex, RuleCoverage, RuleRefusal,
+    LayoutUse, RuleCoverage, RuleRefusal,
 };
 use ryo_operators::{
     HostedNumber, OperatorCall, RelationInput, RuleOrdinal, StepNumber, StepScope,
@@ -17,27 +17,17 @@ use ryo_plan::{
     partition::types::RuleSlice,
 };
 use ryo_relations::{
-    CatalogService,
-    catalog::interface::Catalog as _,
+    catalog::interface::Catalog,
     catalog::types::Relation,
     description::types::{HostKind, HostedRelation, RelationName},
 };
 use ryo_table::table::types::Count;
 use std::collections::{BTreeSet, HashMap};
 
-/// Look up one pooled [`OperatorCall`] by its compact [`PoolStepIndex`].
-pub(crate) fn step_call(
-    catalog: &CompactCatalog,
-    pool_index: PoolStepIndex,
-) -> Option<&OperatorCall> {
-    let Ok(idx) = usize::try_from(pool_index.0) else {
-        return None;
-    };
-    catalog.step_pool.get(idx)
-}
-
+use super::interface::AdmissionServicePort;
+use crate::load::service::compact_step_call as step_call;
 /// Look up the [`OperatorCall`] at `step_index` inside `rule`.
-pub(crate) fn rule_step<'a>(
+fn rule_step<'a>(
     catalog: &'a CompactCatalog,
     rule: &CompactPlannedRule,
     step_index: StepNumber,
@@ -47,7 +37,7 @@ pub(crate) fn rule_step<'a>(
 }
 
 /// Convert a [`RelationInput`] into a slice index.
-pub(crate) fn relation_index(input: RelationInput) -> Count {
+fn relation_index(input: RelationInput) -> Count {
     Count::from(usize::try_from(u32::from(input)).unwrap_or(usize::MAX))
 }
 
@@ -85,57 +75,6 @@ fn host_slicing_for(
         }
     }
     HostSlicing::Sliced
-}
-
-/// Derive a rule's admission flags from its lowered steps, scopes, slice, and hosted schema.
-pub(crate) fn compute_admission(
-    catalog: &CompactCatalog,
-    planned: &CompactPlannedRule,
-    referenced_hosts: &[HostedNumber],
-    hosted: &[HostedRelation],
-) -> Admission {
-    let file_cells = if referenced_hosts
-        .iter()
-        .any(|&number| host_file_keying(hosted, number) == HostFiles::Keyed)
-    {
-        HostFiles::Keyed
-    } else {
-        HostFiles::Unkeyed
-    };
-    let sliced_host = match file_cells {
-        HostFiles::Unkeyed => HostSlicing::Unsliced,
-        HostFiles::Keyed => host_slicing_for(catalog, planned, hosted, &planned.scopes),
-    };
-    let reads_inventory = planned.step_indices.iter().any(|&pool_idx| {
-        if let Some(OperatorCall::Base(input)) = step_call(catalog, pool_idx)
-            && let Some(relation) = catalog.relations.get(usize::from(relation_index(*input)))
-        {
-            return relation.source == RelationSource::Catalog(Relation::FilesystemFile)
-                || relation.name.as_ref()
-                    == <&str>::from(CatalogService.name(Relation::FilesystemFile));
-        }
-        false
-    });
-    let file_inventory = if reads_inventory {
-        InventoryNeed::Needed
-    } else {
-        InventoryNeed::Unneeded
-    };
-    let layout = match &planned.slice {
-        RuleSlice::Unsliced => LayoutUse::Unproved,
-        RuleSlice::Sliced(slice) => {
-            match host_slicing_for(catalog, planned, hosted, &slice.steps) {
-                HostSlicing::Sliced => LayoutUse::Proved,
-                HostSlicing::Unsliced => LayoutUse::Unproved,
-            }
-        }
-    };
-    Admission {
-        file_cells,
-        sliced_host,
-        file_inventory,
-        layout,
-    }
 }
 
 /// Return the operand step whose missing rows can change this step's output, if any.
@@ -231,102 +170,6 @@ fn canonical_relations(mut names: Vec<RelationName>) -> Box<[RelationName]> {
     names.into_boxed_slice()
 }
 
-/// Derive reverse reachability and negative dependency coverage for one step-scope assignment.
-pub(crate) fn compute_coverage(
-    catalog: &CompactCatalog,
-    planned: &CompactPlannedRule,
-    emit_info: &PlanEmit,
-    scopes: &[StepScope],
-) -> RuleCoverage {
-    let step_count = planned.step_indices.len();
-    let mut reached = vec![false; step_count];
-    let mut negative_file = vec![false; step_count];
-    let mut negative_project = vec![false; step_count];
-    let emit_index = usize::from(emit_info.step);
-    if let Some(flag) = reached.get_mut(emit_index) {
-        *flag = true;
-    }
-    let emit_scope = scopes
-        .get(emit_index)
-        .copied()
-        .unwrap_or(StepScope::PerFile);
-    let mut frontiers: BTreeSet<StepNumber> = BTreeSet::new();
-    let mut operands = Vec::new();
-
-    for step_index in (0..step_count).rev() {
-        if !reached.get(step_index).copied().unwrap_or(false) {
-            continue;
-        }
-        let Some(call) = rule_step(catalog, planned, StepNumber::from(step_index)) else {
-            continue;
-        };
-        let step_scope = scopes
-            .get(step_index)
-            .copied()
-            .unwrap_or(StepScope::PerFile);
-        if let Some(sensitive) = absence_sensitive_operand(call) {
-            let source_index = usize::from(sensitive);
-            let target = match step_scope {
-                StepScope::PerFile => &mut negative_file,
-                StepScope::CrossFile => &mut negative_project,
-            };
-            if let Some(flag) = target.get_mut(source_index) {
-                *flag = true;
-            }
-        }
-        let here_neg_file = negative_file.get(step_index).copied().unwrap_or(false);
-        let here_neg_project = negative_project.get(step_index).copied().unwrap_or(false);
-        step_operands(call, &mut operands);
-        for &operand in &operands {
-            let operand_index = usize::from(operand);
-            if let Some(flag) = reached.get_mut(operand_index) {
-                *flag = true;
-            }
-            if here_neg_file && let Some(flag) = negative_file.get_mut(operand_index) {
-                *flag = true;
-            }
-            if here_neg_project && let Some(flag) = negative_project.get_mut(operand_index) {
-                *flag = true;
-            }
-            let operand_scope = scopes
-                .get(operand_index)
-                .copied()
-                .unwrap_or(StepScope::PerFile);
-            if step_scope == StepScope::CrossFile && operand_scope == StepScope::PerFile {
-                let _inserted = frontiers.insert(operand);
-            }
-        }
-    }
-
-    let mut reads_list = Vec::new();
-    let mut neg_file_list = Vec::new();
-    let mut neg_project_list = Vec::new();
-    for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
-        if let Some(OperatorCall::Base(input)) = step_call(catalog, pool_idx)
-            && let Some(relation) = catalog.relations.get(usize::from(relation_index(*input)))
-            && matches!(relation.source, RelationSource::Catalog(_))
-        {
-            if reached.get(step_index).copied().unwrap_or(false) {
-                reads_list.push(relation.name.clone());
-            }
-            if negative_file.get(step_index).copied().unwrap_or(false) {
-                neg_file_list.push(relation.name.clone());
-            }
-            if negative_project.get(step_index).copied().unwrap_or(false) {
-                neg_project_list.push(relation.name.clone());
-            }
-        }
-    }
-
-    RuleCoverage {
-        emit: emit_scope,
-        frontiers: frontiers.into_iter().collect(),
-        reads: canonical_relations(reads_list),
-        negative_file: canonical_relations(neg_file_list),
-        negative_project: canonical_relations(neg_project_list),
-    }
-}
-
 /// Build the worker descriptor used to include a rule in the load's shared prepared graph.
 fn shared_plan_worker(rule: RuleOrdinal, binding: BindingNumber) -> WorkerRule {
     WorkerRule {
@@ -339,17 +182,175 @@ fn shared_plan_worker(rule: RuleOrdinal, binding: BindingNumber) -> WorkerRule {
 
 /// Select candidates for the merged load graph, retaining all early refusals.
 #[derive(Debug)]
-pub(crate) struct CandidateAdmission<I> {
+pub(super) struct AdmissionService<C, I> {
+    /// Relation vocabulary used to identify file inventory reads.
+    catalog: C,
     /// Recorder shared by the loader and its assembly operations.
     instruments: I,
 }
-impl<I: instrumentation::Instruments> CandidateAdmission<I> {
-    /// Install the recorder for this assembly owner.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+impl<C: Catalog + Send + Sync, I: instrumentation::Instruments> AdmissionService<C, I> {
+    /// Bind the dependencies chosen at construction.
+    pub(super) fn new(catalog: C, instruments: I) -> Self {
+        Self {
+            catalog,
+            instruments,
+        }
     }
+}
+impl<C: Catalog + Send + Sync, I: instrumentation::Instruments> AdmissionServicePort
+    for AdmissionService<C, I>
+{
+    /// Derive a rule's admission flags from its lowered steps, scopes, slice, and hosted schema.
+    fn compute_admission(
+        &self,
+        catalog: &CompactCatalog,
+        planned: &CompactPlannedRule,
+        referenced_hosts: &[HostedNumber],
+        hosted: &[HostedRelation],
+    ) -> Admission {
+        let file_cells = if referenced_hosts
+            .iter()
+            .any(|&number| host_file_keying(hosted, number) == HostFiles::Keyed)
+        {
+            HostFiles::Keyed
+        } else {
+            HostFiles::Unkeyed
+        };
+        let sliced_host = match file_cells {
+            HostFiles::Unkeyed => HostSlicing::Unsliced,
+            HostFiles::Keyed => host_slicing_for(catalog, planned, hosted, &planned.scopes),
+        };
+        let reads_inventory = planned.step_indices.iter().any(|&pool_idx| {
+            if let Some(OperatorCall::Base(input)) = step_call(catalog, pool_idx)
+                && let Some(relation) = catalog.relations.get(usize::from(relation_index(*input)))
+            {
+                return relation.source == RelationSource::Catalog(Relation::FilesystemFile)
+                    || relation.name.as_ref()
+                        == <&str>::from(self.catalog.name(Relation::FilesystemFile));
+            }
+            false
+        });
+        let file_inventory = if reads_inventory {
+            InventoryNeed::Needed
+        } else {
+            InventoryNeed::Unneeded
+        };
+        let layout = match &planned.slice {
+            RuleSlice::Unsliced => LayoutUse::Unproved,
+            RuleSlice::Sliced(slice) => {
+                match host_slicing_for(catalog, planned, hosted, &slice.steps) {
+                    HostSlicing::Sliced => LayoutUse::Proved,
+                    HostSlicing::Unsliced => LayoutUse::Unproved,
+                }
+            }
+        };
+        Admission {
+            file_cells,
+            sliced_host,
+            file_inventory,
+            layout,
+        }
+    }
+
+    /// Derive reverse reachability and negative dependency coverage for one step-scope assignment.
+    fn compute_coverage(
+        &self,
+        catalog: &CompactCatalog,
+        planned: &CompactPlannedRule,
+        emit_info: &PlanEmit,
+        scopes: &[StepScope],
+    ) -> RuleCoverage {
+        let step_count = planned.step_indices.len();
+        let mut reached = vec![false; step_count];
+        let mut negative_file = vec![false; step_count];
+        let mut negative_project = vec![false; step_count];
+        let emit_index = usize::from(emit_info.step);
+        if let Some(flag) = reached.get_mut(emit_index) {
+            *flag = true;
+        }
+        let emit_scope = scopes
+            .get(emit_index)
+            .copied()
+            .unwrap_or(StepScope::PerFile);
+        let mut frontiers: BTreeSet<StepNumber> = BTreeSet::new();
+        let mut operands = Vec::new();
+
+        for step_index in (0..step_count).rev() {
+            if !reached.get(step_index).copied().unwrap_or(false) {
+                continue;
+            }
+            let Some(call) = rule_step(catalog, planned, StepNumber::from(step_index)) else {
+                continue;
+            };
+            let step_scope = scopes
+                .get(step_index)
+                .copied()
+                .unwrap_or(StepScope::PerFile);
+            if let Some(sensitive) = absence_sensitive_operand(call) {
+                let source_index = usize::from(sensitive);
+                let target = match step_scope {
+                    StepScope::PerFile => &mut negative_file,
+                    StepScope::CrossFile => &mut negative_project,
+                };
+                if let Some(flag) = target.get_mut(source_index) {
+                    *flag = true;
+                }
+            }
+            let here_neg_file = negative_file.get(step_index).copied().unwrap_or(false);
+            let here_neg_project = negative_project.get(step_index).copied().unwrap_or(false);
+            step_operands(call, &mut operands);
+            for &operand in &operands {
+                let operand_index = usize::from(operand);
+                if let Some(flag) = reached.get_mut(operand_index) {
+                    *flag = true;
+                }
+                if here_neg_file && let Some(flag) = negative_file.get_mut(operand_index) {
+                    *flag = true;
+                }
+                if here_neg_project && let Some(flag) = negative_project.get_mut(operand_index) {
+                    *flag = true;
+                }
+                let operand_scope = scopes
+                    .get(operand_index)
+                    .copied()
+                    .unwrap_or(StepScope::PerFile);
+                if step_scope == StepScope::CrossFile && operand_scope == StepScope::PerFile {
+                    let _inserted = frontiers.insert(operand);
+                }
+            }
+        }
+
+        let mut reads_list = Vec::new();
+        let mut neg_file_list = Vec::new();
+        let mut neg_project_list = Vec::new();
+        for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
+            if let Some(OperatorCall::Base(input)) = step_call(catalog, pool_idx)
+                && let Some(relation) = catalog.relations.get(usize::from(relation_index(*input)))
+                && matches!(relation.source, RelationSource::Catalog(_))
+            {
+                if reached.get(step_index).copied().unwrap_or(false) {
+                    reads_list.push(relation.name.clone());
+                }
+                if negative_file.get(step_index).copied().unwrap_or(false) {
+                    neg_file_list.push(relation.name.clone());
+                }
+                if negative_project.get(step_index).copied().unwrap_or(false) {
+                    neg_project_list.push(relation.name.clone());
+                }
+            }
+        }
+
+        RuleCoverage {
+            emit: emit_scope,
+            frontiers: frontiers.into_iter().collect(),
+            reads: canonical_relations(reads_list),
+            negative_file: canonical_relations(neg_file_list),
+            negative_project: canonical_relations(neg_project_list),
+        }
+    }
+
     /// Partition non-observed rules in request order into pre-refused slots and shared-plan workers.
-    pub(crate) fn classify_load_candidates(
+    fn classify_load_candidates(
         &self,
         plan: &Plan,
         order: &[RuleOrderEntry],

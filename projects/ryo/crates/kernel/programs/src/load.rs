@@ -1,4 +1,5 @@
 //! Load compatible rule groups into immutable prepared programs.
+pub(crate) mod factory;
 
 /// Private sub-concepts for catalog parsing, rule admission, and program assembly.
 pub(crate) mod concepts;
@@ -8,7 +9,7 @@ mod errors;
 /// Use-case contract for loading a compatible rule group.
 pub mod interface;
 /// Loading service, admission and coverage derivation, and `Programs` readers.
-pub mod service;
+pub(crate) mod service;
 #[cfg(test)]
 mod service_test;
 /// Request, answer, admission, coverage, refusal, and `Programs` types.

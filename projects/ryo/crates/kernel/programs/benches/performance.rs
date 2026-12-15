@@ -13,7 +13,7 @@ use suites::load::BASE_RULES;
 /// Public growth benchmark subjects reported at `N = 64` and `4N = 256`.
 const SUBJECTS: &[&str] = &["load_rules", "bind_rules"];
 
-/// Measure `LoadService::load` at both growth sizes.
+/// Measure `LoadServicePort::load` at both growth sizes.
 #[divan::bench(args = [BASE_RULES, 4 * BASE_RULES])]
 fn load_rules(bencher: divan::Bencher<'_, '_>, size: u32) {
     let measured = suites::load::load_rules(bencher, size);

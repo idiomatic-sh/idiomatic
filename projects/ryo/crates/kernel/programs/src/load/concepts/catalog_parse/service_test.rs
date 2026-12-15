@@ -1,12 +1,12 @@
 //! Unit tests for catalog parsing, blank-rule skipping, pack grouping, and shape merging
-//! exercised through the real production [`LoadService`] wiring.
+//! exercised through the real production [`LoadServicePort`] wiring.
 
-use super::service::merge_declared_shapes;
+use super::interface::CatalogParseServicePort;
 use crate::cases::{
     MockLower, MockPrepare, SAMPLE_QUERY, TestEnv, empty_catalog, lock, rule_id, sample_language,
 };
-use crate::load::interface::Load as _;
-use crate::load::service::{LoadEnv, LoadService};
+use crate::load::interface::LoadServicePort as _;
+
 use crate::load::types::{
     LoadRequest, LoadedRules, PackSource, Parameter, RuleRefusal, RuleSource,
 };
@@ -102,35 +102,25 @@ impl Parse for MockParse {
     }
 }
 
-/// Test [`LoadEnv`] wired with [`MockParse`] and [`MockLower`].
-struct ParseTestEnv<D>(std::marker::PhantomData<D>);
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> LoadEnv
-    for ParseTestEnv<D>
-{
-    type Dictionaries = D;
-    type Parse = MockParse;
-    type Lower = MockLower;
-    type Prepare = crate::cases::Scripted<D>;
-    type Terms = TermsService;
-    type Instruments = Off;
-}
-
 /// Captured packs forwarded into [`MockLower::lower`] alongside the returned [`LoadedRules`].
 struct ParseCapture {
     /// Packs passed into `Lower::lower` (empty if `lower` was skipped).
     packs: Vec<PackPrograms>,
+    /// Number of merged shapes passed to lowering.
+    declarations: Vec<usize>,
     /// Full load result including refusals.
     loaded: LoadedRules,
 }
 
-/// Execute `request` through real [`LoadService`] and capture the parsed packs forwarded to `Lower`.
+/// Execute `request` through real [`LoadServicePort`] and capture the parsed packs forwarded to `Lower`.
 fn run_parse(parse: &MockParse, request: LoadRequest<'_>) -> ParseCapture {
     let lower = MockLower::empty();
-    let service = LoadService::<ParseTestEnv<_>>::new(
+    let service = crate::factory::new(
         parse.clone(),
         lower.clone(),
         MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
         TermsService,
+        ryo_relations::CatalogService,
         ryo_symbols::factory::new(Off),
         Off,
     );
@@ -139,7 +129,12 @@ fn run_parse(parse: &MockParse, request: LoadRequest<'_>) -> ParseCapture {
         .first()
         .cloned()
         .unwrap_or_default();
-    ParseCapture { packs, loaded }
+    let declarations = lock(&lower.declaration_counts).clone();
+    ParseCapture {
+        packs,
+        declarations,
+        loaded,
+    }
 }
 
 /// Build a [`QueryModuleCatalog`] containing one named fragment source.
@@ -401,19 +396,36 @@ fn one_lowering_per_catalog_group() {
 }
 
 #[test]
-fn closure_runs_every_partition_and_empty_input_through_the_owner() {
+fn lowering_receives_unique_nonconflicting_shapes() {
     let lang = sample_language();
     let mut conflicting = lang.clone();
     conflicting.declares[0].shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("only".to_owned()),
         kind: CellKind::Number,
     }]);
-    assert_eq!(
-        merge_declared_shapes(&[lang.clone(), lang.clone()]).len(),
-        3
-    );
-    assert_eq!(merge_declared_shapes(&[lang, conflicting]).len(), 2);
+    let id = rule_id("shape-test");
+    let text = RuleText::Written("emit rows;".to_owned().into());
+    let rules = [rule_src(&id, &text, RuleOrdinal::from(0_u32))];
+    let modules = empty_catalog();
+    let packs = [PackSource {
+        modules: &modules,
+        rules: &rules,
+    }];
+    for (languages, count) in [([lang.clone(), lang.clone()], 3), ([lang, conflicting], 2)] {
+        let result = run_parse(
+            &MockParse::new(),
+            LoadRequest {
+                packs: &packs,
+                hosted: &[],
+                languages: &languages,
+            },
+        );
+        assert_eq!(result.declarations, [count]);
+    }
+}
 
+#[test]
+fn closure_runs_every_partition_and_empty_input_through_the_owner() {
     let parse = MockParse::new();
     let empty = run_parse(
         &parse,
@@ -464,7 +476,35 @@ fn closure_runs_every_partition_and_empty_input_through_the_owner() {
 #[test]
 fn parse_packs_counts_blank_rules_only_as_inputs() {
     let kit = instrumentation::recording::Recorder::default();
-    let owner = super::service::CatalogParser::new(MockParse::new(), kit.clone());
+    let service = super::factory::new(MockParse::new(), kit.clone());
+    let catalog = empty_catalog();
+    let id = rule_id("blank");
+    let ordinal = RuleOrdinal::from(0_u32);
+    let rules = [rule_src(&id, &RuleText::Missing, ordinal)];
+    let packs = [PackSource {
+        modules: &catalog,
+        rules: &rules,
+    }];
+    let parsed = service.parse_packs(&LoadRequest {
+        packs: &packs,
+        hosted: &[],
+        languages: &[],
+    });
+    assert_eq!(parsed.order.len(), 1);
+    assert_eq!(parsed.pre_refused.len(), 1);
+    assert!(parsed.pre_refused.contains_key(&ordinal));
+    let recorded = kit.snapshot().unwrap();
+    let point = &recorded.threads[&std::thread::current().id()].points["programs.load.parse"];
+    assert_eq!(point.calls, 1);
+    assert_eq!(point.counts["rows_in"], 1);
+    assert_eq!(point.counts["rows_out"], 0);
+}
+#[test]
+fn keeps_blank_rule_order() {
+    check(&super::factory::new(MockParse::new(), Off));
+}
+fn check(service: &impl CatalogParseServicePort) {
+    use super::types::RuleOrderEntry;
     let catalog = empty_catalog();
     let id = rule_id("blank");
     let rules = [rule_src(&id, &RuleText::Missing, RuleOrdinal::from(0_u32))];
@@ -472,16 +512,24 @@ fn parse_packs_counts_blank_rules_only_as_inputs() {
         modules: &catalog,
         rules: &rules,
     }];
-    let parsed = owner.parse_packs(&LoadRequest {
-        packs: &packs,
+    let empty = LoadRequest {
+        packs: &[],
         hosted: &[],
         languages: &[],
-    });
-    assert_eq!(parsed.order.len(), 1);
-    assert_eq!(parsed.pre_refused.len(), 1);
-    let recorded = kit.snapshot().unwrap();
-    let point = &recorded.threads[&std::thread::current().id()].points["programs.load.parse"];
-    assert_eq!(point.calls, 1);
-    assert_eq!(point.counts["rows_in"], 1);
-    assert_eq!(point.counts["rows_out"], 0);
+    };
+    let request = LoadRequest {
+        packs: &packs,
+        ..empty
+    };
+    assert_eq!(
+        service.parse_packs(&empty).order,
+        Vec::<RuleOrderEntry>::new()
+    );
+    assert_eq!(
+        service.parse_packs(&request).order,
+        [RuleOrderEntry {
+            ordinal: RuleOrdinal::from(0_u32),
+            role: RuleRole::Emits
+        }]
+    );
 }

@@ -24,10 +24,11 @@ pub use crate::load::concepts::snapshot::types::{
     PlanPoolId, ProgramsRestoreFault, ProgramsSnapshot, ProgramsSnapshotFault, RuleIndexEntry,
     SharedLoadedPlanSnapshot, SnapshotStepIndex,
 };
-pub use crate::load::interface::Load;
+/// Construct a loader from the caller’s parser, planner, vocabulary and recorder.
+pub mod factory;
 pub use crate::load::service::{
-    LoadEnv, LoadService, absent_word, admission, bases, coverage, cut as program_cut,
-    emit as program_emit, hosted, plan as program_plan, programs, symbols,
+    absent_word, admission, bases, coverage, cut as program_cut, emit as program_emit, hosted,
+    plan as program_plan, programs, symbols,
 };
 pub use crate::load::types::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LinkedLanguage,

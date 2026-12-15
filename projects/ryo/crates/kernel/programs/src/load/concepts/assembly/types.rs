@@ -34,7 +34,7 @@ pub(crate) struct PreparedRuleAdmission {
     pub emit: PlanEmit,
 }
 
-/// Outcome of one rule in original request order produced by `LoadAssembly::assemble_load`.
+/// Outcome of one rule in original request order produced by `AssemblyService::assemble_load`.
 pub(crate) struct AssembledEntry {
     /// Original request ordinal used by all rule reads.
     pub rule: RuleOrdinal,

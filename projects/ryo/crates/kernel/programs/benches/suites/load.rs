@@ -1,4 +1,4 @@
-//! Replay and growth benchmarks for [`ryo_programs::LoadService`].
+//! Replay and growth benchmarks for [`ryo_programs::load::interface::LoadServicePort`].
 
 use crate::fixtures::{
     CorpusInputs, build_loader, expected_lines, format_cut, generate_rules, load_inputs,
@@ -7,17 +7,18 @@ use crate::fixtures::{
 use instrumentation::{Instruments, Off};
 use ryo_operators::RuleOrdinal;
 use ryo_plan::lower::types::BindingSlice;
-use ryo_programs::load::service::{
-    absent_word, admission, bases, coverage, cut as load_cut, emit as load_emit, hosted,
-};
 use ryo_programs::{HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadedRules};
+use ryo_programs::{
+    absent_word, admission, bases, coverage, hosted, program_cut as load_cut,
+    program_emit as load_emit,
+};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::marker::PhantomData;
 
 /// Base rule count `N` for two-size growth measurements (`N = 64`, `4N = 256`).
 pub(crate) const BASE_RULES: u32 = 64;
 
-/// Benchmark `LoadService::load` at `size` rules.
+/// Benchmark `LoadServicePort::load` at `size` rules.
 pub(crate) fn load_rules(bencher: divan::Bencher<'_, '_>, size: u32) -> Result<(), ReplayError> {
     let generated = generate_rules(size)?;
     let service = build_loader(Off);
@@ -53,7 +54,9 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for LoadExpected {
     }
 }
 
-impl<L: ryo_programs::Load + 'static> ReplayCase<ryo_replay::RecordingKit, L> for LoadReplay<L> {
+impl<L: ryo_programs::load::interface::LoadServicePort + 'static>
+    ReplayCase<ryo_replay::RecordingKit, L> for LoadReplay<L>
+{
     const OPERATION: OperationId = OperationId::new("programs.load");
     type Prepared = LoadState<L>;
     type Expected = LoadExpected;
@@ -146,7 +149,7 @@ fn verify_load(expected: &LoadExpected, actual: &LoadedRules, checks: &mut Oracl
             );
             return;
         };
-        let plan = ryo_programs::load::service::plan(&actual.programs, ordinal);
+        let plan = ryo_programs::program_plan(&actual.programs, ordinal);
         let shape =
             ryo_operators::prepare::service::shape(plan, ryo_operators::PlanNodeId::from(step));
         let columns = shape
@@ -283,8 +286,8 @@ pub(crate) trait LoadTarget {
 
 /// Run the production load with one selected entry.
 pub(crate) struct LoadStageReplay<T, L>(PhantomData<(T, L)>);
-impl<T: LoadTarget, L: ryo_programs::Load + 'static> ReplayCase<ryo_replay::RecordingKit, L>
-    for LoadStageReplay<T, L>
+impl<T: LoadTarget, L: ryo_programs::load::interface::LoadServicePort + 'static>
+    ReplayCase<ryo_replay::RecordingKit, L> for LoadStageReplay<T, L>
 {
     const OPERATION: OperationId = T::OPERATION;
     type Prepared = LoadState<L>;
