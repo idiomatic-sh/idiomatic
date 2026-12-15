@@ -1,6 +1,6 @@
 //! Historical natural-order boundaries and corpus laws at the shipped expression boundary.
-use crate::Function;
 use crate::cases::ScalarCase;
+use crate::compare::types::Function;
 use crate::compare::types::NaturalKey;
 use instrumentation::recording::Recorder;
 use std::cmp::Ordering;

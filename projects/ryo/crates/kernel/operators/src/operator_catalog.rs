@@ -1,11 +1,11 @@
 #[macro_use]
 pub(crate) mod schema;
-/// Private collection of the supported operator items.
-pub(crate) mod collections;
+/// Operator contracts and private implementations.
+pub mod collections;
 /// operator vocabulary and execution sub-concepts.
 pub mod concepts;
 pub(crate) mod constants;
-pub(crate) mod errors;
+pub mod errors;
 #[cfg(test)]
 mod errors_test;
 pub mod interface;

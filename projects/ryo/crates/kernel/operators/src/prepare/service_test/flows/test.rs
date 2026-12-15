@@ -7,9 +7,13 @@ use crate::test_streams::node;
 use crate::test_tables::Store;
 use crate::test_worker::Work;
 use crate::{
-    CaptureArguments, CaptureSeparator, CountedRows, GroupCountArguments, LogicalNode, NodeTable,
-    OperatorCall, OperatorFault, PlanInput, PlanInputList, Prepare as _, PrepareService,
-    Resources as _, SetArguments, StepInputs, StepScope, cases, test_streams,
+    PrepareService, cases, operands::types::CaptureSeparator, operands::types::CountedRows,
+    operands::types::StepInputs, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::CaptureArguments, operator_catalog::types::GroupCountArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::SetArguments,
+    prepare::interface::Prepare as _, prepare::types::LogicalNode, prepare::types::PlanInput,
+    prepare::types::PlanInputList, prepare::types::StepScope, run::interface::Resources as _,
+    run::types::NodeTable, test_streams,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;

@@ -5,9 +5,12 @@ use crate::test_streams::{equals, extend, node, number, project, relation, selec
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
-    AntijoinArguments, Comparator, ExpressionColumn, ExpressionPair, GroupCountArguments,
-    OperatorCall as Call, PlanConstant, PlanExpression, PlanInput, RowComparison, RowCondition,
-    SetArguments, SourceAlias, StepInputs, UnionArguments, test_streams, test_worker,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::ExpressionPair,
+    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
+    compare::types::SourceAlias, operands::types::RowCondition, operands::types::StepInputs,
+    operator_catalog::types::AntijoinArguments, operator_catalog::types::GroupCountArguments,
+    operator_catalog::types::OperatorCall as Call, operator_catalog::types::SetArguments,
+    operator_catalog::types::UnionArguments, prepare::types::PlanInput, test_streams, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -123,37 +126,44 @@ fn relational_steps() -> Steps {
             vec![node(0), relation()],
         ),
         (filtered_join(), vec![node(4), relation()]),
-        one(group(&["name"], crate::CountedRows::Every)),
-        one(group(&[], crate::CountedRows::Distinct(name("refinement")))),
-        one(Call::GroupDigest(crate::GroupDigestArguments {
-            from: 0.into(),
-            keys: names(&["name"]),
-            distinct: name("refinement"),
-            digest: name("digest"),
-            count: name("count"),
-        })),
-        one(Call::Closure(crate::EdgeArguments {
-            edges: 0.into(),
-            source: name("id"),
-            destination: name("kind"),
-            keys: crate::EdgeKeys::Unwritten,
-        })),
+        one(group(&["name"], crate::operands::types::CountedRows::Every)),
+        one(group(
+            &[],
+            crate::operands::types::CountedRows::Distinct(name("refinement")),
+        )),
+        one(Call::GroupDigest(
+            crate::operator_catalog::types::GroupDigestArguments {
+                from: 0.into(),
+                keys: names(&["name"]),
+                distinct: name("refinement"),
+                digest: name("digest"),
+                count: name("count"),
+            },
+        )),
+        one(Call::Closure(
+            crate::operator_catalog::types::EdgeArguments {
+                edges: 0.into(),
+                source: name("id"),
+                destination: name("kind"),
+                keys: crate::operands::types::EdgeKeys::Unwritten,
+            },
+        )),
         (
             test_streams::join("id", "id", &[("left", "l", "id"), ("right", "r", "kind")]),
             vec![node(0), node(14)],
         ),
         (
-            Call::Axis(crate::AxisArguments {
+            Call::Axis(crate::operator_catalog::types::AxisArguments {
                 from: 0.into(),
                 relation: 1.into(),
                 domain: 2.into(),
-                direction: crate::Direction::Parent,
-                exists: crate::ExistsMark::Unmarked,
+                direction: crate::operands::types::Direction::Parent,
+                exists: crate::operands::types::ExistsMark::Unmarked,
             }),
             vec![node(0), relation(), relation()],
         ),
         (
-            Call::OrderedDfs(crate::OrderedDfsArguments {
+            Call::OrderedDfs(crate::operator_catalog::types::OrderedDfsArguments {
                 from: 0.into(),
                 root: name("name"),
                 edges: 1.into(),
@@ -166,11 +176,13 @@ fn relational_steps() -> Steps {
             }),
             vec![node(11), node(11)],
         ),
-        one(Call::Cycles(crate::CyclesArguments {
-            edges: 0.into(),
-            source: name("id"),
-            destination: name("kind"),
-        })),
+        one(Call::Cycles(
+            crate::operator_catalog::types::CyclesArguments {
+                edges: 0.into(),
+                source: name("id"),
+                destination: name("kind"),
+            },
+        )),
         (equals("kind", "word"), vec![PlanInput::Relation(1.into())]),
     ]
 }
@@ -183,21 +195,23 @@ fn text_steps() -> Steps {
     captures.captures = names(&["x"]);
     vec![
         one(Call::Capture(captures)),
-        one(Call::Rank(crate::RankArguments {
+        one(Call::Rank(crate::operator_catalog::types::RankArguments {
             from: 0.into(),
             column: name("name"),
             sets: PlanConstant::Absent,
             output: name("rank"),
         })),
-        one(Call::Replace(crate::ReplaceArguments {
-            from: 0.into(),
-            text: name("name"),
-            pattern: "a".to_owned().into(),
-            replacement: "b".to_owned().into(),
-            output: name("replaced"),
-        })),
+        one(Call::Replace(
+            crate::operator_catalog::types::ReplaceArguments {
+                from: 0.into(),
+                text: name("name"),
+                pattern: "a".to_owned().into(),
+                replacement: "b".to_owned().into(),
+                output: name("replaced"),
+            },
+        )),
         (
-            Call::OrderedMatch(crate::OrderedMatchArguments {
+            Call::OrderedMatch(crate::operator_catalog::types::OrderedMatchArguments {
                 left: 0.into(),
                 right: 1.into(),
                 left_on: names(&["name"]),
@@ -208,45 +222,55 @@ fn text_steps() -> Steps {
             }),
             vec![relation(), relation()],
         ),
-        one(Call::Words(crate::WordsArguments {
-            from: 0.into(),
-            text: name("name"),
-            word: name("word"),
-        })),
+        one(Call::Words(
+            crate::operator_catalog::types::WordsArguments {
+                from: 0.into(),
+                text: name("name"),
+                word: name("word"),
+            },
+        )),
         one(test_streams::between()),
-        one(Call::SourceMatches(crate::SourceMatchesArguments {
-            from: 0.into(),
-            span: name("span"),
-            base_line: crate::OptionalColumn::Unwritten,
-            pattern: "a".to_owned().into(),
-            output: name("at"),
-            line_output: crate::OptionalColumn::Unwritten,
-            capture: crate::OptionalColumn::Unwritten,
-            capture_output: crate::OptionalColumn::Unwritten,
-            capture_text_output: crate::OptionalColumn::Unwritten,
-            capture_line_output: crate::OptionalColumn::Unwritten,
-            capture_texts: vec![],
-        })),
-        one(Call::RenderSyntax(crate::RenderSyntaxArguments {
-            from: 0.into(),
-            node: name("id"),
-            context: "positional-argument".to_owned().into(),
-            output: name("rendered"),
-        })),
-        one(Call::FitsRendered(crate::FitsRenderedArguments {
-            from: 0.into(),
-            texts: names(&["name"]),
-            literals: vec![String::new().into(), String::new().into()],
-            span: name("span"),
-            max_line: 80.into(),
-            tab_width: 4.into(),
-        })),
-        one(Call::SpanBounds(crate::SpanBoundsArguments {
-            from: 0.into(),
-            span: name("span"),
-            start_output: name("start"),
-            end_output: name("end"),
-        })),
+        one(Call::SourceMatches(
+            crate::operator_catalog::types::SourceMatchesArguments {
+                from: 0.into(),
+                span: name("span"),
+                base_line: crate::operands::types::OptionalColumn::Unwritten,
+                pattern: "a".to_owned().into(),
+                output: name("at"),
+                line_output: crate::operands::types::OptionalColumn::Unwritten,
+                capture: crate::operands::types::OptionalColumn::Unwritten,
+                capture_output: crate::operands::types::OptionalColumn::Unwritten,
+                capture_text_output: crate::operands::types::OptionalColumn::Unwritten,
+                capture_line_output: crate::operands::types::OptionalColumn::Unwritten,
+                capture_texts: vec![],
+            },
+        )),
+        one(Call::RenderSyntax(
+            crate::operator_catalog::types::RenderSyntaxArguments {
+                from: 0.into(),
+                node: name("id"),
+                context: "positional-argument".to_owned().into(),
+                output: name("rendered"),
+            },
+        )),
+        one(Call::FitsRendered(
+            crate::operator_catalog::types::FitsRenderedArguments {
+                from: 0.into(),
+                texts: names(&["name"]),
+                literals: vec![String::new().into(), String::new().into()],
+                span: name("span"),
+                max_line: 80.into(),
+                tab_width: 4.into(),
+            },
+        )),
+        one(Call::SpanBounds(
+            crate::operator_catalog::types::SpanBoundsArguments {
+                from: 0.into(),
+                span: name("span"),
+                start_output: name("start"),
+                end_output: name("end"),
+            },
+        )),
     ]
 }
 /// Physical byte/cell fixtures from the three-row fed case or six-row combined case, with small tree and ordered edges.

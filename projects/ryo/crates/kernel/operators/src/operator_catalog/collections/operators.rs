@@ -1,7 +1,7 @@
 //! Every executable operator and its typed dispatch.
 /// Shared typed contract and local implementation macro for each executable item.
 #[macro_use]
-pub(crate) mod interface;
+pub mod interface;
 /// `antijoin`: the rows of the left input whose key no row of the right input has.
 pub(crate) mod antijoin;
 /// Find the nearest right-hand row meeting each left time bound.

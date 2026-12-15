@@ -2,7 +2,9 @@
 #![cfg(test)]
 use crate::test_tables::TestTable;
 use crate::{
-    AxisArguments, Direction, ExistsMark, NodeTable, OperatorCall, PlanInput, test_worker,
+    operands::types::Direction, operands::types::ExistsMark,
+    operator_catalog::types::AxisArguments, operator_catalog::types::OperatorCall,
+    prepare::types::PlanInput, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::table::schema::Shape;

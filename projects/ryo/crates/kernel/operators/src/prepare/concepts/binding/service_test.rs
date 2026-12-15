@@ -4,7 +4,7 @@ use crate::prepare::interface::Prepare as _;
 use crate::prepare::service as prepare;
 use crate::prepare::service::{PrepareService, shape};
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
-use crate::{OperatorCall, ProjectArguments};
+use crate::{operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -81,7 +81,7 @@ fn build_graph_refuses_forward_references_and_undeclared_outputs_before_binding(
     for program in [&forward, &missing_output] {
         assert!(matches!(
             service.prepare(program, &[], &mut symbols),
-            Err(crate::OperatorFault::WrongOperation)
+            Err(crate::operator_catalog::errors::OperatorFault::WrongOperation)
         ));
     }
     let snapshot = kit.snapshot().expect("graph faults close both services");
@@ -135,13 +135,18 @@ fn graph_keeps_resolved_inputs_only_when_the_projection_itself_failed() {
     assert_eq!(rejected.source_shapes, std::slice::from_ref(&shape));
     assert_eq!(
         rejected.fault,
-        Some(crate::OperatorFault::NoColumnNamed(Box::new(
-            crate::NoColumnNamedFault {
-                name: requested,
-                shape
-            }
-        )))
+        Some(
+            crate::operator_catalog::errors::OperatorFault::NoColumnNamed(Box::new(
+                crate::operator_catalog::errors::NoColumnNamedFault {
+                    name: requested,
+                    shape
+                }
+            ))
+        )
     );
     assert_eq!(missing.source_shapes, []);
-    assert_eq!(missing.fault, Some(crate::OperatorFault::MissingInput));
+    assert_eq!(
+        missing.fault,
+        Some(crate::operator_catalog::errors::OperatorFault::MissingInput)
+    );
 }

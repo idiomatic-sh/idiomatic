@@ -4,7 +4,10 @@ use crate::cases::ScalarCase;
 use crate::compare::service as compare;
 use crate::compare::service::CompareService;
 use crate::compare::types::MadeText;
-use crate::{CompareServicePort as _, Function, FunctionItems, PredicateOutcome};
+use crate::{
+    FunctionItems, compare::interface::CompareServicePort as _, compare::types::Function,
+    compare::types::PredicateOutcome,
+};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 

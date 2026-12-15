@@ -13,7 +13,11 @@ use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::test_worker::Context;
-use crate::{CountMark, FunctionItems, ProbeMark, RowCondition, SelectArguments, SelectedColumns};
+use crate::{
+    FunctionItems, operands::types::CountMark, operands::types::ProbeMark,
+    operands::types::RowCondition, operands::types::SelectedColumns,
+    operator_catalog::types::SelectArguments,
+};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_symbols::intern::interface::InternServicePort as _;

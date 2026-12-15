@@ -3,8 +3,10 @@
 use crate::cases::Recipe;
 use crate::test_tables::TestTable;
 use crate::{
-    CaptureArguments, CaptureSeparator, NodeTable, OperatorCall, OperatorFault, OperatorName,
-    PlanInput, Resources as _, WordsArguments, test_worker,
+    operands::types::CaptureSeparator, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::CaptureArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::WordsArguments,
+    prepare::types::PlanInput, run::interface::Resources as _, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

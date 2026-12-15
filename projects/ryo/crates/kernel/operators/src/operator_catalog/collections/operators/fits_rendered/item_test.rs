@@ -6,7 +6,10 @@ use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKerne
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::test_worker::Context;
-use crate::{FitsRenderedArguments, OperatorFault, OperatorName};
+use crate::{
+    operator_catalog::errors::OperatorFault, operator_catalog::types::FitsRenderedArguments,
+    operator_catalog::types::OperatorName,
+};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;

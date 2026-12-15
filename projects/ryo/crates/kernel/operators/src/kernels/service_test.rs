@@ -19,10 +19,16 @@ use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::test_tables::{Store, TestTable};
 use crate::{
-    FunctionItems, KernelRun, LogicalNode, NodeTable, OperatorCall, OperatorFault, OperatorName,
-    OperatorShape, PlanInput, PlanInputList, PlanInputs, PlanNodeId, Prepare as _, PrepareService,
-    PreparedProgram, PreparedStep, ProjectArguments, Resources, ScalarFamily, StepScope,
-    StopsService, UnionArguments, test_worker,
+    FunctionItems, PrepareService, StopsService,
+    compare::collections::functions::interface::ScalarFamily, kernels::types::KernelRun,
+    kernels::types::PreparedStep,
+    operator_catalog::collections::operators::interface::OperatorShape,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
+    operator_catalog::types::UnionArguments, prepare::interface::Prepare as _,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::PreparedProgram, prepare::types::StepScope, run::interface::PlanInputs,
+    run::interface::Resources, run::types::NodeTable, steps::types::PlanNodeId, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

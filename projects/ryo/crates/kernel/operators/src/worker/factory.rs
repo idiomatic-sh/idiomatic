@@ -1,8 +1,8 @@
 //! Construct the worker behind its contract.
 use super::interface::WorkerServicePort;
 use super::service::WorkerService;
-use crate::SnapshotServicePort;
 use crate::prefix::interface::PrefixServicePort;
+use crate::prepare::concepts::snapshot::interface::SnapshotServicePort;
 use instrumentation::Instruments;
 
 /// Retain the caller’s lazy constructors and worker recorder.

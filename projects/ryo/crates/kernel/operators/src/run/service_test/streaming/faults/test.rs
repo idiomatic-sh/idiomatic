@@ -2,7 +2,10 @@
 #![cfg(test)]
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams::{column, node, number, relation};
-use crate::{Function, FunctionCall, NodeRows, OperatorFault, PlanExpression, test_streams};
+use crate::{
+    compare::types::Function, compare::types::FunctionCall, compare::types::PlanExpression,
+    operator_catalog::errors::OperatorFault, run::types::NodeRows, test_streams,
+};
 use instrumentation::Off;
 
 const SOURCE: &str =
@@ -223,7 +226,7 @@ fn unavailable_later_relation_is_unread() {
         (test_streams::project(&["node"]), vec![node(1)]),
         (
             test_streams::join("node", "node", &[("out", "l", "node")]),
-            vec![node(2), crate::PlanInput::Hosted(0.into())],
+            vec![node(2), crate::prepare::types::PlanInput::Hosted(0.into())],
         ),
     ];
     let mut bad = test_streams::file(

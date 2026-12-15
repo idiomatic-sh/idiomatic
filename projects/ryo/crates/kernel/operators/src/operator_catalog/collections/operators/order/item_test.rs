@@ -2,8 +2,10 @@
 use crate::cases::Recipe;
 use crate::test_tables::TestTable;
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, OperatorName, OrderArguments, OrderComparison,
-    OrderKind, PlanInput, SortDirection, test_worker,
+    operands::types::OrderComparison, operands::types::OrderKind, operands::types::SortDirection,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::OrderArguments,
+    prepare::types::PlanInput, run::types::NodeTable, test_worker,
 };
 use SortDirection::{Ascending, Descending};
 use instrumentation::Off;

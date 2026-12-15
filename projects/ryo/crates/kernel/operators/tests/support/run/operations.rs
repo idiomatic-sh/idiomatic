@@ -4,21 +4,34 @@ use crate::builder::Work;
 use crate::tables::Store;
 use crate::tables::TestTable;
 use instrumentation::{Instruments, Off};
-use ops::OperatorCall as Call;
+use ops::operator_catalog::types::OperatorCall as Call;
 use ryo_operators as ops;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    AntijoinArguments, AsOfArguments, AsOfBound, AxisArguments, CaptureArguments, CaptureSeparator,
-    ConstantRow, CountMark, CountedRows, CyclesArguments, Direction, EdgeArguments, EdgeKeys,
-    ExistsMark, ExtendArguments, FitsRenderedArguments, GroupCountArguments, GroupDigestArguments,
-    GroupOrderArguments, GroupOrdinalArguments, LiteralText, OperatorCall, OperatorCatalog as _,
-    OperatorCatalogService, OperatorFault, OperatorItems, OperatorName, OptionalColumn,
-    OrderArguments, OrderedDfsArguments, OrderedMatchArguments, OutputColumn, PlanConstant,
-    PlanInput, PrefixesArguments, ProbeMark, ProjectArguments, RankArguments,
-    RenderSyntaxArguments, ReplaceArguments, RowCondition, RowsArguments, SelectArguments,
-    SelectedColumns, SetArguments, Side, SourceMatchesArguments, SpanBetweenArguments,
-    SpanBoundsArguments, StepInputs, SubtreeClassArguments, UnionArguments, WordsArguments,
-    WorklistArguments,
+    OperatorCatalogService, OperatorItems, compare::types::LiteralText,
+    compare::types::PlanConstant, operands::types::AsOfBound, operands::types::CaptureSeparator,
+    operands::types::ConstantRow, operands::types::CountMark, operands::types::CountedRows,
+    operands::types::Direction, operands::types::EdgeKeys, operands::types::ExistsMark,
+    operands::types::OptionalColumn, operands::types::OutputColumn, operands::types::ProbeMark,
+    operands::types::RowCondition, operands::types::SelectedColumns, operands::types::Side,
+    operands::types::StepInputs, operator_catalog::errors::OperatorFault,
+    operator_catalog::interface::OperatorCatalog as _, operator_catalog::types::AntijoinArguments,
+    operator_catalog::types::AsOfArguments, operator_catalog::types::AxisArguments,
+    operator_catalog::types::CaptureArguments, operator_catalog::types::CyclesArguments,
+    operator_catalog::types::EdgeArguments, operator_catalog::types::ExtendArguments,
+    operator_catalog::types::FitsRenderedArguments, operator_catalog::types::GroupCountArguments,
+    operator_catalog::types::GroupDigestArguments, operator_catalog::types::GroupOrderArguments,
+    operator_catalog::types::GroupOrdinalArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::OrderArguments,
+    operator_catalog::types::OrderedDfsArguments, operator_catalog::types::OrderedMatchArguments,
+    operator_catalog::types::PrefixesArguments, operator_catalog::types::ProjectArguments,
+    operator_catalog::types::RankArguments, operator_catalog::types::RenderSyntaxArguments,
+    operator_catalog::types::ReplaceArguments, operator_catalog::types::RowsArguments,
+    operator_catalog::types::SelectArguments, operator_catalog::types::SetArguments,
+    operator_catalog::types::SourceMatchesArguments, operator_catalog::types::SpanBetweenArguments,
+    operator_catalog::types::SpanBoundsArguments, operator_catalog::types::SubtreeClassArguments,
+    operator_catalog::types::UnionArguments, operator_catalog::types::WordsArguments,
+    operator_catalog::types::WorklistArguments, prepare::types::PlanInput,
 };
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -129,7 +142,7 @@ fn antijoin_through_follow() -> [OperatorCall; 11] {
         }),
         Call::Extend(ExtendArguments {
             from: 0.into(),
-            values: vec![ops::ExtendedValue {
+            values: vec![ops::operands::types::ExtendedValue {
                 name: name("extra"),
                 value: PlanConstant::Text(literal("tag")),
             }],
@@ -191,10 +204,10 @@ fn groups_through_order() -> [OperatorCall; 7] {
         Call::Order(OrderArguments {
             from: 0.into(),
             keys: vec![name("key")],
-            by: vec![ops::OrderComparison {
+            by: vec![ops::operands::types::OrderComparison {
                 column: name("order"),
-                kind: ops::OrderKind::Number,
-                direction: ops::SortDirection::Ascending,
+                kind: ops::operands::types::OrderKind::Number,
+                direction: ops::operands::types::SortDirection::Ascending,
             }],
             position: name("order"),
             rank: name("rank"),
@@ -273,9 +286,9 @@ fn walks_through_rows() -> [OperatorCall; 8] {
 fn selection_through_worklist() -> [OperatorCall; 8] {
     [
         Call::Select(SelectArguments {
-            sources: vec![ops::SelectSource {
+            sources: vec![ops::operands::types::SelectSource {
                 step: 0.into(),
-                alias: ops::SourceAlias::Unwritten,
+                alias: ops::compare::types::SourceAlias::Unwritten,
             }],
             columns: SelectedColumns::All,
             condition: RowCondition::Every,

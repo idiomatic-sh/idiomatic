@@ -5,8 +5,10 @@ use crate::run::concepts::row_groups::schema::Groups;
 use crate::test_streams::{node, relation};
 use crate::test_tables::TestTable;
 use crate::{
-    AntijoinArguments, CountedRows, GroupCountArguments, GroupDigestArguments, NodeTable,
-    OperatorCall, OperatorFault, PlanInput, test_streams, test_worker as builder,
+    operands::types::CountedRows, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::AntijoinArguments, operator_catalog::types::GroupCountArguments,
+    operator_catalog::types::GroupDigestArguments, operator_catalog::types::OperatorCall,
+    prepare::types::PlanInput, run::types::NodeTable, test_streams, test_worker as builder,
 };
 use instrumentation::Off;
 use rustc_hash::FxHasher;

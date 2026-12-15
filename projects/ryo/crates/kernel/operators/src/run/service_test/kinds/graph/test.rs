@@ -6,8 +6,11 @@ use crate::run::service_test::graphs::test;
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::TestTable;
 use crate::{
-    AntijoinArguments, Comparator, CyclesArguments, NoColumnNamedFault, NodeTable, OperatorCall,
-    OperatorFault, OrderedDfsArguments, PlanExpression, PlanInput, RowComparison, cases,
+    cases, compare::types::Comparator, compare::types::PlanExpression,
+    compare::types::RowComparison, operator_catalog::errors::NoColumnNamedFault,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
+    operator_catalog::types::CyclesArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OrderedDfsArguments, prepare::types::PlanInput, run::types::NodeTable,
     test_streams, test_worker,
 };
 use instrumentation::Off;

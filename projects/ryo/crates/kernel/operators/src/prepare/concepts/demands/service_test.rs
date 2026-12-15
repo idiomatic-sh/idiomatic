@@ -9,7 +9,10 @@ use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, S
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::service as prepare;
 use crate::prepare::types::{PreparedProgram, Producer};
-use crate::{FunctionItems, OperatorFault, OperatorName, PrepareService};
+use crate::{
+    FunctionItems, PrepareService, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorName,
+};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use rustc_hash::FxHashMap;

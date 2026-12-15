@@ -9,10 +9,15 @@ use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::TestTable;
 use crate::{
-    AxisArguments, CompareServicePort as _, CountMark, Direction, ExistsMark, ExpressionColumn,
-    Function, FunctionCall, FunctionItems, NodeTable, OperatorCall, OperatorFault, PlanConstant,
-    PlanExpression, PlanInput, PredicateOutcome, ProbeMark, ReplaceArguments, Resources as _,
-    RowCondition, SelectArguments, SelectSource, SelectedColumns, SourceAlias, test_worker,
+    FunctionItems, compare::interface::CompareServicePort as _, compare::types::ExpressionColumn,
+    compare::types::Function, compare::types::FunctionCall, compare::types::PlanConstant,
+    compare::types::PlanExpression, compare::types::PredicateOutcome, compare::types::SourceAlias,
+    operands::types::CountMark, operands::types::Direction, operands::types::ExistsMark,
+    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectSource,
+    operands::types::SelectedColumns, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::AxisArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::ReplaceArguments, operator_catalog::types::SelectArguments,
+    prepare::types::PlanInput, run::interface::Resources as _, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

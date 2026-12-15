@@ -1,10 +1,15 @@
 //! Source-bound prechecks cannot turn a disjunction across two columns into a rejection.
 use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
 use crate::{
-    AntijoinArguments, ColumnOrigin, CountMark, ExpressionColumn, ExpressionPair, Function,
-    FunctionCall, Gate, OperatorCall, OperatorCatalog as _, OperatorCatalogService, OperatorItems,
-    PlanConstant, PlanExpression, PrepareService, ProbeMark, ProjectArguments, RowCondition,
-    SelectArguments, SelectSource, SelectedColumns, SourceAlias, StepScope, UnionArguments,
+    OperatorCatalogService, OperatorItems, PrepareService, compare::types::ExpressionColumn,
+    compare::types::ExpressionPair, compare::types::Function, compare::types::FunctionCall,
+    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::SourceAlias,
+    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectSource, operands::types::SelectedColumns,
+    operator_catalog::interface::OperatorCatalog as _, operator_catalog::types::AntijoinArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
+    operator_catalog::types::SelectArguments, operator_catalog::types::UnionArguments,
+    prepare::types::ColumnOrigin, prepare::types::Gate, prepare::types::StepScope,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

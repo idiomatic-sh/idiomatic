@@ -2,7 +2,9 @@
 use crate::cases::Recipe;
 use crate::test_tables::TestTable;
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, OperatorName, PlanConstant, PlanInput, RankArguments,
+    compare::types::PlanConstant, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::RankArguments, prepare::types::PlanInput, run::types::NodeTable,
     test_worker,
 };
 use instrumentation::Off;

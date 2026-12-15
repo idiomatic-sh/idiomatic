@@ -1,7 +1,8 @@
 //! The worker binds the codec and the prefix reader to the caller's recorder.
 use instrumentation::recording::Recorder;
 use ryo_operators::{
-    SnapshotServicePort as _, prefix::interface::PrefixServicePort as _,
+    prefix::interface::PrefixServicePort as _,
+    prepare::concepts::snapshot::interface::SnapshotServicePort as _,
     worker::interface::WorkerServicePort as _,
 };
 use ryo_tree::tree_read::{interface::TreeReadServicePort as _, types::Presence};
@@ -22,7 +23,7 @@ fn restored_kind_selection_is_visible_to_the_other_worker_branch() {
     assert_eq!(prefix.has_matchers(&restored), Presence::Present);
     assert_eq!(usize::from(prefix.compiled_matcher_count(&restored)), 1);
     assert_eq!(
-        prefix.has_matchers(&ryo_operators::PreparedProgram::default()),
+        prefix.has_matchers(&ryo_operators::prepare::types::PreparedProgram::default()),
         Presence::Absent
     );
     let recorded = kit.snapshot().expect("worker recording");

@@ -4,14 +4,20 @@ use crate::tables::TestTable;
 use crate::{fixtures, test_operations};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ops::Comparator::{Equal, Greater};
-use ops::PlanInput::Node;
+use ops::compare::types::Comparator::{Equal, Greater};
+use ops::prepare::types::PlanInput::Node;
 use ryo_operators as ops;
 use ryo_operators::{
-    Comparator, CountMark, OperatorBindings as _, OperatorCall, OperatorCatalog as _,
-    OperatorCatalogService, OperatorFault, OperatorItems, OperatorSelection as _, PlanConstant,
-    PlanExpression, PlanInput, ProbeMark, ProjectArguments, RowCondition, SelectArguments,
-    SelectedColumns, SourceAlias, TextCarriage, TreeForm, UnionArguments,
+    OperatorCatalogService, OperatorItems, compare::types::Comparator,
+    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::SourceAlias,
+    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectedColumns,
+    operator_catalog::collections::operators::interface::OperatorBindings as _,
+    operator_catalog::collections::operators::interface::OperatorSelection as _,
+    operator_catalog::errors::OperatorFault, operator_catalog::interface::OperatorCatalog as _,
+    operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
+    operator_catalog::types::SelectArguments, operator_catalog::types::UnionArguments,
+    prepare::types::PlanInput, prepare::types::TreeForm, run::types::TextCarriage,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -224,7 +230,7 @@ fn prefix_call(kind: &str, text: Option<&str>) -> OperatorCall {
         (SelectedColumns::All, kind_test)
     };
     OperatorCall::Select(SelectArguments {
-        sources: vec![ops::SelectSource {
+        sources: vec![ops::operands::types::SelectSource {
             step: 0.into(),
             alias: SourceAlias::Unwritten,
         }],
@@ -253,11 +259,11 @@ fn edge_call(exclude: &str) -> OperatorCall {
     );
     OperatorCall::Select(SelectArguments {
         sources: vec![
-            ops::SelectSource {
+            ops::operands::types::SelectSource {
                 step: 0.into(),
                 alias: edge.clone(),
             },
-            ops::SelectSource {
+            ops::operands::types::SelectSource {
                 step: 1.into(),
                 alias: item.clone(),
             },
@@ -286,11 +292,11 @@ fn sibling_calls(probe: &[String; 2]) -> [OperatorCall; 2] {
     let select = |names: &[&str], condition: PlanExpression| {
         OperatorCall::Select(SelectArguments {
             sources: vec![
-                ops::SelectSource {
+                ops::operands::types::SelectSource {
                     step: 0.into(),
                     alias: left.clone(),
                 },
-                ops::SelectSource {
+                ops::operands::types::SelectSource {
                     step: 1.into(),
                     alias: right.clone(),
                 },

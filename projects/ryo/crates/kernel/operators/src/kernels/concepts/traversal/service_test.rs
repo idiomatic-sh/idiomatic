@@ -4,7 +4,9 @@ use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as
 use crate::kernels::concepts::storage::schema::{Components, DirectedEdge, Vertex};
 use crate::kernels::schema::Endpoints;
 use crate::test_tables::{TestTable, TestWriter};
-use crate::{NodeTable, OperatorName, test_operations, test_worker};
+use crate::{
+    operator_catalog::types::OperatorName, run::types::NodeTable, test_operations, test_worker,
+};
 use instrumentation::recording::Recorder;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 
@@ -48,7 +50,7 @@ fn malformed_graph_reports_a_shape_mismatch() {
         super::service::graph_fault(
             crate::kernels::concepts::storage::schema::GraphFault::ShapeMismatch
         ),
-        crate::OperatorFault::ShapeMismatch
+        crate::operator_catalog::errors::OperatorFault::ShapeMismatch
     );
 }
 

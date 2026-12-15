@@ -10,7 +10,7 @@ use ryo_table::table::types::CellWord;
 /// Shape derivation requires the selected operator bindings.
 ///
 /// ```compile_fail,E0061
-/// use ryo_operators::{OperatorBindings, OperatorCall, OperatorItems};
+/// use ryo_operators::{operator_catalog::collections::operators::interface::OperatorBindings, operator_catalog::types::OperatorCall, OperatorItems};
 /// fn unbound(call: &OperatorCall) {
 ///     let _ = <OperatorItems as OperatorBindings<OperatorCall>>::shape_of(call, &[]);
 /// }
@@ -38,7 +38,7 @@ use ryo_table::table::types::CellWord;
 ///
 /// ```compile_fail,E0046
 /// struct MissingPreparation;
-/// impl ryo_operators::Prepare for MissingPreparation {}
+/// impl ryo_operators::prepare::interface::Prepare for MissingPreparation {}
 /// ```
 pub trait Prepare: Sync {
     /// Resolve input shapes, demand and static predicates for the whole logical graph.

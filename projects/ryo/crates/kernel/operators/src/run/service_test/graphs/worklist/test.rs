@@ -2,7 +2,9 @@
 #![cfg(test)]
 use crate::test_tables::TestTable;
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, PlanInput, StepInputs, WorklistArguments, test_worker,
+    operands::types::StepInputs, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::WorklistArguments,
+    prepare::types::PlanInput, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

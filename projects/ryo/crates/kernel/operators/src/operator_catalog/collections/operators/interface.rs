@@ -15,11 +15,11 @@ use ryo_table::table::schema::Shape;
 /// ```compile_fail,E0277
 /// # use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 /// # use ryo_operators::kernels::interface::KernelsServicePort;
-/// # use ryo_operators::{OperatorFault, PlanNodeId, PreparedProgram, PreparedStep};
+/// # use ryo_operators::{operator_catalog::errors::OperatorFault, steps::types::PlanNodeId, prepare::types::PreparedProgram, kernels::types::PreparedStep};
 /// # #[derive(Clone)]
 /// # struct MissingKernel<K>(K);
-/// # impl<K: KernelPrepareServicePort> ryo_operators::OperatorShape<ryo_operators::OperatorCall> for MissingKernel<K> {
-/// #     fn shape_of(&self, call: &ryo_operators::OperatorCall, shapes: &[&ryo_table::table::schema::Shape]) -> Result<ryo_table::table::schema::Shape, OperatorFault> { self.0.shape_of(call,shapes) }
+/// # impl<K: KernelPrepareServicePort> ryo_operators::operator_catalog::collections::operators::interface::OperatorShape<ryo_operators::operator_catalog::types::OperatorCall> for MissingKernel<K> {
+/// #     fn shape_of(&self, call: &ryo_operators::operator_catalog::types::OperatorCall, shapes: &[&ryo_table::table::schema::Shape]) -> Result<ryo_table::table::schema::Shape, OperatorFault> { self.0.shape_of(call,shapes) }
 /// # }
 /// # impl<K: KernelPrepareServicePort> KernelPrepareServicePort for MissingKernel<K> {
 /// #     fn prepare(&self, p: &PreparedProgram, n: PlanNodeId, shapes: &[&ryo_table::table::schema::Shape],
@@ -44,8 +44,8 @@ use ryo_table::table::schema::Shape;
 /// ```compile_fail,E0046
 /// #[derive(Clone)]
 /// struct MissingRecipe;
-/// # impl ryo_operators::OperatorShape<ryo_operators::OperatorCall> for MissingRecipe {
-/// #     fn shape_of(&self, _: &ryo_operators::OperatorCall, _: &[&ryo_table::table::schema::Shape]) -> Result<ryo_table::table::schema::Shape, ryo_operators::OperatorFault> { todo!() }
+/// # impl ryo_operators::operator_catalog::collections::operators::interface::OperatorShape<ryo_operators::operator_catalog::types::OperatorCall> for MissingRecipe {
+/// #     fn shape_of(&self, _: &ryo_operators::operator_catalog::types::OperatorCall, _: &[&ryo_table::table::schema::Shape]) -> Result<ryo_table::table::schema::Shape, ryo_operators::operator_catalog::errors::OperatorFault> { todo!() }
 /// # }
 /// impl ryo_operators::kernel_prepare::interface::KernelPrepareServicePort for MissingRecipe {}
 /// ```
@@ -80,7 +80,7 @@ use ryo_table::table::schema::Shape;
 /// The node view borrows its worker buffers. Returning the view requires an owner that still lives.
 ///
 /// ```compile_fail,E0515
-/// use ryo_operators::{FileBuffers, NodeRows, PlanNodeId, run::interface::WorkerFrameServicePort as _};
+/// use ryo_operators::{run::types::FileBuffers, run::types::NodeRows, steps::types::PlanNodeId, run::interface::WorkerFrameServicePort as _};
 /// fn detached<'a, S: ryo_table::worker_tables::interface::WorkerTablesServicePort + 'a>(buffers: FileBuffers<S>, node: PlanNodeId) -> NodeRows<'a, S> {
 ///     buffers.rows(node)
 /// }

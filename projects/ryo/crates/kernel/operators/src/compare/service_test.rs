@@ -22,8 +22,11 @@ use crate::prepare::service as prepare;
 use crate::prepare::service::PrepareService;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::{
-    Function, FunctionItems, OperatorCatalogService, OperatorFault, OperatorItems,
-    ScalarBindingsServicePort, ScalarFamily, ScalarSelectionServicePort,
+    FunctionItems, OperatorCatalogService, OperatorItems,
+    compare::collections::functions::interface::ScalarFamily,
+    compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort,
+    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
+    compare::types::Function, operator_catalog::errors::OperatorFault,
 };
 use PredicateOutcome::{Fails, Holds};
 use instrumentation::Off;

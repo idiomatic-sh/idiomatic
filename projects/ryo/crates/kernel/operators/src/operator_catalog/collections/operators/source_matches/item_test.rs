@@ -6,8 +6,9 @@ use crate::operator_catalog::types::SourceMatchesArguments;
 use crate::test_tables::TestTable;
 use crate::test_worker::Context;
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, OperatorName, OptionalColumn, PlanInput,
-    Resources as _, test_worker,
+    operands::types::OptionalColumn, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    prepare::types::PlanInput, run::interface::Resources as _, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use regex::bytes::Regex;

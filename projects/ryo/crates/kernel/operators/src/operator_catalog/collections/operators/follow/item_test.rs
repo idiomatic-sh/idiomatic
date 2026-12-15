@@ -5,7 +5,10 @@ use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::test_tables::{TestTable, TestWriter};
-use crate::{EdgeArguments, EdgeKeys, OperatorFault, OperatorName};
+use crate::{
+    operands::types::EdgeKeys, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::EdgeArguments, operator_catalog::types::OperatorName,
+};
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
@@ -63,7 +66,7 @@ fn missing_partition_column_retains_the_requested_name_and_input_shape() {
     assert_eq!(
         evaluate(&[], &["absent"], &mut GraphScratch::default()),
         Err(OperatorFault::NoColumnNamed(Box::new(
-            crate::NoColumnNamedFault {
+            crate::operator_catalog::errors::NoColumnNamedFault {
                 name: "absent".to_owned().into(),
                 shape: shape(),
             }

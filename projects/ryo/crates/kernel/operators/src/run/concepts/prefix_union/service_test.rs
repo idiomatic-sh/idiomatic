@@ -17,7 +17,9 @@ use crate::run::types::FieldWords;
 use crate::test_tables::Store;
 use crate::test_worker::Context;
 use crate::{
-    FileBuffers, NativeExtent, NodeTable, OperatorCall, OperatorFault, PlanInput, PlanInputs as _,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    prepare::types::PlanInput, run::interface::PlanInputs as _, run::types::FileBuffers,
+    run::types::NativeExtent, run::types::NodeTable,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

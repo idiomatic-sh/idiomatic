@@ -6,11 +6,16 @@ use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
-    Comparator, CountMark, ExpressionColumn, ExpressionPair, Function, FunctionCall, NativeExtent,
-    NodeTable, OperatorCall, PlanConstant, PlanExpression, PlanInput, ProbeMark, Resources as _,
-    RowComparison, RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
-    SourceAlias, StopAnswer, Stops as _, StopsService, TextCarriage, TreeForm, TreeInput,
-    test_worker,
+    StopsService, compare::types::Comparator, compare::types::ExpressionColumn,
+    compare::types::ExpressionPair, compare::types::Function, compare::types::FunctionCall,
+    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
+    compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
+    operands::types::RowCondition, operands::types::SelectItem, operands::types::SelectSource,
+    operands::types::SelectedColumns, operator_catalog::types::OperatorCall,
+    operator_catalog::types::SelectArguments, prepare::types::PlanInput, prepare::types::TreeForm,
+    prepare::types::TreeInput, run::interface::Resources as _, run::types::NativeExtent,
+    run::types::NodeTable, run::types::TextCarriage, stops::interface::Stops as _,
+    stops::types::StopAnswer, test_worker,
 };
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;

@@ -10,10 +10,14 @@ use instrumentation::Off;
 use ryo_operators::prepare::service;
 use ryo_operators::prepare::service::PrepareService;
 use ryo_operators::{
-    Comparator, CountMark, ExpressionColumn, LogicalNode, NodeTable, OperatorCall, PlanExpression,
-    PlanInput, PlanInputList, PlanNumber, Prepare as _, ProbeMark, ProjectArguments, RowComparison,
-    RowCondition, RowsArguments, SelectArguments, SelectSource, SelectedColumns, SourceAlias,
-    StepScope,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanExpression,
+    compare::types::PlanNumber, compare::types::RowComparison, compare::types::SourceAlias,
+    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectSource, operands::types::SelectedColumns,
+    operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
+    operator_catalog::types::RowsArguments, operator_catalog::types::SelectArguments,
+    prepare::interface::Prepare as _, prepare::types::LogicalNode, prepare::types::PlanInput,
+    prepare::types::PlanInputList, prepare::types::StepScope, run::types::NodeTable,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;

@@ -10,8 +10,9 @@ use crate::operator_catalog::concepts::select_execution::service as seed;
 use crate::run::service_test::graphs::test;
 use crate::test_tables::{PORTS, PortCall, Store};
 use crate::{
-    CompareService, FunctionItems, NodeTable, OperatorCall, OperatorCatalogService, OperatorFault,
-    OperatorItems, test_worker,
+    CompareService, FunctionItems, OperatorCatalogService, OperatorItems,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;

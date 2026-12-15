@@ -3,8 +3,10 @@ use crate::cases::Recipe;
 use crate::test_dispatch::hosted_rowset;
 use crate::test_tables::TestTable;
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, OperatorName, PlanInput, ProjectArguments,
-    SubtreeClassArguments, test_worker,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
+    operator_catalog::types::SubtreeClassArguments, prepare::types::PlanInput,
+    run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use rustc_hash::FxHasher;

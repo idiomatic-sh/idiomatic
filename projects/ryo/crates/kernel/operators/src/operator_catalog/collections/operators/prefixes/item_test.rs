@@ -2,8 +2,9 @@
 use crate::cases::Recipe;
 use crate::test_tables::TestTable;
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, OperatorName, PlanInput, PrefixesArguments,
-    Resources as _, test_worker,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::PrefixesArguments,
+    prepare::types::PlanInput, run::interface::Resources as _, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

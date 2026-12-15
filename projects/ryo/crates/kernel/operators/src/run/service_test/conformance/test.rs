@@ -1,14 +1,19 @@
 //! Archived join presentation, missing source, and delayed regex faults through the physical worker.
 #![cfg(test)]
-use crate::OperatorName::{Project, Select};
+use crate::operator_catalog::types::OperatorName::{Project, Select};
 use crate::prepare::service;
 use crate::test_tables::TestTable;
 use crate::{
-    LogicalNode, NoColumnNamedFault, NodeTable, OperatorCall, OperatorCatalog as _,
-    OperatorCatalogService, OperatorFault, OperatorItems, OperatorName, OptionalColumn,
-    PlanExpression, PlanInput, PlanInputList, Prepare as _, PrepareService, SelectedColumns,
-    SourceAlias, SourceMatchesArguments, SpanBoundsArguments, StepInputs, StepScope,
-    UnionArguments, WorklistArguments, cases, test_dispatch, test_streams, test_worker,
+    OperatorCatalogService, OperatorItems, PrepareService, cases, compare::types::PlanExpression,
+    compare::types::SourceAlias, operands::types::OptionalColumn, operands::types::SelectedColumns,
+    operands::types::StepInputs, operator_catalog::errors::NoColumnNamedFault,
+    operator_catalog::errors::OperatorFault, operator_catalog::interface::OperatorCatalog as _,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::SourceMatchesArguments, operator_catalog::types::SpanBoundsArguments,
+    operator_catalog::types::UnionArguments, operator_catalog::types::WorklistArguments,
+    prepare::interface::Prepare as _, prepare::types::LogicalNode, prepare::types::PlanInput,
+    prepare::types::PlanInputList, prepare::types::StepScope, run::types::NodeTable, test_dispatch,
+    test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
@@ -168,9 +173,9 @@ fn invalid_unary() -> [OperatorCall; 4] {
     };
     select.sources[0].alias = SourceAlias::Written("lhs".to_owned().into());
     select.columns = SelectedColumns::Items(
-        vec![crate::SelectItem {
+        vec![crate::operands::types::SelectItem {
             name: col("99"),
-            value: PlanExpression::Column(crate::ExpressionColumn {
+            value: PlanExpression::Column(crate::compare::types::ExpressionColumn {
                 alias: select.sources[0].alias.clone(),
                 column: col("99"),
             }),

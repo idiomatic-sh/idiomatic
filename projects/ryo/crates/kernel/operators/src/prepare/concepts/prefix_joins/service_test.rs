@@ -8,9 +8,12 @@ use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_patterns::service::is_connected;
 use crate::prepare::service as plan;
 use crate::{
-    CountMark, LogicalNode, OperatorCall, PlanInput, PlanInputList, Prepare as _, PrepareService,
-    ProbeMark, RowCondition, SelectArguments, SelectedColumns, SourceAlias, StepScope, TreeForm,
-    TreeInput,
+    PrepareService, compare::types::SourceAlias, operands::types::CountMark,
+    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectedColumns,
+    operator_catalog::types::OperatorCall, operator_catalog::types::SelectArguments,
+    prepare::interface::Prepare as _, prepare::types::LogicalNode, prepare::types::PlanInput,
+    prepare::types::PlanInputList, prepare::types::StepScope, prepare::types::TreeForm,
+    prepare::types::TreeInput,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -68,21 +71,23 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
     let alias = |name: &str| SourceAlias::Written(name.to_owned().into());
     let select = OperatorCall::Select(SelectArguments {
         sources: vec![
-            crate::SelectSource {
+            crate::operands::types::SelectSource {
                 step: 0.into(),
                 alias: alias("l"),
             },
-            crate::SelectSource {
+            crate::operands::types::SelectSource {
                 step: 1.into(),
                 alias: alias("r"),
             },
         ],
         columns: SelectedColumns::Items(
-            vec![crate::SelectItem {
-                value: crate::PlanExpression::Column(crate::ExpressionColumn {
-                    alias: alias("l"),
-                    column: "id".to_owned().into(),
-                }),
+            vec![crate::operands::types::SelectItem {
+                value: crate::compare::types::PlanExpression::Column(
+                    crate::compare::types::ExpressionColumn {
+                        alias: alias("l"),
+                        column: "id".to_owned().into(),
+                    },
+                ),
                 name: "id".to_owned().into(),
             }]
             .into(),

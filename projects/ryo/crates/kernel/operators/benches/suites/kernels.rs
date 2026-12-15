@@ -10,11 +10,18 @@ use ryo_operators as op;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::{RunServicePort, WorkerFrameServicePort as _};
 use ryo_operators::{
-    AntijoinArguments, AxisArguments, CaptureArguments, CaptureSeparator, Comparator, CountMark,
-    Direction, ExistsMark, FunctionItems, LogicalNode, NativeExtent, NodeTable, OperatorCall,
-    OperatorFault, OperatorName, PlanInput, PlanInputList, Prepare, PrepareService, ProbeMark,
-    Resources, RowCondition, SelectArguments, SelectedColumns, SharedExpression, SharedItems,
-    SourceAlias, StepScope, StopsService,
+    FunctionItems, PrepareService, StopsService, compare::types::Comparator,
+    compare::types::SharedExpression, compare::types::SourceAlias,
+    operands::types::CaptureSeparator, operands::types::CountMark, operands::types::Direction,
+    operands::types::ExistsMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectedColumns, operands::types::SharedItems,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
+    operator_catalog::types::AxisArguments, operator_catalog::types::CaptureArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::SelectArguments, prepare::interface::Prepare,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::StepScope, run::interface::Resources, run::types::NativeExtent,
+    run::types::NodeTable,
 };
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -88,7 +95,7 @@ struct SelectCaptureInput {
 /// Construct the 1-source filter, 2-source witness-dropping join, and blind-dedup antijoin calls.
 fn select_calls(kind_filter: i64) -> [OperatorCall; 3] {
     let step0 = OperatorCall::Select(SelectArguments {
-        sources: vec![op::SelectSource {
+        sources: vec![op::operands::types::SelectSource {
             step: 0.into(),
             alias: SourceAlias::Unwritten,
         }],
@@ -109,11 +116,11 @@ fn select_calls(kind_filter: i64) -> [OperatorCall; 3] {
     let alias_b = SourceAlias::Written("b".to_owned().into());
     let step1 = OperatorCall::Select(SelectArguments {
         sources: vec![
-            op::SelectSource {
+            op::operands::types::SelectSource {
                 step: 0.into(),
                 alias: alias_a.clone(),
             },
-            op::SelectSource {
+            op::operands::types::SelectSource {
                 step: 1.into(),
                 alias: alias_b.clone(),
             },
@@ -453,11 +460,11 @@ pub(crate) fn band_invocation(
     );
     let call = OperatorCall::Select(SelectArguments {
         sources: vec![
-            op::SelectSource {
+            op::operands::types::SelectSource {
                 step: 0.into(),
                 alias: alias_a.clone(),
             },
-            op::SelectSource {
+            op::operands::types::SelectSource {
                 step: 1.into(),
                 alias: alias_b,
             },

@@ -4,8 +4,9 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::test_tables::{TestCursor, TestTable, TestWriter};
 use crate::{
-    GroupDigestArguments, NodeTable, OperatorCall, OperatorFault, OperatorName, PlanInput,
-    test_dispatch, test_worker,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::GroupDigestArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    prepare::types::PlanInput, run::types::NodeTable, test_dispatch, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

@@ -4,7 +4,9 @@ use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams::{column, literal};
 use crate::test_tables::TestTable;
 use crate::{
-    ExpressionPair, Function, FunctionCall, OperatorFault, PlanExpression, PlanInput, test_streams,
+    compare::types::ExpressionPair, compare::types::Function, compare::types::FunctionCall,
+    compare::types::PlanExpression, operator_catalog::errors::OperatorFault,
+    prepare::types::PlanInput, test_streams,
 };
 use instrumentation::Off;
 use ryo_table::table::schema::Shape;
@@ -264,7 +266,10 @@ fn short_projection_head() {
         &Err(OperatorFault::ShapeMismatch),
         &test_streams::output(&mut w, 0),
     );
-    assert!(matches!(w.worker.rows(0.into()), crate::NodeRows::Absent));
+    assert!(matches!(
+        w.worker.rows(0.into()),
+        crate::run::types::NodeRows::Absent
+    ));
 }
 #[test]
 fn short_probe_right() {
@@ -303,5 +308,8 @@ fn short_probe_right() {
         &Err(OperatorFault::ShapeMismatch),
         &test_streams::output(&mut w, 1),
     );
-    assert!(matches!(w.worker.rows(1.into()), crate::NodeRows::Absent));
+    assert!(matches!(
+        w.worker.rows(1.into()),
+        crate::run::types::NodeRows::Absent
+    ));
 }

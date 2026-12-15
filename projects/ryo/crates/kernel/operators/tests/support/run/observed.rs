@@ -3,9 +3,12 @@
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
-    BoundObservationPlace, Demand, FactRows, FieldWords, FileBuffers, FrontierPlace, HeldRows,
-    HostedNumber, InputNumber, NativeExtent, OperatorFault, PlanInputs, RelationInput, RunPhase,
-    TextCarriage,
+    operator_catalog::errors::OperatorFault, prepare::types::BoundObservationPlace,
+    prepare::types::Demand, prepare::types::FrontierPlace, prepare::types::HostedNumber,
+    prepare::types::InputNumber, run::interface::PlanInputs, run::types::FactRows,
+    run::types::FieldWords, run::types::FileBuffers, run::types::HeldRows,
+    run::types::NativeExtent, run::types::RunPhase, run::types::TextCarriage,
+    steps::types::RelationInput,
 };
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::CellWord;

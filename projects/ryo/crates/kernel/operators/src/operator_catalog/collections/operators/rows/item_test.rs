@@ -4,7 +4,9 @@ use crate::cases::Recipe;
 use crate::operator_catalog::collections::operators::interface::OperatorRecipeServicePort;
 use crate::operator_catalog::types::{RowsArguments, SelectedRecipe, SharedRows};
 use crate::{
-    ConstantRow, NodeTable, OperatorCall, OperatorFault, OperatorName, Resources as _, StepInputs,
+    operands::types::ConstantRow, operands::types::StepInputs,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, run::interface::Resources as _, run::types::NodeTable,
     test_worker,
 };
 use instrumentation::Off;

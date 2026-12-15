@@ -3,13 +3,14 @@ use crate::tables::TestTable;
 use crate::{builder, operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ops::Function;
+use ops::compare::types::Function;
 use ops::run::interface::RunServicePort as _;
 use ryo_operators as ops;
 use ryo_operators::{
-    CompareService, CompareServicePort as _, FunctionItems, NodeTable, OperatorCall,
-    OperatorCatalog as _, OperatorCatalogService, OperatorFault, OperatorItems, PlanInput,
-    ProjectArguments,
+    CompareService, FunctionItems, OperatorCatalogService, OperatorItems,
+    compare::interface::CompareServicePort as _, operator_catalog::errors::OperatorFault,
+    operator_catalog::interface::OperatorCatalog as _, operator_catalog::types::OperatorCall,
+    operator_catalog::types::ProjectArguments, prepare::types::PlanInput, run::types::NodeTable,
 };
 use ryo_replay::{Capture, Suite};
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,7 +37,8 @@ pub(crate) fn operations_observed() {
                     if phase == "prepare"
                         && matches!(
                             kind,
-                            ops::OperatorName::Replace | ops::OperatorName::SourceMatches
+                            ops::operator_catalog::types::OperatorName::Replace
+                                | ops::operator_catalog::types::OperatorName::SourceMatches
                         )
                     {
                         2
@@ -65,8 +67,8 @@ pub(crate) fn operations_observed() {
         assert!(visited.insert(kind), "{word}");
     }
     let mut expected = catalog.operators().iter().copied().collect::<BTreeSet<_>>();
-    assert!(expected.remove(&ops::OperatorName::Join));
-    assert!(expected.insert(ops::OperatorName::Base));
+    assert!(expected.remove(&ops::operator_catalog::types::OperatorName::Join));
+    assert!(expected.insert(ops::operator_catalog::types::OperatorName::Base));
     assert_eq!(visited, expected);
 }
 
@@ -260,7 +262,7 @@ pub(crate) fn empty_observed() {
         &mut worker.input,
         &mut worker.context,
     );
-    assert_eq!(answer, ops::StopAnswer::Empty);
+    assert_eq!(answer, ops::stops::types::StopAnswer::Empty);
     let capture = kit.snapshot().expect("stop span closed");
     let stop = &capture.threads[&std::thread::current().id()].points["operators.stop"];
     assert_eq!(stop.calls, 2);

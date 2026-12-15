@@ -4,8 +4,10 @@ use crate::tables::TestTable;
 use instrumentation::{Instruments, Off};
 use ryo_operators as ops;
 use ryo_operators::{
-    CountMark, NodeTable, OperatorCall, OperatorFault, PlanInput, ProbeMark, RowCondition,
-    SelectArguments, SelectedColumns,
+    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectedColumns, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::SelectArguments,
+    prepare::types::PlanInput, run::types::NodeTable,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError, Suite};
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -149,17 +151,19 @@ pub(crate) fn decode(text: &[u8]) -> Result<FunctionFacts, OperatorFault> {
         &rows.iter().map(<[_; 4]>::as_slice).collect::<Vec<_>>(),
     );
     let call = OperatorCall::Select(SelectArguments {
-        sources: vec![ops::SelectSource {
+        sources: vec![ops::operands::types::SelectSource {
             step: 0.into(),
-            alias: ops::SourceAlias::Unwritten,
+            alias: ops::compare::types::SourceAlias::Unwritten,
         }],
         columns: SelectedColumns::Items(
-            vec![ops::SelectItem {
+            vec![ops::operands::types::SelectItem {
                 name: "f".to_owned().into(),
-                value: ops::PlanExpression::Column(ops::ExpressionColumn {
-                    column: "file".to_owned().into(),
-                    alias: ops::SourceAlias::Unwritten,
-                }),
+                value: ops::compare::types::PlanExpression::Column(
+                    ops::compare::types::ExpressionColumn {
+                        column: "file".to_owned().into(),
+                        alias: ops::compare::types::SourceAlias::Unwritten,
+                    },
+                ),
             }]
             .into(),
         ),

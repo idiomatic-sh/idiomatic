@@ -26,7 +26,7 @@ let call = OperatorCall::Union(UnionArguments {
 assert_eq!(catalog.name(&call), OperatorName::Union);
 assert_eq!(catalog.inputs(&call), StepInputs(vec![first, second]));
 
-use ryo_operators::{CompareServicePort, CompareService, Function, PredicateOutcome, ScalarSelectionServicePort};
+use ryo_operators::{compare::interface::CompareServicePort, CompareService, compare::types::Function, compare::types::PredicateOutcome, compare::concepts::scalar_selection::interface::ScalarSelectionServicePort};
 struct UseSuffix;
 impl ScalarSelectionServicePort for UseSuffix {
     fn select(&self, function: Function) -> Function {
@@ -72,6 +72,6 @@ let prefix = move |kit: instrumentation::Off| {
     ryo_operators::prefix::factory::new(kit, scan, patterns, tables, unions)
 };
 let worker = ryo_operators::factory::new(kit, codec, prefix);
-let empty = ryo_operators::PreparedProgram::default();
+let empty = ryo_operators::prepare::types::PreparedProgram::default();
 assert_eq!(worker.prefix().has_matchers(&empty), Presence::Absent);
 ```

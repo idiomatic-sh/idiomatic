@@ -17,12 +17,19 @@ use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::stops::service::StopsService;
 use ryo_operators::worker::interface::WorkerServicePort;
 use ryo_operators::{
-    AdmittedSubjects, BoundObservationPlace, CapturePath, Demand, FactRows, FieldWords,
-    FileBuffers, FrontierPlace, FunctionItems, HeldRows, HostedNumber, InputNumber, LogicalNode,
-    NativeExtent, NodeTable, OpenFileBytes, OperatorCall, OperatorCatalogService, OperatorFault,
-    OperatorItems, PlanInput, PlanInputList, PlanInputs, PlanNodeId, Prepare as _, PreparedProgram,
-    RelationInput, RenderOutcome, RenderRequest, RenderRows, Resources, RunPhase,
-    ScalarSelectionServicePort, StepScope, TextCarriage,
+    FunctionItems, OperatorCatalogService, OperatorItems,
+    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    prepare::interface::Prepare as _, prepare::types::BoundObservationPlace,
+    prepare::types::Demand, prepare::types::FrontierPlace, prepare::types::HostedNumber,
+    prepare::types::InputNumber, prepare::types::LogicalNode, prepare::types::PlanInput,
+    prepare::types::PlanInputList, prepare::types::PreparedProgram, prepare::types::StepScope,
+    run::interface::PlanInputs, run::interface::RenderRows, run::interface::Resources,
+    run::types::AdmittedSubjects, run::types::CapturePath, run::types::FactRows,
+    run::types::FieldWords, run::types::FileBuffers, run::types::HeldRows,
+    run::types::NativeExtent, run::types::NodeTable, run::types::OpenFileBytes,
+    run::types::RenderOutcome, run::types::RenderRequest, run::types::RunPhase,
+    run::types::TextCarriage, steps::types::PlanNodeId, steps::types::RelationInput,
 };
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::terms::collections::vocabularies;

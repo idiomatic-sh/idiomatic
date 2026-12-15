@@ -15,7 +15,7 @@ use ryo_table::table::types::{Count, ShapeColumn};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct SnapshotShapeKey(pub(super) Vec<ShapeColumn>);
 
-/// Deduplicating pool builder used while snapshotting a [`crate::PreparedProgram`].
+/// Deduplicating pool builder used while snapshotting a [`crate::prepare::types::PreparedProgram`].
 #[derive(Debug, Default)]
 pub struct PoolEncoder {
     /// Interned schemas in insertion order.

@@ -20,9 +20,13 @@ use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs, Work};
 use crate::{
-    AntijoinArguments, CaptureArguments, ExpressionColumn, FunctionItems, GroupCountArguments,
-    GroupOrderArguments, LiteralText, NativeExtent, OperatorCall, OperatorFault, OperatorName,
-    PlanExpression, PlanNodeId, PreparedProgram, RowComparison, SelectArguments, SourceAlias,
+    FunctionItems, compare::types::ExpressionColumn, compare::types::LiteralText,
+    compare::types::PlanExpression, compare::types::RowComparison, compare::types::SourceAlias,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
+    operator_catalog::types::CaptureArguments, operator_catalog::types::GroupCountArguments,
+    operator_catalog::types::GroupOrderArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::SelectArguments,
+    prepare::types::PreparedProgram, run::types::NativeExtent, steps::types::PlanNodeId,
     test_operations,
 };
 use instrumentation::Off;

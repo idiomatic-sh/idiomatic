@@ -2,8 +2,9 @@
 use crate::cases::Recipe;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, OperatorName, PlanInput, ProjectArguments,
-    SpanBoundsArguments,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
+    operator_catalog::types::SpanBoundsArguments, prepare::types::PlanInput, run::types::NodeTable,
 };
 use Cell::{Number as number, Span as span};
 use instrumentation::Off;

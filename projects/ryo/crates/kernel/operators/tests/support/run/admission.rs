@@ -7,10 +7,15 @@ use ops::prepare::service;
 use ops::prepare::service::PrepareService;
 use ryo_operators as ops;
 use ryo_operators::{
-    CountMark, ExpressionColumn, LogicalNode, NodeTable, OperatorCall, OperatorFault,
-    PlanExpression, PlanInput, PlanInputList, Prepare as _, PreparedProgram, ProbeMark,
-    ProjectArguments, RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
-    SetArguments, SourceAlias, StepInputs, StepScope, UnionArguments,
+    compare::types::ExpressionColumn, compare::types::PlanExpression, compare::types::SourceAlias,
+    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectItem, operands::types::SelectSource, operands::types::SelectedColumns,
+    operands::types::StepInputs, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
+    operator_catalog::types::SelectArguments, operator_catalog::types::SetArguments,
+    operator_catalog::types::UnionArguments, prepare::interface::Prepare as _,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::PreparedProgram, prepare::types::StepScope, run::types::NodeTable,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;

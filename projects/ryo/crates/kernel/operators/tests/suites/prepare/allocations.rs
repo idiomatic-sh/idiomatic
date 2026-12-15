@@ -4,7 +4,9 @@ use instrumentation::Off;
 use ryo_operators as ops;
 use ryo_operators::prepare::service as plan;
 use ryo_operators::{
-    LogicalNode, OperatorCall, PlanInput, PlanInputList, Prepare as _, PrepareService, StepScope,
+    PrepareService, operator_catalog::types::OperatorCall, prepare::interface::Prepare as _,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::StepScope,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -41,7 +43,10 @@ fn forward_reference_fails_before_graph_allocation() {
     let before = HeapStats::get();
     let result = std::hint::black_box(prepare.prepare(&logical, &[], &mut dictionary));
     let after = HeapStats::get();
-    assert!(matches!(result, Err(ops::OperatorFault::WrongOperation)));
+    assert!(matches!(
+        result,
+        Err(ops::operator_catalog::errors::OperatorFault::WrongOperation)
+    ));
     assert_eq!(after.total_blocks, before.total_blocks);
     assert_eq!(after.curr_bytes, before.curr_bytes);
 }

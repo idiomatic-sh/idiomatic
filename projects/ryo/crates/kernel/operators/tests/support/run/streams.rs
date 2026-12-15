@@ -4,11 +4,17 @@ use crate::tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
-    CaptureArguments, CaptureSeparator, Comparator, CountMark, ExpressionColumn, ExtendArguments,
-    ExtendedValue, Function, FunctionCall, NodeTable, OperatorCall, OperatorFault, PlanConstant,
-    PlanExpression, PlanInput, PlanNumber, ProbeMark, ProjectArguments, RowComparison,
-    RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias,
-    SpanBetweenArguments, test_worker,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::Function,
+    compare::types::FunctionCall, compare::types::PlanConstant, compare::types::PlanExpression,
+    compare::types::PlanNumber, compare::types::RowComparison, compare::types::SourceAlias,
+    operands::types::CaptureSeparator, operands::types::CountMark, operands::types::ExtendedValue,
+    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectItem,
+    operands::types::SelectSource, operands::types::SelectedColumns,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::CaptureArguments,
+    operator_catalog::types::ExtendArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::ProjectArguments, operator_catalog::types::SelectArguments,
+    operator_catalog::types::SpanBetweenArguments, prepare::types::PlanInput,
+    run::types::NodeTable, test_worker,
 };
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};

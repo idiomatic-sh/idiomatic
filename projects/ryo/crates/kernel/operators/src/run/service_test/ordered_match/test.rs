@@ -2,8 +2,11 @@
 #![cfg(test)]
 use crate::test_tables::TestTable;
 use crate::{
-    NoColumnNamedFault, NodeTable, OperatorCall, OperatorFault, OrderedMatchArguments,
-    OutputColumn, PlanInput, Side, SpanBoundsArguments, test_worker,
+    operands::types::OutputColumn, operands::types::Side,
+    operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OrderedMatchArguments,
+    operator_catalog::types::SpanBoundsArguments, prepare::types::PlanInput, run::types::NodeTable,
+    test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

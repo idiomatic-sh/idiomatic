@@ -497,7 +497,7 @@ pub(crate) struct PrefixNodeBinding {
     pub mode: PrefixMaterializeMode,
 }
 
-/// Immutable CSR syntax prefix program attached to a [`crate::PreparedProgram`].
+/// Immutable CSR syntax prefix program attached to a [`crate::prepare::types::PreparedProgram`].
 #[derive(Default, Debug)]
 pub struct SyntaxPrefixProgram {
     /// Deterministic fingerprint over compiled matchers and node mappings.

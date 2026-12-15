@@ -5,9 +5,13 @@ use crate::prepare::types::LogicalCapacity;
 use crate::run::interface::{FrameAccess as _, RunServicePort as _, WorkerFrameServicePort as _};
 use crate::test_tables::{Store, TestTable};
 use crate::{
-    BoundObservationPlace, BoundSource, FrontierPlace, FunctionItems, Gate, LogicalNode, NodeTable,
-    OperatorCall, OperatorFault, PlanInput, PlanInputList, Prepare as _, PreparedProgram,
-    ProjectArguments, StepScope, StopsService, SubjectScope, test_worker,
+    FunctionItems, StopsService, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
+    prepare::interface::Prepare as _, prepare::types::BoundObservationPlace,
+    prepare::types::BoundSource, prepare::types::FrontierPlace, prepare::types::Gate,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::PreparedProgram, prepare::types::StepScope, prepare::types::SubjectScope,
+    run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

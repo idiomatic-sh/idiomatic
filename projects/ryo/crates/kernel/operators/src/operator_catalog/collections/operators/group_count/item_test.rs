@@ -2,8 +2,9 @@
 use crate::cases::Recipe;
 use crate::test_dispatch::numeric_shape;
 use crate::{
-    CountedRows, GroupCountArguments, NoColumnNamedFault, OperatorCall, OperatorFault,
-    OperatorName, test_dispatch,
+    operands::types::CountedRows, operator_catalog::errors::NoColumnNamedFault,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::GroupCountArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName, test_dispatch,
 };
 use ryo_table::table::types::CellKind;
 

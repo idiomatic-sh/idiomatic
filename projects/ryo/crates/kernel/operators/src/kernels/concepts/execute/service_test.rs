@@ -1,6 +1,5 @@
 //! Verify kernel dispatch readiness checks reject unprepared worker buffers.
 use super::interface::ExecuteServicePort as _;
-use crate::NodeTable;
 use crate::compare::service::CompareService;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
@@ -8,8 +7,11 @@ use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::interface::FrameAccess as _;
+use crate::run::types::NodeTable;
 use crate::test_tables::Store;
-use crate::{FileBuffers, FunctionItems, OperatorCatalogService, OperatorItems, test_operations};
+use crate::{
+    FunctionItems, OperatorCatalogService, OperatorItems, run::types::FileBuffers, test_operations,
+};
 use instrumentation::Off;
 use std::cell::OnceCell;
 

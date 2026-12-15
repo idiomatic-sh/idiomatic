@@ -1,7 +1,11 @@
 //! Select one constructor per request and inspect its returned production graph.
 use super::interface::WorkerServicePort;
 use crate::prefix::interface::PrefixServicePort as _;
-use crate::{EmissionModeSnapshot, PreparedProgram, PreparedSnapshot, SnapshotServicePort as _};
+use crate::{
+    prepare::concepts::snapshot::interface::SnapshotServicePort as _,
+    prepare::concepts::snapshot::types::EmissionModeSnapshot,
+    prepare::concepts::snapshot::types::PreparedSnapshot, prepare::types::PreparedProgram,
+};
 use instrumentation::Off;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::Presence;

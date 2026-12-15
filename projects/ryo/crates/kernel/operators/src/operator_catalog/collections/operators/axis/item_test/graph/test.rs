@@ -2,8 +2,11 @@
 #![cfg(test)]
 use crate::test_tables::TestTable;
 use crate::{
-    AxisArguments, Direction, ExistsMark, NativeExtent, NodeTable, OperatorCall, OperatorFault,
-    PlanInput, SelectItem, SelectedColumns, TreeForm, TreeInput, test_streams, test_worker,
+    operands::types::Direction, operands::types::ExistsMark, operands::types::SelectItem,
+    operands::types::SelectedColumns, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::AxisArguments, operator_catalog::types::OperatorCall,
+    prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
+    run::types::NativeExtent, run::types::NodeTable, test_streams, test_worker,
 };
 use CellKind::{File, Node};
 use instrumentation::Off;
@@ -226,9 +229,9 @@ fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>
     worker.input.extent = NativeExtent::Whole;
     worker.input.grammar_kinds = TestTable::vocabulary(kinds.iter().copied());
     worker.input.text_policy = vec![
-        crate::TextCarriage::Omitted,
-        crate::TextCarriage::Omitted,
-        crate::TextCarriage::Carries,
+        crate::run::types::TextCarriage::Omitted,
+        crate::run::types::TextCarriage::Omitted,
+        crate::run::types::TextCarriage::Carries,
     ];
     let output = crate::prepare::service::shape(&worker.plan, worker.node);
     let schema = output

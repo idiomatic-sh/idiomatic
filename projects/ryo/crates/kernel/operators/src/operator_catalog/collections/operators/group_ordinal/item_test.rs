@@ -1,6 +1,9 @@
 //! Signed group order with stable ties, repeated rows and independent partitions.
 use crate::cases::Recipe;
-use crate::{GroupOrdinalArguments, OperatorCall, OperatorName};
+use crate::{
+    operator_catalog::types::GroupOrdinalArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName,
+};
 use ryo_table::table::types::CellKind;
 
 #[test]

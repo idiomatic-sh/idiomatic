@@ -3,10 +3,13 @@
 use super::super::fixtures::Worker;
 use super::super::test;
 use super::super::test::Cell::{Text, Whole};
-use crate::Comparator::{Equal, NotEqual};
 use crate::compare::concepts::binding::service_test::PureBinder;
+use crate::compare::types::Comparator::{Equal, NotEqual};
 use crate::compare::types::Scalar;
-use crate::{Function, OperatorFault, PlanConstant, PlanExpression, Resources as _};
+use crate::{
+    compare::types::Function, compare::types::PlanConstant, compare::types::PlanExpression,
+    operator_catalog::errors::OperatorFault, run::interface::Resources as _,
+};
 use instrumentation::Off;
 use ryo_table::table::types::CellKind;
 use std::sync::Arc;

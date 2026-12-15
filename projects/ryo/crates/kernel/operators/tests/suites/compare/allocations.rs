@@ -7,7 +7,8 @@ use ryo_operators::compare::service as compare;
 use ryo_operators::match_binding::interface::MatchBindingServicePort as _;
 use ryo_operators::scalar_match::interface::ScalarMatchServicePort as _;
 use ryo_operators::{
-    CompareService, CompareServicePort as _, Function, FunctionItems, PredicateOutcome,
+    CompareService, FunctionItems, compare::interface::CompareServicePort as _,
+    compare::types::Function, compare::types::PredicateOutcome,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;

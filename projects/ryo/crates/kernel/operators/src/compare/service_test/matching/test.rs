@@ -3,7 +3,9 @@
 use crate::compare::service as compare;
 use crate::compare::service::CompareService;
 use crate::{
-    CompareServicePort as _, Function, FunctionItems, LiteralText, OperatorFault, PredicateOutcome,
+    FunctionItems, compare::interface::CompareServicePort as _, compare::types::Function,
+    compare::types::LiteralText, compare::types::PredicateOutcome,
+    operator_catalog::errors::OperatorFault,
 };
 use instrumentation::Off;
 

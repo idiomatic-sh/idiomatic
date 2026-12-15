@@ -5,8 +5,11 @@ use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::TestTable;
 use crate::test_worker::Context;
 use crate::{
-    CapturePath, NodeTable, OpenFileBytes, OperatorCall, OperatorFault, PlanInput, RenderOutcome,
-    RenderRequest, RenderRows, RenderSyntaxArguments, Resources, test_worker,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::RenderSyntaxArguments, prepare::types::PlanInput,
+    run::interface::RenderRows, run::interface::Resources, run::types::CapturePath,
+    run::types::NodeTable, run::types::OpenFileBytes, run::types::RenderOutcome,
+    run::types::RenderRequest, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -197,7 +200,7 @@ fn observed(mode: Batch) -> Result<(), OperatorFault> {
             assert_eq!(
                 result,
                 Err(OperatorFault::UnsupportedRender(Box::new(
-                    crate::UnsupportedRenderFault {
+                    crate::operator_catalog::errors::UnsupportedRenderFault {
                         context: "AttributeReceiver".to_owned().into(),
                         reason: 7.into()
                     }

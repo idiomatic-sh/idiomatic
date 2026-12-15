@@ -34,8 +34,10 @@ use crate::steps::types::PlanNodeId;
 use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
 use crate::{
-    BoundObservationPlace, CapturePath, Demand, FileBuffers, FrontierPlace, FunctionItems,
-    HostedNumber, InputNumber, RelationInput, RenderOutcome, RenderRequest, WithheldInput,
+    FunctionItems, operator_catalog::errors::WithheldInput, prepare::types::BoundObservationPlace,
+    prepare::types::Demand, prepare::types::FrontierPlace, prepare::types::HostedNumber,
+    prepare::types::InputNumber, run::types::CapturePath, run::types::FileBuffers,
+    run::types::RenderOutcome, run::types::RenderRequest, steps::types::RelationInput,
     test_worker as builder,
 };
 use instrumentation::Off;

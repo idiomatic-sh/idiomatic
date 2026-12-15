@@ -9,7 +9,10 @@ use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::schema::ResolvedInput;
 use crate::run::types::RunPhase;
 use crate::test_tables::Store;
-use crate::{FunctionItems, NodeTable, OperatorFault, OperatorName, StopsService, test_operations};
+use crate::{
+    FunctionItems, StopsService, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorName, run::types::NodeTable, test_operations,
+};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use std::cell::OnceCell;

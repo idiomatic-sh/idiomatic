@@ -6,7 +6,10 @@ use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePor
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable, TestWriter};
-use crate::{NoColumnNamedFault, OperatorFault, OperatorName};
+use crate::{
+    operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorName,
+};
 use instrumentation::Off;
 use rustc_hash::FxHasher;
 use ryo_symbols::intern::interface::InternServicePort as _;

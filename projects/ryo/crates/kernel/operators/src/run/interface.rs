@@ -165,7 +165,7 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort>: FrameOwner<S> {
     /// Lend the selected store's writes without transferring ownership or bypassing word binding.
     ///
     /// ```
-    /// use ryo_operators::{run::interface::WorkerFrameServicePort as _, FileBuffers, worker_write::interface::WorkerWriteServicePort};
+    /// use ryo_operators::{run::interface::WorkerFrameServicePort as _, run::types::FileBuffers, worker_write::interface::WorkerWriteServicePort};
     /// use ryo_table::{worker_tables::interface::WorkerTablesServicePort, table::schema::Shape};
     /// fn prepare<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, shape: &Shape) -> S::Prepared {
     ///     worker.writes().prepare(shape)
@@ -174,7 +174,7 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort>: FrameOwner<S> {
     ///
     /// The worker never exposes a mutable store reference.
     /// ```compile_fail,E0599
-    /// use ryo_operators::FileBuffers;
+    /// use ryo_operators::run::types::FileBuffers;
     /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
     /// fn replace<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, other: &mut S) {
     ///     std::mem::swap(worker.as_mut(), other);
@@ -184,7 +184,7 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort>: FrameOwner<S> {
     /// A different store cannot be substituted under live worker tables.
     /// ```compile_fail,E0308
     /// use ryo_operators::run::interface::WorkerFrameServicePort as _;
-    /// use ryo_operators::FileBuffers;
+    /// use ryo_operators::run::types::FileBuffers;
     /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
     /// fn replace<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, other: &mut S) {
     ///     std::mem::swap(worker.writes(), other);
@@ -193,7 +193,7 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort>: FrameOwner<S> {
     ///
     /// Even with the write port in scope callers cannot rebind a validated fill.
     /// ```compile_fail,E0599
-    /// use ryo_operators::{run::interface::WorkerFrameServicePort as _, FileBuffers, worker_write::interface::WorkerWriteServicePort};
+    /// use ryo_operators::{run::interface::WorkerFrameServicePort as _, run::types::FileBuffers, worker_write::interface::WorkerWriteServicePort};
     /// use ryo_table::{worker_tables::interface::WorkerTablesServicePort, table::types::WordMap};
     /// fn rebind<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, slot: &S::Validated, map: WordMap) {
     ///     worker.writes().bind_words(slot, map);

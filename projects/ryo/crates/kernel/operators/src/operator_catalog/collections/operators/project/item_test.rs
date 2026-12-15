@@ -3,9 +3,13 @@ use crate::cases::Recipe;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{
-    AntijoinArguments, CountedRows, GroupCountArguments, NoColumnNamedFault, NodeTable,
-    OperatorCall, OperatorFault, OperatorName, PlanInput, ProjectArguments, SetArguments,
-    StepInputs, UnionArguments, test_dispatch, test_worker,
+    operands::types::CountedRows, operands::types::StepInputs,
+    operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::AntijoinArguments, operator_catalog::types::GroupCountArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::ProjectArguments, operator_catalog::types::SetArguments,
+    operator_catalog::types::UnionArguments, prepare::types::PlanInput, run::types::NodeTable,
+    test_dispatch, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::table::schema::{ColumnNumber, Shape};

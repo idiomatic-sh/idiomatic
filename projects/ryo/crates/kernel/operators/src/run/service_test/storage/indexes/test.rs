@@ -4,7 +4,8 @@ use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams::{node, relation};
 use crate::test_tables::{Store, TestTable};
 use crate::{
-    FactRows, FileBuffers, NodeRows, OperatorFault, PlanInputs as _, cases, test_dispatch,
+    cases, operator_catalog::errors::OperatorFault, run::interface::PlanInputs as _,
+    run::types::FactRows, run::types::FileBuffers, run::types::NodeRows, test_dispatch,
     test_streams,
 };
 use instrumentation::Off;

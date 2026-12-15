@@ -3,8 +3,11 @@
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::TestTable;
 use crate::{
-    Comparator, ExpressionPair, Function, FunctionCall, OperatorCall, OperatorFault,
-    PlanExpression, PlanInput, ReplaceArguments, RowComparison, cases, test_streams, test_worker,
+    cases, compare::types::Comparator, compare::types::ExpressionPair, compare::types::Function,
+    compare::types::FunctionCall, compare::types::PlanExpression, compare::types::RowComparison,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::ReplaceArguments, prepare::types::PlanInput, test_streams,
+    test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

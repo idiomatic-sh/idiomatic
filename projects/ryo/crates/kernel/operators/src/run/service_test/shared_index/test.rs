@@ -8,9 +8,11 @@ use crate::test_probes::FILES;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::Work;
 use crate::{
-    AntijoinArguments, ExpressionColumn, FileBuffers, Function, FunctionCall, NodeRows, NodeTable,
-    OperatorCall, PlanConstant, PlanExpression, PlanInput, RowCondition, SelectArguments,
-    test_probes, test_streams, test_worker as builder,
+    compare::types::ExpressionColumn, compare::types::Function, compare::types::FunctionCall,
+    compare::types::PlanConstant, compare::types::PlanExpression, operands::types::RowCondition,
+    operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::SelectArguments, prepare::types::PlanInput, run::types::FileBuffers,
+    run::types::NodeRows, run::types::NodeTable, test_probes, test_streams, test_worker as builder,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -32,7 +34,7 @@ fn matching_select(pattern: &str) -> SelectArguments {
             function: Function::Matches,
             arguments: vec![
                 PlanExpression::Column(ExpressionColumn {
-                    alias: crate::SourceAlias::Unwritten,
+                    alias: crate::compare::types::SourceAlias::Unwritten,
                     column: String::from("text").into(),
                 }),
                 PlanExpression::Literal(PlanConstant::Text(pattern.to_owned().into())),
@@ -125,7 +127,7 @@ fn bad_pattern_faults_in_the_files_that_reach_the_node() {
     for _file in 0_u8..2 {
         assert!(matches!(
             builder::execute(&mut work),
-            Err(crate::OperatorFault::InvalidPattern(_))
+            Err(crate::operator_catalog::errors::OperatorFault::InvalidPattern(_))
         ));
         assert_eq!(prepared(), (1, 1), "the shared refused literal was rebound");
         work.worker.ended();

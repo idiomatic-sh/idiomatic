@@ -6,8 +6,9 @@ use crate::run::interface::FrameAccess as _;
 use crate::test_tables::TestTable;
 use crate::test_worker::Inputs;
 use crate::{
-    Comparator, FunctionItems, NativeExtent, OperatorCall, PlanInput, StopAnswer, StopsService,
-    TreeForm, TreeInput,
+    FunctionItems, StopsService, compare::types::Comparator, operator_catalog::types::OperatorCall,
+    prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
+    run::types::NativeExtent, stops::types::StopAnswer,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

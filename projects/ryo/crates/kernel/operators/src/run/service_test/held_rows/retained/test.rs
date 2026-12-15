@@ -7,9 +7,12 @@ use crate::test_streams::{column, literal};
 use crate::test_tables::{PORTS, PortCall, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
-    BoundObservationPlace, FactRows, FrontierPlace, Function, FunctionCall, HeldRows, NodeRows,
-    NodeTable, OperatorCall, OperatorFault, PlanExpression, PlanInput, PlanInputs as _,
-    UnionArguments, test_streams, test_worker,
+    compare::types::Function, compare::types::FunctionCall, compare::types::PlanExpression,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::UnionArguments, prepare::types::BoundObservationPlace,
+    prepare::types::FrontierPlace, prepare::types::PlanInput, run::interface::PlanInputs as _,
+    run::types::FactRows, run::types::HeldRows, run::types::NodeRows, run::types::NodeTable,
+    test_streams, test_worker,
 };
 use instrumentation::Off;
 use std::cell::Cell;

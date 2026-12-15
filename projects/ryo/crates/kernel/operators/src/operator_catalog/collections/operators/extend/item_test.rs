@@ -7,8 +7,10 @@ use crate::test_tables::Store;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::test_worker::{Context, Work};
 use crate::{
-    ExtendArguments, ExtendedValue, OperatorCall, OperatorFault, OperatorName, PlanConstant,
-    PlanInput, PlanNumber, test_dispatch,
+    compare::types::PlanConstant, compare::types::PlanNumber, operands::types::ExtendedValue,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::ExtendArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    prepare::types::PlanInput, test_dispatch,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

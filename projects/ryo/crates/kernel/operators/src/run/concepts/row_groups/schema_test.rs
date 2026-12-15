@@ -8,8 +8,8 @@ use crate::run::concepts::resources::service as resources;
 use crate::run::concepts::resources::service::first;
 use crate::test_tables::TestTable;
 use crate::{
-    Comparator, FunctionItems, NodeTable, OperatorFault, PlanInput, test_dispatch, test_streams,
-    test_worker,
+    FunctionItems, compare::types::Comparator, operator_catalog::errors::OperatorFault,
+    prepare::types::PlanInput, run::types::NodeTable, test_dispatch, test_streams, test_worker,
 };
 use instrumentation::Off;
 use rustc_hash::FxHasher;

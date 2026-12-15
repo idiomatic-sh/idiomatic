@@ -6,7 +6,9 @@ use crate::prepare::service as prepare;
 use crate::prepare::types::BoundNode;
 use crate::test_tables::{Store, TestReader, TestWriter};
 use crate::{
-    AxisArguments, Direction, ExistsMark, NativeExtent, NodeTable, OperatorCall, OperatorName,
+    operands::types::Direction, operands::types::ExistsMark,
+    operator_catalog::types::AxisArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, run::types::NativeExtent, run::types::NodeTable,
     test_operations, test_worker,
 };
 use instrumentation::{Off, recording::Recorder};

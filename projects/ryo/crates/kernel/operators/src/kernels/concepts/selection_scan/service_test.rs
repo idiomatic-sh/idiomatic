@@ -17,7 +17,7 @@ use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::service as prepare;
 use crate::run::interface::FrameAccess as _;
 use crate::test_tables::{TestTable, TestWriter};
-use crate::{OperatorCall, OperatorName};
+use crate::{operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName};
 use crate::{test_dispatch, test_operations, test_worker};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

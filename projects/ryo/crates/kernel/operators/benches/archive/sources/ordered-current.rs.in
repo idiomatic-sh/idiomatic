@@ -8,7 +8,9 @@ use crate::{
 use instrumentation::Off;
 use ryo_operators::run::interface::WorkerFrameServicePort;
 use ryo_operators::{
-    NodeTable, OperatorCall, OperatorCatalog as _, OperatorCatalogService, OperatorName, PlanInput,
+    OperatorCatalogService, operator_catalog::interface::OperatorCatalog as _,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    prepare::types::PlanInput, run::types::NodeTable,
 };
 use ryo_symbols::intern::{interface::InternServicePort as _, types::Dictionary};
 use ryo_table::stored_read::interface::StoredReadServicePort as _;

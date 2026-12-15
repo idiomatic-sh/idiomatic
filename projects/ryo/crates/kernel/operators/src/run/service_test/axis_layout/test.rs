@@ -6,8 +6,10 @@ use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
-    AxisArguments, Direction, ExistsMark, NoColumnNamedFault, OperatorCall, OperatorFault,
-    PlanInput, SelectItem, SelectedColumns, test_streams, test_worker,
+    operands::types::Direction, operands::types::ExistsMark, operands::types::SelectItem,
+    operands::types::SelectedColumns, operator_catalog::errors::NoColumnNamedFault,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::AxisArguments,
+    operator_catalog::types::OperatorCall, prepare::types::PlanInput, test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;

@@ -29,14 +29,14 @@ pub(crate) enum BoundOperation {
 /// The recipe's constructor belongs to the kernel that prepared it.
 ///
 /// ```compile_fail,E0423
-/// use ryo_operators::PreparedStep;
+/// use ryo_operators::kernels::types::PreparedStep;
 /// fn forged() -> PreparedStep { PreparedStep(todo!()) }
 /// ```
 ///
 /// Borrowing a recipe for a read cannot replace the owner's value.
 ///
 /// ```compile_fail,E0594
-/// use ryo_operators::PreparedStep;
+/// use ryo_operators::kernels::types::PreparedStep;
 /// fn overwrite(view: &PreparedStep, other: PreparedStep) { *view = other; }
 /// ```
 #[derive(Debug)]

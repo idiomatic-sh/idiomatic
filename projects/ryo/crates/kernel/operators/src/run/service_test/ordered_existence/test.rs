@@ -2,8 +2,10 @@
 #![cfg(test)]
 use crate::test_tables::TestTable;
 use crate::{
-    AntijoinArguments, Comparator, OperatorCall, OperatorFault, PlanExpression, PlanInput,
-    RowComparison, cases, test_streams,
+    cases, compare::types::Comparator, compare::types::PlanExpression,
+    compare::types::RowComparison, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,
+    prepare::types::PlanInput, test_streams,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

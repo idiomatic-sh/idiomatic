@@ -6,7 +6,9 @@ use crate::run::interface::FrameAccess as _;
 use crate::run::types::{PreparedShapeId, WriterSlot};
 use crate::test_tables::TestTable;
 use crate::{
-    NativeExtent, NodeTable, OperatorFault, OperatorName, TreeForm, test_operations, test_worker,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName,
+    prepare::types::TreeForm, run::types::NativeExtent, run::types::NodeTable, test_operations,
+    test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

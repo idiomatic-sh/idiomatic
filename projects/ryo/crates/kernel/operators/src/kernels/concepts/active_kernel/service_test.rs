@@ -3,7 +3,11 @@ use super::interface::{ActiveKernelFactory, ActiveKernelServicePort};
 use crate::kernels::service_test;
 use crate::run::interface::FrameAccess as _;
 use crate::test_tables::{Store, TestTable};
-use crate::{KernelRun, NodeTable, OperatorFault, PlanInput, PreparedStep, test_worker};
+use crate::{
+    kernels::types::KernelRun, kernels::types::PreparedStep,
+    operator_catalog::errors::OperatorFault, prepare::types::PlanInput, run::types::NodeTable,
+    test_worker,
+};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use std::cell::OnceCell;

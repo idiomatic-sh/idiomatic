@@ -1,9 +1,9 @@
 //! Operations for intersection calls.
-use crate::OperatorFault;
 use crate::kernels::concepts::intersection_kernel::interface::IntersectionKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::columns::schema::StepShape;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SetArguments;
 use instrumentation::Instruments as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};

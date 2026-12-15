@@ -7,9 +7,14 @@ use instrumentation::Off;
 use ryo_operators as ops;
 use ryo_operators::run::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
-    Comparator, CountMark, CyclesArguments, EdgeArguments, EdgeKeys, ExpressionColumn, NodeTable,
-    OperatorCall, OrderedDfsArguments, PlanExpression, PlanInput, ProbeMark, RowComparison,
-    RowCondition, SelectArguments, SelectedColumns, SourceAlias, StepInputs, WorklistArguments,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanExpression,
+    compare::types::RowComparison, compare::types::SourceAlias, operands::types::CountMark,
+    operands::types::EdgeKeys, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectedColumns, operands::types::StepInputs,
+    operator_catalog::types::CyclesArguments, operator_catalog::types::EdgeArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OrderedDfsArguments,
+    operator_catalog::types::SelectArguments, operator_catalog::types::WorklistArguments,
+    prepare::types::PlanInput, run::types::NodeTable,
 };
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
@@ -232,22 +237,22 @@ fn seeded_join() -> (OperatorCall, OperatorCall) {
     });
     let select = OperatorCall::Select(SelectArguments {
         sources: vec![
-            ops::SelectSource {
+            ops::operands::types::SelectSource {
                 alias: alias("roots"),
                 step: 0.into(),
             },
-            ops::SelectSource {
+            ops::operands::types::SelectSource {
                 alias: alias("reach"),
                 step: 1.into(),
             },
         ],
         columns: SelectedColumns::Items(
             vec![
-                ops::SelectItem {
+                ops::operands::types::SelectItem {
                     name: row_allocations::name("root"),
                     value: column("roots", "root"),
                 },
-                ops::SelectItem {
+                ops::operands::types::SelectItem {
                     name: row_allocations::name("reached"),
                     value: column("reach", "to"),
                 },

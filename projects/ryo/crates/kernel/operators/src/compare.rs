@@ -1,6 +1,6 @@
 //! Binds scalar predicates to worker resources and evaluates them against typed cells.
 /// Registered scalar function implementations.
-pub(crate) mod collections;
+pub mod collections;
 pub(crate) mod constants;
 pub mod interface;
 pub(crate) mod schema;

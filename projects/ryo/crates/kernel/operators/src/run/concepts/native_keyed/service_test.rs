@@ -2,9 +2,13 @@
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::TestTable;
 use crate::{
-    Comparator, CountMark, ExpressionColumn, ExpressionPair, NativeExtent, NodeTable, OperatorCall,
-    OperatorFault, PlanConstant, PlanExpression, PlanInput, ProbeMark, RowComparison, RowCondition,
-    SelectArguments, SelectSource, SelectedColumns, SourceAlias, TreeForm, TreeInput,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::ExpressionPair,
+    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
+    compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
+    operands::types::RowCondition, operands::types::SelectSource, operands::types::SelectedColumns,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::SelectArguments, prepare::types::PlanInput, prepare::types::TreeForm,
+    prepare::types::TreeInput, run::types::NativeExtent, run::types::NodeTable,
     test_worker as builder,
 };
 use instrumentation::Off;
@@ -194,9 +198,9 @@ fn native_join(
     let _completed = writer.finished();
     work.input.extent = extent;
     work.input.text_policy = vec![
-        crate::TextCarriage::Omitted,
-        crate::TextCarriage::Omitted,
-        crate::TextCarriage::Carries,
+        crate::run::types::TextCarriage::Omitted,
+        crate::run::types::TextCarriage::Omitted,
+        crate::run::types::TextCarriage::Carries,
     ];
     match builder::execute(&mut work)? {
         NodeTable::Materialized(result) => Ok(result.rows_as_words()),
@@ -668,7 +672,7 @@ fn base_wrapped_tree_select_uses_bucket_without_materializing_base() {
     // Node 0 (Base) MUST NOT have been materialized!
     assert!(matches!(
         work.worker.rows(0.into()),
-        crate::NodeRows::Absent
+        crate::run::types::NodeRows::Absent
     ));
     let snap = recorder.snapshot().expect("recorded");
     let pts = &snap.threads[&std::thread::current().id()].points;
@@ -727,7 +731,7 @@ fn base_wrapped_tree_partner_join_fires_without_materializing_base() {
     assert_eq!(result.rows_as_words(), vec![vec![1, 1, 2], vec![1, 1, 3]]);
     assert!(matches!(
         work.worker.rows(0.into()),
-        crate::NodeRows::Absent
+        crate::run::types::NodeRows::Absent
     ));
     let snap = recorder.snapshot().expect("recorded");
     let pts = &snap.threads[&std::thread::current().id()].points;
@@ -822,7 +826,7 @@ fn folded_28_leaf_or_over_base_tree_triggers_select_bucket() {
     );
     assert!(matches!(
         work.worker.rows(0.into()),
-        crate::NodeRows::Absent
+        crate::run::types::NodeRows::Absent
     ));
     let snap = recorder.snapshot().expect("recorded");
     let pts = &snap.threads[&std::thread::current().id()].points;

@@ -5,8 +5,10 @@ use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::{PORTS, PortCall, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
-    EdgeArguments, EdgeKeys, NodeTable, OperatorCall, OperatorFault, PlanInput, StepInputs,
-    WorklistArguments, test_worker,
+    operands::types::EdgeKeys, operands::types::StepInputs,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::EdgeArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::WorklistArguments,
+    prepare::types::PlanInput, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;

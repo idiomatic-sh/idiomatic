@@ -6,7 +6,9 @@ use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{
-    CyclesArguments, NodeTable, OperatorCall, OperatorFault, OperatorName, PlanInput, test_worker,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::CyclesArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    prepare::types::PlanInput, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::table::schema::Shape;

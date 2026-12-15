@@ -4,7 +4,7 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{Inpu
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort as _;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable, TestWriter};
-use crate::{AsOfBound, OutputColumn, Side};
+use crate::{operands::types::AsOfBound, operands::types::OutputColumn, operands::types::Side};
 use instrumentation::Off;
 use rustc_hash::FxHasher;
 use ryo_symbols::intern::interface::InternServicePort as _;

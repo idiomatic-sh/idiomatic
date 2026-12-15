@@ -3,7 +3,7 @@ use super::{
     service,
     types::{LogicalNode, PlanInputList, StepScope, SubjectScope},
 };
-use crate::OperatorCall;
+use crate::operator_catalog::types::OperatorCall;
 
 #[test]
 fn sparse_rules_keep_their_node_and_column_ordinals() {

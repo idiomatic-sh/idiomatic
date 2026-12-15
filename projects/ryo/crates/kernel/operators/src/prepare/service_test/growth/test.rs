@@ -3,9 +3,13 @@
 use crate::prepare::service;
 use crate::prepare::service::PrepareService;
 use crate::{
-    Comparator, CountMark, ExpressionColumn, LogicalNode, OperatorCall, PlanExpression, PlanInput,
-    PlanInputList, Prepare as _, ProbeMark, RowComparison, RowCondition, SelectArguments,
-    SelectSource, SelectedColumns, SourceAlias, StepScope, test_worker,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanExpression,
+    compare::types::RowComparison, compare::types::SourceAlias, operands::types::CountMark,
+    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectSource,
+    operands::types::SelectedColumns, operator_catalog::types::OperatorCall,
+    operator_catalog::types::SelectArguments, prepare::interface::Prepare as _,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::StepScope, test_worker,
 };
 use instrumentation::Off;
 use ryo_replay::Elapsed;

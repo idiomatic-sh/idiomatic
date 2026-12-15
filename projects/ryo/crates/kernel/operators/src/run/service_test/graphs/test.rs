@@ -8,10 +8,14 @@ use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
-    Comparator, CountMark, EdgeArguments, EdgeKeys, ExpressionColumn, ExpressionPair, Function,
-    FunctionCall, NodeTable, OperatorCall, OperatorFault, PlanExpression, PlanInput, ProbeMark,
-    RowComparison, RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
-    SourceAlias, test_worker,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::ExpressionPair,
+    compare::types::Function, compare::types::FunctionCall, compare::types::PlanExpression,
+    compare::types::RowComparison, compare::types::SourceAlias, operands::types::CountMark,
+    operands::types::EdgeKeys, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectItem, operands::types::SelectSource, operands::types::SelectedColumns,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::EdgeArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::SelectArguments,
+    prepare::types::PlanInput, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;

@@ -7,10 +7,13 @@ use crate::prepare::service;
 use crate::run::interface::FrameAccess as _;
 use crate::test_tables::TestTable;
 use crate::{
-    KernelRun, LogicalNode, NoColumnNamedFault, NodeTable, OperatorCall, OperatorCatalog as _,
-    OperatorCatalogService, OperatorFault, OperatorItems, OperatorName, OrderArguments, PlanInput,
-    PlanInputList, Prepare as _, PrepareService, StepScope, cases, test_dispatch, test_streams,
-    test_worker,
+    OperatorCatalogService, OperatorItems, PrepareService, cases, kernels::types::KernelRun,
+    operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
+    operator_catalog::interface::OperatorCatalog as _, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::OrderArguments,
+    prepare::interface::Prepare as _, prepare::types::LogicalNode, prepare::types::PlanInput,
+    prepare::types::PlanInputList, prepare::types::StepScope, run::types::NodeTable, test_dispatch,
+    test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -209,10 +212,10 @@ fn positions_of_a_partition_stay_in_source_order() {
     let order = OperatorCall::Order(OrderArguments {
         from: 0.into(),
         keys: vec!["0".to_owned().into()],
-        by: vec![crate::OrderComparison {
+        by: vec![crate::operands::types::OrderComparison {
             column: "1".to_owned().into(),
-            kind: crate::OrderKind::Number,
-            direction: crate::SortDirection::Ascending,
+            kind: crate::operands::types::OrderKind::Number,
+            direction: crate::operands::types::SortDirection::Ascending,
         }],
         position: "1".to_owned().into(),
         rank: "rank".to_owned().into(),

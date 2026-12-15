@@ -1,8 +1,8 @@
 //! Construct each worker graph without allocating heap storage.
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
-use ryo_operators::SnapshotServicePort as _;
 use ryo_operators::prefix::interface::PrefixServicePort as _;
+use ryo_operators::prepare::concepts::snapshot::interface::SnapshotServicePort as _;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::Presence;

@@ -3,8 +3,10 @@ use instrumentation::Off;
 use ryo_operators as ops;
 use ryo_operators::prepare::service as plan;
 use ryo_operators::{
-    Demand, LogicalNode, OperatorCall, PlanInput, PlanInputList, Prepare as _, PrepareService,
-    ProjectArguments, StepScope,
+    PrepareService, operator_catalog::types::OperatorCall,
+    operator_catalog::types::ProjectArguments, prepare::interface::Prepare as _,
+    prepare::types::Demand, prepare::types::LogicalNode, prepare::types::PlanInput,
+    prepare::types::PlanInputList, prepare::types::StepScope,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -56,7 +58,10 @@ fn missing_relation_refuses_its_consumers_without_losing_an_independent_rule() {
     assert_eq!(refused.len(), 2_usize);
     for (actual, rule) in refused.iter().zip([7_u32, 31]) {
         assert_eq!(actual.rule, rule.into());
-        assert!(matches!(actual.fault, ops::OperatorFault::MissingInput));
+        assert!(matches!(
+            actual.fault,
+            ops::operator_catalog::errors::OperatorFault::MissingInput
+        ));
         assert!(plan::rule_demands(&bound, actual.rule).is_empty());
     }
     for demands in [plan::rule_demands(&bound, 19.into()), plan::demands(&bound)] {

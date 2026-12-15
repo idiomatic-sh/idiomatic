@@ -5,7 +5,7 @@ use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServ
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::types::WriterSlot;
 use crate::test_tables::{PORTS, PortCall, Store};
-use crate::{FileBuffers, OperatorFault};
+use crate::{operator_catalog::errors::OperatorFault, run::types::FileBuffers};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;

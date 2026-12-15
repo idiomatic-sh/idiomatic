@@ -7,7 +7,11 @@ use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServiceP
 use crate::compare::types::{
     ExpressionColumn, Function, FunctionCall, PlanConstant, PlanExpression, Scalar, SourceAlias,
 };
-use crate::{CountMark, OperatorFault, ProbeMark, RowCondition, SelectArguments, SelectedColumns};
+use crate::{
+    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectedColumns, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::SelectArguments,
+};
 use instrumentation::Off;
 use ryo_symbols::intern::{interface::InternServicePort as _, types::Dictionary};
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};

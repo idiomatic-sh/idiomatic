@@ -7,7 +7,9 @@ use crate::kernels::concepts::partitions::schema::Partitions;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
-use crate::{NoColumnNamedFault, OperatorFault, cases};
+use crate::{
+    cases, operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
+};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;

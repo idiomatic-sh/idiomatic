@@ -1,7 +1,11 @@
 //! Complete-row membership with repeated keys and encounter-order output.
 use crate::cases::Recipe;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
-use crate::{OperatorCall, OperatorFault, OperatorName, SetArguments, StepInputs};
+use crate::{
+    operands::types::StepInputs, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::SetArguments,
+};
 #[test]
 fn difference_case_table() -> Result<(), OperatorFault> {
     let arguments = SetArguments {

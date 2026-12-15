@@ -2,7 +2,7 @@
 #![cfg(test)]
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams::{all_selected, node, output, relation};
-use crate::{NodeRows, NodeTable, test_streams};
+use crate::{run::types::NodeRows, run::types::NodeTable, test_streams};
 use instrumentation::Off;
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/held_rows/engine_uses/test.rs";

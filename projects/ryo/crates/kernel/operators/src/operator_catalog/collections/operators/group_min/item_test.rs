@@ -1,6 +1,9 @@
 //! Signed group order with stable ties, repeated rows and independent partitions.
 use crate::cases::Recipe;
-use crate::{GroupOrderArguments, OperatorCall, OperatorName};
+use crate::{
+    operator_catalog::types::GroupOrderArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName,
+};
 
 #[test]
 fn minimum_keeps_all_signed_ties_in_input_order() {

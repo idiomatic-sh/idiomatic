@@ -2,9 +2,13 @@
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::{Inputs, Work};
 use crate::{
-    CountedRows, FileBuffers, FunctionItems, GroupCountArguments, NodeTable, OperatorCall,
-    OperatorFault, PlanInput, PlanInputs, PlanNodeId, PreparedProgram, Resources, ScalarFamily,
-    StopAnswer, Stops, UnionArguments,
+    FunctionItems, compare::collections::functions::interface::ScalarFamily,
+    operands::types::CountedRows, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::GroupCountArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::UnionArguments, prepare::types::PlanInput,
+    prepare::types::PreparedProgram, run::interface::PlanInputs, run::interface::Resources,
+    run::types::FileBuffers, run::types::NodeTable, steps::types::PlanNodeId,
+    stops::interface::Stops, stops::types::StopAnswer,
 };
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};

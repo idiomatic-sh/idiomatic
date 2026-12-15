@@ -4,7 +4,10 @@ use super::interface::PrefixPatternsServicePort as _;
 use super::service;
 use super::service::output_determines_all_regs;
 use crate::prepare::concepts::prefix::types::{PrefixOutCol, PrefixPhysicalCol, PrefixReg};
-use crate::{OperatorCall, PlanInput, PrepareService, TreeForm, TreeInput, UnionArguments};
+use crate::{
+    PrepareService, operator_catalog::types::OperatorCall, operator_catalog::types::UnionArguments,
+    prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
+};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::catalog::types::Relation;

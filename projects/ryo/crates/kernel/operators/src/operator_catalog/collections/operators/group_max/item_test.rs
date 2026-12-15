@@ -1,7 +1,10 @@
 //! Signed group order with stable ties, repeated rows and independent partitions.
 use crate::cases::Recipe;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
-use crate::{GroupOrderArguments, OperatorCall, OperatorName};
+use crate::{
+    operator_catalog::types::GroupOrderArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName,
+};
 
 #[test]
 fn maximum_keeps_all_signed_ties_in_input_order() {
@@ -13,7 +16,7 @@ fn maximum_keeps_all_signed_ties_in_input_order() {
     };
     assert_eq!(
         super::factory::new(&arguments).inputs(),
-        crate::StepInputs(vec![0.into()])
+        crate::operands::types::StepInputs(vec![0.into()])
     );
     let call = OperatorCall::GroupMax(arguments);
     let rows: &[&[u64]] = &[

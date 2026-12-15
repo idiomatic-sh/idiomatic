@@ -13,7 +13,9 @@ use crate::run::interface::{FrameAccess as _, RunServicePort};
 use crate::test_tables::Store;
 use crate::test_worker::Work;
 use crate::{
-    FileBuffers, NativeExtent, NodeTable, OperatorCall, OperatorFault, PlanInput, TextCarriage,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    prepare::types::PlanInput, run::types::FileBuffers, run::types::NativeExtent,
+    run::types::NodeTable, run::types::TextCarriage,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

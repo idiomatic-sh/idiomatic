@@ -1,7 +1,7 @@
 //! Original named span contracts, executed through the destination’s column writer.
 use crate::cases::Recipe;
 use crate::test_tables::{TestTable, TestWriter};
-use crate::{OperatorFault, OperatorName};
+use crate::{operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName};
 use Cell::{Number as number, Span as span};
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};

@@ -16,7 +16,11 @@ use crate::stops::service::StopsService;
 use crate::test_streams::all_selected;
 use crate::test_tables::Store;
 use crate::worker_write::interface::WorkerWriteServicePort as _;
-use crate::{NodeRows, OperatorCall, OperatorFault, PlanInput, ProjectArguments, UnionArguments};
+use crate::{
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::ProjectArguments, operator_catalog::types::UnionArguments,
+    prepare::types::PlanInput, run::types::NodeRows,
+};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort;

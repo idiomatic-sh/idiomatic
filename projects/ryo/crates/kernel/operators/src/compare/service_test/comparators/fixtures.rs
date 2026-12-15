@@ -1,6 +1,8 @@
 //! Shared worker fixture for comparator unit tests.
 use crate::{
-    CapturePath, OpenFileBytes, OperatorFault, RenderOutcome, RenderRequest, RenderRows, Resources,
+    operator_catalog::errors::OperatorFault, run::interface::RenderRows, run::interface::Resources,
+    run::types::CapturePath, run::types::OpenFileBytes, run::types::RenderOutcome,
+    run::types::RenderRequest,
 };
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;

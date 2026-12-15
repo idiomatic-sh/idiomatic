@@ -6,16 +6,20 @@ use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use divan::Bencher;
 use instrumentation::{Instruments, MeasurementCount, Off};
-use op::OperatorCatalog as _;
+use op::operator_catalog::interface::OperatorCatalog as _;
 use ryo_operators as op;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::{RunServicePort, WorkerFrameServicePort as _};
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
-    CountMark, ExpressionPair, FunctionItems, NativeExtent, NodeTable, OperatorCall,
-    OperatorCatalogService, OperatorFault, OperatorItems, OperatorName, PlanConstant,
-    PlanExpression, PlanInput, ProbeMark, RowCondition, SelectArguments, SelectedColumns,
-    SourceAlias, StopsService, TreeForm, TreeInput,
+    FunctionItems, OperatorCatalogService, OperatorItems, StopsService,
+    compare::types::ExpressionPair, compare::types::PlanConstant, compare::types::PlanExpression,
+    compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
+    operands::types::RowCondition, operands::types::SelectedColumns,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::SelectArguments,
+    prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
+    run::types::NativeExtent, run::types::NodeTable,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
@@ -382,7 +386,7 @@ macro_rules! worker_case {
         impl WorkerCase for $case {
             const OPERATION: OperationId = OperationId::new($operation);
             $(const POINT: Option<&'static str> = Some($point);)?
-            const KIND: op::OperatorName = op::OperatorName::$kind;
+            const KIND: op::operator_catalog::types::OperatorName = op::operator_catalog::types::OperatorName::$kind;
         }
         $suite.run_with::<HistoricalWorkerReplay<$case>,_>(&Capture::manifest(
             &$directory.join($capture),
@@ -699,7 +703,7 @@ impl<
                 .to_vec(),
         );
         let call = OperatorCall::Select(SelectArguments {
-            sources: vec![op::SelectSource {
+            sources: vec![op::operands::types::SelectSource {
                 step: 0.into(),
                 alias: SourceAlias::Unwritten,
             }],

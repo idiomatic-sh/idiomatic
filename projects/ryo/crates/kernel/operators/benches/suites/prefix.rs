@@ -12,9 +12,12 @@ use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    LogicalNode, NativeExtent, NodeTable, OperatorFault, PlanInput, PlanInputList, PrefixPassInput,
-    Prepare as _, PrepareService, PreparedRestoreFault, SnapshotServicePort, StepScope, TreeForm,
-    TreeInput,
+    PrepareService, operator_catalog::errors::OperatorFault,
+    prepare::concepts::snapshot::interface::SnapshotServicePort,
+    prepare::concepts::snapshot::types::PreparedRestoreFault, prepare::interface::Prepare as _,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::StepScope, prepare::types::TreeForm, prepare::types::TreeInput,
+    run::types::NativeExtent, run::types::NodeTable, run::types::PrefixPassInput,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{

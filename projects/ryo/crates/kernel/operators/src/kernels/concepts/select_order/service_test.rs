@@ -10,8 +10,10 @@ use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
-    Comparator, ExpressionColumn, OperatorCall, PlanConstant, PlanExpression, PlanInput,
-    RowComparison, SourceAlias, TreeForm, TreeInput, test_worker,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanConstant,
+    compare::types::PlanExpression, compare::types::RowComparison, compare::types::SourceAlias,
+    operator_catalog::types::OperatorCall, prepare::types::PlanInput, prepare::types::TreeForm,
+    prepare::types::TreeInput, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

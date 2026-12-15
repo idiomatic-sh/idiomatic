@@ -12,10 +12,14 @@ use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
-    Comparator, CountMark, ExpressionColumn, ExpressionPair, NativeExtent, NodeTable, OperatorCall,
-    PlanConstant, PlanExpression, PlanInput, ProbeMark, ProjectArguments, Resources, RowComparison,
-    RowCondition, SelectArguments, SelectSource, SelectedColumns, SourceAlias, StepScope,
-    StopAnswer, TreeInput, test_worker as worker,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::ExpressionPair,
+    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
+    compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
+    operands::types::RowCondition, operands::types::SelectSource, operands::types::SelectedColumns,
+    operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
+    operator_catalog::types::SelectArguments, prepare::types::PlanInput, prepare::types::StepScope,
+    prepare::types::TreeInput, run::interface::Resources, run::types::NativeExtent,
+    run::types::NodeTable, stops::types::StopAnswer, test_worker as worker,
 };
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
@@ -196,7 +200,7 @@ fn general_file_domain_does_not_falsely_reject_foreign_or_absent_file_rows() {
             },
         ],
         columns: SelectedColumns::Items(
-            vec![crate::SelectItem {
+            vec![crate::operands::types::SelectItem {
                 name: "id".to_owned().into(),
                 value: PlanExpression::Column(ExpressionColumn {
                     alias: SourceAlias::Written("l".to_owned().into()),
@@ -420,7 +424,7 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
     work_runtime.input.grammar_kinds =
         TestTable::vocabulary([u64::from(u32::from(present_id)).into()]);
     work_runtime.context.bytes = b"other_word".to_vec();
-    work_runtime.input.text_policy = vec![crate::TextCarriage::Carries];
+    work_runtime.input.text_policy = vec![crate::run::types::TextCarriage::Carries];
     let write = work_runtime.input.tree.writer(1.into());
     write.enter_node(0.into(), 0.into(), 0.into());
     write.leave_node(10.into());

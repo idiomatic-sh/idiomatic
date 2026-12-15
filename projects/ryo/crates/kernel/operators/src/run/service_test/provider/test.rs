@@ -5,8 +5,10 @@ use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::TestTable;
 use crate::{
-    AntijoinArguments, NodeTable, OperatorCall, OperatorFault, PlanInput, SetArguments, StepInputs,
-    UnionArguments, test_streams,
+    operands::types::StepInputs, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::SetArguments, operator_catalog::types::UnionArguments,
+    prepare::types::PlanInput, run::types::NodeTable, test_streams,
 };
 use instrumentation::Off;
 use ryo_table::table::schema::Shape;

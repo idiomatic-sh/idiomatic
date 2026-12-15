@@ -2,7 +2,10 @@
 #![cfg(test)]
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams::node;
-use crate::{NodeRows, OperatorCall as Call, PlanInput, UnionArguments, test_feeds, test_streams};
+use crate::{
+    operator_catalog::types::OperatorCall as Call, operator_catalog::types::UnionArguments,
+    prepare::types::PlanInput, run::types::NodeRows, test_feeds, test_streams,
+};
 use instrumentation::recording::Recorder;
 
 const SOURCE: &str =
@@ -72,10 +75,16 @@ fn succeeds() {
         fed.push(after.0 - before.0);
         match i {
             16 => assert!(
-                matches!(&got,Err(crate::OperatorFault::NoColumnNamed(detail)) if detail.name.as_ref()=="parent")
+                matches!(&got,Err(crate::operator_catalog::errors::OperatorFault::NoColumnNamed(detail)) if detail.name.as_ref()=="parent")
             ),
-            18 | 23 => assert!(matches!(got, Err(crate::OperatorFault::ShapeMismatch))),
-            21 => assert!(matches!(got, Err(crate::OperatorFault::Unbound))),
+            18 | 23 => assert!(matches!(
+                got,
+                Err(crate::operator_catalog::errors::OperatorFault::ShapeMismatch)
+            )),
+            21 => assert!(matches!(
+                got,
+                Err(crate::operator_catalog::errors::OperatorFault::Unbound)
+            )),
             _ => {
                 assert!(got.is_ok(), "unexpected refusal for node {i}: {got:?}");
             }

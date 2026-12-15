@@ -3,8 +3,11 @@
 use crate::test_streams::{number, relation};
 use crate::test_tables::TestTable;
 use crate::{
-    Function, FunctionCall, NativeExtent, NodeTable, OperatorCall, OperatorFault, PlanConstant,
-    PlanExpression, PlanInput, Resources as _, TreeForm, TreeInput, test_streams,
+    compare::types::Function, compare::types::FunctionCall, compare::types::PlanConstant,
+    compare::types::PlanExpression, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, prepare::types::PlanInput, prepare::types::TreeForm,
+    prepare::types::TreeInput, run::interface::Resources as _, run::types::NativeExtent,
+    run::types::NodeTable, test_streams,
 };
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
@@ -310,10 +313,10 @@ fn tokens_are_split_after_the_native_tree_is_read() {
             u64::from(u32::from(w.context.intern_word(kind.as_bytes().into()))).into()
         }));
     w.input.text_policy = vec![
-        crate::TextCarriage::Omitted,
-        crate::TextCarriage::Omitted,
-        crate::TextCarriage::Carries,
-        crate::TextCarriage::Omitted,
+        crate::run::types::TextCarriage::Omitted,
+        crate::run::types::TextCarriage::Omitted,
+        crate::run::types::TextCarriage::Carries,
+        crate::run::types::TextCarriage::Omitted,
     ];
     let writer = w.input.tree.writer(5_101.into());
     writer.enter_node(1.into(), 0.into(), 0.into());

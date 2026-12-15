@@ -3,7 +3,10 @@ use super::types::{Input, Pairing};
 use crate::cases::Recipe;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
-use crate::{OperatorFault, OperatorName, OutputColumn, Side};
+use crate::{
+    operands::types::OutputColumn, operands::types::Side, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorName,
+};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;

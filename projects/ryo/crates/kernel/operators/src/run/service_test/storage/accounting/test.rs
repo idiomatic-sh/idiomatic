@@ -7,9 +7,12 @@ use crate::test_streams::{column, literal};
 use crate::test_tables::{PORTS, PortCall, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
-    Function, FunctionCall, LogicalNode, NodeTable, OperatorCall, OperatorFault, PlanExpression,
-    PlanInput, PlanInputList, Prepare as _, PrepareService, Resources as _, StepScope,
-    UnionArguments, cases, test_streams, test_worker,
+    PrepareService, cases, compare::types::Function, compare::types::FunctionCall,
+    compare::types::PlanExpression, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::UnionArguments,
+    prepare::interface::Prepare as _, prepare::types::LogicalNode, prepare::types::PlanInput,
+    prepare::types::PlanInputList, prepare::types::StepScope, run::interface::Resources as _,
+    run::types::NodeTable, test_streams, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

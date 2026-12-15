@@ -4,7 +4,7 @@ use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::collections::operators::ordered_match::item_test::outcomes;
 use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
 use crate::test_tables::{TestTable, TestWriter};
-use crate::{AsOfBound, OperatorFault};
+use crate::{operands::types::AsOfBound, operator_catalog::errors::OperatorFault};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;

@@ -13,8 +13,11 @@ use crate::test_dispatch::Proceed;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
-    Comparator, FileBuffers, NativeExtent, NodeTable, OperatorCall, OperatorFault, PlanExpression,
-    PlanInput, RowComparison, TreeForm, TreeInput, UnionArguments, cases, test_dispatch,
+    cases, compare::types::Comparator, compare::types::PlanExpression,
+    compare::types::RowComparison, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::UnionArguments,
+    prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
+    run::types::FileBuffers, run::types::NativeExtent, run::types::NodeTable, test_dispatch,
     test_streams, test_worker as builder, test_worker,
 };
 use instrumentation::Off;

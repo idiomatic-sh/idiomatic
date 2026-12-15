@@ -1,6 +1,9 @@
 //! Observe the operation through its real file-worker and store ports.
 use crate::cases::Recipe;
-use crate::{OperatorCall, OperatorFault, OperatorName, RenderSyntaxArguments};
+use crate::{
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::RenderSyntaxArguments,
+};
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
 

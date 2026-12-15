@@ -16,8 +16,10 @@ use crate::scalar_match::interface::ScalarMatchServicePort as _;
 use crate::test_tables::TestCursor;
 use crate::test_worker::Context;
 use crate::{
-    CompareService, CompareServicePort as _, Function, FunctionItems, OperatorFault,
-    PredicateOutcome, ScalarSelectionServicePort,
+    CompareService, FunctionItems,
+    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
+    compare::interface::CompareServicePort as _, compare::types::Function,
+    compare::types::PredicateOutcome, operator_catalog::errors::OperatorFault,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

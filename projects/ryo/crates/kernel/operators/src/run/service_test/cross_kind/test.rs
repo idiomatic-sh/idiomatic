@@ -4,8 +4,11 @@ use crate::run::interface::RunServicePort as _;
 use crate::test_observed::{Observed, Supply};
 use crate::test_streams::number;
 use crate::{
-    AntijoinArguments, CountedRows, GroupCountArguments, OperatorCall, OperatorFault, PlanInput,
-    SelectItem, SelectedColumns, SetArguments, StepInputs, UnionArguments, test_streams,
+    operands::types::CountedRows, operands::types::SelectItem, operands::types::SelectedColumns,
+    operands::types::StepInputs, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::AntijoinArguments, operator_catalog::types::GroupCountArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::SetArguments,
+    operator_catalog::types::UnionArguments, prepare::types::PlanInput, test_streams,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

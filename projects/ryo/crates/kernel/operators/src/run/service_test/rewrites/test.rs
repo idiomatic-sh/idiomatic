@@ -2,8 +2,10 @@
 #![cfg(test)]
 use crate::test_tables::TestTable;
 use crate::{
-    AntijoinArguments, Comparator, ExpressionPair, Function, FunctionCall, OperatorCall,
-    OperatorFault, PlanExpression, PlanInput, RowComparison, cases, test_probes,
+    cases, compare::types::Comparator, compare::types::ExpressionPair, compare::types::Function,
+    compare::types::FunctionCall, compare::types::PlanExpression, compare::types::RowComparison,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
+    operator_catalog::types::OperatorCall, prepare::types::PlanInput, test_probes,
     test_streams as streams, test_worker,
 };
 use instrumentation::Off;

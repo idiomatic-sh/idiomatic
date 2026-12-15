@@ -2,7 +2,9 @@
 use crate::fixtures;
 use crate::fixtures::Oracle;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
-use ryo_operators::{OperatorCall, OperatorFault};
+use ryo_operators::{
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+};
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };

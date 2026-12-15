@@ -13,9 +13,13 @@ use ryo_operators::compare::service as compare;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    BoundComparison, CompareService, CompareServicePort as _, CountMark, ExpressionColumn,
-    Function, FunctionItems, NodeTable, OperatorCall, OperatorFault, PlanExpression, PlanInput,
-    PredicateOutcome, ProbeMark, RowCondition, SelectArguments, SelectedColumns, SourceAlias,
+    CompareService, FunctionItems, compare::interface::CompareServicePort as _,
+    compare::types::BoundComparison, compare::types::ExpressionColumn, compare::types::Function,
+    compare::types::PlanExpression, compare::types::PredicateOutcome, compare::types::SourceAlias,
+    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectedColumns, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::SelectArguments,
+    prepare::types::PlanInput, run::types::NodeTable,
 };
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -343,13 +347,13 @@ impl<
         let shape = Shape::from(columns);
         let table = TestTable::from_rows(&shape, &[&row]);
         let call = OperatorCall::Select(SelectArguments {
-            sources: vec![op::SelectSource {
+            sources: vec![op::operands::types::SelectSource {
                 step: 0.into(),
                 alias: SourceAlias::Unwritten,
             }],
             columns: SelectedColumns::Items(
-                vec![op::SelectItem {
-                    value: PlanExpression::Call(op::FunctionCall {
+                vec![op::operands::types::SelectItem {
+                    value: PlanExpression::Call(op::compare::types::FunctionCall {
                         function: T::FUNCTION,
                         arguments,
                     }),

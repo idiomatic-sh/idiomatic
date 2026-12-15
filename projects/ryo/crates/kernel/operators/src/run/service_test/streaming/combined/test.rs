@@ -3,9 +3,11 @@
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_streams::number;
 use crate::{
-    ExpressionColumn, ExpressionPair, FactRows, Function, FunctionCall, NodeRows, OperatorCall,
-    PlanExpression, PlanInput, PlanInputs as _, RowCondition, SourceAlias, test_feeds,
-    test_streams,
+    compare::types::ExpressionColumn, compare::types::ExpressionPair, compare::types::Function,
+    compare::types::FunctionCall, compare::types::PlanExpression, compare::types::SourceAlias,
+    operands::types::RowCondition, operator_catalog::types::OperatorCall,
+    prepare::types::PlanInput, run::interface::PlanInputs as _, run::types::FactRows,
+    run::types::NodeRows, test_feeds, test_streams,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

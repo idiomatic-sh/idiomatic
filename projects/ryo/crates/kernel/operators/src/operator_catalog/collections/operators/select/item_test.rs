@@ -2,9 +2,11 @@
 use crate::cases::Recipe;
 use crate::test_tables::TestTable;
 use crate::{
-    Comparator, Function, FunctionCall, OperatorCall, OperatorFault, OperatorName, PlanConstant,
-    PlanExpression, PlanInput, RowComparison, SelectItem, SelectedColumns, test_streams,
-    test_worker,
+    compare::types::Comparator, compare::types::Function, compare::types::FunctionCall,
+    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
+    operands::types::SelectItem, operands::types::SelectedColumns,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, prepare::types::PlanInput, test_streams, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

@@ -10,9 +10,12 @@ use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
-    CountMark, ExpressionColumn, Function, FunctionCall, NodeTable, OperatorCall, PlanConstant,
-    PlanExpression, PlanInput, ProbeMark, Resources as _, RowCondition, SelectArguments,
-    SelectSource, SelectedColumns, SourceAlias, test_worker,
+    compare::types::ExpressionColumn, compare::types::Function, compare::types::FunctionCall,
+    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::SourceAlias,
+    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectSource, operands::types::SelectedColumns,
+    operator_catalog::types::OperatorCall, operator_catalog::types::SelectArguments,
+    prepare::types::PlanInput, run::interface::Resources as _, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;

@@ -12,8 +12,10 @@ use crate::run::types::{NodeRows, NodeTable, RunPhase};
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs};
 use crate::{
-    FunctionItems, NativeExtent, OperatorName, PlanNodeId, Prepare as _, PrepareService,
-    PreparedProgram, Resources as _, StepScope, StopsService, test_operations, test_worker,
+    FunctionItems, PrepareService, StopsService, operator_catalog::types::OperatorName,
+    prepare::interface::Prepare as _, prepare::types::PreparedProgram, prepare::types::StepScope,
+    run::interface::Resources as _, run::types::NativeExtent, steps::types::PlanNodeId,
+    test_operations, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -34,7 +36,7 @@ fn evaluates_demanded_node_and_records_step_counts() {
     assert_eq!(
         node_lifetime(
             bound,
-            &RunPhase::AfterLastFile(crate::AdmittedSubjects(&[]))
+            &RunPhase::AfterLastFile(crate::run::types::AdmittedSubjects(&[]))
         ),
         StepScope::CrossFile
     );

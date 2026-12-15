@@ -9,8 +9,9 @@ use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::test_worker::Context;
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, OperatorName, ProjectArguments, RunPhase,
-    test_operations, test_worker,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
+    run::types::NodeTable, run::types::RunPhase, test_operations, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

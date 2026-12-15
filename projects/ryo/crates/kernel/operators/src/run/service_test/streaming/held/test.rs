@@ -6,8 +6,10 @@ use crate::test_streams::{node, relation};
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
-    AntijoinArguments, NodeRows, NodeTable, OperatorCall, OperatorFault, PlanInput, UnionArguments,
-    test_streams, test_worker,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::UnionArguments,
+    prepare::types::PlanInput, run::types::NodeRows, run::types::NodeTable, test_streams,
+    test_worker,
 };
 use instrumentation::Off;
 use ryo_table::table::schema::Shape;

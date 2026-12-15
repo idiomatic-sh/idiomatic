@@ -2,9 +2,11 @@
 use super::errors::OperatorFault;
 use super::service::OperatorCatalogService;
 use crate::{
-    InvalidPatternFault, NoColumnNamedFault, OperatorCall, OperatorCatalog as _, OperatorItems,
-    OperatorLookup, OperatorName, SetArguments, StepInputs, UnsupportedRenderFault,
-    WorklistArguments,
+    OperatorItems, operands::types::StepInputs, operator_catalog::errors::InvalidPatternFault,
+    operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::UnsupportedRenderFault,
+    operator_catalog::interface::OperatorCatalog as _, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorLookup, operator_catalog::types::OperatorName,
+    operator_catalog::types::SetArguments, operator_catalog::types::WorklistArguments,
 };
 use CellKind::{File, Node, Number};
 use instrumentation::Off;

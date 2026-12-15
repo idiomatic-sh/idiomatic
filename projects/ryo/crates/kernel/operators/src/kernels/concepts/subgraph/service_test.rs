@@ -14,9 +14,12 @@ use crate::run::interface::FrameAccess as _;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::TestTable;
 use crate::{
-    Comparator, CountMark, ExpressionColumn, NodeTable, OperatorCall, OperatorName, PlanExpression,
-    PlanNumber, ProbeMark, RowComparison, RowCondition, SelectArguments, SelectSource,
-    SelectedColumns, SourceAlias, test_operations, test_worker,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanExpression,
+    compare::types::PlanNumber, compare::types::RowComparison, compare::types::SourceAlias,
+    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectSource, operands::types::SelectedColumns,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::SelectArguments, run::types::NodeTable, test_operations, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -235,7 +238,7 @@ fn restrict_source_preserves_order_and_distinguishes_empty_skipped_and_missing()
     };
     assert!(matches!(
         restrict(&missing, &keys, data),
-        Err(crate::OperatorFault::MissingInput)
+        Err(crate::operator_catalog::errors::OperatorFault::MissingInput)
     ));
     let snapshot = kit.snapshot().expect("all restriction decisions close");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::subgraph::service::restrict_source"];

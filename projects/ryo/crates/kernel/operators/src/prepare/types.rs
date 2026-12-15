@@ -367,7 +367,7 @@ pub(crate) struct OwnedLogicalGraph {
 pub struct BorrowedPlanLists<'p>(pub(crate) Vec<Vec<PlanInput<'p>>>);
 
 /// Owned snapshot of a [`LogicalProgram`] allowing callers to compact or drop the source `Plan`
-/// before invoking [`crate::Prepare::prepare`].
+/// before invoking [`crate::prepare::interface::Prepare::prepare`].
 #[derive(Debug)]
 pub struct OwnedLogicalProgram(pub(crate) OwnedLogicalGraph);
 
@@ -409,7 +409,7 @@ pub(crate) struct LogicalGraph<'p> {
 /// Only preparation can construct the graph and its validated metadata.
 ///
 /// ```compile_fail,E0423
-/// use ryo_operators::PreparedProgram;
+/// use ryo_operators::prepare::types::PreparedProgram;
 /// fn forged() -> PreparedProgram { PreparedProgram(todo!()) }
 /// ```
 #[derive(Default, Debug)]

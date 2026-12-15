@@ -3,7 +3,10 @@ use super::super::interface::OperatorsItem as _;
 use super::super::ordered_match::item_test;
 use super::super::ordered_match::types::Pairing;
 use crate::cases::Recipe;
-use crate::{AsOfArguments, AsOfBound, OperatorName};
+use crate::{
+    operands::types::AsOfBound, operator_catalog::types::AsOfArguments,
+    operator_catalog::types::OperatorName,
+};
 use ryo_table::table::types::CellKind;
 
 #[test]
@@ -118,6 +121,6 @@ fn inputs_preserve_left_and_right_even_when_reversed() {
     };
     assert_eq!(
         super::factory::new(&arguments).inputs(),
-        crate::StepInputs(vec![2.into(), 1.into()])
+        crate::operands::types::StepInputs(vec![2.into(), 1.into()])
     );
 }

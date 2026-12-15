@@ -5,8 +5,9 @@ use crate::compare::concepts::binding::service_test::PureBinder;
 use crate::compare::service::CompareService;
 use crate::compare::types::{Membership, Scalar};
 use crate::{
-    Comparator, CompareServicePort as _, Function, FunctionItems, PlanConstant, PlanExpression,
-    PlanNumber, PredicateOutcome, Resources as _,
+    FunctionItems, compare::interface::CompareServicePort as _, compare::types::Comparator,
+    compare::types::Function, compare::types::PlanConstant, compare::types::PlanExpression,
+    compare::types::PlanNumber, compare::types::PredicateOutcome, run::interface::Resources as _,
 };
 use Cell::{Flag, Text, Whole};
 use Comparator::{Equal, Greater, GreaterOrEqual, Less, NotEqual};
@@ -256,7 +257,7 @@ fn compares_with_the_current_rows_pattern() {
             &[0.into()],
             &mut worker
         ),
-        Err(crate::OperatorFault::InvalidPattern(_))
+        Err(crate::operator_catalog::errors::OperatorFault::InvalidPattern(_))
     );
     crate::cases::check(
         SOURCE,

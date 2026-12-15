@@ -1,9 +1,9 @@
 //! Verify single-row table and cursor trait adapters.
 use super::interface::ColumnsServicePort as _;
 use super::schema::{OpenedColumns, Pick, Row};
-use crate::OperatorFault;
 use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::types::Input;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::test_tables::TestTable;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

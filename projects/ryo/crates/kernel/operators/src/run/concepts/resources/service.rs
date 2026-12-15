@@ -34,13 +34,13 @@ use std::hash::Hasher as _;
 /// ```compile_fail,E0277
 /// use std::{ops::Deref, path::Path, sync::Arc};
 /// fn pointer<T: Deref<Target = Arc<Path>>>() {}
-/// pointer::<ryo_operators::CapturePath>();
+/// pointer::<ryo_operators::run::types::CapturePath>();
 /// ```
 ///
 /// ```compile_fail,E0277
 /// use std::{path::Path, sync::Arc};
 /// fn shared<T: AsRef<Arc<Path>>>() {}
-/// shared::<ryo_operators::CapturePath>();
+/// shared::<ryo_operators::run::types::CapturePath>();
 /// ```
 #[must_use = "the returned path owns the storage used by future captures"]
 pub fn capture_path(path: Arc<Path>) -> CapturePath {

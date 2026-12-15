@@ -5,8 +5,10 @@ use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
-    AntijoinArguments, NativeExtent, NodeTable, OperatorCall, OperatorFault, PlanInput,
-    Resources as _, TextCarriage, TreeForm, TreeInput, test_probes, test_streams,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
+    operator_catalog::types::OperatorCall, prepare::types::PlanInput, prepare::types::TreeForm,
+    prepare::types::TreeInput, run::interface::Resources as _, run::types::NativeExtent,
+    run::types::NodeTable, run::types::TextCarriage, test_probes, test_streams,
     test_worker as builder,
 };
 use instrumentation::Off;

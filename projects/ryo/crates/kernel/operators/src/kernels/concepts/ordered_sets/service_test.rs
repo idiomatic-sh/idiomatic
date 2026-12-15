@@ -20,7 +20,10 @@ use crate::stops::service::StopsService;
 use crate::test_tables::TestTable;
 use crate::test_tables::{PORTS, PortCall, Store};
 use crate::test_worker::{Context, Inputs, Work};
-use crate::{NodeTable, OperatorCall, OperatorFault, OperatorName, test_operations, test_worker};
+use crate::{
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, run::types::NodeTable, test_operations, test_worker,
+};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort;

@@ -4,8 +4,10 @@ use crate::cases::Recipe;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort as _;
 use crate::test_tables::{Store, TestTable};
 use crate::{
-    AntijoinArguments, OperatorCall, OperatorFault, OperatorName, PlanInput, SetArguments,
-    StepInputs, UnionArguments, test_dispatch,
+    operands::types::StepInputs, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::SetArguments,
+    operator_catalog::types::UnionArguments, prepare::types::PlanInput, test_dispatch,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

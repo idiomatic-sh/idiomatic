@@ -5,7 +5,7 @@ pub(crate) mod ends_with;
 pub(crate) mod float_text_gte;
 pub(crate) mod glob_any;
 pub(crate) mod integer_successor;
-pub(crate) mod interface;
+pub mod interface;
 pub(crate) mod kebab;
 pub(crate) mod lower;
 pub(crate) mod matches;

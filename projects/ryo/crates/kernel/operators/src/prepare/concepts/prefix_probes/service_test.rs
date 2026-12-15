@@ -15,8 +15,10 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::{
-    AntijoinArguments, AxisArguments, Direction, ExistsMark, OperatorCall, PlanInput, TreeForm,
-    TreeInput,
+    operands::types::Direction, operands::types::ExistsMark,
+    operator_catalog::types::AntijoinArguments, operator_catalog::types::AxisArguments,
+    operator_catalog::types::OperatorCall, prepare::types::PlanInput, prepare::types::TreeForm,
+    prepare::types::TreeInput,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

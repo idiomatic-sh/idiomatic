@@ -7,7 +7,11 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_probes;
-use crate::{AntijoinArguments, OperatorCall, PlanInput, PrepareService, TreeForm, TreeInput};
+use crate::{
+    PrepareService, operator_catalog::types::AntijoinArguments,
+    operator_catalog::types::OperatorCall, prepare::types::PlanInput, prepare::types::TreeForm,
+    prepare::types::TreeInput,
+};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::catalog::types::Relation;

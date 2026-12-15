@@ -1,8 +1,10 @@
 //! The selected predicate policy must reach real literal and alternative binding.
 use instrumentation::Off;
 use ryo_operators::{
-    CompareService, CompareServicePort, Function, FunctionItems, PredicateOutcome,
-    ScalarSelectionServicePort, compare::service::holds,
+    CompareService, FunctionItems,
+    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
+    compare::interface::CompareServicePort, compare::service::holds, compare::types::Function,
+    compare::types::PredicateOutcome,
 };
 
 /// Use the suffix implementation when an authored query asks for a prefix.
@@ -32,7 +34,7 @@ fn check(service: &impl CompareServicePort, first: PredicateOutcome, last: Predi
         .expect("valid affix");
     assert!(matches!(
         service.bind(Function::Matches, b"[".as_slice().into()),
-        Err(ryo_operators::OperatorFault::InvalidPattern(_))
+        Err(ryo_operators::operator_catalog::errors::OperatorFault::InvalidPattern(_))
     ));
     assert_eq!(holds(&predicate, b"abc".as_slice().into()), first);
     assert_eq!(holds(&predicate, b"cab".as_slice().into()), last);

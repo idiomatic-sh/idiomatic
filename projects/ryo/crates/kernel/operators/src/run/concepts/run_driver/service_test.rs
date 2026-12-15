@@ -4,8 +4,11 @@ use super::interface::RunDriverServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::run::interface::{RunServicePort as _, WorkerFrameServicePort as _};
 use crate::test_tables::Store;
-use crate::{FileBuffers, FunctionItems, StopsService};
-use crate::{NodeTable, OperatorFault, OperatorName, StopAnswer, test_operations, test_worker};
+use crate::{FunctionItems, StopsService, run::types::FileBuffers};
+use crate::{
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName,
+    run::types::NodeTable, stops::types::StopAnswer, test_operations, test_worker,
+};
 use instrumentation::Off;
 use ryo_tree::tree_read::types::Presence;
 use std::sync::Arc;

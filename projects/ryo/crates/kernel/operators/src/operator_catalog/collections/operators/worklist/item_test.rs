@@ -12,7 +12,10 @@ use crate::operator_catalog::concepts::worklist_traversal::schema::{
 };
 use crate::operator_catalog::types::WorklistArguments;
 use crate::test_tables::{Store, TestTable, TestWriter};
-use crate::{OperatorCall, OperatorFault, OperatorName, StepInputs};
+use crate::{
+    operands::types::StepInputs, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;

@@ -7,7 +7,10 @@ use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::prepare::service as prepare;
 use crate::prepare::types::BoundNode;
 use crate::test_tables::{Store, TestTable};
-use crate::{OperatorCall, OperatorFault, OperatorName, test_operations, test_worker};
+use crate::{
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, test_operations, test_worker,
+};
 use instrumentation::Off;
 use ryo_table::table::types::RowHit;
 use std::cell::OnceCell;

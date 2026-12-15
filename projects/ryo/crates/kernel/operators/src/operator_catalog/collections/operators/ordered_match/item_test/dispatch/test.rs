@@ -2,8 +2,10 @@
 #![cfg(test)]
 use crate::test_tables::TestTable;
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, OrderedMatchArguments, OutputColumn, PlanInput,
-    ProjectArguments, Side, test_worker,
+    operands::types::OutputColumn, operands::types::Side, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OrderedMatchArguments,
+    operator_catalog::types::ProjectArguments, prepare::types::PlanInput, run::types::NodeTable,
+    test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

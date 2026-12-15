@@ -4,17 +4,23 @@ use crate::tables::{Store, TestTable};
 use crate::{builder, graph_allocations, row_allocations};
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
-use ops::Prepare as _;
+use ops::prepare::interface::Prepare as _;
 use ops::prepare::service as preparing;
 use ops::prepare::service::PrepareService;
 use ryo_operators as ops;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    AntijoinArguments, CaptureArguments, CaptureSeparator, Comparator, CountMark, CountedRows,
-    ExpressionColumn, FunctionItems, GroupCountArguments, GroupOrderArguments, LogicalNode,
-    NativeExtent, NodeTable, OperatorCall, PlanExpression, PlanInput, PlanInputList, PlanNodeId,
-    PlanNumber, ProbeMark, ProjectArguments, Resources, RowComparison, RowCondition,
-    SelectArguments, SelectedColumns, SourceAlias, StepScope, StopsService,
+    FunctionItems, StopsService, compare::types::Comparator, compare::types::ExpressionColumn,
+    compare::types::PlanExpression, compare::types::PlanNumber, compare::types::RowComparison,
+    compare::types::SourceAlias, operands::types::CaptureSeparator, operands::types::CountMark,
+    operands::types::CountedRows, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectedColumns, operator_catalog::types::AntijoinArguments,
+    operator_catalog::types::CaptureArguments, operator_catalog::types::GroupCountArguments,
+    operator_catalog::types::GroupOrderArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::ProjectArguments, operator_catalog::types::SelectArguments,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::StepScope, run::interface::Resources, run::types::NativeExtent,
+    run::types::NodeTable, steps::types::PlanNodeId,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -563,22 +569,22 @@ fn blind_select_operators() -> (OperatorCall, OperatorCall) {
     });
     let drop_witness_join = OperatorCall::Select(SelectArguments {
         sources: vec![
-            ops::SelectSource {
+            ops::operands::types::SelectSource {
                 step: 0_usize.into(),
                 alias: alias_p,
             },
-            ops::SelectSource {
+            ops::operands::types::SelectSource {
                 step: 1_usize.into(),
                 alias: alias_c.clone(),
             },
         ],
         columns: SelectedColumns::Items(
             vec![
-                ops::SelectItem {
+                ops::operands::types::SelectItem {
                     name: row_allocations::name("parent"),
                     value: expr_col(alias_c.clone(), "parent"),
                 },
-                ops::SelectItem {
+                ops::operands::types::SelectItem {
                     name: row_allocations::name("kind"),
                     value: expr_col(alias_c, "kind"),
                 },
@@ -598,26 +604,26 @@ fn blind_select_operators() -> (OperatorCall, OperatorCall) {
     });
     let rejoin_children = OperatorCall::Select(SelectArguments {
         sources: vec![
-            ops::SelectSource {
+            ops::operands::types::SelectSource {
                 step: 0_usize.into(),
                 alias: alias_pk.clone(),
             },
-            ops::SelectSource {
+            ops::operands::types::SelectSource {
                 step: 1_usize.into(),
                 alias: alias_c2.clone(),
             },
         ],
         columns: SelectedColumns::Items(
             vec![
-                ops::SelectItem {
+                ops::operands::types::SelectItem {
                     name: row_allocations::name("parent"),
                     value: expr_col(alias_pk.clone(), "parent"),
                 },
-                ops::SelectItem {
+                ops::operands::types::SelectItem {
                     name: row_allocations::name("kind"),
                     value: expr_col(alias_pk, "kind"),
                 },
-                ops::SelectItem {
+                ops::operands::types::SelectItem {
                     name: row_allocations::name("child"),
                     value: expr_col(alias_c2, "child"),
                 },
@@ -731,22 +737,22 @@ fn make_grp_pair_join(lhs_alias: &str, rhs_alias: &str, val_alias: &str) -> Oper
     });
     OperatorCall::Select(SelectArguments {
         sources: vec![
-            ops::SelectSource {
+            ops::operands::types::SelectSource {
                 step: 0_usize.into(),
                 alias: lhs_a.clone(),
             },
-            ops::SelectSource {
+            ops::operands::types::SelectSource {
                 step: 1_usize.into(),
                 alias: rhs_a,
             },
         ],
         columns: SelectedColumns::Items(
             vec![
-                ops::SelectItem {
+                ops::operands::types::SelectItem {
                     name: row_allocations::name("grp"),
                     value: expr_col(lhs_a, "grp"),
                 },
-                ops::SelectItem {
+                ops::operands::types::SelectItem {
                     name: row_allocations::name("val"),
                     value: expr_col(val_a, "val"),
                 },
@@ -763,7 +769,7 @@ fn make_grp_pair_join(lhs_alias: &str, rhs_alias: &str, val_alias: &str) -> Oper
 fn build_pushdown_steps() -> (Vec<OperatorCall>, Vec<Vec<PlanInput<'static>>>) {
     let filter_col = |col: &str, op: Comparator, rhs: i64| -> OperatorCall {
         OperatorCall::Select(SelectArguments {
-            sources: vec![ops::SelectSource {
+            sources: vec![ops::operands::types::SelectSource {
                 step: 0_usize.into(),
                 alias: SourceAlias::Unwritten,
             }],

@@ -7,7 +7,8 @@ use instrumentation::{Instruments, Off};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    FunctionItems, OperatorCall, PlanInput, ProjectArguments, StopAnswer, StopsService,
+    FunctionItems, StopsService, operator_catalog::types::OperatorCall,
+    operator_catalog::types::ProjectArguments, prepare::types::PlanInput, stops::types::StopAnswer,
 };
 use ryo_replay::{
     Capture, Counterexample, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError,

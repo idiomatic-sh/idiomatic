@@ -25,7 +25,10 @@ use crate::steps::types::PlanNodeId;
 use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs};
-use crate::{FunctionItems, NativeExtent, NodeTable, PreparedProgram, test_worker as builder};
+use crate::{
+    FunctionItems, prepare::types::PreparedProgram, run::types::NativeExtent,
+    run::types::NodeTable, test_worker as builder,
+};
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;

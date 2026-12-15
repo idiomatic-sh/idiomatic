@@ -9,10 +9,15 @@ use ryo_operators as ops;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
-    Comparator, CountMark, ExpressionColumn, NodeTable, OperatorCall, PlanConstant, PlanExpression,
-    PlanInput, ProbeMark, ProjectArguments, RowComparison, RowCondition, SelectArguments,
-    SelectedColumns, SetArguments, SourceAlias, SpanBetweenArguments, SpanBoundsArguments,
-    StepInputs, UnionArguments, WordsArguments,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanConstant,
+    compare::types::PlanExpression, compare::types::RowComparison, compare::types::SourceAlias,
+    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectedColumns, operands::types::StepInputs,
+    operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
+    operator_catalog::types::SelectArguments, operator_catalog::types::SetArguments,
+    operator_catalog::types::SpanBetweenArguments, operator_catalog::types::SpanBoundsArguments,
+    operator_catalog::types::UnionArguments, operator_catalog::types::WordsArguments,
+    prepare::types::PlanInput, run::types::NodeTable,
 };
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -100,7 +105,7 @@ pub(crate) fn keyed(size: usize, answering: bool) -> u64 {
         ))),
     });
     let select = OperatorCall::Select(SelectArguments {
-        sources: vec![ops::SelectSource {
+        sources: vec![ops::operands::types::SelectSource {
             alias: SourceAlias::Unwritten,
             step: 0.into(),
         }],

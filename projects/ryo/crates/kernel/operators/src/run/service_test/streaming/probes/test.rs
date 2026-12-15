@@ -10,8 +10,11 @@ use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
-    AntijoinArguments, FactRows, Function, NodeRows, NodeTable, OperatorCall, OperatorFault,
-    PlanInput, PlanInputs as _, UnionArguments, test_probes, test_streams, test_worker as builder,
+    compare::types::Function, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::UnionArguments, prepare::types::PlanInput,
+    run::interface::PlanInputs as _, run::types::FactRows, run::types::NodeRows,
+    run::types::NodeTable, test_probes, test_streams, test_worker as builder,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;

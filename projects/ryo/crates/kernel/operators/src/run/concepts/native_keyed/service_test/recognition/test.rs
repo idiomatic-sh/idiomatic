@@ -13,8 +13,10 @@ use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
-    Comparator, Function, NativeExtent, NodeTable, OperatorCall, OperatorFault, PlanInput,
-    TreeForm, TreeInput, cases, test_worker,
+    cases, compare::types::Comparator, compare::types::Function,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
+    run::types::NativeExtent, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

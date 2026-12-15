@@ -7,9 +7,13 @@ use crate::test_streams::number;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
-    BoundObservationPlace, ConstantRow, Demand, FactRows, FieldWords, FileBuffers, FrontierPlace,
-    HeldRows, HostedNumber, InputNumber, NativeExtent, NodeTable, OperatorCall, OperatorFault,
-    PlanInput, PlanInputs, RelationInput, RowsArguments, RunPhase, TextCarriage, test_streams,
+    operands::types::ConstantRow, operator_catalog::errors::OperatorFault,
+    operator_catalog::types::OperatorCall, operator_catalog::types::RowsArguments,
+    prepare::types::BoundObservationPlace, prepare::types::Demand, prepare::types::FrontierPlace,
+    prepare::types::HostedNumber, prepare::types::InputNumber, prepare::types::PlanInput,
+    run::interface::PlanInputs, run::types::FactRows, run::types::FieldWords,
+    run::types::FileBuffers, run::types::HeldRows, run::types::NativeExtent, run::types::NodeTable,
+    run::types::RunPhase, run::types::TextCarriage, steps::types::RelationInput, test_streams,
     test_worker,
 };
 use instrumentation::Off;

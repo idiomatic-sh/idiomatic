@@ -4,7 +4,10 @@ use fixtures::DirectKernel;
 use instrumentation::Instruments;
 use ordered_study::Study;
 use ryo_operators::worker::interface::WorkerServicePort as _;
-use ryo_operators::{OperatorName, SnapshotServicePort};
+use ryo_operators::{
+    operator_catalog::types::OperatorName,
+    prepare::concepts::snapshot::interface::SnapshotServicePort,
+};
 use ryo_replay::{Capture, ComponentKit, OperationId, RecordingKit, ReplayError, Suite};
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort as _;
@@ -292,7 +295,7 @@ macro_rules! kernel_subjects {
         $(
         #[divan::bench(args=[SIZE,SIZE*4])]
         fn $name(bencher:divan::Bencher<'_,'_>,size:u32) {
-            kernels::measure(bencher,size,ryo_operators::OperatorName::$variant);
+            kernels::measure(bencher,size,ryo_operators::operator_catalog::types::OperatorName::$variant);
         }
         )+
     }

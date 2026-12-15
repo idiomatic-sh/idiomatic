@@ -4,10 +4,13 @@ use crate::prepare::service;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::TestTable;
 use crate::{
-    Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, InvalidPatternFault,
-    LogicalNode, NodeTable, OperatorCall, OperatorFault, PlanExpression, PlanInputList,
-    Prepare as _, PrepareService, RowComparison, RowCondition, SourceAlias, StepScope, cases,
-    test_dispatch, test_streams, test_worker,
+    PrepareService, cases, compare::types::Comparator, compare::types::ExpressionColumn,
+    compare::types::ExpressionPair, compare::types::Function, compare::types::FunctionCall,
+    compare::types::PlanExpression, compare::types::RowComparison, compare::types::SourceAlias,
+    operands::types::RowCondition, operator_catalog::errors::InvalidPatternFault,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    prepare::interface::Prepare as _, prepare::types::LogicalNode, prepare::types::PlanInputList,
+    prepare::types::StepScope, run::types::NodeTable, test_dispatch, test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

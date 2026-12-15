@@ -2,8 +2,10 @@
 use crate::cases::Recipe;
 use crate::test_tables::TestTable;
 use crate::{
-    NativeExtent, NodeTable, OperatorCall, OperatorFault, OperatorName, PlanInput, Resources as _,
-    TextCarriage, TreeForm, TreeInput, test_worker,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, prepare::types::PlanInput, prepare::types::TreeForm,
+    prepare::types::TreeInput, run::interface::Resources as _, run::types::NativeExtent,
+    run::types::NodeTable, run::types::TextCarriage, test_worker,
 };
 use instrumentation::Off;
 use ryo_relations::catalog::interface::CatalogServicePort as _;

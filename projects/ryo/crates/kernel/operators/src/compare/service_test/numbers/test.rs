@@ -2,7 +2,10 @@
 #![cfg(test)]
 use crate::compare::service as compare;
 use crate::compare::service::CompareService;
-use crate::{CompareServicePort as _, Function, FunctionItems, PredicateOutcome};
+use crate::{
+    FunctionItems, compare::interface::CompareServicePort as _, compare::types::Function,
+    compare::types::PredicateOutcome,
+};
 use instrumentation::Off;
 
 const ORIGINAL: &str = "crates/ryo/crates/operators/src/domain/numeric_values/service_test.rs";

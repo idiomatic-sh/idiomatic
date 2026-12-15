@@ -10,7 +10,9 @@ use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::test_tables::{Store, TestTable};
 use crate::{
-    AntijoinArguments, OperatorCall, OperatorFault, OperatorName, PlanInput, UnionArguments,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::UnionArguments, prepare::types::PlanInput,
 };
 use instrumentation::Off;
 use ryo_table::column_read::interface::ColumnReadServicePort;

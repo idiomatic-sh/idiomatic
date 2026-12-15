@@ -2,7 +2,6 @@
 use super::interface::KeyedServicePort as _;
 use super::schema::ProbeEligibility;
 use super::service::probe_target;
-use crate::FileBuffers;
 use crate::operands::types::{
     CountMark, ItemStorage, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
     SharedItems,
@@ -12,14 +11,19 @@ use crate::prepare::service as preparing;
 use crate::prepare::service::PrepareService;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::run::interface::RunServicePort;
+use crate::run::types::FileBuffers;
 use crate::run::types::RunPhase;
 use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs, Work};
 use crate::{
-    AntijoinArguments, Comparator, ExpressionColumn, FunctionItems, NativeExtent, NodeTable,
-    OperatorCall, OperatorFault, OperatorName, PlanExpression, PlanNodeId, PreparedProgram,
-    RowComparison, SelectArguments, SourceAlias, test_operations, test_worker,
+    FunctionItems, compare::types::Comparator, compare::types::ExpressionColumn,
+    compare::types::PlanExpression, compare::types::RowComparison, compare::types::SourceAlias,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::SelectArguments, prepare::types::PreparedProgram,
+    run::types::NativeExtent, run::types::NodeTable, steps::types::PlanNodeId, test_operations,
+    test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

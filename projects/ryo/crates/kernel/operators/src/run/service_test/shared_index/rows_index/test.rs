@@ -4,7 +4,10 @@ use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_probes::{FILES, filter};
 use crate::test_streams::{node, relation};
 use crate::test_tables::TestTable;
-use crate::{Function, NodeTable, OperatorCall, PlanInput, test_probes, test_streams};
+use crate::{
+    compare::types::Function, operator_catalog::types::OperatorCall, prepare::types::PlanInput,
+    run::types::NodeTable, test_probes, test_streams,
+};
 use instrumentation::Off;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::types::{CellWord, RowHit};

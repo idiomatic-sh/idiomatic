@@ -4,7 +4,11 @@ use super::prefix;
 use crate::fixtures::Oracle;
 use crate::tables::TestTable;
 use ryo_operators::worker::interface::WorkerServicePort;
-use ryo_operators::{NodeTable, OperatorFault, PreparedRestoreFault, SnapshotServicePort as _};
+use ryo_operators::{
+    operator_catalog::errors::OperatorFault,
+    prepare::concepts::snapshot::interface::SnapshotServicePort as _,
+    prepare::concepts::snapshot::types::PreparedRestoreFault, run::types::NodeTable,
+};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,

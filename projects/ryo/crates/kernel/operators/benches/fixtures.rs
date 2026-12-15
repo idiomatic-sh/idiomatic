@@ -3,9 +3,9 @@ use crate::builder;
 use crate::builder::{Context, Inputs, Work};
 use crate::tables::{Store, TestTable};
 use instrumentation::{Instruments, Off};
-use op::PlanInput::Node;
-use op::Prepare as _;
+use op::prepare::interface::Prepare as _;
 use op::prepare::service as plan;
+use op::prepare::types::PlanInput::Node;
 use ryo_operators as op;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::kernels::concepts::active_kernel::interface::{
@@ -17,12 +17,21 @@ use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::run::concepts::run_driver::interface::RunDriverServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    AntijoinArguments, Comparator, CountMark, ExpressionColumn, ExpressionPair, FunctionItems,
-    LogicalNode, NativeExtent, NodeTable, OperatorCall, OperatorFault, OperatorShape,
-    OrderArguments, PlanExpression, PlanInput, PlanInputList, PlanInputs, PlanNodeId, PlanNumber,
-    PrepareService, PreparedProgram, ProbeMark, ProjectArguments, Resources, RowComparison,
-    RowCondition, ScalarFamily, SelectArguments, SelectItem, SelectedColumns, SourceAlias,
-    StepScope, StopsService, UnionArguments, WholeNumber,
+    FunctionItems, PrepareService, StopsService,
+    compare::collections::functions::interface::ScalarFamily, compare::types::Comparator,
+    compare::types::ExpressionColumn, compare::types::ExpressionPair,
+    compare::types::PlanExpression, compare::types::PlanNumber, compare::types::RowComparison,
+    compare::types::SourceAlias, compare::types::WholeNumber, operands::types::CountMark,
+    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectItem,
+    operands::types::SelectedColumns,
+    operator_catalog::collections::operators::interface::OperatorShape,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OrderArguments,
+    operator_catalog::types::ProjectArguments, operator_catalog::types::SelectArguments,
+    operator_catalog::types::UnionArguments, prepare::types::LogicalNode,
+    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::PreparedProgram,
+    prepare::types::StepScope, run::interface::PlanInputs, run::interface::Resources,
+    run::types::NativeExtent, run::types::NodeTable, steps::types::PlanNodeId,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
@@ -627,7 +636,7 @@ pub(crate) struct PartitionInput {
 /// Select all columns from one filtered input.
 fn partition_filter(column: &str, comparator: Comparator, value: i64) -> OperatorCall {
     OperatorCall::Select(SelectArguments {
-        sources: vec![op::SelectSource {
+        sources: vec![op::operands::types::SelectSource {
             step: 0.into(),
             alias: SourceAlias::Unwritten,
         }],
@@ -651,11 +660,11 @@ fn partition_join() -> OperatorCall {
     let heavy = SourceAlias::Written("h".to_owned().into());
     OperatorCall::Select(SelectArguments {
         sources: vec![
-            op::SelectSource {
+            op::operands::types::SelectSource {
                 step: 0.into(),
                 alias: driver.clone(),
             },
-            op::SelectSource {
+            op::operands::types::SelectSource {
                 step: 1.into(),
                 alias: heavy.clone(),
             },
@@ -714,10 +723,10 @@ fn partition_steps(
         OperatorCall::Order(OrderArguments {
             from: 0.into(),
             keys: vec!["grp".to_owned().into()],
-            by: vec![op::OrderComparison {
+            by: vec![op::operands::types::OrderComparison {
                 column: "val".to_owned().into(),
-                kind: op::OrderKind::Number,
-                direction: op::SortDirection::Ascending,
+                kind: op::operands::types::OrderKind::Number,
+                direction: op::operands::types::SortDirection::Ascending,
             }],
             position: "pos".to_owned().into(),
             rank: "rk".to_owned().into(),

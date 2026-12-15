@@ -3,8 +3,9 @@ use super::types::{PathFragment, PatternFragment};
 use crate::cases::Recipe;
 use crate::test_tables::TestTable;
 use crate::{
-    CaptureArguments, CaptureSeparator, NodeTable, OperatorCall, OperatorName, PlanInput,
-    Resources as _, test_worker,
+    operands::types::CaptureSeparator, operator_catalog::types::CaptureArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    prepare::types::PlanInput, run::interface::Resources as _, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

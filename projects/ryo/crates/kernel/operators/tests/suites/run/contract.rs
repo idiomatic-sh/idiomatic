@@ -5,19 +5,30 @@ use crate::projection::{ProjectionKit, SELECT};
 use crate::tables::{Store, TestTable};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
-use ops::{CompareServicePort as _, Function, OperatorCatalog as _, Prepare as _};
+use ops::{
+    compare::interface::CompareServicePort as _, compare::types::Function,
+    operator_catalog::interface::OperatorCatalog as _, prepare::interface::Prepare as _,
+};
 use ryo_operators as ops;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort as _;
 use ryo_operators::operator_catalog::types::SelectedRecipe;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    AntijoinArguments, Comparator, CompareService, CountMark, EdgeArguments, EdgeKeys,
-    ExpressionColumn, FunctionCall, FunctionItems, LogicalNode, NodeTable, OperatorBindings,
-    OperatorCall, OperatorCatalogService, OperatorFault, OperatorItems, OperatorName, PlanConstant,
-    PlanExpression, PlanInput, PlanInputList, PrepareService, ProbeMark, RenderSyntaxArguments,
-    RowComparison, RowCondition, RowsArguments, ScalarSelectionServicePort, SelectArguments,
-    SelectSource, SelectedColumns, SourceAlias, StepInputs, StepScope,
+    CompareService, FunctionItems, OperatorCatalogService, OperatorItems, PrepareService,
+    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::FunctionCall,
+    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
+    compare::types::SourceAlias, operands::types::CountMark, operands::types::EdgeKeys,
+    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectSource,
+    operands::types::SelectedColumns, operands::types::StepInputs,
+    operator_catalog::collections::operators::interface::OperatorBindings,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
+    operator_catalog::types::EdgeArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::RenderSyntaxArguments,
+    operator_catalog::types::RowsArguments, operator_catalog::types::SelectArguments,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::StepScope, run::types::NodeTable,
 };
 use ryo_replay::{Capture, OperationId, RecordingKit};
 use ryo_symbols::intern::interface::InternServicePort;
@@ -191,7 +202,7 @@ fn observe_compare(kit: &impl Instruments) {
         .unwrap();
     assert_eq!(
         ops::compare::service::holds(&starts, b"django".as_slice().into()),
-        ops::PredicateOutcome::Holds,
+        ops::compare::types::PredicateOutcome::Holds,
         "the bound prefix matches the input"
     );
 }
@@ -538,8 +549,14 @@ fn selected_scalar_implementation_changes_the_predicate_result() {
         .bind(Function::StartsWith, b"z".as_slice().into())
         .unwrap();
     let evaluate = |word: &[u8]| ops::compare::service::holds(&predicate, word.into());
-    assert_eq!(evaluate(b"az"), ops::PredicateOutcome::Holds);
-    assert_eq!(evaluate(b"za"), ops::PredicateOutcome::Fails);
+    assert_eq!(
+        evaluate(b"az"),
+        ops::compare::types::PredicateOutcome::Holds
+    );
+    assert_eq!(
+        evaluate(b"za"),
+        ops::compare::types::PredicateOutcome::Fails
+    );
     let snapshot = recorder.snapshot().expect("balanced binder spans");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points["operators.compare.bind.ends_with"].calls, 1);
@@ -674,7 +691,7 @@ fn selected_writer_and_predicate_drive_stop_evaluation() {
             &mut control.input,
             &mut control.context
         ),
-        ops::StopAnswer::Empty
+        ops::stops::types::StopAnswer::Empty
     );
     let items = replacement();
     let mut work = scalar_work(literal("aZ"), lower("z"), items.clone());
@@ -682,7 +699,7 @@ fn selected_writer_and_predicate_drive_stop_evaluation() {
     assert_eq!(
         work.worker
             .stopped(&work.plan, work.node, &mut work.input, &mut work.context),
-        ops::StopAnswer::Proceed
+        ops::stops::types::StopAnswer::Proceed
     );
     assert!(items.selections.load(Ordering::Relaxed) > before);
 }
@@ -790,7 +807,7 @@ fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
     assert_eq!(
         file.worker
             .stopped(&file.plan, file.node, &mut file.input, &mut file.context),
-        ops::StopAnswer::Proceed
+        ops::stops::types::StopAnswer::Proceed
     );
     assert!(
         requests.load(Ordering::Relaxed) > before,

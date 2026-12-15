@@ -3,10 +3,15 @@
 use crate as ops;
 use crate::test_admission::{Kind, ORIGINAL, REFUSALS, Supply};
 use crate::{
-    AntijoinArguments, Function, FunctionCall, LogicalNode, NoColumnNamedFault, OperatorCall,
-    OperatorCatalog as _, OperatorCatalogService, OperatorFault, OperatorItems, OperatorName,
-    PlanExpression, PlanInput, PlanInputList, Prepare as _, PreparedProgram, ProjectArguments,
-    RowCondition, SetArguments, StepInputs, StepScope, test_admission, test_worker,
+    OperatorCatalogService, OperatorItems, compare::types::Function, compare::types::FunctionCall,
+    compare::types::PlanExpression, operands::types::RowCondition, operands::types::StepInputs,
+    operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
+    operator_catalog::interface::OperatorCatalog as _, operator_catalog::types::AntijoinArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::ProjectArguments, operator_catalog::types::SetArguments,
+    prepare::interface::Prepare as _, prepare::types::LogicalNode, prepare::types::PlanInput,
+    prepare::types::PlanInputList, prepare::types::PreparedProgram, prepare::types::StepScope,
+    test_admission, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -125,11 +130,13 @@ fn a_bad_admitted_select_preserves_its_own_step_and_authored_sources_without_any
         PlanExpression::Call(FunctionCall {
             function: Function::Matches,
             arguments: vec![
-                PlanExpression::Column(ops::ExpressionColumn {
-                    alias: ops::SourceAlias::Written("lhs".to_owned().into()),
+                PlanExpression::Column(ops::compare::types::ExpressionColumn {
+                    alias: ops::compare::types::SourceAlias::Written("lhs".to_owned().into()),
                     column: "name".to_owned().into(),
                 }),
-                PlanExpression::Literal(ops::PlanConstant::Text("[".to_owned().into())),
+                PlanExpression::Literal(ops::compare::types::PlanConstant::Text(
+                    "[".to_owned().into(),
+                )),
             ],
         })
         .into(),

@@ -15,8 +15,9 @@ use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs};
 use crate::{
-    FileBuffers, NodeTable, OperatorCall, OperatorFault, PlanInput, PlanInputs as _, TextCarriage,
-    test_worker as builder,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    prepare::types::PlanInput, run::interface::PlanInputs as _, run::types::FileBuffers,
+    run::types::NodeTable, run::types::TextCarriage, test_worker as builder,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

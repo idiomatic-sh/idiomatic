@@ -13,8 +13,10 @@ use crate::prepare::types::{
     ProbeReachability, StepScope,
 };
 use crate::{
-    AntijoinArguments, OperatorCall, OrderArguments, SelectArguments, SourceAlias,
-    SpanBetweenArguments, test_worker,
+    compare::types::SourceAlias, operator_catalog::types::AntijoinArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OrderArguments,
+    operator_catalog::types::SelectArguments, operator_catalog::types::SpanBetweenArguments,
+    test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

@@ -8,9 +8,13 @@ use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
 use crate::worker_write::interface::WorkerWriteServicePort as _;
 use crate::{
-    AntijoinArguments, AsOfArguments, AsOfBound, FileBuffers, Gate, NodeTable, OperatorCall,
-    OperatorCatalog as _, OperatorCatalogService, OperatorFault, OperatorItems, OperatorName,
-    OutputColumn, PlanInput, Side, UnionArguments, test_operations, test_worker,
+    OperatorCatalogService, OperatorItems, operands::types::AsOfBound,
+    operands::types::OutputColumn, operands::types::Side, operator_catalog::errors::OperatorFault,
+    operator_catalog::interface::OperatorCatalog as _, operator_catalog::types::AntijoinArguments,
+    operator_catalog::types::AsOfArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, operator_catalog::types::UnionArguments,
+    prepare::types::Gate, prepare::types::PlanInput, run::types::FileBuffers,
+    run::types::NodeTable, test_operations, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::stored_read::interface::StoredReadServicePort;
@@ -361,7 +365,7 @@ fn ending_the_file_releases_its_node_and_keeps_the_returned_table_readable() {
     work.worker.ended();
     assert!(matches!(
         work.worker.rows(0.into()),
-        crate::NodeRows::Absent
+        crate::run::types::NodeRows::Absent
     ));
     assert_eq!(output.rows_as_words(), [[0, 0], [0, 1], [1, 2]]);
 }

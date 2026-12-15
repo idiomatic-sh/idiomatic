@@ -11,9 +11,12 @@ use crate::operator_catalog::collections::operators::interface::{
 };
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::{
-    CompareServicePort as _, Function, FunctionItems, OperatorCall, OperatorCatalog as _,
-    OperatorCatalogService, OperatorFault, OperatorItems, OperatorName, PredicateOutcome,
-    RowsArguments, StepInputs,
+    FunctionItems, OperatorCatalogService, OperatorItems,
+    compare::interface::CompareServicePort as _, compare::types::Function,
+    compare::types::PredicateOutcome, operands::types::StepInputs,
+    operator_catalog::errors::OperatorFault, operator_catalog::interface::OperatorCatalog as _,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::RowsArguments,
 };
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -118,7 +121,9 @@ pub(crate) enum Recipe {
 macro_rules! sample {
     ($variant:ident, $factory:path) => {
         |call| match call {
-            crate::OperatorCall::$variant(arguments) => Some($factory(arguments)),
+            crate::operator_catalog::types::OperatorCall::$variant(arguments) => {
+                Some($factory(arguments))
+            }
             _ => None,
         }
     };
@@ -143,7 +148,7 @@ pub(crate) fn operator_calls() -> OperatorCalls {
     let invalid = OperatorCall::Rows(
         RowsArguments {
             columns: vec!["key".to_owned().into()],
-            rows: vec![crate::ConstantRow { cells: Vec::new() }],
+            rows: vec![crate::operands::types::ConstantRow { cells: Vec::new() }],
         }
         .into(),
     );

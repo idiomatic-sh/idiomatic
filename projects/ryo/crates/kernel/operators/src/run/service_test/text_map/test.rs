@@ -7,11 +7,17 @@ use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
-    CaptureArguments, CaptureSeparator, Comparator, CountMark, ExpressionColumn,
-    FitsRenderedArguments, NodeTable, OperatorCall, OperatorFault, OptionalColumn, PlanConstant,
-    PlanExpression, PlanInput, ProbeMark, RankArguments, ReplaceArguments, Resources as _,
-    RowComparison, RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
-    SourceAlias, SourceMatchesArguments, SpanBetweenArguments, WordsArguments, test_worker,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanConstant,
+    compare::types::PlanExpression, compare::types::RowComparison, compare::types::SourceAlias,
+    operands::types::CaptureSeparator, operands::types::CountMark, operands::types::OptionalColumn,
+    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectItem,
+    operands::types::SelectSource, operands::types::SelectedColumns,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::CaptureArguments,
+    operator_catalog::types::FitsRenderedArguments, operator_catalog::types::OperatorCall,
+    operator_catalog::types::RankArguments, operator_catalog::types::ReplaceArguments,
+    operator_catalog::types::SelectArguments, operator_catalog::types::SourceMatchesArguments,
+    operator_catalog::types::SpanBetweenArguments, operator_catalog::types::WordsArguments,
+    prepare::types::PlanInput, run::interface::Resources as _, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;

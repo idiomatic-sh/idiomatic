@@ -5,9 +5,13 @@ use crate::test_streams::{column, equals, literal, project};
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
-    AntijoinArguments, ExpressionColumn, ExpressionPair, Function, FunctionCall, NativeExtent,
-    OperatorCall, OperatorFault, PlanExpression, PlanInput, RowCondition, SetArguments,
-    SourceAlias, StepInputs, TreeForm, TreeInput, test_streams, test_worker,
+    compare::types::ExpressionColumn, compare::types::ExpressionPair, compare::types::Function,
+    compare::types::FunctionCall, compare::types::PlanExpression, compare::types::SourceAlias,
+    operands::types::RowCondition, operands::types::StepInputs,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
+    operator_catalog::types::OperatorCall, operator_catalog::types::SetArguments,
+    prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
+    run::types::NativeExtent, test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_operators::run::interface::RunServicePort;
