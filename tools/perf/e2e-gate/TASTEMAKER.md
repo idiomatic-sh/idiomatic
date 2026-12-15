@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 102 | 12 |
+| [Asset bugs](#asset-bugs) | 103 | 14 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,9 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [ ] **Shared suite path can be shadowed by a module** · A fully qualified spelling in static-call does not prove which Rust crate owns the path. The leading external-crate separator is not preserved by this check. Prove rejection of a local module and an alias before claiming identity coverage.
+- [ ] **Generated BDD runner conflicts with shared import rules** · The crate 0.14.6 runner and its validator require qualified standard types. Update the template, validator, scenarios and generated instances together. Do not suppress the import checks.
+- [x] **Provider suite name conflicted with Rust import policy** · Provider item units 0.2.1 requires the shared qualified call. Checks reject a direct function import and an unqualified local helper. All nine positive tests exercise the suite. The nine points files have zero scoped import findings and the complete 29-test group passed.
 - [ ] **The CLI registry proof misses the production rows use case** · The current proof requires register and walk as direct calls. The CLI exclusion test exercises registry.connect and rows through the command graph. The rule still reports the existing test. Prove the actual data flow with positive and disconnected negative cases. Do not accept an unrelated walk or a name alone.
 - [x] **CLI scaffold supplied two sources of provider settings** · CLI crate 0.4.35 uses the same registry, generator, four factory arguments and worker selection as the checked CLI. Only the provider policy slot differs. Native TM rejected the unfilled build and test slots. Filling that slot reproduced the build script and all nine registered providers byte for byte.
 - [x] **Provider settings must follow the selected worker** · Language 0.5.65 and language-crate 0.4.69 validate together. The old extra argument and substituted worker fail. All nine actual provider registrations passed the settings and worker rules in isolation. Changing only the Python worker settings type produced a settings-input finding.
