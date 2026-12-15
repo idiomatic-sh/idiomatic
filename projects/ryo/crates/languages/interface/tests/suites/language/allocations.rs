@@ -57,6 +57,7 @@ struct AllocatingFile<'f> {
 
 /// Filler item for `function`: allocates nothing when quiet and one block per element when greedy.
 struct FunctionFiller<I> {
+    /// Recorder used by the generated fill implementation.
     instruments: I,
 }
 
