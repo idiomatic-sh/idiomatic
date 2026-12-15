@@ -92,7 +92,7 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         )
     };
     assert!(matches!(attempt(&mut work), Ok(None)));
-    let prefix = &mut work.plan.as_mut().prefix;
+    let prefix = &mut work.plan.0.prefix;
     prefix.node_to_binding = Box::from([Some(PrefixNodeBinding {
         matcher: PrefixMatcherId(0),
         output: Box::from([PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)]),
@@ -100,7 +100,7 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         mode: PrefixMaterializeMode::Direct,
     })]);
     assert!(matches!(attempt(&mut work), Ok(None)));
-    work.plan.as_mut().prefix.matchers = Box::from([PrefixMatcher {
+    work.plan.0.prefix.matchers = Box::from([PrefixMatcher {
         relation: 0.into(),
         edges_relation: None,
         plan: MatcherPlan::SingleNode {

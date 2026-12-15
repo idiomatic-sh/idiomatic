@@ -124,7 +124,7 @@ impl<S: Tables> WorkerRecipeServicePort for S {
         mut step: PreparedStep,
     ) -> Result<Arc<PreparedStep>, OperatorFault> {
         let ordinal = crate::prepare::concepts::demands::service::plan_index(id).0;
-        if let BoundOperation::Select(selection) = &mut step.as_mut().data {
+        if let BoundOperation::Select(selection) = &mut step.0.data {
             crate::operator_catalog::concepts::select_execution::service::retain_answers(
                 selection,
                 &mut state.answers,

@@ -260,7 +260,7 @@ fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_fa
     );
     assert_eq!(u64::from(run.rows_in), 1);
     let mut damaged = bucket_worker().plan;
-    damaged.as_mut().nodes[0].source_shapes.clear();
+    damaged.0.nodes[0].source_shapes.clear();
     run.program = &damaged;
     assert_eq!(
         native_keyed

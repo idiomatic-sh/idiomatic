@@ -390,11 +390,8 @@ where
             || {
                 validate_ordinals(logical)?;
                 let mut graph = PreparedProgram::default();
-                graph
-                    .as_mut()
-                    .nodes
-                    .reserve_exact(logical.as_ref().nodes.len());
-                graph.as_mut().emission = if logical.as_ref().emits.is_empty() {
+                graph.0.nodes.reserve_exact(logical.as_ref().nodes.len());
+                graph.0.emission = if logical.as_ref().emits.is_empty() {
                     EmissionMode::AdHoc
                 } else {
                     EmissionMode::Declared
@@ -451,7 +448,7 @@ where
                             demands::intern_shape(&mut interned_shapes, shape_ref.clone())
                         })
                         .collect();
-                    graph.as_mut().nodes.push(BoundNode {
+                    graph.0.nodes.push(BoundNode {
                         call: node.call.clone(),
                         summary,
                         shape: output,
@@ -615,7 +612,7 @@ fn compute_multiplicity_blindness(graph: &mut PreparedProgram, logical: &Logical
             }
         }
     }
-    let nodes = &mut graph.as_mut().nodes;
+    let nodes = &mut graph.0.nodes;
     for index in (0..count).rev() {
         if emitted.get(index) != Some(&NodeEmission::Internal) {
             continue;
@@ -672,7 +669,7 @@ fn count_consumers(
         .chain(logical.as_ref().emits.iter().map(|output| &output.node));
     for id in readers {
         let node = graph
-            .as_mut()
+            .0
             .nodes
             .get_mut(demands::plan_index(*id).0)
             .ok_or(OperatorFault::MissingInput)?;

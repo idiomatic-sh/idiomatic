@@ -184,9 +184,7 @@ impl<S: StepSnapshotServicePort, P: PrefixSnapshotServicePort, I: Instruments> S
                     prefix,
                     compile_cache: None,
                 };
-                let mut program = PreparedProgram::default();
-                *program.as_mut() = graph;
-                Ok(program)
+                Ok(PreparedProgram(graph))
             },
         )
     }

@@ -320,7 +320,7 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
             let kit = Recorder::default();
             let kernels = worker(ryo_symbols::factory::new(Off), kit.clone());
             let mut work = crate::test_operations::workload(kind, 4, Off).unwrap();
-            let bound = work.plan.as_mut().nodes.last_mut().unwrap();
+            let bound = work.plan.0.nodes.last_mut().unwrap();
             assert_eq!(bound.source_shapes.len(), 2);
             bound.source_shapes.truncate(count);
             let (driver, buffers) = work.worker.split_frame();

@@ -90,7 +90,7 @@ impl<Owner: ObservationServicePort> StopMetaServicePort for Owner {
                 ));
             }
         }
-        for (bound, (stop_flags, stop_deps)) in graph.as_mut().nodes.iter_mut().zip(meta) {
+        for (bound, (stop_flags, stop_deps)) in graph.0.nodes.iter_mut().zip(meta) {
             bound.stop_flags = stop_flags;
             bound.stop_deps = stop_deps;
         }

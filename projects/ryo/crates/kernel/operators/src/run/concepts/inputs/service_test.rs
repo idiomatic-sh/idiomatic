@@ -55,7 +55,7 @@ fn resolve_input_counts_only_open_readers_and_reports_rejected_acquisitions() {
     let kit = Recorder::default();
     let inputs = super::factory::new(&kit);
     let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
-    work.plan.as_mut().nodes.last_mut().unwrap().producers[0] = Producer::Supplied(0.into());
+    work.plan.0.nodes.last_mut().unwrap().producers[0] = Producer::Supplied(0.into());
     let (driver, buffers) = work.worker.split_frame();
     let mut run = Evaluation {
         driver,

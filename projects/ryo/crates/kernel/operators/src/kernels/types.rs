@@ -18,30 +18,18 @@ use std::cell::OnceCell;
 /// fn forged() -> PreparedStep { PreparedStep(todo!()) }
 /// ```
 ///
-/// Borrowing a recipe for a read cannot replace the owner's value.
+/// Owning the step does not grant mutable access to its internal recipe.
 ///
-/// ```compile_fail,E0594
+/// ```compile_fail,E0599
 /// use ryo_operators::kernels::types::PreparedStep;
-/// fn overwrite(view: &PreparedStep, other: PreparedStep) { *view = other; }
+/// fn edit(step: &mut PreparedStep) { let _ = step.as_mut(); }
 /// ```
 #[derive(Debug)]
-pub struct PreparedStep(StepRecipe);
+pub struct PreparedStep(pub(crate) StepRecipe);
 
 impl AsRef<StepRecipe> for PreparedStep {
     fn as_ref(&self) -> &StepRecipe {
         &self.0
-    }
-}
-
-impl AsMut<StepRecipe> for PreparedStep {
-    fn as_mut(&mut self) -> &mut StepRecipe {
-        &mut self.0
-    }
-}
-
-impl From<StepRecipe> for PreparedStep {
-    fn from(value: StepRecipe) -> Self {
-        Self(value)
     }
 }
 

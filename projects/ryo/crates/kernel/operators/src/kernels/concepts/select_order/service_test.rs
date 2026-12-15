@@ -230,7 +230,7 @@ fn unfilled_relation_yields_to_selective_partner_until_filled() {
 fn choose_paired_first_preserves_fault_order_on_either_side() {
     for side in [0, 1] {
         let mut work = unfilled_join();
-        work.plan.as_mut().nodes[side].profile.subgraph_may_fault = FaultRisk::MayFault;
+        work.plan.0.nodes[side].profile.subgraph_may_fault = FaultRisk::MayFault;
         let node = Index::index(work.plan.as_ref(), 2.into());
         let kit = Recorder::default();
         let first = super::factory::new(&kit).choose_paired_first(

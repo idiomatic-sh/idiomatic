@@ -231,18 +231,18 @@ fn collect_demands_rejects_missing_graph_inputs_and_retains_admission_faults() {
         OperatorFault::ShapeMismatch
     );
     assert!(work.plan.as_ref().demands.is_empty());
-    work.plan.as_mut().nodes[0].producers[0] = Producer::Node(missing);
+    work.plan.0.nodes[0].producers[0] = Producer::Node(missing);
     assert_eq!(
         planner.collect_demands(&mut work.plan, &logical, &faults),
         Err(OperatorFault::MissingInput)
     );
-    work.plan.as_mut().nodes[0].producers[0] = Producer::Relation(0.into());
-    work.plan.as_mut().nodes[0].sources.clear();
+    work.plan.0.nodes[0].producers[0] = Producer::Relation(0.into());
+    work.plan.0.nodes[0].sources.clear();
     assert_eq!(
         planner.collect_demands(&mut work.plan, &logical, &faults),
         Err(OperatorFault::MissingInput)
     );
-    work.plan.as_mut().nodes[0].source_shapes.clear();
+    work.plan.0.nodes[0].source_shapes.clear();
     assert_eq!(
         planner.collect_demands(&mut work.plan, &logical, &faults),
         Err(OperatorFault::MissingInput)

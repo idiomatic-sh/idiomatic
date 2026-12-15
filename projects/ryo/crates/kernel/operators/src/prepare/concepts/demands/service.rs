@@ -52,7 +52,7 @@ impl<Owner: ObservationServicePort> DemandsServicePort for Owner {
         self.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::collect_demands)).into(),
             || {
-                let graph = graph.as_mut();
+                let graph = &mut graph.0;
                 let mut visited = vec![None; graph.nodes.len()];
                 let mut pending = Vec::new();
                 let mut global = FxHashMap::default();

@@ -414,8 +414,15 @@ pub(crate) struct LogicalGraph<'p> {
 /// use ryo_operators::prepare::types::PreparedProgram;
 /// fn forged() -> PreparedProgram { PreparedProgram(todo!()) }
 /// ```
+///
+/// Even a caller that owns the plan cannot rewrite the restored graph.
+///
+/// ```compile_fail,E0599
+/// use ryo_operators::prepare::types::PreparedProgram;
+/// fn edit(plan: &mut PreparedProgram) { let _ = plan.as_mut(); }
+/// ```
 #[derive(Default, Debug)]
-pub struct PreparedProgram(BoundGraph);
+pub struct PreparedProgram(pub(crate) BoundGraph);
 
 /// Whether the logical program declared explicit rule emissions (`emit()`), making
 /// `Consumers::Single` safe to release immediately after its sole consumer finishes.

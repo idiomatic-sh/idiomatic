@@ -642,7 +642,7 @@ fn restore_step(
         RecipeScopeSnapshot::Graph => RecipeScope::Graph,
         RecipeScopeSnapshot::Worker => RecipeScope::Worker,
     };
-    Ok(Arc::new(PreparedStep::from(StepRecipe {
+    Ok(Arc::new(PreparedStep(StepRecipe {
         name: snap.operator,
         data,
         scope,

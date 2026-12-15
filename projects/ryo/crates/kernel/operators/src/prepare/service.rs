@@ -90,7 +90,7 @@ impl<
         let prefix = self
             .prefix_compiler()
             .compile_program(graph.as_ref(), kind_words, symbols);
-        graph.as_mut().prefix = prefix;
+        graph.0.prefix = prefix;
         Ok(graph)
     }
 
@@ -101,7 +101,7 @@ impl<
         kind_words: &[CellWord],
         symbols: &mut Dictionary,
     ) -> Result<FxHashMap<PlanNodeId, OperatorFault>, OperatorFault> {
-        graph.as_mut().compile_cache = Some(Mutex::default());
+        graph.0.compile_cache = Some(Mutex::default());
         let mut faults = FxHashMap::default();
         let outcome = (|| -> Result<(), OperatorFault> {
             for index in 0..graph.as_ref().nodes.len() {
@@ -129,9 +129,9 @@ impl<
             }
             Ok(())
         })();
-        graph.as_mut().compile_cache = None;
+        graph.0.compile_cache = None;
         outcome?;
-        let nodes = &mut graph.as_mut().nodes;
+        let nodes = &mut graph.0.nodes;
         for index in 0..nodes.len() {
             let upstream_fault = nodes.get(index).is_some_and(|node| {
                 node.profile.subgraph_may_fault == FaultRisk::Clean
@@ -205,7 +205,7 @@ fn record_step_result(
     faults: &mut FxHashMap<PlanNodeId, OperatorFault>,
 ) -> Result<(), OperatorFault> {
     let record = graph
-        .as_mut()
+        .0
         .nodes
         .get_mut(demands_service::plan_index(id).0)
         .ok_or(OperatorFault::MissingInput)?;

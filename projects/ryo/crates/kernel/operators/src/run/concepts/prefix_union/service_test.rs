@@ -111,7 +111,7 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
         Off,
     )
     .unwrap();
-    work.plan.as_mut().prefix.matchers = Box::from([PrefixMatcher {
+    work.plan.0.prefix.matchers = Box::from([PrefixMatcher {
         relation: 0.into(),
         edges_relation: None,
         plan: MatcherPlan::SingleNode {

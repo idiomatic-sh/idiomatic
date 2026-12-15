@@ -58,7 +58,7 @@ impl From<(OperatorName, BoundOperation)> for PreparedStep {
     fn from((name, data): (OperatorName, BoundOperation)) -> Self {
         let worker_scoped = matches!(&data, BoundOperation::Pattern(Ok(_)))
             || matches!(&data, BoundOperation::Select(sel) if crate::operator_catalog::concepts::select_execution::service::matcher(sel).is_some());
-        Self::from(StepRecipe {
+        Self(StepRecipe {
             name,
             scope: if worker_scoped {
                 RecipeScope::Worker

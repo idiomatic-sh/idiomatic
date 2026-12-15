@@ -7,12 +7,12 @@ use crate::operator_catalog::types::OperatorName;
 
 #[test]
 fn wraps_and_borrows_step_recipe() {
-    let mut step = PreparedStep::from(StepRecipe {
+    let mut step = PreparedStep(StepRecipe {
         name: OperatorName::Base,
         data: BoundOperation::Read,
         scope: RecipeScope::Graph,
     });
     assert_eq!(step.as_ref().name, OperatorName::Base);
-    step.as_mut().scope = RecipeScope::Worker;
+    step.0.scope = RecipeScope::Worker;
     assert_eq!(step.as_ref().scope, RecipeScope::Worker);
 }

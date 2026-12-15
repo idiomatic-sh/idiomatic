@@ -69,9 +69,3 @@ impl AsRef<BoundGraph> for PreparedProgram {
         &self.0
     }
 }
-
-impl AsMut<BoundGraph> for PreparedProgram {
-    fn as_mut(&mut self) -> &mut BoundGraph {
-        &mut self.0
-    }
-}

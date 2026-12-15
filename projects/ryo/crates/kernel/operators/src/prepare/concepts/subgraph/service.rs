@@ -514,7 +514,7 @@ impl<Owner: ObservationServicePort> SubgraphServicePort for Owner {
                 },
             ],
         );
-        program.as_mut().partition_subgraphs = entries;
+        program.0.partition_subgraphs = entries;
         propagate_probe_reachability(program);
     }
 }
@@ -612,7 +612,7 @@ fn propagate_probe_reachability(program: &mut PreparedProgram) {
             (entry.subgraph_nodes.len() >= HEAVY_PARTITION_MIN_NODES).then_some(target.node)
         })
         .collect();
-    let nodes = &mut program.as_mut().nodes;
+    let nodes = &mut program.0.nodes;
     for root in heavy_roots {
         if let Some(node) = nodes.get_mut(demands::plan_index(root).0) {
             node.profile.probe_reachable = ProbeReachability::HeavyPartition;
