@@ -225,7 +225,7 @@ use crate::query::CacheEntryServicePort;
 use crate::resources::query::cache::{
     composition as cache_composition, connections as cache_connections,
     connections::CacheOpenerServicePort,
-    types::{CacheInputs, CacheSettingsSchema},
+    types::{CacheInputs, CachePoint, CacheSettingsSchema},
 };
 use ryo_query::outbound::cache::{
     factory as stores,
@@ -233,46 +233,58 @@ use ryo_query::outbound::cache::{
 };
 use std::path::PathBuf;
 
-/// Open the discard store on the caller's kit.
-struct DiscardCacheFactory<I>(I);
-
-impl<I: Instruments> CacheOpenerServicePort for DiscardCacheFactory<I> {
-    type Kit = I;
-    fn memory_meter(&self) -> Option<I> {
-        None
-    }
-    fn open(self) -> impl ryo_query::CacheOutboundPort {
-        stores::discard(self.0)
-    }
+/// Keep the selected query constructor private to the root. The SDK entry
+/// receives a typed opener and only consumes it when binding the store.
+struct StoreFactory<I, F> {
+    /// Kit shared by the store and its construction clock.
+    kit: I,
+    /// The selected adapter constructor, including any fixed file location.
+    constructor: F,
+    /// Only memory construction has a separate SDK clock.
+    clock: Option<CachePoint>,
 }
 
-/// Open memory storage inside the SDK construction measurement.
-struct MemoryCacheFactory<I>(I);
-
-impl<I: Instruments> CacheOpenerServicePort for MemoryCacheFactory<I> {
+impl<I, F, C> CacheOpenerServicePort for StoreFactory<I, F>
+where
+    I: Instruments,
+    F: FnOnce(I) -> C,
+    C: ryo_query::CacheOutboundPort,
+{
     type Kit = I;
-    fn memory_meter(&self) -> Option<I> {
-        Some(self.0.clone())
-    }
-    fn open(self) -> impl ryo_query::CacheOutboundPort {
-        stores::memory(self.0)
-    }
-}
 
-/// Open disk storage with the identity used for pack caching.
-struct DiskCacheFactory<I>(CacheLocation, I);
-
-impl<I: Instruments> CacheOpenerServicePort for DiskCacheFactory<I> {
-    type Kit = I;
     fn memory_meter(&self) -> Option<I> {
-        None
+        self.clock.map(|CachePoint::Memory| self.kit.clone())
     }
+
     fn open(self) -> impl ryo_query::CacheOutboundPort {
-        stores::file(self.0, self.1)
+        (self.constructor)(self.kit)
     }
 }
 
 impl crate::query::CacheAdapter<()> {
+    /// Apply one constructor and the corresponding walk and pack policy.
+    fn bind<I, F, C>(
+        kit: I,
+        constructor: F,
+        clock: Option<CachePoint>,
+        inputs: CacheInputs,
+    ) -> crate::query::CacheAdapter<impl CacheEntryServicePort>
+    where
+        I: Instruments,
+        F: FnOnce(I) -> C,
+        C: ryo_query::CacheOutboundPort,
+    {
+        let opener = StoreFactory {
+            kit,
+            constructor,
+            clock,
+        };
+        crate::query::CacheAdapter {
+            entry: cache_composition::build(opener),
+            inputs,
+        }
+    }
+
     /// Returns a store that keeps nothing between rounds; suitable for single-call processes.
     #[must_use = "pass the store into Linter::new or Linter::instrumented"]
     pub fn off() -> crate::query::CacheAdapter<impl CacheEntryServicePort> {
@@ -285,10 +297,7 @@ impl crate::query::CacheAdapter<()> {
     where
         I: Instruments,
     {
-        crate::query::CacheAdapter {
-            entry: cache_composition::build(DiscardCacheFactory(kit)),
-            inputs: CacheInputs::InProcess,
-        }
+        Self::bind(kit, stores::discard, None, CacheInputs::InProcess)
     }
 
     /// Returns an in-process store that reuses findings across repeated rounds on one `Linter`.
@@ -303,10 +312,12 @@ impl crate::query::CacheAdapter<()> {
     where
         I: Instruments,
     {
-        crate::query::CacheAdapter {
-            entry: cache_composition::build(MemoryCacheFactory(kit)),
-            inputs: CacheInputs::InProcess,
-        }
+        Self::bind(
+            kit,
+            stores::memory,
+            Some(CachePoint::Memory),
+            CacheInputs::InProcess,
+        )
     }
 
     /// Returns a persistent store at `directory` scoped to the running binary's build identity.
@@ -335,13 +346,16 @@ impl crate::query::CacheAdapter<()> {
     ) -> crate::query::CacheAdapter<impl CacheEntryServicePort> {
         let connections = cache_connections::connect();
         let location = CacheLocation::from(CacheSettingsSchema { directory, build });
-        crate::query::CacheAdapter {
-            entry: cache_composition::build(DiskCacheFactory(location.clone(), kit)),
-            inputs: CacheInputs::Disk {
+        let adapter_location = location.clone();
+        Self::bind(
+            kit,
+            move |recorder| stores::file(adapter_location, recorder),
+            None,
+            CacheInputs::Disk {
                 connections,
                 location,
             },
-        }
+        )
     }
 }
 
