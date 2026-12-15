@@ -5,7 +5,6 @@ use super::schema::{
 };
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort as _;
 use crate::kernels::concepts::keyed::interface::KeyedServicePort;
-use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort as _;
 use crate::operands::types::CountMark;
@@ -697,26 +696,6 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
             crate::run::service::counted(buffers, id);
         }
         Ok(crate::kernels::concepts::execute::schema::AntiPhase::Unwind { current: ans })
-    }
-    /// Finish an antijoin against an owned restricted right table, always releasing `owned`.
-    fn finish_anti_owned<D, S, P, R>(
-        &self,
-        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-        node: &BoundNode,
-        args: &AntijoinArguments,
-        left: &S::Reader<'_>,
-        owned: S::Table,
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-        P: crate::run::interface::PlanInputs<S>,
-    {
-        let outcome = {
-            let right = run.buffers.store.read(&owned);
-            self.finish_antijoin(run, node, args, left, &right, Some(&owned))
-        };
-        run.buffers.store.release(owned);
-        outcome
     }
     /// Complete a restricted antijoin using `node`'s file-domain elision guarantee.
     fn finish_restricted_anti_elided<S>(

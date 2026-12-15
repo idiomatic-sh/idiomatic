@@ -1,64 +1,30 @@
 //! Verify ordered-pair and set-algebra kernels execute against worker buffers.
+use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
-use crate::test_operations::workload;
-use crate::test_worker::execute;
+use crate::kernels::types::Evaluation;
+use crate::operator_catalog::collections::operators::union::types::UnionSource;
+use crate::prepare::service as prepare;
+use crate::run::concepts::writers::service as writers;
+use crate::run::types::{TableHandle, WriterSlot};
+use crate::test_operations;
+use crate::test_tables::{PORTS, PortCall, Store};
+use crate::test_worker::{self, Inputs};
+use crate::{FileBuffers, OperatorCall, OperatorFault};
 use crate::{NodeTable, OperatorName};
 use instrumentation::Off;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use std::{cell::OnceCell, sync::Arc};
 
 #[test]
 fn runs_ordered_and_set_kernels_end_to_end() {
-    fn check_types<Tree, Words, Prefix>(_: Tree, _: Words, _: Prefix)
-    where
-        Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
-        Prefix: ryo_operators::prefix::interface::PrefixServicePort,
-        Words: ryo_symbols::intern::interface::InternServicePort,
-    {
-        type Eval<'a, D, Tree, Prefix> = crate::kernels::types::Evaluation<
-            'a,
-            crate::RunService<
-                crate::KernelsService<crate::CompareService<Off>, Off, D>,
-                crate::StopsService<Off, Prefix>,
-                Off,
-            >,
-            crate::test_tables::Store,
-            crate::test_worker::Inputs<Tree>,
-            crate::test_worker::Context<D>,
-        >;
-        assert_ne!(
-            std::any::type_name_of_val(&|run: &mut Eval<'_, Words, Tree, Prefix>,
-                                         node,
-                                         step,
-                                         sources| {
-                crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
-                    .union_many(run, node, step, sources)
-            }),
-            ""
-        );
-        assert_ne!(
-            std::any::type_name_of_val(
-                &|run: &mut Eval<'_, Words, Tree, Prefix>,
-                  node,
-                  args,
-                  left: &crate::test_tables::TestReader<'_>,
-                  right: &crate::test_tables::TestReader<'_>| {
-                    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
-                        .finish_antijoin(run, node, args, left, right, None)
-                }
-            ),
-            ""
-        );
-    }
-    let tree = crate::builder::empty_tree();
-    let prefix = crate::builder::prefix(Off, &tree);
-    check_types(tree, ryo_symbols::factory::new(Off), prefix);
     for name in [
         OperatorName::Union,
         OperatorName::Antijoin,
         OperatorName::AsOf,
         OperatorName::OrderedMatch,
     ] {
-        let mut work = workload(name, 4, Off).expect("workload builds");
-        let output = execute(&mut work).expect("kernel executes");
+        let mut work = test_operations::workload(name, 4, Off).expect("workload builds");
+        let output = test_worker::execute(&mut work).expect("kernel executes");
         assert!(matches!(
             output,
             NodeTable::Materialized(_) | NodeTable::Empty
@@ -73,10 +39,11 @@ fn membership_partitions_the_left_rows() {
         (OperatorName::Intersection, [0, 1]),
         (OperatorName::Difference, [2, 3]),
     ] {
-        let mut work = workload(name, 4, Off).expect("left input binds");
-        let right = workload(name, 2, Off).expect("right input binds");
+        let mut work = test_operations::workload(name, 4, Off).expect("left input binds");
+        let right = test_operations::workload(name, 2, Off).expect("right input binds");
         work.input.tables[1] = right.input.tables[1].clone();
-        let NodeTable::Materialized(table) = execute(&mut work).expect("membership executes")
+        let NodeTable::Materialized(table) =
+            test_worker::execute(&mut work).expect("membership executes")
         else {
             panic!("missing {name:?} output");
         };
@@ -109,8 +76,10 @@ fn rows_and_ordered_pairs_publish_their_written_columns() {
         ),
     ] {
         let kit = instrumentation::recording::Recorder::default();
-        let mut work = workload(name, 4, kit.clone()).expect("workload binds");
-        let NodeTable::Materialized(table) = execute(&mut work).expect("worker succeeds") else {
+        let mut work = test_operations::workload(name, 4, kit.clone()).expect("workload binds");
+        let NodeTable::Materialized(table) =
+            test_worker::execute(&mut work).expect("worker succeeds")
+        else {
             panic!("missing {name:?} rows")
         };
         assert!(table.names().eq(columns));
@@ -125,4 +94,118 @@ fn rows_and_ordered_pairs_publish_their_written_columns() {
             assert!(!points.contains_key(point));
         }
     }
+}
+
+#[test]
+fn owned_probe_releases_the_right_table_on_refusal_and_success() {
+    for prepared in [false, true] {
+        let mut work = test_operations::workload(OperatorName::Antijoin, 4, Off).unwrap();
+        let mut smaller = test_operations::workload(OperatorName::Antijoin, 2, Off).unwrap();
+        let right = smaller.input.tables.pop().unwrap();
+        let address = Arc::as_ptr(right.as_ref()).addr();
+        let left = work.input.tables[0].clone();
+        let expected = left.rows_as_words();
+        let mut inputs = Inputs::<_, true>::from(work.input);
+        let mut buffers = FileBuffers::from(Store::<true>::default());
+        let source = buffers.store.read(&left);
+        let node = prepare::bound_node(&work.plan, work.node);
+        let OperatorCall::Antijoin(args) = &node.call else {
+            panic!("expected a bound antijoin")
+        };
+        if prepared {
+            let _slot = writers::ensure_output_slot(
+                &mut buffers.store,
+                &mut buffers.scratch,
+                WriterSlot::Output(work.node),
+                &node.shape,
+            );
+        }
+        let mut frame = Evaluation {
+            driver: &work.driver,
+            program: &work.plan,
+            node: work.node,
+            buffers: &mut buffers,
+            inputs: &mut inputs,
+            resources: &mut work.context,
+            excluded: None,
+            frame_slots: &[const { OnceCell::new() }; 2],
+            primary_reader: None,
+            rows_in: 0_u64.into(),
+            output: NodeTable::Absent,
+        };
+        let worker = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+        let _prior = PORTS.replace(Some(Vec::new()));
+        let result = worker
+            .execution(&mut frame)
+            .finish_anti_owned(node, args, &source, right);
+        let trace = PORTS.take().unwrap();
+        assert_eq!(trace.first(), Some(&PortCall::Read(address)));
+        assert_eq!(trace.last(), Some(&PortCall::Release(address)));
+        assert_eq!(
+            trace
+                .iter()
+                .filter(|call| **call == PortCall::Release(address))
+                .count(),
+            1
+        );
+        if prepared {
+            assert_eq!(result, Ok(()));
+            let NodeTable::Materialized(TableHandle::Owned(output)) = frame.output else {
+                panic!("unmatched rows missing")
+            };
+            assert_eq!(output.rows_as_words(), expected[2..]);
+        } else {
+            assert_eq!(result, Err(OperatorFault::NotRun));
+            assert!(matches!(frame.output, NodeTable::Absent));
+        }
+    }
+}
+
+#[test]
+fn bound_union_keeps_the_first_occurrence_from_two_sources() {
+    let mut work = test_operations::workload(OperatorName::Union, 4, Off).unwrap();
+    let node = prepare::bound_node(&work.plan, work.node);
+    let step = node.binding.as_deref().unwrap();
+    let tables = work.input.tables.clone();
+    let sources = [0_usize, 1].map(|index| UnionSource {
+        input: index.into(),
+        reader: tables[index].reader(),
+    });
+    let mut frame = Evaluation {
+        driver: &work.driver,
+        program: &work.plan,
+        node: work.node,
+        buffers: &mut work.worker,
+        inputs: &mut work.input,
+        resources: &mut work.context,
+        excluded: None,
+        frame_slots: &[const { OnceCell::new() }; 2],
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    };
+    let worker = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    assert_eq!(
+        worker
+            .execution(&mut frame)
+            .union_many(node, step.as_ref(), &sources),
+        Err(OperatorFault::NotRun)
+    );
+    assert!(matches!(frame.output, NodeTable::Absent));
+    let _slot = writers::ensure_output_slot(
+        &mut frame.buffers.store,
+        &mut frame.buffers.scratch,
+        WriterSlot::Output(frame.node),
+        &node.shape,
+    );
+    assert_eq!(
+        worker
+            .execution(&mut frame)
+            .union_many(node, step.as_ref(), &sources),
+        Ok(())
+    );
+    let NodeTable::Materialized(TableHandle::Owned(output)) = frame.output else {
+        panic!("union missing")
+    };
+    assert_eq!(output.rows_as_words(), tables[0].rows_as_words());
 }

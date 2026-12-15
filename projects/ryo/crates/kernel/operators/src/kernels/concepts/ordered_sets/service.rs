@@ -1,50 +1,58 @@
 //! Execute ordered-pair and set-algebra kernels over already-opened input readers.
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort as _;
-use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
-use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
-use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort as _;
-use crate::operator_catalog::collections::operators;
-
 use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort as _;
+use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::difference_kernel::interface::DifferenceKernelServicePort as _;
 use crate::kernels::concepts::intersection_kernel::interface::IntersectionKernelServicePort as _;
+use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_match_kernel::interface::OrderedMatchKernelServicePort as _;
+use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
+use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
 use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort as _;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort as _;
+use crate::operands::types::FileDomain;
+use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
+use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
+use crate::operator_catalog::collections::operators::union::types::UnionColumns;
+use crate::operator_catalog::collections::operators::union::types::UnionSource;
+use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::operator_catalog::types::AsOfArguments;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::operator_catalog::types::OrderedMatchArguments;
 use crate::prepare::types::BoundNode;
-use crate::run::concepts::resources::interface::Resources;
+use crate::run::concepts::resources::interface::Resources as _;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
-use crate::run::concepts::writers::service::{lazy_writer, writer};
-use crate::run::service::{publish, publish_optional};
+use crate::run::concepts::writers::service as writers;
+use crate::run::interface::PlanInputs as _;
+use crate::run::service as execution;
+use crate::run::types::RunPhase;
 use instrumentation::Instruments as _;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::KeyReach;
+use ryo_table::table::types::RowHit;
 use ryo_table::{
     table_read::interface::TableReadServicePort as TableRead,
     table_write::interface::TableWriteServicePort as _,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
 
-impl<Owner: ObservationServicePort + PairedBindingServicePort> OrderedSetsServicePort for Owner {
+impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, 'frame, Store = S>>
+    OrderedSetsServicePort<'scope, 'frame, S> for T
+{
     /// Execute `AsOf` or `OrderedMatch` over paired frame-slot readers sharing lifetime `'a`.
-    fn run_paired<'a, D, S, P, R>(
-        &self,
-        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    fn run_paired<'a>(
+        &mut self,
         node: &BoundNode,
         left: &S::Reader<'a>,
         right: &S::Reader<'a>,
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-        R: Resources,
-    {
+    ) -> Result<(), OperatorFault> {
         match &node.call {
-            Call::AsOf(args) => self.as_of(run, node, args, left, right),
-            Call::OrderedMatch(args) => self.ordered_match(run, node, args, left, right),
+            Call::AsOf(args) => self.as_of(node, args, left, right),
+            Call::OrderedMatch(args) => self.ordered_match(node, args, left, right),
             Call::Base(_)
             | Call::Rows(_)
             | Call::Select(_)
@@ -81,201 +89,170 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> OrderedSetsServic
     }
 
     /// Pair rows at their nearest eligible positions.
-    fn as_of<'a, D, S, P, R>(
-        &self,
-        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    fn as_of<'a>(
+        &mut self,
         node: &BoundNode,
         arguments: &AsOfArguments,
         left: &S::Reader<'a>,
         right: &S::Reader<'a>,
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-    {
-        self.operation_observer().measure_result(
+    ) -> Result<(), OperatorFault> {
+        let worker = self.worker();
+        let run = self.frame();
+        worker.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::as_of)).into(),
             || {
                 let [left_shape, right_shape] = node.source_shapes.as_slice() else {
                     return Err(OperatorFault::ShapeMismatch);
                 };
                 let result = {
-                    let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
-                    let outcome = self.paired(left, right, [], &mut out).write_as_of(
+                    let mut out = writers::lazy_writer(run.buffers, run.node, 0.into())?;
+                    let outcome = worker.paired(left, right, [], &mut out).write_as_of(
                         arguments,
                         left_shape,
                         right_shape,
                         run.excluded,
                     );
-                    self.finish_lazy(out, outcome)?
+                    worker.finish_lazy(out, outcome)?
                 };
-                publish_optional(run, result);
+                execution::publish_optional(run, result);
                 Ok(())
             },
         )
     }
 
     /// Publish consumed pairs of ordered input rows.
-    fn ordered_match<'a, D, S, P, R>(
-        &self,
-        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    fn ordered_match<'a>(
+        &mut self,
         node: &BoundNode,
         arguments: &OrderedMatchArguments,
         left: &S::Reader<'a>,
         right: &S::Reader<'a>,
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-        R: Resources,
-    {
+    ) -> Result<(), OperatorFault> {
+        let worker = self.worker();
+        let run = self.frame();
         let [left_shape, right_shape] = node.source_shapes.as_slice() else {
             return Err(OperatorFault::ShapeMismatch);
         };
         let result = {
-            let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
-            let outcome = self.paired(left, right, [], &mut out).write_ordered_match(
-                arguments,
-                left_shape,
-                right_shape,
-                run.resources.symbols(),
-            );
-            self.finish_lazy(out, outcome)?
+            let mut out = writers::lazy_writer(run.buffers, run.node, 0.into())?;
+            let outcome = worker
+                .paired(left, right, [], &mut out)
+                .write_ordered_match(arguments, left_shape, right_shape, run.resources.symbols());
+            worker.finish_lazy(out, outcome)?
         };
-        publish_optional(run, result);
+        execution::publish_optional(run, result);
         Ok(())
     }
 
     /// Write the rows encoded in the shared literal recipe.
-    fn rows<D, S, P, R>(
-        &self,
-        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-        step: &StepRecipe,
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-    {
+    fn rows(&mut self, step: &StepRecipe) -> Result<(), OperatorFault> {
+        let worker = self.worker();
+        let run = self.frame();
         let result = {
             let BoundOperation::Rows(rows) = &step.data else {
                 return Err(OperatorFault::Unbound);
             };
-            let mut out = writer(run.buffers, run.node, rows.len().into())?;
-            self.write_rows(rows, &mut out);
+            let mut out = writers::writer(run.buffers, run.node, rows.len().into())?;
+            worker.write_rows(rows, &mut out);
             out.finish()
         };
-        publish(run, result);
+        execution::publish(run, result);
         Ok(())
     }
 
     /// Test left rows for whole-row membership on the right.
-    fn membership<D, S, P, R>(
-        &self,
-        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    fn membership(
+        &mut self,
         step: &StepRecipe,
         left: &S::Reader<'_>,
         right: &S::Reader<'_>,
-        expected: ryo_table::table::types::RowHit,
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-    {
+        expected: RowHit,
+    ) -> Result<(), OperatorFault> {
+        let worker = self.worker();
+        let run = self.frame();
         let BoundOperation::Columns(order) = &step.data else {
             return Err(OperatorFault::Unbound);
         };
         let result = {
-            let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
+            let mut out = writers::lazy_writer(run.buffers, run.node, 0.into())?;
             let outcome = match expected {
-                ryo_table::table::types::RowHit::Miss => {
-                    self.paired(left, right, [], &mut out).difference(order)
-                }
-                ryo_table::table::types::RowHit::Hit => {
-                    self.paired(left, right, [], &mut out).intersection(order)
-                }
+                RowHit::Miss => worker.paired(left, right, [], &mut out).difference(order),
+                RowHit::Hit => worker.paired(left, right, [], &mut out).intersection(order),
             };
-            self.finish_lazy(out, outcome)?
+            worker.finish_lazy(out, outcome)?
         };
-        publish_optional(run, result);
+        execution::publish_optional(run, result);
         Ok(())
     }
 
     /// Combine two or more non-empty inputs with aligned column names in a single deduplicating pass.
-    fn union_many<D, S, P, R>(
-        &self,
-        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    fn union_many(
+        &mut self,
         node: &BoundNode,
         step: &StepRecipe,
-        sources: &[operators::union::types::UnionSource<S::Reader<'_>>],
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-    {
+        sources: &[UnionSource<S::Reader<'_>>],
+    ) -> Result<(), OperatorFault> {
+        let worker = self.worker();
+        let run = self.frame();
         let BoundOperation::Columns(columns) = &step.data else {
             return Err(OperatorFault::Unbound);
         };
-        let width = ryo_table::table::types::Count::from(node.shape.as_ref().len());
+        let width = Count::from(node.shape.as_ref().len());
         let state = &mut run.buffers.scratch;
         let &slot = state.prepared.get(&run.node).ok_or(OperatorFault::NotRun)?;
         let Some(prepared) = state.prepared_shapes.get(slot.0) else {
             return Err(OperatorFault::NotRun);
         };
-        let result = self.union(
+        let result = worker.union(
             &mut run.buffers.store,
             prepared,
             sources,
-            operators::union::types::UnionColumns::Authored { width, columns },
+            UnionColumns::Authored { width, columns },
             &mut state.numbers,
         )?;
-        publish(run, result);
+        execution::publish(run, result);
         Ok(())
     }
     /// Finish an antijoin once both left and right readers are available.
-    fn finish_antijoin<D, S, P, R>(
-        &self,
-        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    fn finish_antijoin(
+        &mut self,
         node: &BoundNode,
         arguments: &AntijoinArguments,
         left: &impl TableRead,
         right: &impl TableRead,
         right_table: Option<&S::Table>,
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-        P: crate::run::interface::PlanInputs<S>,
-    {
-        use crate::kernels::concepts::band::schema::PairPhase;
-        use crate::operands::types::FileDomain;
-        use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
+    ) -> Result<(), OperatorFault> {
+        let worker = self.worker();
+        let run = self.frame();
         let [left_shape, right_shape] = node.source_shapes.as_slice() else {
             return Err(OperatorFault::MissingInput);
         };
         let (file_domain, phase) = match run.inputs.phase() {
-            crate::run::types::RunPhase::File(_) => {
+            RunPhase::File(_) => {
                 if node.profile.file_domain == FileDomain::SingleFileClean {
                     (FileDomain::SingleFileClean, PairPhase::SingleFileClean)
                 } else {
                     (FileDomain::General, PairPhase::SingleFile)
                 }
             }
-            crate::run::types::RunPhase::AfterLastFile(_) => {
-                (FileDomain::General, PairPhase::CrossFile)
-            }
+            RunPhase::AfterLastFile(_) => (FileDomain::General, PairPhase::CrossFile),
         };
         if arguments.left_on.len() != arguments.right_on.len() {
             return Err(OperatorFault::ShapeMismatch);
         }
-        let right_reaches: Vec<ryo_table::table::types::KeyReach> = if phase == PairPhase::CrossFile
+        let right_reaches: Vec<KeyReach> = if phase == PairPhase::CrossFile
             && let Some(tbl) = right_table
-            && let Ok(ords) = crate::operator_catalog::concepts::columns::service::ordinals(
-                right_shape,
-                &arguments.right_on,
-            ) {
+            && let Ok(ords) = columns::ordinals(right_shape, &arguments.right_on)
+        {
             let store = &run.buffers.store;
             ords.into_iter().map(|col| store.reach(tbl, col)).collect()
         } else {
             Vec::new()
         };
-        let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
-        let answer = self.paired(left, right, [], &mut out).antijoin(
+        let mut out = writers::lazy_writer(run.buffers, run.node, 0.into())?;
+        let answer = worker.paired(left, right, [], &mut out).antijoin(
             arguments,
-            operators::antijoin::types::AntijoinShapes {
+            AntijoinShapes {
                 left: left_shape,
                 right: right_shape,
             },
@@ -285,8 +262,23 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> OrderedSetsServic
                 right_reaches: &right_reaches,
             },
         );
-        let result = self.finish_lazy(out, answer)?;
-        publish_optional(run, result);
+        let result = worker.finish_lazy(out, answer)?;
+        execution::publish_optional(run, result);
         Ok(())
+    }
+    /// Finish an antijoin against an owned restricted right table, always releasing `owned`.
+    fn finish_anti_owned(
+        &mut self,
+        node: &BoundNode,
+        args: &AntijoinArguments,
+        left: &S::Reader<'_>,
+        owned: S::Table,
+    ) -> Result<(), OperatorFault> {
+        let outcome = {
+            let right = self.frame().buffers.store.read(&owned);
+            self.finish_antijoin(node, args, left, &right, Some(&owned))
+        };
+        self.frame().buffers.store.release(owned);
+        outcome
     }
 }

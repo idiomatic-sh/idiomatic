@@ -83,18 +83,6 @@ pub(crate) trait KeyedServicePort {
     ) -> Result<crate::kernels::concepts::execute::schema::AntiPhase<'r, S>, OperatorFault>
     where
         S: Tables;
-    /// Finish an antijoin against an owned restricted right table, always releasing `owned`.
-    fn finish_anti_owned<D, S, P, R>(
-        &self,
-        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-        node: &BoundNode,
-        args: &AntijoinArguments,
-        left: &S::Reader<'_>,
-        owned: S::Table,
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-        P: crate::run::interface::PlanInputs<S>;
     /// Complete a restricted antijoin using `node`'s file-domain elision guarantee.
     fn finish_restricted_anti_elided<S>(
         &self,

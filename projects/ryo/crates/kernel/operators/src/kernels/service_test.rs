@@ -1,4 +1,13 @@
 //! Run the real dispatch boundary with a foreign prepared item and with one swapped operation.
+use crate::OperatorShape as _;
+use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
+use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
+use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
+use crate::kernels::types::Evaluation;
+use crate::prepare::service as prepare;
+use crate::run::concepts::writers::service as writers;
+use crate::run::types::{TableHandle, WriterSlot};
 use crate::{
     KernelPrepare, KernelRun, Kernels, NodeTable, OperatorCall, OperatorFault, OperatorName,
     PlanInputs, PlanNodeId, Prepare as _, PreparedProgram, PreparedStep, Resources, Run as _,
@@ -6,11 +15,13 @@ use crate::{
     test_tables::{Store, TestTable},
     test_worker,
 };
+use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_table::table::{
     schema::Shape,
     types::{CellKind, CellWord, ShapeColumn},
 };
+use std::cell::OnceCell;
 
 fn unary() -> (Shape, OperatorCall, OperatorCall) {
     let shape = Shape::from(vec![ShapeColumn {
@@ -45,8 +56,8 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
     )
     .unwrap();
     let step = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
-    let frame_slots = [const { std::cell::OnceCell::new() }; 2];
-    let mut run = KernelRun::from(crate::kernels::types::Evaluation {
+    let frame_slots = [const { OnceCell::new() }; 2];
+    let mut run = KernelRun::from(Evaluation {
         driver: &work.driver,
         program: &work.plan,
         node: work.node,
@@ -59,7 +70,7 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
         rows_in: 0_u64.into(),
         output: NodeTable::Absent,
     });
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     assert_eq!(
         kernels.kernel(step, &mut run),
@@ -124,7 +135,6 @@ impl Kernels<Store> for RefusingProject {
 
 #[test]
 fn swapped_shape_routes_only_the_selected_operator() {
-    use crate::OperatorShape as _;
     let (_, project, union) = unary();
     let primary = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     assert!(!matches!(
@@ -143,7 +153,6 @@ fn swapped_shape_routes_only_the_selected_operator() {
 
 #[test]
 fn swapped_kernel_answers_its_operator() {
-    use crate::prepare::service::{input, logical_program, node};
     let (shape, project, union) = unary();
     let external = crate::PlanInput::Relation(0.into());
     let table = TestTable::from_rows(&shape, &[&[41], &[43]]);
@@ -157,12 +166,12 @@ fn swapped_kernel_answers_its_operator() {
         Off,
     )
     .unwrap();
-    let mut logical = logical_program();
-    input(&mut logical, external, shape);
+    let mut logical = prepare::logical_program();
+    prepare::input(&mut logical, external, shape);
     let one = [external];
     let two = [external, external];
     let independent = [(&project, &one[..]), (&union, &two[..])].map(|(call, sources)| {
-        node(
+        prepare::node(
             &mut logical,
             crate::LogicalNode {
                 call,
@@ -225,9 +234,6 @@ mod derived;
 /// Exercise the service itself so earlier shape checks in the frame cannot mask its errors.
 #[test]
 fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
-    use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
-    use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
-    use crate::run::concepts::writers::service::ensure_output_slot;
     for (kind, point, shape_fault) in [
         (
             OperatorName::OrderedDfs,
@@ -241,7 +247,7 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
         ),
     ] {
         for count in [0, 1, 2] {
-            let kit = instrumentation::recording::Recorder::default();
+            let kit = Recorder::default();
             let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
             let mut work = crate::test_operations::workload(kind, 4, Off).unwrap();
             let bound = work.plan.as_mut().nodes.last_mut().unwrap();
@@ -250,18 +256,18 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
             let expected = if count == 2 {
                 OperatorFault::NotRun
             } else {
-                let _slot = ensure_output_slot(
+                let _slot = writers::ensure_output_slot(
                     &mut work.worker.store,
                     &mut work.worker.scratch,
-                    crate::run::types::WriterSlot::Output(work.node),
+                    WriterSlot::Output(work.node),
                     &bound.shape,
                 );
                 shape_fault.clone()
             };
             let left = work.input.tables[0].clone();
             let right = work.input.tables[1].clone();
-            let node = crate::prepare::service::bound_node(&work.plan, work.node);
-            let mut run = crate::kernels::types::Evaluation {
+            let node = prepare::bound_node(&work.plan, work.node);
+            let mut run = Evaluation {
                 driver: &work.driver,
                 program: &work.plan,
                 node: work.node,
@@ -269,18 +275,22 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
                 inputs: &mut work.input,
                 resources: &mut work.context,
                 excluded: None,
-                frame_slots: &[const { std::cell::OnceCell::new() }; 2],
+                frame_slots: &[const { OnceCell::new() }; 2],
                 primary_reader: None,
                 rows_in: 0_u64.into(),
                 output: NodeTable::Absent,
             };
             let result = if let OperatorCall::AsOf(args) = &node.call {
-                kernels.as_of(&mut run, node, args, &left.reader(), &right.reader())
+                kernels
+                    .execution(&mut run)
+                    .as_of(node, args, &left.reader(), &right.reader())
             } else {
                 let OperatorCall::OrderedDfs(args) = &node.call else {
                     panic!("unexpected paired operation")
                 };
-                kernels.ordered_dfs(&mut run, node, args, &left.reader(), &right.reader())
+                kernels
+                    .execution(&mut run)
+                    .ordered_dfs(node, args, &left.reader(), &right.reader())
             };
             assert_eq!(result, Err(expected));
             assert!(matches!(run.output, NodeTable::Absent));
@@ -293,8 +303,8 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
     }
 }
 
-fn check(
-    service: impl super::concepts::kernel_execution::interface::KernelExecutionServicePort,
+fn check<'scope, 'frame>(
+    service: impl KernelExecutionServicePort<'scope, 'frame>,
     step: &PreparedStep,
     expected: &Result<(), OperatorFault>,
 ) {
@@ -303,9 +313,6 @@ fn check(
 
 #[test]
 fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
-    use super::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
-    use crate::run::concepts::writers::service::ensure_output_slot;
-    use crate::run::types::{TableHandle, WriterSlot};
     let (shape, project, _) = unary();
     let input = TestTable::from_rows(&shape, &[&[43], &[41], &[43]]);
     let mut work = test_worker::restore(
@@ -319,7 +326,7 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
     )
     .unwrap();
     let step = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
-    let mut frame = super::types::Evaluation {
+    let mut frame = Evaluation {
         driver: &work.driver,
         program: &work.plan,
         node: work.node,
@@ -327,12 +334,12 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
         inputs: &mut work.input,
         resources: &mut work.context,
         excluded: None,
-        frame_slots: &[const { std::cell::OnceCell::new() }; 2],
+        frame_slots: &[const { OnceCell::new() }; 2],
         primary_reader: None,
         rows_in: 0_u64.into(),
         output: NodeTable::Absent,
     };
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let worker = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     check(
         worker.execution(&mut frame),
@@ -340,7 +347,7 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
         &Err(OperatorFault::NotRun),
     );
     assert!(matches!(frame.output, NodeTable::Absent));
-    let _slot = ensure_output_slot(
+    let _slot = writers::ensure_output_slot(
         &mut frame.buffers.store,
         &mut frame.buffers.scratch,
         WriterSlot::Output(frame.node),

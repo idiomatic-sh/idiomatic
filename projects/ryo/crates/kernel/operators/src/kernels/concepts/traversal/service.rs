@@ -1,29 +1,43 @@
 //! Graph reachability, strongly-connected components, and traversal execution helpers.
+use super::interface::TraversalServicePort;
+use super::schema::SubtreeTables;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort;
+use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort;
+use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort;
+use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
+use crate::kernels::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort as _;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::kernels::concepts::storage::schema::{
     Components, DirectedEdge, EdgeOffset, GraphFault, NodeSlot, PartitionedVertex, Vertex, Visit,
     VisitMark,
 };
+use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort as _;
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
+use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort as _;
 use crate::kernels::schema::{Adjacency, Destinations, Endpoints, GraphScratch, Search};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
-
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::columns::service::{
-    clear_partitions, enter_partition, lookup_partition,
-};
+use crate::operator_catalog::concepts::columns::service as columns;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
+use crate::operator_catalog::errors::NoColumnNamedFault;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::operator_catalog::types::SubtreeClassArguments;
 use crate::operator_catalog::types::WorklistArguments;
 use crate::prepare::types::BoundNode;
-use crate::run::concepts::writers::service::writer;
-use crate::run::service::publish;
+use crate::run::concepts::writers::service as writers;
+use crate::run::service as execution;
 use crate::steps::types::SourceOrdinal;
+use instrumentation::Instruments as _;
+use ryo_table::table::errors::TableError;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::RowCount;
+use ryo_table::table::types::RowHit;
 use ryo_table::{
-    column_read::interface::ColumnReadServicePort as _,
+    column_read::interface::ColumnReadServicePort,
     stored_read::interface::StoredReadServicePort as _,
     table::{
         schema::{ColumnNumber, Shape},
@@ -33,89 +47,82 @@ use ryo_table::{
     table_write::interface::TableWriteServicePort as _,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-
-use super::interface::TraversalServicePort;
-use crate::kernels::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort as _;
-use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort as _;
-use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort as _;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use instrumentation::Instruments as _;
-impl<Owner: ObservationServicePort + PairedBindingServicePort> TraversalServicePort for Owner {
+impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, 'frame, Store = S>>
+    TraversalServicePort<'scope, 'frame, S> for T
+{
     /// Enumerate the live subtrees and their equivalence classes over already-opened readers.
-    fn subtree_class<D, S, P, R>(
-        &self,
-        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    fn subtree_class(
+        &mut self,
         node: &BoundNode,
         arguments: &SubtreeClassArguments,
         input: &S::Reader<'_>,
-        rest: Option<super::schema::SubtreeTables<'_, '_, S>>,
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-    {
+        rest: Option<SubtreeTables<'_, '_, S>>,
+    ) -> Result<(), OperatorFault> {
+        let worker = self.worker();
+        let run = self.frame();
         let shapes = &node.source_shapes;
         let result = {
-            let mut out = writer(run.buffers, run.node, input.rows())?;
+            let mut out = writers::writer(run.buffers, run.node, input.rows())?;
             if let Some(tables) = rest {
-                self.paired(input, tables.edges, [tables.nodes, tables.leaves], &mut out)
+                worker
+                    .paired(input, tables.edges, [tables.nodes, tables.leaves], &mut out)
                     .write_subtree_class(arguments, shapes)?;
             }
             out.finish()
         };
-        publish(run, result);
+        execution::publish(run, result);
         Ok(())
     }
 
     /// Visit the ordered depth-first frontier over already-opened readers.
-    fn ordered_dfs<D, S, P, R>(
-        &self,
-        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    fn ordered_dfs(
+        &mut self,
         node: &BoundNode,
         arguments: &OrderedDfsArguments,
         roots: &S::Reader<'_>,
         edges: &S::Reader<'_>,
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-    {
-        self.operation_observer().measure_result(
+    ) -> Result<(), OperatorFault> {
+        let worker = self.worker();
+        let run = self.frame();
+        worker.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::ordered_dfs)).into(),
             || {
                 let shapes = &node.source_shapes;
                 let result = {
-                    let mut out = writer(run.buffers, run.node, roots.rows())?;
-                    self.paired(roots, edges, [], &mut out).write_ordered_dfs(
-                        arguments,
-                        shapes.first().ok_or(OperatorFault::MissingInput)?,
-                        shapes.get(1).ok_or(OperatorFault::MissingInput)?,
-                        &mut run.buffers.scratch.ordered_walk,
-                    )?;
+                    let mut out = writers::writer(run.buffers, run.node, roots.rows())?;
+                    worker
+                        .paired(roots, edges, [], &mut out)
+                        .write_ordered_dfs(
+                            arguments,
+                            shapes.first().ok_or(OperatorFault::MissingInput)?,
+                            shapes.get(1).ok_or(OperatorFault::MissingInput)?,
+                            &mut run.buffers.scratch.ordered_walk,
+                        )?;
                     out.finish()
                 };
-                publish(run, result);
+                execution::publish(run, result);
                 Ok(())
             },
         )
     }
 
     /// Propagate changes through the lattice until its work queue is empty.
-    fn worklist<D, S, P, R>(
-        &self,
-        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    fn worklist(
+        &mut self,
         node: &BoundNode,
         arguments: &WorklistArguments,
         positions: [SourceOrdinal; 3],
         readers: [&S::Reader<'_>; 3],
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-    {
+    ) -> Result<(), OperatorFault> {
+        let worker = self.worker();
+        let run = self.frame();
         let shapes = &node.source_shapes;
         let [roots_position, edges_position, lattice_position] = positions;
         let [roots, edges, lattice] = readers;
         let result = {
-            let mut out = writer(run.buffers, run.node, roots.rows())?;
-            self.paired(roots, edges, [lattice], &mut out)
+            let mut out = writers::writer(run.buffers, run.node, roots.rows())?;
+            worker
+                .paired(roots, edges, [lattice], &mut out)
                 .write_worklist(
                     arguments,
                     shapes
@@ -131,7 +138,7 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> TraversalServiceP
                 )?;
             out.finish()
         };
-        publish(run, result);
+        execution::publish(run, result);
         Ok(())
     }
 }
@@ -219,18 +226,18 @@ fn mark_components(graph: &mut Components) -> Result<(), GraphFault> {
 }
 
 /// Mark an endpoint once per walk and retain its identity for a proportional reset.
-pub(crate) fn meet(search: &mut Search, vertex: Vertex) -> ryo_table::table::types::RowHit {
+pub(crate) fn meet(search: &mut Search, vertex: Vertex) -> RowHit {
     if search.visited.insert(vertex) {
         search.touched.push(vertex);
-        ryo_table::table::types::RowHit::Miss
+        RowHit::Miss
     } else {
-        ryo_table::table::types::RowHit::Hit
+        RowHit::Hit
     }
 }
 
 /// Reset dense sets in bulk and sparse sets by their actual touched slots.
 /// The return value counts the slots processed by the selected branch.
-pub(crate) fn reset_search(search: &mut Search) -> ryo_table::table::types::Count {
+pub(crate) fn reset_search(search: &mut Search) -> Count {
     let touched = search.touched.len();
     let capacity = search.visited.capacity();
     let work = if touched.saturating_mul(8) >= capacity {
@@ -251,7 +258,7 @@ pub(crate) fn reset_search(search: &mut Search) -> ryo_table::table::types::Coun
 /// Resolve a typed source column while retaining its name and shape in a refusal.
 fn graph_ordinal(shape: &Shape, name: &ColumnName) -> Result<ColumnNumber, GraphFault> {
     ColumnNumber::try_from((shape, name.as_ref().into())).map_err(|_missing| {
-        GraphFault::Table(ryo_table::table::errors::TableError::NoSuchColumn {
+        GraphFault::Table(TableError::NoSuchColumn {
             name: name.clone(),
             shape: shape.clone(),
         })
@@ -259,7 +266,7 @@ fn graph_ordinal(shape: &Shape, name: &ColumnName) -> Result<ColumnNumber, Graph
 }
 
 /// Check the full source is addressable before writing any output.
-fn last_row(rows: ryo_table::table::types::RowCount) -> Result<Option<RowNumber>, GraphFault> {
+fn last_row(rows: RowCount) -> Result<Option<RowNumber>, GraphFault> {
     usize::from(rows)
         .checked_sub(1)
         .map(|last| {
@@ -272,7 +279,7 @@ fn last_row(rows: ryo_table::table::types::RowCount) -> Result<Option<RowNumber>
 
 /// Physical roots and row positions retained for the current indexed traversal.
 #[cfg(test)]
-pub(crate) fn cached_reach(scratch: &GraphScratch) -> [ryo_table::table::types::RowCount; 2] {
+pub(crate) fn cached_reach(scratch: &GraphScratch) -> [RowCount; 2] {
     [scratch.runs.len().into(), scratch.reached_rows.len().into()]
 }
 
@@ -291,7 +298,7 @@ pub(crate) fn scratch_walk(scratch: &GraphScratch) -> &Search {
 /// Emit distinct reachable endpoints for one origin, including the origin only through an actual cycle.
 pub(crate) fn reachable_from(
     scratch: &mut GraphScratch,
-    columns: &GraphColumns<impl ryo_table::column_read::interface::ColumnReadServicePort>,
+    columns: &GraphColumns<impl ColumnReadServicePort>,
     partition: &[CellWord],
     origin: CellWord,
     mut emit: impl FnMut(CellWord),
@@ -299,7 +306,8 @@ pub(crate) fn reachable_from(
     if partition.len() != columns.keys.as_ref().len() {
         return Err(GraphFault::ShapeMismatch);
     }
-    let Some(group) = lookup_partition(&scratch.edges.groups, columns.keys.as_ref(), partition)
+    let Some(group) =
+        columns::lookup_partition(&scratch.edges.groups, columns.keys.as_ref(), partition)
     else {
         return Ok(());
     };
@@ -346,7 +354,7 @@ pub(crate) fn reachable_from(
 fn walk(
     edges: &Adjacency,
     search: &mut Search,
-    to: &impl ryo_table::column_read::interface::ColumnReadServicePort,
+    to: &impl ColumnReadServicePort,
     partition: RowNumber,
     origin: CellWord,
     destinations: Destinations,
@@ -365,7 +373,7 @@ fn walk(
         if let Some(slot) = edges.starts.get(&key) {
             for &row in read_slot(&edges.outgoing, *slot)? {
                 let next = Vertex(to.at(row));
-                if meet(search, next) == ryo_table::table::types::RowHit::Hit {
+                if meet(search, next) == RowHit::Hit {
                     continue;
                 }
                 search.stack.push(next);
@@ -387,18 +395,14 @@ fn walk(
 /// Translate graph addressing errors into the public operator refusal.
 pub(crate) fn graph_fault(fault: GraphFault) -> OperatorFault {
     match fault {
-        GraphFault::Table(ryo_table::table::errors::TableError::NoSuchColumn { name, shape }) => {
-            OperatorFault::NoColumnNamed(Box::new(
-                crate::operator_catalog::errors::NoColumnNamedFault { name, shape },
-            ))
+        GraphFault::Table(TableError::NoSuchColumn { name, shape }) => {
+            OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault { name, shape }))
         }
         GraphFault::Table(_) | GraphFault::ShapeMismatch => OperatorFault::ShapeMismatch,
     }
 }
 
-impl<'scan, Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>>
-    crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort for Session
-{
+impl<'scan, Session: UnaryServicePort<'scan>> GraphTraversalServicePort for Session {
     fn reach(
         &mut self,
         scratch: &mut GraphScratch,
@@ -433,8 +437,6 @@ impl<'scan, Session: crate::kernels::concepts::unary::interface::UnaryServicePor
     }
 }
 
-use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort;
-use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort;
 impl<T: TableColumns> GraphIndexServicePort for T {
     /// Open and index the declared partition and endpoint columns in encounter order.
     fn index_graph(
@@ -472,7 +474,7 @@ impl<T: TableColumns> GraphIndexServicePort for T {
         };
         let last = last_row(self.rows())?;
 
-        clear_partitions(&mut edges.groups);
+        columns::clear_partitions(&mut edges.groups);
 
         edges.starts.clear();
         edges.start_order.clear();
@@ -482,7 +484,7 @@ impl<T: TableColumns> GraphIndexServicePort for T {
         }
         if let Some(last) = last {
             for row in (0..=u32::from(last)).map(RowNumber::from) {
-                let group = enter_partition(&mut edges.groups, columns.keys.as_ref(), row);
+                let group = columns::enter_partition(&mut edges.groups, columns.keys.as_ref(), row);
                 let from = Vertex(from.at(row));
                 let key = PartitionedVertex(group, from);
                 if destinations == Destinations::Fixed && from.0 == to.at(row) {
@@ -536,7 +538,7 @@ impl<W: RowWriteServicePort> GraphOutputServicePort for W {
     fn write_graph(
         &mut self,
         scratch: &mut GraphScratch,
-        columns: &GraphColumns<impl ryo_table::column_read::interface::ColumnReadServicePort>,
+        columns: &GraphColumns<impl ColumnReadServicePort>,
         destinations: Destinations,
     ) -> Result<(), GraphFault> {
         for &PartitionedVertex(partition, origin) in &scratch.edges.start_order {

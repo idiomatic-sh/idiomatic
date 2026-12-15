@@ -1,4 +1,6 @@
 //! Assemble the worker's syntax lookup and plan codec.
+use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
+use crate::kernels::types::Evaluation;
 use crate::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, snapshot, step_snapshot};
 use crate::run::concepts::{
     prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
@@ -264,8 +266,8 @@ where
 {
     fn execution<'scope, 'r, D, Store, P, R>(
         &'scope self,
-        run: &'scope mut crate::kernels::types::Evaluation<'r, D, Store, P, R>,
-    ) -> impl crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort + 'scope
+        run: &'scope mut Evaluation<'r, D, Store, P, R>,
+    ) -> impl KernelExecutionServicePort<'scope, 'r, Store = Store> + 'scope
     where
         Store: ryo_table::worker_tables::interface::WorkerTablesServicePort + 'r,
         D: crate::run::interface::Run<Store>,

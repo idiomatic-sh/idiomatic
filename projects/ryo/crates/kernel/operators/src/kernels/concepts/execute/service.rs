@@ -1,37 +1,44 @@
 //! Pure kernel readiness checks, pull planning, and standard operator execution over opened readers.
 use super::schema::{KernelDispatch, PullKind, PullRequest};
+use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis::service as axis_kernel;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort as _;
 use crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort as _;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort;
+use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::recipe::types::{PreparedStep, StepRecipe};
 use crate::kernels::concepts::render_syntax_kernel::interface::RenderSyntaxKernelServicePort as _;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::concepts::traversal::schema::SubtreeTables;
 use crate::kernels::concepts::unary::interface::UnaryServicePort as _;
 use crate::kernels::concepts::unary::service as unary;
-use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+use crate::kernels::concepts::unary::types::UnaryContext;
+use crate::kernels::concepts::unary::types::UnaryScratch;
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort as _;
+use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::service::identity;
+use crate::operator_catalog::service as catalog;
+use crate::operator_catalog::types::AxisArguments;
 use crate::operator_catalog::types::OperatorCall as Call;
+use crate::operator_catalog::types::RenderSyntaxArguments;
+use crate::operator_catalog::types::WorklistArguments;
+use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::{BoundNode, PreparedProgram, Producer};
-use crate::run::concepts::inputs::service::{lent_relation, stored};
-use crate::run::concepts::resources::interface::Resources;
+use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
-use crate::run::concepts::writers::service::{lazy_writer, lazy_writer_from};
+use crate::run::concepts::writers::service as writers;
 use crate::run::interface::PlanInputs;
-use crate::run::service::{publish, publish_optional};
+use crate::run::service as execution;
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable};
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments as _;
-use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::{
-    stored_read::interface::StoredReadServicePort as _, table::types::RowHit,
+    stored_read::interface::StoredReadServicePort, table::types::RowHit,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
 
@@ -45,11 +52,11 @@ pub(crate) fn check_step_ready<'a, S>(
 where
     S: Tables,
 {
-    let index = crate::prepare::concepts::demands::service::plan_index(node_id).0;
+    let index = demands::plan_index(node_id).0;
     let Some(node) = program.as_ref().nodes.get(index) else {
         return Err(OperatorFault::NotRun);
     };
-    if step.as_ref().name != identity(&node.call) {
+    if step.as_ref().name != catalog::identity(&node.call) {
         return Err(OperatorFault::WrongOperation);
     }
     if !buffers.scratch.prepared.contains_key(&node_id) {
@@ -61,7 +68,7 @@ where
 /// Return the upstream `PlanNodeId` that must be evaluated before pulling `(owner, ordinal)`,
 /// or `None` if that input is already ready (or is a non-node / lent-relation input).
 pub(crate) fn missing_node<D, S, P, R>(
-    run: &crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    run: &Evaluation<'_, D, S, P, R>,
     owner: PlanNodeId,
     ordinal: SourceOrdinal,
 ) -> Result<Option<PlanNodeId>, OperatorFault>
@@ -69,20 +76,15 @@ where
     S: Tables,
     P: PlanInputs<S>,
 {
-    let Some(bound) = run
-        .program
-        .as_ref()
-        .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(owner).0)
-    else {
+    let Some(bound) = run.program.as_ref().nodes.get(demands::plan_index(owner).0) else {
         return Err(OperatorFault::NotRun);
     };
     let Some(&source) = bound.producers.get(usize::from(ordinal)) else {
         return Err(OperatorFault::MissingInput);
     };
     if let Producer::Node(id) = source
-        && lent_relation(run.program, id, run.buffers, &run.inputs.phase()).is_none()
-        && matches!(stored(run.buffers, id), NodeTable::Absent)
+        && inputs::lent_relation(run.program, id, run.buffers, &run.inputs.phase()).is_none()
+        && matches!(inputs::stored(run.buffers, id), NodeTable::Absent)
     {
         Ok(Some(id))
     } else {
@@ -133,7 +135,7 @@ pub(crate) fn primary_ordinal(call: &Call) -> Result<Option<SourceOrdinal>, Oper
 
 /// Find the first unmaterialized upstream node among `ordinals` for `owner`.
 pub(crate) fn first_missing_node<D, S, P, R>(
-    run: &crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    run: &Evaluation<'_, D, S, P, R>,
     owner: PlanNodeId,
     ordinals: impl IntoIterator<Item = SourceOrdinal>,
 ) -> Result<Option<PlanNodeId>, OperatorFault>
@@ -151,7 +153,7 @@ where
 
 /// Check if any extra input of a standard operator requires an upstream node run before opening readers.
 pub(crate) fn missing_standard_node<D, S, P, R>(
-    run: &crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    run: &Evaluation<'_, D, S, P, R>,
     node: &BoundNode,
     primary: Option<&S::Reader<'_>>,
 ) -> Result<Option<PlanNodeId>, OperatorFault>
@@ -185,7 +187,7 @@ where
         Call::Axis(args) if primary_nonempty => {
             let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
             if axis_kernel::is_universal_tree_domain(run.program, node, args, run.inputs, extent)
-                == crate::kernels::concepts::axis::schema::TreeDomainCoverage::Universal
+                == TreeDomainCoverage::Universal
             {
                 Ok(None)
             } else {
@@ -295,7 +297,7 @@ pub(crate) fn push_extra<R>(extras: &mut [Option<R>; 3], reader: R) -> Result<()
 
 /// Take the pre-opened primary reader from `run` or fail with `MissingInput`.
 pub(crate) fn take_primary<'r, D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'r, D, S, P, R>,
+    run: &mut Evaluation<'r, D, S, P, R>,
 ) -> Result<S::Reader<'r>, OperatorFault>
 where
     S: Tables,
@@ -311,7 +313,7 @@ pub(crate) fn fill_rows_count<R>(
     filled: &Result<R, OperatorFault>,
 ) -> [instrumentation::MeasurementCount; 1]
 where
-    R: ryo_table::stored_read::interface::StoredReadServicePort,
+    R: StoredReadServicePort,
 {
     let rows = filled
         .as_ref()
@@ -329,9 +331,9 @@ fn pull_request(ordinal: SourceOrdinal, kind: PullKind) -> PullRequest {
 
 /// Decide the next pull for `Call::Axis` given `primary` and `extras`.
 fn next_axis_pull<D, S, P, R>(
-    run: &crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    run: &Evaluation<'_, D, S, P, R>,
     node: &BoundNode,
-    args: &crate::operator_catalog::types::AxisArguments,
+    args: &AxisArguments,
     primary: Option<&S::Reader<'_>>,
     extras: &[Option<S::Reader<'_>>; 3],
 ) -> Result<Option<PullRequest>, OperatorFault>
@@ -347,7 +349,7 @@ where
     if primary_nonempty && count == 0 {
         let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
         if axis_kernel::is_universal_tree_domain(run.program, node, args, run.inputs, extent)
-            == crate::kernels::concepts::axis::schema::TreeDomainCoverage::Universal
+            == TreeDomainCoverage::Universal
         {
             return Ok(None);
         }
@@ -368,7 +370,7 @@ where
 
 /// Decide the next pull for `Call::Worklist` given already-pulled `extras`.
 fn next_worklist_pull<S>(
-    args: &crate::operator_catalog::types::WorklistArguments,
+    args: &WorklistArguments,
     extras: &[Option<S::Reader<'_>>; 3],
 ) -> Result<Option<PullRequest>, OperatorFault>
 where
@@ -393,7 +395,7 @@ where
 
 /// Decide the next input pull needed for a standard operator given `primary` and `extras`.
 pub(crate) fn next_pull<D, S, P, R>(
-    run: &crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    run: &Evaluation<'_, D, S, P, R>,
     node: &BoundNode,
     primary: Option<&S::Reader<'_>>,
     extras: &[Option<S::Reader<'_>>; 3],
@@ -471,73 +473,67 @@ where
     }
 }
 
-impl<Owner: ObservationServicePort + UnaryBindingServicePort + PairedBindingServicePort>
-    ExecuteServicePort for Owner
+impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, 'frame, Store = S>>
+    ExecuteServicePort<'scope, 'frame, S> for T
 {
     /// Run `RenderSyntax` over an already-opened source reader and publish its finished table.
-    fn run_render<D, S, P, R>(
-        &self,
-        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    fn run_render(
+        &mut self,
         node: &BoundNode,
-        args: &crate::operator_catalog::types::RenderSyntaxArguments,
+        args: &RenderSyntaxArguments,
         source: &S::Reader<'_>,
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-        R: Resources,
-    {
+    ) -> Result<(), OperatorFault> {
+        let worker = self.worker();
+        let run = self.frame();
         let Some(shape) = node.source_shapes.first() else {
             return Err(OperatorFault::MissingInput);
         };
         let result = {
             let mut out = unary::open(run.buffers, run.node, &node.call, source)?;
-            self.unary(source, run.resources, &mut out)
+            worker
+                .unary(source, run.resources, &mut out)
                 .render_syntax(args, shape)?;
             out.finish()
         };
-        publish(run, result);
+        execution::publish(run, result);
         Ok(())
     }
 
     /// Run `Axis` over its already-opened primary `source` and optional `domain` / `edge_rows`.
-    fn publish_axis<'r, D, S, P, R>(
-        &self,
-        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    fn publish_axis<'r>(
+        &mut self,
         node: &BoundNode,
-        args: &crate::operator_catalog::types::AxisArguments,
+        args: &AxisArguments,
         source: &S::Reader<'_>,
         domain: Option<S::Reader<'r>>,
         edge_rows: Option<S::Reader<'r>>,
     ) -> Result<(), OperatorFault>
     where
-        S: Tables + 'r,
-        P: PlanInputs<S>,
+        S: 'r,
     {
+        let worker = self.worker();
+        let run = self.frame();
         let result = {
-            let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
-            let outcome = self
+            let mut out = writers::lazy_writer(run.buffers, run.node, 0.into())?;
+            let outcome = worker
                 .axis::<S, _, _>(source, domain.as_ref(), edge_rows, run.inputs, &mut out)
                 .run_axis(run.program, node, args);
-            self.finish_lazy(out, outcome)?
+            worker.finish_lazy(out, outcome)?
         };
-        publish_optional(run, result);
+        execution::publish_optional(run, result);
         Ok(())
     }
 
     /// Run a unary operator over its already-opened primary `source` reader and publish its result.
-    fn run_unary<D, S, P, R>(
-        &self,
-        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    fn run_unary(
+        &mut self,
         node: &BoundNode,
         step: &StepRecipe,
         primary: Option<&S::Reader<'_>>,
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-        P: PlanInputs<S>,
-        R: Resources,
-    {
-        self.operation_observer().measure_result(
+    ) -> Result<(), OperatorFault> {
+        let worker = self.worker();
+        let run = self.frame();
+        worker.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::run_unary)).into(),
             || {
                 let Some(source) = primary else {
@@ -550,11 +546,11 @@ impl<Owner: ObservationServicePort + UnaryBindingServicePort + PairedBindingServ
                 let phase = run.inputs.phase();
                 if unary::writer_mode(&node.call) == unary::UnaryWriterMode::EagerColumnar {
                     let mut out = unary::open(run.buffers, run.node, &node.call, source)?;
-                    self.unary(source, run.resources, &mut out)
+                    worker
+                        .unary(source, run.resources, &mut out)
                         .execute_eager_unary(&node.call, step, shape)?;
-                    let result =
-                        ryo_table::table_write::interface::TableWriteServicePort::finish(out);
-                    publish(run, result);
+                    let result = TableWriteServicePort::finish(out);
+                    execution::publish(run, result);
                     return Ok(());
                 }
                 let result = {
@@ -563,50 +559,47 @@ impl<Owner: ObservationServicePort + UnaryBindingServicePort + PairedBindingServ
                     let Some(prepared) = state.prepared_shapes.get(slot.0) else {
                         return Err(OperatorFault::NotRun);
                     };
-                    let mut out = lazy_writer_from(
+                    let mut out = writers::lazy_writer_from(
                         &mut run.buffers.store,
                         prepared,
                         unary::lazy_room(&node.call, source.rows()),
                     );
-                    let ctx = crate::kernels::concepts::unary::types::UnaryContext {
+                    let ctx = UnaryContext {
                         shape,
                         phase,
                         file_domain,
                     };
-                    let mut scratch = crate::kernels::concepts::unary::types::UnaryScratch {
+                    let mut scratch = UnaryScratch {
                         graph: &mut state.graph,
                         projected: &mut state.projected,
                         numbers: &mut state.numbers,
                     };
-                    let outcome = self.unary(source, run.resources, &mut out).execute_unary(
+                    let outcome = worker.unary(source, run.resources, &mut out).execute_unary(
                         &ctx,
                         &mut scratch,
                         &node.call,
                         step,
                     );
-                    self.finish_lazy(out, outcome)?
+                    worker.finish_lazy(out, outcome)?
                 };
-                publish_optional(run, result);
+                execution::publish_optional(run, result);
                 Ok(())
             },
         )
     }
     /// Execute a standard operator over its already-opened `primary` and stack-held `extras` readers.
-    fn run_standard<'r, D, S, P, R>(
-        &self,
-        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    fn run_standard<'r>(
+        &mut self,
         node: &BoundNode,
         step: &StepRecipe,
         primary: Option<&S::Reader<'_>>,
         extras: [Option<S::Reader<'r>>; 3],
     ) -> Result<(), OperatorFault>
     where
-        S: Tables + 'r,
-        P: PlanInputs<S>,
-        R: Resources,
+        S: 'r,
     {
         match &node.call {
-            Call::Rows(_) => self.rows(run, step),
+            Call::Rows(_) => self.rows(step),
             Call::Intersection(_) | Call::Difference(_) => {
                 let hit = if matches!(node.call, Call::Intersection(_)) {
                     RowHit::Hit
@@ -616,16 +609,15 @@ impl<Owner: ObservationServicePort + UnaryBindingServicePort + PairedBindingServ
                 let (Some(left), [Some(right), None, None]) = (primary, &extras) else {
                     return Err(OperatorFault::MissingInput);
                 };
-                self.membership(run, step, left, right, hit)
+                self.membership(step, left, right, hit)
             }
             Call::SubtreeClass(args) => {
                 let Some(input) = primary else {
                     return Err(OperatorFault::MissingInput);
                 };
                 match &extras {
-                    [None, None, None] => self.subtree_class(run, node, args, input, None),
+                    [None, None, None] => self.subtree_class(node, args, input, None),
                     [Some(edges), Some(nodes), Some(leaves)] => self.subtree_class(
-                        run,
                         node,
                         args,
                         input,
@@ -642,7 +634,7 @@ impl<Owner: ObservationServicePort + UnaryBindingServicePort + PairedBindingServ
                 let (Some(roots), [Some(edges), None, None]) = (primary, &extras) else {
                     return Err(OperatorFault::MissingInput);
                 };
-                self.ordered_dfs(run, node, args, roots, edges)
+                self.ordered_dfs(node, args, roots, edges)
             }
             Call::Worklist(args) => {
                 let roots_pos = WrittenStep::try_from((&args.written_inputs, args.from))?.ordinal;
@@ -653,7 +645,6 @@ impl<Owner: ObservationServicePort + UnaryBindingServicePort + PairedBindingServ
                     return Err(OperatorFault::MissingInput);
                 };
                 self.worklist(
-                    run,
                     node,
                     args,
                     [roots_pos, edges_pos, lattice_pos],
@@ -665,7 +656,7 @@ impl<Owner: ObservationServicePort + UnaryBindingServicePort + PairedBindingServ
                     return Err(OperatorFault::MissingInput);
                 };
                 let [domain, edge_rows, _] = extras;
-                self.publish_axis(run, node, args, source, domain, edge_rows)
+                self.publish_axis(node, args, source, domain, edge_rows)
             }
             Call::Base(_)
             | Call::AsOf(_)
@@ -693,7 +684,7 @@ impl<Owner: ObservationServicePort + UnaryBindingServicePort + PairedBindingServ
             | Call::SourceMatches(_)
             | Call::SpanBetween(_)
             | Call::SpanBounds(_)
-            | Call::Words(_) => self.run_unary(run, node, step, primary),
+            | Call::Words(_) => self.run_unary(node, step, primary),
         }
     }
 }

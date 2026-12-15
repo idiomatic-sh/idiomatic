@@ -71,7 +71,7 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
 
 use crate::run::concepts::writers::service::{finish_lazy_table, lazy_writer_from};
-use crate::run::interface::PlanInputs;
+use crate::run::interface::{PlanInputs, Run};
 use crate::run::schema::ResolvedInput;
 use crate::run::service::{RunService, publish_optional};
 use crate::run::types::NodeTable;
@@ -1502,6 +1502,7 @@ where
         + UnaryBindingServicePort
         + PairedBindingServicePort
         + SelectionBindingServicePort,
+    D: Run<Store>,
     Store: Tables + 'r,
     P: PlanInputs<Store>,
     R: Resources,
@@ -1834,8 +1835,7 @@ where
                     if let Some(owned) = current {
                         self.leave_probe(state);
                         let left = execute::take_primary(self.run)?;
-                        self.owner
-                            .finish_anti_owned(self.run, node, args, &left, owned)?;
+                        self.finish_anti_owned(node, args, &left, owned)?;
                         return Ok(KernelProgress::Done);
                     }
                     if let Some(id) = execute::missing_node(self.run, owner, 1.into())? {
@@ -1846,8 +1846,7 @@ where
                     let right = self.pull_ready(owner, 1.into(), &slot)?;
                     self.leave_probe(state);
                     let left = execute::take_primary(self.run)?;
-                    self.owner
-                        .finish_antijoin(self.run, node, args, &left, &right, slot.get())?;
+                    self.finish_antijoin(node, args, &left, &right, slot.get())?;
                     return Ok(KernelProgress::Done);
                 }
                 None => return Err(OperatorFault::NotRun),
@@ -1890,7 +1889,7 @@ where
                 self.run.output = NodeTable::Empty;
                 return Ok(KernelProgress::Done);
             }
-            self.owner.union_many(self.run, node, step, &non_empty)?;
+            self.union_many(node, step, &non_empty)?;
             return Ok(KernelProgress::Done);
         }
         for ord in state.union_next..count {
@@ -1933,7 +1932,7 @@ where
             self.run.output = NodeTable::Empty;
             return Ok(KernelProgress::Done);
         }
-        self.owner.union_many(self.run, node, step, &non_empty)?;
+        self.union_many(node, step, &non_empty)?;
         Ok(KernelProgress::Done)
     }
 
@@ -1993,7 +1992,7 @@ where
                 }
                 let [left, right] =
                     select_order::order_pair_readers(second, first_reader, second_reader);
-                self.owner.run_paired(self.run, node, &left, &right)?;
+                self.run_paired(node, &left, &right)?;
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Select(args) => self.step_select(node, step, args, state),
@@ -2004,7 +2003,7 @@ where
                 }
                 let source = execute::take_primary(self.run)?;
                 let start = self.kit.enter(crate::kernels::constants::RENDER.into());
-                let answer = self.owner.run_render(self.run, node, args, &source);
+                let answer = self.run_render(node, args, &source);
                 self.kit.leave(start, &[]);
                 answer?;
                 Ok(KernelProgress::Done)
@@ -2038,8 +2037,7 @@ where
                         execute::push_extra(&mut extras, reader)?;
                     }
                 }
-                self.owner
-                    .run_standard(self.run, node, step, primary.as_ref(), extras)?;
+                self.run_standard(node, step, primary.as_ref(), extras)?;
                 Ok(KernelProgress::Done)
             }
         }
@@ -2075,8 +2073,8 @@ where
         self.leave_probe(&mut state);
     }
 }
-impl<'r, I, O, D, Store, P, R> KernelExecutionServicePort
-    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R>
+impl<'scope, 'r, I, O, D, Store, P, R> KernelExecutionServicePort<'scope, 'r>
+    for KernelExecutionService<'scope, 'r, I, O, D, Store, P, R>
 where
     I: Instruments,
     O: ObservationServicePort<Kit = I>
@@ -2085,10 +2083,21 @@ where
         + PairedBindingServicePort
         + SelectionBindingServicePort,
     Store: Tables + 'r,
-    D: crate::run::interface::Run<Store>,
+    D: Run<Store>,
     P: PlanInputs<Store>,
     R: Resources,
 {
+    type Worker = O;
+    type Store = Store;
+    type Inputs = P;
+    type File = R;
+    type Driver = D;
+    fn worker(&self) -> &'scope O {
+        self.owner
+    }
+    fn frame(&mut self) -> &mut Evaluation<'r, D, Store, P, R> {
+        self.run
+    }
     fn execute(mut self, step: &PreparedStep) -> Result<(), OperatorFault> {
         self.kit
             .measure_result(concat!(module_path!(), stringify!(::kernel)).into(), || {
