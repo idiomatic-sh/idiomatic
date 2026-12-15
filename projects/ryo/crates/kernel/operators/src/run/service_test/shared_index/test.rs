@@ -1,5 +1,6 @@
 //! Matcher preparation and reuse across worker and file boundaries.
 #![cfg(test)]
+use crate::prepare::types::PreparedNode;
 use crate::run::interface::RunServicePort;
 use crate::run::service_test;
 use crate::test_probes::FILES;
@@ -221,7 +222,7 @@ fn three_probes_share_their_right_table() {
     let mut sharing = test_probes::indexed_worker(&program, FILES[0], true);
     let mut independent = test_probes::indexed_worker(&program, FILES[0], false);
     let mut other = test_probes::indexed_worker(&program, FILES[0], false);
-    let shape = crate::prepare::service::shape(&sharing.plan, 0.into()).clone();
+    let shape = PreparedNode::from((&sharing.plan, 0.into())).shape.clone();
     for (file, names) in FILES.into_iter().enumerate() {
         if file != 0 {
             for (worker, shared) in [

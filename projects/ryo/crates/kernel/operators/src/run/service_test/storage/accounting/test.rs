@@ -8,11 +8,13 @@ use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::UnionArguments;
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::service as preparing;
 use crate::prepare::types::LogicalNode;
+use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::PlanInputList;
+use crate::prepare::types::RuleDemands;
 use crate::prepare::types::StepScope;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
@@ -130,13 +132,14 @@ fn authored_rule_ordinals_reach_only_their_roots() {
         Off,
     )
     .unwrap();
-    let mut authored = preparing::logical_program();
-    preparing::input(
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut authored = LogicalProgram::default();
+    builder.input(
         &mut authored,
         test_streams::relation(),
         test_streams::defines_shape(),
     );
-    let root = preparing::node(
+    let root = builder.node(
         &mut authored,
         LogicalNode {
             call: &calls[0].0,
@@ -145,7 +148,7 @@ fn authored_rule_ordinals_reach_only_their_roots() {
         },
     );
     for ordinal in [4_u32, 5, u32::MAX] {
-        preparing::emit(&mut authored, ordinal.into(), root, 0.into());
+        builder.emit(&mut authored, ordinal.into(), root, 0.into());
     }
     let plan = crate::prepare::factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
@@ -155,7 +158,7 @@ fn authored_rule_ordinals_reach_only_their_roots() {
     )
     .prepare(&authored, &[], work.context.symbols())
     .unwrap();
-    let count = |id: u32| preparing::rule_demands(&plan, id.into()).len();
+    let count = |id: u32| RuleDemands::from((&plan, id.into())).0.len();
     cases::check(
         RULE,
         "the_next_rule_is_the_one_after",

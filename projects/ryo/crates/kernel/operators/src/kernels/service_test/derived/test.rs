@@ -2,7 +2,10 @@
 #![cfg(test)]
 use crate::kernels::concepts::active_kernel;
 use crate::kernels::concepts::active_kernel::interface::ActiveKernelServicePort as _;
-use crate::prepare::service;
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use crate::prepare::types::LogicalProgram;
+use crate::prepare::types::PreparedNode;
+use crate::prepare::types::PreparedOverview;
 use crate::run::interface::RunServicePort as _;
 use crate::test_tables::TestTable;
 use crate::{
@@ -38,10 +41,11 @@ fn prepared_and_refused_metadata() {
     let binary = test_streams::join("0", "0", &[("left", "l", "0")]);
     let relation = test_streams::relation();
     let one = [relation];
-    let mut program = service::logical_program();
-    service::input(&mut program, relation, shape.clone());
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut program = LogicalProgram::default();
+    builder.input(&mut program, relation, shape.clone());
     let [first, second, _third] = [&valid, &invalid, &binary].map(|call| {
-        service::node(
+        builder.node(
             &mut program,
             LogicalNode {
                 call,
@@ -50,8 +54,8 @@ fn prepared_and_refused_metadata() {
             },
         )
     });
-    service::emit(&mut program, 0.into(), first, 0.into());
-    service::emit(&mut program, 1.into(), second, 0.into());
+    builder.emit(&mut program, 0.into(), first, 0.into());
+    builder.emit(&mut program, 1.into(), second, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let plan = crate::prepare::factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
@@ -66,17 +70,23 @@ fn prepared_and_refused_metadata() {
         PREPARATION,
         "the_kind_names_the_request_variant",
         &OperatorName::Project,
-        &catalog.name(service::call(&plan, first)),
+        &catalog.name(PreparedNode::from((&plan, first)).call),
     );
-    assert_eq!(service::sources(&plan, first).len(), 1);
+    assert_eq!(PreparedNode::from((&plan, first)).sources.len(), 1);
     for (origin, label) in [
         (PREPARATION, "a_request_on_a_present_column_prepares"),
         (METADATA, "valid_metadata_answers_the_schemas"),
         (PREPARE, "a_request_on_a_present_column_keeps_its_schema"),
     ] {
-        cases::check(origin, label, &shape, service::shape(&plan, first));
+        cases::check(
+            origin,
+            label,
+            &shape,
+            PreparedNode::from((&plan, first)).shape,
+        );
     }
-    let stored = &service::refused(&plan)
+    let stored = &PreparedOverview::from(&plan)
+        .refused
         .iter()
         .find(|rule| u32::from(rule.rule) == 1)
         .unwrap()
@@ -234,7 +244,13 @@ fn positions_of_a_partition_stay_in_source_order() {
         Off,
     )
     .unwrap();
-    assert_eq!(service::shape(&work.plan, work.node).as_ref().len(), 4);
+    assert_eq!(
+        PreparedNode::from((&work.plan, work.node))
+            .shape
+            .as_ref()
+            .len(),
+        4
+    );
     let NodeTable::Materialized(result) = test_worker::execute(&mut work).unwrap() else {
         panic!("expected ordered rows")
     };

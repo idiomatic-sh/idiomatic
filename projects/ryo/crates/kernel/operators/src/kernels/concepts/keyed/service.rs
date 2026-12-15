@@ -16,6 +16,7 @@ use crate::operator_catalog::collections::operators::union::types::{UnionColumns
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{AntijoinArguments, OperatorCall};
+use crate::prepare::types::PreparedNode;
 use crate::prepare::types::{
     BoundNode, Consumers, FaultRisk, PreparedProgram, ProbeReachability, Producer, StepScope,
 };
@@ -43,7 +44,7 @@ fn form<'a>(
             if arguments.count != CountMark::Counted
                 && (1..=2).contains(&node.producers.len())
                 && !node.producers.iter().any(|producer| {
-                    matches!(producer, Producer::Node(id) if matches!(crate::prepare::service::call(program, *id), OperatorCall::Closure(_)))
+                    matches!(producer, Producer::Node(id) if matches!(PreparedNode::from((program, *id)).call, OperatorCall::Closure(_)))
                 })
                 && !matches!(node.producers.as_slice(), [Producer::Node(first), Producer::Node(other)] if first == other) =>
         {

@@ -2,6 +2,7 @@
 use crate::cases::Recipe;
 use crate::kernels::concepts::extend_kernel::interface::ExtendKernelServicePort as _;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort as _;
+use crate::prepare::types::PreparedNode;
 use crate::run::interface::RunServicePort;
 use crate::test_tables::Store;
 use crate::test_tables::{TestTable, TestWriter};
@@ -94,7 +95,8 @@ fn extend_succeeds() -> Result<(), OperatorFault> {
         crate::test_streams::number(7),
     )?;
     let schema = |work: &Work<_, _, _>| {
-        crate::prepare::service::shape(&work.plan, work.node)
+        PreparedNode::from((&work.plan, work.node))
+            .shape
             .as_ref()
             .iter()
             .map(|field| field.kind)

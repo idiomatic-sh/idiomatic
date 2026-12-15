@@ -1,12 +1,14 @@
 //! Unit proofs for `prefix_joins::service` register unification and probed semijoin checks.
 #![cfg(test)]
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, CompiledExpr, RegState};
 use crate::prepare::concepts::prefix::types::{
     PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_patterns::service::is_connected;
-use crate::prepare::service as plan;
+use crate::prepare::types::LogicalProgram;
+use crate::prepare::types::PreparedOverview;
 use crate::{
     compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
     operands::types::RowCondition, operands::types::SelectedColumns,
@@ -104,8 +106,9 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
         columns: &[0.into()],
     });
     let inputs = [source, source];
-    let mut logical = plan::logical_program();
-    plan::input(
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(
         &mut logical,
         source,
         Shape::from(vec![ShapeColumn {
@@ -113,7 +116,7 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
             kind: CellKind::Node,
         }]),
     );
-    let node = plan::node(
+    let node = builder.node(
         &mut logical,
         LogicalNode {
             call: &select,
@@ -121,10 +124,10 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
             scope: StepScope::PerFile,
         },
     );
-    plan::emit(&mut logical, 0.into(), node, 0.into());
+    builder.emit(&mut logical, 0.into(), node, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let prepared = owner.prepare(&logical, &[], &mut dictionary).unwrap();
-    assert!(plan::refused(&prepared).is_empty());
+    assert!(PreparedOverview::from(&prepared).refused.is_empty());
     let recording = kit.snapshot().unwrap();
     let point = &recording.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_joins::service::compile_select_pair"];
     assert_eq!(point.calls, 1);

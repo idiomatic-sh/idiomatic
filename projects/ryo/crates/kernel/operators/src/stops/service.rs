@@ -45,6 +45,7 @@ use ryo_table::table_read::interface::TableReadServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::Presence;
 use std::cell::OnceCell;
+use std::ops::Index;
 
 /// Parameters identifying one symbol column and literal word to probe for early emptiness.
 #[derive(Clone, Copy)]
@@ -109,7 +110,7 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         S: Tables,
     {
         let index = crate::prepare::concepts::demands::service::plan_index(node).0;
-        let bound = crate::prepare::service::bound_node(program, node);
+        let bound = Index::index(program.as_ref(), node);
         match crate::run::concepts::inputs::service::stored(&buffers.scratch, node) {
             NodeTable::Empty => return StopAnswer::Empty,
             NodeTable::Materialized(table) => {
@@ -663,7 +664,7 @@ impl<
         let decision = match inputs.phase() {
             RunPhase::AfterLastFile(_) => StopAnswer::Proceed,
             RunPhase::File(file) => {
-                let bound = crate::prepare::service::bound_node(program, node);
+                let bound = Index::index(program.as_ref(), node);
                 match crate::run::concepts::inputs::service::stored(&buffers.scratch, node) {
                     NodeTable::Empty => StopAnswer::Empty,
                     NodeTable::Materialized(table) => {

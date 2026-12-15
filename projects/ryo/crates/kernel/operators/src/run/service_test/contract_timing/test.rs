@@ -1,5 +1,6 @@
 //! Static field refusals and run-time short-circuits meet real supplied populations.
 #![cfg(test)]
+use crate::prepare::types::PreparedNode;
 use crate::run::interface::RunServicePort;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
@@ -48,7 +49,8 @@ fn evaluate(
     >,
 ) -> Answer {
     let mut work = work?;
-    let kinds = crate::prepare::service::shape(&work.plan, work.node)
+    let kinds = PreparedNode::from((&work.plan, work.node))
+        .shape
         .as_ref()
         .iter()
         .map(|column| column.kind)
@@ -280,7 +282,7 @@ fn registered_admission() -> Result<(), OperatorFault> {
     for call in test_operations::calls() {
         let name = catalog.name(&call);
         let work = test_operations::workload(name, 2, Off)?;
-        let gate = crate::prepare::service::gate(&work.plan, work.node);
+        let gate = &PreparedNode::from((&work.plan, work.node)).summary.gate;
         let ids = |set: &InputSet| set.0.iter().copied().map(usize::from).collect::<Vec<_>>();
         match (name, gate) {
             (OperatorName::Rows, Gate::Always) => {}
@@ -306,7 +308,7 @@ fn registered_admission() -> Result<(), OperatorFault> {
         true,
     );
     assert!(
-        matches!(crate::prepare::service::gate(&worker.plan,worker.node),Gate::AllOf(set) if set.0.len()==2)
+        matches!(&PreparedNode::from((&worker.plan, worker.node)).summary.gate,Gate::AllOf(set) if set.0.len()==2)
     );
     assert_eq!(test_streams::output(&mut worker, 0)?.len(), 6);
     crate::cases::check(

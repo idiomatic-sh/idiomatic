@@ -5,8 +5,9 @@ use super::service::probe_target;
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns, SharedItems,
 };
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::service as preparing;
+use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::run::interface::RunServicePort;
 use crate::run::types::FileBuffers;
@@ -32,13 +33,14 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::collections::BTreeMap;
+use std::ops::Index;
 use std::sync::Arc;
 
 #[test]
 fn evaluates_antijoin_and_as_of_keyed_paths() {
     let anti =
         test_operations::workload(OperatorName::Antijoin, 3, Off).expect("antijoin workload");
-    let bound = crate::prepare::service::bound_node(&anti.plan, anti.node);
+    let bound = Index::index(anti.plan.as_ref(), anti.node);
     if let OperatorCall::Antijoin(_args) = &bound.call {
         assert_ne!(std::any::type_name_of_val(&probe_target::<Store>), "");
         assert!(matches!(RunPhase::File(0.into()), RunPhase::File(_)));
@@ -125,12 +127,13 @@ fn prepare_probed_antijoin_plan(
         relation: Relation::SyntaxTree,
         slot: 2.into(),
     };
-    let mut logical = preparing::logical_program();
-    preparing::input(&mut logical, input_a, shape_a.clone());
-    preparing::input(&mut logical, input_b, shape_b.clone());
-    preparing::input(&mut logical, input_d, shape_driver.clone());
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, input_a, shape_a.clone());
+    builder.input(&mut logical, input_b, shape_b.clone());
+    builder.input(&mut logical, input_d, shape_driver.clone());
     let inner_inputs = [input_a, input_b];
-    let inner_id = preparing::node(
+    let inner_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &inner_select,
@@ -139,7 +142,7 @@ fn prepare_probed_antijoin_plan(
         },
     );
     let outer_inputs = [input_d, PlanInput::Node(inner_id)];
-    let outer_id = preparing::node(
+    let outer_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &outer_anti,
@@ -147,7 +150,7 @@ fn prepare_probed_antijoin_plan(
             scope: StepScope::PerFile,
         },
     );
-    preparing::emit(&mut logical, 0.into(), outer_id, 0.into());
+    builder.emit(&mut logical, 0.into(), outer_id, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let plan = crate::prepare::factory::new(
         crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),

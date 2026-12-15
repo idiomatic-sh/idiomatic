@@ -1,7 +1,12 @@
 //! Independent results of the original admission cases and the public rule-fault boundary.
 #![cfg(test)]
-use crate as ops;
 use crate::compare::types::{ExpressionColumn, PlanConstant, SourceAlias};
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use crate::prepare::types::LogicalProgram;
+use crate::prepare::types::PreparedNode;
+use crate::prepare::types::PreparedOverview;
+use crate::prepare::types::RuleDemands;
+use crate::prepare::types::SelectCall;
 use crate::test_admission::{Kind, ORIGINAL, REFUSALS, Supply};
 use crate::{
     compare::types::Function, compare::types::FunctionCall, compare::types::PlanExpression,
@@ -17,7 +22,6 @@ use crate::{
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ops::prepare::service;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -50,7 +54,7 @@ fn admission_order_refuses() {
         let inputs = test_admission::relations(kind, true);
         let plan = test_admission::admit(&test_admission::call(kind, true), &inputs, supply, shape)
             .unwrap();
-        let [fault] = service::refused(&plan) else {
+        let [fault] = PreparedOverview::from(&plan).refused else {
             panic!("expected one rule refusal for {label}")
         };
         assert_eq!(u32::from(fault.rule), 7);
@@ -144,11 +148,12 @@ fn a_bad_admitted_select_preserves_its_own_step_and_authored_sources_without_any
     valid.condition = RowCondition::Every;
     let good = OperatorCall::Select(valid);
     let bad = OperatorCall::Select(select);
-    let mut logical = service::logical_program();
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
     let relation = PlanInput::Relation(0.into());
-    service::input(&mut logical, relation, shape(Relation::Function));
+    builder.input(&mut logical, relation, shape(Relation::Function));
     let relation_input = [relation];
-    let good_node = service::node(
+    let good_node = builder.node(
         &mut logical,
         LogicalNode {
             call: &good,
@@ -156,7 +161,7 @@ fn a_bad_admitted_select_preserves_its_own_step_and_authored_sources_without_any
             scope: StepScope::PerFile,
         },
     );
-    let bad_node = service::node(
+    let bad_node = builder.node(
         &mut logical,
         LogicalNode {
             call: &bad,
@@ -169,7 +174,7 @@ fn a_bad_admitted_select_preserves_its_own_step_and_authored_sources_without_any
         from: 1.into(),
         columns: vec!["lhs".to_owned().into()],
     });
-    let child = service::node(
+    let child = builder.node(
         &mut logical,
         LogicalNode {
             call: &downstream,
@@ -203,7 +208,7 @@ fn a_bad_admitted_select_preserves_its_own_step_and_authored_sources_without_any
         (7, &union, &bad_good),
         (8, &difference, &good_bad),
     ] {
-        let output = service::node(
+        let output = builder.node(
             &mut logical,
             LogicalNode {
                 call: operation,
@@ -211,10 +216,10 @@ fn a_bad_admitted_select_preserves_its_own_step_and_authored_sources_without_any
                 scope: StepScope::PerFile,
             },
         );
-        service::emit(&mut logical, index.into(), output, 0.into());
+        builder.emit(&mut logical, index.into(), output, 0.into());
     }
     for (rule, node) in [(0, good_node), (1, bad_node), (2, child)] {
-        service::emit(&mut logical, rule.into(), node, 0.into());
+        builder.emit(&mut logical, rule.into(), node, 0.into());
     }
     let symbols = ryo_symbols::factory::new(Off);
     let mut words = symbols.layer(&FrozenDictionary::default());
@@ -227,7 +232,7 @@ fn a_bad_admitted_select_preserves_its_own_step_and_authored_sources_without_any
 }
 
 fn original_rule_faults(plan: &PreparedProgram) {
-    let refused = service::refused(plan);
+    let refused = PreparedOverview::from(plan).refused;
     assert_eq!(
         refused
             .iter()
@@ -246,7 +251,7 @@ fn original_rule_faults(plan: &PreparedProgram) {
             "{reason:?}"
         );
     }
-    assert_eq!(service::rule_demands(plan, 0.into()).len(), 1);
+    assert_eq!(RuleDemands::from((plan, 0.into())).0.len(), 1);
 }
 
 const LOWERING: &str =
@@ -304,12 +309,12 @@ fn catalog_coverage(
         }
         let mut work = crate::test_operations::workload(name, 4, recorder.clone())
             .expect("registered operation binds");
-        let bound = catalog.name(service::call(&work.plan, work.node));
+        let bound = catalog.name(PreparedNode::from((&work.plan, work.node)).call);
         assert_eq!(name, bound);
         assert_eq!(
             matches!(
-                service::select_arguments(&work.plan, work.node),
-                ops::prepare::types::SelectCall::Select(_)
+                SelectCall::from(PreparedNode::from((&work.plan, work.node)).call),
+                SelectCall::Select(_)
             ),
             bound == OperatorName::Select
         );

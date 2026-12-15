@@ -11,6 +11,7 @@ use crate::plan_inputs::interface::PlanInputsServicePort as _;
 use crate::prepare::types::BoundObservationPlace;
 use crate::prepare::types::FrontierPlace;
 use crate::prepare::types::PlanInput;
+use crate::prepare::types::PreparedNode;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::FactRows;
 use crate::run::types::HeldRows;
@@ -129,7 +130,7 @@ fn real_large_then_small() {
     let FactRows::Lent(big_rows) = big.input.facts(0.into()) else {
         panic!("missing source")
     };
-    let source_shape = crate::prepare::service::shape(&big.plan, 0.into());
+    let source_shape = PreparedNode::from((&big.plan, 0.into())).shape;
     let words = big_rows.rows_as_words();
     let small_rows = TestTable::from_rows(
         source_shape,

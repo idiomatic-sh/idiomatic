@@ -14,6 +14,9 @@ use ryo_operators as ops;
 use ryo_operators::file_resources::types::CapturePath;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort as _;
 use ryo_operators::operator_catalog::types::SelectedRecipe;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::types::LogicalProgram;
+use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
@@ -487,8 +490,9 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         builder::relation_catalog(Off),
         Off,
     );
-    let mut logical = ops::prepare::service::logical_program();
-    let node = ops::prepare::service::node(
+    let builder = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    let node = builder.node(
         &mut logical,
         LogicalNode {
             call: &call,
@@ -496,12 +500,12 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
             scope: StepScope::PerFile,
         },
     );
-    ops::prepare::service::emit(&mut logical, 0.into(), node, 0.into());
+    builder.emit(&mut logical, 0.into(), node, 0.into());
     let plan = prepare
         .prepare(&logical, &[], &mut work.context.dictionary)
         .unwrap();
     assert_eq!(
-        ops::prepare::service::shape(&plan, node),
+        PreparedNode::from((&plan, node)).shape,
         &schema(&["replacement"])
     );
 

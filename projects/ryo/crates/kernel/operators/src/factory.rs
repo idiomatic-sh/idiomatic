@@ -1,6 +1,6 @@
 //! Forward the caller-selected components to the worker.
 use crate::compare::concepts::binding::interface::BindingServicePort;
-use crate::compare::concepts::binding_words::interface::BindingWordsServicePort as _;
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
@@ -40,12 +40,15 @@ use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedM
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
+use crate::prepare::concepts::prefix_anchors::interface::PrefixAnchorsServicePort;
+use crate::prepare::concepts::prefix_binding::interface::PrefixBindingServicePort;
 use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
+use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort;
+use crate::prepare::concepts::prefix_predicates::interface::PrefixPredicatesServicePort;
 use crate::prepare::concepts::snapshot::interface::SnapshotServicePort;
 use crate::prepare::concepts::{
     prefix_compilation, prefix_expand, prefix_joins, prefix_probes, prefix_semijoins,
 };
-use crate::prepare::service::PrepareService;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::worker::interface::WorkerServicePort;
 use instrumentation::Instruments;
@@ -265,9 +268,16 @@ where
     }
 }
 
-impl<K, I: Instruments, Words: InternServicePort, C> PrepareService<K, I, Words, C> {
+impl<Owner> PrefixBindingServicePort for Owner
+where
+    Owner: ObservationServicePort
+        + BindingWordsServicePort
+        + PrefixPatternsServicePort
+        + PrefixPredicatesServicePort
+        + PrefixAnchorsServicePort,
+{
     /// Share the planner's dictionaries and recorder across all prefix compilation stages.
-    pub(crate) fn prefix_compiler(&self) -> impl PrefixCompilationServicePort {
+    fn prefix_compiler(&self) -> impl PrefixCompilationServicePort {
         let kit = self.operation_observer();
         let probes = prefix_probes::factory::new(kit);
         let semijoins = prefix_semijoins::factory::new(kit, self, probes.clone());

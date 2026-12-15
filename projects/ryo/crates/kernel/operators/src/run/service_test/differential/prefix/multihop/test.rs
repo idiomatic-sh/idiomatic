@@ -20,13 +20,15 @@ use crate::operator_catalog::types::{
 };
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort as _;
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::service as preparing;
 use crate::prepare::types::BoundObservationPlace;
 use crate::prepare::types::Demand;
 use crate::prepare::types::FrontierPlace;
 use crate::prepare::types::HostedNumber;
 use crate::prepare::types::InputNumber;
+use crate::prepare::types::LogicalProgram;
+use crate::prepare::types::PreparedNode;
 use crate::prepare::types::{
     LogicalNode, PlanInput, PlanInputList, PreparedProgram, StepScope, TreeForm, TreeInput,
 };
@@ -294,11 +296,12 @@ impl<'a> OwnedPlan<'a> {
         kind_words: &[CellWord],
         dict: &mut Dictionary,
     ) -> PreparedProgram {
-        let mut logical = preparing::logical_program();
-        preparing::input(&mut logical, self.elem_in, elements_shape());
-        preparing::input(&mut logical, self.edge_in, edges_shape());
+        let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+        let mut logical = LogicalProgram::default();
+        builder.input(&mut logical, self.elem_in, elements_shape());
+        builder.input(&mut logical, self.edge_in, edges_shape());
         for (call, inputs) in &self.steps {
-            let _node_id = preparing::node(
+            let _node_id = builder.node(
                 &mut logical,
                 LogicalNode {
                     call,
@@ -308,7 +311,7 @@ impl<'a> OwnedPlan<'a> {
             );
         }
         for (idx, &root) in emits.iter().enumerate() {
-            preparing::emit(
+            builder.emit(
                 &mut logical,
                 u32::try_from(idx).unwrap().into(),
                 root,
@@ -508,7 +511,7 @@ fn assert_multihop_parity_with_instruments(
         Store::<false>::default(),
         instruments,
     );
-    let shape = preparing::shape(run.program, run.root);
+    let shape = PreparedNode::from((run.program, run.root)).shape;
 
     let mut res_on = MultiResources {
         dictionaries: ryo_symbols::factory::new(Off),

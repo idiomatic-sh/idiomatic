@@ -6,7 +6,8 @@ use crate::compare::types::{
 };
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::SelectArguments;
-use crate::prepare::service as prepare;
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{PreparedProgram, Producer};
 use crate::{
     compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
@@ -22,7 +23,7 @@ use ryo_table::table::types::{CellKind, ShapeColumn};
 
 #[test]
 fn collects_empty_demands_for_empty_program() {
-    let logical = prepare::logical_program();
+    let logical = LogicalProgram::default();
     let mut prepared = PreparedProgram::default();
     let faults = FxHashMap::default();
     let recorder = Recorder::default();
@@ -211,9 +212,10 @@ fn collect_demands_rejects_missing_graph_inputs_and_retains_admission_faults() {
         kit.clone(),
     );
     let mut work = crate::test_operations::workload(OperatorName::Words, 2, Off).unwrap();
-    let mut logical = prepare::logical_program();
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
     let missing = u32::MAX.into();
-    prepare::emit(&mut logical, 0.into(), work.node, 0.into());
+    builder.emit(&mut logical, 0.into(), work.node, 0.into());
     let faults = FxHashMap::default();
     assert_eq!(
         planner.collect_demands(&mut PreparedProgram::default(), &logical, &faults),

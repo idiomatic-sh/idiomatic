@@ -3,7 +3,6 @@ use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServ
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
-use crate::prepare::service as prepare;
 use crate::prepare::types::BoundNode;
 use crate::test_tables::{Store, TestTable};
 use crate::{
@@ -12,6 +11,7 @@ use crate::{
 };
 use instrumentation::Off;
 use std::cell::OnceCell;
+use std::ops::Index;
 
 #[test]
 fn valid_inputs_can_follow_refused_inputs() {
@@ -20,7 +20,7 @@ fn valid_inputs_can_follow_refused_inputs() {
     let tables = work.input.tables.clone();
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = super::super::prepared_frame(&mut work, &slots);
-    let node = prepare::bound_node(frame.program, frame.node);
+    let node = Index::index(frame.program.as_ref(), frame.node);
     check(&mut worker.execution(&mut frame), node, &tables);
 }
 
@@ -31,13 +31,13 @@ fn check<'scope, 'frame>(
 ) {
     let mark = execution.frame().buffers.scratch.temporaries.len();
     let unrelated = test_operations::workload(OperatorName::Rows, 4, Off).unwrap();
-    let foreign = prepare::bound_node(&unrelated.plan, unrelated.node);
+    let foreign = Index::index(unrelated.plan.as_ref(), unrelated.node);
     assert_eq!(tables.len(), 2);
     let left = tables[0].reader();
     let right = tables[1].reader();
 
     let matched = test_operations::workload(OperatorName::OrderedMatch, 4, Off).unwrap();
-    let pair = prepare::bound_node(&matched.plan, matched.node);
+    let pair = Index::index(matched.plan.as_ref(), matched.node);
     assert_eq!(node.shape, pair.shape);
     let OperatorCall::AsOf(near) = &node.call else {
         panic!("missing nearest-pair arguments")

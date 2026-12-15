@@ -16,8 +16,9 @@ use crate::compare::types::{
 };
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::service as prepare;
+use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::{
     compare::collections::functions::interface::ScalarFamily,
@@ -238,10 +239,11 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
         name: "text".to_owned().into(),
         kind: CellKind::Symbol,
     }]);
-    let mut logical = prepare::logical_program();
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
     let rel = PlanInput::Relation(0.into());
     let inputs = [rel];
-    prepare::input(&mut logical, rel, shape);
+    builder.input(&mut logical, rel, shape);
     let regex_call = OperatorCall::Select(SelectArguments {
         sources: vec![SelectSource {
             step: 0.into(),
@@ -292,7 +294,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
         count: CountMark::Unmarked,
     });
     for _ in 0_usize..4_usize {
-        let _regex_id = prepare::node(
+        let _regex_id = builder.node(
             &mut logical,
             LogicalNode {
                 call: &regex_call,
@@ -300,7 +302,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
                 scope: StepScope::PerFile,
             },
         );
-        let _glob_id = prepare::node(
+        let _glob_id = builder.node(
             &mut logical,
             LogicalNode {
                 call: &glob_call,

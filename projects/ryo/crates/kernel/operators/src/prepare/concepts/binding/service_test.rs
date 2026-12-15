@@ -1,8 +1,10 @@
 //! Verify logical graph binding resolves shapes, demands, and recipes.
 use super::interface::BindingServicePort as _;
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::service as prepare;
-use crate::prepare::service::{PrepareService, shape};
+use crate::prepare::service::PrepareService;
+use crate::prepare::types::LogicalProgram;
+use crate::prepare::types::PreparedNode;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::{operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments};
 use instrumentation::Off;
@@ -14,18 +16,19 @@ use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 
 #[test]
 fn binds_logical_projection_graph() {
-    let mut logical = prepare::logical_program();
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
     let src_shape = Shape::from(vec![ShapeColumn {
         name: String::from("id").into(),
         kind: CellKind::Node,
     }]);
-    prepare::input(&mut logical, PlanInput::Relation(0.into()), src_shape);
+    builder.input(&mut logical, PlanInput::Relation(0.into()), src_shape);
     let call = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec![String::from("id").into()],
     });
     let inputs = [PlanInput::Relation(0.into())];
-    let n = prepare::node(
+    let n = builder.node(
         &mut logical,
         LogicalNode {
             call: &call,
@@ -33,7 +36,7 @@ fn binds_logical_projection_graph() {
             scope: StepScope::PerFile,
         },
     );
-    prepare::emit(&mut logical, 0.into(), n, 0.into());
+    builder.emit(&mut logical, 0.into(), n, 0.into());
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let prepare = PrepareService::new(
         kernels,
@@ -49,7 +52,7 @@ fn binds_logical_projection_graph() {
     let prepared = prepare
         .prepare(&logical, &[], &mut symbols)
         .expect("logical graph binds");
-    assert_eq!(shape(&prepared, n).as_ref().len(), 1);
+    assert_eq!(PreparedNode::from((&prepared, n)).shape.as_ref().len(), 1);
 }
 
 #[test]
@@ -66,8 +69,9 @@ fn build_graph_refuses_forward_references_and_undeclared_outputs_before_binding(
         columns: vec![String::from("id").into()],
     });
     let inputs = [PlanInput::Node(1.into())];
-    let mut forward = prepare::logical_program();
-    let _node = prepare::node(
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut forward = LogicalProgram::default();
+    let _node = builder.node(
         &mut forward,
         LogicalNode {
             call: &call,
@@ -75,8 +79,8 @@ fn build_graph_refuses_forward_references_and_undeclared_outputs_before_binding(
             scope: StepScope::PerFile,
         },
     );
-    let mut missing_output = prepare::logical_program();
-    prepare::emit(&mut missing_output, 0.into(), 0.into(), 0.into());
+    let mut missing_output = LogicalProgram::default();
+    builder.emit(&mut missing_output, 0.into(), 0.into(), 0.into());
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     for program in [&forward, &missing_output] {
         assert!(matches!(
@@ -114,10 +118,11 @@ fn graph_keeps_resolved_inputs_only_when_the_projection_itself_failed() {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
     }]);
-    let mut logical = prepare::logical_program();
-    prepare::input(&mut logical, supplied[0], shape.clone());
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, supplied[0], shape.clone());
     for inputs in [&supplied, &absent] {
-        let _node = prepare::node(
+        let _node = builder.node(
             &mut logical,
             LogicalNode {
                 call: &project,

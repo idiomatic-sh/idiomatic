@@ -9,8 +9,9 @@ use crate::operands::types::{
     SelectedColumns, SharedItems,
 };
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::service as preparing;
+use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{
     LogicalNode, MultiplicityBlindness, PlanInput, PlanInputList, StepScope, TreeForm, TreeInput,
 };
@@ -37,6 +38,7 @@ use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::collections::BTreeMap;
+use std::ops::Index;
 use std::sync::Arc;
 
 fn shape_of(cols: &[(&str, CellKind)]) -> Shape {
@@ -230,10 +232,12 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once() -> Result
         distinct: CountedRows::Every,
     });
 
-    let mut logical = preparing::logical_program();
-    preparing::input(&mut logical, tree_input, tree_shape.clone());
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, tree_input, tree_shape.clone());
     let cap_inputs = [tree_input];
-    let cap_id = preparing::node(
+    let cap_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &capture_call,
@@ -242,7 +246,7 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once() -> Result
         },
     );
     let sel_inputs = [PlanInput::Node(cap_id)];
-    let sel_id = preparing::node(
+    let sel_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &select_call,
@@ -251,7 +255,7 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once() -> Result
         },
     );
     let cnt_inputs = [PlanInput::Node(sel_id)];
-    let cnt_id = preparing::node(
+    let cnt_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &count_call,
@@ -259,7 +263,7 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once() -> Result
             scope: StepScope::PerFile,
         },
     );
-    preparing::emit(&mut logical, 0.into(), cnt_id, 0.into());
+    builder.emit(&mut logical, 0.into(), cnt_id, 0.into());
 
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let prepare = crate::prepare::factory::new(
@@ -358,11 +362,12 @@ fn build_group_min_pair_plan(
         form: TreeForm::Elements,
         columns: &right_cols,
     });
-    let mut logical = preparing::logical_program();
-    preparing::input(&mut logical, dup_input, dup_shape.clone());
-    preparing::input(&mut logical, right_tree, right_shape.clone());
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, dup_input, dup_shape.clone());
+    builder.input(&mut logical, right_tree, right_shape.clone());
     let gmin_inputs = [dup_input];
-    let gmin_id = preparing::node(
+    let gmin_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &gmin_call,
@@ -371,7 +376,7 @@ fn build_group_min_pair_plan(
         },
     );
     let rwrap_inputs = [right_tree];
-    let rwrap_id = preparing::node(
+    let rwrap_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &right_wrap_call,
@@ -380,7 +385,7 @@ fn build_group_min_pair_plan(
         },
     );
     let join_inputs = [PlanInput::Node(gmin_id), PlanInput::Node(rwrap_id)];
-    let join_id = preparing::node(
+    let join_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &join_call,
@@ -389,7 +394,7 @@ fn build_group_min_pair_plan(
         },
     );
     let anti_inputs = [dup_input, PlanInput::Node(join_id)];
-    let anti_id = preparing::node(
+    let anti_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &anti_call,
@@ -397,7 +402,7 @@ fn build_group_min_pair_plan(
             scope: StepScope::PerFile,
         },
     );
-    preparing::emit(&mut logical, 0.into(), anti_id, 0.into());
+    builder.emit(&mut logical, 0.into(), anti_id, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let prepare = crate::prepare::factory::new(
@@ -420,7 +425,7 @@ fn group_min_duplicate_ties_deduplicated_in_pair_select() -> Result<(), Operator
     let right_shape = shape_of(&[("id", CellKind::Node), ("witness", CellKind::Node)]);
     let (plan, join_id, dictionary) = build_group_min_pair_plan(&dup_shape, &right_shape)?;
 
-    let bound_join = crate::prepare::service::bound_node(&plan, join_id);
+    let bound_join = Index::index(plan.as_ref(), join_id);
     let Some(step) = bound_join.binding.as_deref() else {
         panic!("join must be bound");
     };

@@ -27,12 +27,13 @@ use instrumentation::recording::Recorder;
 use ryo_relations::catalog::types::Relation;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
+use std::ops::Index;
 
 #[test]
 fn runs_select_kernel_end_to_end() {
     let mut work =
         test_operations::workload(OperatorName::Select, 4, Off).expect("select workload builds");
-    let bound = crate::prepare::service::bound_node(&work.plan, work.node);
+    let bound = Index::index(work.plan.as_ref(), work.node);
     if let (OperatorCall::Select(args), Some(step)) = (&bound.call, &bound.binding)
         && let BoundOperation::Select(selection) = &step.as_ref().as_ref().data
     {
@@ -111,7 +112,7 @@ fn single_source_projection_skips_distinct_when_retaining_elements_id() {
     .expect("graph binds");
 
     let multiplicity_of = |id: u32| {
-        let bound = crate::prepare::service::bound_node(&work.plan, id.into());
+        let bound = Index::index(work.plan.as_ref(), id.into());
         let step = bound.binding.as_ref().expect("bound select");
         let BoundOperation::Select(sel) = &step.as_ref().as_ref().data else {
             panic!("expected select binding");
@@ -126,7 +127,7 @@ fn single_source_projection_skips_distinct_when_retaining_elements_id() {
 #[test]
 fn build_selection_preserves_deferred_fault_and_records_both_decisions() {
     let work = test_operations::workload(OperatorName::Select, 1, Off).unwrap();
-    let bound = crate::prepare::service::bound_node(&work.plan, work.node);
+    let bound = Index::index(work.plan.as_ref(), work.node);
     let kit = Recorder::default();
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     for fault in [None, Some(Box::new(OperatorFault::SourceNotText))] {
@@ -205,7 +206,7 @@ impl SelectUniquenessServicePort for Deduplicate {
 #[test]
 fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
     let work = test_operations::workload(OperatorName::Select, 1, Off).unwrap();
-    let node = crate::prepare::service::bound_node(&work.plan, work.node);
+    let node = Index::index(work.plan.as_ref(), work.node);
     let planner = crate::kernels::service::KernelsService::new(
         &crate::operator_catalog::factory::new(OperatorItems, Off),
         crate::compare::factory::new(FunctionItems, Off),

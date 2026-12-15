@@ -5,6 +5,7 @@ use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prepare::types::PreparedOverview;
 use crate::prepare::types::{BoundSource, Demand, PreparedProgram, Producer, TreeForm};
 use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
 use crate::run::concepts::native_tables::schema::Projection;
@@ -171,7 +172,8 @@ where
     S: Tables + 't,
     P: PlanInputsServicePort<S>,
 {
-    let demand = crate::prepare::service::demands(source.program)
+    let demand = PreparedOverview::from(source.program)
+        .demands
         .iter()
         .find(|entry| entry.input == source.relation)
         .map_or(&Demand::Exists, |entry| &entry.demand);

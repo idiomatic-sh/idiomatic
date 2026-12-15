@@ -5,6 +5,7 @@ use crate::operator_catalog::types::OperatorName;
 use crate::test_tables::Store;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use std::ops::Index;
 
 #[test]
 fn unselected_operator_uses_the_original_binder() {
@@ -34,7 +35,7 @@ fn unselected_operator_uses_the_original_binder() {
 fn check(worker: &impl KernelPrepareServicePort) {
     let mut work =
         crate::test_operations::workload(OperatorName::Project, 1, Off).expect("project");
-    let input = &crate::prepare::service::bound_node(&work.plan, work.node).source_shapes[0];
+    let input = &Index::index(work.plan.as_ref(), work.node).source_shapes[0];
     assert_eq!(
         worker
             .prepare(

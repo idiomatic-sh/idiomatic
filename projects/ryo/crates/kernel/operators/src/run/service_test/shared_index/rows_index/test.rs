@@ -1,5 +1,6 @@
 //! Original whole-row differences and the store boundary that replaced the named index pools.
 #![cfg(test)]
+use crate::prepare::types::PreparedNode;
 use crate::test_probes::{FILES, filter};
 use crate::test_streams::{node, relation};
 use crate::test_tables::TestTable;
@@ -41,7 +42,7 @@ fn whole_rows() {
     let mut count = 0_usize;
     for (index, names) in FILES.into_iter().enumerate() {
         if index > 0 {
-            let shape = crate::prepare::service::shape(&worker.plan, 0.into());
+            let shape = PreparedNode::from((&worker.plan, 0.into())).shape;
             worker.input.tables = test_probes::indexed_inputs(names, shape, true);
         }
         let expected: Vec<_> = names

@@ -43,6 +43,7 @@ use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::Presence;
+use std::ops::Index;
 
 fn equals(column: &str, text: &str) -> PlanExpression {
     PlanExpression::Compare(RowComparison {
@@ -617,7 +618,7 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
         Off,
     )
     .unwrap();
-    let clean_bound = crate::prepare::service::bound_node(&clean_work.plan, clean_work.node);
+    let clean_bound = Index::index(clean_work.plan.as_ref(), clean_work.node);
     assert_eq!(
         has_stop_flag(clean_bound.stop_flags, STOP_FLAG_FILE),
         Presence::Present,
@@ -654,7 +655,7 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
         Off,
     )
     .unwrap();
-    let general_bound = crate::prepare::service::bound_node(&general_work.plan, general_work.node);
+    let general_bound = Index::index(general_work.plan.as_ref(), general_work.node);
     assert_eq!(
         has_stop_flag(general_bound.stop_flags, STOP_FLAG_FILE),
         Presence::Absent,
@@ -702,13 +703,13 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
         Off,
     )
     .unwrap();
-    let scan_bound = crate::prepare::service::bound_node(&work.plan, 0.into());
+    let scan_bound = Index::index(work.plan.as_ref(), 0.into());
     assert_eq!(
         has_stop_flag(scan_bound.stop_flags, STOP_FLAG_KIND),
         Presence::Present,
         "tree kind MemberSet select must set STOP_FLAG_KIND"
     );
-    let down_bound = crate::prepare::service::bound_node(&work.plan, 1.into());
+    let down_bound = Index::index(work.plan.as_ref(), 1.into());
     assert_eq!(
         down_bound.stop_flags,
         StopFlags(0_u8),

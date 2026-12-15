@@ -1,7 +1,10 @@
 //! Archived join presentation, missing source, and delayed regex faults through the physical worker.
 #![cfg(test)]
 use crate::operator_catalog::types::OperatorName::{Project, Select};
-use crate::prepare::service;
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use crate::prepare::types::LogicalProgram;
+use crate::prepare::types::PreparedOverview;
+use crate::prepare::types::RuleDemands;
 use crate::test_tables::TestTable;
 use crate::{
     cases, compare::types::PlanExpression, compare::types::SourceAlias,
@@ -316,11 +319,12 @@ fn six_positive_operators_report_their_scoped_source_reads() {
         };
         let count = catalog.inputs(&call).0.len();
         let inputs = &relations[..count];
-        let mut logical = service::logical_program();
+        let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+        let mut logical = LogicalProgram::default();
         for &input in inputs {
-            service::input(&mut logical, input, crate::test_operations::schema());
+            builder.input(&mut logical, input, crate::test_operations::schema());
         }
-        let id = service::node(
+        let id = builder.node(
             &mut logical,
             LogicalNode {
                 call: &call,
@@ -328,7 +332,7 @@ fn six_positive_operators_report_their_scoped_source_reads() {
                 scope: StepScope::PerFile,
             },
         );
-        service::emit(&mut logical, 3.into(), id, 0.into());
+        builder.emit(&mut logical, 3.into(), id, 0.into());
         let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
         let plan = crate::prepare::factory::new(
             test_worker::kernels(ryo_symbols::factory::new(Off), Off),
@@ -338,8 +342,9 @@ fn six_positive_operators_report_their_scoped_source_reads() {
         )
         .prepare(&logical, &[], &mut words)
         .unwrap();
-        assert_eq!(service::refused(&plan).len(), 0);
-        let mut reads = service::rule_demands(&plan, 3.into())
+        assert_eq!(PreparedOverview::from(&plan).refused.len(), 0);
+        let mut reads = RuleDemands::from((&plan, 3.into()))
+            .0
             .iter()
             .map(|demand| u32::from(demand.input))
             .collect::<Vec<_>>();

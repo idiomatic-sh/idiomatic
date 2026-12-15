@@ -32,6 +32,7 @@ use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::{Element, FileSummary, KindBits, Presence, TokenText};
+use std::ops::Index;
 
 /// Slice sorted tree positions to the visible extent (`Own` vs `Whole`).
 pub(crate) fn slice_for_extent(
@@ -578,7 +579,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
         if binding.mode != PrefixMaterializeMode::Direct {
             return Ok(None);
         }
-        let bound = crate::prepare::service::bound_node(program, node);
+        let bound = Index::index(program.as_ref(), node);
         let output_has_text = binding
             .output
             .iter()

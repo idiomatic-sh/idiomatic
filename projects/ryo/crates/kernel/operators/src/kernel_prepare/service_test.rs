@@ -13,6 +13,7 @@ use crate::test_tables::Store;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use std::cell::OnceCell;
+use std::ops::Index;
 mod selection;
 
 #[test]
@@ -48,7 +49,7 @@ fn replacement_handles_both_binding_and_dispatch() {
 fn check(service: &impl KernelsServicePort<Store>) {
     let mut work =
         crate::test_operations::workload(OperatorName::Project, 1, Off).expect("project");
-    let shape = &crate::prepare::service::bound_node(&work.plan, work.node).source_shapes[0];
+    let shape = &Index::index(work.plan.as_ref(), work.node).source_shapes[0];
     assert!(matches!(
         service.prepare(
             &work.plan,
@@ -85,7 +86,7 @@ fn check(service: &impl KernelsServicePort<Store>) {
         .kernel(&step, missing);
     assert_eq!(refused.answer, Err(OperatorFault::NotRun));
     assert!(matches!(refused.output, NodeTable::Absent));
-    let output = &crate::prepare::service::bound_node(&work.plan, work.node).shape;
+    let output = &Index::index(work.plan.as_ref(), work.node).shape;
     let _slot = buffers.store.ensure_output_slot(
         &mut buffers.scratch,
         WriterSlot::Output(work.node),

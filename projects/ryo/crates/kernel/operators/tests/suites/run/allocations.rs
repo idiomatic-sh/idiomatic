@@ -5,7 +5,6 @@ use crate::{builder, graph_allocations, row_allocations};
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use ops::prepare::interface::PrepareServicePort as _;
-use ops::prepare::service as preparing;
 use ryo_operators as ops;
 use ryo_operators::compare::types::Comparator;
 use ryo_operators::compare::types::ExpressionColumn;
@@ -28,7 +27,9 @@ use ryo_operators::operator_catalog::types::GroupOrderArguments;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::ProjectArguments;
 use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::prepare::types::PlanInputList;
 use ryo_operators::prepare::types::StepScope;
@@ -310,9 +311,10 @@ fn build_declared_work<'plan>(
     impl InternServicePort + use<>,
     impl RunServicePort<Store> + use<>,
 > {
-    let mut logical = preparing::logical_program();
+    let builder = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
     for (index, table_shape) in shapes.iter().enumerate() {
-        preparing::input(
+        builder.input(
             &mut logical,
             PlanInput::Relation(u32::try_from(index).unwrap().into()),
             table_shape.clone(),
@@ -322,13 +324,13 @@ fn build_declared_work<'plan>(
         for &source in *inputs {
             if let PlanInput::Catalog { input, .. } = source {
                 let idx = usize::try_from(u32::from(input)).unwrap();
-                preparing::input(&mut logical, source, shapes[idx].clone());
+                builder.input(&mut logical, source, shapes[idx].clone());
             }
         }
     }
     let mut last_node = PlanNodeId::from(0_u32);
     for &(call, inputs) in steps {
-        last_node = preparing::node(
+        last_node = builder.node(
             &mut logical,
             LogicalNode {
                 call,
@@ -337,7 +339,7 @@ fn build_declared_work<'plan>(
             },
         );
     }
-    preparing::emit(&mut logical, 0_u32.into(), last_node, 0_u32.into());
+    builder.emit(&mut logical, 0_u32.into(), last_node, 0_u32.into());
     let mut context = Context {
         dictionaries: ryo_symbols::factory::new(Off),
         rendered: BTreeMap::new(),

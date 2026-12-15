@@ -9,6 +9,7 @@ use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::constants::{
     STOP_FLAG_BASE_FACT, STOP_FLAG_FACT_WORDS, STOP_FLAG_FILE, STOP_FLAG_KIND,
 };
+use crate::prepare::types::PreparedNode;
 use crate::prepare::types::{
     BoundNode, BoundSource, PreparedProgram, Producer, StepScope, StopDeps, StopFlags, TreeForm,
 };
@@ -65,7 +66,7 @@ pub(crate) fn frame_gate_producer<'a>(
     if let OperatorCall::GroupCount(arguments) = &bound.call
         && matches!(arguments.distinct, CountedRows::Every)
         && let Some(Producer::Node(id)) = bound.producers.first()
-        && matches!(crate::prepare::service::call(program, *id), OperatorCall::Select(source) if source.count == CountMark::Counted)
+        && matches!(PreparedNode::from((program, *id)).call, OperatorCall::Select(source) if source.count == CountMark::Counted)
     {
         return None;
     }

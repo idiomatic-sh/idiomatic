@@ -2,7 +2,8 @@
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use ryo_operators as ops;
-use ryo_operators::prepare::service as plan;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::{
     operator_catalog::types::OperatorCall, prepare::interface::PrepareServicePort as _,
     prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
@@ -27,10 +28,11 @@ fn forward_reference_fails_before_graph_allocation() {
         crate::builder::relation_catalog(Off),
         Off,
     );
-    let mut logical = plan::logical_program();
+    let builder = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
     let call = OperatorCall::Base(0.into());
     let forward = [PlanInput::Node(1.into())];
-    let first = plan::node(
+    let first = builder.node(
         &mut logical,
         LogicalNode {
             call: &call,
@@ -38,7 +40,7 @@ fn forward_reference_fails_before_graph_allocation() {
             scope: StepScope::PerFile,
         },
     );
-    plan::emit(&mut logical, 0.into(), first, 0.into());
+    builder.emit(&mut logical, 0.into(), first, 0.into());
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     let result = std::hint::black_box(prepare.prepare(&logical, &[], &mut dictionary));

@@ -1,5 +1,6 @@
 //! The original four `SemanticChild` rows with shared inputs, empty starts and typed output.
 #![cfg(test)]
+use crate::prepare::types::PreparedNode;
 use crate::run::interface::RunServicePort;
 use crate::test_streams::{equals, node, relation};
 use crate::test_tables::Store;
@@ -171,7 +172,8 @@ fn shape(
     work: &Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
     n: u32,
 ) -> Vec<CellKind> {
-    crate::prepare::service::shape(&work.plan, n.into())
+    PreparedNode::from((&work.plan, n.into()))
+        .shape
         .as_ref()
         .iter()
         .map(|column| column.kind)
@@ -259,7 +261,9 @@ fn missing_projections() {
         let mut worker = prepared(&graph);
         let expected = OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
             name: "id".to_owned().into(),
-            shape: crate::prepare::service::shape(&worker.plan, malformed.into()).clone(),
+            shape: PreparedNode::from((&worker.plan, malformed.into()))
+                .shape
+                .clone(),
         }));
         crate::cases::check(
             SOURCE,

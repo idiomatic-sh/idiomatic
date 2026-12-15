@@ -12,6 +12,7 @@ use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixAtom, PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId,
 };
 use crate::prepare::concepts::prefix_anchors::service as prefix_anchors;
+use crate::prepare::concepts::prefix_binding::interface::PrefixBindingServicePort as _;
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
 use crate::prepare::service::PrepareService;
@@ -22,6 +23,7 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
+use std::ops::Index;
 
 #[test]
 fn csr_dispatch_indexes_each_matching_kind() {
@@ -128,7 +130,7 @@ fn distinct_projection_can_cross_a_fused_union_but_all_cannot() {
         kit,
     )
     .unwrap();
-    let bound = crate::prepare::service::bound_node(&work.plan, work.node);
+    let bound = Index::index(work.plan.as_ref(), work.node);
     assert_eq!(bound.profile.subgraph_may_fault, FaultRisk::Clean);
     let branches = [17_u64, 19].map(|kind| {
         let mut branch = prefix_fields::tree_source_chain(0.into(), &[], &shape).unwrap();

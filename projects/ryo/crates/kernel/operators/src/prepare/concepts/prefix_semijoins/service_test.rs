@@ -18,6 +18,7 @@ use ryo_relations::catalog::types::Relation;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
+use std::ops::Index;
 
 #[test]
 fn refresh_unfiltered_text_tracks_finite_kind_constraint() {
@@ -160,7 +161,7 @@ fn check_antijoin(service: &impl PrefixSemijoinsServicePort) {
         Off,
     )
     .unwrap();
-    let bound = crate::prepare::service::bound_node(&work.plan, work.node);
+    let bound = Index::index(work.plan.as_ref(), work.node);
     let mut branches = [10_u64, 21].map(|kind| {
         let mut branch = prefix_fields::tree_source_chain(0.into(), &[], &shape).unwrap();
         branch.regs[0].expr = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(kind)));

@@ -356,7 +356,7 @@ impl<K, I, Words, C: CatalogServicePort> PrepareService<K, I, Words, C> {
             && inputs.iter().all(|input| match input {
                 PlanInput::Tree(_) => true,
                 PlanInput::Catalog { relation, .. } => {
-                    self.catalog.scope_of(*relation) == RowScope::File
+                    self.as_ref().scope_of(*relation) == RowScope::File
                 }
                 PlanInput::Node(id) => graph
                     .as_ref()

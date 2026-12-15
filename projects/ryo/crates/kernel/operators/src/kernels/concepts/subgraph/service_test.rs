@@ -5,9 +5,10 @@ use super::service::subgraph_slots_availability;
 use crate::compare::types::ExpressionPair;
 use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::operands::types::{SelectItem, SharedItems};
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::concepts::subgraph::service as subgraph;
 use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::service as preparing;
+use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::run::interface::RunServicePort as _;
 use crate::steps::types::PlanNodeId;
@@ -28,6 +29,7 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use std::ops::Index;
 use std::sync::Arc;
 
 #[test]
@@ -141,9 +143,10 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
         PlanInput::Node(PlanNodeId::from(0)),
         PlanInput::Node(PlanNodeId::from(0)),
     ];
-    let mut logical = preparing::logical_program();
-    preparing::input(&mut logical, catalog_input, base_shape);
-    let filtered_id = preparing::node(
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, catalog_input, base_shape);
+    let filtered_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &filter_call,
@@ -151,7 +154,7 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
             scope: StepScope::PerFile,
         },
     );
-    let join_id = preparing::node(
+    let join_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &self_join_call,
@@ -159,7 +162,7 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
             scope: StepScope::PerFile,
         },
     );
-    preparing::emit(&mut logical, 0.into(), join_id, 0.into());
+    builder.emit(&mut logical, 0.into(), join_id, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let plan = crate::prepare::factory::new(
         crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
@@ -187,7 +190,7 @@ fn restrict_source_preserves_order_and_distinguishes_empty_skipped_and_missing()
     let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let mut work =
         test_operations::workload(OperatorName::Select, 128, Off).expect("select workload");
-    let node = preparing::bound_node(&work.plan, work.node);
+    let node = Index::index(work.plan.as_ref(), work.node);
     let OperatorCall::Select(arguments) = &node.call else {
         panic!("expected a select")
     };

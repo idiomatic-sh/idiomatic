@@ -15,6 +15,7 @@ use ryo_relations::catalog::types::Relation;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
+use std::ops::Index;
 
 fn edges_shape() -> Shape {
     Shape::from(vec![
@@ -104,7 +105,7 @@ fn resolve_pair_inputs_declines_either_non_tree_source_and_preserves_order() {
         .unwrap();
         owner.resolve_pair_inputs(
             work.plan.as_ref(),
-            crate::prepare::service::bound_node(&work.plan, work.node),
+            Index::index(work.plan.as_ref(), work.node),
             &[],
         )
     };

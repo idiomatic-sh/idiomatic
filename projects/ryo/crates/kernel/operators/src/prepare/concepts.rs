@@ -1,8 +1,10 @@
 pub(crate) mod binding;
 pub(crate) mod demands;
+pub mod logical_program;
 pub(crate) mod predicates;
 pub mod prefix;
 pub(crate) mod prefix_anchors;
+pub(crate) mod prefix_binding;
 pub(crate) mod prefix_compilation;
 pub(crate) mod prefix_expand;
 pub(crate) mod prefix_fields;

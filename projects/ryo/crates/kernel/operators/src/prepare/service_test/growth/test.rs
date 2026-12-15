@@ -1,6 +1,9 @@
 //! The source planning control uses three nodes per rule and compares 100 with 400 rules.
 #![cfg(test)]
-use crate::prepare::service;
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use crate::prepare::types::LogicalProgram;
+use crate::prepare::types::PreparedOverview;
+use crate::prepare::types::RuleDemands;
 use crate::{
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanExpression,
     compare::types::RowComparison, compare::types::SourceAlias, operands::types::CountMark,
@@ -78,14 +81,15 @@ fn trial(rules: u32, repetitions: usize) -> Elapsed {
             ]
         })
         .collect::<Vec<_>>();
-    let mut logical = service::logical_program();
-    service::input(&mut logical, source, shape);
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, source, shape);
     for (index, chunk) in inputs.as_chunks::<3>().0.iter().enumerate() {
         let nodes = [&simple, &simple, &join]
             .into_iter()
             .zip(chunk)
             .map(|(call, sources)| {
-                service::node(
+                builder.node(
                     &mut logical,
                     LogicalNode {
                         call,
@@ -95,7 +99,7 @@ fn trial(rules: u32, repetitions: usize) -> Elapsed {
                 )
             });
         let output = nodes.last().unwrap();
-        service::emit(
+        builder.emit(
             &mut logical,
             u32::try_from(index).unwrap().into(),
             output,
@@ -121,8 +125,8 @@ fn trial(rules: u32, repetitions: usize) -> Elapsed {
             plan.as_ref().nodes.len(),
             usize::try_from(rules * 3).unwrap()
         );
-        assert!(service::refused(&plan).is_empty());
-        assert_eq!(service::rule_demands(&plan, (rules - 1).into()).len(), 1);
+        assert!(PreparedOverview::from(&plan).refused.is_empty());
+        assert_eq!(RuleDemands::from((&plan, (rules - 1).into())).0.len(), 1);
         sum.wall += measurement.elapsed.wall;
         sum.cpu += measurement.elapsed.cpu;
     }

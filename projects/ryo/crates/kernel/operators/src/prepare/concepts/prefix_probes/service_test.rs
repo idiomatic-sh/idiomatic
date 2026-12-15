@@ -26,6 +26,7 @@ use ryo_relations::catalog::types::Relation;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
+use std::ops::Index;
 
 #[test]
 fn converts_linear_and_sibling_chains_into_existential_checks() {
@@ -248,7 +249,7 @@ fn check_antijoin(service: &impl PrefixProbesServicePort) {
         Off,
     )
     .unwrap();
-    let bound = crate::prepare::service::bound_node(&work.plan, work.node);
+    let bound = Index::index(work.plan.as_ref(), work.node);
     assert_eq!(
         service
             .compile_antijoin(work.plan.as_ref(), bound, &args, &[])
@@ -312,7 +313,7 @@ fn check_axis(service: &impl PrefixProbesServicePort) {
         Off,
     )
     .unwrap();
-    let bound = crate::prepare::service::bound_node(&work.plan, work.node);
+    let bound = Index::index(work.plan.as_ref(), work.node);
     assert_eq!(
         service
             .compile_axis(work.plan.as_ref(), bound, &args, &[])

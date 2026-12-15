@@ -9,6 +9,7 @@ use instrumentation::{Instruments, MeasurementCount, Off};
 use op::operator_catalog::interface::OperatorCatalogServicePort as _;
 use ryo_operators as op;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
@@ -103,8 +104,9 @@ pub(crate) fn run_as_of_excluding(bencher: Bencher<'_, '_>, size: u32) {
 /// Run one complete captured invocation and verify its independent row answer.
 pub(crate) struct UnionReplay;
 impl<
-    Bind: FnOnce(I, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(I, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
@@ -148,8 +150,9 @@ impl<
 /// Restore the materialized inputs of one bound projection or union and isolate its item.
 pub(crate) struct BoundItemReplay<const PROJECT: bool>;
 impl<
-    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
@@ -233,8 +236,9 @@ pub(crate) struct WorkerAnswer {
 /// Restore, run and observe one actual bound worker call using the component recorder.
 pub(crate) struct HistoricalWorkerReplay<T>(PhantomData<T>);
 impl<
-    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
@@ -536,8 +540,9 @@ struct FileInput {
 /// Measure native projection independently of graph preparation and base execution.
 pub(crate) struct PlacesReplay;
 impl<
-    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
@@ -656,8 +661,9 @@ fn populate_kinds(storage: &mut impl TreeReadServicePort, elements: [(u16, u16, 
 /// Restore the indexed kind selection in the original physical worker.
 pub(crate) struct KindReplay<const STOP: bool>;
 impl<
-    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
@@ -768,8 +774,9 @@ impl<
 /// Observe whether the small driver can restrict its ordered partner.
 pub(crate) struct PartitionReplay<const RESTRICT: bool>;
 impl<
-    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,

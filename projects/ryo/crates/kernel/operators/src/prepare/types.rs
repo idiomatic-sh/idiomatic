@@ -12,6 +12,8 @@ use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellWord, Count};
+use std::iter::Zip;
+use std::slice::Iter;
 use std::sync::{Arc, Mutex};
 
 mod conversions;
@@ -324,7 +326,7 @@ pub(crate) enum OwnedPlanInput {
     },
 }
 
-/// Declared capacity hint passed to [`crate::prepare::service::reserve_logical`].
+/// Declared capacity hint passed to [`crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort::reserve_logical`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LogicalCapacity {
     /// Expected number of declared external inputs.
@@ -692,3 +694,41 @@ pub enum SelectCall<'a> {
     /// Node is any non-`Select` operator call.
     Other,
 }
+
+/// Public facts for a node in a bound plan. The node identifier must belong to that plan.
+#[derive(Debug)]
+pub struct PreparedNode<'a> {
+    /// Call selected during preparation.
+    pub call: &'a OperatorCall,
+    /// Shape produced by the call.
+    pub shape: &'a Shape,
+    /// Scope of the storage for this node.
+    pub scope: StepScope,
+    /// Inputs from previous nodes in written order.
+    pub inputs: &'a [PlanNodeId],
+    /// All inputs, including native providers.
+    pub sources: &'a [BoundSource],
+    /// Static screen facts, including the early-exit gate.
+    pub summary: &'a StepSummary,
+    /// Restriction applied when admitting rows.
+    pub subject_scope: SubjectScope,
+}
+
+/// Direct relation identities paired with the producers of one node.
+#[derive(Debug)]
+pub struct RelationInputs<'a>(pub(crate) Zip<Iter<'a, Producer>, Iter<'a, BoundSource>>);
+
+/// Input requirements and rejected rules for one bound graph.
+#[derive(Debug)]
+pub struct PreparedOverview<'a> {
+    /// Original input requirements in visitation order.
+    pub demands: &'a [InputDemand],
+    /// Rules rejected during preparation.
+    pub refused: &'a [RuleFault],
+    /// Upper bound on valid node ordinals.
+    pub node_count: Count,
+}
+
+/// Input requirements for one rule, empty when the rule has no demands.
+#[derive(Debug)]
+pub struct RuleDemands<'a>(pub &'a [InputDemand]);

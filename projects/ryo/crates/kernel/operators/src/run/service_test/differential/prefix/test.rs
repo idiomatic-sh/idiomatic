@@ -20,13 +20,14 @@ use crate::operator_catalog::types::{
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::prefix::interface::PrefixServicePort as _;
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort;
-use crate::prepare::service as preparing;
 use crate::prepare::types::BoundObservationPlace;
 use crate::prepare::types::Demand;
 use crate::prepare::types::FrontierPlace;
 use crate::prepare::types::HostedNumber;
 use crate::prepare::types::InputNumber;
+use crate::prepare::types::PreparedNode;
 use crate::prepare::types::{
     LogicalNode, LogicalProgram, PlanInput, PlanInputList, PreparedProgram, StepScope, TreeForm,
     TreeInput,
@@ -606,7 +607,7 @@ fn assert_prefix_parity(
         Store::<false>::default(),
         Off,
     );
-    let shape = preparing::shape(run.program, run.root);
+    let shape = PreparedNode::from((run.program, run.root)).shape;
     let filled_vec = match run.antijoin_table {
         Some(tbl) => vec![TestTable::from_rows(&elements_shape(), &[]), tbl.clone()],
         None => vec![TestTable::from_rows(&elements_shape(), &[])],
@@ -779,8 +780,9 @@ fn attach_differential_tail<'a>(
     tail: &TailPlan<'a>,
     coverage: &mut OracleCoverage,
 ) -> (PlanNodeId, Option<TestTable>) {
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
     if case_idx % 4 != 2 && case_idx.is_multiple_of(6) {
-        let sm_id = preparing::node(
+        let sm_id = builder.node(
             logical,
             LogicalNode {
                 call: &tail.calls[0],
@@ -793,7 +795,7 @@ fn attach_differential_tail<'a>(
     }
     if case_idx % 4 == 2 {
         coverage.dedup_project += 1;
-        let proj = preparing::node(
+        let proj = builder.node(
             logical,
             LogicalNode {
                 call: &tail.calls[2],
@@ -804,7 +806,7 @@ fn attach_differential_tail<'a>(
         return (proj, None);
     }
     if case_idx % 4 != 2 && case_idx.is_multiple_of(5) {
-        let anti = preparing::node(
+        let anti = builder.node(
             logical,
             LogicalNode {
                 call: &tail.calls[3],
@@ -897,8 +899,9 @@ fn prepare_differential_case(
             &cols_full
         },
     });
-    let mut logical = preparing::logical_program();
-    preparing::input(
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(
         &mut logical,
         tree_input,
         if use_no_text_base {
@@ -907,7 +910,7 @@ fn prepare_differential_case(
             elements_shape()
         },
     );
-    preparing::input(
+    builder.input(
         &mut logical,
         PlanInput::Relation(1.into()),
         supp_shape.clone(),
@@ -915,7 +918,7 @@ fn prepare_differential_case(
 
     let base_call = OperatorCall::Base(0.into());
     let base_inputs = [tree_input];
-    let base_id = preparing::node(
+    let base_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &base_call,
@@ -925,7 +928,7 @@ fn prepare_differential_case(
     );
     let select_call = make_case_select_call(case_idx, use_no_text_base, rng);
     let select_inputs = [PlanInput::Node(base_id)];
-    let select_id = preparing::node(
+    let select_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &select_call,
@@ -947,7 +950,7 @@ fn prepare_differential_case(
         attach_differential_tail(&mut logical, case_idx, select_id, &tail_plan, coverage);
     let proj_sm_inputs = [PlanInput::Node(tail_id)];
     let root_id = if case_idx % 4 != 2 && case_idx.is_multiple_of(12) {
-        preparing::node(
+        builder.node(
             &mut logical,
             LogicalNode {
                 call: &tail_calls[1],
@@ -958,7 +961,7 @@ fn prepare_differential_case(
     } else {
         tail_id
     };
-    preparing::emit(&mut logical, 0.into(), root_id, ColumnNumber::from(0_u32));
+    builder.emit(&mut logical, 0.into(), root_id, ColumnNumber::from(0_u32));
 
     let mut prep_dict = ryo_symbols::factory::new(Off).layer(frozen);
     let prep_kinds = if case_idx.is_multiple_of(2) {
@@ -1162,11 +1165,12 @@ fn prepare_direct_reference_program(dict: &mut Dictionary) -> (PreparedProgram, 
         form: TreeForm::Elements,
         columns: &cols,
     });
-    let mut logical = preparing::logical_program();
-    preparing::input(&mut logical, tree_in, elements_shape());
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, tree_in, elements_shape());
     let base_call = OperatorCall::Base(0.into());
     let root_inputs = [tree_in];
-    let base_id = preparing::node(
+    let base_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &base_call,
@@ -1190,7 +1194,7 @@ fn prepare_direct_reference_program(dict: &mut Dictionary) -> (PreparedProgram, 
         })),
     ];
     let nodes = [0_u32, 1, 2].map(|idx| {
-        let node = preparing::node(
+        let node = builder.node(
             &mut logical,
             LogicalNode {
                 call: &calls[usize::try_from(idx).unwrap()],
@@ -1198,7 +1202,7 @@ fn prepare_direct_reference_program(dict: &mut Dictionary) -> (PreparedProgram, 
                 scope: StepScope::PerFile,
             },
         );
-        preparing::emit(&mut logical, idx.into(), node, 0.into());
+        builder.emit(&mut logical, idx.into(), node, 0.into());
         node
     });
     let program = crate::prepare::factory::new(
@@ -1301,11 +1305,12 @@ fn prepare_coloring_test_program(
         form: TreeForm::Elements,
         columns: &cols,
     });
-    let mut logical = preparing::logical_program();
-    preparing::input(&mut logical, tree_in, elements_shape());
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, tree_in, elements_shape());
     let base_call = OperatorCall::Base(0.into());
     let root_inputs = [tree_in];
-    let base_id = preparing::node(
+    let base_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &base_call,
@@ -1316,7 +1321,7 @@ fn prepare_coloring_test_program(
     let sel_in = [PlanInput::Node(base_id)];
     let first_call = make_id_pair_select("ident", "eval");
     let second_call = make_id_pair_select("invoke", "exec");
-    let first_node = preparing::node(
+    let first_node = builder.node(
         &mut logical,
         LogicalNode {
             call: &first_call,
@@ -1324,7 +1329,7 @@ fn prepare_coloring_test_program(
             scope: StepScope::PerFile,
         },
     );
-    let second_node = preparing::node(
+    let second_node = builder.node(
         &mut logical,
         LogicalNode {
             call: &second_call,
@@ -1332,8 +1337,8 @@ fn prepare_coloring_test_program(
             scope: StepScope::PerFile,
         },
     );
-    preparing::emit(&mut logical, 0.into(), first_node, 0.into());
-    preparing::emit(&mut logical, 1.into(), second_node, 0.into());
+    builder.emit(&mut logical, 0.into(), first_node, 0.into());
+    builder.emit(&mut logical, 1.into(), second_node, 0.into());
     let program = crate::prepare::factory::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
@@ -1504,11 +1509,12 @@ fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
         form: TreeForm::Elements,
         columns: &cols,
     });
-    let mut logical = preparing::logical_program();
-    preparing::input(&mut logical, tree_in, elements_shape());
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, tree_in, elements_shape());
     let base_call = OperatorCall::Base(0.into());
     let root_inputs = [tree_in];
-    let base_id = preparing::node(
+    let base_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &base_call,
@@ -1518,7 +1524,7 @@ fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
     );
     let sel_inputs = [PlanInput::Node(base_id)];
     let sel_call = make_id_pair_select("ident", "eval");
-    let sel_id = preparing::node(
+    let sel_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &sel_call,
@@ -1526,7 +1532,7 @@ fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
             scope: StepScope::PerFile,
         },
     );
-    preparing::emit(&mut logical, 0.into(), sel_id, 0.into());
+    builder.emit(&mut logical, 0.into(), sel_id, 0.into());
     let program = crate::prepare::factory::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
@@ -1592,11 +1598,12 @@ fn prefix_chained_select_narrowing_preserves_invalid_span_fault() {
         form: TreeForm::Elements,
         columns: &cols,
     });
-    let mut logical = preparing::logical_program();
-    preparing::input(&mut logical, tree_in, elements_shape());
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, tree_in, elements_shape());
     let base_call = OperatorCall::Base(0.into());
     let root_inputs = [tree_in];
-    let base_id = preparing::node(
+    let base_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &base_call,
@@ -1621,7 +1628,7 @@ fn prefix_chained_select_narrowing_preserves_invalid_span_fault() {
         count: CountMark::Unmarked,
     });
     let first_inputs = [PlanInput::Node(base_id)];
-    let first_id = preparing::node(
+    let first_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &first_call,
@@ -1631,7 +1638,7 @@ fn prefix_chained_select_narrowing_preserves_invalid_span_fault() {
     );
     let second_call = make_id_text_select(cmp(Comparator::Equal, col("kind"), lit("ident")));
     let second_inputs = [PlanInput::Node(first_id)];
-    let second_id = preparing::node(
+    let second_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &second_call,
@@ -1639,7 +1646,7 @@ fn prefix_chained_select_narrowing_preserves_invalid_span_fault() {
             scope: StepScope::PerFile,
         },
     );
-    preparing::emit(&mut logical, 0.into(), second_id, 0.into());
+    builder.emit(&mut logical, 0.into(), second_id, 0.into());
     let program = crate::prepare::factory::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
@@ -1679,11 +1686,12 @@ fn prefix_negated_kind_and_false_or_preserve_invalid_span_fault() {
         form: TreeForm::Elements,
         columns: &cols,
     });
-    let mut logical = preparing::logical_program();
-    preparing::input(&mut logical, tree_in, elements_shape());
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, tree_in, elements_shape());
     let base_call = OperatorCall::Base(0.into());
     let root_inputs = [tree_in];
-    let base_id = preparing::node(
+    let base_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &base_call,
@@ -1714,7 +1722,7 @@ fn prefix_negated_kind_and_false_or_preserve_invalid_span_fault() {
         })),
         right: Box::new(cmp(Comparator::Equal, col("kind"), lit("ident"))),
     }));
-    let not_ne_id = preparing::node(
+    let not_ne_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &not_ne_call,
@@ -1722,7 +1730,7 @@ fn prefix_negated_kind_and_false_or_preserve_invalid_span_fault() {
             scope: StepScope::PerFile,
         },
     );
-    let false_or_id = preparing::node(
+    let false_or_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &false_or_call,
@@ -1730,7 +1738,7 @@ fn prefix_negated_kind_and_false_or_preserve_invalid_span_fault() {
             scope: StepScope::PerFile,
         },
     );
-    let true_and_or_id = preparing::node(
+    let true_and_or_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &true_and_or_call,
@@ -1738,9 +1746,9 @@ fn prefix_negated_kind_and_false_or_preserve_invalid_span_fault() {
             scope: StepScope::PerFile,
         },
     );
-    preparing::emit(&mut logical, 0.into(), not_ne_id, 0.into());
-    preparing::emit(&mut logical, 1.into(), false_or_id, 0.into());
-    preparing::emit(&mut logical, 2.into(), true_and_or_id, 0.into());
+    builder.emit(&mut logical, 0.into(), not_ne_id, 0.into());
+    builder.emit(&mut logical, 1.into(), false_or_id, 0.into());
+    builder.emit(&mut logical, 2.into(), true_and_or_id, 0.into());
     let program = crate::prepare::factory::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),

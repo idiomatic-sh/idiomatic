@@ -6,10 +6,10 @@ use crate::fixtures::Oracle;
 use crate::fixtures::Services;
 use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
-use ops::prepare::service as plan;
-use ryo_operators as ops;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort as _;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
+use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     operator_catalog::errors::OperatorFault,
@@ -32,14 +32,15 @@ use std::collections::BTreeMap;
 use std::marker::PhantomData;
 
 /// Compile a captured prefix before activating any file-local matchers.
-pub(super) fn compile_prefix<Tree, Words, K, D>(
-    file_tree: (Tree, Services<K, D>),
+pub(super) fn compile_prefix<Tree, Words, K, D, G>(
+    file_tree: (Tree, Services<K, D, G>),
     dictionaries: Words,
     input: &PrefixInput,
     kit: ComponentKit,
 ) -> Result<Work<Tree, Words, D>, OperatorFault>
 where
     K: KernelPrepareServicePort,
+    G: LogicalProgramServicePort,
     D: RunServicePort<Store>,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
@@ -62,13 +63,14 @@ where
     });
     let shape = operator_catalog::prefix_shape(TreeForm::Elements);
     let steps = operator_catalog::prefix_steps(&input.query, source, edges);
-    let mut logical = plan::logical_program();
-    plan::input(&mut logical, source, shape.clone());
+    let builder = &file_tree.1.builder;
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, source, shape.clone());
     if matches!(
         input.query,
         SyntaxQuery::Union { .. } | SyntaxQuery::Edge { .. } | SyntaxQuery::Sibling { .. }
     ) {
-        plan::input(
+        builder.input(
             &mut logical,
             edges,
             operator_catalog::prefix_shape(TreeForm::Edges),
@@ -77,7 +79,7 @@ where
     let node = steps
         .iter()
         .map(|(call, inputs)| {
-            plan::node(
+            builder.node(
                 &mut logical,
                 LogicalNode {
                     call,
@@ -88,8 +90,13 @@ where
         })
         .last()
         .ok_or(OperatorFault::MissingInput)?;
-    plan::emit(&mut logical, 0.into(), node, 0.into());
-    let (tree, Services { kernels, worker }) = file_tree;
+    builder.emit(&mut logical, 0.into(), node, 0.into());
+    let (
+        tree,
+        Services {
+            kernels, worker, ..
+        },
+    ) = file_tree;
     let plan = ryo_operators::prepare::factory::new(
         kernels,
         dictionaries.clone(),
@@ -143,14 +150,15 @@ pub(super) fn activate_prefix(
 }
 
 /// Bind and activate the original file's syntax prefix.
-fn prefix_work<Tree, Words, K, D>(
-    file_tree: (Tree, Services<K, D>),
+fn prefix_work<Tree, Words, K, D, G>(
+    file_tree: (Tree, Services<K, D, G>),
     dictionaries: Words,
     input: &PrefixInput,
     kit: ComponentKit,
 ) -> Result<Work<Tree, Words, D>, OperatorFault>
 where
     K: KernelPrepareServicePort,
+    G: LogicalProgramServicePort,
     D: RunServicePort<Store>,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
@@ -188,8 +196,9 @@ pub(super) fn prefix_fixture(
 /// Price compilation while verifying all resulting prefix hits.
 pub(crate) struct PrefixReplay<T>(PhantomData<T>);
 impl<
-    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
@@ -201,7 +210,7 @@ impl<
         PrefixInput,
         ComponentKit,
         Words,
-        Option<(Tree, Services<K, D>)>,
+        Option<(Tree, Services<K, D, G>)>,
     );
     type Expected = Oracle;
     type Output<'a> = Result<NodeTable<TestTable>, OperatorFault>;
@@ -252,8 +261,9 @@ pub(crate) trait PrefixTarget {
 /// Time hit materialization after compiling and activating the prefix.
 pub(crate) struct HitReplay<T>(PhantomData<T>);
 impl<
-    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
@@ -334,10 +344,11 @@ impl<
 /// Extract a compiled graph, reconstruct it and check the restored graph's actual rows.
 pub(crate) struct SnapshotReplay<T>(PhantomData<T>);
 impl<
-    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
     S: SnapshotServicePort + 'static,
     F: FnOnce(ComponentKit) -> S,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,

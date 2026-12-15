@@ -5,7 +5,6 @@ use ops::kernel_prepare::interface::KernelPrepareServicePort;
 use ops::operator_catalog::collections::operators::interface::OperatorSelection;
 use ops::operator_catalog::interface::OperatorCatalogServicePort;
 use ops::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, snapshot, step_snapshot};
-use ops::prepare::service as preparing;
 use ops::run::concepts::{
     prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
     prefix_union,
@@ -24,6 +23,7 @@ use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::OperatorItems;
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::prepare::interface::PrepareServicePort as _;
 use ryo_operators::prepare::types::BoundObservationPlace;
 use ryo_operators::prepare::types::Demand;
@@ -31,6 +31,7 @@ use ryo_operators::prepare::types::FrontierPlace;
 use ryo_operators::prepare::types::HostedNumber;
 use ryo_operators::prepare::types::InputNumber;
 use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::prepare::types::PlanInputList;
 use ryo_operators::prepare::types::PreparedProgram;
@@ -433,7 +434,12 @@ where
         kit.clone(),
     );
     with_driver(
-        (file_tree, dictionaries, driver),
+        (
+            file_tree,
+            dictionaries,
+            driver,
+            ryo_operators::prepare::concepts::logical_program::factory::new(kit.clone()),
+        ),
         steps,
         shapes,
         tables,
@@ -445,7 +451,7 @@ where
 
 /// Bind the request with the supplied kernels and reuse the caller's configured driver.
 pub(crate) fn with_driver<'plan, Tree, I, Words, D>(
-    (file_tree, dictionaries, driver): (Tree, Words, D),
+    (file_tree, dictionaries, driver, builder): (Tree, Words, D, impl LogicalProgramServicePort),
     steps: &[(&'plan OperatorCall, &'plan [PlanInput<'plan>])],
     shapes: &[Shape],
     tables: Vec<TestTable>,
@@ -459,14 +465,14 @@ where
     Words: InternServicePort,
     D: RunServicePort<Store>,
 {
-    let mut logical = preparing::logical_program();
+    let mut logical = LogicalProgram::default();
     for (index, shape) in shapes.iter().enumerate() {
-        preparing::input(
+        builder.input(
             &mut logical,
             PlanInput::Supplied(index.into()),
             shape.clone(),
         );
-        preparing::input(
+        builder.input(
             &mut logical,
             PlanInput::Relation(
                 u32::try_from(index)
@@ -492,12 +498,12 @@ where
                 usize::try_from(u32::from(number))
                     .map_err(|_too_large| OperatorFault::MissingInput)?,
             ) {
-                preparing::input(&mut logical, source, shape.clone());
+                builder.input(&mut logical, source, shape.clone());
             }
         }
     }
     let nodes = steps.iter().map(|&(call, inputs)| {
-        preparing::node(
+        builder.node(
             &mut logical,
             LogicalNode {
                 call,

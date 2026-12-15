@@ -1,5 +1,6 @@
 //! Compare the ordinary worker with an independent, always-proceeding stop policy.
 #![cfg(test)]
+use crate::prepare::types::PreparedNode;
 use crate::run::interface::RunServicePort as _;
 use crate::test_dispatch::Proceed;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
@@ -86,20 +87,22 @@ fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
     for call in test_operations::calls() {
         let name = catalog.name(&call);
         let registered = test_operations::workload(name, 3, Off)?;
-        let empties: Vec<Vec<_>> =
-            match crate::prepare::service::gate(&registered.plan, registered.node) {
-                Gate::Always => {
-                    assert_eq!(name, OperatorName::Rows);
-                    continue;
-                }
-                Gate::AllOf(set) => set
-                    .0
-                    .iter()
-                    .copied()
-                    .map(|n| vec![usize::from(n)])
-                    .collect(),
-                Gate::AnyOf(set) => vec![set.0.iter().copied().map(usize::from).collect()],
-            };
+        let empties: Vec<Vec<_>> = match &PreparedNode::from((&registered.plan, registered.node))
+            .summary
+            .gate
+        {
+            Gate::Always => {
+                assert_eq!(name, OperatorName::Rows);
+                continue;
+            }
+            Gate::AllOf(set) => set
+                .0
+                .iter()
+                .copied()
+                .map(|n| vec![usize::from(n)])
+                .collect(),
+            Gate::AnyOf(set) => vec![set.0.iter().copied().map(usize::from).collect()],
+        };
         assert!(!empties.is_empty(), "{name:?}");
         assert!(seen.insert(name));
         for inputs in empties {

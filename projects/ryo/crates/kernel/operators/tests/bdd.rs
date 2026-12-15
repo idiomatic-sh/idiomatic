@@ -7,7 +7,8 @@ use ::cucumber::{World, given, then, when};
 use ::std::io::{Result as IoResult, Write as _};
 use ::std::path::{Path, PathBuf};
 use instrumentation::Off;
-use ryo_operators::prepare::service;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::{
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanExpression,
     compare::types::PlanNumber, compare::types::RowComparison, compare::types::SourceAlias,
@@ -235,8 +236,9 @@ fn plan(input: &str) -> String {
         from: 0.into(),
         columns: vec!["id".to_owned().into()],
     });
-    let mut graph = service::logical_program();
-    let _node = service::node(
+    let builder = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let mut graph = LogicalProgram::default();
+    let _node = builder.node(
         &mut graph,
         LogicalNode {
             call: &rows,
@@ -247,7 +249,7 @@ fn plan(input: &str) -> String {
     let refs = [PlanInput::Node(
         if input == "reads earlier" { 0 } else { 2 }.into(),
     )];
-    let _project = service::node(
+    let _project = builder.node(
         &mut graph,
         LogicalNode {
             call: &project,

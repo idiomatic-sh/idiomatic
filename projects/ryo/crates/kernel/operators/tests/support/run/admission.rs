@@ -3,8 +3,9 @@
 use crate::builder as test_worker;
 use crate::tables::TestTable;
 use instrumentation::Off;
-use ops::prepare::service;
-use ryo_operators as ops;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::types::LogicalProgram;
+use ryo_operators::prepare::types::PreparedOverview;
 use ryo_operators::{
     compare::types::ExpressionColumn, compare::types::PlanExpression, compare::types::SourceAlias,
     operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
@@ -116,17 +117,18 @@ pub(crate) fn admit(
     supply: Supply,
     shape: impl Fn(Relation) -> Shape,
 ) -> Result<PreparedProgram, OperatorFault> {
-    let mut logical = service::logical_program();
+    let builder = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
     let inputs = sources(relations);
     for (relation, &input) in relations.iter().zip(&inputs) {
         if !matches!(
             (relation, supply),
             (Relation::Function, Supply::MissingLeft) | (Relation::Resolves, Supply::MissingRight)
         ) {
-            service::input(&mut logical, input, shape(*relation));
+            builder.input(&mut logical, input, shape(*relation));
         }
     }
-    let node = service::node(
+    let node = builder.node(
         &mut logical,
         LogicalNode {
             call: operation,
@@ -134,7 +136,7 @@ pub(crate) fn admit(
             scope: StepScope::PerFile,
         },
     );
-    service::emit(&mut logical, 7.into(), node, 0.into());
+    builder.emit(&mut logical, 7.into(), node, 0.into());
     ryo_operators::prepare::factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
@@ -155,7 +157,7 @@ pub(crate) fn held_rows(
     let relations = relations(kind, false);
     let operation = call(kind, false);
     let plan = admit(&operation, &relations, Supply::Present, &shape)?;
-    assert!(service::refused(&plan).is_empty());
+    assert!(PreparedOverview::from(&plan).refused.is_empty());
     let shapes = [shape(Relation::Function), shape(Relation::Resolves)];
     let tables = shapes
         .iter()

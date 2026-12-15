@@ -8,7 +8,6 @@ use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindin
 use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
-use crate::prepare::service as prepare;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
@@ -29,6 +28,7 @@ use ryo_table::table::types::RowHit;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::cell::OnceCell;
+use std::ops::Index;
 use std::sync::Arc;
 mod paired;
 mod sets;
@@ -140,7 +140,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
         let mut inputs = Inputs::<_, true>::from(work.input);
         let (driver, buffers) = paired.split_frame();
         let source = buffers.store.read(&left);
-        let node = prepare::bound_node(&work.plan, work.node);
+        let node = Index::index(work.plan.as_ref(), work.node);
         let OperatorCall::Antijoin(args) = &node.call else {
             panic!("expected a bound antijoin")
         };
@@ -199,7 +199,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
 #[test]
 fn bound_union_keeps_the_first_occurrence_from_two_sources() {
     let mut work = test_operations::workload(OperatorName::Union, 4, Off).unwrap();
-    let node = prepare::bound_node(&work.plan, work.node);
+    let node = Index::index(work.plan.as_ref(), work.node);
     let step = node.binding.as_deref().unwrap();
     let tables = work.input.tables.clone();
     let sources = [0_usize, 1].map(|index| UnionSource {
@@ -293,7 +293,7 @@ fn ordered_operations_require_their_output_slot() {
     ] {
         let mut work = test_operations::workload(name, 4, Off).expect("ordered operation");
         let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
-        let node = prepare::bound_node(&work.plan, work.node);
+        let node = Index::index(work.plan.as_ref(), work.node);
         let tables = work.input.tables.clone();
         let shapes = node.source_shapes.iter().collect::<Vec<_>>();
         let step = worker
@@ -434,7 +434,7 @@ where
     T: TreeReadServicePort,
     W: InternServicePort,
 {
-    let node = prepare::bound_node(&work.plan, work.node);
+    let node = Index::index(work.plan.as_ref(), work.node);
     let (driver, buffers) = work.worker.split_frame();
     let _slot = buffers.store.ensure_output_slot(
         &mut buffers.scratch,
@@ -486,7 +486,7 @@ fn check<'scope, 'frame>(
     step: &StepRecipe,
 ) {
     let unrelated = test_operations::workload(OperatorName::Union, 4, Off).unwrap();
-    let node = prepare::bound_node(&unrelated.plan, unrelated.node);
+    let node = Index::index(unrelated.plan.as_ref(), unrelated.node);
     let foreign = node.binding.as_deref().unwrap().as_ref();
     let mark = execution.frame().buffers.scratch.temporaries.len();
     assert_eq!(

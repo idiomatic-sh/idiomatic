@@ -14,6 +14,7 @@ use op::match_binding::interface::MatchBindingServicePort;
 use op::scalar_match::interface::ScalarMatchServicePort as _;
 use ryo_operators as op;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     compare::interface::CompareServicePort, compare::types::BoundComparison,
@@ -321,8 +322,9 @@ impl<T: ScalarCase, C: CompareServicePort + 'static> ReplayCase<RecordingKit, (C
 /// Restore one real select projection on materialized symbol columns so the kernel calls its text writer.
 struct TextReplay<T>(PhantomData<T>);
 impl<
-    Bind: FnOnce(ProjectionKit, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(ProjectionKit, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,

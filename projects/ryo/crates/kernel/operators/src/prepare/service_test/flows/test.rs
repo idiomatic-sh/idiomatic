@@ -10,11 +10,13 @@ use crate::operator_catalog::types::CaptureArguments;
 use crate::operator_catalog::types::GroupCountArguments;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::SetArguments;
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::service as preparing;
 use crate::prepare::types::LogicalNode;
+use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::PlanInputList;
+use crate::prepare::types::RuleDemands;
 use crate::prepare::types::StepScope;
 use crate::run::interface::RunServicePort;
 use crate::run::types::NodeTable;
@@ -96,14 +98,15 @@ fn emitted(
     OperatorFault,
 > {
     let mut work = worker(steps)?;
-    let mut logical = preparing::logical_program();
-    preparing::input(
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(
         &mut logical,
         test_streams::relation(),
         test_streams::defines_shape(),
     );
     for (call, inputs) in steps {
-        let _id = preparing::node(
+        let _id = builder.node(
             &mut logical,
             LogicalNode {
                 call,
@@ -113,7 +116,7 @@ fn emitted(
         );
     }
     for (rule, &root) in (0_u32..).zip(roots) {
-        preparing::emit(&mut logical, rule.into(), root.into(), 0.into());
+        builder.emit(&mut logical, rule.into(), root.into(), 0.into());
     }
     work.plan = crate::prepare::factory::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
@@ -124,7 +127,7 @@ fn emitted(
     .prepare(&logical, &[], work.context.symbols())?;
     for rule in 0..u32::try_from(roots.len()).unwrap() {
         assert!(
-            !preparing::rule_demands(&work.plan, rule.into()).is_empty(),
+            !RuleDemands::from((&work.plan, rule.into())).0.is_empty(),
             "emitted root requires Defines"
         );
     }

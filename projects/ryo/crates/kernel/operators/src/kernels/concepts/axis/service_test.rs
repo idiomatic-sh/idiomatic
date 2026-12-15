@@ -2,7 +2,6 @@
 use super::{interface::AxisServicePort, service};
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::service as prepare;
 use crate::prepare::types::BoundNode;
 use crate::test_tables::{Store, TestReader, TestWriter};
 use crate::{
@@ -13,13 +12,14 @@ use crate::{
 };
 use instrumentation::{Off, recording::Recorder};
 use ryo_table::{table::schema::Shape, table_write::interface::TableWriteServicePort as _};
+use std::ops::Index;
 use std::thread;
 
 #[test]
 fn resolves_axis_extent_and_executes_axis_workload() {
     let mut work =
         test_operations::workload(OperatorName::Axis, 4, Off).expect("axis workload builds");
-    let bound = prepare::bound_node(&work.plan, work.node);
+    let bound = Index::index(work.plan.as_ref(), work.node);
     let extent =
         service::axis_extent(&work.plan, bound, &work.input).expect("axis extent resolves");
     let _links = service::tree_links::<Store, _, TestReader<'_>>(&work.input, NativeExtent::Own);
@@ -37,7 +37,7 @@ fn resolves_axis_extent_and_executes_axis_workload() {
 #[test]
 fn run_filled_reports_malformed_inputs_and_tree_only_directions() {
     let work = test_operations::workload(OperatorName::Axis, 4, Off).unwrap();
-    let bound = prepare::bound_node(&work.plan, work.node);
+    let bound = Index::index(work.plan.as_ref(), work.node);
     let OperatorCall::Axis(args) = &bound.call else {
         panic!("axis fixture");
     };
@@ -112,7 +112,7 @@ fn check<'scan>(
     // Prepare against empty tables so the only possible rows come from the bound readers.
     let fixture = test_operations::workload(OperatorName::Axis, 0, Off).unwrap();
     let program = &fixture.plan;
-    let node = prepare::bound_node(program, fixture.node);
+    let node = Index::index(program.as_ref(), fixture.node);
     let args = materialized_arguments(node);
     assert_eq!(walk.walk(program, node, args), Ok(()));
     assert_eq!(
@@ -129,7 +129,7 @@ fn check<'scan>(
 #[test]
 fn direct_and_dispatched_walks_agree_on_materialized_edges() {
     let work = test_operations::workload(OperatorName::Axis, 4, Off).unwrap();
-    let node = prepare::bound_node(&work.plan, work.node);
+    let node = Index::index(work.plan.as_ref(), work.node);
     let tables = &work.input.tables;
     let input = tables[0].reader();
     let domain = tables[2].reader();

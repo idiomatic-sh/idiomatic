@@ -5,8 +5,9 @@ use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::service as preparing;
+use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
@@ -26,12 +27,13 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use std::collections::BTreeMap;
+use std::ops::Index;
 
 #[test]
 fn evaluates_demanded_node_and_records_step_counts() {
     let mut work =
         test_operations::workload(OperatorName::Project, 3, Off).expect("project workload");
-    let bound = crate::prepare::service::bound_node(&work.plan, work.node);
+    let bound = Index::index(work.plan.as_ref(), work.node);
     assert_eq!(
         node_lifetime(bound, &RunPhase::File(0.into())),
         bound.lifetime
@@ -72,10 +74,11 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
     let table = TestTable::from_rows(&shape, &[&[1], &[2]]);
 
     // Chain: n0 -> n1 -> n2 (emit n2 only). Both n0 and n1 are Consumers::Single!
-    let mut logical = preparing::logical_program();
-    preparing::input(&mut logical, PlanInput::Relation(0.into()), shape.clone());
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, PlanInput::Relation(0.into()), shape.clone());
     let n0_in = [PlanInput::Relation(0.into())];
-    let n0 = preparing::node(
+    let n0 = builder.node(
         &mut logical,
         LogicalNode {
             call: &call,
@@ -84,7 +87,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
         },
     );
     let n1_in = [PlanInput::Node(n0)];
-    let n1 = preparing::node(
+    let n1 = builder.node(
         &mut logical,
         LogicalNode {
             call: &call,
@@ -93,7 +96,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
         },
     );
     let n2_in = [PlanInput::Node(n1)];
-    let n2 = preparing::node(
+    let n2 = builder.node(
         &mut logical,
         LogicalNode {
             call: &call,
@@ -101,7 +104,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
             scope: StepScope::PerFile,
         },
     );
-    preparing::emit(&mut logical, 0.into(), n2, 0.into());
+    builder.emit(&mut logical, 0.into(), n2, 0.into());
 
     let mut context = Context {
         dictionaries: ryo_symbols::factory::new(Off),
@@ -173,10 +176,11 @@ where
         from: 0.into(),
         columns: vec!["x".to_owned().into()],
     });
-    let mut logical = preparing::logical_program();
-    preparing::input(&mut logical, PlanInput::Relation(0.into()), shape.clone());
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, PlanInput::Relation(0.into()), shape.clone());
     let n0_in = [PlanInput::Relation(0.into())];
-    let n0 = preparing::node(
+    let n0 = builder.node(
         &mut logical,
         LogicalNode {
             call: &call,
@@ -185,7 +189,7 @@ where
         },
     );
     let n1_in = [PlanInput::Node(n0)];
-    let n1 = preparing::node(
+    let n1 = builder.node(
         &mut logical,
         LogicalNode {
             call: &call,
@@ -194,7 +198,7 @@ where
         },
     );
     let n2_in = [PlanInput::Node(n1)];
-    let n2 = preparing::node(
+    let n2 = builder.node(
         &mut logical,
         LogicalNode {
             call: &call,
@@ -202,7 +206,7 @@ where
             scope: StepScope::CrossFile,
         },
     );
-    preparing::emit(&mut logical, 0.into(), n2, 0.into());
+    builder.emit(&mut logical, 0.into(), n2, 0.into());
     let plan = crate::prepare::factory::new(
         kernels,
         ryo_symbols::factory::new(Off),

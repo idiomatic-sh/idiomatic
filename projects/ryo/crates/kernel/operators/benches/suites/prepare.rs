@@ -6,9 +6,13 @@ use crate::tables::{Store, TestTable};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ops::prepare::concepts::snapshot::types::StopDepsSnapshot::{None, One};
-use ops::prepare::service as plan;
 use ryo_operators as ops;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
+use ryo_operators::prepare::types::LogicalProgram;
+use ryo_operators::prepare::types::PreparedNode;
+use ryo_operators::prepare::types::PreparedOverview;
+use ryo_operators::prepare::types::RuleDemands;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
@@ -115,10 +119,11 @@ pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
         columns: vec!["node".to_owned().into()],
     });
     let sources = [PlanInput::Relation(0.into())];
-    let mut graph = ops::prepare::service::logical_program();
-    ops::prepare::service::input(&mut graph, sources[0], crate::test_operations::schema());
+    let builder = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let mut graph = LogicalProgram::default();
+    builder.input(&mut graph, sources[0], crate::test_operations::schema());
     for _ in 0..size {
-        let _node = ops::prepare::service::node(
+        let _node = builder.node(
             &mut graph,
             LogicalNode {
                 call: &call,
@@ -151,9 +156,10 @@ pub(crate) fn kernel_prepare(bencher: Bencher<'_, '_>, size: u32) {
         columns: vec!["node".to_owned().into()],
     });
     let sources = [PlanInput::Relation(0.into())];
-    let mut graph = ops::prepare::service::logical_program();
-    ops::prepare::service::input(&mut graph, sources[0], schema.clone());
-    let id = ops::prepare::service::node(
+    let builder = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let mut graph = LogicalProgram::default();
+    builder.input(&mut graph, sources[0], schema.clone());
+    let id = builder.node(
         &mut graph,
         LogicalNode {
             call: &call,
@@ -187,20 +193,27 @@ pub(crate) fn planner(
     kit: impl Instruments,
     catalog: impl CatalogServicePort + Sync + 'static,
     dictionaries: impl InternServicePort,
-) -> (impl PrepareServicePort, Dictionary) {
+) -> (
+    impl PrepareServicePort,
+    impl LogicalProgramServicePort,
+    Dictionary,
+) {
     let dictionary = dictionaries.layer(&FrozenDictionary::default());
     let kernels = crate::builder::kernels(dictionaries.clone(), kit.clone());
     (
-        ryo_operators::prepare::factory::new(kernels, dictionaries, catalog, kit),
+        ryo_operators::prepare::factory::new(kernels, dictionaries, catalog, kit.clone()),
+        ryo_operators::prepare::concepts::logical_program::factory::new(kit),
         dictionary,
     )
 }
 
 /// Bind the two original input layouts and check the union output independently.
 pub(crate) struct PrepareReplay;
-impl<P: PrepareServicePort + 'static> ReplayCase<RecordingKit, (P, Dictionary)> for PrepareReplay {
+impl<P: PrepareServicePort + 'static, G: LogicalProgramServicePort + 'static>
+    ReplayCase<RecordingKit, (P, G, Dictionary)> for PrepareReplay
+{
     const OPERATION: OperationId = OperationId::new("prepare-union");
-    type Prepared = (P, OperatorCall, Vec<Shape>, Dictionary);
+    type Prepared = (P, G, OperatorCall, Vec<Shape>, Dictionary);
     type Expected = Oracle;
     type Output<'a>
         = Result<Shape, OperatorFault>
@@ -208,26 +221,26 @@ impl<P: PrepareServicePort + 'static> ReplayCase<RecordingKit, (P, Dictionary)> 
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (P, Dictionary),
+        kit: (P, G, Dictionary),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         union_inputs(
             kit,
             capture,
-            <Self as ReplayCase<RecordingKit, (P, Dictionary)>>::OPERATION,
+            <Self as ReplayCase<RecordingKit, (P, G, Dictionary)>>::OPERATION,
         )
     }
-    fn run((service, call, shapes, symbols): &mut Self::Prepared) -> Self::Output<'_> {
-        let mut logical = ops::prepare::service::logical_program();
+    fn run((service, builder, call, shapes, symbols): &mut Self::Prepared) -> Self::Output<'_> {
+        let mut logical = LogicalProgram::default();
         let sources = shapes
             .iter()
             .enumerate()
             .map(|(i, shape)| {
                 let source = PlanInput::Supplied(i.into());
-                ops::prepare::service::input(&mut logical, source, shape.clone());
+                builder.input(&mut logical, source, shape.clone());
                 source
             })
             .collect::<Vec<_>>();
-        let node = ops::prepare::service::node(
+        let node = builder.node(
             &mut logical,
             LogicalNode {
                 call,
@@ -237,7 +250,7 @@ impl<P: PrepareServicePort + 'static> ReplayCase<RecordingKit, (P, Dictionary)> 
         );
         service
             .prepare(&logical, &[], symbols)
-            .map(|plan| ops::prepare::service::shape(&plan, node).clone())
+            .map(|plan| PreparedNode::from((&plan, node)).shape.clone())
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -248,29 +261,32 @@ impl<P: PrepareServicePort + 'static> ReplayCase<RecordingKit, (P, Dictionary)> 
 }
 
 /// Plan and row oracle bound to a single replay kit.
-type UnionSetup<P> =
-    Preparation<<PrepareReplay as ReplayCase<RecordingKit, (P, Dictionary)>>::Prepared, Oracle>;
+type UnionSetup<P, G> =
+    Preparation<<PrepareReplay as ReplayCase<RecordingKit, (P, G, Dictionary)>>::Prepared, Oracle>;
 /// Restore the same two union schemas for shape and demand checks.
-fn union_inputs<P>(
-    (service, dictionary): (P, Dictionary),
+fn union_inputs<P, G>(
+    (service, builder, dictionary): (P, G, Dictionary),
     capture: &Capture,
     operation: OperationId,
-) -> Result<UnionSetup<P>, ReplayError>
+) -> Result<UnionSetup<P, G>, ReplayError>
 where
     P: PrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
 {
     let data = crate::fixtures::invocation(capture, false, operation)?;
     Ok(Preparation {
-        prepared: (service, data.call, data.shapes, dictionary),
+        prepared: (service, builder, data.call, data.shapes, dictionary),
         expected: data.oracle,
     })
 }
 
 /// Demand all physical columns in the original two union operands.
 pub(crate) struct DemandReplay;
-impl<P: PrepareServicePort + 'static> ReplayCase<RecordingKit, (P, Dictionary)> for DemandReplay {
+impl<P: PrepareServicePort + 'static, G: LogicalProgramServicePort + 'static>
+    ReplayCase<RecordingKit, (P, G, Dictionary)> for DemandReplay
+{
     const OPERATION: OperationId = OperationId::new("prepare.collect-demands");
-    type Prepared = <PrepareReplay as ReplayCase<RecordingKit, (P, Dictionary)>>::Prepared;
+    type Prepared = <PrepareReplay as ReplayCase<RecordingKit, (P, G, Dictionary)>>::Prepared;
     type Expected = Oracle;
     type Output<'a>
         = Result<(PreparedProgram, PlanNodeId), OperatorFault>
@@ -279,21 +295,21 @@ impl<P: PrepareServicePort + 'static> ReplayCase<RecordingKit, (P, Dictionary)> 
 
     fn prepare(
         capture: &Capture,
-        kit: (P, Dictionary),
+        kit: (P, G, Dictionary),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         union_inputs(
             kit,
             capture,
-            <Self as ReplayCase<RecordingKit, (P, Dictionary)>>::OPERATION,
+            <Self as ReplayCase<RecordingKit, (P, G, Dictionary)>>::OPERATION,
         )
     }
-    fn run((service, call, shapes, symbols): &mut Self::Prepared) -> Self::Output<'_> {
-        let mut logical = plan::logical_program();
+    fn run((service, builder, call, shapes, symbols): &mut Self::Prepared) -> Self::Output<'_> {
+        let mut logical = LogicalProgram::default();
         let inputs = [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())];
         for (source, shape) in inputs.iter().zip(shapes.iter()) {
-            plan::input(&mut logical, *source, shape.clone());
+            builder.input(&mut logical, *source, shape.clone());
         }
-        let node = plan::node(
+        let node = builder.node(
             &mut logical,
             LogicalNode {
                 call,
@@ -301,7 +317,7 @@ impl<P: PrepareServicePort + 'static> ReplayCase<RecordingKit, (P, Dictionary)> 
                 scope: StepScope::PerFile,
             },
         );
-        plan::emit(&mut logical, 0.into(), node, 0.into());
+        builder.emit(&mut logical, 0.into(), node, 0.into());
         service
             .prepare(&logical, &[], symbols)
             .map(|program| (program, node))
@@ -317,10 +333,14 @@ impl<P: PrepareServicePort + 'static> ReplayCase<RecordingKit, (P, Dictionary)> 
             );
             return;
         };
-        crate::fixtures::verify_shape(expected, Ok(plan::shape(&program, node).clone()), checks);
+        crate::fixtures::verify_shape(
+            expected,
+            Ok(PreparedNode::from((&program, node)).shape.clone()),
+            checks,
+        );
         for (name, demands) in [
-            ("global-columns", plan::demands(&program)),
-            ("rule-columns", plan::rule_demands(&program, 0.into())),
+            ("global-columns", PreparedOverview::from(&program).demands),
+            ("rule-columns", RuleDemands::from((&program, 0.into())).0),
         ] {
             let matching = demands.len() == 2
                 && demands.iter().enumerate().all(|(input, demand)| {
@@ -417,8 +437,9 @@ target!(
 /// Measure one preparation service and execute the resulting graph to check the recipe.
 pub(crate) struct BindingReplay<T>(PhantomData<T>);
 impl<
-    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
@@ -432,7 +453,7 @@ impl<
         Vec<TestTable>,
         ComponentKit,
         Words,
-        Option<(Tree, Services<K, D>)>,
+        Option<(Tree, Services<K, D, G>)>,
     );
     type Expected = Oracle;
     type Output<'a> = Result<NodeTable<TestTable>, OperatorFault>;
@@ -535,10 +556,11 @@ impl SelectionPlanTarget for Partitions {
 /// Check the prepared graph and its returned rows after measuring the selected planner entry.
 pub(crate) struct SelectionPlanReplay<T>(PhantomData<T>);
 impl<
-    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
     S: SnapshotServicePort + 'static,
     F: FnOnce(ComponentKit) -> S,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
@@ -550,7 +572,7 @@ impl<
         SelectGraph,
         ComponentKit,
         Words,
-        Option<(Tree, Services<K, D>)>,
+        Option<(Tree, Services<K, D, G>)>,
         S,
     );
     type Expected = Oracle;

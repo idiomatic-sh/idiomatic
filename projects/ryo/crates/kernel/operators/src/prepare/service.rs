@@ -1,4 +1,4 @@
-//! Assemble logical graphs and read the immutable results of binding.
+//! Bind logical plans to reusable kernel recipes.
 use super::concepts::demands::service as demands_service;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
@@ -9,16 +9,15 @@ use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorCall};
 use crate::prepare::concepts::binding::interface::BindingServicePort as _;
 use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
+use crate::prepare::concepts::prefix_binding::interface::PrefixBindingServicePort as _;
 use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort as _;
 use crate::prepare::concepts::stop_meta::interface::StopMetaServicePort as _;
 use crate::prepare::concepts::subgraph::interface::SubgraphServicePort as _;
 use crate::prepare::interface::PrepareServicePort;
 use crate::prepare::types::{
-    BorrowedPlanLists, BoundNode, BoundSource, DeclaredInput, DirectRelationInput, FaultRisk, Gate,
-    InputDemand, InputNumber, InputSet, LogicalCapacity, LogicalNode, LogicalProgram,
-    OwnedDeclaredSource, OwnedLogicalGraph, OwnedLogicalProgram, OwnedPlanInput, PlanInput,
-    PlanInputList, PreparedProgram, Producer, RowFailure, RuleFault, RuleOrdinal, RuleOutput,
-    SelectCall, StepScope, StepSummary, SubjectScope, TreeInput,
+    BoundGraph, BoundNode, BoundSource, DirectRelationInput, FaultRisk, InputNumber, InputSet,
+    LogicalProgram, PreparedNode, PreparedOverview, PreparedProgram, Producer, RelationInputs,
+    RowFailure, RuleDemands, RuleOrdinal, SelectCall,
 };
 use crate::steps::types::PlanNodeId;
 use instrumentation::{Instruments, MeasurementCount};
@@ -26,353 +25,18 @@ use rustc_hash::FxHashMap;
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellWord, Count};
-use std::ops::{Index, IndexMut};
+use std::ops::Index;
 use std::sync::{Arc, Mutex};
-
-/// Open a fresh graph for the rules being planned.
-#[must_use = "the new graph is empty until the caller adds nodes"]
-pub fn logical_program<'p>() -> LogicalProgram<'p> {
-    LogicalProgram::default()
-}
-/// Pre-allocate storage for a logical program with known input, node, and emit counts.
-pub fn reserve_logical(program: &mut LogicalProgram<'_>, capacity: LogicalCapacity) {
-    let inner = program.as_mut();
-    inner.sources.reserve_exact(usize::from(capacity.sources));
-    inner.nodes.reserve_exact(usize::from(capacity.nodes));
-    inner.subjects.reserve_exact(usize::from(capacity.nodes));
-    inner.emits.reserve_exact(usize::from(capacity.emits));
-}
-
-/// Convert a borrowed [`PlanInput`] into an owned [`OwnedPlanInput`].
-fn own_plan_input(input: PlanInput<'_>) -> OwnedPlanInput {
-    match input {
-        PlanInput::Frontier(place) => OwnedPlanInput::Frontier(place),
-        PlanInput::Hosted(host) => OwnedPlanInput::Hosted(host),
-        PlanInput::Supplied(idx) => OwnedPlanInput::Supplied(idx),
-        PlanInput::Node(id) => OwnedPlanInput::Node(id),
-        PlanInput::Observation(obs) => OwnedPlanInput::Observation(obs),
-        PlanInput::Relation(rel) => OwnedPlanInput::Relation(rel),
-        PlanInput::Catalog {
-            input,
-            relation,
-            slot,
-        } => OwnedPlanInput::Catalog {
-            input,
-            relation,
-            slot,
-        },
-        PlanInput::Tree(tree) => OwnedPlanInput::Tree {
-            relation: tree.relation,
-            catalog: tree.catalog,
-            slot: tree.slot,
-            form: tree.form,
-            columns: tree.columns.into(),
-        },
-    }
-}
-
-/// Borrow an [`OwnedPlanInput`] as a [`PlanInput`].
-fn borrow_owned_input(input: &OwnedPlanInput) -> PlanInput<'_> {
-    match input {
-        OwnedPlanInput::Frontier(place) => PlanInput::Frontier(*place),
-        OwnedPlanInput::Hosted(host) => PlanInput::Hosted(*host),
-        OwnedPlanInput::Supplied(idx) => PlanInput::Supplied(*idx),
-        OwnedPlanInput::Node(id) => PlanInput::Node(*id),
-        OwnedPlanInput::Observation(obs) => PlanInput::Observation(*obs),
-        OwnedPlanInput::Relation(rel) => PlanInput::Relation(*rel),
-        OwnedPlanInput::Catalog {
-            input,
-            relation,
-            slot,
-        } => PlanInput::Catalog {
-            input: *input,
-            relation: *relation,
-            slot: *slot,
-        },
-        OwnedPlanInput::Tree {
-            relation,
-            catalog,
-            slot,
-            form,
-            columns,
-        } => PlanInput::Tree(TreeInput {
-            relation: *relation,
-            catalog: *catalog,
-            slot: *slot,
-            form: *form,
-            columns,
-        }),
-    }
-}
-
-/// Snapshot a borrowed [`LogicalProgram`] into an [`OwnedLogicalProgram`] so the caller can drop
-/// or compact its backing `Plan` before running [`PrepareServicePort::prepare`].
-#[must_use = "Pass the captured OwnedLogicalProgram into with_owned_logical to prepare it."]
-pub fn capture_logical(program: &LogicalProgram<'_>) -> OwnedLogicalProgram {
-    let inner = program.as_ref();
-    let mut calls = Vec::with_capacity(inner.nodes.len());
-    let mut node_inputs = Vec::with_capacity(inner.nodes.len());
-    let mut scopes = Vec::with_capacity(inner.nodes.len());
-    for node in &inner.nodes {
-        calls.push(node.call.clone());
-        node_inputs.push(node.inputs.0.iter().copied().map(own_plan_input).collect());
-        scopes.push(node.scope);
-    }
-    let sources = inner
-        .sources
-        .iter()
-        .map(|decl| OwnedDeclaredSource {
-            input: own_plan_input(decl.source),
-            shape: decl.shape.clone(),
-        })
-        .collect();
-    OwnedLogicalProgram(OwnedLogicalGraph {
-        calls,
-        node_inputs,
-        scopes,
-        sources,
-        emits: inner.emits.clone(),
-        subjects: inner.subjects.clone(),
-    })
-}
-
-/// Materialize borrowed per-node input slices referencing `owned` prior to [`build_borrowed_logical`].
-#[must_use = "Pass the BorrowedPlanLists into build_borrowed_logical to construct a LogicalProgram."]
-pub fn borrow_owned_lists(owned: &OwnedLogicalProgram) -> BorrowedPlanLists<'_> {
-    BorrowedPlanLists(
-        owned
-            .0
-            .node_inputs
-            .iter()
-            .map(|list| list.iter().map(borrow_owned_input).collect())
-            .collect(),
-    )
-}
-
-/// Assemble a borrowed [`LogicalProgram`] backed by `owned` and `lists` without a closure.
-#[must_use = "Pass the borrowed LogicalProgram into PrepareServicePort::prepare."]
-pub fn build_borrowed_logical<'p>(
-    owned: &'p OwnedLogicalProgram,
-    lists: &'p BorrowedPlanLists<'p>,
-) -> LogicalProgram<'p> {
-    let graph = &owned.0;
-    let mut program = logical_program();
-    reserve_logical(
-        &mut program,
-        LogicalCapacity {
-            sources: Count::from(graph.sources.len()),
-            nodes: Count::from(graph.calls.len()),
-            emits: Count::from(graph.emits.len()),
-        },
-    );
-    for decl in &graph.sources {
-        input(
-            &mut program,
-            borrow_owned_input(&decl.input),
-            decl.shape.clone(),
-        );
-    }
-    for ((call, inputs), &scope) in graph.calls.iter().zip(&lists.0).zip(&graph.scopes) {
-        let _id = node(
-            &mut program,
-            LogicalNode {
-                call,
-                inputs: PlanInputList(inputs.as_slice()),
-                scope,
-            },
-        );
-    }
-    for (idx, &scope) in graph.subjects.iter().enumerate() {
-        if let Ok(raw) = u32::try_from(idx) {
-            subject(&mut program, PlanNodeId::from(raw), scope);
-        }
-    }
-    for emit_rec in &graph.emits {
-        emit(&mut program, emit_rec.rule, emit_rec.node, emit_rec.column);
-    }
-    program
-}
-/// Register the shape supplied by a plan input.
-pub fn input<'p>(program: &mut LogicalProgram<'p>, source: PlanInput<'p>, shape: Shape) {
-    program
-        .as_mut()
-        .sources
-        .push(DeclaredInput { source, shape });
-}
-/// Append one node and return its ordinal.
-///
-/// # Panics
-/// Panics when the program exceeds the node identifier space.
-pub fn node<'p>(program: &mut LogicalProgram<'p>, node: LogicalNode<'p>) -> PlanNodeId {
-    let id = u32::try_from(program.as_ref().nodes.len());
-    assert!(id.is_ok(), "operator plan node ordinal exceeds u32");
-    program.as_mut().nodes.push(node);
-    program.as_mut().subjects.push(SubjectScope::AllRows);
-    id.unwrap_or_default().into()
-}
-/// Associate a rule with its emitted node and subject column.
-pub fn emit(
-    program: &mut LogicalProgram<'_>,
-    rule: RuleOrdinal,
-    node: PlanNodeId,
-    column: ColumnNumber,
-) {
-    program
-        .as_mut()
-        .emits
-        .push(RuleOutput { rule, node, column });
-}
-/// Set the admission rule for the requested node.
-///
-/// # Panics
-/// Panics for a node that was never added to this program.
-pub fn subject(program: &mut LogicalProgram<'_>, node: PlanNodeId, scope: SubjectScope) {
-    *IndexMut::index_mut(
-        &mut program.as_mut().subjects,
-        demands_service::plan_index(node).0,
-    ) = scope;
-}
-/// Borrow all original demands in visitation order.
-#[must_use = "the caller uses these demands to supply inputs"]
-pub fn demands(program: &PreparedProgram) -> &[InputDemand] {
-    &program.as_ref().demands
-}
-/// Read the demands belonging to a single rule.
-pub fn rule_demands(program: &PreparedProgram, rule: RuleOrdinal) -> &[InputDemand] {
-    program
-        .as_ref()
-        .rule_demands
-        .get(&rule)
-        .map_or(&[], Vec::as_slice)
-}
-/// Inspect the rules refused during preparation.
-#[must_use = "the caller reports the rules that failed preparation"]
-pub fn refused(program: &PreparedProgram) -> &[RuleFault] {
-    &program.as_ref().refused
-}
-
-/// The signed read-only selectors require an ID returned by this program's node registration.
-///
-/// # Panics
-/// Panics when handed an ID outside the bound graph.
-pub(crate) fn bound_node(program: &PreparedProgram, node: PlanNodeId) -> &BoundNode {
-    Index::index(&program.as_ref().nodes, demands_service::plan_index(node).0)
-}
-/// Retrieve the typed call shared by evaluation and planning.
-///
-/// # Panics
-/// Panics if the node ordinal is outside this program.
-#[must_use = "this selector borrows the call registered for this node"]
-pub fn call(program: &PreparedProgram, node: PlanNodeId) -> &OperatorCall {
-    &bound_node(program, node).call
-}
-/// Borrow the `SelectArguments` of `node` when it is a `Select` call, avoiding `Option` in the public API.
-///
-/// # Panics
-/// Panics if the node ordinal is outside this program.
-#[must_use = "inspect the returned SelectCall to read SelectArguments when present"]
-pub fn select_arguments(program: &PreparedProgram, node: PlanNodeId) -> SelectCall<'_> {
-    if let OperatorCall::Select(select) = &bound_node(program, node).call {
-        SelectCall::Select(select)
-    } else {
-        SelectCall::Other
-    }
-}
-/// Number of bound nodes in `program`.
-#[must_use = "the node count bounds valid plan node ordinals"]
-pub fn node_count(program: &PreparedProgram) -> Count {
-    Count::from(program.as_ref().nodes.len())
-}
-/// Storage scope of `node` (`PerFile` vs `CrossFile`).
-///
-/// # Panics
-/// Panics if the node ordinal is outside this program.
-#[must_use = "the scope indicates whether the node lives in the per-file frame"]
-pub fn scope(program: &PreparedProgram, node: PlanNodeId) -> StepScope {
-    bound_node(program, node).lifetime
-}
-/// Node-valued inputs in the call's written order.
-///
-/// # Panics
-/// Panics if the node ordinal is outside this program.
-#[must_use = "these ordinals identify the nodes consumed by this call"]
-pub fn inputs(program: &PreparedProgram, node: PlanNodeId) -> &[PlanNodeId] {
-    &bound_node(program, node).inputs
-}
-/// Every input, including borrowed native providers.
-///
-/// # Panics
-/// Panics if the node ordinal is outside this program.
-#[must_use = "these sources include borrowed relations as well as nodes"]
-pub fn sources(program: &PreparedProgram, node: PlanNodeId) -> &[BoundSource] {
-    &bound_node(program, node).sources
-}
-/// Pairs each direct relation producer of `node` with its catalog `Relation` identity.
-///
-/// # Panics
-/// Panics if the node ordinal is outside this program.
-pub fn relation_inputs(
-    program: &PreparedProgram,
-    node: PlanNodeId,
-) -> impl Iterator<Item = DirectRelationInput> + '_ {
-    let bound = bound_node(program, node);
-    bound
-        .producers
-        .iter()
-        .zip(&bound.sources)
-        .filter_map(|(producer, source)| match (producer, source) {
-            (
-                Producer::Relation(rel_input),
-                BoundSource::Tree { relation, .. } | BoundSource::Catalog { relation, .. },
-            ) => Some(DirectRelationInput {
-                input: *rel_input,
-                relation: *relation,
-            }),
-            _ => None,
-        })
-}
-/// Read the resolved output shape.
-///
-/// # Panics
-/// Panics if the node ordinal is outside this program.
-#[must_use = "the output writer uses the resolved shape"]
-pub fn shape(program: &PreparedProgram, node: PlanNodeId) -> &Shape {
-    &bound_node(program, node).shape
-}
-/// Read the screen's row and column proof for this node.
-///
-/// # Panics
-/// Panics if the node ordinal is outside this program.
-#[must_use = "the screen reads this summary before opening rows"]
-pub fn summary(program: &PreparedProgram, node: PlanNodeId) -> &StepSummary {
-    &bound_node(program, node).summary
-}
-/// Read the early-exit inputs for a node.
-///
-/// # Panics
-/// Panics if the node ordinal is outside this program.
-#[must_use = "the gate identifies the inputs required to evaluate this node"]
-pub fn gate(program: &PreparedProgram, node: PlanNodeId) -> &Gate {
-    &summary(program, node).gate
-}
-/// Read the subject restriction assigned during lowering.
-///
-/// # Panics
-/// Panics if the node ordinal is outside this program.
-#[must_use = "the caller applies this restriction when admitting rows"]
-pub fn subject_scope(program: &PreparedProgram, node: PlanNodeId) -> SubjectScope {
-    bound_node(program, node).scope
-}
 
 /// Bind an entire logical graph before asking the selected kernels for reusable records.
 #[derive(Clone, Debug)]
-pub(crate) struct PrepareService<K, I, Words, C> {
+pub(super) struct PrepareService<K, I, Words, C> {
     /// Kernels used to bind or execute the prepared call.
     kernels: K,
     /// Resolve catalog scope before planning per-file execution.
-    pub(super) catalog: C,
+    catalog: C,
     /// Resolve literals during planning.
     dictionaries: Words,
     /// Observer supplied by the composition root.
@@ -623,5 +287,96 @@ fn schema_fault(
             | OperatorFault::ShapeMismatch),
         ) => Some(fault),
         _ => None,
+    }
+}
+
+impl<K, I, Words, C: CatalogServicePort> AsRef<C> for PrepareService<K, I, Words, C> {
+    fn as_ref(&self) -> &C {
+        &self.catalog
+    }
+}
+
+impl Index<PlanNodeId> for BoundGraph {
+    type Output = BoundNode;
+
+    fn index(&self, index: PlanNodeId) -> &Self::Output {
+        Index::index(&self.nodes, demands_service::plan_index(index).0)
+    }
+}
+
+impl<'a> From<(&'a PreparedProgram, PlanNodeId)> for PreparedNode<'a> {
+    /// # Panics
+    /// Panics if the node ordinal is outside this program.
+    fn from((program, node): (&'a PreparedProgram, PlanNodeId)) -> Self {
+        let bound = Index::index(program.as_ref(), node);
+        Self {
+            call: &bound.call,
+            shape: &bound.shape,
+            scope: bound.lifetime,
+            inputs: &bound.inputs,
+            sources: &bound.sources,
+            summary: &bound.summary,
+            subject_scope: bound.scope,
+        }
+    }
+}
+
+impl<'a> From<&'a OperatorCall> for SelectCall<'a> {
+    fn from(call: &'a OperatorCall) -> Self {
+        if let OperatorCall::Select(select) = call {
+            Self::Select(select)
+        } else {
+            Self::Other
+        }
+    }
+}
+
+impl<'a> From<(&'a PreparedProgram, PlanNodeId)> for RelationInputs<'a> {
+    /// # Panics
+    /// Panics if the node ordinal is outside this program.
+    fn from((program, node): (&'a PreparedProgram, PlanNodeId)) -> Self {
+        let bound = Index::index(program.as_ref(), node);
+        Self(bound.producers.iter().zip(&bound.sources))
+    }
+}
+
+impl Iterator for RelationInputs<'_> {
+    type Item = DirectRelationInput;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0
+            .find_map(|(producer, source)| match (producer, source) {
+                (
+                    Producer::Relation(input),
+                    BoundSource::Tree { relation, .. } | BoundSource::Catalog { relation, .. },
+                ) => Some(DirectRelationInput {
+                    input: *input,
+                    relation: *relation,
+                }),
+                _ => None,
+            })
+    }
+}
+
+impl<'a> From<&'a PreparedProgram> for PreparedOverview<'a> {
+    fn from(program: &'a PreparedProgram) -> Self {
+        let graph = program.as_ref();
+        Self {
+            demands: &graph.demands,
+            refused: &graph.refused,
+            node_count: Count::from(graph.nodes.len()),
+        }
+    }
+}
+
+impl<'a> From<(&'a PreparedProgram, RuleOrdinal)> for RuleDemands<'a> {
+    fn from((program, rule): (&'a PreparedProgram, RuleOrdinal)) -> Self {
+        Self(
+            program
+                .as_ref()
+                .rule_demands
+                .get(&rule)
+                .map_or(&[], Vec::as_slice),
+        )
     }
 }

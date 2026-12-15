@@ -28,9 +28,10 @@ use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::ProjectArguments;
 use crate::operator_catalog::types::UnionArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::service as prepare;
 use crate::prepare::types::LogicalNode;
+use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::PlanInputList;
 use crate::prepare::types::PreparedProgram;
@@ -51,6 +52,7 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use std::cell::OnceCell;
+use std::ops::Index;
 
 /// Assemble a worker for unit checks of its private execution and binding operations.
 pub(crate) fn worker<I, Words>(
@@ -192,12 +194,13 @@ fn swapped_kernel_answers_its_operator() {
         Off,
     )
     .unwrap();
-    let mut logical = prepare::logical_program();
-    prepare::input(&mut logical, external, shape);
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, external, shape);
     let one = [external];
     let two = [external, external];
     let independent = [(&project, &one[..]), (&union, &two[..])].map(|(call, sources)| {
-        prepare::node(
+        builder.node(
             &mut logical,
             LogicalNode {
                 call,
@@ -335,7 +338,7 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
             };
             let left = work.input.tables[0].clone();
             let right = work.input.tables[1].clone();
-            let node = prepare::bound_node(&work.plan, work.node);
+            let node = Index::index(work.plan.as_ref(), work.node);
             let mut run = Evaluation {
                 driver,
                 program: &work.plan,

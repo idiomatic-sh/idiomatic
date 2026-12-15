@@ -28,8 +28,10 @@ use ryo_operators::operator_catalog::types::CaptureArguments;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::prepare::interface::PrepareServicePort;
 use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::prepare::types::PlanInputList;
 use ryo_operators::prepare::types::StepScope;
@@ -53,8 +55,9 @@ use std::marker::PhantomData;
 /// Run one complete captured invocation and verify its independent row answer.
 pub(crate) struct ProjectReplay;
 impl<
-    Bind: FnOnce(I, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(I, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
@@ -201,15 +204,16 @@ impl SelectGraph {
         ))
     }
     /// Install the graph including the downstream antijoin that makes the join distinct.
-    pub(crate) fn bind<Tree, I, Words, K, D>(
+    pub(crate) fn bind<Tree, I, Words, K, D, G>(
         &self,
-        file_tree: (Tree, Services<K, D>),
+        file_tree: (Tree, Services<K, D, G>),
         dictionaries: Words,
         kit: I,
         node_source: PlanInput<'_>,
     ) -> Result<Work<Tree, Words, D>, OperatorFault>
     where
         K: KernelPrepareServicePort,
+        G: LogicalProgramServicePort,
         D: RunServicePort<Store>,
         Tree: TreeReadServicePort,
         I: Instruments,
@@ -221,10 +225,11 @@ impl SelectGraph {
         let step0_inputs = [node_source];
         let step1_inputs = [PlanInput::Node(0.into()), PlanInput::Supplied(1.into())];
         let step2_inputs = [node_source, PlanInput::Node(1.into())];
-        let mut logical = op::prepare::service::logical_program();
-        op::prepare::service::input(&mut logical, node_source, nodes_shape);
-        op::prepare::service::input(&mut logical, PlanInput::Supplied(1.into()), calls_shape);
-        let _node0 = op::prepare::service::node(
+        let builder = &file_tree.1.builder;
+        let mut logical = LogicalProgram::default();
+        builder.input(&mut logical, node_source, nodes_shape);
+        builder.input(&mut logical, PlanInput::Supplied(1.into()), calls_shape);
+        let _node0 = builder.node(
             &mut logical,
             LogicalNode {
                 call: &step0,
@@ -232,7 +237,7 @@ impl SelectGraph {
                 scope: StepScope::PerFile,
             },
         );
-        let node1 = op::prepare::service::node(
+        let node1 = builder.node(
             &mut logical,
             LogicalNode {
                 call: &step1,
@@ -240,7 +245,7 @@ impl SelectGraph {
                 scope: StepScope::PerFile,
             },
         );
-        let node2 = op::prepare::service::node(
+        let node2 = builder.node(
             &mut logical,
             LogicalNode {
                 call: &step2,
@@ -248,14 +253,19 @@ impl SelectGraph {
                 scope: StepScope::PerFile,
             },
         );
-        op::prepare::service::emit(&mut logical, 0_u32.into(), node2, 0_u32.into());
+        builder.emit(&mut logical, 0_u32.into(), node2, 0_u32.into());
         let mut context = Context {
             dictionaries: dictionaries.clone(),
             rendered: BTreeMap::new(),
             dictionary: dictionaries.layer(&FrozenDictionary::default()),
             bytes: b"fixture text".to_vec(),
         };
-        let (file_tree, Services { kernels, worker }) = file_tree;
+        let (
+            file_tree,
+            Services {
+                kernels, worker, ..
+            },
+        ) = file_tree;
         let prepare = ryo_operators::prepare::factory::new(
             kernels,
             dictionaries,
@@ -294,8 +304,9 @@ impl SelectGraph {
 /// Run a captured 1-source filter feeding a 2-source equality join with blind distinct projection.
 pub(crate) struct SelectReplay;
 impl<
-    Bind: FnOnce(I, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(I, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
@@ -513,8 +524,9 @@ pub(crate) fn band_invocation(
 /// Run a captured multi-equality band join exercising `operators.kernel.select.band`.
 pub(crate) struct BandReplay;
 impl<
-    Bind: FnOnce(I, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(I, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
@@ -559,8 +571,9 @@ impl<
 /// Run a captured transitive descendant `Axis` traversal over a multi-depth syntax forest.
 pub(crate) struct AxisReplay;
 impl<
-    Bind: FnOnce(I, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(I, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
@@ -631,8 +644,9 @@ impl<
 /// Run a captured multi-key `Antijoin` with a heavily skewed first key column.
 pub(crate) struct AntijoinReplay;
 impl<
-    Bind: FnOnce(I, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(I, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
@@ -724,8 +738,9 @@ fn decode_capture_row(
 /// Run a captured 1-to-many pattern `Capture` and verify every decoded capture spelling.
 pub(crate) struct CaptureReplay;
 impl<
-    Bind: FnOnce(I, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(I, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,
@@ -983,8 +998,9 @@ physical_operation!(
 /// Run the measured production body below the regular kernel dispatch.
 pub(crate) struct IsolatedReplay<T, Scope = Item>(PhantomData<(T, Scope)>);
 impl<
-    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,

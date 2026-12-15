@@ -13,8 +13,10 @@ use crate::operator_catalog::types::{
     AntijoinArguments, CaptureArguments, GroupCountArguments, GroupOrderArguments, OperatorCall,
     OrderArguments, ProjectArguments, SelectArguments, UnionArguments,
 };
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::service as preparing;
+use crate::prepare::types::LogicalProgram;
+use crate::prepare::types::PreparedNode;
 use crate::prepare::types::{
     LogicalNode, MultiplicityBlindness, PlanInput, PlanInputList, ProbeReachability, StepScope,
 };
@@ -1188,7 +1190,8 @@ fn prepare_real_plan(
     is_targeted_heavy: bool,
     coverage: &mut Coverage,
 ) -> (PreparedProgram, PlanNodeId) {
-    let mut logical = preparing::logical_program();
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
     let mut registered_inputs: Vec<PlanInput<'static>> = Vec::new();
     let step_inputs: Vec<Vec<PlanInput<'static>>> = steps
         .iter()
@@ -1204,7 +1207,7 @@ fn prepare_real_plan(
                         };
                         if !registered_inputs.contains(&plan_input) {
                             registered_inputs.push(plan_input);
-                            preparing::input(
+                            builder.input(
                                 &mut logical,
                                 plan_input,
                                 base_tables[usize::try_from(idx).unwrap()].shape.clone(),
@@ -1216,7 +1219,7 @@ fn prepare_real_plan(
                         let plan_input = PlanInput::Relation(idx.into());
                         if !registered_inputs.contains(&plan_input) {
                             registered_inputs.push(plan_input);
-                            preparing::input(
+                            builder.input(
                                 &mut logical,
                                 plan_input,
                                 base_tables[usize::try_from(idx).unwrap()].shape.clone(),
@@ -1232,7 +1235,7 @@ fn prepare_real_plan(
 
     let mut last_id = PlanNodeId::from(0_u32);
     for (step, inputs) in steps.iter().zip(&step_inputs) {
-        last_id = preparing::node(
+        last_id = builder.node(
             &mut logical,
             LogicalNode {
                 call: &step.call,
@@ -1241,7 +1244,7 @@ fn prepare_real_plan(
             },
         );
     }
-    preparing::emit(&mut logical, 0_u32.into(), last_id, 0_u32.into());
+    builder.emit(&mut logical, 0_u32.into(), last_id, 0_u32.into());
 
     let plan = crate::prepare::factory::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
@@ -1328,7 +1331,7 @@ fn run_real_plan(
         .run(&plan, last_id, &mut target_inputs, &mut context)
         .expect("target file round succeeds");
     let result = worker.table(last_id);
-    let out_shape = preparing::shape(&plan, last_id).clone();
+    let out_shape = PreparedNode::from((&plan, last_id)).shape.clone();
     let out_rows = match result {
         NodeTable::Materialized(tbl) => tbl.rows_as_words(),
         NodeTable::Empty => Vec::new(),

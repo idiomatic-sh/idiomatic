@@ -5,6 +5,7 @@ use crate::tables::{Store, TestTable};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     compare::types::FunctionItems, operator_catalog::types::OperatorCall,
@@ -95,8 +96,9 @@ pub(crate) fn stops_proceed(bencher: Bencher<'_, '_>, size: u32) {
 /// The original projection produced fifteen rows, so its source must pass admission.
 pub(crate) struct StopsReplay;
 impl<
-    Bind: FnOnce(I, &Tree, Words) -> Services<K, D>,
+    Bind: FnOnce(I, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
     D: RunServicePort<Store> + 'static,
     Tree: TreeReadServicePort,
     Words: InternServicePort,

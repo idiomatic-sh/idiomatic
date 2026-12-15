@@ -11,6 +11,7 @@ use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
+use std::ops::Index;
 
 #[test]
 fn maps_identity_binds_items_and_reports_invalid_patterns() {
@@ -45,7 +46,7 @@ fn prepare_reports_missing_input_and_unknown_column_before_recovering() {
     let mut work = crate::test_operations::workload(OperatorName::Project, 1, Off).unwrap();
     let kit = Recorder::default();
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
-    let shapes = &crate::prepare::service::bound_node(&work.plan, work.node).source_shapes;
+    let shapes = &Index::index(work.plan.as_ref(), work.node).source_shapes;
     let mut bind = |inputs: &[&Shape]| {
         kernels.prepare(
             &work.plan,

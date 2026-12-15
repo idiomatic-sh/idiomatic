@@ -1,6 +1,7 @@
 //! Compare native join answers and actual source reads on the original four-element file.
 #![cfg(test)]
 
+use crate::prepare::types::PreparedNode;
 use crate::run::interface::RunServicePort;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 
@@ -128,7 +129,7 @@ fn span_join_succeeds() -> Result<(), OperatorFault> {
             return Err(OperatorFault::NotRun);
         };
         assert_eq!(*input.reads.borrow(), [0]);
-        let kinds = crate::prepare::service::shape(&work.plan, work.node).as_ref();
+        let kinds = PreparedNode::from((&work.plan, work.node)).shape.as_ref();
         assert_eq!(kinds.len(), 1);
         assert_eq!(kinds[0].kind, CellKind::Node);
         let expected = [2_usize, 3, 0].map(|at| vec![u64::from(ids[at])]).to_vec();

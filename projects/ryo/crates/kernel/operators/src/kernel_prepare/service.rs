@@ -11,7 +11,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::service as operator_catalog;
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::prepare::service as prepare;
+use crate::prepare::types::PreparedNode;
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
@@ -69,7 +69,8 @@ impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>
         self.kit.measure_result(
             concat!(module_path!(), stringify!(::prepare)).into(),
             || {
-                if operator_catalog::identity(prepare::call(program, node)) == self.name {
+                if operator_catalog::identity(PreparedNode::from((program, node)).call) == self.name
+                {
                     self.replacement
                         .prepare(program, node, inputs, kind_words, symbols)
                 } else {

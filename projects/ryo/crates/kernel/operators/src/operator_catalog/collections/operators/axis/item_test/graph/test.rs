@@ -1,5 +1,6 @@
 //! The original cyclic edge graph, repeated starts, duplicate links, and unreachable component.
 #![cfg(test)]
+use crate::prepare::types::PreparedNode;
 use crate::test_tables::TestTable;
 use crate::{
     operands::types::Direction, operands::types::ExistsMark, operands::types::SelectItem,
@@ -233,7 +234,7 @@ fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>
         crate::run::types::TextCarriage::Omitted,
         crate::run::types::TextCarriage::Carries,
     ];
-    let output = crate::prepare::service::shape(&worker.plan, worker.node);
+    let output = PreparedNode::from((&worker.plan, worker.node)).shape;
     let schema = output
         .as_ref()
         .iter()

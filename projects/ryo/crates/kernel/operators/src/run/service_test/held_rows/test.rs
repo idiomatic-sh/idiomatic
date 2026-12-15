@@ -12,6 +12,7 @@ use crate::prepare::types::FrontierPlace;
 use crate::prepare::types::HostedNumber;
 use crate::prepare::types::InputNumber;
 use crate::prepare::types::PlanInput;
+use crate::prepare::types::PreparedNode;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::FactRows;
 use crate::run::types::FieldWords;
@@ -254,7 +255,7 @@ fn rows_by_key() {
     )
     .unwrap();
     worker.input.closed = true;
-    let declared = crate::prepare::service::shape(&worker.plan, 0.into()).as_ref();
+    let declared = PreparedNode::from((&worker.plan, 0.into())).shape.as_ref();
     assert_eq!(
         declared
             .iter()

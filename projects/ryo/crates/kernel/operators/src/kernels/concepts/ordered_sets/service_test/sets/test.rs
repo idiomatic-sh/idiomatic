@@ -4,7 +4,6 @@ use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServic
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
-use crate::prepare::service as prepare;
 use crate::prepare::types::BoundNode;
 use crate::test_tables::{Store, TestTable};
 use crate::{
@@ -14,6 +13,7 @@ use crate::{
 use instrumentation::Off;
 use ryo_table::table::types::RowHit;
 use std::cell::OnceCell;
+use std::ops::Index;
 
 #[test]
 fn valid_inputs_can_follow_refused_inputs() {
@@ -22,7 +22,7 @@ fn valid_inputs_can_follow_refused_inputs() {
     let tables = work.input.tables.clone();
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = super::super::prepared_frame(&mut work, &slots);
-    let node = prepare::bound_node(frame.program, frame.node);
+    let node = Index::index(frame.program.as_ref(), frame.node);
     check(&mut worker.execution(&mut frame), node, &tables);
 }
 
@@ -33,15 +33,15 @@ fn check<'scope, 'frame>(
 ) {
     let mark = execution.frame().buffers.scratch.temporaries.len();
     let unrelated = test_operations::workload(OperatorName::Rows, 4, Off).unwrap();
-    let foreign = prepare::bound_node(&unrelated.plan, unrelated.node);
+    let foreign = Index::index(unrelated.plan.as_ref(), unrelated.node);
     assert_eq!(tables.len(), 2);
     let left = tables[0].reader();
     let right = tables[1].reader();
 
     let intersection = test_operations::workload(OperatorName::Intersection, 4, Off).unwrap();
-    let member = prepare::bound_node(&intersection.plan, intersection.node);
+    let member = Index::index(intersection.plan.as_ref(), intersection.node);
     let antijoin = test_operations::workload(OperatorName::Antijoin, 4, Off).unwrap();
-    let anti = prepare::bound_node(&antijoin.plan, antijoin.node);
+    let anti = Index::index(antijoin.plan.as_ref(), antijoin.node);
     assert_eq!(node.shape, member.shape);
     assert_eq!(node.shape, anti.shape);
     let OperatorCall::Antijoin(args) = &anti.call else {

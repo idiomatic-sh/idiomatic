@@ -22,7 +22,7 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::operator_catalog::service as operator_catalog;
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
-use crate::prepare::service as prepare;
+use crate::prepare::types::PreparedNode;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::OperatorsPoint;
 use crate::steps::types::PlanNodeId;
@@ -285,7 +285,7 @@ impl<
         _kinds: &[CellWord],
         symbols: &mut Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
-        let operation = prepare::call(program, node);
+        let operation = PreparedNode::from((program, node)).call;
         let name = operator_catalog::identity(operation);
         self.operation_observer()
             .measure_result(OperatorsPoint::PrepareStep(name).into(), || {

@@ -18,6 +18,7 @@ use ryo_table::table::types::{CellKind, CellWord};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::Presence;
+use std::ops::Index;
 
 #[test]
 fn symbol_set_contains_handles_linear_and_binary_search_paths() {
@@ -100,7 +101,7 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
         crate::builder::prefix(kit.clone(), &work.input.tree),
         kit.clone(),
     );
-    let node = crate::prepare::service::bound_node(&work.plan, work.node);
+    let node = Index::index(work.plan.as_ref(), work.node);
     let kind = |word: u64| {
         Box::new(Scalar::Compare(
             Comparator::Equal,

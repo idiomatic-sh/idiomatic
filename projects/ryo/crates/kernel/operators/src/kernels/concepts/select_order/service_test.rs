@@ -21,6 +21,7 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::ops::Index;
 
 fn eq_col_text(column: &str, text: &str) -> PlanExpression {
     PlanExpression::Compare(RowComparison {
@@ -79,7 +80,7 @@ fn check(order: &impl SelectOrderServicePort) {
         ["kept", "matched"]
     );
     let work = unfilled_join();
-    let node = crate::prepare::service::bound_node(&work.plan, 2.into());
+    let node = Index::index(work.plan.as_ref(), 2.into());
     let condition = Scalar::Value(CellKind::Flag, 1.into());
     assert_eq!(
         order.choose_pair_partner(
@@ -172,7 +173,7 @@ fn unfilled_join()
 fn unfilled_relation_yields_to_selective_partner_until_filled() {
     let mut work = unfilled_join();
 
-    let join_bound = crate::prepare::service::bound_node(&work.plan, 2.into());
+    let join_bound = Index::index(work.plan.as_ref(), 2.into());
     let kit = Recorder::default();
     let order = super::factory::new(&kit);
     let always_true = Scalar::Value(CellKind::Flag, 1.into());
@@ -230,7 +231,7 @@ fn choose_paired_first_preserves_fault_order_on_either_side() {
     for side in [0, 1] {
         let mut work = unfilled_join();
         work.plan.as_mut().nodes[side].profile.subgraph_may_fault = FaultRisk::MayFault;
-        let node = crate::prepare::service::bound_node(&work.plan, 2.into());
+        let node = Index::index(work.plan.as_ref(), 2.into());
         let kit = Recorder::default();
         let first = super::factory::new(&kit).choose_paired_first(
             &work.plan,

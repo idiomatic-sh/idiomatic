@@ -1,6 +1,9 @@
 //! The original schema gate and row-dependent regex fault are separate observations.
 #![cfg(test)]
-use crate::prepare::service;
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use crate::prepare::types::LogicalProgram;
+use crate::prepare::types::PreparedNode;
+use crate::prepare::types::PreparedOverview;
 use crate::test_tables::TestTable;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
@@ -59,7 +62,7 @@ fn lazy_bad_patterns() {
             Off,
         )
         .unwrap();
-        assert_eq!(service::shape(&work.plan, work.node), &shape);
+        assert_eq!(PreparedNode::from((&work.plan, work.node)).shape, &shape);
         match test_worker::execute(&mut work).unwrap() {
             NodeTable::Empty => {}
             NodeTable::Materialized(table) => assert_eq!(usize::from(table.rows()), 0),
@@ -142,9 +145,10 @@ fn first_invalid_operand_owns_the_emitted_diagnostic() {
             .into(),
         );
         let call = OperatorCall::Select(args);
-        let mut logical = service::logical_program();
-        service::input(&mut logical, source[0], shape.clone());
-        let id = service::node(
+        let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+        let mut logical = LogicalProgram::default();
+        builder.input(&mut logical, source[0], shape.clone());
+        let id = builder.node(
             &mut logical,
             LogicalNode {
                 call: &call,
@@ -152,7 +156,7 @@ fn first_invalid_operand_owns_the_emitted_diagnostic() {
                 scope: StepScope::PerFile,
             },
         );
-        service::emit(&mut logical, 7.into(), id, 0.into());
+        builder.emit(&mut logical, 7.into(), id, 0.into());
         let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
         let plan = crate::prepare::factory::new(
             test_worker::kernels(ryo_symbols::factory::new(Off), Off),
@@ -162,7 +166,8 @@ fn first_invalid_operand_owns_the_emitted_diagnostic() {
         )
         .prepare(&logical, &[], &mut words)
         .unwrap();
-        let rule = service::refused(&plan)
+        let rule = PreparedOverview::from(&plan)
+            .refused
             .first()
             .map(|record| record.fault.clone());
         let mut work = test_worker::restore(

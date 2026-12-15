@@ -17,6 +17,7 @@ use crate::compare::types::{
 };
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::{OperatorCall, OperatorName, SelectArguments};
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::concepts::prefix_snapshot::types::{
     AnchorPlanSnapshot, BranchWeight, BytePredicateSnapshot, ChildCountIndex,
     ChildCountSpecSnapshot, ChildOrdinalGuardSnapshot, FieldConditionSnapshot, GlobPoolId,
@@ -30,8 +31,8 @@ use crate::prepare::concepts::prefix_snapshot::types::{
 };
 use crate::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, step_snapshot};
 use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::service as prepare;
 use crate::prepare::service::PrepareService;
+use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{
     BoundSource, EmissionMode, Gate, LogicalNode, PlanInput, PlanInputList, PreparedProgram,
     RowFailure, RuleOrdinal, StepScope, StepSummary, SubjectScope, TreeForm, TreeInput,
@@ -163,9 +164,10 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
         form: TreeForm::Elements,
         columns: &tree_cols,
     })];
-    let mut logical = prepare::logical_program();
-    prepare::input(&mut logical, base_inputs[0], elements_shape());
-    let base_id = prepare::node(
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, base_inputs[0], elements_shape());
+    let base_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &base_call,
@@ -174,7 +176,7 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
         },
     );
     let sel_inputs = [PlanInput::Node(base_id)];
-    let sel_id = prepare::node(
+    let sel_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &filter_call,
@@ -182,7 +184,7 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
             scope: StepScope::PerFile,
         },
     );
-    prepare::emit(
+    builder.emit(
         &mut logical,
         RuleOrdinal::from(0_u32),
         sel_id,

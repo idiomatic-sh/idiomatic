@@ -5,9 +5,10 @@ use crate::operands::types::{
     CountMark, OrderComparison, OrderKind, ProbeMark, RowCondition, SelectSource, SelectedColumns,
     SortDirection,
 };
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::service as preparing;
-use crate::prepare::service::{PrepareService, bound_node};
+use crate::prepare::service::PrepareService;
+use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{
     FaultRisk, LogicalNode, PartitionTarget, PlanInput, PlanInputList, PreparedProgram,
     ProbeReachability, StepScope,
@@ -25,6 +26,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
+use std::ops::Index;
 
 #[test]
 fn empty_program_has_no_precomputed_partition_subgraphs() {
@@ -91,9 +93,10 @@ fn order_partition_entry_allows_key_column_and_rejects_passthrough_column() {
         slot: 0.into(),
     };
     let select_inputs = [catalog];
-    let mut logical = preparing::logical_program();
-    preparing::input(&mut logical, catalog, base_shape);
-    let select_id = preparing::node(
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, catalog, base_shape);
+    let select_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &select_call,
@@ -102,7 +105,7 @@ fn order_partition_entry_allows_key_column_and_rejects_passthrough_column() {
         },
     );
     let order_inputs = [PlanInput::Node(select_id)];
-    let order_id = preparing::node(
+    let order_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &order_call,
@@ -110,7 +113,7 @@ fn order_partition_entry_allows_key_column_and_rejects_passthrough_column() {
             scope: StepScope::PerFile,
         },
     );
-    preparing::emit(&mut logical, 0.into(), order_id, 0.into());
+    builder.emit(&mut logical, 0.into(), order_id, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let plan = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
@@ -163,9 +166,10 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
         slot: 0.into(),
     };
     let select_inputs = [catalog];
-    let mut logical = preparing::logical_program();
-    preparing::input(&mut logical, catalog, base_shape);
-    let select_id = preparing::node(
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, catalog, base_shape);
+    let select_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &select_call,
@@ -174,7 +178,7 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
         },
     );
     let span_inputs = [PlanInput::Node(select_id)];
-    let span_id = preparing::node(
+    let span_id = builder.node(
         &mut logical,
         LogicalNode {
             call: &span_call,
@@ -182,7 +186,7 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
             scope: StepScope::PerFile,
         },
     );
-    preparing::emit(&mut logical, 0.into(), span_id, 0.into());
+    builder.emit(&mut logical, 0.into(), span_id, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let plan = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
@@ -193,7 +197,9 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
     .prepare(&logical, &[], &mut dictionary)
     .expect("prepare span-between graph");
     assert_eq!(
-        bound_node(&plan, span_id).profile.subgraph_may_fault,
+        Index::index(plan.as_ref(), span_id)
+            .profile
+            .subgraph_may_fault,
         FaultRisk::MayFault,
         "SpanBetween has data-dependent InvalidSpan and must be marked FaultRisk::MayFault"
     );
@@ -229,8 +235,9 @@ fn antijoin_publishes_its_right_partition_and_reaches_only_heavy_probes() {
         (11_u32, ProbeReachability::None),
         (12, ProbeReachability::HeavyPartition),
     ] {
-        let mut logical = preparing::logical_program();
-        preparing::input(
+        let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+        let mut logical = LogicalProgram::default();
+        builder.input(
             &mut logical,
             catalog,
             Shape::from(vec![ShapeColumn {
@@ -242,7 +249,7 @@ fn antijoin_publishes_its_right_partition_and_reaches_only_heavy_probes() {
             .chain((0..count - 1).map(|id| [PlanInput::Node(id.into())]))
             .collect();
         for link in &links {
-            let _node = preparing::node(
+            let _node = builder.node(
                 &mut logical,
                 LogicalNode {
                     call: &select,
@@ -253,7 +260,7 @@ fn antijoin_publishes_its_right_partition_and_reaches_only_heavy_probes() {
         }
         let last = (count - 1).into();
         let inputs = [catalog, PlanInput::Node(last)];
-        let join = preparing::node(
+        let join = builder.node(
             &mut logical,
             LogicalNode {
                 call: &anti,
@@ -261,7 +268,7 @@ fn antijoin_publishes_its_right_partition_and_reaches_only_heavy_probes() {
                 scope: StepScope::PerFile,
             },
         );
-        preparing::emit(&mut logical, 0.into(), join, 0.into());
+        builder.emit(&mut logical, 0.into(), join, 0.into());
         let plan = service
             .prepare(&logical, &[], &mut dictionary)
             .expect("closed right partition");
@@ -273,7 +280,13 @@ fn antijoin_publishes_its_right_partition_and_reaches_only_heavy_probes() {
         }];
         assert_eq!(entry.entry_id, 0.into());
         assert_eq!(entry.subgraph_nodes.len(), links.len());
-        assert_eq!(bound_node(&plan, last).profile.probe_reachable, expected);
-        assert_eq!(bound_node(&plan, join).profile.probe_reachable, expected);
+        assert_eq!(
+            Index::index(plan.as_ref(), last).profile.probe_reachable,
+            expected
+        );
+        assert_eq!(
+            Index::index(plan.as_ref(), join).profile.probe_reachable,
+            expected
+        );
     }
 }

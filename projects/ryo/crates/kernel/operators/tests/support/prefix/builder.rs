@@ -5,7 +5,8 @@ use crate::tables::{Store, TestTable};
 use instrumentation::Off;
 use ryo_operators as ops;
 use ryo_operators::prefix::interface::PrefixServicePort as _;
-use ryo_operators::prepare::service as plan;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::run::interface::RunServicePort as _;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
@@ -78,11 +79,12 @@ where
         })
         .to_vec(),
     );
-    let mut logical = plan::logical_program();
-    plan::input(&mut logical, source, shape);
+    let builder = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(&mut logical, source, shape);
     let base = OperatorCall::Base(0.into());
     let first = [source];
-    let root = plan::node(
+    let root = builder.node(
         &mut logical,
         LogicalNode {
             call: &base,
@@ -92,7 +94,7 @@ where
     );
     let filter = select();
     let second = [PlanInput::Node(root)];
-    let node = plan::node(
+    let node = builder.node(
         &mut logical,
         LogicalNode {
             call: &filter,
@@ -100,7 +102,7 @@ where
             scope: StepScope::PerFile,
         },
     );
-    plan::emit(&mut logical, 0.into(), node, 0.into());
+    builder.emit(&mut logical, 0.into(), node, 0.into());
     let words = context.dictionaries.clone();
     let plan = ryo_operators::prepare::factory::new(
         builder::kernels(words.clone(), Off),

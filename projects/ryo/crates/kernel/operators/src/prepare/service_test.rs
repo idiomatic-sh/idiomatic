@@ -1,6 +1,11 @@
 //! Check the actual owner and worker lifetimes of the immutable graph.
-use crate::prepare::service;
+use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::types::LogicalCapacity;
+use crate::prepare::types::LogicalProgram;
+use crate::prepare::types::PreparedNode;
+use crate::prepare::types::PreparedOverview;
+use crate::prepare::types::RelationInputs;
+use crate::prepare::types::RuleDemands;
 use crate::run::interface::RunServicePort as _;
 use crate::test_tables::{Store, TestTable};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -35,14 +40,14 @@ fn prepared_program_is_send_sync() {
         crate::builder::relation_catalog(Off),
         Off,
     )
-    .prepare(&service::logical_program(), &[], &mut dictionary)
+    .prepare(&LogicalProgram::default(), &[], &mut dictionary)
     .unwrap();
     shared(&plan);
     std::thread::scope(|scope| {
         let plan = &plan;
         assert!(
             scope
-                .spawn(move || service::refused(plan).is_empty())
+                .spawn(move || PreparedOverview::from(plan).refused.is_empty())
                 .join()
                 .unwrap()
         );
@@ -52,8 +57,9 @@ fn prepared_program_is_send_sync() {
 #[test]
 fn empty_prepared_program_reads_empty() {
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let mut logical = service::logical_program();
-    service::reserve_logical(
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.reserve_logical(
         &mut logical,
         LogicalCapacity {
             sources: Count::from(0_usize),
@@ -61,9 +67,9 @@ fn empty_prepared_program_reads_empty() {
             emits: Count::from(0_usize),
         },
     );
-    let captured = service::capture_logical(&logical);
-    let lists = service::borrow_owned_lists(&captured);
-    let borrowed = service::build_borrowed_logical(&captured, &lists);
+    let captured = builder.capture_logical(&logical);
+    let lists = builder.borrow_owned_lists(&captured);
+    let borrowed = builder.build_borrowed_logical(&captured, &lists);
     let plan = crate::prepare::factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
@@ -72,9 +78,9 @@ fn empty_prepared_program_reads_empty() {
     )
     .prepare(&borrowed, &[], &mut dictionary)
     .unwrap();
-    assert!(service::demands(&plan).is_empty());
-    assert!(service::rule_demands(&plan, 9.into()).is_empty());
-    assert!(service::refused(&plan).is_empty());
+    assert!(PreparedOverview::from(&plan).demands.is_empty());
+    assert!(RuleDemands::from((&plan, 9.into())).0.is_empty());
+    assert!(PreparedOverview::from(&plan).refused.is_empty());
 }
 
 /// An equal shape must never substitute a recipe from another graph. Even
@@ -111,7 +117,7 @@ fn graph_specific_shared_recipes() {
         )
         .unwrap();
         assert_eq!(
-            service::shape(&work.plan, work.node),
+            PreparedNode::from((&work.plan, work.node)).shape,
             &Shape::from(vec![ShapeColumn {
                 name: column.to_owned().into(),
                 kind: CellKind::Number
@@ -153,7 +159,8 @@ const PHYSICAL_CASES: &str = "crates/ryo/crates/operators/src/domain/physical_pl
 
 /// Prepare one node reading a relation and one reading a chosen producer, then validate its emission.
 fn planned(read: u32, emit: u32) -> Result<PreparedProgram, OperatorFault> {
-    let mut logical = service::logical_program();
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
     let shape = Shape::from(vec![ShapeColumn {
         name: "value".to_owned().into(),
         kind: CellKind::Number,
@@ -163,11 +170,11 @@ fn planned(read: u32, emit: u32) -> Result<PreparedProgram, OperatorFault> {
         from: 0.into(),
         columns: vec!["value".to_owned().into()],
     });
-    service::input(&mut logical, external, shape);
+    builder.input(&mut logical, external, shape);
     let relation = [external];
     let source = [PlanInput::Node(read.into())];
     for inputs in [&relation[..], &source[..]] {
-        let _node = service::node(
+        let _node = builder.node(
             &mut logical,
             LogicalNode {
                 call: &project,
@@ -176,7 +183,7 @@ fn planned(read: u32, emit: u32) -> Result<PreparedProgram, OperatorFault> {
             },
         );
     }
-    service::emit(&mut logical, u32::MAX.into(), emit.into(), 0.into());
+    builder.emit(&mut logical, u32::MAX.into(), emit.into(), 0.into());
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     crate::prepare::factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
@@ -191,15 +198,18 @@ fn planned(read: u32, emit: u32) -> Result<PreparedProgram, OperatorFault> {
 fn registered_node_selectors_use_the_programs_own_ordinals() {
     let plan = planned(0, 1).unwrap();
     assert!(matches!(
-        service::call(&plan, 1.into()),
+        PreparedNode::from((&plan, 1.into())).call,
         OperatorCall::Project(_)
     ));
-    assert_eq!(service::inputs(&plan, 1.into()), [0.into()]);
-    let _invalid_node =
-        std::panic::catch_unwind(AssertUnwindSafe(|| service::call(&plan, 2.into()))).unwrap_err();
+    assert_eq!(PreparedNode::from((&plan, 1.into())).inputs, [0.into()]);
+    let _invalid_node = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        PreparedNode::from((&plan, 2.into())).call
+    }))
+    .unwrap_err();
     let panic_payload = std::panic::catch_unwind(|| {
-        let mut program = service::logical_program();
-        service::subject(&mut program, 0.into(), SubjectScope::AllRows);
+        let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+        let mut program = LogicalProgram::default();
+        builder.subject(&mut program, 0.into(), SubjectScope::AllRows);
     })
     .expect_err("subject on empty program must panic");
     assert!(
@@ -218,9 +228,9 @@ fn inbound_use_cases_plan_use_case_test_succeeds() {
         &2,
         &plan.as_ref().nodes.len(),
     );
-    assert!(service::rule_demands(&plan, 0.into()).is_empty());
+    assert!(RuleDemands::from((&plan, 0.into())).0.is_empty());
     assert!(
-        matches!(service::rule_demands(&plan,u32::MAX.into()),[demand] if u32::from(demand.input)==0)
+        matches!(RuleDemands::from((&plan, u32::MAX.into())).0,[demand] if u32::from(demand.input)==0)
     );
 }
 #[test]
@@ -240,14 +250,20 @@ fn inbound_use_cases_plan_use_case_test_refuses() {
 #[test]
 fn domain_physical_plan_service_test_succeeds() {
     let plan = planned(0, 0).unwrap();
-    assert_eq!(service::node_count(&plan), Count::from(2_usize));
-    assert_eq!(service::scope(&plan, 0.into()), StepScope::PerFile);
-    assert_eq!(service::relation_inputs(&plan, 0.into()).count(), 0);
+    assert_eq!(
+        PreparedOverview::from(&plan).node_count,
+        Count::from(2_usize)
+    );
+    assert_eq!(
+        PreparedNode::from((&plan, 0.into())).scope,
+        StepScope::PerFile
+    );
+    assert_eq!(RelationInputs::from((&plan, 0.into())).count(), 0);
     crate::cases::check(
         PHYSICAL_CASES,
         "a_node_reading_only_a_relation_is_planned",
         &true,
-        &service::inputs(&plan, 0.into()).is_empty(),
+        &PreparedNode::from((&plan, 0.into())).inputs.is_empty(),
     );
 }
 #[test]
@@ -297,7 +313,8 @@ fn domain_physical_plan_types_frontier_place_value_test_succeeds() {
 }
 #[test]
 fn succeeds() {
-    let mut empty = service::logical_program();
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut empty = LogicalProgram::default();
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let observer = crate::prepare::factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
@@ -320,15 +337,16 @@ fn succeeds() {
     });
     let assigned = [0_i32, 1_i32]
         .map(|_| {
-            service::node(
-                &mut empty,
-                LogicalNode {
-                    call: &project,
-                    inputs: PlanInputList(&[]),
-                    scope: StepScope::PerFile,
-                },
-            )
-            .into()
+            builder
+                .node(
+                    &mut empty,
+                    LogicalNode {
+                        call: &project,
+                        inputs: PlanInputList(&[]),
+                        scope: StepScope::PerFile,
+                    },
+                )
+                .into()
         })
         .map(|id: u32| id);
     crate::cases::check(
@@ -360,14 +378,17 @@ fn published_plan_summaries_describe_the_requested_producer() {
     let plan = planned(0, 1).expect("one valid projection of a producer");
     let projected = 1.into();
     assert!(
-        matches!(service::sources(&plan,projected), [BoundSource::Node(id)] if u32::from(*id)==0)
+        matches!(PreparedNode::from((&plan, projected)).sources, [BoundSource::Node(id)] if u32::from(*id)==0)
     );
     assert!(
-        matches!(service::gate(&plan,projected),Gate::AllOf(slots) if slots.0.len()==1 && usize::from(slots.0[0])==0)
+        matches!(&PreparedNode::from((&plan, projected)).summary.gate,Gate::AllOf(slots) if slots.0.len()==1 && usize::from(slots.0[0])==0)
     );
-    assert_eq!(service::summary(&plan, projected).columns.len(), 1);
+    assert_eq!(
+        PreparedNode::from((&plan, projected)).summary.columns.len(),
+        1
+    );
     assert!(matches!(
-        service::subject_scope(&plan, projected),
+        PreparedNode::from((&plan, projected)).subject_scope,
         SubjectScope::AllRows
     ));
 }

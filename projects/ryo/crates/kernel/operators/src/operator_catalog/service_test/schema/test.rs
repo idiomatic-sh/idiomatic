@@ -1,6 +1,6 @@
 //! Verify the archived authoring catalog and its actual prepared and evaluated column layouts.
 #![cfg(test)]
-use crate::prepare::service;
+use crate::prepare::types::PreparedNode;
 use crate::{
     cases, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
@@ -89,7 +89,7 @@ fn executable_shapes(size: u32) -> usize {
     for call in test_operations::calls() {
         let kind = catalog.name(&call);
         let mut work = test_operations::workload(kind, size, Off).expect("admit fixture");
-        let actual_call = service::call(&work.plan, work.node);
+        let actual_call = PreparedNode::from((&work.plan, work.node)).call;
         let count = if kind == OperatorName::Base {
             1
         } else {
@@ -99,7 +99,7 @@ fn executable_shapes(size: u32) -> usize {
             .shape(actual_call, &vec![&shape; count])
             .expect("catalog shape");
         assert_eq!(
-            service::shape(&work.plan, work.node),
+            PreparedNode::from((&work.plan, work.node)).shape,
             &expected,
             "{kind:?} prepared"
         );

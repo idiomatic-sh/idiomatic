@@ -25,6 +25,7 @@ use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::{FileSummary, KindBits, Presence};
+use std::ops::Index;
 
 /// Resolve the agreed native extent (`Own` or `Whole`) for one `(elements, edges)` pair.
 fn pair_extent(
@@ -431,7 +432,7 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
             concat!(module_path!(), stringify!(::materialize_union)).into(),
             || {
                 let skip_dedup = unique_branch(&resolved);
-                let bound = crate::prepare::service::bound_node(ctx.program, ctx.node);
+                let bound = Index::index(ctx.program.as_ref(), ctx.node);
                 let prefix = &ctx.program.as_ref().prefix;
 
                 let slot = if skip_dedup == Presence::Present {

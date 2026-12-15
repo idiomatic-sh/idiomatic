@@ -14,7 +14,6 @@ use crate::operator_catalog::collections::operators::select::types::{
 };
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SelectArguments;
-use crate::prepare::service as prepare;
 use crate::run::interface::RunServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName};
@@ -26,12 +25,13 @@ use ryo_table::{
     table::types::{CellKind, KeyReach},
     table_write::interface::TableWriteServicePort as _,
 };
+use std::ops::Index;
 use std::thread;
 
 #[test]
 fn projects_the_bound_source_in_encounter_order() {
     let mut work = test_operations::workload(OperatorName::Select, 4, Off).unwrap();
-    let bound = prepare::bound_node(&work.plan, work.node);
+    let bound = Index::index(work.plan.as_ref(), work.node);
     let OperatorCall::Select(args) = &bound.call else {
         panic!("expected a select")
     };
