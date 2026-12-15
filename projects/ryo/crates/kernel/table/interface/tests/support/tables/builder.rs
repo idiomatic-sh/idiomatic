@@ -1,9 +1,13 @@
 use super::super::table_read::fake::LocalTable;
 use super::fake::CountingStore;
-use crate::subject::table::service as table;
 use crate::subject::{
-    CellKind, CellWord, Half, PackTables, PackedColumn, Shape, ShapeColumn, StoredRead, TableError,
-    TableFill, TableWrite as _, Tables as _, WordMap, WordRenumbering,
+    pack_tables::interface::PackTablesServicePort, stored_read::interface::StoredReadServicePort,
+    table::errors::TableError, table::schema::Shape, table::types::CellKind,
+    table::types::CellWord, table::types::Half, table::types::PackedColumn,
+    table::types::ShapeColumn, table::types::WordMap, table::types::WordRenumbering,
+    table_fill::interface::TableFillServicePort,
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as _,
 };
 use std::rc::Rc;
 
@@ -31,7 +35,7 @@ pub(crate) fn numbers(raw: &[u64]) -> Vec<CellWord> {
 /// Write a numbered first column for allocation checks.
 pub(crate) fn written(store: &mut CountingStore, schema: &Shape, count: usize) -> Rc<LocalTable> {
     let mut writer = store.write(schema, count.into());
-    let mut row = vec![CellWord::default(); table::columns(schema).len()];
+    let mut row = vec![CellWord::default(); schema.as_ref().len()];
     for index in 0..count {
         row.fill(u64::from(ord(index)).into());
         writer.row(&row);
@@ -54,14 +58,14 @@ pub(crate) fn fill(
 ) -> Result<Rc<LocalTable>, TableError> {
     let mut writer = store.write_filled(schema);
     for col in cols {
-        let mut data = TableFill::take(&mut writer);
+        let mut data = TableFillServicePort::take(&mut writer);
         data.extend_from_slice(col);
-        TableFill::column(&mut writer, data);
+        TableFillServicePort::column(&mut writer, data);
     }
-    store.filled(writer)
+    writer.filled()
 }
 /// Read and compare the whole table through the port.
-pub(crate) fn assert_rows(read: &impl StoredRead, expected: &[&[u64]]) {
+pub(crate) fn assert_rows(read: &impl StoredReadServicePort, expected: &[&[u64]]) {
     assert_eq!(usize::from(read.rows()), expected.len(), "row count");
     for (ri, row) in expected.iter().enumerate() {
         assert_eq!(usize::from(read.width()), row.len(), "logical width");
@@ -76,10 +80,14 @@ pub(crate) fn assert_rows(read: &impl StoredRead, expected: &[&[u64]]) {
 }
 /// Simple run dictionary containing base, own, reserved and absent ids.
 pub(crate) fn dictionary() -> WordMap {
-    let mut reserved = table::reserved_words(999.into());
-    table::reserve(&mut reserved, 0xffff_0017.into(), 88.into());
-    let mut map = table::word_map(WordRenumbering(&[11, 22, 33].map(Half::from)), reserved);
-    table::own(&mut map, 3.into(), 77.into());
+    let service = ryo_table::factory::new(
+        instrumentation::Off,
+        ryo_table::row_lookup::types::IndexSpare::default(),
+    );
+    let mut reserved = service.reserved_words(999.into());
+    service.reserve(&mut reserved, 0xffff_0017.into(), 88.into());
+    let mut map = service.word_map(WordRenumbering(&[11, 22, 33].map(Half::from)), reserved);
+    service.own(&mut map, 3.into(), 77.into());
     map
 }
 /// Create one real packed piece from a sample.
@@ -88,12 +96,26 @@ pub(crate) fn piece(
     schema: &Shape,
     home: u64,
     sample: &[&[u64]],
-) -> <CountingStore as PackTables>::Packed {
+) -> <CountingStore as PackTablesServicePort>::Packed {
     let table = rows(store, schema, sample);
-    let columns = table::columns(schema)
-        .iter()
-        .map(|_| PackedColumn::Original);
+    let columns = schema.as_ref().iter().map(|_| PackedColumn::Original);
     store
         .pack(&table, home.into(), columns)
         .expect("fixture block")
+}
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::types::{ColumnNumber, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+/// Stream each selected column through its cursor, without copying the source.
+pub(crate) fn projection<'a>(
+    source: &'a impl TableColumnsServicePort,
+    columns: impl ExactSizeIterator<Item = ColumnNumber> + 'a,
+    rows: impl Iterator<Item = RowNumber> + Clone + 'a,
+) -> impl ExactSizeIterator<Item = impl Iterator<Item = CellWord> + 'a> + 'a {
+    columns.map(move |column| {
+        let cursor = source.column(column);
+        rows.clone().map(move |row| cursor.at(row))
+    })
 }

@@ -82,8 +82,14 @@ impl From<Vec<ShapeColumn>> for Shape {
     }
 }
 
-impl AsRef<ShapeStorage> for Shape {
-    fn as_ref(&self) -> &ShapeStorage {
+impl AsRef<[ShapeColumn]> for Shape {
+    fn as_ref(&self) -> &[ShapeColumn] {
+        self.0.as_ref().as_ref()
+    }
+}
+
+impl std::borrow::Borrow<ShapeStorage> for Shape {
+    fn borrow(&self) -> &ShapeStorage {
         &self.0
     }
 }

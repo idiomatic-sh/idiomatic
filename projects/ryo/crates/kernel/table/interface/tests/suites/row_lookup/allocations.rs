@@ -1,6 +1,8 @@
 //! Count allocations on the complete warmed build, including key preparation by the builder.
-use ryo_table::row_lookup::service::{get, give_back};
-use ryo_table::{IndexKey, IndexSpare, RowNumber};
+
+use ryo_table::{
+    row_lookup::types::IndexKey, row_lookup::types::IndexSpare, table::types::RowNumber,
+};
 use std::hint::black_box;
 
 #[test]
@@ -13,9 +15,15 @@ fn a_warm_index_build_allocates_nothing() {
     }
     let _profile = dhat::Profiler::builder().testing().build();
     let before_construction = dhat::HeapStats::get();
-    let indexes = ryo_table::IndexBuilder::new(instrumentation::Off);
+
+    let constructed =
+        ryo_table::factory::new(instrumentation::Off, IndexSpare::default()).row_lookup();
     let after_construction = dhat::HeapStats::get();
-    assert_eq!(size_of_val(&indexes), 0, "Off adds no worker state");
+    assert_eq!(
+        size_of_val(&constructed),
+        size_of::<IndexSpare>(),
+        "Off adds no worker state"
+    );
     assert_eq!(
         after_construction.total_blocks, before_construction.total_blocks,
         "constructing the service allocates nothing"
@@ -25,16 +33,20 @@ fn a_warm_index_build_allocates_nothing() {
         // Both builds allocate the same postings. Only a generated cold input
         // needs a new key buffer, sized exactly for this sequence.
         let [owned_cold, generated_cold] = [true, false].map(|owns_buffer| {
-            let mut fresh = IndexSpare::default();
+            let mut indexes =
+                ryo_table::factory::new(instrumentation::Off, IndexSpare::default()).row_lookup();
             let supplied = owns_buffer.then(|| source.clone().collect::<Vec<_>>());
             let before = dhat::HeapStats::get();
             let index = if let Some(keys) = supplied {
-                indexes.build(keys.into_iter(), &mut fresh)
+                indexes.build(keys.into_iter())
             } else {
-                indexes.build(source.clone(), &mut fresh)
+                indexes.build(source.clone())
             };
             let after = dhat::HeapStats::get();
-            assert_eq!(get(&index, base.into()).0, [0, 63].map(RowNumber::from));
+            assert_eq!(
+                indexes.get(&index, base.into()).0,
+                [0, 63].map(RowNumber::from)
+            );
             (
                 after.total_blocks - before.total_blocks,
                 after.total_bytes - before.total_bytes,
@@ -46,15 +58,17 @@ fn a_warm_index_build_allocates_nothing() {
             u64::try_from(64 * size_of::<IndexKey>())
                 .expect("test buffer size fits in allocation counter")
         );
-        let mut spare = IndexSpare::default();
-        give_back(indexes.build(source.clone(), &mut spare), &mut spare);
+        let mut indexes =
+            ryo_table::factory::new(instrumentation::Off, IndexSpare::default()).row_lookup();
+        let finished = indexes.build(source.clone());
+        let _retained_after_finished = indexes.give_back(finished);
         for owned in [false, true] {
             let supplied = owned.then(|| source.clone().collect::<Vec<_>>());
             let before = dhat::HeapStats::get();
             let index = if let Some(keys) = supplied.as_ref() {
-                indexes.build(black_box(keys.as_slice()).iter().copied(), &mut spare)
+                indexes.build(black_box(keys.as_slice()).iter().copied())
             } else {
-                indexes.build(black_box(source.clone()), &mut spare)
+                indexes.build(black_box(source.clone()))
             };
             let after = dhat::HeapStats::get();
             assert_eq!(after.total_blocks, before.total_blocks, "warm allocations");
@@ -67,8 +81,11 @@ fn a_warm_index_build_allocates_nothing() {
                 "warm retained heap bytes must not leak: before={} after={}",
                 before.curr_bytes, after.curr_bytes,
             );
-            assert_eq!(get(&index, base.into()).0, [0, 63].map(RowNumber::from));
-            give_back(index, &mut spare);
+            assert_eq!(
+                indexes.get(&index, base.into()).0,
+                [0, 63].map(RowNumber::from)
+            );
+            let _retained_after_index = indexes.give_back(index);
             drop(black_box(supplied));
         }
     }
@@ -84,25 +101,25 @@ struct PostingsDelta {
     total_blocks: u64,
 }
 
-/// Measure one cold `IndexBuilder::build` + lookup + `give_back` + drop for `keys`, proving zero leak.
+/// Measure one cold `RowLookupServicePort::build` + lookup + `give_back` + drop for `keys`, proving zero leak.
 fn measure_postings_build(
     keys: &[IndexKey],
     probe_key: IndexKey,
     expected_hits: usize,
 ) -> PostingsDelta {
-    let indexes = ryo_table::IndexBuilder::new(instrumentation::Off);
     let _profile = dhat::Profiler::builder().testing().build();
     let before = dhat::HeapStats::get();
     let (mid_max, mid_bytes, mid_blocks) = {
-        let mut spare = IndexSpare::default();
-        let index = indexes.build(black_box(keys).iter().copied(), &mut spare);
+        let mut indexes =
+            ryo_table::factory::new(instrumentation::Off, IndexSpare::default()).row_lookup();
+        let index = indexes.build(black_box(keys).iter().copied());
         let built = dhat::HeapStats::get();
         assert_eq!(
-            get(&index, probe_key).0.len(),
+            indexes.get(&index, probe_key).0.len(),
             expected_hits,
             "postings lookup must return exact hit count for probe key"
         );
-        give_back(index, &mut spare);
+        let _retained_after_index = indexes.give_back(index);
         (
             built.max_bytes,
             built.total_bytes - before.total_bytes,
@@ -124,14 +141,15 @@ fn measure_postings_build(
 
 /// Verify warm rebuild on a reused `IndexSpare` retains zero leaked bytes and allocates nothing for dense keys.
 fn assert_warm_no_leak(keys: &[IndexKey], expect_zero_warm_blocks: bool) {
-    let indexes = ryo_table::IndexBuilder::new(instrumentation::Off);
-    let mut spare = IndexSpare::default();
-    give_back(indexes.build(keys.iter().copied(), &mut spare), &mut spare);
+    let mut indexes =
+        ryo_table::factory::new(instrumentation::Off, IndexSpare::default()).row_lookup();
+    let finished = indexes.build(keys.iter().copied());
+    let _retained_after_finished = indexes.give_back(finished);
     let _profile = dhat::Profiler::builder().testing().build();
     let before = dhat::HeapStats::get();
-    let rebuilt = indexes.build(black_box(keys).iter().copied(), &mut spare);
+    let rebuilt = indexes.build(black_box(keys).iter().copied());
     let during = dhat::HeapStats::get();
-    give_back(rebuilt, &mut spare);
+    let _retained_after_rebuilt = indexes.give_back(rebuilt);
     let after = dhat::HeapStats::get();
     if expect_zero_warm_blocks {
         assert_eq!(
@@ -292,3 +310,7 @@ fn dense_and_sparse_postings_scale_linearly_n_vs_4n() {
         .expect("write scaling report");
     }
 }
+
+use ryo_table::{
+    row_lookup::interface::RowLookupServicePort as _, table::interface::TableServicePort as _,
+};

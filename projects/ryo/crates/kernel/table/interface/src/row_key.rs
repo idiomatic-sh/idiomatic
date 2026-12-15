@@ -1,7 +1,8 @@
 //! Construct and borrow grouping keys for table rows.
-
 mod constants;
-pub mod service;
+pub(crate) mod factory;
+pub mod interface;
+mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;

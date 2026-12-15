@@ -1,6 +1,6 @@
 //! Converting wide storage into a key keeps the original allocation.
 use super::types::{InlineKey, Storage};
-use crate::CellWord;
+use crate::table::types::CellWord;
 
 #[test]
 fn a_wide_key_keeps_its_original_cell_allocation() {
