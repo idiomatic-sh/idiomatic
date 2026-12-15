@@ -42,7 +42,7 @@ fn build_member(
         return Scalar::MemberSet(
             Box::new(left),
             CellKind::Symbol,
-            crate::compare::service::build_symbol_set(&[]),
+            std::iter::empty::<crate::compare::types::LiteralWord>().collect(),
             membership,
         );
     }
@@ -69,7 +69,10 @@ fn build_member(
         Scalar::MemberSet(
             Box::new(left),
             kind,
-            crate::compare::service::build_symbol_set(&words),
+            words
+                .into_iter()
+                .map(|word| crate::compare::types::LiteralWord(u64::from(word)))
+                .collect(),
             membership,
         )
     } else {
@@ -584,7 +587,7 @@ fn fold_chain(leaves: Vec<Scalar>, chain: FoldChain) -> Scalar {
                 if bucket.emitted == FoldEmitState::Pending {
                     bucket.emitted = FoldEmitState::Emitted;
                     let key = bucket.key;
-                    let set = crate::compare::service::build_symbol_set_literals(&bucket.words);
+                    let set = bucket.words.iter().copied().collect();
                     push_term(Scalar::MemberSet(
                         Box::new(Scalar::Column(key.source, key.column, key.kind)),
                         key.kind,

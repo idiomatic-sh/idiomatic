@@ -339,7 +339,6 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
 
 #[test]
 fn symbol_set_and_hoisted_constant_predicate_binding() {
-    use super::service::{MembershipHit, build_symbol_set, symbol_set_contains};
     use crate::compare::concepts::binding::interface::BindingServicePort as _;
     use crate::compare::concepts::binding::schema::SelectBinder;
     use crate::compare::types::{
@@ -355,16 +354,6 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
         schema::Shape,
         types::{CellKind, ShapeColumn},
     };
-
-    let set = build_symbol_set(&[0.into(), 63.into(), 64.into(), 1000.into(), u64::MAX.into()]);
-    for (values, expected) in [
-        (&[0, 63, 64, 1000][..], MembershipHit::Present),
-        (&[1, u64::MAX][..], MembershipHit::Absent),
-    ] {
-        for &value in values {
-            assert_eq!(symbol_set_contains(&set, value.into()), expected);
-        }
-    }
 
     // Verify PlanExpression::In binds to Scalar::MemberSet and numeric_gte(col, 42) hoists to Scalar::Test.
     let shape = Shape::from(vec![ShapeColumn {
@@ -805,7 +794,10 @@ fn check(
         service.compare_cells(Comparator::Less, &seven, &one, high, low),
         no
     );
-    let set = super::service::build_symbol_set(&[1_u64.into()]);
+    let set = [1_u64]
+        .into_iter()
+        .map(crate::compare::types::LiteralWord)
+        .collect::<crate::compare::types::SymbolSet>();
     assert_eq!(
         service.evaluate_member_set(low, CellKind::Number, &set, Membership::Inside),
         yes
@@ -856,4 +848,24 @@ fn check(
         service.eval_cached_dynamic_pattern(&mut bank, key, scope, pattern),
         Some(yes)
     );
+}
+
+#[test]
+fn sparse_membership_deduplicates_literals_and_excludes_missing_cells() {
+    use super::service::{MembershipHit, symbol_set_contains};
+    let set = [64, 1000, 0, 63, 64, u64::MAX]
+        .into_iter()
+        .map(crate::compare::types::LiteralWord)
+        .collect::<crate::compare::types::SymbolSet>();
+    for (values, expected) in [
+        (&[0, 63, 64, 1000][..], MembershipHit::Present),
+        (&[1, u64::MAX][..], MembershipHit::Absent),
+    ] {
+        for &value in values {
+            assert_eq!(symbol_set_contains(&set, value.into()), expected);
+        }
+    }
+
+    assert_eq!(set.words.len(), 4);
+    assert_eq!(set.blocks.len(), 3);
 }

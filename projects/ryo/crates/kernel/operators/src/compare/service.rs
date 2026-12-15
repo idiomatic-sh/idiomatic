@@ -318,7 +318,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> ScalarFunctions<I, Fns> {
                             return Err(OperatorFault::WrongBinding);
                         };
                         if PredicateMode::from(item) == PredicateMode::TextOnly
-                            && spelling_id(right).is_none()
+                            && ryo_symbols::lookup::types::TextId::try_from(right).is_err()
                         {
                             return Ok(ScalarCell::from(false));
                         }
@@ -449,7 +449,7 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> ScalarFunctions<I, Fns> {
                             return Err(OperatorFault::WrongBinding);
                         };
                         if PredicateMode::from(item) == PredicateMode::TextOnly
-                            && spelling_id(right).is_none()
+                            && ryo_symbols::lookup::types::TextId::try_from(right).is_err()
                         {
                             return Ok(ScalarCell::from(false));
                         }
@@ -883,70 +883,42 @@ pub(crate) enum MembershipHit {
     Absent,
 }
 
-/// Build a sparse 64-bit word bitmask set from a slice of [`super::types::LiteralWord`]s.
-pub(crate) fn build_symbol_set_literals(
-    words: &[super::types::LiteralWord],
-) -> super::types::SymbolSet {
-    let mut sorted = words
-        .iter()
-        .map(|word| word.0)
-        .filter(|&word| word != u64::MAX)
-        .collect::<Vec<_>>();
-    sorted.sort_unstable();
-    sorted.dedup();
-    let mut blocks = Vec::new();
-    for group in sorted.chunk_by(|left, right| left / 64 == right / 64) {
-        if let Some(&first) = group.first() {
-            let block = super::types::BlockIndex(first / 64);
-            let bits = super::types::BitMask(
-                group
-                    .iter()
-                    .fold(0_u64, |acc, &word| acc | (1_u64 << (word % 64))),
-            );
-            blocks.push(super::types::WordBlock { block, bits });
+/// Expressions and snapshots share a single construction path for the sparse set.
+/// Null is absent. Sort and deduplicate by raw word before indexing each block.
+impl FromIterator<super::types::LiteralWord> for super::types::SymbolSet {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = super::types::LiteralWord>,
+    {
+        let mut sorted = iter
+            .into_iter()
+            .map(|word| word.0)
+            .filter(|&word| word != u64::MAX)
+            .collect::<Vec<_>>();
+        sorted.sort_unstable();
+        sorted.dedup();
+        let mut blocks = Vec::new();
+        for group in sorted.chunk_by(|left, right| left / 64 == right / 64) {
+            if let Some(&first) = group.first() {
+                let block = super::types::BlockIndex(first / 64);
+                let bits = super::types::BitMask(
+                    group
+                        .iter()
+                        .fold(0_u64, |acc, &word| acc | (1_u64 << (word % 64))),
+                );
+                blocks.push(super::types::WordBlock { block, bits });
+            }
+        }
+        let dedup_words = sorted
+            .into_iter()
+            .map(super::types::LiteralWord)
+            .collect::<Vec<_>>();
+        super::types::SymbolSet {
+            blocks: blocks.into(),
+            words: dedup_words.into(),
         }
     }
-    let dedup_words = sorted
-        .into_iter()
-        .map(super::types::LiteralWord)
-        .collect::<Vec<_>>();
-    super::types::SymbolSet {
-        blocks: blocks.into(),
-        words: dedup_words.into(),
-    }
 }
-
-/// Build a sparse 64-bit word bitmask set from a list of homogeneous constant words.
-pub(crate) fn build_symbol_set(words: &[CellWord]) -> super::types::SymbolSet {
-    let mut sorted = words
-        .iter()
-        .map(|word| u64::from(*word))
-        .filter(|&word| word != u64::MAX)
-        .collect::<Vec<_>>();
-    sorted.sort_unstable();
-    sorted.dedup();
-    let mut blocks = Vec::new();
-    for group in sorted.chunk_by(|left, right| left / 64 == right / 64) {
-        if let Some(&first) = group.first() {
-            let block = super::types::BlockIndex(first / 64);
-            let bits = super::types::BitMask(
-                group
-                    .iter()
-                    .fold(0_u64, |acc, &word| acc | (1_u64 << (word % 64))),
-            );
-            blocks.push(super::types::WordBlock { block, bits });
-        }
-    }
-    let dedup_words = sorted
-        .into_iter()
-        .map(super::types::LiteralWord)
-        .collect::<Vec<_>>();
-    super::types::SymbolSet {
-        blocks: blocks.into(),
-        words: dedup_words.into(),
-    }
-}
-
 /// Test whether `word` is present in a sparse `SymbolSet` bitmask.
 #[inline]
 pub(crate) fn symbol_set_contains(set: &super::types::SymbolSet, word: CellWord) -> MembershipHit {
@@ -1100,14 +1072,6 @@ pub(crate) fn verdict(value: ScalarCell) -> PredicateOutcome {
     }
 }
 
-/// Only an addressable symbol has a dictionary spelling.
-pub(crate) fn spelling_id(value: ScalarCell) -> Option<ryo_symbols::lookup::types::TextId> {
-    let Ok(id) = u32::try_from(u64::from(value.1)) else {
-        return None;
-    };
-    (value.0 == CellKind::Symbol).then_some(id.into())
-}
-
 impl<W: ScalarWordsServicePort> ScalarEvaluationServicePort for W {
     fn compare_cells(
         &mut self,
@@ -1185,7 +1149,7 @@ impl<W: ScalarWordsServicePort> ScalarEvaluationServicePort for W {
         answers: Option<&mut super::types::AnswerBank>,
     ) -> ScalarCell {
         if let (AnswerScope::Worker(slot), Some(bank)) = (scope, answers) {
-            if let Some(id) = spelling_id(value) {
+            if let Ok(id) = ryo_symbols::lookup::types::TextId::try_from(value) {
                 sync_base(bank, self.symbols());
                 let raw_id = u32::from(id);
                 let base_count = bank.base_count.0;
@@ -1245,7 +1209,7 @@ impl<W: ScalarWordsServicePort> ScalarEvaluationServicePort for W {
         right: ScalarCell,
         answers: &mut super::types::AnswerBank,
     ) -> Option<DynamicPatternSlot> {
-        let symbol = spelling_id(right)?;
+        let symbol = ryo_symbols::lookup::types::TextId::try_from(right).ok()?;
         sync_base(answers, self.symbols());
         let scope = if u32::from(symbol) < answers.base_count.0 {
             DynamicPatternScope::Base
@@ -1295,16 +1259,20 @@ impl<W: ScalarWordsServicePort> ScalarEvaluationServicePort for W {
         Some(ScalarCell::from(self.matched(left, &cached.compiled)))
     }
     fn matched(&mut self, value: ScalarCell, test: &BoundComparison) -> PredicateOutcome {
-        if matches!(test.as_ref(), BoundPredicate::Finite(_)) && spelling_id(value).is_none() {
+        if matches!(test.as_ref(), BoundPredicate::Finite(_))
+            && ryo_symbols::lookup::types::TextId::try_from(value).is_err()
+        {
             return PredicateOutcome::Fails;
         }
         holds(test, self.spelling(value).0.as_ref().into())
     }
     fn spelling(&mut self, value: ScalarCell) -> WordSpelling<'_> {
         WordSpelling(match value.0 {
-            CellKind::Symbol => spelling_id(value).map_or(Cow::Borrowed(&[][..]), |id| {
-                Cow::Borrowed(TextBytes::from(&self.symbols()[id]).into())
-            }),
+            CellKind::Symbol => ryo_symbols::lookup::types::TextId::try_from(value)
+                .ok()
+                .map_or(Cow::Borrowed(&[][..]), |id| {
+                    Cow::Borrowed(TextBytes::from(&self.symbols()[id]).into())
+                }),
             CellKind::Number => {
                 Cow::Owned(u64::from(value.1).cast_signed().to_string().into_bytes())
             }
@@ -1330,8 +1298,14 @@ impl<W: ScalarWordsServicePort> ScalarEvaluationServicePort for W {
                     return Some(std::cmp::Ordering::Equal);
                 }
                 let dictionary = self.symbols();
-                let left_text: &[u8] = TextBytes::from(&dictionary[spelling_id(left)?]).into();
-                let right_text: &[u8] = TextBytes::from(&dictionary[spelling_id(right)?]).into();
+                let left_text: &[u8] = TextBytes::from(
+                    &dictionary[ryo_symbols::lookup::types::TextId::try_from(left).ok()?],
+                )
+                .into();
+                let right_text: &[u8] = TextBytes::from(
+                    &dictionary[ryo_symbols::lookup::types::TextId::try_from(right).ok()?],
+                )
+                .into();
                 left_text.cmp(right_text)
             }
             (CellKind::Symbol, CellKind::File | CellKind::Number | CellKind::Flag)

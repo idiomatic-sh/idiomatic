@@ -4,7 +4,6 @@ use super::types::{
     EmissionModeSnapshot, PartitionSubgraphSnapshot, PreparedRestoreFault, PreparedSnapshot,
     RuleDemandSnapshot,
 };
-use crate::compare::service::build_symbol_set_literals;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix_snapshot::interface::PrefixSnapshotServicePort;
 use crate::prepare::concepts::step_snapshot::interface::StepSnapshotServicePort;
@@ -136,12 +135,11 @@ impl<S: StepSnapshotServicePort, P: PrefixSnapshotServicePort, I: Instruments> S
                     .symbol_sets
                     .into_iter()
                     .map(|words| {
-                        let literals: Vec<LiteralWord> = words
+                        words
                             .0
                             .into_iter()
                             .map(|word| LiteralWord(word.0))
-                            .collect();
-                        build_symbol_set_literals(&literals)
+                            .collect()
                     })
                     .collect::<Vec<_>>();
                 let node_count = Count::from(snapshot.nodes.len());

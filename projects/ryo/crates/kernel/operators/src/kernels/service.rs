@@ -11,7 +11,7 @@ use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::compare::schema::ScalarCell;
 use crate::compare::service::ScalarFunctions;
-use crate::compare::service::{read_row_cell, spelling_id, verdict};
+use crate::compare::service::{read_row_cell, verdict};
 use crate::compare::types::{Function, Membership, PredicateOutcome, Scalar};
 use crate::kernels::concepts::band::interface::BandServicePort as _;
 use crate::kernels::concepts::binding::interface::KernelPrepare;
@@ -703,7 +703,9 @@ impl<
                         let left = self.evaluate_row(left_arg, columns, rows, answers, res)?;
                         let right = self.evaluate_row(right_arg, columns, rows, answers, res)?;
                         let mode = PredicateMode::from(item);
-                        if mode == PredicateMode::TextOnly && spelling_id(right).is_none() {
+                        if mode == PredicateMode::TextOnly
+                            && ryo_symbols::lookup::types::TextId::try_from(right).is_err()
+                        {
                             return Ok(ScalarCell::from(false));
                         }
                         // The selected capability determines cache eligibility. Key and bind

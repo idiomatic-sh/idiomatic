@@ -3,7 +3,6 @@ use super::interface::FlatEvalServicePort as _;
 use super::schema::{FlatCheck, FlatProj, FlatVerdict};
 use super::service::{compile_checks, eval_checks, eval_proj};
 use crate::compare::schema::ScalarCell;
-use crate::compare::service::build_symbol_set;
 use crate::compare::types::{Comparator, Membership, Scalar};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{
@@ -104,7 +103,10 @@ fn compiled_checks_cover_equalities_and_nulls() {
 fn compiled_checks_cover_member_sets() {
     let left_vals = [10_u64, 20, u64::MAX, 30];
     let columns = vec![vec![SliceCol(&left_vals)]];
-    let set = build_symbol_set(&[10.into(), 20.into()]);
+    let set = [10, 20]
+        .into_iter()
+        .map(crate::compare::types::LiteralWord)
+        .collect::<crate::compare::types::SymbolSet>();
     let in_set = Scalar::MemberSet(
         Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
         CellKind::Symbol,

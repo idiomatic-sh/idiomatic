@@ -169,7 +169,10 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
     let single_member = Scalar::MemberSet(
         Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Symbol)),
         CellKind::Symbol,
-        crate::compare::service::build_symbol_set(&[5.into(), 9.into()]),
+        [5, 9]
+            .into_iter()
+            .map(crate::compare::types::LiteralWord)
+            .collect::<crate::compare::types::SymbolSet>(),
         Membership::Inside,
     );
     let single_cond = Scalar::And(

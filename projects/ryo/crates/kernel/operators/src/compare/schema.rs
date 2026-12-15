@@ -95,3 +95,17 @@ pub(crate) struct DynamicPatternSlot {
     /// Whether the compiled matcher is already present in `answers`.
     pub state: DynamicPatternState,
 }
+
+/// Only a symbol with a representable dictionary index identifies a spelling.
+/// Preserve the original operand on a refused conversion.
+impl TryFrom<ScalarCell> for ryo_symbols::lookup::types::TextId {
+    type Error = ScalarCell;
+    fn try_from(value: ScalarCell) -> Result<Self, Self::Error> {
+        if value.0 != CellKind::Symbol {
+            return Err(value);
+        }
+        u32::try_from(u64::from(value.1))
+            .map(Self::from)
+            .map_err(|_overflow| value)
+    }
+}
