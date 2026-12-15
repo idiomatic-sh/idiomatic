@@ -2,6 +2,7 @@
 #![cfg(test)]
 use super::interface::PrefixProbesServicePort;
 use super::schema::SiblingSide;
+use crate::PrepareService;
 use crate::compare::types::{Comparator, LiteralWord, Scalar};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::prepare::concepts::prefix::schema::{
@@ -123,7 +124,7 @@ fn check(service: &impl PrefixProbesServicePort) {
 fn bind_sibling_requires_a_single_strict_ordinal_comparison_on_one_parent() {
     let kit = Recorder::default();
     let words = ryo_symbols::factory::new(kit.clone());
-    let planner = crate::PrepareService::new(
+    let planner = PrepareService::new(
         crate::test_worker::kernels(words.clone(), kit.clone()),
         words,
         kit.clone(),
