@@ -46,13 +46,13 @@ where
 {
     crate::factory::build_worker(
         instruments.clone(),
-        (
-            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+        crate::types::RustLanguageInputs {
+            lookup: ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
                 instruments.clone(),
             ))
             .clone(),
-            crate::domain::language::factory::new(instruments.clone()),
-        ),
+            language: crate::domain::language::factory::new(instruments.clone()),
+        },
         crate::factory::file_view(
             instruments.clone(),
             ryo_language::testing::dictionaries::factory::new(instruments),

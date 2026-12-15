@@ -26,11 +26,13 @@ impl ryo_language::walk::interface::LanguageServicePort for DeclineFiles {
 pub(crate) fn declining_walk() -> impl WalkProviderServicePort {
     crate::factory::build_worker(
         QuietKit,
-        (
-            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
-                .clone(),
-            DeclineFiles,
-        ),
+        crate::types::RustLanguageInputs {
+            lookup: ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                QuietKit,
+            ))
+            .clone(),
+            language: DeclineFiles,
+        },
         crate::factory::file_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
@@ -94,13 +96,13 @@ where
 {
     crate::factory::worker_with_syntax(
         instruments.clone(),
-        (
-            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+        crate::types::RustLanguageInputs {
+            lookup: ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
                 instruments.clone(),
             ))
             .clone(),
-            crate::domain::language::factory::new(instruments.clone()),
-        ),
+            language: crate::domain::language::factory::new(instruments.clone()),
+        },
         crate::factory::file_view(
             instruments.clone(),
             ryo_language::testing::dictionaries::factory::new(instruments),

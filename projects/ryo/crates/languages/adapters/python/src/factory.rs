@@ -31,6 +31,10 @@ use crate::domain::standard_library::service::StandardImportWriter;
 use crate::domain::unresolved_names::interface::UnresolvedNames;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
 use crate::domain::unresolved_names::types::Unresolved;
+use crate::domain::{
+    fact_notes, format_syntax, layout_facts, literal_expression_parsing as literal_parse,
+    raw_format, rendering, semantic_syntax, string_annotations, type_facts,
+};
 
 use std::sync::Arc;
 
@@ -41,8 +45,7 @@ use crate::domain::terminal_facts::service::TerminalFactsService;
 use crate::inbound::use_cases::project::factory as project_factory;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
 use crate::inbound::use_cases::walk::readers::fills;
-use crate::inbound::use_cases::walk::use_case::WalkNotes;
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
+use crate::inbound::use_cases::walk::use_case::{WalkNotes, WalkPorts};
 use crate::outbound::brace_format::adapters::ruff_literal_braceformat;
 use crate::outbound::format_syntax::adapters::ruff_literal_cformat;
 use crate::outbound::literal_expression::adapters::ruff_string_annotation;
@@ -206,20 +209,15 @@ where
         literals.clone(),
         lexical,
     );
+    let links = crate::domain::token_links::factory::new(instruments.clone());
+    let layout = layout_facts::factory::new(nodes, links, instruments.clone());
     crate::types::PythonWalk {
-        renderer: crate::domain::rendering::service::RenderingService::new(
-            spelling.clone(),
-            instruments.clone(),
-        ),
+        renderer: rendering::service::RenderingService::new(spelling.clone(), instruments.clone()),
         nodes,
         indentation: crate::domain::indent_region::factory::new(
             spelling,
             nodes,
-            crate::domain::layout_facts::factory::new(
-                nodes,
-                crate::domain::token_links::factory::new(instruments.clone()),
-                instruments.clone(),
-            ),
+            layout,
             cells(),
             instruments.clone(),
         ),
@@ -349,12 +347,12 @@ where
         model,
     );
     let links = crate::domain::token_links::factory::new(kit.clone());
-    let layout = || crate::domain::layout_facts::factory::new(nodes, links.clone(), kit.clone());
+    let layout = || layout_facts::factory::new(nodes, links.clone(), kit.clone());
     let children = || crate::domain::node_categories::factory::new(kit.clone());
     let vocabulary = spelling.clone();
     let arguments = || CallArgumentWriter::new(vocabulary.clone(), nodes, kit.clone());
     let evaluation = crate::domain::annotation_evaluation::factory::new(nodes, kit.clone());
-    let syntax = crate::domain::semantic_syntax::factory::new(spelling.clone(), nodes, kit.clone());
+    let syntax = semantic_syntax::factory::new(spelling.clone(), nodes, kit.clone());
     let shapes = crate::domain::expression_shapes::factory::new(nodes, kit.clone());
     let types = crate::domain::expression_types::factory::new(spelling.clone(), nodes, kit.clone());
     let numbers = crate::domain::constant_numbers::factory::new(kit.clone());
@@ -477,7 +475,7 @@ pub(crate) fn worker_ports<I, A, G, S, Voc>(
     impl crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort,
     impl crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort,
     A,
-    impl crate::domain::fact_notes::interface::FactNotesServicePort,
+    impl fact_notes::interface::FactNotesServicePort,
     impl FillsServicePort<I>,
     impl FormatSyntaxServicePort<Nodes = G> + Send + Sync + 'static,
     impl RawFormatServicePort<Nodes = G> + Send + Sync + 'static,
@@ -497,29 +495,15 @@ where
     PythonSemantics: SemanticProvider<I, Nodes = G, Builder = WorkerModel<I, S>>,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 {
-    let instruments = model.instruments.clone();
+    let kit = || model.instruments.clone();
     let builder = model_builder(&model);
     let lexical = lexical_facts(spelling.clone(), nodes, &model);
     WalkPorts {
         spelling: spelling.clone(),
-        formats: crate::domain::format_syntax::factory::new(
-            spelling.clone(),
-            nodes,
-            instruments.clone(),
-        ),
-        raw_fields: crate::domain::raw_format::factory::new(
-            lookup.clone(),
-            spelling.clone(),
-            nodes,
-            instruments.clone(),
-        ),
-        literal_parses: crate::domain::literal_expression_parsing::factory::new(
-            lookup.clone(),
-            spelling.clone(),
-            nodes,
-            instruments.clone(),
-        ),
-        fstrings: fstrings(spelling.clone(), nodes, instruments.clone()),
+        formats: format_syntax::factory::new(spelling.clone(), nodes, kit()),
+        raw_fields: raw_format::factory::new(lookup.clone(), spelling.clone(), nodes, kit()),
+        literal_parses: literal_parse::factory::new(lookup.clone(), spelling.clone(), nodes, kit()),
+        fstrings: fstrings(spelling.clone(), nodes, kit()),
         direct: direct_walk(
             lookup,
             spelling.clone(),
@@ -528,40 +512,37 @@ where
             nodes,
             Arc::clone(&lexical),
         ),
-        types: crate::domain::type_facts::service::TypeFactsService::new(
-            nodes,
-            instruments.clone(),
-        ),
+        types: type_facts::service::TypeFactsService::new(nodes, kit()),
         language,
         settings,
         syntax: crate::outbound::syntax::adapters::ruff_python_parser::factory::new(
             settings,
-            instruments.clone(),
-            node_fields(instruments.clone()),
+            kit(),
+            node_fields(kit()),
             nodes,
-            crate::domain::string_annotations::factory::new(
+            string_annotations::factory::new(
                 builder.clone(),
                 model.lexical,
                 lexical,
-                crate::domain::semantic_syntax::factory::new(spelling, nodes, instruments.clone()),
-                instruments.clone(),
+                semantic_syntax::factory::new(spelling, nodes, kit()),
+                kit(),
             ),
         ),
         builder,
         notes: WalkNotes {
-            facts: crate::domain::fact_notes::factory::new(nodes, instruments.clone()),
-            codec: crate::outbound::notes::adapters::postcard::factory::new(instruments.clone()),
+            facts: fact_notes::factory::new(nodes, kit()),
+            codec: crate::outbound::notes::adapters::postcard::factory::new(kit()),
         },
-        instruments: instruments.clone(),
+        instruments: kit(),
         brace_format: ruff_literal_braceformat::factory::new(
-            crate::domain::brace_grammar::factory::new(instruments.clone()),
-            instruments.clone(),
+            crate::domain::brace_grammar::factory::new(kit()),
+            kit(),
         ),
         format_syntax: ruff_literal_cformat::factory::new(
-            crate::domain::percent_grammar::factory::new(instruments.clone()),
-            instruments.clone(),
+            crate::domain::percent_grammar::factory::new(kit()),
+            kit(),
         ),
-        literal_expression: ruff_string_annotation::factory::new(instruments),
+        literal_expression: ruff_string_annotation::factory::new(model.instruments),
     }
 }
 
