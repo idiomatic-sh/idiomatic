@@ -947,13 +947,8 @@ where
     let headings = collect_named_declarations(&linked.0)
         .map(|named| SdkHeadings::new(kernels.check.clone(), kernels.lower.clone(), named));
     let language = SharedLanguage(Arc::new(LanguagePortService::new(linked, kit.clone())));
-    let ports = shared_ports(
-        &kit,
-        &kernels,
-        &language,
-        PackCachePolicy::Disabled,
-        &workers,
-    );
+    let pack_cache = PackCachePolicy::Disabled;
+    let ports = shared_ports(&kit, &kernels, &language, pack_cache, &workers);
     let closed_workers = pool.workers();
     let scheduler = PoolScheduler::from_owned_pool(pool, kit.clone());
     let closed_scheduler = select_closed_scheduler(connections, &kit, closed_workers, &scheduler);
@@ -973,6 +968,7 @@ where
     let memory_port = SharedMemory::new(memory_port);
     let memory = memory_port.clone();
 
+    let instruments = kit.clone();
     let session = headings.map(|headings| {
         move |root_key: RootPath, captured_budget: ryo_query::MemoryBytes| {
             let resident_budget =
@@ -1038,7 +1034,7 @@ where
         bind: session,
     };
     Runner {
-        inner: run::composition::build(workflow),
+        inner: run::composition::build(workflow, instruments),
     }
 }
 /// Typed file scan and its matching cross-file locator.

@@ -1,7 +1,8 @@
 //! Dispatch checked SDK run requests to the selected rows workflow.
 use super::interface::RunEntryServicePort;
 use super::schemas::read as read_run_request;
-use super::types::Runner;
+use super::types::{RunPoint, Runner};
+use instrumentation::Instruments;
 use ryo_query::inbound::use_cases::rows::errors::RowsError;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::inbound::use_cases::rows::types::{RunReport, RunRequest};
@@ -21,21 +22,28 @@ impl<U: RunEntryServicePort> Runner<U> {
 }
 
 /// Validates the SDK wire request before contacting the supplied rows workflow.
-pub(super) struct RunEntryService<W> {
+pub(super) struct RunEntryService<W, I> {
     /// The operation selected at construction.
     workflow: W,
+    /// Recorder supplied by the same registration as the workflow.
+    instruments: I,
 }
 
-impl<W: RowsUseCase> RunEntryService<W> {
+impl<W: RowsUseCase, I: Instruments> RunEntryService<W, I> {
     /// Retain the same workflow across all calls.
-    pub(super) const fn new(workflow: W) -> Self {
-        Self { workflow }
+    pub(super) const fn new(workflow: W, instruments: I) -> Self {
+        Self {
+            workflow,
+            instruments,
+        }
     }
 }
 
-impl<W: RowsUseCase> RunEntryServicePort for RunEntryService<W> {
+impl<W: RowsUseCase, I: Instruments> RunEntryServicePort for RunEntryService<W, I> {
     fn run(&self, request: RunRequest) -> Result<RunReport, RowsError> {
-        self.workflow.rows(read_run_request(request)?)
+        let checked = read_run_request(request)?;
+        self.instruments
+            .measure(RunPoint::Dispatch.into(), || self.workflow.rows(checked))
     }
 }
 

@@ -200,6 +200,14 @@ fn replay() -> Result<(), ReplayError> {
     suite.run::<ValidationReplay>(&Capture::manifest(&dir.join("validate")))?;
     suite.run::<CacheReplay>(&Capture::manifest(&dir.join("cache")))?;
     suite.run::<LintReplay>(&Capture::manifest(&dir.join("lint")))?;
+    suite.run_with::<RunReplay, _>(Capture::manifest(&dir.join("run")), |kit| {
+        let recorder = kit.at_point("sdk.run.dispatch");
+        Runner::instrumented(
+            LanguageRegistrations::instrumented(recorder.clone()),
+            WorkerPool::current_thread(recorder),
+            MemoryBudget::Unbounded,
+        )
+    })?;
     suite.run::<ReportReplay>(&Capture::manifest(&dir.join("report")))?;
     suite.finish()
 }
@@ -465,6 +473,102 @@ impl ReplayCase<RecordingKit> for LintReplay {
                     "unexpected lint reports {actual:?}"
                 ))),
             },
+        );
+    }
+}
+
+use ryo::query::{
+    Heading, MemoryBudget, RowLimit, RunEntryServicePort, RunReport, RunRequest, Runner, TabularRow,
+};
+
+/// Execute the public tabular entry over a real private repository.
+struct RunReplay;
+
+impl ryo_replay::Counterexample<RunReplay> for RunReport {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        let row = self
+            .rows
+            .first_mut()
+            .ok_or_else(|| ReplayError::new("missing tabular row"))?;
+        let path = row
+            .cells
+            .first_mut()
+            .ok_or_else(|| ReplayError::new("missing tabular column"))?;
+        *path = Slot::Nothing;
+        Ok(())
+    }
+}
+
+impl<R: RunEntryServicePort + 'static> ReplayCase<RecordingKit, Runner<R>> for RunReplay {
+    const OPERATION: OperationId = OperationId::new("sdk.run.dispatch");
+    type Prepared = (Runner<R>, tempfile::TempDir, Option<RunRequest>);
+    type Expected = RunReport;
+    type Output<'a> = Result<RunReport, ReplayError>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: Runner<R>,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let repository = tempfile::tempdir()?;
+        std::fs::write(
+            repository.path().join("sample.txt"),
+            capture.file("sample.txt")?,
+        )?;
+        let text = String::from_utf8(capture.file("query.ryoql")?.to_vec())
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let query = RyoQlQuery::try_from(QueryText::from(text))
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let request = RunRequest {
+            root: repository.path().to_path_buf(),
+            queries: vec![query],
+            limit: RowLimit::default(),
+        };
+        let path = std::str::from_utf8(capture.file("path.expected")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?
+            .trim_end();
+        let mut expected = RunReport::default();
+        expected.columns = vec![
+            Heading::from("path"),
+            Heading::from("line"),
+            Heading::from("column"),
+        ];
+        expected.rows = vec![TabularRow {
+            cells: vec![
+                Slot::Value(Cell::File(FilePath::from(path.to_owned()))),
+                Slot::Nothing,
+                Slot::Nothing,
+            ],
+        }];
+        expected.total = 1_usize.into();
+        expected.shown = 1_usize.into();
+        Ok(Preparation {
+            prepared: (kit, repository, Some(request)),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let request = state
+            .2
+            .take()
+            .ok_or_else(|| ReplayError::new("run request already consumed"))?;
+        state
+            .0
+            .run(request)
+            .map_err(|error| ReplayError::new(error.to_string()))
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "complete-tabular-report",
+            actual.and_then(|report| {
+                if &report == expected {
+                    Ok(())
+                } else {
+                    Err(ReplayError::new(format!("unexpected table {report:?}")))
+                }
+            }),
         );
     }
 }

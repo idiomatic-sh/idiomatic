@@ -33,6 +33,7 @@ impl RowsUseCase for CountRows {
 
 struct Fixture<W> {
     workflow: W,
+    instruments: instrumentation::recording::Recorder,
     request: RunRequest,
 }
 type Input = Fixture<CountRows>;
@@ -46,6 +47,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Fixture {
             workflow: CountRows(2),
             request: sample_request(),
+            instruments: instrumentation::recording::Recorder::default(),
         },
         expect: Expect::Value(2),
     },
@@ -55,14 +57,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Fixture {
             workflow: CountRows(7),
             request: sample_request(),
+            instruments: instrumentation::recording::Recorder::default(),
         },
         expect: Expect::Value(7),
     },
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    let entry = super::composition::build(input.workflow);
+    let log = input.instruments.clone();
+    let entry = super::composition::build(input.workflow, input.instruments);
     let report = entry.run(input.request)?;
+    let snapshot = log.snapshot().expect("balanced dispatch");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["sdk.run.dispatch"].calls, 1);
     Ok(usize::from(report.total))
 }
 

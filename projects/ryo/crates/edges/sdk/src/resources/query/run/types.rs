@@ -465,3 +465,18 @@ where
         }
     }
 }
+
+/// Public run entry measurements.
+pub(super) enum RunPoint {
+    /// Forward a checked request to the bound workflow.
+    Dispatch,
+}
+impl From<RunPoint> for instrumentation::PointName {
+    fn from(point: RunPoint) -> Self {
+        match point {
+            RunPoint::Dispatch => {
+                const { instrumentation::point_literal(super::constants::RUN_DISPATCH) }
+            }
+        }
+    }
+}

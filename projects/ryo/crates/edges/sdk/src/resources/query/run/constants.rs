@@ -9,3 +9,6 @@ pub(super) const MISSING_ANSWER_MESSAGE: &str =
 
 /// Source identifier assigned to the root RyoQL query document.
 pub(super) const ROOT_SOURCE_ID: &str = "<query>";
+
+/// Time spent dispatching a checked tabular query.
+pub(super) const RUN_DISPATCH: &[u8] = b"sdk.run.dispatch";
