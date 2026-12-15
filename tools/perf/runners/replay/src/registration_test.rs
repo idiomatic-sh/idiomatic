@@ -538,3 +538,57 @@ fn named_argument_runs_only_as_a_variant() {
     crate::benches::worker::variant_benches().test_benches();
     assert_eq!(NAMED_RUNS.get(), 1);
 }
+
+#[test]
+fn selected_batch_uses_only_the_disjoint_production_clocks_and_checks_dispatches() {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed-point");
+    let capture = Capture::load(&Capture::manifest(&directory)).expect("captured reader");
+    let kit = RecordingKit::default();
+    let component = kit.at_batch_point("component.read");
+    component.measure("component.read".into(), || ());
+    kit.begin_sample();
+    component.measure("workflow".into(), || {
+        component.measure_leaf("component.read".into(), || ());
+        component.measure_component("component.read".into(), &[], || ());
+    });
+    let id = OperationId::new("reader-batch");
+    kit.verify_points(&capture, id)
+        .expect("two independent reads");
+    let observed = kit.observations().expect("valid selection");
+    let elapsed = observed
+        .measured_component(&capture, id)
+        .expect("selected clock");
+    assert_eq!(observed.points.len(), 1);
+    let point = observed.points.values().next().expect("reader");
+    assert_eq!((elapsed.wall, elapsed.cpu), (point.wall, point.cpu));
+    let error = kit
+        .verify_points(&capture, OperationId::new("extra-calls"))
+        .expect_err("two recorded reads cannot be charged to one operation");
+    assert!(error.to_string().contains("component-dispatch-count"));
+    kit.begin_sample();
+    assert!(kit.verify_points(&capture, id).is_err());
+    component.measure("component.read".into(), || ());
+    assert!(kit.verify_points(&capture, id).is_err());
+}
+
+#[test]
+fn batches_reject_recursive_calls_mixed_points_and_single_dispatch_kits() {
+    let kit = RecordingKit::default();
+    let point = PointName::from("component.read");
+    let selected = kit.at_batch_point("component.read");
+    selected.measure(point, || selected.measure(point, || ()));
+    assert!(kit.observations().is_err());
+    kit.begin_sample();
+    selected.measure(point, || ());
+    kit.measure("outside".into(), || ());
+    assert!(kit.observations().is_err());
+    kit.begin_sample();
+    let single = kit.at_point("component.read");
+    single.measure(point, || ());
+    assert!(kit.observations().is_err());
+    let original = RecordingKit::default();
+    let one = original.at_point("component.read");
+    one.measure(point, || ());
+    one.measure(point, || ());
+    assert!(original.observations().is_err());
+}
