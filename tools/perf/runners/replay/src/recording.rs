@@ -32,6 +32,8 @@ struct SampleRecording {
     extent: SpanExtent,
     /// A lending port may bracket just the dispatched production call within a longer visit.
     boundary: Option<Lent>,
+    /// Sequential calls isolated from their enclosing workload.
+    batch: Option<Batch>,
     /// Reference checks explicitly requested by the case before the sample starts.
     audits: ReferenceAudit,
     /// Durations for each stable Ryo point, inclusive of nested observations.
@@ -58,6 +60,19 @@ struct Lent {
     point: Option<PointName>,
 }
 
+/// A batch prices one named production span per logical operation.
+#[derive(Debug, Default)]
+struct Batch {
+    /// Selected point, fixed by the composition root.
+    point: Option<PointName>,
+    /// Number of dispatches through the selected kit.
+    calls: u64,
+    /// Only one call may be active at a time.
+    active: bool,
+    /// Overlapping calls or mixed selections cannot produce a valid series.
+    invalid: bool,
+}
+
 /// How a replay selects its production dispatch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Selection {
@@ -67,6 +82,8 @@ enum Selection {
     Lending,
     /// A particular production span, including a nested one.
     Named(PointName),
+    /// A sequence of disjoint spans with the same name.
+    Batch(PointName),
 }
 
 /// Recorder for a component reached through a lending callback. Setup and decoding run outside
@@ -77,7 +94,7 @@ pub struct ComponentKit(RecordingKit, Selection);
 impl ComponentKit {
     /// Whether a point belongs to the component executing on the calling thread.
     fn active(&self, point: PointName) -> bool {
-        if let Selection::Named(selected) = self.1 {
+        if let Selection::Named(selected) | Selection::Batch(selected) = self.1 {
             return point == selected;
         }
         let recording = self
@@ -93,6 +110,17 @@ impl ComponentKit {
     fn begin(&self, point: PointName) -> bool {
         if !self.active(point) {
             return false;
+        }
+        if let Selection::Batch(selected) = self.1 {
+            let mut state = self
+                .0
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let batch = state.batch.get_or_insert_with(Batch::default);
+            batch.invalid |= batch.active || batch.point != Some(selected);
+            batch.active = true;
+            batch.calls += 1;
         }
         if matches!(self.1, Selection::Named(_)) {
             // A named span is a single dispatch too. The recorder checks completion
@@ -123,7 +151,8 @@ impl Instruments for ComponentKit {
     fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
         // A row-level call cannot claim its parent's lending dispatch. Only the
         // explicitly selected point uses the existing single-dispatch checks.
-        if self.1 == Selection::Named(point) {
+        if matches!(self.1, Selection::Named(selected) | Selection::Batch(selected) if selected == point)
+        {
             self.measure(point, operation)
         } else {
             operation()
@@ -175,7 +204,7 @@ impl Instruments for ComponentKit {
         counts: &[MeasurementCount],
         operation: impl FnOnce() -> T,
     ) -> T {
-        if matches!(self.1, Selection::Named(_)) {
+        if matches!(self.1, Selection::Named(_) | Selection::Batch(_)) {
             let start = self.enter(point);
             let result = operation();
             self.leave(start, counts);
@@ -278,6 +307,10 @@ impl Instruments for RecordingKit {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         recording.recorder.leave(start.start, counts);
         recording.extent.last = Some(start.point);
+        if let Some(batch) = &mut recording.batch {
+            batch.invalid |= !batch.active || batch.point != Some(start.point);
+            batch.active = false;
+        }
         let duration = recording
             .duration
             .entry(RecordedName(<&str>::from(start.point).into()))
@@ -314,6 +347,8 @@ pub(crate) struct Observations {
     pub extent: SpanExtent,
     /// Clocks of the sole production operation when its enclosing call lends setup state.
     pub component_elapsed: Option<collector::Elapsed>,
+    /// Number of individually clocked calls in an explicitly selected batch.
+    pub batch_calls: Option<u64>,
     /// Counts and timings by point.
     pub points: BTreeMap<RecordedName, ObservedPoint>,
 }
@@ -435,13 +470,13 @@ impl Observations {
     /// Verify the captured work and independent production entry of this measured operation.
     pub(crate) fn checks(&self, capture: &Capture, operation: OperationId) -> OracleChecks {
         let mut checks = self.point_checks(capture, operation);
-        // A production clock prices one dispatch, whether selected automatically,
-        // named as an enclosing span, or lent to a callback. Batch clocks stay separate.
+        // A single dispatch can never price a batch, even when its point counts match.
         if self.measured_component(capture, operation).is_some() {
+            let calls = self.batch_calls.unwrap_or(1);
             let result = match capture.operation_count(operation) {
-                Ok(1) => Ok(()),
+                Ok(count) if count == calls => Ok(()),
                 Ok(count) => Err(ReplayError::new(format!(
-                    "declared {count} operations for one measured component dispatch"
+                    "declared {count} operations for {calls} measured component dispatches"
                 ))),
                 Err(error) => Err(error),
             };
@@ -456,7 +491,7 @@ impl Observations {
             let last = self.extent.last.map(<&str>::from);
             checks.check(
                 "component-clock",
-                if first == Some(name.0.as_ref()) && last == first {
+                if self.batch_calls.is_none() && first == Some(name.0.as_ref()) && last == first {
                     Ok(())
                 } else {
                     Err(ReplayError::new(format!(
@@ -502,6 +537,22 @@ impl RecordingKit {
         component
     }
 
+    /// Sum the inclusive production clocks of sequential calls to this point.
+    /// The sample must match both the captured point count and the logical operation count.
+    /// Overlapping calls and mixed clock selections invalidate the sample.
+    #[must_use]
+    pub fn at_batch_point(&self, name: &'static str) -> ComponentKit {
+        let point = PointName::from(name);
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let batch = state.batch.get_or_insert_with(Batch::default);
+        batch.invalid |= batch.point.is_some_and(|old| old != point);
+        batch.point = Some(point);
+        ComponentKit(self.clone(), Selection::Batch(point))
+    }
+
     /// Capture preparation checks for this suite invocation only.
     pub(crate) fn for_replay() -> Self {
         Self(Arc::new(Mutex::new(SampleRecording {
@@ -529,8 +580,13 @@ impl RecordingKit {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let boundary = state.boundary.as_ref().map(|_| Lent::default());
+        let batch = state.batch.as_ref().map(|old| Batch {
+            point: old.point,
+            ..Batch::default()
+        });
         *state = SampleRecording {
             boundary,
+            batch,
             ..SampleRecording::default()
         };
     }
@@ -590,6 +646,32 @@ impl RecordingKit {
             let total = result.points.entry(point.clone()).or_default();
             total.wall = duration.wall;
             total.cpu = duration.cpu;
+        }
+        if let Some(batch) = &recording.batch {
+            let selected = batch
+                .point
+                .and_then(|point| result.points.get(&RecordedName(<&str>::from(point).into())));
+            let Some(point) = selected else {
+                return Err(ReplayError::new(
+                    "batch replay did not complete the selected point",
+                ));
+            };
+            if batch.active
+                || batch.invalid
+                || batch.calls == 0
+                || recording.boundary.is_some()
+                || result.points.len() != 1
+                || point.counts.calls.0 != batch.calls
+            {
+                return Err(ReplayError::new(
+                    "batch replay requires sequential calls to one selected point",
+                ));
+            }
+            result.batch_calls = Some(batch.calls);
+            result.component_elapsed = Some(collector::Elapsed {
+                wall: point.wall,
+                cpu: point.cpu,
+            });
         }
         if let Some(Lent {
             owner,
