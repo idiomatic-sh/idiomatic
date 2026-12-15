@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 89 | 9 |
+| [Asset bugs](#asset-bugs) | 90 | 9 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [x] **Render CLI scaffolds disagreed with the startup and public surface rules** · Render a CLI with a dedicated presentation adapter. Startup expected a runner while construction returned a closure and the API rule rejected the runner contract. The CLI spec now supplies both factories, a private service and its shared check. Native scenarios reject unmeasured dispatch, a different recorder and either missing destination. Writing and read-only scaffold probes distinguish the dry-run flag. All 395 pinned definitions passed locally. See the [runner example](specs/cli.md#cli-with-a-render-adapter).
 - [ ] **Domain service bounds are treated as sibling outbound ports** · The adapter-owns-no-adapter rule matches every *Port, including the imported kernel LoadServicePort used as a static client bound in the query adapter. Prove contract and dependency ownership before distinguishing a domain client from another outbound adapter. Keep negative cases for unresolved and disguised outbound paths.
 - [ ] **Nested factory visibility prevents external substitutions** · The domain shape exposes only the crate factory. Programs tests can substitute assembly, admission and parsing internally. External callers can inject the public loader inputs but cannot replace those three components independently. Verify a complete caller-driven substitution before claiming this guarantee.
 - [ ] **A shared test helper is treated as production construction** · A compiled case reproduces inconsistent treatment of the same call in cfg(test) cases.rs and service_test.rs. Of 23 remaining references, 14 set up fixtures, 3 name types, and 6 choose normalization while building a merge session. Migrate actual runtime choices first. Preserve enforcement in production, ordinary trait implementations and modules lacking the required test-only declaration.

@@ -1,6 +1,6 @@
 ## 0.4.29
 
-Refresh pins for the CLI runner boundary. Other crate roles retain their current contracts.
+For CLIs with a render adapter, replace the public concrete runner with `factory::new` returning `impl CliRunnerServicePort`. Supply the recorder at construction and import the port to run commands. Both console and captured commands must use the same measured dispatch.
 
 ## 0.4.28
 

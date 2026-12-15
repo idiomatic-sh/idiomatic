@@ -84,6 +84,48 @@ The caller supplies the output implementation at construction. Pass a schema val
 
 Implement presentation, error remedies, timing, progress, paging and dry-run behavior. Supply the parser and runtime dependencies in the owning crate. Complete the unit, binary, tree, README and installation tests. The tree test writes the required `tests/command_tree/surface.txt` when run with `SNAPSHOTS=overwrite`. The example below injects a caller-owned test output. A CLI that owns a renderer uses the [outbound adapter layout](workflow.md#outbound-port-and-adapter) under `src/outbound/output/adapters/<implementation>/`. The renderer factory returns `impl OutputOutboundPort`.
 
+## CLI with a render adapter
+
+When the CLI owns `src/output/render.rs`, TM discovers the adapter. The runner must support console output and byte capture through one command tree. The scaffold adds these roles to the command layout above.
+
+```text
+src
+├── factory.rs                 public factory::new
+├── main.rs                    process choices
+├── output
+│   └── render.rs              presentation boundary
+├── resources.rs               CliRunnerServicePort and CommandLine
+└── resources
+    ├── factory.rs             private runner construction
+    ├── service.rs             shared dispatch
+    └── service_test.rs        both destinations and repeated use
+```
+
+The binary supplies the recorder alongside the startup values and command dependencies. The factory binds them once. The command line is the only input to each invocation.
+
+```rust
+use beacon::resources::{BuildIdentity, CliRunnerServicePort as _, CommandLine, StartDirectory};
+
+let runner = beacon::factory::new(
+    StartDirectory(start),
+    BuildIdentity(env!("CARGO_PKG_VERSION")),
+    kit,
+    (operation, settings, output),
+);
+runner.run(CommandLine(std::env::args_os().collect()))
+```
+
+The crate factory returns `impl CliRunnerServicePort`. The component factory owns the concrete constructor. Callers can store the runner in a field parameterized by the port. They can also call `run_captured` on the same runner in a test or replay.
+
+```rust
+pub trait CliRunnerServicePort {
+    fn run(&self, arguments: CommandLine) -> std::process::ExitCode;
+    fn run_captured(&self, arguments: CommandLine) -> (std::process::ExitCode, Vec<u8>);
+}
+```
+
+Both methods call `self.dispatch`. Allocate a fresh buffer per captured invocation. Measure dispatch with the injected recorder, including parsing and command execution. Treat this duration as inclusive of child spans. Check exact output, exit status, lazy connection after parsing, and recorder balance on failures. The command tree test checks the global dry-run flag for commands declared to write.
+
 ## How the command receives its operation
 
 This single-file example isolates the command contract below the binary runner. It groups the command files under the resource name. Save it as `lamp.rs` and run `rustc --edition=2024 lamp.rs && ./lamp`. The binary supplies the workflow, output and settings once. In a workspace, construct the workflow with `lighting::factory::new(client, kit)` before passing it to the CLI. Each invocation supplies only the parsed arguments.
