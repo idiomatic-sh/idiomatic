@@ -1,23 +1,27 @@
 //! Verify select shape derivation, candidate scanning, and seed projection matching.
 use super::interface::SelectExecutionServicePort;
+use super::schema::{
+    ColumnPredicate, Conjuncts, ProjectionKey, ScoredCandidate, SeedJoin, SeedProjection,
+    SourcePredicate,
+};
 use super::schema::{ColumnWordsMatch, Fallibility, PairDirection, SourceMask};
-use super::service;
+use crate::compare::types::BoundComparison;
 use crate::compare::types::{
-    AnswerBank, Comparator, ExpressionColumn, LiteralWord, Membership, PlanExpression,
-    RowComparison, Scalar, SourceAlias, SymbolSet,
+    Comparator, ExpressionColumn, LiteralWord, Membership, PlanExpression, RowComparison, Scalar,
+    SourceAlias, SymbolSet,
 };
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::collections::operators::select::types::Candidates;
+use crate::operator_catalog::collections::operators::select::types::{ProjectedColumn, Selection};
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
 use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort;
-use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort;
-use crate::operator_catalog::concepts::selection_recipe::interface::SelectionRecipeServicePort;
 use crate::operator_catalog::interface::OperatorCatalogServicePort as _;
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::types::PlanInput;
+use crate::run::interface::RunServicePort as _;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::TestTable;
 use crate::test_worker;
@@ -85,7 +89,7 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let left = TestTable::from_rows(&left_shape, &[&[1], &[2]]);
     let right = TestTable::from_rows(&right_shape, &[&[2, 9]]);
-    let work = test_worker::restore(
+    let mut work = test_worker::restore(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &call,
@@ -108,26 +112,28 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
         panic!("expected select binding");
     };
     check_recipe(selection, &args);
+    let _output = test_worker::execute(&mut work).expect("execute the seeded selection");
+    assert_eq!(work.worker.frame().scratch.answers.matchers.len(), 0);
 
     let inputs = [left.reader(), right.reader()];
     check_inputs(inputs.as_slice());
 }
 
-fn check_recipe(selection: &impl SelectionRecipeServicePort, args: &SelectArguments) {
-    let projection = selection.seed_projection(args).expect("seed equality");
+fn check_recipe(selection: &Selection, args: &SelectArguments) {
+    let projection =
+        Option::<SeedProjection<'_>>::from(SeedJoin(selection, args)).expect("seed equality");
     assert_eq!(projection.key, 0.into());
     assert_eq!(projection.residual, None);
     assert_eq!(projection.terms.len(), 3);
     assert!(matches!(
-        selection.condition(),
+        &selection.condition,
         Scalar::Compare(Comparator::Equal, ..)
     ));
-    assert!(selection.matcher().is_none());
-    let mut copy = selection.fork();
-    let mut bank = AnswerBank::default();
-    copy.retain_answers(&mut bank);
-    assert_eq!(bank.matchers.len(), 0);
-    let last = copy.mapped(2.into()).expect("destination column");
+    assert!(Option::<&BoundComparison>::from(selection).is_none());
+    let copy = Selection::from(selection);
+    assert!(Option::<&BoundComparison>::from(&copy).is_none());
+    let last = Option::<ProjectedColumn>::from(ProjectionKey(&copy, 2.into()))
+        .expect("destination column");
     assert_eq!((last.source, last.column), (1.into(), 1.into()));
 }
 
@@ -264,10 +270,7 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
             PairPhase::SingleFile,
         )
         .expect("unmarked scan");
-    assert_eq!(
-        service::pair_direction(&unmarked),
-        Some(PairDirection::Reversed)
-    );
+    assert_eq!(unmarked.pair_direction(), Some(PairDirection::Reversed));
     let probed = inputs
         .open_candidates_with_reach(
             &pair,
@@ -276,34 +279,32 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
             PairPhase::SingleFile,
         )
         .expect("probed scan");
-    assert_eq!(
-        service::pair_direction(&probed),
-        Some(PairDirection::Forward)
-    );
+    assert_eq!(probed.pair_direction(), Some(PairDirection::Forward));
 }
 
-fn check_terms(predicate: &impl PredicateTermsServicePort) {
-    let mut terms = Vec::new();
-    predicate.flatten_conjuncts(&mut terms);
+fn check_terms(predicate: &Scalar) {
+    let Conjuncts(terms) = Conjuncts::from(predicate);
     assert_eq!(terms.len(), 2);
-    assert_eq!(predicate.source_mask(), Some(SourceMask(1)));
-    assert_eq!(predicate.has_fallible(), Fallibility::Pure);
-    assert!(predicate.projected_column().is_none());
+    assert_eq!(Option::<SourceMask>::from(predicate), Some(SourceMask(1)));
+    assert_eq!(Fallibility::from(predicate), Fallibility::Pure);
+    assert!(Option::<ProjectedColumn>::from(predicate).is_none());
     assert!(matches!(
-        terms[0].column_symbol_constraint(0.into(), 1.into()),
+        ColumnWordsMatch::from(ColumnPredicate(terms[0], 0.into(), 1.into())),
         ColumnWordsMatch::Matched
     ));
     assert!(matches!(
-        terms[1]
-            .single_source_candidate(0.into())
+        Option::<ScoredCandidate>::from(SourcePredicate(terms[1], 0.into()))
             .map(|scored| scored.candidate),
         Some(Candidates::Member { .. })
     ));
     assert_eq!(
-        predicate.required_column_words(0.into(), 1.into()),
+        Option::<Vec<_>>::from(ColumnPredicate(predicate, 0.into(), 1.into())),
         Some(vec![LiteralWord(5)])
     );
-    assert_eq!(predicate.required_column_words(0.into(), 0.into()), None);
+    assert_eq!(
+        Option::<Vec<_>>::from(ColumnPredicate(predicate, 0.into(), 0.into())),
+        None
+    );
 }
 
 #[test]

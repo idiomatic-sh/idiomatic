@@ -7,8 +7,7 @@ use crate::operands::types::EdgeKeys;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, ProjectedColumn, Selection,
 };
-use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort;
-use crate::operator_catalog::concepts::selection_recipe::interface::SelectionRecipeServicePort as _;
+use crate::operator_catalog::concepts::select_execution::schema::SeedJoin;
 
 use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
 use crate::operator_catalog::errors::OperatorFault;
@@ -48,7 +47,7 @@ pub(crate) fn seeded_target<'a, S>(
 where
     S: Tables,
 {
-    let projection = select.seed_projection(arguments)?;
+    let projection = Option::<SeedProjection<'_>>::from(SeedJoin(select, arguments))?;
     let [_, Producer::Node(closure_id)] = node.producers.as_slice() else {
         return None;
     };
@@ -123,7 +122,7 @@ where
     let mut fields = projection
         .terms
         .iter()
-        .filter_map(PredicateTermsServicePort::projected_column)
+        .filter_map(Option::<ProjectedColumn>::from)
         .map(|term| (writer.take(), bind_column(driver, term)))
         .collect::<Vec<_>>();
     let keys = driver.column(projection.key);

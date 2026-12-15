@@ -3,10 +3,10 @@ use super::interface::SubgraphServicePort;
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, FileDomain, ProbeMark};
+use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort as _;
-use crate::operator_catalog::concepts::selection_recipe::interface::SelectionRecipeServicePort as _;
+use crate::operator_catalog::concepts::select_execution::schema::{Conjuncts, ProjectionKey};
 use crate::operator_catalog::types::{AntijoinArguments, OperatorCall, SelectArguments};
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::{
@@ -96,8 +96,7 @@ pub(crate) fn equijoin_partner_column(
     column: ColumnNumber,
 ) -> Option<ColumnNumber> {
     let other = other_source(source);
-    let mut conjuncts = Vec::new();
-    selection.condition.flatten_conjuncts(&mut conjuncts);
+    let Conjuncts(conjuncts) = Conjuncts::from(&selection.condition);
     for conjunct in conjuncts {
         let Scalar::Compare(Comparator::Equal, left, right) = conjunct else {
             continue;
@@ -147,7 +146,7 @@ fn partition_select_inputs(
     let BoundOperation::Select(selection) = &node.binding.as_deref()?.as_ref().data else {
         return None;
     };
-    let mapped = selection.mapped(column)?;
+    let mapped = Option::<ProjectedColumn>::from(ProjectionKey(selection, column))?;
     let first = PartitionEdge {
         ordinal: mapped.source,
         column: mapped.column,

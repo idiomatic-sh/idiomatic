@@ -90,14 +90,14 @@ pub(crate) fn check_scalar_registration(name: Function, case: &ScalarCase<'_>, m
         let member_bind = format!("{module}::bind");
         assert_eq!(points[member_bind.as_str()].calls, 1);
         if name == Function::GlobAny {
-            let alternatives = ["*.rs".to_owned().into(), "*.py".to_owned().into()];
+            let alternatives = ["*.one".to_owned().into(), "*.two".to_owned().into()];
             let list = binder
                 .bind_globs(&alternatives)
                 .expect("two glob alternatives");
             for (text, expected) in [
-                ("main.rs", PredicateOutcome::Holds),
-                ("main.py", PredicateOutcome::Holds),
-                ("main.c", PredicateOutcome::Fails),
+                ("main.one", PredicateOutcome::Holds),
+                ("main.two", PredicateOutcome::Holds),
+                ("main.other", PredicateOutcome::Fails),
             ] {
                 assert_eq!(binder.holds(&list, text.as_bytes().into()), expected);
             }

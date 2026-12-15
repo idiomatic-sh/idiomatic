@@ -22,7 +22,7 @@ use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCur
 use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort as _;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort as _;
+use crate::operator_catalog::concepts::select_execution::schema::{ColumnPredicate, Conjuncts};
 use crate::operator_catalog::concepts::select_execution::schema::{ColumnWordsMatch, Fallibility};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
@@ -159,12 +159,12 @@ where
     } else {
         &select.candidates
     };
-    let pure = select.condition.has_fallible() == Fallibility::Pure;
+    let pure = Fallibility::from(&select.condition) == Fallibility::Pure;
     if !matches!(select.condition, Scalar::And(..)) {
         if pure
             && is_single
             && let Some(b_col) = bucketed_first
-            && select.condition.column_symbol_constraint(0.into(), b_col)
+            && ColumnWordsMatch::from(ColumnPredicate(&select.condition, 0.into(), b_col))
                 == ColumnWordsMatch::Matched
         {
             return SelectScanPlan {
@@ -177,14 +177,14 @@ where
             checks: flat_eval::compile_checks(&[&select.condition], columns),
         };
     }
-    let mut conjuncts = Vec::new();
-    select.condition.flatten_conjuncts(&mut conjuncts);
+    let Conjuncts(mut conjuncts) = Conjuncts::from(&select.condition);
     if pure
         && is_single
         && let Some(b_col) = bucketed_first
     {
         conjuncts.retain(|conj| {
-            conj.column_symbol_constraint(0.into(), b_col) != ColumnWordsMatch::Matched
+            ColumnWordsMatch::from(ColumnPredicate(conj, 0.into(), b_col))
+                != ColumnWordsMatch::Matched
         });
     }
     SelectScanPlan {
@@ -400,7 +400,7 @@ where
     fn run_select_pair(&mut self, spec: SelectSpec<'_>) -> Result<BandHandled, OperatorFault> {
         let select = spec.select;
         let inputs = self.inputs;
-        if inputs.len() != 2 || select.condition.has_fallible() == Fallibility::Fallible {
+        if inputs.len() != 2 || Fallibility::from(&select.condition) == Fallibility::Fallible {
             return Ok(BandHandled::Fallback);
         }
         if select.multiplicity == Multiplicity::Distinct {

@@ -5,7 +5,7 @@ use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::select::service as select;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
-use crate::operator_catalog::concepts::selection_recipe::interface::SelectionRecipeServicePort as _;
+use crate::operator_catalog::concepts::select_execution::schema::{SeedJoin, SeedProjection};
 use crate::run::service_test::graphs::test;
 use crate::test_tables::{PORTS, PortCall, Store};
 use crate::{
@@ -87,8 +87,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     let BoundOperation::Select(selection) = &prepared.as_ref().data else {
         panic!("expected select binding");
     };
-    let plan = selection
-        .seed_projection(args)
+    let plan = Option::<SeedProjection<'_>>::from(SeedJoin(selection, args))
         .expect("an unpartitioned seeded join");
     let mut graph = GraphScratch::default();
     let mut store = Store::<true>::default();

@@ -2,11 +2,12 @@
 //! Plan and scan candidate rows and recognize closure-seeded selects.
 use super::interface::SelectExecutionServicePort;
 use super::schema::{
-    CandidateScan, ColumnWordsMatch, Fallibility, KeyPriority, PairDirection, ProbeMode, ScanPhase,
-    ScoredCandidate, SeedProjection, SourceMask,
+    ColumnPredicate, ColumnWordsMatch, Conjuncts, Fallibility, KeyPriority, PairDirection,
+    ProbeMode, ProjectionKey, ScanPhase, ScoredCandidate, SeedJoin, SeedProjection, SourceMask,
+    SourcePredicate,
 };
 use crate::compare::types::{
-    AnswerBank, BoundComparison, Comparator, Function, LiteralWord, Membership, Scalar,
+    BoundComparison, Comparator, Function, LiteralWord, Membership, Scalar,
 };
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::operands::types::{CountMark, ProbeMark};
@@ -16,10 +17,7 @@ use crate::operator_catalog::collections::operators::select::types::{
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
 use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort;
-use crate::operator_catalog::concepts::selection_recipe::interface::SelectionRecipeServicePort;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::SelectArguments;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort;
@@ -34,10 +32,10 @@ use std::sync::Arc;
 /// Maximum contiguous single-source row count scanned linearly before `rows_of`.
 const SMALL_SINGLE_SCAN_LIMIT: usize = 16;
 
-/// Maximum contiguous partner row count scanned linearly in `CandidateScan::LinearPair`.
+/// Maximum contiguous partner row count scanned linearly in `CandidateCursorService::LinearPair`.
 const SMALL_PAIR_PARTNER_LIMIT: usize = 4;
 
-/// Maximum `driver_rows * partner_rows` product scanned linearly in `CandidateScan::LinearPair`.
+/// Maximum `driver_rows * partner_rows` product scanned linearly in `CandidateCursorService::LinearPair`.
 const SMALL_PAIR_PRODUCT_LIMIT: usize = 64;
 
 /// Open a single-source multi-key postings scan, scanning linearly on tiny tables, routing through
@@ -48,7 +46,7 @@ fn open_member<'a, S>(
     keys: &[LiteralWord],
     reach: KeyReach,
     phase: PairPhase,
-) -> CandidateScan<'a, S>
+) -> CandidateCursorService<'a, S>
 where
     S: TableRead,
 {
@@ -67,7 +65,7 @@ where
                         matched.push(RowNumber::from(row_u32));
                     }
                 }
-                return CandidateScan::OwnedLiteral {
+                return CandidateCursorService::OwnedLiteral {
                     rows: matched,
                     index: Count::from(0),
                     current: [RowNumber::from(0)],
@@ -84,7 +82,7 @@ where
                         }
                     }
                 }
-                return CandidateScan::OwnedLiteral {
+                return CandidateCursorService::OwnedLiteral {
                     rows: matched,
                     index: Count::from(0),
                     current: [RowNumber::from(0)],
@@ -100,7 +98,7 @@ where
         }
         rows.sort_unstable();
         rows.dedup();
-        return CandidateScan::OwnedLiteral {
+        return CandidateCursorService::OwnedLiteral {
             rows,
             index: Count::from(0),
             current: [RowNumber::from(0)],
@@ -127,13 +125,13 @@ where
     if let Some(mut rows) = merged {
         rows.sort_unstable();
         rows.dedup();
-        CandidateScan::OwnedLiteral {
+        CandidateCursorService::OwnedLiteral {
             rows,
             index: Count::from(0),
             current: [RowNumber::from(0)],
         }
     } else {
-        CandidateScan::Literal {
+        CandidateCursorService::Literal {
             rows: single.unwrap_or(&[]),
             index: Count::from(0),
             current: [RowNumber::from(0)],
@@ -151,7 +149,7 @@ fn open_pair_candidates<'a, S>(
     probe_direction: PairDirection,
     reaches: [KeyReach; 2],
     phase: PairPhase,
-) -> Result<CandidateScan<'a, S>, OperatorFault>
+) -> Result<CandidateCursorService<'a, S>, OperatorFault>
 where
     S: TableRead,
 {
@@ -179,7 +177,7 @@ where
         {
             let partner_end =
                 u32::try_from(partner_count).map_err(|_overflow| OperatorFault::ShapeMismatch)?;
-            return Ok(CandidateScan::LinearPair {
+            return Ok(CandidateCursorService::LinearPair {
                 driving_key: driver.column(driving_column),
                 partner_key,
                 partner_len: partner.rows(),
@@ -194,7 +192,7 @@ where
         }
     }
     if partner_reach == KeyReach::FilePieces {
-        return Ok(CandidateScan::MatchingPair {
+        return Ok(CandidateCursorService::MatchingPair {
             driving_key: driver.column(driving_column),
             partner,
             partner_column,
@@ -207,7 +205,7 @@ where
             current: [RowNumber::from(0); 2],
         });
     }
-    Ok(CandidateScan::Pair {
+    Ok(CandidateCursorService::Pair {
         driving_key: driver.column(driving_column),
         partner,
         partner_column,
@@ -298,24 +296,124 @@ where
     None
 }
 
-/// Report the driving direction of a `CandidateScan::Pair`, `MatchingPair`, or `LinearPair`.
-#[cfg(test)]
-pub(super) fn pair_direction<S>(scan: &CandidateScan<'_, S>) -> Option<PairDirection>
-where
-    S: TableRead,
-{
-    match scan {
-        CandidateScan::Pair { direction, .. }
-        | CandidateScan::MatchingPair { direction, .. }
-        | CandidateScan::LinearPair { direction, .. } => Some(*direction),
-        CandidateScan::Literal { .. }
-        | CandidateScan::LinearLiteral { .. }
-        | CandidateScan::OwnedLiteral { .. }
-        | CandidateScan::All { .. } => None,
-    }
+/// Stateful candidate row scanner shared by select execution and tests without requiring callbacks.
+enum CandidateCursorService<'a, S: TableRead> {
+    /// Indexed literal lookup on a single source.
+    Literal {
+        /// Matching row ordinals from the postings index.
+        rows: &'a [RowNumber],
+        /// Next unread position in `rows`.
+        index: Count,
+        /// One-element row tuple yielded by reference.
+        current: [RowNumber; 1],
+    },
+    /// Linear literal scan over a tiny single source without building a postings index.
+    LinearLiteral {
+        /// Column cursor scanned linearly.
+        column: S::Cursor<'a>,
+        /// Required non-null literal key.
+        key: CellWord,
+        /// Next unread row ordinal.
+        row: RowNumber,
+        /// Total row count of the source.
+        len: RowCount,
+        /// One-element row tuple yielded by reference.
+        current: [RowNumber; 1],
+    },
+    /// Merged postings from a multi-key literal membership lookup on a single source.
+    OwnedLiteral {
+        /// Sorted, deduplicated matching row ordinals.
+        rows: Vec<RowNumber>,
+        /// Next unread position in `rows`.
+        index: Count,
+        /// One-element row tuple yielded by reference.
+        current: [RowNumber; 1],
+    },
+    /// Indexed equijoin over two sources.
+    Pair {
+        /// Driving table cursor for the join key column.
+        driving_key: S::Cursor<'a>,
+        /// Partner table queried by key postings.
+        partner: &'a S,
+        /// Key column on the partner side.
+        partner_column: ColumnNumber,
+        /// Driving side order.
+        direction: PairDirection,
+        /// Short-circuit policy for probed joins.
+        probe_mode: ProbeMode,
+        /// Next driving row ordinal to open.
+        driver_row: RowNumber,
+        /// Total number of driving rows.
+        driver_len: RowCount,
+        /// Active partner postings for the current driving row.
+        partner_rows: &'a [RowNumber],
+        /// Next unread position in `partner_rows`.
+        partner_index: Count,
+        /// Two-element row tuple yielded by reference.
+        current: [RowNumber; 2],
+    },
+    /// Piece-routed equijoin over two sources using `partner.matching` into a reusable buffer.
+    MatchingPair {
+        /// Driving table cursor for the join key column.
+        driving_key: S::Cursor<'a>,
+        /// Partner table queried by piece-routable `matching`.
+        partner: &'a S,
+        /// Key column on the partner side.
+        partner_column: ColumnNumber,
+        /// Driving side order.
+        direction: PairDirection,
+        /// Short-circuit policy for probed joins.
+        probe_mode: ProbeMode,
+        /// Next driving row ordinal to open.
+        driver_row: RowNumber,
+        /// Total number of driving rows.
+        driver_len: RowCount,
+        /// Reusable buffer populated by `partner.matching` for the current driving row.
+        partner_rows: Vec<RowNumber>,
+        /// Next unread position in `partner_rows`.
+        partner_index: Count,
+        /// Two-element row tuple yielded by reference.
+        current: [RowNumber; 2],
+    },
+    /// Linear nested-loop equijoin over a tiny partner without building a postings index.
+    LinearPair {
+        /// Driving table cursor for the join key column.
+        driving_key: S::Cursor<'a>,
+        /// Partner table cursor for the join key column.
+        partner_key: S::Cursor<'a>,
+        /// Total number of partner rows.
+        partner_len: RowCount,
+        /// Driving side order.
+        direction: PairDirection,
+        /// Short-circuit policy for probed joins.
+        probe_mode: ProbeMode,
+        /// Next driving row ordinal to open (`driver_row - 1` is active when `partner_row < partner_len`).
+        driver_row: RowNumber,
+        /// Total number of driving rows.
+        driver_len: RowCount,
+        /// Next partner row ordinal to inspect for the active driving row.
+        partner_row: RowNumber,
+        /// Non-null join key of the active driving row.
+        active_key: CellWord,
+        /// Two-element row tuple yielded by reference.
+        current: [RowNumber; 2],
+    },
+    /// Cartesian odometer scan over arbitrary inputs.
+    All {
+        /// Input readers in source order.
+        inputs: &'a [S],
+        /// Iteration order with probed partner placed innermost.
+        order: Vec<Count>,
+        /// Short-circuit policy for probed joins.
+        probe_mode: ProbeMode,
+        /// Current row tuple yielded by reference.
+        current: Vec<RowNumber>,
+        /// Odometer lifecycle state.
+        phase: ScanPhase,
+    },
 }
 
-/// Advance the driving row cursor of a `CandidateScan::Pair` to the next non-empty partner bucket.
+/// Advance the driving row cursor of a `CandidateCursorService::Pair` to the next non-empty partner bucket.
 #[inline]
 fn next_pair_bucket<'a, S>(
     driving_key: &S::Cursor<'a>,
@@ -360,7 +458,7 @@ where
     None
 }
 
-/// Advance the driving row cursor of a `CandidateScan::MatchingPair` to the next non-empty bucket.
+/// Advance the driving row cursor of a `CandidateCursorService::MatchingPair` to the next non-empty bucket.
 #[inline]
 fn fill_matching_bucket<'a, S>(
     driving_key: &S::Cursor<'a>,
@@ -389,16 +487,16 @@ where
     Presence::Absent
 }
 
-/// Advance a `CandidateScan::MatchingPair` to its next matched tuple.
+/// Advance a `CandidateCursorService::MatchingPair` to its next matched tuple.
 #[inline]
 fn next_matching_pair_candidate<'s, S>(
-    scan: &'s mut CandidateScan<'_, S>,
+    scan: &'s mut CandidateCursorService<'_, S>,
     previous_hit: RowHit,
 ) -> Option<&'s [RowNumber]>
 where
     S: TableRead,
 {
-    let CandidateScan::MatchingPair {
+    let CandidateCursorService::MatchingPair {
         driving_key,
         partner,
         partner_column,
@@ -442,20 +540,20 @@ where
     }
 }
 
-/// Advance a `CandidateScan::Pair`, `MatchingPair`, or `LinearPair` to its next matched tuple.
+/// Advance a `CandidateCursorService::Pair`, `MatchingPair`, or `LinearPair` to its next matched tuple.
 #[inline]
 fn next_pair_candidate<'s, S>(
-    scan: &'s mut CandidateScan<'_, S>,
+    scan: &'s mut CandidateCursorService<'_, S>,
     previous_hit: RowHit,
 ) -> Option<&'s [RowNumber]>
 where
     S: TableRead,
 {
-    if matches!(scan, CandidateScan::MatchingPair { .. }) {
+    if matches!(scan, CandidateCursorService::MatchingPair { .. }) {
         return next_matching_pair_candidate(scan, previous_hit);
     }
     match scan {
-        CandidateScan::LinearPair {
+        CandidateCursorService::LinearPair {
             driving_key,
             partner_key,
             partner_len,
@@ -487,7 +585,7 @@ where
                 *partner_row = RowNumber::from(0);
             }
         }
-        CandidateScan::Pair {
+        CandidateCursorService::Pair {
             driving_key,
             partner,
             partner_column,
@@ -524,11 +622,11 @@ where
                 *partner_index = Count::from(0);
             }
         }
-        CandidateScan::MatchingPair { .. }
-        | CandidateScan::Literal { .. }
-        | CandidateScan::LinearLiteral { .. }
-        | CandidateScan::OwnedLiteral { .. }
-        | CandidateScan::All { .. } => None,
+        CandidateCursorService::MatchingPair { .. }
+        | CandidateCursorService::Literal { .. }
+        | CandidateCursorService::LinearLiteral { .. }
+        | CandidateCursorService::OwnedLiteral { .. }
+        | CandidateCursorService::All { .. } => None,
     }
 }
 
@@ -708,7 +806,8 @@ fn or_candidate(expr: &Scalar, source_ordinal: SourceOrdinal) -> Option<ScoredCa
             | Scalar::Test(..)
             | Scalar::RejectedPattern(..)
             | Scalar::Call(..)) => {
-                let scored = leaf.single_source_candidate(source_ordinal)?;
+                let scored =
+                    Option::<ScoredCandidate>::from(SourcePredicate(leaf, source_ordinal))?;
                 let (col, kind) = match leaf {
                     Scalar::Compare(Comparator::Equal, lhs, rhs) => {
                         match (lhs.as_ref(), rhs.as_ref()) {
@@ -801,13 +900,14 @@ impl<Owner: ObservationServicePort> SelectExecutionServicePort for Owner {
 
 /// Choose the highest-selectivity row source across ALL top-level `Scalar::And` conjuncts.
 fn candidates(condition: &Scalar, sources: Count) -> Candidates {
-    let mut conjuncts = Vec::new();
-    condition.flatten_conjuncts(&mut conjuncts);
+    let Conjuncts(conjuncts) = Conjuncts::from(condition);
     match usize::from(sources) {
         1 => {
             let mut best: Option<((u8, u8, u8, usize), Candidates)> = None;
             for conjunct in conjuncts {
-                let Some(scored) = conjunct.single_source_candidate(0.into()) else {
+                let Some(scored) =
+                    Option::<ScoredCandidate>::from(SourcePredicate(conjunct, 0.into()))
+                else {
                     continue;
                 };
                 // Prefer non-File keys first, then Literal over Member, then higher CellKind priority, then fewer Member keys.
@@ -868,7 +968,7 @@ impl<S: TableRead> CandidateInputsServicePort<S> for [S] {
         probe: &ProbeMark,
         reaches: [KeyReach; 2],
         phase: PairPhase,
-    ) -> Result<CandidateScan<'_, S>, OperatorFault> {
+    ) -> Result<impl CandidateCursorServicePort + '_, OperatorFault> {
         let (probe_mode, probe_reversed) = if self.len() == 2
             && let ProbeMark::Probed(index) = probe
         {
@@ -890,7 +990,7 @@ impl<S: TableRead> CandidateInputsServicePort<S> for [S] {
                     if phase == PairPhase::CrossFile
                         || matches!(col.direct_slice(), DirectSlice::Contiguous(_))
                     {
-                        return Ok(CandidateScan::LinearLiteral {
+                        return Ok(CandidateCursorService::LinearLiteral {
                             column: col,
                             key: *key,
                             row: RowNumber::from(0),
@@ -902,13 +1002,13 @@ impl<S: TableRead> CandidateInputsServicePort<S> for [S] {
                 if reaches[0] == KeyReach::FilePieces {
                     let mut rows = Vec::new();
                     source.matching(*column, *key, &mut rows);
-                    return Ok(CandidateScan::OwnedLiteral {
+                    return Ok(CandidateCursorService::OwnedLiteral {
                         rows,
                         index: Count::from(0),
                         current: [RowNumber::from(0)],
                     });
                 }
-                Ok(CandidateScan::Literal {
+                Ok(CandidateCursorService::Literal {
                     rows: source.rows_of(*column, *key).0,
                     index: Count::from(0),
                     current: [RowNumber::from(0)],
@@ -944,7 +1044,7 @@ impl<S: TableRead> CandidateInputsServicePort<S> for [S] {
                 if probe_reversed && let [first, second] = order.as_mut_slice() {
                     std::mem::swap(first, second);
                 }
-                Ok(CandidateScan::All {
+                Ok(CandidateCursorService::All {
                     inputs: self,
                     order,
                     probe_mode,
@@ -956,14 +1056,26 @@ impl<S: TableRead> CandidateInputsServicePort<S> for [S] {
     }
 }
 
-impl<S: TableRead> CandidateCursorServicePort for CandidateScan<'_, S> {
+impl<S: TableRead> CandidateCursorServicePort for CandidateCursorService<'_, S> {
+    #[cfg(test)]
+    fn pair_direction(&self) -> Option<PairDirection> {
+        match self {
+            CandidateCursorService::Pair { direction, .. }
+            | CandidateCursorService::MatchingPair { direction, .. }
+            | CandidateCursorService::LinearPair { direction, .. } => Some(*direction),
+            CandidateCursorService::Literal { .. }
+            | CandidateCursorService::LinearLiteral { .. }
+            | CandidateCursorService::OwnedLiteral { .. }
+            | CandidateCursorService::All { .. } => None,
+        }
+    }
     #[inline]
     fn next_candidate(
         &mut self,
         previous_hit: RowHit,
     ) -> Result<Option<&[RowNumber]>, OperatorFault> {
         match self {
-            CandidateScan::Literal {
+            CandidateCursorService::Literal {
                 rows,
                 index,
                 current,
@@ -976,7 +1088,7 @@ impl<S: TableRead> CandidateCursorServicePort for CandidateScan<'_, S> {
                 current[0] = at;
                 Ok(Some(current.as_slice()))
             }
-            CandidateScan::LinearLiteral {
+            CandidateCursorService::LinearLiteral {
                 column,
                 key,
                 row,
@@ -989,7 +1101,7 @@ impl<S: TableRead> CandidateCursorServicePort for CandidateScan<'_, S> {
                 current[0] = at;
                 Ok(Some(current.as_slice()))
             }
-            CandidateScan::OwnedLiteral {
+            CandidateCursorService::OwnedLiteral {
                 rows,
                 index,
                 current,
@@ -1002,10 +1114,12 @@ impl<S: TableRead> CandidateCursorServicePort for CandidateScan<'_, S> {
                 current[0] = at;
                 Ok(Some(current.as_slice()))
             }
-            CandidateScan::LinearPair { .. }
-            | CandidateScan::Pair { .. }
-            | CandidateScan::MatchingPair { .. } => Ok(next_pair_candidate(self, previous_hit)),
-            CandidateScan::All {
+            CandidateCursorService::LinearPair { .. }
+            | CandidateCursorService::Pair { .. }
+            | CandidateCursorService::MatchingPair { .. } => {
+                Ok(next_pair_candidate(self, previous_hit))
+            }
+            CandidateCursorService::All {
                 inputs,
                 order,
                 probe_mode,
@@ -1016,18 +1130,18 @@ impl<S: TableRead> CandidateCursorServicePort for CandidateScan<'_, S> {
     }
 }
 
-impl SelectionRecipeServicePort for Selection {
-    fn seed_projection(&self, arguments: &SelectArguments) -> Option<SeedProjection<'_>> {
+impl<'a> From<SeedJoin<'a, '_>> for Option<SeedProjection<'a>> {
+    fn from(SeedJoin(selection, arguments): SeedJoin<'a, '_>) -> Self {
         if !matches!(arguments.probe, ProbeMark::Unmarked)
             || !matches!(arguments.count, CountMark::Unmarked)
-            || !self
+            || !selection
                 .values
                 .iter()
                 .all(|value| matches!(value, Scalar::Column(..)))
         {
             return None;
         }
-        let (key, residual) = if let Scalar::And(first, second) = &self.condition {
+        let (key, residual) = if let Scalar::And(first, second) = &selection.condition {
             let one = equality_columns(first)?;
             let two = equality_columns(second)?;
             match (u32::from(one.closure), u32::from(two.closure)) {
@@ -1036,7 +1150,7 @@ impl SelectionRecipeServicePort for Selection {
                 _ => return None,
             }
         } else {
-            let pair = equality_columns(&self.condition)?;
+            let pair = equality_columns(&selection.condition)?;
             if u32::from(pair.closure) != 0 {
                 return None;
             }
@@ -1045,40 +1159,42 @@ impl SelectionRecipeServicePort for Selection {
         Some(SeedProjection {
             key,
             residual,
-            terms: &self.values,
+            terms: &selection.values,
         })
     }
-    fn condition(&self) -> &Scalar {
-        &self.condition
-    }
-    fn matcher(&self) -> Option<&BoundComparison> {
-        crate::compare::service::matcher(&self.condition).or_else(|| {
-            self.values
+}
+
+impl<'a> From<&'a Selection> for Option<&'a BoundComparison> {
+    fn from(selection: &'a Selection) -> Self {
+        crate::compare::service::matcher(&selection.condition).or_else(|| {
+            selection
+                .values
                 .iter()
                 .find_map(crate::compare::service::matcher)
         })
     }
-    fn retain_answers(&mut self, bank: &mut AnswerBank) {
-        crate::compare::service::retain(&mut self.condition, bank);
-        self.values
-            .iter_mut()
-            .for_each(|value| crate::compare::service::retain(value, bank));
-    }
-    fn fork(&self) -> Selection {
+}
+
+/// Fork the resolved expressions while dropping references to another worker's answer slots.
+impl From<&Selection> for Selection {
+    fn from(selection: &Selection) -> Self {
         Selection {
-            admission: self.admission.clone(),
-            candidates: self.candidates.clone(),
-            multiplicity: self.multiplicity,
-            condition: crate::compare::service::fork(&self.condition),
-            values: self
+            admission: selection.admission.clone(),
+            candidates: selection.candidates.clone(),
+            multiplicity: selection.multiplicity,
+            condition: crate::compare::service::fork(&selection.condition),
+            values: selection
                 .values
                 .iter()
                 .map(crate::compare::service::fork)
                 .collect(),
         }
     }
-    fn mapped(&self, column: ColumnNumber) -> Option<ProjectedColumn> {
-        if !self
+}
+
+impl From<ProjectionKey<'_>> for Option<ProjectedColumn> {
+    fn from(ProjectionKey(selection, column): ProjectionKey<'_>) -> Self {
+        if !selection
             .values
             .iter()
             .all(|value| matches!(value, Scalar::Column(..)))
@@ -1088,31 +1204,40 @@ impl SelectionRecipeServicePort for Selection {
         let Ok(index) = usize::try_from(u32::from(column)) else {
             return None;
         };
-        self.values.get(index)?.projected_column()
+        Self::from(selection.values.get(index)?)
     }
 }
 
-impl PredicateTermsServicePort for Scalar {
-    fn flatten_conjuncts<'a>(&'a self, out: &mut Vec<&'a Scalar>) {
-        match self {
-            Scalar::And(left, right) => {
-                left.flatten_conjuncts(out);
-                right.flatten_conjuncts(out);
-            }
-            Scalar::Column(..)
-            | Scalar::Value(..)
-            | Scalar::Compare(..)
-            | Scalar::Or(..)
-            | Scalar::Not(_)
-            | Scalar::Member(..)
-            | Scalar::MemberSet(..)
-            | Scalar::Test(..)
-            | Scalar::RejectedPattern(..)
-            | Scalar::Call(..) => out.push(self),
+/// Collect left-to-right conjunction leaves into a single buffer.
+fn collect_conjuncts<'a>(term: &'a Scalar, out: &mut Vec<&'a Scalar>) {
+    match term {
+        Scalar::And(left, right) => {
+            collect_conjuncts(left, out);
+            collect_conjuncts(right, out);
         }
+        Scalar::Column(..)
+        | Scalar::Value(..)
+        | Scalar::Compare(..)
+        | Scalar::Or(..)
+        | Scalar::Not(_)
+        | Scalar::Member(..)
+        | Scalar::MemberSet(..)
+        | Scalar::Test(..)
+        | Scalar::RejectedPattern(..)
+        | Scalar::Call(..) => out.push(term),
     }
-    fn source_mask(&self) -> Option<SourceMask> {
-        match self {
+}
+impl<'a> From<&'a Scalar> for Conjuncts<'a> {
+    fn from(term: &'a Scalar) -> Self {
+        let mut out = Vec::new();
+        collect_conjuncts(term, &mut out);
+        Self(out)
+    }
+}
+
+impl From<&Scalar> for Option<SourceMask> {
+    fn from(term: &Scalar) -> Self {
+        match term {
             Scalar::Column(source, _, _) => {
                 let idx = usize::from(*source);
                 (idx < 64).then(|| SourceMask(1_u64 << idx))
@@ -1120,51 +1245,53 @@ impl PredicateTermsServicePort for Scalar {
             Scalar::Value(..) => Some(SourceMask(0)),
             Scalar::Compare(_, left, right)
             | Scalar::And(left, right)
-            | Scalar::Or(left, right) => {
-                Some(SourceMask(left.source_mask()?.0 | right.source_mask()?.0))
-            }
+            | Scalar::Or(left, right) => Some(SourceMask(
+                Self::from(left.as_ref())?.0 | Self::from(right.as_ref())?.0,
+            )),
             Scalar::Not(inner) | Scalar::Test(_, inner, _) | Scalar::MemberSet(inner, ..) => {
-                inner.source_mask()
+                Self::from(inner.as_ref())
             }
             Scalar::Member(inner, items, _) => {
-                let mut mask = inner.source_mask()?.0;
+                let mut mask = Self::from(inner.as_ref())?.0;
                 for item in items {
-                    mask |= item.source_mask()?.0;
+                    mask |= Self::from(item)?.0;
                 }
                 Some(SourceMask(mask))
             }
             Scalar::Call(_, items) | Scalar::RejectedPattern(_, _, items) => {
                 let mut mask = 0_u64;
                 for item in items {
-                    mask |= item.source_mask()?.0;
+                    mask |= Self::from(item)?.0;
                 }
                 Some(SourceMask(mask))
             }
         }
     }
-    fn has_fallible(&self) -> Fallibility {
-        let fallible = match self {
+}
+impl From<&Scalar> for Fallibility {
+    fn from(term: &Scalar) -> Self {
+        let fallible = match term {
             Scalar::RejectedPattern(..) => true,
             Scalar::Call(function, items) => {
                 *function == Function::Matches
                     || items
                         .iter()
-                        .any(|item| item.has_fallible() == Fallibility::Fallible)
+                        .any(|item| Self::from(item) == Fallibility::Fallible)
             }
             Scalar::Compare(_, left, right)
             | Scalar::And(left, right)
             | Scalar::Or(left, right) => {
-                left.has_fallible() == Fallibility::Fallible
-                    || right.has_fallible() == Fallibility::Fallible
+                Self::from(left.as_ref()) == Fallibility::Fallible
+                    || Self::from(right.as_ref()) == Fallibility::Fallible
             }
             Scalar::Not(inner) | Scalar::Test(_, inner, _) | Scalar::MemberSet(inner, ..) => {
-                inner.has_fallible() == Fallibility::Fallible
+                Self::from(inner.as_ref()) == Fallibility::Fallible
             }
             Scalar::Member(inner, items, _) => {
-                inner.has_fallible() == Fallibility::Fallible
+                Self::from(inner.as_ref()) == Fallibility::Fallible
                     || items
                         .iter()
-                        .any(|item| item.has_fallible() == Fallibility::Fallible)
+                        .any(|item| Self::from(item) == Fallibility::Fallible)
             }
             Scalar::Column(..) | Scalar::Value(..) => false,
         };
@@ -1174,17 +1301,17 @@ impl PredicateTermsServicePort for Scalar {
             Fallibility::Pure
         }
     }
-    fn column_symbol_constraint(
-        &self,
-        source_ordinal: SourceOrdinal,
-        column: ColumnNumber,
-    ) -> ColumnWordsMatch {
+}
+impl From<ColumnPredicate<'_>> for ColumnWordsMatch {
+    fn from(ColumnPredicate(term, source_ordinal, column): ColumnPredicate<'_>) -> Self {
         let mut scratch = Vec::new();
-        column_member_words(self, source_ordinal, column, &mut scratch)
+        column_member_words(term, source_ordinal, column, &mut scratch)
     }
-    fn single_source_candidate(&self, source_ordinal: SourceOrdinal) -> Option<ScoredCandidate> {
-        match self {
-            Scalar::Or(..) => or_candidate(self, source_ordinal),
+}
+impl From<SourcePredicate<'_>> for Option<ScoredCandidate> {
+    fn from(SourcePredicate(term, source_ordinal): SourcePredicate<'_>) -> Self {
+        match term {
+            Scalar::Or(..) => or_candidate(term, source_ordinal),
             Scalar::Compare(Comparator::Equal, lhs, rhs) => {
                 for (first, second) in [(lhs.as_ref(), rhs.as_ref()), (rhs.as_ref(), lhs.as_ref())]
                 {
@@ -1274,8 +1401,10 @@ impl PredicateTermsServicePort for Scalar {
             | Scalar::Call(..) => None,
         }
     }
-    fn projected_column(&self) -> Option<ProjectedColumn> {
-        if let Scalar::Column(source, column, _) = self {
+}
+impl From<&Scalar> for Option<ProjectedColumn> {
+    fn from(term: &Scalar) -> Self {
+        if let Scalar::Column(source, column, _) = term {
             Some(ProjectedColumn {
                 source: *source,
                 column: *column,
@@ -1284,15 +1413,12 @@ impl PredicateTermsServicePort for Scalar {
             None
         }
     }
-    fn required_column_words(
-        &self,
-        source_ordinal: SourceOrdinal,
-        column: ColumnNumber,
-    ) -> Option<Vec<LiteralWord>> {
+}
+impl From<ColumnPredicate<'_>> for Option<Vec<LiteralWord>> {
+    fn from(ColumnPredicate(term, source_ordinal, column): ColumnPredicate<'_>) -> Self {
         let mut allowed: Option<Vec<LiteralWord>> = None;
         let mut scratch = Vec::new();
-        let mut conjuncts = Vec::new();
-        self.flatten_conjuncts(&mut conjuncts);
+        let Conjuncts(conjuncts) = Conjuncts::from(term);
         for conjunct in conjuncts {
             scratch.clear();
             if column_member_words(conjunct, source_ordinal, column, &mut scratch)

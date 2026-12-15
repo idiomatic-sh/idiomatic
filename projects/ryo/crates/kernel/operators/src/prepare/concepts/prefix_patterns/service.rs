@@ -4,7 +4,7 @@ use super::schema::{Conjunct, PatternSelection};
 use super::schema::{MergedRel, ResolvedInputChain};
 use crate::compare::types::{Comparator, LiteralWord, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort as _;
+use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
@@ -421,8 +421,7 @@ impl<I: Instruments, W: LookupServicePort> PrefixPatternsServicePort
             }
             let mut next = prev.clone();
             next.mode = PrefixMaterializeMode::Direct;
-            let mut conjuncts = Vec::new();
-            selection.condition.flatten_conjuncts(&mut conjuncts);
+            let Conjuncts(conjuncts) = Conjuncts::from(&selection.condition);
             let has_filter = conjuncts
                 .iter()
                 .any(|conjunct| !matches!(conjunct, Scalar::Value(..)));

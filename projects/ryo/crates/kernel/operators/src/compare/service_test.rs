@@ -8,12 +8,13 @@ use super::service::{DYNAMIC_PATTERN_CACHE_CAP, MembershipHit, symbol_set_contai
 use super::types::{AnswerBank, BoundComparison, PredicateOutcome};
 use crate::compare::concepts::binding::interface::BindingServicePort as _;
 use crate::compare::concepts::binding::schema::{SelectBindStep, SelectBinder};
-use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
+use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::compare::types::{
     ExpressionColumn, ExpressionPair, FunctionCall, LiteralText, LiteralWord, PlanConstant,
     PlanExpression, PlanNumber, Scalar, SourceAlias, SymbolSet, WholeNumber,
 };
+use crate::kernels::service::KernelsService;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
@@ -38,6 +39,40 @@ use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[test]
+fn the_text_writer_rejects_glob_any_with_valid_text_operands() {
+    check(&super::factory::new(
+        FunctionItems,
+        crate::builder::globs(&Off),
+        Off,
+    ));
+}
+
+fn check(service: &(impl ScalarDispatchServicePort + CompareServicePort)) {
+    let inputs = [b"alpha".as_slice().into(), b"a*".as_slice().into()];
+    assert_eq!(
+        service.write(Function::GlobAny, &inputs).unwrap_err(),
+        OperatorFault::WrongBinding
+    );
+    assert_eq!(
+        service.write(Function::Concat, &inputs).unwrap().0,
+        b"alphaa*"
+    );
+    let bound = service
+        .bind(Function::GlobAny, inputs[1])
+        .expect("the same glob is valid as a predicate");
+    assert_eq!(service.holds(&bound, inputs[0]), Holds);
+    assert_eq!(service.holds(&bound, b"beta".as_slice().into()), Fails);
+    assert_eq!(
+        service.bind(Function::Concat, inputs[1]).unwrap_err(),
+        OperatorFault::WrongTest
+    );
+    let patterns = ["a*".to_owned().into(), "b*".to_owned().into()];
+    let list = service.bind_globs(&patterns).expect("two alternatives");
+    assert_eq!(service.holds(&list, b"beta".as_slice().into()), Holds);
+    assert_eq!(service.holds(&list, b"delta".as_slice().into()), Fails);
+}
 
 #[test]
 fn text_maker_refused_as_a_test() {
@@ -220,7 +255,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
         glob_calls: Arc::clone(&glob_calls),
     };
     let prepare = crate::prepare::factory::new(
-        crate::kernels::service::KernelsService::new(
+        KernelsService::new(
             &crate::operator_catalog::factory::new(OperatorItems, Off),
             counting,
             ryo_symbols::factory::new(Off),

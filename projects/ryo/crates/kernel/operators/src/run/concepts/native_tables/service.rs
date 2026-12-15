@@ -4,7 +4,7 @@ use super::schema::Projection;
 use crate::compare::types::{LiteralWord, Scalar};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::OpenFileBytes;
-use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort as _;
+use crate::operator_catalog::concepts::select_execution::schema::ColumnPredicate;
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -229,7 +229,7 @@ where
         condition,
         max_bucket_rows,
     } = scan;
-    if condition.has_fallible() == Fallibility::Fallible {
+    if Fallibility::from(condition) == Fallibility::Fallible {
         return Ok(BucketMaterialize::Declined);
     }
     let target_physical: ColumnNumber = match projection.form {
@@ -254,7 +254,9 @@ where
     let Some(logical_column) = logical_column else {
         return Ok(BucketMaterialize::Declined);
     };
-    let Some(required) = condition.required_column_words(source_ordinal, logical_column) else {
+    let Some(required) =
+        Option::<Vec<_>>::from(ColumnPredicate(condition, source_ordinal, logical_column))
+    else {
         return Ok(BucketMaterialize::Declined);
     };
     let Some(slices) = bucket_slices(inputs, resources, projection.form, extent, &required)? else {

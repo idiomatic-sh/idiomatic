@@ -36,7 +36,6 @@ use crate::kernels::concepts::select_uniqueness::{
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
-use crate::operator_catalog::concepts::selection_recipe::interface::SelectionRecipeServicePort as _;
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
@@ -1728,7 +1727,7 @@ where
     ) -> Result<PairPartner<'r, Store>, OperatorFault> {
         let kept_ord = self.order.kept_ordinal(partner);
         let owner = self.run.node;
-        let condition = select.condition();
+        let condition = &select.condition;
         let partner_slot = &self.run.frame_slots[1];
         let native = if state.pair_probe.is_none() {
             crate::run::concepts::native_keyed::service::partner(
@@ -1844,7 +1843,7 @@ where
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault> {
         let owner = self.run.node;
-        let condition = select.condition();
+        let condition = &select.condition;
         let partner = self.order.choose_pair_partner(
             self.run.program,
             node,
@@ -1966,7 +1965,7 @@ where
             let (source, bucket_col) = match self.native.select_bucket(
                 self.run,
                 0.into(),
-                select.condition().into(),
+                (&select.condition).into(),
                 &slot,
             )? {
                 BucketedScan::Matched(bucketed) => (bucketed.reader, Some(bucketed.column)),

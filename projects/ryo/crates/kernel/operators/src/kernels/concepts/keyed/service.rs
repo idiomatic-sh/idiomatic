@@ -11,10 +11,11 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort as _;
 use crate::operands::types::{CountMark, FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
+use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::collections::operators::union::types::{UnionColumns, UnionSource};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::selection_recipe::interface::SelectionRecipeServicePort as _;
+use crate::operator_catalog::concepts::select_execution::schema::ProjectionKey;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{AntijoinArguments, OperatorCall};
 use crate::prepare::types::PreparedNode;
@@ -49,7 +50,7 @@ fn form<'a>(
                 })
                 && !matches!(node.producers.as_slice(), [Producer::Node(first), Producer::Node(other)] if first == other) =>
         {
-            let term = bound.mapped(column)?;
+            let term = Option::<ProjectedColumn>::from(ProjectionKey(bound,column))?;
             if let ProbeMark::Probed(probed) = arguments.probe
                 && term.source == probed
             {

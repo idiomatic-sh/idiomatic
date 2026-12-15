@@ -25,7 +25,6 @@ use crate::compare::types::{
     SourceAlias,
 };
 use crate::operands::types::{ProbeMark, RowCondition, SelectedColumns};
-use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort as _;
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::{InvalidPatternFault, NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::SelectArguments;
@@ -542,7 +541,7 @@ fn fold_chain(leaves: Vec<Scalar>, chain: FoldChain) -> Scalar {
 
     let all_pure = leaves
         .iter()
-        .all(|leaf| leaf.has_fallible() == Fallibility::Pure);
+        .all(|leaf| Fallibility::from(leaf) == Fallibility::Pure);
     let mut buckets: Vec<FoldBucket> = Vec::new();
     let mut leaf_bucket: Vec<Option<Count>> = Vec::new();
     if all_pure {

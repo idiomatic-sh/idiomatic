@@ -4,7 +4,9 @@ use super::interface::SelectOrderServicePort;
 use crate::compare::types::Scalar;
 use crate::kernels::types::BoundCondition;
 use crate::operands::types::{FileDomain, ProbeMark};
-use crate::operator_catalog::concepts::predicate_terms::interface::PredicateTermsServicePort as _;
+use crate::operator_catalog::concepts::select_execution::schema::{
+    Conjuncts, ScoredCandidate, SourcePredicate,
+};
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{
     BoundNode, BoundSource, FaultRisk, MultiplicityBlindness, NodeProfile, PreparedProgram,
@@ -120,11 +122,10 @@ fn is_tree_producer(
 
 /// Check whether `condition` contains a single-source indexable literal/member constraint on `ordinal`.
 fn has_bucket_filter(condition: &Scalar, ordinal: SourceOrdinal) -> BucketFilter {
-    let mut conjuncts = Vec::new();
-    condition.flatten_conjuncts(&mut conjuncts);
+    let Conjuncts(conjuncts) = Conjuncts::from(condition);
     if conjuncts
         .into_iter()
-        .any(|conj| conj.single_source_candidate(ordinal).is_some())
+        .any(|conj| Option::<ScoredCandidate>::from(SourcePredicate(conj, ordinal)).is_some())
     {
         BucketFilter::Present
     } else {
