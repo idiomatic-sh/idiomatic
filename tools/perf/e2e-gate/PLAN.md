@@ -1394,7 +1394,7 @@ On the installed TM 0.1.6, a clean render of the [six example selections](specs/
 | Controls | Removing any of the four relation source roles failed. A wrong registration in a second provider failed only there. An engine-only fixture required an oracle without adding a provider implementation. The rendered reader, factory, runner and test compiled against stand-ins. Changing the expected answer or breaking the selected implementation failed the same Rust test. |
 | Existing providers | The [inventory](specs/inventory.md) records **15,043 findings and 52 suppressions** on unchanged production sources. There are 143 missing factories now reported by the relation-specific role. They were already counted under the general constructor. The net increase is 90 missing local oracle modules. A missing module does not establish whether expected rows exist elsewhere. |
 | Review and CI | Opus caught inconsistent expected row shapes. Both suites now consume the same nested reading. Checks for #847–850 were still running at 03:08 UTC. |
-| Remaining | A new provider still owes its dependencies, author-supplied domain logic, README example, real inputs, independent references and seven replay selections. Prove the production integration. Resolve the [workflow selection gap](TASTEMAKER.md#improvements-after-ryo) before relying on one command for every family. |
+| Remaining | A new provider still owes its dependencies, author-supplied domain logic, README example, real inputs, independent references and seven replay selections. Prove the production integration. Resolve the [workflow selection gap](TASTEMAKER.md#tm-tool-bugs) before relying on one command for every family. |
 
 
 ### Shared checker formatting · 2026-12-14
@@ -1533,7 +1533,7 @@ The [TOML change](https://github.com/idiomatic-sh/idiomatic/pull/834) reduced th
 
 ### Hosted Tastemaker 0.1.6
 
-The [release](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.6) completed. The Linux ARM64 archive matched both the GitHub digest and the published checksums. The installed CLI and all nine tool pins agree. The installer reads the root pin. The [collision reproduction](TASTEMAKER.md#bugs-to-fix-immediately) now rejects both competing writers before creating any files.
+The [release](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.6) completed. The Linux ARM64 archive matched both the GitHub digest and the published checksums. The installed CLI and all nine tool pins agree. The installer reads the root pin. The [collision reproduction](TASTEMAKER.md#tm-tool-bugs) now rejects both competing writers before creating any files.
 
 Fresh validation passed in the root (314 definitions), Ryo (374), Asymptote and Tastemaker (341 each) and the five examples (80 combined). These counts include shared definitions across workspaces.
 
