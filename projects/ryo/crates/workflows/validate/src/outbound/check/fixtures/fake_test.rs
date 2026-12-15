@@ -1,6 +1,5 @@
 //! The `check` port's fake runs the port's contract.
 use super::super::super::interface::CheckOutboundPort as _;
-use super::super::contract;
 use super::{CheckFake, LocatePolicy};
 use ryo_ryoql::{
     Attribution, ByteOffset, Check as _, QueryOrigin, QueryRequest, QuerySourceId, QuerySpan,
@@ -10,7 +9,7 @@ use std::panic::AssertUnwindSafe;
 
 #[test]
 fn passes_contract() {
-    contract::check(&CheckFake::in_memory());
+    crate::outbound::check::fixtures::contract::check(&CheckFake::in_memory());
 }
 
 #[test]

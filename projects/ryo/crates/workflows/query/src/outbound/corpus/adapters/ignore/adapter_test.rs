@@ -6,7 +6,6 @@ use super::types::{ObservedEntriesCache, ReadStability};
 use crate::outbound::corpus::constants::MAX_READ_FILE_BYTES;
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::factory as corpus_factory;
-use crate::outbound::corpus::fixtures::contract;
 use crate::outbound::corpus::fixtures::fake::NoopInstruments;
 use crate::outbound::corpus::interface::CorpusOutboundPort as _;
 use crate::outbound::corpus::types::{
@@ -53,7 +52,7 @@ fn passes_contract() {
         ObservedEntriesCache::default(),
         NoopInstruments,
     );
-    contract::check(&adapter);
+    crate::outbound::corpus::fixtures::contract::check(&adapter);
     #[cfg(unix)]
     {
         let path = FilePath::from("a/one.rs".to_owned());
@@ -74,7 +73,7 @@ fn passes_contract() {
         SkippedDirectories::default(),
         NoopInstruments,
     );
-    contract::check(&via_factory);
+    crate::outbound::corpus::fixtures::contract::check(&via_factory);
 }
 
 #[test]

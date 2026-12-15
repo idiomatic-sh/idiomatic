@@ -5,7 +5,6 @@ use super::writer;
 use crate::outbound::cache::constants::MAX_KEPT_SCOPES;
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::factory as cache_factory;
-use crate::outbound::cache::fixtures::contract;
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
 use crate::outbound::cache::interface::CacheOutboundPort as _;
 use crate::outbound::cache::types::{
@@ -54,7 +53,7 @@ fn passes_contract_and_retaining_suite() {
         build: CacheBuild::Explicit(BuildIdentity::from("contract-build")),
     };
     let adapter = super::factory::new(location, NoopInstruments);
-    contract::check(&adapter);
+    crate::outbound::cache::fixtures::contract::check(&adapter);
 
     let dir_two = tempfile::tempdir().expect("second tempdir created");
     let location_two = CacheLocation {
@@ -62,7 +61,7 @@ fn passes_contract_and_retaining_suite() {
         build: CacheBuild::Explicit(BuildIdentity::from("contract-build")),
     };
     let built = cache_factory::file(location_two, NoopInstruments);
-    contract::check_retaining(&built);
+    crate::outbound::cache::fixtures::contract::check_retaining(&built);
 }
 
 #[test]

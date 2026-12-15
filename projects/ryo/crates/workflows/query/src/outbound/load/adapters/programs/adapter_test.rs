@@ -15,7 +15,7 @@ use crate::outbound::cache::fixtures::fake::NoopInstruments;
 use crate::outbound::load::adapters::programs::types::PostcardEnvelope;
 use crate::outbound::load::factory as load_factory;
 use crate::outbound::load::factory::PackFormat;
-use crate::outbound::load::fixtures::{contract, fake, queries};
+use crate::outbound::load::fixtures::{fake, queries};
 use crate::outbound::load::interface::LoadOutboundPort as _;
 use crate::outbound::load::types::{
     LoadGroup, LoadGroups, LoadOutcome, LoadPack, LoadPoint, LoadRule, PackBuild,
@@ -276,10 +276,10 @@ fn group_outcome_count(recorder: &Recorder, outcome: LoadOutcome) -> u64 {
 #[test]
 fn passes_contract() {
     let adapter = super::factory::new(MockLoad::default(), (), NoopInstruments);
-    contract::check(&adapter);
+    crate::outbound::load::fixtures::contract::check(&adapter);
 
     let built = load_factory::programs(MockLoad::default(), NoopInstruments);
-    contract::check(&built);
+    crate::outbound::load::fixtures::contract::check(&built);
 
     let dir = tempfile::tempdir().expect("tempdir");
     let cached = load_factory::programs_with_blake3_cache(
@@ -292,7 +292,7 @@ fn passes_contract() {
         }),
         NoopInstruments,
     );
-    contract::check(&cached);
+    crate::outbound::load::fixtures::contract::check(&cached);
 }
 
 #[test]

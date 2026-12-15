@@ -1,6 +1,5 @@
 //! The `judge` port's fake runs the port's contract.
 use super::super::super::interface::JudgeOutboundPort as _;
-use super::super::contract;
 use super::JudgeFake;
 use ryo_plan::lower::errors::PlanError;
 use ryo_relations::description::types::KindVocabularies;
@@ -9,7 +8,7 @@ use std::panic::AssertUnwindSafe;
 
 #[test]
 fn passes_contract() {
-    contract::check(&JudgeFake::in_memory());
+    crate::outbound::judge::fixtures::contract::check(&JudgeFake::in_memory());
 }
 
 #[test]
