@@ -95,12 +95,17 @@ fn subject(scenario: Input) -> Value {
     }
 }
 
-/// Standard hashes match Rust text hashing. Rebinding retains the first position.
-fn check(service: &impl KeySlotsServicePort) {
+/// Compute the map key independently using the standard library.
+fn standard_hash(text: &str) -> KeyId {
     use std::hash::{DefaultHasher, Hash as _, Hasher as _};
     let mut hash = DefaultHasher::new();
-    "server".hash(&mut hash);
-    let id = KeyId(hash.finish());
+    text.hash(&mut hash);
+    KeyId(hash.finish())
+}
+
+/// Standard hashes match Rust text hashing. Rebinding retains the first position.
+fn check(service: &impl KeySlotsServicePort) {
+    let id = standard_hash("server");
     assert_eq!(
         service.hashed(KeyDigestKind::Standard, KeyText("server")),
         id
@@ -125,13 +130,10 @@ fn check(service: &impl KeySlotsServicePort) {
             child: Child::Value,
         },
     )]);
+    let slot = KeySlot { key, child: None };
+    let replacement = Position::from(8_u32);
     assert_ne!(map, expected);
-    service.put(
-        &mut map,
-        KeySlot { key, child: None },
-        Position::from(8_u32),
-        Child::Value,
-    );
+    service.put(&mut map, slot, replacement, Child::Value);
     assert_eq!(map, expected);
 }
 
