@@ -1,10 +1,10 @@
 //! Verify demanded node evaluation helpers and step counts.
-use super::service;
-use super::service::{node_lifetime, output_rows};
+use super::service::node_lifetime;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
 use crate::prepare::service as preparing;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
+use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
 use crate::run::interface::FrameAccess as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
@@ -38,12 +38,14 @@ fn evaluates_demanded_node_and_records_step_counts() {
         ),
         StepScope::CrossFile
     );
-    let _recipe = service::cached_recipe(work.worker.frame_mut(), work.node, bound);
-    assert_eq!(
-        usize::from(output_rows(work.worker.frame(), &NodeTable::Empty)),
-        0
-    );
-    service::release_temporaries(work.worker.frame_mut(), 0.into());
+    let frame = work.worker.frame_mut();
+    let _recipe = frame
+        .store
+        .cached_recipe(&mut frame.scratch, work.node, bound);
+    assert_eq!(usize::from(frame.store.output_rows(&NodeTable::Empty)), 0);
+    frame
+        .store
+        .release_temporaries(&mut frame.scratch, 0.into());
     work.worker
         .run(&work.plan, work.node, &mut work.input, &mut work.context)
         .expect("evaluation succeeds");

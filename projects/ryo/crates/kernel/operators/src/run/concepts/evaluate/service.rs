@@ -1,9 +1,12 @@
 //! Worker recipe caching and installation of completed results.
 use super::interface::EvaluateServicePort;
+use super::interface::WorkerRecipeServicePort;
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, RecipeScope};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
 use crate::run::concepts::inputs::service as inputs;
+use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
+use crate::run::types::WorkerStorage;
 use crate::run::types::{
     FileBuffers, FrameColoring, NodeTable, RunPhase, SlotReplacement, TableHandle, WriterSlot,
 };
@@ -95,99 +98,6 @@ pub(crate) fn node_lifetime(bound: &BoundNode, phase: &RunPhase<'_>) -> StepScop
     }
 }
 
-/// Return a cached shared or worker-local step recipe if already prepared, ensuring the output shape exists.
-pub(crate) fn cached_recipe<S>(
-    buffers: &mut FileBuffers<S>,
-    id: PlanNodeId,
-    node: &BoundNode,
-) -> Option<Arc<PreparedStep>>
-where
-    S: Tables,
-{
-    let state = &mut buffers.scratch;
-    let ordinal = crate::prepare::concepts::demands::service::plan_index(id).0;
-    let found = if let Some(shared) = &node.binding
-        && shared.as_ref().as_ref().scope == RecipeScope::Graph
-    {
-        Some(Arc::clone(shared))
-    } else {
-        state
-            .steps
-            .get(ordinal)
-            .and_then(Option::as_ref)
-            .map(Arc::clone)
-    };
-    if found.is_some() {
-        let _slot = crate::run::concepts::writers::service::ensure_output_slot(
-            &mut buffers.store,
-            state,
-            WriterSlot::Output(id),
-            &node.shape,
-        );
-    }
-    found
-}
-
-/// Store a freshly prepared worker-local step recipe and ensure its output shape is prepared.
-pub(crate) fn store_recipe<S>(
-    buffers: &mut FileBuffers<S>,
-    id: PlanNodeId,
-    node: &BoundNode,
-    mut step: PreparedStep,
-) -> Result<Arc<PreparedStep>, OperatorFault>
-where
-    S: Tables,
-{
-    let state = &mut buffers.scratch;
-    let ordinal = crate::prepare::concepts::demands::service::plan_index(id).0;
-    if let BoundOperation::Select(selection) = &mut step.as_mut().data {
-        crate::operator_catalog::concepts::select_execution::service::retain_answers(
-            selection,
-            &mut state.answers,
-        );
-    }
-    if state.steps.len() <= ordinal {
-        state.steps.resize_with(ordinal + 1, || None);
-    }
-    let Some(slot) = state.steps.get_mut(ordinal) else {
-        return Err(OperatorFault::NotRun);
-    };
-    let bound = Arc::new(step);
-    *slot = Some(Arc::clone(&bound));
-    let _slot = crate::run::concepts::writers::service::ensure_output_slot(
-        &mut buffers.store,
-        state,
-        WriterSlot::Output(id),
-        &node.shape,
-    );
-    Ok(bound)
-}
-
-/// Count rows produced by an evaluation output before publishing it into the frame.
-pub(crate) fn output_rows<S>(
-    buffers: &FileBuffers<S>,
-    output: &NodeTable<TableHandle<S::Table>>,
-) -> RowCount
-where
-    S: Tables,
-{
-    match output {
-        NodeTable::Materialized(value) => buffers.store.read(value.as_ref()).rows(),
-        NodeTable::Absent | NodeTable::Empty => 0.into(),
-    }
-}
-
-/// Release temporary tables accumulated since `mark`.
-pub(crate) fn release_temporaries<S>(buffers: &mut FileBuffers<S>, mark: Count)
-where
-    S: Tables,
-{
-    let state = &mut buffers.scratch;
-    for owned in state.temporaries.drain(usize::from(mark)..) {
-        buffers.store.release(owned);
-    }
-}
-
 /// Replace one file-local frame entry at physical `slot` and record it in `dirty` at most once per file.
 pub(in crate::run) fn replace_frame<S>(
     store: &mut S,
@@ -270,5 +180,71 @@ where
             SlotReplacement::Overwritten
         }
         None | Some(NodeTable::Absent) => SlotReplacement::FirstWrite,
+    }
+}
+
+impl<S: Tables> WorkerRecipeServicePort for S {
+    fn cached_recipe(
+        &mut self,
+        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
+        id: PlanNodeId,
+        node: &BoundNode,
+    ) -> Option<Arc<PreparedStep>> {
+        let ordinal = crate::prepare::concepts::demands::service::plan_index(id).0;
+        let found = if let Some(shared) = &node.binding
+            && shared.as_ref().as_ref().scope == RecipeScope::Graph
+        {
+            Some(Arc::clone(shared))
+        } else {
+            state
+                .steps
+                .get(ordinal)
+                .and_then(Option::as_ref)
+                .map(Arc::clone)
+        };
+        if found.is_some() {
+            let _slot = self.ensure_output_slot(state, WriterSlot::Output(id), &node.shape);
+        }
+        found
+    }
+    fn store_recipe(
+        &mut self,
+        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
+        id: PlanNodeId,
+        node: &BoundNode,
+        mut step: PreparedStep,
+    ) -> Result<Arc<PreparedStep>, OperatorFault> {
+        let ordinal = crate::prepare::concepts::demands::service::plan_index(id).0;
+        if let BoundOperation::Select(selection) = &mut step.as_mut().data {
+            crate::operator_catalog::concepts::select_execution::service::retain_answers(
+                selection,
+                &mut state.answers,
+            );
+        }
+        if state.steps.len() <= ordinal {
+            state.steps.resize_with(ordinal + 1, || None);
+        }
+        let Some(slot) = state.steps.get_mut(ordinal) else {
+            return Err(OperatorFault::NotRun);
+        };
+        let bound = Arc::new(step);
+        *slot = Some(Arc::clone(&bound));
+        let _slot = self.ensure_output_slot(state, WriterSlot::Output(id), &node.shape);
+        Ok(bound)
+    }
+    fn output_rows(&self, output: &NodeTable<TableHandle<Self::Table>>) -> RowCount {
+        match output {
+            NodeTable::Materialized(value) => self.read(value.as_ref()).rows(),
+            NodeTable::Absent | NodeTable::Empty => 0.into(),
+        }
+    }
+    fn release_temporaries(
+        &mut self,
+        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
+        mark: Count,
+    ) {
+        for owned in state.temporaries.drain(usize::from(mark)..) {
+            self.release(owned);
+        }
     }
 }

@@ -7,6 +7,7 @@ use crate::prepare::types::{BoundSource, Demand, PreparedProgram, Producer, Tree
 use crate::run::concepts::native_tables::interface::NativeTablesServicePort;
 use crate::run::concepts::native_tables::schema::Projection;
 use crate::run::concepts::resources::interface::Resources;
+use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::interface::PlanInputs;
 use crate::run::schema::{FactSource, ResolvedInput};
 use crate::run::types::WorkerStorage;
@@ -366,7 +367,9 @@ where
             let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
                 return Err(OperatorFault::MissingInput);
             };
-            crate::run::concepts::writers::service::empty_source(run.buffers, producer, shape)?
+            run.buffers
+                .store
+                .empty_source(&mut run.buffers.scratch, producer, shape)?
         }
     };
     let reader = read_held(&run.buffers.store, slot, result)?;

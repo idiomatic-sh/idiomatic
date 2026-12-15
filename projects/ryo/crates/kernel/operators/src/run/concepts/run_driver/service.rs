@@ -8,9 +8,8 @@ use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{Consumers, EmissionMode, PreparedProgram};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
-use crate::run::concepts::evaluate::service::{
-    bound_node, cached_recipe, node_lifetime, output_rows, release_temporaries, store_recipe,
-};
+use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
+use crate::run::concepts::evaluate::service::{bound_node, node_lifetime};
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::inputs::service::{
     fill_and_read_fact, lent_relation, read_filled_fact, read_held,
@@ -256,7 +255,11 @@ macro_rules! evaluate_demanded {
             } else {
                 None
             };
-            let step = if let Some(found) = cached_recipe($buffers, $node, bound) {
+            let step = if let Some(found) =
+                $buffers
+                    .store
+                    .cached_recipe(&mut $buffers.scratch, $node, bound)
+            {
                 found
             } else {
                 let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
@@ -267,7 +270,9 @@ macro_rules! evaluate_demanded {
                     $inputs.kind_words(),
                     $resources.symbols(),
                 )?;
-                store_recipe($buffers, $node, bound, built)?
+                $buffers
+                    .store
+                    .store_recipe(&mut $buffers.scratch, $node, bound, built)?
             };
             let kernel_start = $self.instruments.enter(
                 crate::run::types::OperatorsPoint::Kernel(step.as_ref().as_ref().name).into(),
@@ -283,7 +288,7 @@ macro_rules! evaluate_demanded {
                 output: NodeTable::Absent,
             };
             let result = K::new(&$self.kernels, $self, $inputs, $resources).kernel(&step, run);
-            let rows_out = output_rows($buffers, &result.output);
+            let rows_out = $buffers.store.output_rows(&result.output);
             $self.instruments.leave(
                 kernel_start,
                 &[
@@ -304,7 +309,9 @@ macro_rules! evaluate_demanded {
             $buffers.counted($node);
             Ok(())
         })();
-        release_temporaries($buffers, mark);
+        $buffers
+            .store
+            .release_temporaries(&mut $buffers.scratch, mark);
         if evaluated && excluded.is_none() && outcome.is_ok() {
             let phase = $inputs.phase();
             release_single_consumers($program, $node, &phase, $buffers);

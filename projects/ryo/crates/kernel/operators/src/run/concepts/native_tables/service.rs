@@ -8,6 +8,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::TreeForm;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::types::OpenFileBytes;
+use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::interface::PlanInputs;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent, TextCarriage};
@@ -379,8 +380,8 @@ where
     } = projection;
     let width = usize::from(validate_projection(projection)?);
     let tree = inputs.tree();
-    let mut out = crate::run::concepts::writers::service::temporary_writer(
-        buffers,
+    let mut out = buffers.store.temporary_writer(
+        &mut buffers.scratch,
         writer,
         shape,
         positions.len().into(),

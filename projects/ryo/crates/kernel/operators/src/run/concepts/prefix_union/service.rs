@@ -15,7 +15,7 @@ use crate::run::concepts::prefix_materialize::types::{
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::writers::service as writers;
+use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable, PrefixPassInput, WriterSlot};
 use crate::steps::types::RelationInput;
 use instrumentation::Instruments;
@@ -439,8 +439,12 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
                 } else {
                     WriterSlot::Source
                 };
-                let mut out =
-                    writers::temporary_writer(buffers, slot, &bound.shape, 0_usize.into())?;
+                let mut out = buffers.store.temporary_writer(
+                    &mut buffers.scratch,
+                    slot,
+                    &bound.shape,
+                    0_usize.into(),
+                )?;
                 let mut fields: Vec<_> =
                     std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
                         .take(bound.shape.as_ref().len())

@@ -17,6 +17,7 @@ use crate::run::concepts::prefix_materialize::types::{HitColumns, ProjectedWord}
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::types::OpenFileBytes;
+use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{
     FileBuffers, NativeExtent, NodeTable, PrefixPassInput, SourceSpelling, TextCarriage, WriterSlot,
@@ -294,8 +295,8 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
             .map(|idx| u32::try_from(idx).map(ColumnNumber::from))
             .collect::<Result<_, _>>()
             .map_err(|_ovf| OperatorFault::ShapeMismatch)?;
-        let mut dedup_out = crate::run::concepts::writers::service::temporary_writer(
-            buffers,
+        let mut dedup_out = buffers.store.temporary_writer(
+            &mut buffers.scratch,
             WriterSlot::Output(spec.node),
             spec.shape,
             room,
@@ -352,8 +353,8 @@ impl<I: Instruments, M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
                 } else {
                     WriterSlot::Output(spec.node)
                 };
-                let mut out = crate::run::concepts::writers::service::temporary_writer(
-                    buffers,
+                let mut out = buffers.store.temporary_writer(
+                    &mut buffers.scratch,
                     slot,
                     spec.shape,
                     row_count.into(),

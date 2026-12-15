@@ -2,6 +2,7 @@
 use super::interface::WritersServicePort as _;
 use super::service;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort as _;
+use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::types::WriterSlot;
 use crate::test_tables::{PORTS, PortCall, Store};
 use crate::{FileBuffers, OperatorFault};
@@ -20,14 +21,23 @@ fn allocates_temporary_and_empty_tables() {
         name: String::from("id").into(),
         kind: CellKind::Node,
     }]);
-    let mut writer =
-        service::temporary_writer(&mut buffers, WriterSlot::Output(0.into()), &shape, 1.into())
-            .expect("temporary writer");
+    let mut writer = buffers
+        .store
+        .temporary_writer(
+            &mut buffers.scratch,
+            WriterSlot::Output(0.into()),
+            &shape,
+            1.into(),
+        )
+        .expect("temporary writer");
     writer.row(&[42.into()]);
     let table = writer.finish();
     assert_eq!(table.rows_as_words(), vec![vec![42]]);
 
-    let empty = service::empty_source(&mut buffers, 0.into(), &shape).expect("empty source");
+    let empty = buffers
+        .store
+        .empty_source(&mut buffers.scratch, 0.into(), &shape)
+        .expect("empty source");
     assert_eq!(usize::from(empty.rows()), 0);
 }
 
@@ -50,14 +60,18 @@ fn deduplicates_prepared_shapes_across_many_plan_nodes_and_sources() {
     ]);
     for idx in 0_u32..32_u32 {
         let shape = if idx % 2 == 0 { &shape_a } else { &shape_b };
-        let _w = service::temporary_writer(
-            &mut buffers,
-            WriterSlot::Output(idx.into()),
-            shape,
-            0.into(),
-        )
-        .expect("output writer");
-        let _s = service::temporary_writer(&mut buffers, WriterSlot::Source, shape, 0.into())
+        let _w = buffers
+            .store
+            .temporary_writer(
+                &mut buffers.scratch,
+                WriterSlot::Output(idx.into()),
+                shape,
+                0.into(),
+            )
+            .expect("output writer");
+        let _s = buffers
+            .store
+            .temporary_writer(&mut buffers.scratch, WriterSlot::Source, shape, 0.into())
             .expect("source writer");
     }
     assert_eq!(
@@ -79,7 +93,7 @@ fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
     for written in [false, true] {
         for outcome in [Ok(()), Err(OperatorFault::DuplicateOrder)] {
             let _prior = PORTS.replace(Some(Vec::new()));
-            let mut writer = service::lazy_writer_from(&mut store, &shape, 1.into());
+            let mut writer = store.lazy_writer_from(&shape, 1.into());
             if written {
                 service::open_lazy(&mut writer).row(&[42.into()]);
             }
@@ -108,7 +122,7 @@ fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
 fn projection_batches_share_the_same_lazy_output() {
     let mut store = Store::<false>::default();
     let shape = crate::test_dispatch::numeric_shape(2);
-    let mut writer = service::lazy_writer_from(&mut store, &shape, 2.into());
+    let mut writer = store.lazy_writer_from(&shape, 2.into());
     assert!(writer.inner.is_none());
     let mut left = writer.projection().take();
     let mut right = writer.projection().take();
