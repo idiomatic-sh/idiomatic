@@ -27,7 +27,6 @@ use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, Step
 use crate::kernels::concepts::select::service as select_kernel;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort as _;
 use crate::kernels::concepts::select_order::service as select_order;
-use crate::kernels::concepts::unary::interface::UnaryServicePort as _;
 use crate::kernels::interface::Kernels;
 use crate::kernels::types::{Evaluation, KernelRun, Replacements, Swapped};
 use crate::operands::types::ProbeMark;

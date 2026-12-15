@@ -17,31 +17,34 @@ fn shape(_: &GroupOrderArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFa
 
 item!(GroupMaxItem, GroupMax, GroupOrderArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::GroupMaxKernelServicePort for Owner
+impl<'scan, Session>
+    crate::kernels::concepts::group_max_kernel::interface::GroupMaxKernelServicePort for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
 {
     type Arguments = GroupOrderArguments;
     /// Retain every row tied for the maximum signed order in its group.
     fn group_max(
-        &self,
-        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        &mut self,
         shape: &Shape,
         arguments: &GroupOrderArguments,
         file_domain: crate::operands::types::FileDomain,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
-        use super::super::interface::GroupMinKernelServicePort as _;
+        use crate::kernels::concepts::group_min_kernel::interface::GroupMinKernelServicePort as _;
+        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
         use instrumentation::Instruments as _;
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+        let owner = self.worker();
+
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
                 self.extreme(
-                    source,
                     shape,
                     arguments,
                     crate::operands::types::SortDirection::Descending,
                     file_domain,
-                    writer,
                 )
-            })
+            },
+        )
     }
 }

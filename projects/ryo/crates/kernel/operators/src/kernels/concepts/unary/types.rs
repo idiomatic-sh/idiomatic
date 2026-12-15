@@ -10,13 +10,11 @@ pub(crate) struct UnaryScratch<'a> {
     pub numbers: &'a mut Vec<ryo_table::table::types::RowNumber>,
 }
 /// Immutable evaluation context for unary operators disjoint from `WorkerStorage`.
-pub(crate) struct UnaryContext<'a, R> {
+pub(crate) struct UnaryContext<'a> {
     /// Bound schema of this invocation's primary source.
     pub shape: &'a ryo_table::table::schema::Shape,
     /// Active execution phase (`File` vs `AfterLastFile`).
     pub phase: RunPhase<'a>,
     /// Effective file-domain guarantee for grouping operators.
     pub file_domain: crate::operands::types::FileDomain,
-    /// Worker resources (source bytes and symbol dictionary).
-    pub resources: &'a mut R,
 }

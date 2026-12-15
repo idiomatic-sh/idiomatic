@@ -5,10 +5,12 @@ use crate::kernels::concepts::axis::service as axis_kernel;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::recipe::types::{PreparedStep, StepRecipe};
+use crate::kernels::concepts::render_syntax_kernel::interface::RenderSyntaxKernelServicePort as _;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::concepts::traversal::schema::SubtreeTables;
-use crate::kernels::concepts::unary::interface::UnaryServicePort;
+use crate::kernels::concepts::unary::interface::UnaryServicePort as _;
 use crate::kernels::concepts::unary::service as unary;
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::operator_catalog::collections::operators::interface::AxisKernelServicePort as _;
 use crate::operator_catalog::concepts::columns::service::position;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
@@ -26,6 +28,7 @@ use crate::run::types::{FileBuffers, NativeExtent, NodeTable};
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments as _;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::{
     stored_read::interface::StoredReadServicePort as _, table::types::RowHit,
     worker_tables::interface::WorkerTablesServicePort as Tables,
@@ -465,7 +468,32 @@ where
     }
 }
 
-impl<Owner: ObservationServicePort + UnaryServicePort> ExecuteServicePort for Owner {
+impl<Owner: ObservationServicePort + UnaryBindingServicePort> ExecuteServicePort for Owner {
+    /// Run `RenderSyntax` over an already-opened source reader and publish its finished table.
+    fn run_render<D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &BoundNode,
+        args: &crate::operator_catalog::types::RenderSyntaxArguments,
+        source: &S::Reader<'_>,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+        R: Resources,
+    {
+        let Some(shape) = node.source_shapes.first() else {
+            return Err(OperatorFault::MissingInput);
+        };
+        let result = {
+            let mut out = unary::open(run.buffers, run.node, &node.call, source)?;
+            self.unary(source, run.resources, &mut out)
+                .render_syntax(args, shape)?;
+            out.finish()
+        };
+        publish(run, result);
+        Ok(())
+    }
+
     /// Run `Axis` over its already-opened primary `source` and optional `domain` / `edge_rows`.
     fn publish_axis<'r, D, S, P, R>(
         &self,
@@ -562,15 +590,8 @@ impl<Owner: ObservationServicePort + UnaryServicePort> ExecuteServicePort for Ow
                 let phase = run.inputs.phase();
                 if unary::writer_mode(&node.call) == unary::UnaryWriterMode::EagerColumnar {
                     let mut out = unary::open(run.buffers, run.node, &node.call, source)?;
-                    let mut ctx = crate::kernels::concepts::unary::types::UnaryContext {
-                        shape,
-                        phase,
-                        file_domain,
-                        resources: run.resources,
-                    };
-                    self.execute_eager_unary::<R>(
-                        &mut ctx, &node.call, step, source, shape, &mut out,
-                    )?;
+                    self.unary(source, run.resources, &mut out)
+                        .execute_eager_unary(&node.call, step, shape)?;
                     let result =
                         ryo_table::table_write::interface::TableWriteServicePort::finish(out);
                     publish(run, result);
@@ -587,24 +608,21 @@ impl<Owner: ObservationServicePort + UnaryServicePort> ExecuteServicePort for Ow
                         prepared,
                         unary::lazy_room(&node.call, source.rows()),
                     );
-                    let mut ctx = crate::kernels::concepts::unary::types::UnaryContext {
+                    let ctx = crate::kernels::concepts::unary::types::UnaryContext {
                         shape,
                         phase,
                         file_domain,
-                        resources: run.resources,
                     };
                     let mut scratch = crate::kernels::concepts::unary::types::UnaryScratch {
                         graph: &mut state.graph,
                         projected: &mut state.projected,
                         numbers: &mut state.numbers,
                     };
-                    let outcome = self.execute_unary::<S, R>(
-                        &mut ctx,
+                    let outcome = self.unary(source, run.resources, &mut out).execute_unary(
+                        &ctx,
                         &mut scratch,
                         &node.call,
                         step,
-                        source,
-                        &mut out,
                     );
                     self.finish_lazy(out, outcome)?
                 };

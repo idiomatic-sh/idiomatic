@@ -1,5 +1,6 @@
 //! Catalog and execution behavior for the extend operator.
 use crate::compare::types::{PlanConstant, PlanNumber};
+use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
 
 use crate::operator_catalog::types::ExtendArguments;
@@ -35,30 +36,41 @@ fn shape(arguments: &ExtendArguments, shapes: &[&Shape]) -> Result<Shape, Operat
 }
 
 use ryo_symbols::intern::interface::InternServicePort as _;
-impl<
-    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-        + crate::compare::concepts::binding_words::interface::BindingWordsServicePort,
-> super::super::interface::ExtendKernelServicePort for Owner
+impl<'scan, Session> crate::kernels::concepts::extend_kernel::interface::ExtendKernelServicePort
+    for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
+    Session::Writer: ryo_table::table_write::interface::TableWriteServicePort,
 {
     type Arguments = ExtendArguments;
     /// Append authored constants to the existing row columns.
-    fn extend(
-        &self,
-        arguments: &ExtendArguments,
-        count: ryo_table::table::types::RowCount,
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-        writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
-    ) -> Result<(), OperatorFault> {
+    fn extend(&mut self, arguments: &ExtendArguments) -> Result<(), OperatorFault> {
+        use crate::compare::concepts::binding_words::interface::BindingWordsServicePort as _;
+        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+        use crate::run::concepts::resources::interface::Resources as _;
         use instrumentation::Instruments as _;
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+        use ryo_table::stored_read::interface::StoredReadServicePort as _;
+        use ryo_table::table_write::interface::TableWriteServicePort as _;
+        let owner = self.worker();
+        let UnaryIo {
+            source,
+            resources,
+            writer,
+        } = self.active_io();
+        let symbols = resources.symbols();
+        let count = source.rows();
+
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
                 for entry in &arguments.values {
                     let value = match &entry.value {
                         PlanConstant::Number(PlanNumber::Whole(n)) => i64::from(*n).cast_unsigned(),
                         PlanConstant::Text(text) => text.as_ref().parse::<bool>().map_or_else(
                             |_not_flag| {
                                 u64::from(u32::from(
-                                    self.literals()
+                                    owner
+                                        .literals()
                                         .intern(symbols, text.as_ref().as_bytes().into()),
                                 ))
                             },
@@ -74,7 +86,8 @@ impl<
                     writer.column(vec![value.into(); usize::from(count)]);
                 }
                 Ok(())
-            })
+            },
+        )
     }
 }
 

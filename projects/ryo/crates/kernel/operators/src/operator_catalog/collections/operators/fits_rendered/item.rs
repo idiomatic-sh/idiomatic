@@ -1,4 +1,5 @@
 //! Catalog and execution behavior for the fits-rendered operator.
+use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
 
 use crate::operator_catalog::types::FitsRenderedArguments;
@@ -56,23 +57,36 @@ pub(super) fn fits(
     Ok(LineFit::Within)
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::FitsRenderedKernelServicePort for Owner
+impl<'scan, Session>
+    crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKernelServicePort
+    for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
 {
     type Arguments = FitsRenderedArguments;
     /// Render each row at its source position and forward rows within the configured display width.
     fn fits_rendered(
-        &self,
+        &mut self,
         arguments: &FitsRenderedArguments,
-        input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
-        symbols: &ryo_symbols::intern::types::Dictionary,
-        file: crate::run::concepts::resources::types::OpenFileBytes<'_>,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
+        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+        use crate::run::concepts::resources::interface::Resources as _;
         use instrumentation::Instruments as _;
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+        use ryo_table::stored_read::interface::StoredReadServicePort as _;
+        use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+        let owner = self.worker();
+        let UnaryIo {
+            source: input,
+            resources,
+            writer,
+        } = self.active_io();
+        let symbols = resources.words();
+        let file = resources.source();
+
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
                 use crate::operator_catalog::concepts::columns::service::{
                     all_columns, cursors, ordinal, ordinals, row_numbers,
                 };
@@ -151,7 +165,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                     }
                 }
                 Ok(())
-            })
+            },
+        )
     }
 }
 

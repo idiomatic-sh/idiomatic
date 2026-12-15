@@ -1,4 +1,9 @@
 //! Catalog and execution behavior for the source-matches operator.
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use instrumentation::Instruments as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+
 use crate::operands::types::OptionalColumn;
 use crate::operands::types::StepInputs;
 use crate::run::concepts::resources::interface::Resources;
@@ -48,23 +53,26 @@ fn append_outputs(
     Ok(())
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::SourceMatchesKernelServicePort for Owner
+impl<'scan, Session>
+    crate::kernels::concepts::source_matches_kernel::interface::SourceMatchesKernelServicePort
+    for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
 {
     type Arguments = SourceMatchesArguments;
     /// Search the checked span in each input row and publish matches in physical order.
     fn source_matches(
-        &self,
+        &mut self,
         arguments: &SourceMatchesArguments,
         pattern: &Result<regex::bytes::Regex, OperatorFault>,
-        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
-        resources: &mut impl Resources,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
-        use instrumentation::Instruments as _;
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+        let owner = self.worker();
+        let io = self.active_io();
+        let source = io.source;
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
                 use crate::operator_catalog::concepts::columns::service::{
                     all_columns, ordinal, row_numbers,
                 };
@@ -103,7 +111,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                         .map_err(|_cause| OperatorFault::InvalidSourceMatchSpan)?;
                     let end = usize::try_from(word & u64::from(u32::MAX))
                         .map_err(|_cause| OperatorFault::InvalidSourceMatchSpan)?;
-                    let bytes = <&[u8]>::from(resources.source());
+                    let bytes = <&[u8]>::from(io.resources.source());
                     let Some(interval) = bytes.get(start..end) else {
                         return Err(OperatorFault::InvalidSourceMatchSpan);
                     };
@@ -131,10 +139,10 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                             fields: &mut row,
                             prefix: 0_usize.into(),
                         },
-                        resources,
+                        io.resources,
                         |matched| {
                             crate::operator_catalog::concepts::columns::service::with_fields(
-                                writer,
+                                io.writer,
                                 source,
                                 &output_columns,
                                 at,
@@ -154,7 +162,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                     )?;
                 }
                 Ok(())
-            })
+            },
+        )
     }
 }
 

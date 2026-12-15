@@ -1,4 +1,5 @@
 //! Catalog and execution behavior for the group-count operator.
+use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::CountedRows;
 use crate::operands::types::StepInputs;
 use crate::run::concepts::resources::service as groups;
@@ -21,22 +22,29 @@ fn shape(arguments: &GroupCountArguments, shapes: &[&Shape]) -> Result<Shape, Op
     Ok(output.into())
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::GroupCountKernelServicePort for Owner
+impl<'scan, Session>
+    crate::kernels::concepts::group_count_kernel::interface::GroupCountKernelServicePort for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
 {
     type Arguments = GroupCountArguments;
     /// Count in first-encounter group order, optionally counting distinct raw values.
     fn group_count(
-        &self,
-        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        &mut self,
         shape: &Shape,
         arguments: &GroupCountArguments,
         file_domain: crate::operands::types::FileDomain,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
+        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
         use instrumentation::Instruments as _;
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+        use ryo_table::stored_read::interface::StoredReadServicePort as _;
+        use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+        let owner = self.worker();
+        let UnaryIo { source, writer, .. } = self.active_io();
+
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
                 use crate::operator_catalog::concepts::columns::service::{
                     cursors, ordinal, ordinals, row_numbers,
                 };
@@ -102,7 +110,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                     );
                 }
                 Ok(())
-            })
+            },
+        )
     }
 }
 

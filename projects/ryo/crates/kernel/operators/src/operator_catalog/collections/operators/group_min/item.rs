@@ -1,4 +1,5 @@
 //! Catalog and execution behavior for the group-min operator.
+use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::{SortDirection, StepInputs};
 use crate::run::concepts::resources::service as groups;
 
@@ -20,48 +21,48 @@ fn shape(_: &GroupOrderArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFa
 
 item!(GroupMinItem, GroupMin, GroupOrderArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::GroupMinKernelServicePort for Owner
+impl<'scan, Session>
+    crate::kernels::concepts::group_min_kernel::interface::GroupMinKernelServicePort for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
 {
     type Arguments = GroupOrderArguments;
     /// Retain every row tied for the minimum signed order in its group.
     fn group_min(
-        &self,
-        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        &mut self,
         shape: &Shape,
         arguments: &GroupOrderArguments,
         file_domain: crate::operands::types::FileDomain,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
+        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
         use instrumentation::Instruments as _;
-        self.operation_observer()
+        let owner = self.worker();
+
+        owner
+            .operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                self.extreme(
-                    source,
-                    shape,
-                    arguments,
-                    SortDirection::Ascending,
-                    file_domain,
-                    writer,
-                )
+                self.extreme(shape, arguments, SortDirection::Ascending, file_domain)
             })
     }
     /// Retain all rows tied for the group's extreme signed order value, in encounter order.
     fn extreme(
-        &self,
-        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        &mut self,
         shape: &Shape,
         arguments: &GroupOrderArguments,
         order_by: SortDirection,
         file_domain: crate::operands::types::FileDomain,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
+        use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
+        use ryo_table::stored_read::interface::StoredReadServicePort as _;
+        use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+
         use crate::operator_catalog::concepts::columns::service::{
             cursors, ordinal, ordinals, row_numbers,
         };
         use ryo_table::{
             column_read::interface::ColumnReadServicePort as _, table::types::CellKind,
         };
+        let UnaryIo { source, writer, .. } = self.active_io();
         let key_ords = ordinals(shape, &arguments.keys)?;
         let shape_cols = shape.as_ref();
         let non_file: Vec<ryo_table::table::schema::ColumnNumber> = if file_domain

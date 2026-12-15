@@ -8,6 +8,18 @@ use crate::run::interface::PlanInputs;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Execute a standard prepared row-kernel step.
 pub(crate) trait ExecuteServicePort {
+    /// Run `RenderSyntax` over an already-opened source reader and publish its finished table.
+    fn run_render<D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &BoundNode,
+        args: &crate::operator_catalog::types::RenderSyntaxArguments,
+        source: &S::Reader<'_>,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+        R: Resources;
+
     /// Run a unary operator over its already-opened primary `source` reader and publish its result.
     fn run_unary<D, S, P, R>(
         &self,

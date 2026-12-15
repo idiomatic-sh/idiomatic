@@ -108,3 +108,32 @@ impl<
         self.evaluation(file)
     }
 }
+
+impl<C, I, Words, Ops, Fns>
+    crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort
+    for crate::kernels::service::KernelsService<C, I, Words, Ops, Fns>
+where
+    I: Instruments,
+    Words: ryo_symbols::intern::interface::InternServicePort,
+    Fns: crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
+{
+    fn unary<'scan, Source, File, Writer>(
+        &'scan self,
+        source: &'scan Source,
+        file: &'scan mut File,
+        writer: &'scan mut Writer,
+    ) -> impl crate::kernels::concepts::unary::interface::UnaryServicePort<'scan, Writer = Writer> + 'scan
+    where
+        Source: ryo_table::table_read::interface::TableReadServicePort,
+        File: crate::run::concepts::resources::interface::Resources,
+        Writer: crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
+    {
+        crate::kernels::concepts::unary::factory::new(
+            self.operation_observer(),
+            self,
+            source,
+            file,
+            writer,
+        )
+    }
+}

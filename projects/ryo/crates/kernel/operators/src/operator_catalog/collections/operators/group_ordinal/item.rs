@@ -1,4 +1,5 @@
 //! Catalog and execution behavior for the group-ordinal operator.
+use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
 use crate::run::concepts::resources::service as groups;
 
@@ -21,21 +22,29 @@ fn shape(arguments: &GroupOrdinalArguments, shapes: &[&Shape]) -> Result<Shape, 
     ))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::GroupOrdinalKernelServicePort for Owner
+impl<'scan, Session>
+    crate::kernels::concepts::group_ordinal_kernel::interface::GroupOrdinalKernelServicePort
+    for Session
+where
+    Session: crate::kernels::concepts::unary::interface::UnaryServicePort<'scan>,
 {
     type Arguments = GroupOrdinalArguments;
     /// For each first distinct row, append the number of distinct rows in its group at a lower order.
     fn group_ordinal(
-        &self,
-        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        &mut self,
         shape: &Shape,
         arguments: &GroupOrdinalArguments,
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
+        use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
         use instrumentation::Instruments as _;
-        self.operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+        use ryo_table::stored_read::interface::StoredReadServicePort as _;
+        use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+        let owner = self.worker();
+        let UnaryIo { source, writer, .. } = self.active_io();
+
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
                 use crate::operator_catalog::concepts::columns::service::{
                     all_columns, cursors, ordinal, ordinals, row_numbers,
                 };
@@ -80,7 +89,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                     );
                 }
                 Ok(())
-            })
+            },
+        )
     }
 }
 
