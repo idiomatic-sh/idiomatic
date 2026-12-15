@@ -177,7 +177,7 @@ pub(crate) fn bind_query(
         session_report: check_session_line(conn, kit.clone()),
         refusal: unspanned_refusal(kit.clone()),
         scheduler: sequential_scheduler(kit.clone()),
-        instruments: kit.clone(),
+        instruments: kit,
     })
     .bind_findings();
     QueryPass { service, calls }
