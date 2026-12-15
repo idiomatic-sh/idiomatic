@@ -274,6 +274,19 @@ struct GatedWalk {
     observed_buf_cap_before_walk: Arc<AtomicUsize>,
 }
 
+impl GatedWalk {
+    fn recorded(kit: &Recorder, metadata: Metadata) -> Self {
+        Self {
+            recorder: kit.clone(),
+            metadata,
+            configuration: NO_CONFIGURATION,
+            vocabulary_reads: AtomicUsize::default(),
+            observed_resets_before_walk: Arc::default(),
+            observed_buf_cap_before_walk: Arc::default(),
+        }
+    }
+}
+
 impl Fillers for GatedWalk {
     type Instruments = Recorder;
     fn instruments(&self) -> &Self::Instruments {
@@ -443,18 +456,15 @@ impl NumberedConsumer for ForwardedVisits {
 
 #[test]
 fn rejects_duplicate_visit_and_reuses_the_reader() {
+    use crate::{NumberedReader as _, TreeRead as _};
     let kit = Recorder::default();
     let chosen = kit.clone();
     let resets = Arc::new(AtomicUsize::new(usize::MAX));
     let seen = Arc::clone(&resets);
     let walk = NumberedWalk::try_from((
         move || GatedWalk {
-            recorder: chosen.clone(),
-            metadata: Metadata::Words,
-            configuration: NO_CONFIGURATION,
-            vocabulary_reads: AtomicUsize::default(),
             observed_resets_before_walk: Arc::clone(&seen),
-            observed_buf_cap_before_walk: Arc::default(),
+            ..GatedWalk::recorded(&chosen, Metadata::Words)
         },
         ryo_symbols::factory::new(kit.clone()),
         || crate::SymbolTableService,
@@ -462,7 +472,7 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
         crate::testing::trees::factory::new(kit.clone()),
     ))
     .expect("register");
-    let mut reader = walk.open();
+    let mut reader = walk.open_typed();
     let mut symbols = Symbols::default();
     for (path, file, expected) in [
         ("duplicate.demo", 1, Err(WalkError::Unsupported)),
@@ -475,6 +485,9 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
             &mut |numbered, table| consumed.consume(numbered, table),
         );
         assert_eq!(result, expected);
+        assert_eq!(reader.tree.kind_codes(), &[KindBits::from(0_u16)]);
+        reader.release_tree();
+        assert_eq!(reader.tree.kind_codes(), &[]);
         assert_eq!(consumed.0, 1, "never publish a second model for one file");
     }
     assert_eq!(
@@ -489,14 +502,21 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
     assert_eq!(point.outcomes["walked"], 1);
 
     let mut direct = ForwardedVisits::default();
+    let mut typed = walk.open_typed();
     crate::TypedReader::visit(
-        &mut walk.open_typed(),
+        &mut typed,
         test_visit("ok.demo", 3, LanguageNaming::Detected),
         &mut symbols,
         &mut direct,
     )
     .expect("the same consumer accepts a concrete source");
     assert_eq!(direct.0, 1);
+    assert_eq!(typed.tree.kind_codes(), &[]);
+    let duplicate = test_visit("duplicate.demo", 4, LanguageNaming::Detected);
+    let result = crate::TypedReader::visit(&mut typed, duplicate, &mut symbols, &mut direct);
+    assert_eq!(result, Err(WalkError::Unsupported));
+    assert_eq!(direct.0, 2);
+    assert_eq!(typed.tree.kind_codes(), &[]);
 }
 
 #[test]
@@ -511,12 +531,8 @@ fn each_open_owns_one_worker_and_reuses_it_across_files() {
         move || {
             let slot = count.fetch_add(1, Ordering::SeqCst);
             GatedWalk {
-                recorder: chosen.clone(),
-                metadata: Metadata::Words,
-                configuration: NO_CONFIGURATION,
-                vocabulary_reads: AtomicUsize::default(),
                 observed_resets_before_walk: Arc::clone(&seen[slot]),
-                observed_buf_cap_before_walk: Arc::default(),
+                ..GatedWalk::recorded(&chosen, Metadata::Words)
             }
         },
         ryo_symbols::factory::new(kit.clone()),
@@ -574,16 +590,16 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
             move || {
                 let first = calls.fetch_add(1, Ordering::SeqCst) == 0;
                 GatedWalk {
-                    recorder: chosen.clone(),
-                    metadata: if first { Metadata::Deferred } else { metadata },
                     configuration: if first {
                         NO_CONFIGURATION
                     } else {
                         configuration
                     },
-                    vocabulary_reads: AtomicUsize::default(),
                     observed_resets_before_walk: Arc::clone(&parsed),
-                    observed_buf_cap_before_walk: Arc::default(),
+                    ..GatedWalk::recorded(
+                        &chosen,
+                        if first { Metadata::Deferred } else { metadata },
+                    )
                 }
             },
             ryo_symbols::factory::new(kit.clone()),
@@ -613,14 +629,7 @@ fn explicit_vocabulary_reads_still_execute_the_registered_provider() {
     let kit = Recorder::default();
     let chosen = kit.clone();
     let walk = NumberedWalk::try_from((
-        move || GatedWalk {
-            recorder: chosen.clone(),
-            metadata: Metadata::Words,
-            configuration: NO_CONFIGURATION,
-            vocabulary_reads: AtomicUsize::default(),
-            observed_resets_before_walk: Arc::default(),
-            observed_buf_cap_before_walk: Arc::default(),
-        },
+        move || GatedWalk::recorded(&chosen, Metadata::Words),
         ryo_symbols::factory::new(kit.clone()),
         || crate::SymbolTableService,
         kit.clone(),
@@ -641,14 +650,7 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
         let kit = Recorder::default();
         let chosen = kit.clone();
         NumberedWalk::try_from((
-            move || GatedWalk {
-                recorder: chosen.clone(),
-                configuration: NO_CONFIGURATION,
-                metadata,
-                vocabulary_reads: AtomicUsize::default(),
-                observed_resets_before_walk: Arc::default(),
-                observed_buf_cap_before_walk: Arc::default(),
-            },
+            move || GatedWalk::recorded(&chosen, metadata),
             ryo_symbols::factory::new(kit.clone()),
             || crate::SymbolTableService,
             kit.clone(),
@@ -713,12 +715,9 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
     let capacity = Arc::clone(&cap_seen);
     let walk = NumberedWalk::try_from((
         move || GatedWalk {
-            recorder: chosen.clone(),
-            configuration: NO_CONFIGURATION,
-            metadata: Metadata::RecognitionOnly,
-            vocabulary_reads: AtomicUsize::default(),
             observed_resets_before_walk: Arc::clone(&resets),
             observed_buf_cap_before_walk: Arc::clone(&capacity),
+            ..GatedWalk::recorded(&chosen, Metadata::RecognitionOnly)
         },
         ryo_symbols::factory::new(kit.clone()),
         || crate::SymbolTableService,

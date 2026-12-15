@@ -179,13 +179,20 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
 }
 
 #[test]
-fn only_a_leaf_has_text_whatever_the_kind() {
+fn only_text_bearing_leaves_publish_spellings() {
     let mut tree = crate::testing::trees::factory::new(Off).empty();
     let writer = tree.writer(Count::from(4_usize));
     writer.enter_node(
         KindBits::from(1_u16),
         crate::FieldCode::NO_FIELD,
         Offset::from(0_u32),
+    );
+    // A token with valid source bytes still has no spelling if its kind omits text.
+    writer.token(
+        KindBits::from(1_u16),
+        crate::FieldCode::NO_FIELD,
+        Offset::from(0_u32),
+        Offset::from(3_u32),
     );
     writer.enter_node(
         KindBits::from(2_u16),
@@ -227,7 +234,8 @@ fn only_a_leaf_has_text_whatever_the_kind() {
             &SpelledWalk,
             &FieldNames(vec![NameText::from("child")]),
             &mut state,
-            &mut Sink(&probe, &[None, None, Some("one"), Some("one")]),
+            // Nodes precede tokens. The empty group carries text, the omitted token does not.
+            &mut Sink(&probe, &[None, None, Some("one"), None, Some("one")]),
             crate::testing::trees::factory::new(Off).lookup(),
             &collector(),
             &Off,
@@ -236,7 +244,7 @@ fn only_a_leaf_has_text_whatever_the_kind() {
         finished,
     );
     assert_eq!(state.visits, Count::from(2_usize));
-    assert_eq!(state.elements, CountAmount::from(4_u64));
+    assert_eq!(state.elements, CountAmount::from(5_u64));
 }
 
 use crate::TreeRead as _;

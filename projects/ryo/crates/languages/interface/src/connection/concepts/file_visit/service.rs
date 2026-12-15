@@ -90,15 +90,17 @@ where
         let source = request.source;
         let mut facts = crate::connection::factory::new(self.provider, model);
         let completeness = facts.completeness();
-        let count = usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements);
-        self.state.elements = CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX));
+        let kinds = ryo_tree::tree_read::types::FileSummary::from(tree).kinds;
+        self.state.elements = CountAmount::from(u64::try_from(kinds.len()).unwrap_or(u64::MAX));
         let words = if self.state.words_request == WordRequest::Wanted {
-            let spellings = (0..count).map(|index| {
+            let spellings = kinds.iter().enumerate().map(|(index, &kind)| {
+                if self.provider.spells(kind) == TextCarriage::Omitted {
+                    return None;
+                }
                 let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
                 let element = ryo_tree::tree_read::types::Element::from((tree, at));
-                if self.provider.spells(element.kind) == TextCarriage::Omitted
-                    || (self.lookup.form_of(tree, at) != ElementForm::Token
-                        && !element.children.is_empty())
+                if self.lookup.form_of(tree, at) != ElementForm::Token
+                    && !element.children.is_empty()
                 {
                     return None;
                 }
