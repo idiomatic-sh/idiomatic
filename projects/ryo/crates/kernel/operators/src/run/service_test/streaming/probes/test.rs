@@ -2,7 +2,7 @@
 #![cfg(test)]
 use crate::run::interface::RunServicePort;
 use crate::run::interface::WorkerFrameServicePort as _;
-use crate::run::{service as run, service_test};
+use crate::run::service_test;
 use crate::test_probes::{anti, filter};
 use crate::test_streams::{node, number, relation};
 use crate::test_tables::Store;

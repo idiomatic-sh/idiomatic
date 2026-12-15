@@ -1,6 +1,6 @@
 //! Step counts distinguish a new worker materialization from a repeat in another file.
 use crate::FileBuffers;
-use crate::run::interface::WorkerFrameServicePort as _;
+use crate::run::interface::{FrameAccountingServicePort as _, WorkerFrameServicePort as _};
 use crate::test_tables::Store;
 
 #[test]

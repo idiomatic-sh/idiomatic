@@ -209,7 +209,7 @@ pub(crate) struct FrameSlotEntry<T> {
 /// Use `worker.as_ref()` for shared operations such as `raw`, `bound`, `read` and
 /// `same_rows`. These may warm indexes or retain table handles. The selected
 /// store must preserve existing bindings across shared calls. Only
-/// `run::service::bind_words` installs a worker's word map.
+/// `WorkerFrameServicePort::bind_words` installs a worker's word map.
 pub struct FileBuffers<S: WorkerTablesServicePort> {
     /// The selected store, opened once on this worker thread.
     pub(crate) store: S,
