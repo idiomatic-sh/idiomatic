@@ -18,7 +18,14 @@ use crate::compare::types::{
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::{OperatorCall, OperatorName, SelectArguments};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
-use crate::prepare::concepts::prefix_snapshot::types::{
+use crate::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, step_snapshot};
+use crate::prepare::interface::PrepareServicePort as _;
+use crate::prepare::types::LogicalProgram;
+use crate::prepare::types::{
+    BoundSource, EmissionMode, Gate, LogicalNode, PlanInput, PlanInputList, PreparedProgram,
+    RowFailure, RuleOrdinal, StepScope, StepSummary, SubjectScope, TreeForm, TreeInput,
+};
+use crate::snapshot::schema::{
     AnchorPlanSnapshot, BranchWeight, BytePredicateSnapshot, ChildCountIndex,
     ChildCountSpecSnapshot, ChildOrdinalGuardSnapshot, FieldConditionSnapshot, GlobPoolId,
     HopOpSnapshot, MatcherIndex, MatcherPlanSnapshot, NodeCheckFlags, NodeCheckSnapshot,
@@ -28,14 +35,6 @@ use crate::prepare::concepts::prefix_snapshot::types::{
     PrefixMaterializeModeSnapshot, PrefixNodeBindingSnapshot, PrefixOutColSnapshot,
     PrefixPhysicalColSnapshot, PrefixTextIndex, RegexPoolId, SignedCount, SnapshotBytes,
     SnapshotWord, SyntaxPrefixSnapshot, TreePatternSnapshot, UnionBranchSnapshot,
-};
-use crate::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, step_snapshot};
-use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::service::PrepareService;
-use crate::prepare::types::LogicalProgram;
-use crate::prepare::types::{
-    BoundSource, EmissionMode, Gate, LogicalNode, PlanInput, PlanInputList, PreparedProgram,
-    RowFailure, RuleOrdinal, StepScope, StepSummary, SubjectScope, TreeForm, TreeInput,
 };
 use crate::steps::types::{PlanNodeId, RelationInput, StepNumber};
 use crate::worker::interface::WorkerServicePort as _;
@@ -139,7 +138,7 @@ fn sample_filter_call() -> OperatorCall {
 #[test]
 fn prepared_program_round_trips_pools_and_select_recipes() {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let prepare = PrepareService::new(
+    let prepare = crate::prepare::factory::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
@@ -207,7 +206,7 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
     let recorded = kit.snapshot().unwrap();
     let points = &recorded.threads[&std::thread::current().id()].points;
     assert_eq!(
-        points["ryo_operators::prepare::concepts::snapshot::service::snapshot_prepared"].calls,
+        points["ryo_operators::snapshot::service::snapshot_prepared"].calls,
         2
     );
 
@@ -493,7 +492,7 @@ fn nan_finite_bound_node() -> BoundNodeSnapshot {
 fn restore_prepared_rejects_corrupted_indices_patterns_and_cycles() {
     let recorder = Recorder::default();
     let selected = plan_snapshots(recorder.clone());
-    let restore_point = "ryo_operators::prepare::concepts::snapshot::service::restore_prepared";
+    let restore_point = "ryo_operators::snapshot::service::restore_prepared";
     let mut bad_regex_pool = empty_snapshot();
     bad_regex_pool.prefix.byte_predicates = vec![BytePredicateSnapshot::Regex(RegexPoolId(9_u32))];
     assert_eq!(

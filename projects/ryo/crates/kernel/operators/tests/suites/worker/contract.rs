@@ -1,8 +1,7 @@
 //! The worker binds the codec and the prefix reader to the caller's recorder.
 use instrumentation::recording::Recorder;
 use ryo_operators::{
-    prefix::interface::PrefixServicePort as _,
-    prepare::concepts::snapshot::interface::SnapshotServicePort as _,
+    prefix::interface::PrefixServicePort as _, snapshot::interface::SnapshotServicePort as _,
     worker::interface::WorkerServicePort as _,
 };
 use ryo_tree::tree_read::{interface::TreeReadServicePort as _, types::Presence};
@@ -31,8 +30,8 @@ fn restored_kind_selection_is_visible_to_the_other_worker_branch() {
     for name in [
         "ryo_operators::worker::service::snapshots",
         "ryo_operators::worker::service::prefix",
-        "ryo_operators::prepare::concepts::snapshot::service::snapshot_prepared",
-        "ryo_operators::prepare::concepts::snapshot::service::restore_prepared",
+        "ryo_operators::snapshot::service::snapshot_prepared",
+        "ryo_operators::snapshot::service::restore_prepared",
     ] {
         assert_eq!(points[name].calls, 1, "{name}");
     }

@@ -2,8 +2,8 @@
 use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
 use crate::compare::types::SymbolSet;
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::prefix_snapshot::types::{GlobPoolId, RegexPoolId};
-use crate::prepare::concepts::snapshot::types::{
+use crate::snapshot::schema::{GlobPoolId, RegexPoolId};
+use crate::snapshot::types::{
     CallPoolId, GlobPoolEntry, PatternString, ShapePoolId, SymbolSetPoolId, WordList,
 };
 use regex::bytes::Regex;

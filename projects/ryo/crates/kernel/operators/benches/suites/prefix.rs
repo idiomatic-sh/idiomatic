@@ -12,13 +12,11 @@ use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgram
 use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    operator_catalog::errors::OperatorFault,
-    prepare::concepts::snapshot::interface::SnapshotServicePort,
-    prepare::concepts::snapshot::types::PreparedRestoreFault,
-    prepare::interface::PrepareServicePort as _, prepare::types::LogicalNode,
-    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::StepScope,
-    prepare::types::TreeForm, prepare::types::TreeInput, run::types::NativeExtent,
-    run::types::NodeTable, run::types::PrefixPassInput,
+    operator_catalog::errors::OperatorFault, prepare::interface::PrepareServicePort as _,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::StepScope, prepare::types::TreeForm, prepare::types::TreeInput,
+    run::types::NativeExtent, run::types::NodeTable, run::types::PrefixPassInput,
+    snapshot::interface::SnapshotServicePort, snapshot::types::PreparedRestoreFault,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{

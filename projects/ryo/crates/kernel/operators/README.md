@@ -46,7 +46,8 @@ assert_eq!(
 );
 
 use ryo_operators::{worker::interface::WorkerServicePort as _, prefix::interface::PrefixServicePort as _};
-use ryo_operators::prepare::concepts::{step_snapshot, prefix_pattern_snapshot, prefix_snapshot, snapshot};
+use ryo_operators::prepare::concepts::{step_snapshot, prefix_pattern_snapshot, prefix_snapshot};
+use ryo_operators::snapshot;
 use ryo_operators::run::concepts::{prefix_match, prefix_pattern_walk, prefix_pattern_eval, prefix_eval, prefix_materialize, prefix_union};
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_tree::trees::interface::TreesServicePort as _;

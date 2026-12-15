@@ -1,9 +1,9 @@
 //! Persistent representation of compiled tree patterns.
 use crate::prepare::concepts::prefix::types::PrefixCondition;
 use crate::prepare::concepts::prefix::types::TreePattern;
-use crate::prepare::concepts::prefix_snapshot::types::PrefixConditionSnapshot;
-use crate::prepare::concepts::prefix_snapshot::types::TreePatternSnapshot;
-use crate::prepare::concepts::snapshot::types::PreparedRestoreFault;
+use crate::snapshot::schema::PrefixConditionSnapshot;
+use crate::snapshot::schema::TreePatternSnapshot;
+use crate::snapshot::types::PreparedRestoreFault;
 use ryo_table::table::types::Count;
 
 /// Extract pattern registers, probes, and witness checks.

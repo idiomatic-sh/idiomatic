@@ -3,18 +3,18 @@ use super::interface::StepSnapshotServicePort;
 use super::types::{PoolEncoder, RestoredPools};
 use crate::compare::concepts::glob_pattern::types::{AuthoredGlob, GlobIndex, OwnedGlobText};
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::prefix_snapshot::types::{GlobPoolId, RegexPoolId};
-use crate::prepare::concepts::snapshot::types::{
+use crate::prepare::types::{
+    BoundNode, Consumers, Gate, NodeProfile, RowFailure, StepScope, StepSummary, StopDeps,
+    StopFlags, SubjectScope,
+};
+use crate::snapshot::schema::{GlobPoolId, RegexPoolId};
+use crate::snapshot::types::{
     BoundNodeSnapshot, CallPoolId, ConsumersSnapshot, FaultRiskSnapshot, FileDomainSnapshot,
     GlobByteOffset, GlobPoolEntry, InterpretedGlobSnapshot, MultiplicityBlindnessSnapshot,
     NodeProfileSnapshot, OptionalNodeFault, OptionalPreparedStep, PatternString,
     PreparedRestoreFault, ProbeReachabilitySnapshot, RelationDepsMask, RelationOverflowSnapshot,
     ScanSelectivitySnapshot, ShapePoolId, StopDepsSnapshot, StopFlagsBits, SubgraphWeightValue,
     TraversalCostSnapshot,
-};
-use crate::prepare::types::{
-    BoundNode, Consumers, Gate, NodeProfile, RowFailure, StepScope, StepSummary, StopDeps,
-    StopFlags, SubjectScope,
 };
 use crate::steps::types::RelationInput;
 use instrumentation::Off;

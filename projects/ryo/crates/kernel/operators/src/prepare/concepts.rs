@@ -15,7 +15,6 @@ pub(crate) mod prefix_predicates;
 pub(crate) mod prefix_probes;
 pub(crate) mod prefix_semijoins;
 pub mod prefix_snapshot;
-pub mod snapshot;
 pub mod step_snapshot;
 pub(crate) mod stop_meta;
 pub(crate) mod subgraph;

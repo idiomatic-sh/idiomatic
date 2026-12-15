@@ -9,10 +9,11 @@ use instrumentation::Instruments;
 ///
 /// ```
 /// use instrumentation::Off;
+/// use ryo_operators::snapshot;
 /// use ryo_operators::prepare::concepts::{
-///     prefix_pattern_snapshot, prefix_snapshot, snapshot, step_snapshot,
+///     prefix_pattern_snapshot, prefix_snapshot, step_snapshot,
 /// };
-/// use ryo_operators::prepare::concepts::snapshot::interface::SnapshotServicePort;
+/// use ryo_operators::snapshot::interface::SnapshotServicePort;
 ///
 /// fn codec() -> impl SnapshotServicePort {
 ///     let steps = step_snapshot::factory::new(Off);
@@ -20,7 +21,16 @@ use instrumentation::Instruments;
 ///     let prefixes = prefix_snapshot::factory::new(steps.clone(), patterns, Off);
 ///     snapshot::factory::new(steps, prefixes, Off)
 /// }
-/// let _codec = codec();
+/// let codec = codec();
+/// let plan = ryo_operators::prepare::types::PreparedProgram::default();
+/// let saved = codec.snapshot_prepared(&plan);
+/// assert!(codec.restore_prepared(saved).is_ok());
+/// ```
+///
+/// The implementation stays private to the snapshot component.
+///
+/// ```compile_fail,E0603
+/// use ryo_operators::snapshot::service::SnapshotService;
 /// ```
 pub fn new<S, P, I>(steps: S, prefixes: P, instruments: I) -> impl SnapshotServicePort + Clone
 where

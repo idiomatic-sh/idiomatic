@@ -1,11 +1,11 @@
 //! Persist bound steps with stable references to the shared value pools.
 use super::types::{PoolEncoder, RestoredPools};
 use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
-use crate::prepare::concepts::prefix_snapshot::types::{GlobPoolId, RegexPoolId};
-use crate::prepare::concepts::snapshot::types::{
+use crate::prepare::types::BoundNode;
+use crate::snapshot::schema::{GlobPoolId, RegexPoolId};
+use crate::snapshot::types::{
     BoundNodeSnapshot, GlobPoolEntry, PatternString, PreparedRestoreFault,
 };
-use crate::prepare::types::BoundNode;
 use regex::bytes::Regex;
 
 /// Extract a complete sequence of steps before encoding prefix matchers.

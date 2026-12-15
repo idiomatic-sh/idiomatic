@@ -5,9 +5,8 @@ use crate::fixtures::Oracle;
 use crate::tables::TestTable;
 use ryo_operators::worker::interface::WorkerServicePort;
 use ryo_operators::{
-    operator_catalog::errors::OperatorFault,
-    prepare::concepts::snapshot::interface::SnapshotServicePort as _,
-    prepare::concepts::snapshot::types::PreparedRestoreFault, run::types::NodeTable,
+    operator_catalog::errors::OperatorFault, run::types::NodeTable,
+    snapshot::interface::SnapshotServicePort as _, snapshot::types::PreparedRestoreFault,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,

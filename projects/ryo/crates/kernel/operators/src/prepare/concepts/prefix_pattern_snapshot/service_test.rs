@@ -5,12 +5,12 @@ use crate::prepare::concepts::prefix::types::{
     AnchorPlan, AnchorWeight, FieldCondition, NodeCheck, PrefixAtom, PrefixCondition,
     PrefixPredicateId, PrefixReg, TreePattern,
 };
-use crate::prepare::concepts::prefix_snapshot::types::{
+use crate::snapshot::schema::{
     AnchorPlanSnapshot, BranchWeight, FieldConditionSnapshot, NodeCheckFlags, NodeCheckSnapshot,
     OptionalSeed, PatternDemandSnapshot, PatternRegIndex, PredicateIndex, PrefixAtomSnapshot,
     PrefixConditionSnapshot, SnapshotWord, TreePatternSnapshot,
 };
-use crate::prepare::concepts::snapshot::types::PreparedRestoreFault;
+use crate::snapshot::types::PreparedRestoreFault;
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::Presence;

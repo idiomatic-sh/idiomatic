@@ -10,7 +10,7 @@ use crate::prepare::concepts::prefix::types::{
     PrefixCondition, PrefixExpr, PrefixMatcherId, PrefixPredicateId, PrefixReg, ProbeStep,
     TreePattern,
 };
-use crate::prepare::concepts::prefix_snapshot::types::{
+use crate::snapshot::schema::{
     AnchorPlanSnapshot, AxisIndex, AxisPatternDirSnapshot, BranchWeight, CheckPolaritySnapshot,
     ChildCountIndex, ChildCountSpecSnapshot, ChildOrdinalGuardSnapshot, ExistentialCheckSnapshot,
     FieldConditionSnapshot, HopOpSnapshot, MatcherIndex, NodeCheckFlags, NodeCheckSnapshot,
@@ -19,7 +19,7 @@ use crate::prepare::concepts::prefix_snapshot::types::{
     PrefixConditionSnapshot, PrefixExprSnapshot, ProbeStepSnapshot, SignedCount, SnapshotWord,
     TreePatternSnapshot,
 };
-use crate::prepare::concepts::snapshot::types::PreparedRestoreFault;
+use crate::snapshot::types::PreparedRestoreFault;
 use instrumentation::Instruments;
 use ryo_table::table::types::Count;
 

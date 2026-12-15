@@ -42,6 +42,8 @@ pub mod render_rows;
 pub mod run;
 /// Test bound predicates using the current file dictionary.
 pub mod scalar_match;
+/// Persist and restore prepared graphs and their compiled syntax prefixes.
+pub mod snapshot;
 /// Ordinals and relation inputs in an authored or prepared plan.
 pub mod steps;
 /// File-local reasons for an early empty result.

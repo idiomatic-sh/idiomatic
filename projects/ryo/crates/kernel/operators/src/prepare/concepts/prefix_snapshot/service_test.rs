@@ -1,24 +1,24 @@
 //! Unit tests for [`SyntaxPrefixProgram`] snapshot and validated restore.
 use super::interface::PrefixSnapshotServicePort;
-use super::types::{
-    BytePredicateSnapshot, MatcherIndex, MatcherPlanSnapshot, OptionalEdges, OptionalMatcherIndex,
-    OptionalNodeBinding, PatternRegIndex, PrefixConditionSnapshot, PrefixDedupSnapshot,
-    PrefixFingerprintValue, PrefixMatcherSnapshot, PrefixMaterializeModeSnapshot,
-    PrefixNodeBindingSnapshot, PrefixOutColSnapshot, PrefixPhysicalColSnapshot, PrefixTextIndex,
-    SnapshotBytes, SnapshotWord, SyntaxPrefixSnapshot,
-};
 use crate::compare::types::LiteralWord;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixCondition, PrefixMatcher, SyntaxPrefixProgram,
 };
-use crate::prepare::concepts::snapshot::types::PreparedRestoreFault;
 use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
 use crate::prepare::concepts::{prefix_pattern_snapshot, step_snapshot};
 use crate::prepare::types::{
     BoundNode, Consumers, Gate, NodeProfile, RowFailure, StepScope, StepSummary, StopDeps,
     StopFlags, SubjectScope,
 };
+use crate::snapshot::schema::{
+    BytePredicateSnapshot, MatcherIndex, MatcherPlanSnapshot, OptionalEdges, OptionalMatcherIndex,
+    OptionalNodeBinding, PatternRegIndex, PrefixConditionSnapshot, PrefixDedupSnapshot,
+    PrefixFingerprintValue, PrefixMatcherSnapshot, PrefixMaterializeModeSnapshot,
+    PrefixNodeBindingSnapshot, PrefixOutColSnapshot, PrefixPhysicalColSnapshot, PrefixTextIndex,
+    SnapshotBytes, SnapshotWord, SyntaxPrefixSnapshot,
+};
+use crate::snapshot::types::PreparedRestoreFault;
 use crate::steps::types::RelationInput;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

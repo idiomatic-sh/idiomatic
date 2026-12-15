@@ -4,12 +4,13 @@ use instrumentation::{Instruments, Off};
 use ops::kernel_prepare::interface::KernelPrepareServicePort;
 use ops::operator_catalog::collections::operators::interface::OperatorSelection;
 use ops::operator_catalog::interface::OperatorCatalogServicePort;
-use ops::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, snapshot, step_snapshot};
+use ops::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, step_snapshot};
 use ops::run::concepts::{
     prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
     prefix_union,
 };
 use ops::run::interface::RunServicePort;
+use ops::snapshot;
 use ryo_operators as ops;
 use ryo_operators::compare::collections::functions::interface::ScalarFamily;
 use ryo_operators::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;

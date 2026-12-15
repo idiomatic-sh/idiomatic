@@ -19,14 +19,14 @@ use ryo_table::table::types::Count;
 
 use crate::compare::types::Membership;
 use crate::operands::types::FileDomain;
-use crate::prepare::concepts::snapshot::types::{
-    FaultRiskSnapshot, FileDomainSnapshot, MembershipSnapshot, MultiplicityBlindnessSnapshot,
-    NodeProfileSnapshot, ProbeReachabilitySnapshot, RelationDepsMask, RelationOverflowSnapshot,
-    ScanSelectivitySnapshot, SubgraphWeightValue, TraversalCostSnapshot,
-};
 use crate::prepare::types::{
     FaultRisk, MultiplicityBlindness, NodeProfile, ProbeReachability, RelationDeps, RelationMask,
     RelationOverflow, ScanSelectivity, SubgraphWeight, TraversalCost,
+};
+use crate::snapshot::types::{
+    FaultRiskSnapshot, FileDomainSnapshot, MembershipSnapshot, MultiplicityBlindnessSnapshot,
+    NodeProfileSnapshot, ProbeReachabilitySnapshot, RelationDepsMask, RelationOverflowSnapshot,
+    ScanSelectivitySnapshot, SubgraphWeightValue, TraversalCostSnapshot,
 };
 /// Extracts prepared graphs and their pooled values for persistence.
 #[derive(Clone, Debug)]

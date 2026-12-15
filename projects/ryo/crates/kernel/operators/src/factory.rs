@@ -45,11 +45,11 @@ use crate::prepare::concepts::prefix_binding::interface::PrefixBindingServicePor
 use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
 use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort;
 use crate::prepare::concepts::prefix_predicates::interface::PrefixPredicatesServicePort;
-use crate::prepare::concepts::snapshot::interface::SnapshotServicePort;
 use crate::prepare::concepts::{
     prefix_compilation, prefix_expand, prefix_joins, prefix_probes, prefix_semijoins,
 };
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
+use crate::snapshot::interface::SnapshotServicePort;
 use crate::worker::interface::WorkerServicePort;
 use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort;

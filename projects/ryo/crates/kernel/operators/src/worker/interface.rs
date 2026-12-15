@@ -2,10 +2,7 @@
 use crate::compare::collections::functions::interface::ScalarFamily;
 use crate::kernels::interface::KernelsServicePort;
 use crate::operator_catalog::types::OperatorName;
-use crate::{
-    prefix::interface::PrefixServicePort,
-    prepare::concepts::snapshot::interface::SnapshotServicePort,
-};
+use crate::{prefix::interface::PrefixServicePort, snapshot::interface::SnapshotServicePort};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// Construct only the graph the caller will use.

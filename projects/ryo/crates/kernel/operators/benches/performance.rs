@@ -6,8 +6,7 @@ use ordered_study::Study;
 use ryo_operators::compare::types::FunctionItems;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    operator_catalog::types::OperatorName,
-    prepare::concepts::snapshot::interface::SnapshotServicePort,
+    operator_catalog::types::OperatorName, snapshot::interface::SnapshotServicePort,
 };
 use ryo_replay::{Capture, ComponentKit, OperationId, RecordingKit, ReplayError, Suite};
 use ryo_table::row_lookup::types::IndexSpare;
@@ -495,7 +494,7 @@ fn edge_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> 
         SnapshotGraph,
         edge,
         "prepare.snapshot-graph",
-        "ryo_operators::prepare::concepts::snapshot::service::snapshot_prepared"
+        "ryo_operators::snapshot::service::snapshot_prepared"
     );
     syntax_case!(suite;
         PrefixReplay,

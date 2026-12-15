@@ -7,11 +7,11 @@ use crate::steps::types::RelationInput;
 use ryo_table::table::types::{CellKind, CellWord};
 use ryo_tree::tree_read::types::Presence;
 
-/// Dense index into [`crate::prepare::concepts::snapshot::types::PreparedSnapshot::regexes`].
+/// Dense index into [`crate::snapshot::types::PreparedSnapshot::regexes`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RegexPoolId(pub u32);
 
-/// Dense index into [`crate::prepare::concepts::snapshot::types::PreparedSnapshot::globs`].
+/// Dense index into [`crate::snapshot::types::PreparedSnapshot::globs`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GlobPoolId(pub u32);
 

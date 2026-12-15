@@ -21,7 +21,7 @@ sha256 = "4cfb29132d0b71567aeddade671aaa33b0ddd1116b08094beb0b7113596baa77"
 "prepare.snapshot-steps" = "src/prepare/concepts/step_snapshot/service.rs"
 "prepare.snapshot-pattern" = "src/prepare/concepts/prefix_pattern_snapshot/service.rs"
 "prepare.snapshot-prefix" = "src/prepare/concepts/prefix_snapshot/service.rs"
-"prepare.snapshot-graph" = "src/prepare/concepts/snapshot/service.rs"
+"prepare.snapshot-graph" = "src/snapshot/service.rs"
 "run.active-pass" = "src/run/concepts/prefix_eval/service.rs"
 "prepare.resolve-pattern" = "src/prepare/concepts/prefix_patterns/service.rs"
 "prepare.bind-nodes" = "src/prepare/concepts/prefix_fields/service.rs"
@@ -77,7 +77,7 @@ counts = {}
 
 [[points]]
 operation = "prepare.snapshot-graph"
-point = "ryo_operators::prepare::concepts::snapshot::service::snapshot_prepared"
+point = "ryo_operators::snapshot::service::snapshot_prepared"
 calls = 1
 counts = {}
 

@@ -17,10 +17,11 @@ use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::prefix_snapshot::types::{
-    GlobPoolId, RegexPoolId, SnapshotBytes, SnapshotWord,
+use crate::prepare::types::{
+    BoundNode, BoundSource, Consumers, NodeProfile, Producer, StopDeps, StopFlags,
 };
-use crate::prepare::concepts::snapshot::types::{
+use crate::snapshot::schema::{GlobPoolId, RegexPoolId, SnapshotBytes, SnapshotWord};
+use crate::snapshot::types::{
     BoundNodeSnapshot, BoundOperationSnapshot, BoundPredicateSnapshot, CallPoolId,
     CandidatesSnapshot, ConsumersSnapshot, FloatBitPattern, GlobByteOffset, GlobPoolEntry,
     InterpretedGlobSnapshot, MembershipSnapshot, MultiplicitySnapshot, NodeProfileSnapshot,
@@ -28,9 +29,6 @@ use crate::prepare::concepts::snapshot::types::{
     OptionalSuccessor, PatternString, PreparedRestoreFault, PreparedStepSnapshot, ProducerSnapshot,
     RankMappingSnapshot, RecipeScopeSnapshot, ScalarSnapshot, SelectionSnapshot, ShapePoolId,
     StopDepsSnapshot, StopFlagsBits, SuccessorValue, SymbolSetPoolId, WordList,
-};
-use crate::prepare::types::{
-    BoundNode, BoundSource, Consumers, NodeProfile, Producer, StopDeps, StopFlags,
 };
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;

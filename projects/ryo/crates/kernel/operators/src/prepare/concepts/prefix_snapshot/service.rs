@@ -1,12 +1,5 @@
 //! Snapshot and validated restore for [`SyntaxPrefixProgram`].
 use super::interface::PrefixSnapshotServicePort;
-use super::types::{
-    BytePredicateSnapshot, ChildCountIndex, MatcherIndex, MatcherPlanSnapshot, OptionalEdges,
-    OptionalMatcherIndex, OptionalNodeBinding, PatternRegIndex, PrefixDedupSnapshot,
-    PrefixFingerprintValue, PrefixMatcherSnapshot, PrefixMaterializeModeSnapshot,
-    PrefixNodeBindingSnapshot, PrefixOutColSnapshot, PrefixPhysicalColSnapshot, PrefixTextIndex,
-    SnapshotBytes, SnapshotWord, SyntaxPrefixSnapshot, UnionBranchSnapshot,
-};
 use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::constants::MAX_UNION_BRANCHES;
@@ -18,10 +11,17 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix_anchors::service as prefix_anchors;
 use crate::prepare::concepts::prefix_pattern_snapshot::interface::PrefixPatternSnapshotServicePort;
-use crate::prepare::concepts::snapshot::types::{PatternString, PreparedRestoreFault};
 use crate::prepare::concepts::step_snapshot::interface::StepSnapshotServicePort;
 use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
 use crate::prepare::types::BoundNode;
+use crate::snapshot::schema::{
+    BytePredicateSnapshot, ChildCountIndex, MatcherIndex, MatcherPlanSnapshot, OptionalEdges,
+    OptionalMatcherIndex, OptionalNodeBinding, PatternRegIndex, PrefixDedupSnapshot,
+    PrefixFingerprintValue, PrefixMatcherSnapshot, PrefixMaterializeModeSnapshot,
+    PrefixNodeBindingSnapshot, PrefixOutColSnapshot, PrefixPhysicalColSnapshot, PrefixTextIndex,
+    SnapshotBytes, SnapshotWord, SyntaxPrefixSnapshot, UnionBranchSnapshot,
+};
+use crate::snapshot::types::{PatternString, PreparedRestoreFault};
 use instrumentation::Instruments;
 use regex::bytes::Regex;
 use ryo_table::table::types::Count;

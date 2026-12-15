@@ -5,7 +5,7 @@ use crate::fixtures::{Invocation, Oracle};
 use crate::tables::{Store, TestTable};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ops::prepare::concepts::snapshot::types::StopDepsSnapshot::{None, One};
+use ops::snapshot::types::StopDepsSnapshot::{None, One};
 use ryo_operators as ops;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
@@ -19,12 +19,11 @@ use ryo_operators::{
     compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
     operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
     operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
-    prepare::concepts::snapshot::interface::SnapshotServicePort,
-    prepare::concepts::snapshot::types::PartitionSubgraphSnapshot,
-    prepare::concepts::snapshot::types::PreparedSnapshot, prepare::interface::PrepareServicePort,
-    prepare::types::Demand, prepare::types::LogicalNode, prepare::types::PlanInput,
-    prepare::types::PlanInputList, prepare::types::PreparedProgram, prepare::types::StepScope,
-    run::types::NodeTable, steps::types::PlanNodeId,
+    prepare::interface::PrepareServicePort, prepare::types::Demand, prepare::types::LogicalNode,
+    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::PreparedProgram,
+    prepare::types::StepScope, run::types::NodeTable, snapshot::interface::SnapshotServicePort,
+    snapshot::types::PartitionSubgraphSnapshot, snapshot::types::PreparedSnapshot,
+    steps::types::PlanNodeId,
 };
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::Relation;
