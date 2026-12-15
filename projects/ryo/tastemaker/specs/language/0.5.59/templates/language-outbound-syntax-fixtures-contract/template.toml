@@ -10,7 +10,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::ParserScratch;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
-use ryo_language::{Count, FileTree, FileTreeFactory, FileTrees as _, finished, writer};
+use ryo_language::{Count, FileTrees as _, TreeRead};
 use strum::EnumCount as _;
 use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkError, WalkRequest};
 
@@ -45,22 +45,22 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 /// Reuse worker storage while binding a fresh tree writer for each file.
 pub(crate) fn parse<S>(
     adapter: &S,
-    tree: &mut FileTree<QuietKit>,
+    tree: &mut impl TreeRead,
     scratch: &mut ParserScratch,
     request: &WalkRequest<'_>,
 ) -> Result<(), WalkError>
 where
     S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
 {
-    let mut output = writer(tree, Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
-    S::Reader::from((adapter, &mut output, scratch)).read(request)?;
-    let _published = finished(&mut output);
+    let output = tree.writer(Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
+    S::Reader::from((adapter, &mut *output, scratch)).read(request)?;
+    let _published = output.finished();
     Ok(())
 }
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
     let mut scratch = ParserScratch::default();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
@@ -79,7 +79,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::ParserScratch;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
-use ryo_language::{Count, FileTree, FileTreeFactory, FileTrees as _, finished, writer};
+use ryo_language::{Count, FileTrees as _, TreeRead};
 use strum::EnumCount as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
@@ -117,11 +117,11 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
     let mut scratch = ParserScratch::default();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
-        Ok(well_formed(&tree))
+        Ok(well_formed(tree.as_ref()))
     });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
@@ -143,14 +143,14 @@ given.files.'src/outbound/syntax/fixtures/contract.rs' = '''
 
 use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkError, WalkRequest};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{Position, TreeRead as _};
+use ryo_language::Position;
 
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::ParserScratch;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
-use ryo_language::{Count, FileTree, FileTreeFactory, FileTrees as _, finished, writer};
+use ryo_language::{Count, FileTrees as _, TreeRead};
 use strum::EnumCount as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
@@ -187,15 +187,15 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Check root identity, parent order and subtree containment.
-fn well_formed(tree: &FileTree<QuietKit>) -> bool {
-    let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
+fn well_formed(tree: &ryo_language::FileColumns) -> bool {
+    let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
     count > 0 && (0..count).map(Position::from).all(|at| {
-        let end = tree.subtree_end_of(at);
-        let parent = tree.parent_of(at);
+        let end = ryo_language::Element::from((tree, at)).subtree_end;
+        let parent = ryo_language::Element::from((tree, at)).parent;
         u32::from(end) < count && end >= at && if at == Position::from(0_u32) {
             parent == at && u32::from(end) == count - 1
         } else {
-            parent < at && end <= tree.subtree_end_of(parent)
+            parent < at && end <= ryo_language::Element::from((tree, parent)).subtree_end
         }
     })
 }
@@ -203,26 +203,26 @@ fn well_formed(tree: &FileTree<QuietKit>) -> bool {
 /// Reuse worker storage while binding a fresh tree writer for each file.
 pub(crate) fn parse<S>(
     adapter: &S,
-    tree: &mut FileTree<QuietKit>,
+    tree: &mut impl TreeRead,
     scratch: &mut ParserScratch,
     request: &WalkRequest<'_>,
 ) -> Result<(), WalkError>
 where
     S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
 {
-    let mut output = writer(tree, Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
-    S::Reader::from((adapter, &mut output, scratch)).read(request)?;
-    let _published = finished(&mut output);
+    let output = tree.writer(Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
+    S::Reader::from((adapter, &mut *output, scratch)).read(request)?;
+    let _published = output.finished();
     Ok(())
 }
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
     let mut scratch = ParserScratch::default();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
-        Ok(well_formed(&tree))
+        Ok(well_formed(tree.as_ref()))
     });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
@@ -232,14 +232,15 @@ pub(crate) fn elements_of(
     adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
     parse(adapter, &mut tree, &mut ParserScratch::default(), &request(source)).expect("parse the syntax fixture");
-    let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
+    let tree = tree.as_ref();
+    let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
-        let span = tree.span_of(at);
+        let span = ryo_language::Element::from((tree, at)).span;
         let start = usize::try_from(u32::from(span.start)).unwrap_or(0);
         let end = usize::try_from(u32::from(span.end)).unwrap_or(0);
-        (crate::domain::syntax::kind_of(tree.kind_of(at)), source.get(start..end).unwrap_or_default().to_owned())
+        (crate::domain::syntax::kind_of(ryo_language::Element::from((tree, at)).kind), source.get(start..end).unwrap_or_default().to_owned())
     }).collect()
 }
 '''
@@ -252,14 +253,14 @@ given.files.'src/outbound/syntax/fixtures/contract.rs' = '''
 
 use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkError, WalkRequest};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{Position, TreeRead as _};
+use ryo_language::Position;
 
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::ParserScratch;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
-use ryo_language::{Count, FileTree, FileTreeFactory, FileTrees as _, finished, writer};
+use ryo_language::{Count, FileTrees as _, TreeRead};
 use strum::EnumCount as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
@@ -296,15 +297,15 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Check root identity, parent order and subtree containment.
-fn well_formed(tree: &FileTree<QuietKit>) -> bool {
-    let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
+fn well_formed(tree: &ryo_language::FileColumns) -> bool {
+    let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
     count > 0 && (0..count).map(Position::from).all(|at| {
-        let end = tree.subtree_end_of(at);
-        let parent = tree.parent_of(at);
+        let end = ryo_language::Element::from((tree, at)).subtree_end;
+        let parent = ryo_language::Element::from((tree, at)).parent;
         u32::from(end) < count && end >= at && if at == Position::from(0_u32) {
             parent == at && u32::from(end) == count - 1
         } else {
-            parent < at && end <= tree.subtree_end_of(parent)
+            parent < at && end <= ryo_language::Element::from((tree, parent)).subtree_end
         }
     })
 }
@@ -312,26 +313,26 @@ fn well_formed(tree: &FileTree<QuietKit>) -> bool {
 /// Reuse worker storage while binding a fresh tree writer for each file.
 pub(crate) fn parse<S>(
     adapter: &S,
-    tree: &mut FileTree<QuietKit>,
+    tree: &mut impl TreeRead,
     scratch: &mut ParserScratch,
     request: &WalkRequest<'_>,
 ) -> Result<(), WalkError>
 where
     S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
 {
-    let mut output = writer(tree, Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
-    S::Reader::from((adapter, &mut output, scratch)).read(request)?;
-    let _published = finished(&mut output);
+    let output = tree.writer(Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
+    S::Reader::from((adapter, &mut *output, scratch)).read(request)?;
+    let _published = output.finished();
     Ok(())
 }
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
     let mut scratch = ParserScratch::default();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
-        Ok(well_formed(&tree))
+        Ok(well_formed(tree.as_ref()))
     });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
@@ -341,14 +342,15 @@ pub(crate) fn elements_of(
     adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
     parse(adapter, &mut tree, &mut ParserScratch::default(), &request(source)).expect("parse the syntax fixture");
-    let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
+    let tree = tree.as_ref();
+    let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
-        let span = tree.span_of(at);
+        let span = ryo_language::Element::from((tree, at)).span;
         let start = usize::try_from(u32::from(span.start)).unwrap_or(0);
         let end = usize::try_from(u32::from(span.end)).unwrap_or(0);
-        (crate::domain::syntax::kind_of(tree.kind_of(at)), source.get(start..end).unwrap_or_default().to_owned())
+        (crate::domain::syntax::kind_of(ryo_language::Element::from((tree, at)).kind), source.get(start..end).unwrap_or_default().to_owned())
     }).collect()
 }
 

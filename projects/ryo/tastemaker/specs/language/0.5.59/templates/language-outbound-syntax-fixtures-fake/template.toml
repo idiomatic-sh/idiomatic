@@ -16,7 +16,7 @@ use ryo_language::{FieldCode, Offset, TreeWrite as _};
 {% endif -%}
 use crate::domain::syntax::types::ParserScratch;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -32,27 +32,27 @@ impl<I> SyntaxFake<I> {
 
 impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
     type Scratch = ParserScratch;
-    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+    type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, I>;
 }
 
 /// The writer and parser scratch are borrowed only for this visit.
-pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+pub(crate) struct SyntaxFakeReader<'a, Tree, I> {
     worker: &'a SyntaxFake<I>,
-    writer: &'a mut FileTreeWriter<'tree, I>,
+    writer: &'a mut Tree,
     scratch: &'a mut ParserScratch,
 }
 
-impl<'a, 'tree, I> From<(&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
-    for SyntaxFakeReader<'a, 'tree, I>
+impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut ParserScratch)>
+    for SyntaxFakeReader<'a, Tree, I>
 {
     fn from(
-        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut Tree, &'a mut ParserScratch),
     ) -> Self {
         Self { worker, writer, scratch }
     }
 }
 
-impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
 {% if scaffold | default(false) %}        compile_error!("TM: write the independent fixture tree and decoded data for request through the supplied writer and scratch")
 {% else %}        let bytes: &[u8] = request.source.into();
@@ -91,7 +91,7 @@ use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -107,27 +107,27 @@ impl<I> SyntaxFake<I> {
 
 impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
     type Scratch = ParserScratch;
-    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+    type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, I>;
 }
 
 /// The writer and parser scratch are borrowed only for this visit.
-pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+pub(crate) struct SyntaxFakeReader<'a, Tree, I> {
     worker: &'a SyntaxFake<I>,
-    writer: &'a mut FileTreeWriter<'tree, I>,
+    writer: &'a mut Tree,
     scratch: &'a mut ParserScratch,
 }
 
-impl<'a, 'tree, I> From<(&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
-    for SyntaxFakeReader<'a, 'tree, I>
+impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut ParserScratch)>
+    for SyntaxFakeReader<'a, Tree, I>
 {
     fn from(
-        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut Tree, &'a mut ParserScratch),
     ) -> Self {
         Self { worker, writer, scratch }
     }
 }
 
-impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
@@ -162,7 +162,7 @@ use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -178,28 +178,28 @@ impl<I> SyntaxFake<I> {
 
 impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
     type Scratch = ParserScratch;
-    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+    type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, I>;
 }
 
 /// The writer and parser scratch are borrowed only for this visit.
-pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+pub(crate) struct SyntaxFakeReader<'a, Tree, I> {
     worker: &'a SyntaxFake<I>,
-    writer: &'a mut FileTreeWriter<'tree, I>,
+    writer: &'a mut Tree,
     scratch: &'a mut ParserScratch,
     bytes: &'a [u8],
 }
 
-impl<'a, 'tree, I> From<(&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
-    for SyntaxFakeReader<'a, 'tree, I>
+impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut ParserScratch)>
+    for SyntaxFakeReader<'a, Tree, I>
 {
     fn from(
-        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut Tree, &'a mut ParserScratch),
     ) -> Self {
         Self { worker, writer, scratch, bytes: &[] }
     }
 }
 
-impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
@@ -241,7 +241,7 @@ use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -257,27 +257,27 @@ impl<I> SyntaxFake<I> {
 
 impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
     type Scratch = ParserScratch;
-    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+    type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, I>;
 }
 
 /// The writer and parser scratch are borrowed only for this visit.
-pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+pub(crate) struct SyntaxFakeReader<'a, Tree, I> {
     worker: &'a SyntaxFake<I>,
-    writer: &'a mut FileTreeWriter<'tree, I>,
+    writer: &'a mut Tree,
     scratch: &'a mut ParserScratch,
 }
 
-impl<'a, 'tree, I> From<(&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
-    for SyntaxFakeReader<'a, 'tree, I>
+impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut ParserScratch)>
+    for SyntaxFakeReader<'a, Tree, I>
 {
     fn from(
-        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut Tree, &'a mut ParserScratch),
     ) -> Self {
         Self { worker, writer, scratch }
     }
 }
 
-impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
 }
 
 #[cfg(test)]
@@ -302,7 +302,7 @@ use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -317,27 +317,27 @@ impl<I> SyntaxFake<I> {
 }
 
 impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
-    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+    type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, I>;
 }
 
 /// The writer and parser scratch are borrowed only for this visit.
-pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+pub(crate) struct SyntaxFakeReader<'a, Tree, I> {
     worker: &'a SyntaxFake<I>,
-    writer: &'a mut FileTreeWriter<'tree, I>,
+    writer: &'a mut Tree,
     scratch: &'a mut ParserScratch,
 }
 
-impl<'a, 'tree, I> From<(&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
-    for SyntaxFakeReader<'a, 'tree, I>
+impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut ParserScratch)>
+    for SyntaxFakeReader<'a, Tree, I>
 {
     fn from(
-        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut Tree, &'a mut ParserScratch),
     ) -> Self {
         Self { worker, writer, scratch }
     }
 }
 
-impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
@@ -375,7 +375,7 @@ use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -394,23 +394,23 @@ impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
 }
 
 /// The writer and parser scratch are borrowed only for this visit.
-pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+pub(crate) struct SyntaxFakeReader<'a, Tree, I> {
     worker: &'a SyntaxFake<I>,
-    writer: &'a mut FileTreeWriter<'tree, I>,
+    writer: &'a mut Tree,
     scratch: &'a mut ParserScratch,
 }
 
-impl<'a, 'tree, I> From<(&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
-    for SyntaxFakeReader<'a, 'tree, I>
+impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut ParserScratch)>
+    for SyntaxFakeReader<'a, Tree, I>
 {
     fn from(
-        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut Tree, &'a mut ParserScratch),
     ) -> Self {
         Self { worker, writer, scratch }
     }
 }
 
-impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
@@ -448,7 +448,7 @@ use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -464,22 +464,22 @@ impl<I> SyntaxFake<I> {
 
 impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
     type Scratch = ParserScratch;
-    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+    type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, I>;
 }
 
 /// The writer and parser scratch are borrowed only for this visit.
-pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+pub(crate) struct SyntaxFakeReader<'a, Tree, I> {
     worker: &'a SyntaxFake<I>,
-    writer: &'a mut FileTreeWriter<'tree, I>,
+    writer: &'a mut Tree,
     scratch: &'a mut ParserScratch,
 }
 
-impl<'a, 'tree, I> From<(&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
-    for SyntaxFakeReader<'a, 'tree, I>
+impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut ParserScratch)>
+    for SyntaxFakeReader<'a, Tree, I>
 {
 }
 
-impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());

@@ -39,7 +39,11 @@ fn succeeds() {
         point.worker(),
         compile_error!("TM: supply the direct dependencies for syntax_tree"),
     );
-    let reader = BoundReader::new(item, point.storage());
+    let reader = BoundReader::new(
+        item,
+        ryo_language::testing::trees::factory::new(point.storage()),
+        ryo_language::testing::dictionaries::factory::new(point.storage()),
+    );
     check(&reader);
     run(CASES, Word::Succeeds, |source| {
         Ok(point.verify_once(|| reader.reading(source)).expect("one worker fill"))
@@ -92,7 +96,11 @@ fn succeeds() {
         point.worker(),
         compile_error!("TM: supply the direct dependencies for syntax_tree"),
     );
-    let reader = BoundReader::new(item, point.storage());
+    let reader = BoundReader::new(
+        item,
+        ryo_language::testing::trees::factory::new(point.storage()),
+        ryo_language::testing::dictionaries::factory::new(point.storage()),
+    );
     check(&reader);
     run(CASES, Word::Succeeds, |source| {
         Ok(point.verify_once(|| reader.reading(source)).expect("one worker fill"))
@@ -142,7 +150,11 @@ fn succeeds() {
         point.worker(),
         compile_error!("TM: supply the direct dependencies for syntax_tree"),
     );
-    let reader = BoundReader::new(item, point.storage());
+    let reader = BoundReader::new(
+        item,
+        ryo_language::testing::trees::factory::new(point.storage()),
+        ryo_language::testing::dictionaries::factory::new(point.storage()),
+    );
     check(&reader);
     run(CASES, Word::Succeeds, |source| {
         Ok(point.verify_once(|| reader.reading(source)).expect("one worker fill"))

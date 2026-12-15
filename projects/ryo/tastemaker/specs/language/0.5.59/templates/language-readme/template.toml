@@ -15,7 +15,7 @@ use ryo_language::Connected as _;
 fn check<I: ryo_language::Instruments>(
     kit: I,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
-    registrar: &mut impl ryo_language::LanguageRegistration<I, Registered = ryo_language::LanguageConnection<I>>,
+    registrar: &mut impl ryo_language::LanguageRegistration<I, Registered = ryo_language::LanguageConnection>,
 ) -> Result<(), ryo_language::FixedNamesError> {
     let dependencies = ryo_language::ProjectDependencies {
         files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit.clone())),
@@ -51,7 +51,7 @@ use ryo_language::Connected as _;
 fn check<I: ryo_language::Instruments>(
     kit: I,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
-    registrar: &mut impl ryo_language::LanguageRegistration<I, Registered = ryo_language::LanguageConnection<I>>,
+    registrar: &mut impl ryo_language::LanguageRegistration<I, Registered = ryo_language::LanguageConnection>,
 ) -> Result<(), ryo_language::FixedNamesError> {
     let dependencies = ryo_language::ProjectDependencies {
         files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit.clone())),

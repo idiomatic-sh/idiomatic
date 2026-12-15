@@ -38,7 +38,7 @@ include = ["src/fixtures/contracts.rs"]
 id = "custom-registration"
 scenario = "The test may choose its own registrar and name its fixture."
 given.files.'src/fixtures/contracts.rs' = '''
-fn sample() -> Result<LanguageConnection<Kit>, Error> {
+fn sample() -> Result<LanguageConnection, Error> {
     let mut record = RecordingRegistration::new();
     crate::factory::new(kit, workers, dictionaries, &mut record)
 }
@@ -48,7 +48,7 @@ fn sample() -> Result<LanguageConnection<Kit>, Error> {
 id = "other-provider"
 scenario = "An identically named factory in another crate builds a different provider."
 given.files.'src/fixtures/contracts.rs' = '''
-fn sample() -> Result<ryo_language::LanguageConnection<Kit>, Error> {
+fn sample() -> Result<ryo_language::LanguageConnection, Error> {
     other::factory::new(kit, workers, dictionaries, &mut registrar)
 }
 '''
@@ -58,7 +58,7 @@ then.findings = [{ path = "src/fixtures/contracts.rs", line = 1 }]
 id = "discarded-result"
 scenario = "An unused production call cannot justify returning a local assembly."
 given.files.'src/fixtures/contracts.rs' = '''
-fn sample() -> Result<LanguageConnection<Kit>, Error> {
+fn sample() -> Result<LanguageConnection, Error> {
     let _ = crate::factory::new(kit, workers, dictionaries, &mut registrar);
     local()
 }
@@ -69,7 +69,7 @@ then.findings = [{ path = "src/fixtures/contracts.rs", line = 1 }]
 id = "early-substitution"
 scenario = "Returning a different connection early bypasses the factory."
 given.files.'src/fixtures/contracts.rs' = '''
-fn sample() -> Result<LanguageConnection<Kit>, Error> {
+fn sample() -> Result<LanguageConnection, Error> {
     if alternate { return local(); }
     crate::factory::new(kit, workers, dictionaries, &mut registrar)
 }

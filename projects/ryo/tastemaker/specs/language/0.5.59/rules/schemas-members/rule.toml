@@ -563,10 +563,10 @@ struct Document;
 
 impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDiskAdapter {
     type Scratch = Buffer;
-    type Reader<'a, 'tree: 'a> = SyntaxDiskReader<'a, 'tree, I>;
+    type Reader<'a, Tree: TreeRead> = SyntaxDiskReader<'a, Tree, I>;
 }
 
-impl<I: Instruments> SyntaxReadServicePort for SyntaxDiskReader<'_, '_, I> {
+impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxDiskReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         Ok(())
     }

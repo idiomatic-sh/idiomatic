@@ -26,7 +26,7 @@ where
 {
     type Instruments = I;
     type Relation = CatalogRelation;
-    type File<'a> = RelationFile<'a, I>;
+    type File<'a> = RelationFile<'a>;
 
     ryo_language::fills! {
         method {{ member | pascal }}Item, self, kit = &self.instruments;
