@@ -343,7 +343,7 @@ impl<I: Instruments, D: ryo_language::Dictionaries<Instruments = I>> ConnectionP
             let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
             let tree = build_diagnostic_tree(kit, &file.events, fixture.vocab_kinds);
             self.diagnostics
-                .write_diagnostics(&tree, file_id, &mut words, &mut diag_counter);
+                .syntax_error_rows(&tree, file_id, &mut words, &mut diag_counter);
 
             let mut state = ConnFileState {
                 dictionaries: dictionaries.clone(),

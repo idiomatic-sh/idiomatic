@@ -201,6 +201,23 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort> Diagn
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::DiagnosticRows));
+        self.syntax_error_rows(tree, file, words, rows);
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: CountName::from(LanguageCount::Rows),
+                value: CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX)),
+            }],
+        );
+    }
+
+    fn syntax_error_rows(
+        &self,
+        tree: &FileTree<impl Instruments>,
+        file: FileId,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<SyntaxErrorRow>,
+    ) {
         for (number, diagnostic) in tree.diagnostics().enumerate() {
             let ordinal = ChildOrdinal::from(u32::try_from(number).unwrap_or(u32::MAX));
             rows.write(SyntaxErrorRow {
@@ -230,13 +247,5 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort> Diagn
                 },
             });
         }
-
-        self.instruments.leave(
-            start,
-            &[MeasurementCount {
-                name: CountName::from(LanguageCount::Rows),
-                value: CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX)),
-            }],
-        );
     }
 }
