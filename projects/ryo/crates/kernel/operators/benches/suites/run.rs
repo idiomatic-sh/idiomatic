@@ -906,7 +906,7 @@ use ryo_table::{
     worker_tables::interface::WorkerTablesServicePort as _,
 };
 
-/// The benchmark owns this dispatch point. It is distinct from store instrumentation.
+/// This workflow point times only the pack call. The benchmark owns the clock.
 const PACK: &str = "operators.worker.loan.pack";
 
 /// One restored union output, ready for transport.

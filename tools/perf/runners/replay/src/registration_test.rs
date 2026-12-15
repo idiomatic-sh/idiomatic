@@ -332,6 +332,12 @@ fn a_workflow_point_cannot_claim_a_component_dispatch() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed-point");
     let capture = Capture::load(&Capture::manifest(&directory)).expect("workflow capture");
     let operation = OperationId::new("sample");
+    assert!(
+        !capture
+            .reference()
+            .components
+            .contains_key(<&str>::from(operation))
+    );
     let point = PointName::from("sample.point");
     let counts = [
         instrumentation::MeasurementCount {
@@ -354,6 +360,12 @@ fn a_workflow_point_cannot_claim_a_component_dispatch() {
     let error = kit
         .verify_points(&capture, operation)
         .expect_err("a matching point does not prove production component entry");
+    assert!(
+        error
+            .to_string()
+            .contains("requires a declared production source"),
+        "{error}"
+    );
     assert!(error.to_string().contains("component-dispatch-count"));
 }
 
