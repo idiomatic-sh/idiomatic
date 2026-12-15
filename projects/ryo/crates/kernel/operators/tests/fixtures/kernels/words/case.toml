@@ -37,13 +37,6 @@ counts = {}
 
 [[points]]
 operation = "kernel.dispatch"
-point = "ryo_operators::kernels::concepts::active_kernel::service::kernel"
-calls = 1
-counts = {}
-outcomes = { Succeeded = 1 }
-
-[[points]]
-operation = "kernel.dispatch"
 point = "ryo_operators::kernels::service::kernel"
 calls = 1
 counts = {}

@@ -57,7 +57,7 @@ use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// Bind all dependencies before the worker can create a plan codec or a syntax scan.
+/// Forward both lazy constructors. The worker passes its recorder to the selected constructor.
 ///
 /// ```compile_fail,E0061
 /// let _ = ryo_operators::factory::new(instrumentation::Off);
@@ -66,8 +66,8 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 pub fn new<I, C, P, S, F>(recorder: I, codec: C, prefix: P) -> impl WorkerServicePort
 where
     I: Instruments,
-    C: FnOnce() -> S,
-    P: FnOnce() -> F,
+    C: FnOnce(I) -> S,
+    P: FnOnce(I) -> F,
     S: SnapshotServicePort + Clone + Send + Sync,
     F: PrefixServicePort,
 {

@@ -585,16 +585,14 @@ where
     I: Instruments,
     L: TreeLookupServicePort,
 {
-    let instruments = recorder.clone();
-    let codec = move || {
+    let codec = move |instruments: I| {
         let steps = step_snapshot::factory::new(instruments.clone());
         let patterns = prefix_pattern_snapshot::factory::new(instruments.clone());
         let prefixes = prefix_snapshot::factory::new(steps.clone(), patterns, instruments.clone());
         snapshot::factory::new(steps, prefixes, instruments)
     };
 
-    let kit = recorder.clone();
-    let prefix = move || {
+    let prefix = move |kit: I| {
         let pass = prefix_match::factory::new(kit.clone(), lookup);
         let walk = prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
         let patterns = prefix_pattern_eval::factory::new(kit.clone(), pass.clone(), walk);

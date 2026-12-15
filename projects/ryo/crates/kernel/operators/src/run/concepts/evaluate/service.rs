@@ -6,6 +6,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
+use crate::run::types::Publication;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{
     FileBuffers, FrameColoring, NodeTable, RunPhase, SlotReplacement, TableHandle, WriterSlot,
@@ -34,7 +35,7 @@ impl<I: Instruments> EvaluateServicePort for EvaluateService<I> {
         &self,
         buffers: &mut FileBuffers<S>,
         node: PlanNodeId,
-        publication: crate::run::types::Publication<S::Table>,
+        publication: Publication<S::Table>,
         scope: StepScope,
     ) where
         S: Tables,

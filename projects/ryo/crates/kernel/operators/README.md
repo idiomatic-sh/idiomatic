@@ -55,14 +55,14 @@ let kit = instrumentation::Off;
 let tables = ryo_table::factory::new(kit, ryo_table::row_lookup::types::IndexSpare::default());
 let trees = ryo_tree::factory::new(kit, tables.row_lookup());
 let lookup = trees.lookup().clone();
-let codec = move || {
+let codec = move |kit: instrumentation::Off| {
     let steps = step_snapshot::factory::new(kit);
     let patterns = prefix_pattern_snapshot::factory::new(kit);
     let prefixes = prefix_snapshot::factory::new(steps.clone(), patterns, kit);
     snapshot::factory::new(steps, prefixes, kit)
 };
 
-let prefix = move || {
+let prefix = move |kit: instrumentation::Off| {
     let pass = prefix_match::factory::new(kit, lookup);
     let walk = prefix_pattern_walk::factory::new(kit, pass.clone());
     let patterns = prefix_pattern_eval::factory::new(kit, pass.clone(), walk);

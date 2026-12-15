@@ -3,6 +3,7 @@ use crate::kernels::concepts::recipe::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
 use crate::prepare::types::StepScope;
+use crate::run::types::Publication;
 use crate::run::types::{FileBuffers, NodeTable, TableHandle};
 use crate::run::types::{FrameSlot, SlotReplacement, WorkerStorage};
 use crate::steps::types::PlanNodeId;
@@ -18,7 +19,7 @@ pub trait EvaluateServicePort {
         &self,
         buffers: &mut FileBuffers<S>,
         node: PlanNodeId,
-        publication: crate::run::types::Publication<S::Table>,
+        publication: Publication<S::Table>,
         scope: StepScope,
     ) where
         S: Tables;

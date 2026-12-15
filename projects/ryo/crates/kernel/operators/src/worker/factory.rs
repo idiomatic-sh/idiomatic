@@ -9,8 +9,8 @@ use instrumentation::Instruments;
 pub(crate) fn new<I, C, P, S, F>(kit: I, codec: C, prefix: P) -> impl WorkerServicePort
 where
     I: Instruments,
-    C: FnOnce() -> S,
-    P: FnOnce() -> F,
+    C: FnOnce(I) -> S,
+    P: FnOnce(I) -> F,
     S: SnapshotServicePort + Clone + Send + Sync,
     F: PrefixServicePort,
 {
