@@ -37,7 +37,7 @@ pub trait ReplayCase<I: Instruments, Input = I> {
     /// Reports an unreadable capture or incompatible starting state.
     fn prepare(
         capture: &Capture,
-        input: Input,
+        kit: Input,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError>;
     /// Execute the production work.
     fn run(state: &mut Self::Prepared) -> Self::Output<'_>;

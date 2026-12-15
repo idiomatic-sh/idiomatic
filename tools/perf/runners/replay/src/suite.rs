@@ -82,9 +82,10 @@ impl<W: Write> ReplaySuite<W> {
         }
     }
     /// Register a selected implementation and decide whether to sample it.
-    fn should_sample<C, Input: 'static>(&mut self) -> Result<bool, ReplayError>
+    fn should_sample<C, Input>(&mut self) -> Result<bool, ReplayError>
     where
         C: ReplayCase<RecordingKit, Input> + 'static,
+        Input: 'static,
     {
         let operation: &str = C::OPERATION.into();
         if matches!(&self.options.selected, CaseSelection::Named(name) if name.0 != operation) {
@@ -133,13 +134,14 @@ impl<W: Write> ReplaySuite<W> {
     /// # Errors
     ///
     /// Returns registration and reporting errors. See [`Self::run`].
-    pub fn run_with<C, Input: 'static>(
+    pub fn run_with<C, Input>(
         &mut self,
         manifest: impl AsRef<Path>,
         bind: impl Fn(RecordingKit) -> Input,
     ) -> Result<(), ReplayError>
     where
         C: ReplayCase<RecordingKit, Input> + 'static,
+        Input: 'static,
     {
         if !self.should_sample::<C, Input>()? {
             return Ok(());
@@ -170,13 +172,14 @@ impl<W: Write> ReplaySuite<W> {
     /// # Errors
     ///
     /// Returns registration, discovery and reporting errors. See [`Self::run_corpus_matrix`].
-    pub fn run_corpus_matrix_with<C, Input: 'static>(
+    pub fn run_corpus_matrix_with<C, Input>(
         &mut self,
         subject_dir: impl AsRef<Path>,
         bind: impl Fn(RecordingKit) -> Input,
     ) -> Result<(), ReplayError>
     where
         C: ReplayCase<RecordingKit, Input> + 'static,
+        Input: 'static,
     {
         if !self.should_sample::<C, Input>()? {
             return Ok(());
