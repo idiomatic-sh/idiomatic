@@ -1,6 +1,6 @@
 //! Collision-safe classes of structurally equal parsed expressions.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::ExpressionShape;
+use crate::catalog::schema::ExpressionShape;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

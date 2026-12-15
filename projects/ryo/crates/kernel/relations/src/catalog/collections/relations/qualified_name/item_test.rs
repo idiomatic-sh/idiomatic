@@ -1,6 +1,6 @@
 //! Distinct values prove the shared row layout, including ordered version components.
 use super::item::Declaration;
-use crate::catalog::types::QualifiedNameRow;
+use crate::catalog::schema::QualifiedNameRow;
 use crate::{
     cells::types::{FileId, Integer, NodeId},
     terms::types::Symbol,

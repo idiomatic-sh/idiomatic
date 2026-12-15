@@ -1,6 +1,6 @@
 //! Standard formatting syntax observations, independent of a value's custom __format__.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::FormatSpecification;
+use crate::catalog::schema::FormatSpecification;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

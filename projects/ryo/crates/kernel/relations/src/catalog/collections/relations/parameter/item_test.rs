@@ -1,7 +1,7 @@
 //! The `parameter` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::ParameterRow;
+use crate::catalog::schema::ParameterRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::ParameterKind;
 use crate::terms::types::Symbol;

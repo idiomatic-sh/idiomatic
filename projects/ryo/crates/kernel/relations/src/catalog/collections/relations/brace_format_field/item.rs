@@ -1,6 +1,6 @@
 //! One parsed brace-format field, preserving order and its format-spec parent.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::BraceFormatField;
+use crate::catalog::schema::BraceFormatField;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

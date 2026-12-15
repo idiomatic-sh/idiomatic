@@ -1,6 +1,6 @@
 //! Static reference classification; definite absence, possible absence and unsupported knowledge are distinct.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::BindingRead;
+use crate::catalog::schema::BindingRead;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

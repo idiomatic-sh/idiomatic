@@ -11,7 +11,7 @@ macro_rules! events {
         pub enum TypedEntry<'a> {
             $( $(
                 #[doc = stringify!($row)]
-                $item(crate::catalog::types::$row),
+                $item(crate::catalog::schema::$row),
             )* )*
             /// A partial report whose text remains borrowed from the source.
             Partial {
@@ -30,7 +30,7 @@ macro_rules! events {
         pub enum EncodedEntry<'a> {
             $( $(
                 #[doc = stringify!($row)]
-                $item(<crate::catalog::types::$item as RelationsItem>::Words),
+                $item(<crate::catalog::schema::$item as RelationsItem>::Words),
             )* )*
             /// A partial report for the given relation.
             Partial(Relation, PartialReport<'a>),

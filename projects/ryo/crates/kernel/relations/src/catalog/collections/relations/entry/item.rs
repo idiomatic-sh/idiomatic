@@ -1,6 +1,6 @@
 //! The `entry` relation: one row for each key of a data document.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::Entry;
+use crate::catalog::schema::Entry;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

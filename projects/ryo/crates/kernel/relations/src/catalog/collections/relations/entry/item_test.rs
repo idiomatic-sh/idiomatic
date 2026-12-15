@@ -1,7 +1,7 @@
 //! The `entry` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::EntryRow;
+use crate::catalog::schema::EntryRow;
 use crate::cells::types::{FileId, Flag, Integer, NodeId};
 use crate::terms::types::Symbol;
 use crate::terms::types::ValueKind;

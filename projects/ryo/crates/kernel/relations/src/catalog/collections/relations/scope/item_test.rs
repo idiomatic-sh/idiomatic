@@ -1,7 +1,7 @@
 //! The `scope` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::ScopeRow;
+use crate::catalog::schema::ScopeRow;
 use crate::cells::types::{FileId, NodeId};
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 

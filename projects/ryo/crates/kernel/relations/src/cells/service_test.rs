@@ -1,6 +1,6 @@
 //! Cells regression cases.
 use super::interface::CellsServicePort;
-use crate::catalog::types::{SourceDependency, SourceDependencyRow};
+use crate::catalog::schema::{SourceDependency, SourceDependencyRow};
 use crate::cells::types::{
     FileId, Flag, Integer, Locatedness, Name, NamePlace, NodeId, Origin, PlaceNumber, Value,
     WorkerNumber,

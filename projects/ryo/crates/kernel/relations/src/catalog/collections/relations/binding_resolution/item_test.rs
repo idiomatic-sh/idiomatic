@@ -1,6 +1,6 @@
 //! Independent distinct cells guard the public resolution fact layout.
 use super::item::Declaration;
-use crate::catalog::types::BindingResolutionRow;
+use crate::catalog::schema::BindingResolutionRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

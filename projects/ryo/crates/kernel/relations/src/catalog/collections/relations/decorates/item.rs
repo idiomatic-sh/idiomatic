@@ -1,6 +1,6 @@
 //! The `decorates` relation: an attribute of a declaration that carries one, by the path it names and the arguments it passes, in its place.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::Decorates;
+use crate::catalog::schema::Decorates;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

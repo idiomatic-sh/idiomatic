@@ -1,6 +1,6 @@
 //! Explicit provenance for an embedded expression, independent of macros.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::EmbeddedExpression;
+use crate::catalog::schema::EmbeddedExpression;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

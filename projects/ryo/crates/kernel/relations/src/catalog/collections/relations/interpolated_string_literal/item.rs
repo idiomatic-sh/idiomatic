@@ -1,6 +1,6 @@
 //! Parser-decoded literal text fragments inside interpolated strings.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::InterpolatedStringLiteral;
+use crate::catalog::schema::InterpolatedStringLiteral;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

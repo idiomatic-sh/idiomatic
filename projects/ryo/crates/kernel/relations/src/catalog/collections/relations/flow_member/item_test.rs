@@ -1,6 +1,6 @@
 //! Typed item contract for `flow-member`.
 use super::item::Declaration;
-use crate::catalog::types::FlowMemberRow;
+use crate::catalog::schema::FlowMemberRow;
 
 use crate::cells::types::{FileId, Integer, NodeId};
 use ryo_table::table::types::CellWord;

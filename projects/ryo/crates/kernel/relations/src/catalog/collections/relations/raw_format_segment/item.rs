@@ -1,6 +1,6 @@
 //! One outcome per raw string token, including empty and malformed bodies.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::RawFormatSegment;
+use crate::catalog::schema::RawFormatSegment;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

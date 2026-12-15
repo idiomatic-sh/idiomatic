@@ -1,3 +1,7 @@
+## 0.1.4
+
+Require declaration markers from `catalog::schema` and generate row proofs against that same module.
+
 ## 0.1.3
 
 Keep generated bindings and contract checks aligned with the Rust module import rules.

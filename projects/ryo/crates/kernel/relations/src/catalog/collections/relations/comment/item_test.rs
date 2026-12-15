@@ -1,7 +1,7 @@
 //! The `comment` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::CommentRow;
+use crate::catalog::schema::CommentRow;
 use crate::cells::types::{FileId, Flag, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

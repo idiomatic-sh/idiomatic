@@ -1,7 +1,7 @@
 //! The `type_bound` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::TypeBoundRow;
+use crate::catalog::schema::TypeBoundRow;
 use crate::{
     cells::types::{FileId, NodeId},
     terms::types::Symbol,

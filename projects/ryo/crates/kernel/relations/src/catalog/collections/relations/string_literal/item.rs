@@ -1,6 +1,6 @@
 //! The `string_literal` relation: a string literal, decoded.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::StringLiteral;
+use crate::catalog::schema::StringLiteral;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

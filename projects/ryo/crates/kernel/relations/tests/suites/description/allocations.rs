@@ -2,7 +2,7 @@
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
-use ryo_relations::catalog::types::{Column, ParameterColumn};
+use ryo_relations::catalog::{schema::ParameterColumn, types::Column};
 use ryo_relations::description::interface::DescriptionServicePort as _;
 use std::hint;
 

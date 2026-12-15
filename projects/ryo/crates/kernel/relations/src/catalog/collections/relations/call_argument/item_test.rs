@@ -1,7 +1,7 @@
 //! The `call_argument` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::CallArgumentRow;
+use crate::catalog::schema::CallArgumentRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

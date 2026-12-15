@@ -1,6 +1,6 @@
 //! Independent distinct cells guard the public binding fact layout.
 use super::item::Declaration;
-use crate::catalog::types::BindingReadRow;
+use crate::catalog::schema::BindingReadRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

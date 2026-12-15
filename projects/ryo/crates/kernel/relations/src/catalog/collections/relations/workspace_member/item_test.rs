@@ -1,7 +1,7 @@
 //! The `workspace_member` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::WorkspaceMemberRow;
+use crate::catalog::schema::WorkspaceMemberRow;
 use crate::cells::types::FileId;
 use ryo_table::table::types::CellWord;
 

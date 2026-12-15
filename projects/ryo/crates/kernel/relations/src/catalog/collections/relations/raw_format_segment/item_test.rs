@@ -1,6 +1,6 @@
 //! Raw segment identity and malformed-state columns survive typed row encoding.
 use super::item::Declaration;
-use crate::catalog::types::RawFormatSegmentRow;
+use crate::catalog::schema::RawFormatSegmentRow;
 use crate::cells::types::{FileId, Flag, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

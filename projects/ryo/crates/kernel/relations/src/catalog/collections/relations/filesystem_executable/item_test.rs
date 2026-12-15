@@ -1,7 +1,7 @@
 //! Public schema and typed row words of an engine-owned input fact.
 use super::constants;
 use super::item::Declaration;
-use crate::catalog::types::{FilesystemExecutableColumn, FilesystemExecutableRow};
+use crate::catalog::schema::{FilesystemExecutableColumn, FilesystemExecutableRow};
 use crate::cells::types::{FileId, Flag};
 use ryo_table::table::types::CellWord;
 

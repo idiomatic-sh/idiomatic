@@ -1,7 +1,7 @@
 //! The `directive` relation: an instruction to the build tool that is written in a source file, by its kind and its text as the tool
 //! reads it.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::Directive;
+use crate::catalog::schema::Directive;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

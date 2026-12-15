@@ -1,7 +1,7 @@
 //! Five fixed words preserve IDs, symbols and the real source span.
 
 use super::item::Declaration;
-use crate::catalog::types::NumericLiteralRow;
+use crate::catalog::schema::NumericLiteralRow;
 use crate::cells::types::Value as CellValue;
 use crate::cells::types::{FileId, Flag, NodeId};
 use crate::terms::types::Symbol;

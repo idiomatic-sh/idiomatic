@@ -1,6 +1,6 @@
 //! The `call_argument` relation: an argument of a call of a path written out, by its place among the arguments.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::CallArgument;
+use crate::catalog::schema::CallArgument;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

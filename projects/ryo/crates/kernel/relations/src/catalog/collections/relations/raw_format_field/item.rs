@@ -1,6 +1,6 @@
 //! Ordered fields from complete raw-token parses; malformed segments contribute no fields.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::RawFormatField;
+use crate::catalog::schema::RawFormatField;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

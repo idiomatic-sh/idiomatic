@@ -1,6 +1,6 @@
 //! Canonical numeric payloads retain the original occurrence and source interval.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::NumericLiteral;
+use crate::catalog::schema::NumericLiteral;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

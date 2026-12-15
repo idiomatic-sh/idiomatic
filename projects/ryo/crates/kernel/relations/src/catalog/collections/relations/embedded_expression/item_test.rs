@@ -1,6 +1,6 @@
 //! Every embedded-expression column has an independently chosen value.
 use super::item::Declaration;
-use crate::catalog::types::EmbeddedExpressionRow;
+use crate::catalog::schema::EmbeddedExpressionRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

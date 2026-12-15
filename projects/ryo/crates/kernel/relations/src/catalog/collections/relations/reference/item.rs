@@ -1,6 +1,6 @@
 //! The `reference` relation: a name used where it is not declared.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::Reference;
+use crate::catalog::schema::Reference;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

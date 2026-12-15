@@ -1,6 +1,6 @@
 //! Primitive literal categories and limited parser-derived properties.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::LiteralProperties;
+use crate::catalog::schema::LiteralProperties;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

@@ -1,7 +1,7 @@
 //! The `static_call` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::StaticCallRow;
+use crate::catalog::schema::StaticCallRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

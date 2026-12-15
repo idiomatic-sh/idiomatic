@@ -1,6 +1,6 @@
 //! Typed item contract for brace-format fields.
 use super::item::Declaration;
-use crate::catalog::types::BraceFormatFieldRow;
+use crate::catalog::schema::BraceFormatFieldRow;
 use crate::cells::types::{FileId, Flag, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

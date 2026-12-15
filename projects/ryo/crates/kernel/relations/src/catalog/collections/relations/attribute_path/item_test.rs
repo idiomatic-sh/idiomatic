@@ -1,6 +1,6 @@
 //! Distinct values guard the attribute-path row layout.
 use super::item::Declaration;
-use crate::catalog::types::AttributePathRow;
+use crate::catalog::schema::AttributePathRow;
 use crate::{
     cells::types::{FileId, NodeId},
     terms::types::Symbol,

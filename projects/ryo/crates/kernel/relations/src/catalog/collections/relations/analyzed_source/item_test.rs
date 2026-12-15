@@ -1,7 +1,7 @@
 //! The `analyzed_source` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::AnalyzedSourceRow;
+use crate::catalog::schema::AnalyzedSourceRow;
 use crate::cells::types::FileId;
 use ryo_table::table::types::CellWord;
 

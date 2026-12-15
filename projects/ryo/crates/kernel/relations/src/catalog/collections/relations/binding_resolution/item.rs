@@ -1,6 +1,6 @@
 //! For each read or deletion and each namespace on its lookup path, the event in effect there in schedule order.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::BindingResolution;
+use crate::catalog::schema::BindingResolution;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

@@ -1,6 +1,6 @@
 //! The `parameter` relation: a parameter of a function, method or closure.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::Parameter;
+use crate::catalog::schema::Parameter;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

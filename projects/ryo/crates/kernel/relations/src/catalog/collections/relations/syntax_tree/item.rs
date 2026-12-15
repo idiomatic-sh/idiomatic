@@ -1,6 +1,6 @@
 //! The `syntax_tree` relation: a node or a token of the syntax tree, whitespace and comments included.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::SyntaxTree;
+use crate::catalog::schema::SyntaxTree;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

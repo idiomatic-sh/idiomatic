@@ -1,7 +1,7 @@
 //! The `analyzed_source` relation: one row for each source file a language examined in full when it linked the
 //! files to one another; the language's `project` use case writes it.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::AnalyzedSource;
+use crate::catalog::schema::AnalyzedSource;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

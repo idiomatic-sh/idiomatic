@@ -1,6 +1,6 @@
 //! The steps of the basic blocks of a file's functions, in order: the statements, exits and tests that pass control.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::FlowStep;
+use crate::catalog::schema::FlowStep;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
@@ -20,7 +20,7 @@ macro_rules! flow_step {
         ///
         /// ```
         /// use ryo_relations::{
-        ///     catalog::types::FlowStep,
+        ///     catalog::schema::FlowStep,
         ///     factory, catalog::interface::CatalogServicePort,
         ///     catalog::types::{OptionalCapability, RelationPromise},
         ///     description::interface::DescriptionServicePort,
@@ -44,7 +44,7 @@ macro_rules! flow_step {
         ///
         /// ```
         /// use ryo_relations::{
-        ///     catalog::types::FlowStepColumn,
+        ///     catalog::schema::FlowStepColumn,
         ///     factory,
         ///     catalog::interface::CatalogServicePort,
         ///     catalog::types::Column,

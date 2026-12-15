@@ -1,6 +1,6 @@
 //! A source file's language-defined importable module path, established by project context.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::ModuleIdentity;
+use crate::catalog::schema::ModuleIdentity;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

@@ -1,7 +1,7 @@
 //! Admitted relations and their column schemas.
 
 #[macro_use]
-pub(crate) mod schema;
+pub mod schema;
 pub(crate) mod collections;
 mod constants;
 pub(crate) mod factory;

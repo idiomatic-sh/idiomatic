@@ -1,6 +1,6 @@
 //! Typed item contract for pattern elements.
 use super::item::Declaration;
-use crate::catalog::types::PatternSyntaxRow;
+use crate::catalog::schema::PatternSyntaxRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

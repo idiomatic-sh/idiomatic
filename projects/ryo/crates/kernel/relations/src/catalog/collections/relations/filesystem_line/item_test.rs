@@ -1,7 +1,7 @@
 //! The `filesystem_line` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::FilesystemLineRow;
+use crate::catalog::schema::FilesystemLineRow;
 use crate::{
     cells::types::{FileId, Integer},
     terms::types::Symbol,

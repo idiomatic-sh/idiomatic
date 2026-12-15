@@ -1,6 +1,6 @@
 //! Optional edges over existing physical native lexer-token identities.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::TokenLink;
+use crate::catalog::schema::TokenLink;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

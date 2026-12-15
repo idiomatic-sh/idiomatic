@@ -23,7 +23,7 @@ macro_rules! relation_row {
             @declared $module
             item $item, row $row, column { $( #[$column_doc] )* $column }, class $class, scope $scope, notes $notes,
             form { $crate::catalog::types::FactForm::NodeTable($crate::catalog::types::NodeExtent::$extent) },
-            nodes [ $( $crate::catalog::types::TreeColumn { column: $crate::catalog::types::$column::$node_column, node: ryo_tree::tree_read::types::NodeColumn::$node_source } ),* ],
+            nodes [ $( $crate::catalog::types::TreeColumn { column: $crate::catalog::schema::$column::$node_column, node: ryo_tree::tree_read::types::NodeColumn::$node_source } ),* ],
             unique($extent [$( $node_column => $node_source ),*]),
             keys [],
             columns $columns
@@ -41,7 +41,7 @@ macro_rules! relation_row {
             form { $crate::catalog::types::FactForm::Filled {key: relation_row!(@form $module $item $column Filled ( $( $key )* )), size: $crate::catalog::types::RelationSize::$size} },
             nodes [],
             unique(Filled($( $key )*)),
-            keys [ $( $crate::catalog::types::Column::$item($crate::catalog::types::$column::$key_column) ),* ],
+            keys [ $( $crate::catalog::types::Column::$item($crate::catalog::schema::$column::$key_column) ),* ],
             columns $columns
         }
     };
@@ -53,16 +53,16 @@ macro_rules! relation_row {
         unique($( $unique:tt )*), keys [ $( $keys:tt )* ],
         columns { $( $( #[$doc:meta] )* $field:ident $variant:ident : $ty:ty => $kind:ident $( ( $convert:path ) )? ; )* }
     ) => {
-        impl ErasedColumns for $crate::catalog::types::$item {
+        impl ErasedColumns for $crate::catalog::schema::$item {
             const ID: $crate::catalog::types::Relation = $crate::catalog::types::Relation::$item;
             const UNIQUE_ORDINAL: Option<core::num::NonZeroU32> = match relation_row!(@unique $module $item $column, $( $unique )*) {
                 Some(column) => core::num::NonZeroU32::new(relation_row!(@ordinal column, $module $column; 1; []; $( $variant, )*)),
                 None => None,
             };
         }
-        impl RelationsItem for $crate::catalog::types::$item {
-            type Row = $crate::catalog::types::$row;
-            type Column = $crate::catalog::types::$column;
+        impl RelationsItem for $crate::catalog::schema::$item {
+            type Row = $crate::catalog::schema::$row;
+            type Column = $crate::catalog::schema::$column;
             type Words = [ryo_table::table::types::CellWord; [$( ryo_table::table::types::CellKind::$kind ),*].len()];
             const CLASS: $crate::catalog::types::Class = $crate::catalog::types::Class::$class;
             const SCOPE: $crate::catalog::types::RowScope = $crate::catalog::types::RowScope::$scope;
@@ -70,45 +70,45 @@ macro_rules! relation_row {
             const FORM: $crate::catalog::types::FactForm = $( $form )*;
             const NODE_COLUMNS: &'static [$crate::catalog::types::TreeColumn<Self::Column>] = &[ $( $nodes )* ];
             const TYPED_COLUMNS: &'static [Self::Column] = &[ $( Self::Column::$variant ),* ];
-            const COLUMNS: &'static [Column] = &[$(Column::$item($crate::catalog::types::$column::$variant)),*];
+            const COLUMNS: &'static [Column] = &[$(Column::$item($crate::catalog::schema::$column::$variant)),*];
             const KEYS: &'static [$crate::catalog::types::Column] = &[ $( $keys )* ];
 
             const RELATION: $crate::catalog::types::Relation = Self::ID;
             const KINDS: &'static [ryo_table::table::types::CellKind] = &[ $( ryo_table::table::types::CellKind::$kind ),* ];
         }
 
-        impl From<$crate::catalog::types::$column> for ryo_table::table::schema::ColumnNumber {
-            fn from(column: $crate::catalog::types::$column) -> Self {
+        impl From<$crate::catalog::schema::$column> for ryo_table::table::schema::ColumnNumber {
+            fn from(column: $crate::catalog::schema::$column) -> Self {
                 Self::from(relation_row!(@ordinal column, $module $column; 0; []; $( $variant, )*))
             }
         }
 
-        impl From<$crate::catalog::types::$column> for ryo_table::table::types::CellKind {
-            fn from(column: $crate::catalog::types::$column) -> Self {
+        impl From<$crate::catalog::schema::$column> for ryo_table::table::types::CellKind {
+            fn from(column: $crate::catalog::schema::$column) -> Self {
                 match column {
-                    $( $crate::catalog::types::$column::$variant => Self::$kind, )*
+                    $( $crate::catalog::schema::$column::$variant => Self::$kind, )*
                 }
             }
         }
 
-        impl From<$crate::catalog::types::$row> for [ryo_table::table::types::CellWord; [$( ryo_table::table::types::CellKind::$kind ),*].len()] {
-            fn from(row: $crate::catalog::types::$row) -> Self {
+        impl From<$crate::catalog::schema::$row> for [ryo_table::table::types::CellWord; [$( ryo_table::table::types::CellKind::$kind ),*].len()] {
+            fn from(row: $crate::catalog::schema::$row) -> Self {
                 [ $( relation_row!(@word (row.$field) $kind $( $convert )?) ),* ]
             }
         }
     };
     (@ordinal $column:ident, $module:ident $ty:ident; $index:expr; [$($arms:tt)*]; $field:ident, $($rest:tt)*) => {
-        relation_row!(@ordinal $column, $module $ty; $index + 1; [$($arms)* $crate::catalog::types::$ty::$field => $index,]; $($rest)*)
+        relation_row!(@ordinal $column, $module $ty; $index + 1; [$($arms)* $crate::catalog::schema::$ty::$field => $index,]; $($rest)*)
     };
     (@ordinal $column:ident, $module:ident $ty:ident; $index:expr; [$($arms:tt)*];) => {
         match $column { $($arms)* }
     };
     (@unique $module:ident $item:ident $ty:ident, Filled(Unique($key:ident))) => {
-        Some($crate::catalog::types::$ty::$key)
+        Some($crate::catalog::schema::$ty::$key)
     };
     (@unique $module:ident $item:ident $ty:ident, Own [$($field:ident => $node:ident),*]) => {
         $( if matches!(ryo_tree::tree_read::types::NodeColumn::$node, ryo_tree::tree_read::types::NodeColumn::Id) {
-            Some($crate::catalog::types::$ty::$field)
+            Some($crate::catalog::schema::$ty::$field)
         } else )* { None }
     };
     (@unique $module:ident $item:ident $ty:ident, $($other:tt)*) => { None };
@@ -117,7 +117,7 @@ macro_rules! relation_row {
     };
     (@form $module:ident $item:ident $column:ident Filled ($shape:ident ($key:ident))) => {
         $crate::catalog::types::FilledKey::$shape(
-            $crate::catalog::types::Column::$item($crate::catalog::types::$column::$key),
+            $crate::catalog::types::Column::$item($crate::catalog::schema::$column::$key),
         )
     };
     (@word ($value:expr) $kind:ident) => {
@@ -179,7 +179,7 @@ macro_rules! encode_entry {
             fn encode<'a>(&self, entry: TypedEntry<'a>) -> EncodedEntry<'a> {
                 match entry {
                     $( $(
-                        TypedEntry::$item(row) => EncodedEntry::$item(self.encoder.encode_row::<crate::catalog::types::$item>(row)),
+                        TypedEntry::$item(row) => EncodedEntry::$item(self.encoder.encode_row::<crate::catalog::schema::$item>(row)),
                     )* )*
                     TypedEntry::Partial {relation, scope, report, missing} =>
                         EncodedEntry::Partial(relation, self.reports.deliver(scope, report, missing)),

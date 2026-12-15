@@ -38,10 +38,10 @@ macro_rules! description {
     ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident $capability:ident ; )* } )*) => {
         #[inline]
         fn class_of(&self, relation: Relation) -> Class {
-            match relation { $($(Relation::$item => crate::catalog::types::$item::CLASS,)*)* }
+            match relation { $($(Relation::$item => crate::catalog::schema::$item::CLASS,)*)* }
         }
         fn needs_notes(&self, relation: Relation) -> RelationNotes {
-            let needs_notes = false $($(|| (matches!(crate::catalog::types::$item::NOTES, RelationNotes::Needed)
+            let needs_notes = false $($(|| (matches!(crate::catalog::schema::$item::NOTES, RelationNotes::Needed)
                 && matches!(relation, Relation::$item)))*)*;
             if needs_notes { RelationNotes::Needed } else { RelationNotes::Unneeded }
         }
@@ -56,23 +56,23 @@ macro_rules! description {
         }
         fn vocabulary_of(&self, column: Column) -> Vocabulary {
             match column {
-                Column::Defines(crate::catalog::types::DefinesColumn::Kind) => {
+                Column::Defines(crate::catalog::schema::DefinesColumn::Kind) => {
                     Vocabulary::Closed(WordBlock::Declaration)
                 }
-                Column::Parameter(crate::catalog::types::ParameterColumn::Kind) => {
+                Column::Parameter(crate::catalog::schema::ParameterColumn::Kind) => {
                     Vocabulary::Closed(WordBlock::Parameter)
                 }
-                Column::Entry(crate::catalog::types::EntryColumn::Kind)
-                | Column::SequenceElement(crate::catalog::types::SequenceElementColumn::Kind) => {
+                Column::Entry(crate::catalog::schema::EntryColumn::Kind)
+                | Column::SequenceElement(crate::catalog::schema::SequenceElementColumn::Kind) => {
                     Vocabulary::Closed(WordBlock::Value)
                 }
-                Column::Mapping(crate::catalog::types::MappingColumn::Kind) => {
+                Column::Mapping(crate::catalog::schema::MappingColumn::Kind) => {
                     Vocabulary::Closed(WordBlock::Mapping)
                 }
-                Column::PackageDependency(crate::catalog::types::PackageDependencyColumn::Kind) => {
+                Column::PackageDependency(crate::catalog::schema::PackageDependencyColumn::Kind) => {
                     Vocabulary::Closed(WordBlock::Dependency)
                 }
-                Column::PackageDependency(crate::catalog::types::PackageDependencyColumn::Origin) => {
+                Column::PackageDependency(crate::catalog::schema::PackageDependencyColumn::Origin) => {
                     Vocabulary::Closed(WordBlock::Origin)
                 }
                 $($(Column::$item(_) => Vocabulary::Open,)*)*

@@ -1,7 +1,10 @@
 //! A fixed-width dependency and a file-scoped partial from the typed project fixture.
 use instrumentation::Instruments;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
-use ryo_relations::catalog::types::{Relation, SourceDependency, SourceDependencyRow};
+use ryo_relations::catalog::{
+    schema::{SourceDependency, SourceDependencyRow},
+    types::Relation,
+};
 use ryo_relations::cells::interface::CellsServicePort as _;
 
 use ryo_relations::form::interface::FormServicePort as _;

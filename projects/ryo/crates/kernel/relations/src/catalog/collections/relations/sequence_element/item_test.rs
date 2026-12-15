@@ -1,7 +1,7 @@
 //! The `sequence_element` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::SequenceElementRow;
+use crate::catalog::schema::SequenceElementRow;
 use crate::cells::types::{FileId, Flag, Integer, NodeId};
 use crate::terms::types::Symbol;
 use crate::terms::types::ValueKind;

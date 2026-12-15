@@ -1,6 +1,6 @@
 //! Independent distinct values guard the catalog layout without invented source positions.
 use super::item::Declaration;
-use crate::catalog::types::ImplicitSymbolRow;
+use crate::catalog::schema::ImplicitSymbolRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::CellWord;

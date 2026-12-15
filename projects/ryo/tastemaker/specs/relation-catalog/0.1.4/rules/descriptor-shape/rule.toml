@@ -64,13 +64,13 @@ let visible = antijoin(left=aliases,right=guarded,left-on=["id"],right-on=["id"]
 let values = select l.file as file,r.id as id from visible as l join edges as r on l.id=r.parent where r.kind="path-type";
 let binding = select l.file as file,r.id as id from values as l join edges as r on l.id=r.parent where r.kind="path";
 let targets = select l.file as file,r.target as target from binding as l join "reference" as r on l.id=r.occurrence;
-let qualified = select l.file as file from entries as l join targets as r on l.file=r.file where r.target=concat("crate::catalog::types::",pascal(l.member));
+let qualified = select l.file as file from entries as l join targets as r on l.file=r.file where r.target=concat("crate::catalog::schema::",pascal(l.member));
 let headers = select id,file from plain where kind="use";
 let imports = select occurrence as id,file,target,binding from "static-import";
 let leaves = axis(from=headers,relation="syntax-child",direction=descendant,domain=imports);
-let owned = select l.file as file,r.binding as name from leaves as l join imports as r on l.related=r.id where r.target=concat("crate::catalog::types::",r.binding);
+let owned = select l.file as file,r.binding as name from leaves as l join imports as r on l.related=r.id where r.target=concat("crate::catalog::schema::",r.binding);
 let names = select l.file as file,r.text as name from tree as l join edges as r on l.id=r.parent where l.kind="name" and r.kind="ident";
-let substitutes = select file,binding as name from imports where target!=concat("crate::catalog::types::",binding);
+let substitutes = select file,binding as name from imports where target!=concat("crate::catalog::schema::",binding);
 let shadows = union(left=names,right=substitutes);
 let unique = antijoin(left=owned,right=shadows,left-on=["file","name"],right-on=["file","name"]);
 let selected = select l.file as file,r.name as name from entries as l join unique as r on l.file=r.file where r.name=pascal(l.member);
@@ -93,7 +93,7 @@ scenario = "A descriptor exports the member and hands the schema to the supplied
 given.files.'catalog/line_item/item.rs' = '''
 pub(crate) struct Declaration;
 impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::LineItem;
+    type Item = crate::catalog::schema::LineItem;
 }
 #[macro_export]
 macro_rules! line_item {
@@ -103,23 +103,39 @@ macro_rules! line_item {
 '''
 
 [[scenarios]]
+id = "former-marker-path"
+scenario = "The former types module cannot supply the declaration marker."
+given.files.'catalog/line_item/item.rs' = '''
+pub(crate) struct Declaration;
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::LineItem;
+}
+#[macro_export]
+macro_rules! line_item {
+    (@marker) => { pub struct LineItem; };
+    ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item LineItem, row { LineItemRow } } };
+}
+'''
+then.findings = [{ path = "catalog/line_item/item.rs" }]
+
+[[scenarios]]
 id = "other"
 scenario = "The member cannot substitute an executable macro or omit its own descriptor."
-given.files.'catalog/event/item.rs' = 'impl RelationDeclaration for Declaration { type Item = crate::catalog::types::Event; } #[macro_export] macro_rules! event { (@marker) => { pub struct Event; }; ($callback:path) => { run! { item Event } }; }'
+given.files.'catalog/event/item.rs' = 'impl RelationDeclaration for Declaration { type Item = crate::catalog::schema::Event; } #[macro_export] macro_rules! event { (@marker) => { pub struct Event; }; ($callback:path) => { run! { item Event } }; }'
 given.files.'catalog/zone/item.rs' = 'pub struct Zone;'
 then.findings = [{ path = "catalog/event/item.rs" }, { path = "catalog/zone/item.rs" }]
 
 [[scenarios]]
 id = "cross-wired"
 scenario = "Neither the correct macro name nor an otherwise complete sibling can cover an alias to another member."
-given.files.'catalog/scan/item.rs' = 'impl RelationDeclaration for Declaration { type Item = crate::catalog::types::Event; } #[macro_export] macro_rules! scan { (@marker) => { pub struct Scan; }; ($callback:path) => { $callback! { item Scan } }; }'
+given.files.'catalog/scan/item.rs' = 'impl RelationDeclaration for Declaration { type Item = crate::catalog::schema::Event; } #[macro_export] macro_rules! scan { (@marker) => { pub struct Scan; }; ($callback:path) => { $callback! { item Scan } }; }'
 then.findings = [{ path = "catalog/scan/item.rs" }]
 
 [[scenarios]]
 id = "hidden-behavior"
 scenario = "A callback cannot carry extra operations or invoke a second macro."
-given.files.'catalog/scan/item.rs' = 'impl RelationDeclaration for Declaration { type Item = crate::catalog::types::Scan; } #[macro_export] macro_rules! scan { (@marker) => { pub struct Scan; }; ($callback:path) => { $callback! { item Scan } run!() }; }'
-given.files.'catalog/event/item.rs' = 'impl RelationDeclaration for Declaration { type Item = crate::catalog::types::Event; } #[macro_export] macro_rules! event { (@marker) => { pub struct Event; fn go() {} }; ($callback:path) => { $callback! { item Event } }; }'
+given.files.'catalog/scan/item.rs' = 'impl RelationDeclaration for Declaration { type Item = crate::catalog::schema::Scan; } #[macro_export] macro_rules! scan { (@marker) => { pub struct Scan; }; ($callback:path) => { $callback! { item Scan } run!() }; }'
+given.files.'catalog/event/item.rs' = 'impl RelationDeclaration for Declaration { type Item = crate::catalog::schema::Event; } #[macro_export] macro_rules! event { (@marker) => { pub struct Event; fn go() {} }; ($callback:path) => { $callback! { item Event } }; }'
 then.findings = [{ path = "catalog/scan/item.rs" }, { path = "catalog/event/item.rs" }]
 
 [[scenarios]]
@@ -127,7 +143,7 @@ id = "header-marker"
 scenario = "A declaration binds its own marker by direct import."
 given.files.'catalog/line_item/item.rs' = '''
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::LineItem;
+use crate::catalog::schema::LineItem;
 
 pub(crate) struct Declaration;
 impl RelationDeclaration for Declaration {
@@ -149,41 +165,41 @@ then.findings = [{ path = "catalog/line_item/item.rs" }]
 [[scenarios]]
 id = "other-marker"
 scenario = "A renamed sibling cannot take the marker’s place."
-given.files.'catalog/line_item/item.rs' = 'use crate::catalog::collections::relations::interface::RelationDeclaration; use crate::catalog::types::Scan as LineItem; pub(crate) struct Declaration; impl RelationDeclaration for Declaration { type Item = LineItem; } #[macro_export] macro_rules! line_item { (@marker) => { pub struct LineItem; }; ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item LineItem, row { LineItemRow } } }; }'
+given.files.'catalog/line_item/item.rs' = 'use crate::catalog::collections::relations::interface::RelationDeclaration; use crate::catalog::schema::Scan as LineItem; pub(crate) struct Declaration; impl RelationDeclaration for Declaration { type Item = LineItem; } #[macro_export] macro_rules! line_item { (@marker) => { pub struct LineItem; }; ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item LineItem, row { LineItemRow } } }; }'
 then.findings = [{ path = "catalog/line_item/item.rs" }]
 
 [[scenarios]]
 id = "nested-marker"
 scenario = "An import in a child scope does not bind the member."
-given.files.'catalog/line_item/item.rs' = 'use crate::catalog::collections::relations::interface::RelationDeclaration; mod other { use crate::catalog::types::LineItem; } pub(crate) struct Declaration; impl RelationDeclaration for Declaration { type Item = LineItem; } #[macro_export] macro_rules! line_item { (@marker) => { pub struct LineItem; }; ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item LineItem, row { LineItemRow } } }; }'
+given.files.'catalog/line_item/item.rs' = 'use crate::catalog::collections::relations::interface::RelationDeclaration; mod other { use crate::catalog::schema::LineItem; } pub(crate) struct Declaration; impl RelationDeclaration for Declaration { type Item = LineItem; } #[macro_export] macro_rules! line_item { (@marker) => { pub struct LineItem; }; ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item LineItem, row { LineItemRow } } }; }'
 then.findings = [{ path = "catalog/line_item/item.rs" }]
 
 [[scenarios]]
 id = "guarded-marker"
 scenario = "A conditional import cannot prove the marker is always available."
-given.files.'catalog/line_item/item.rs' = 'use crate::catalog::collections::relations::interface::RelationDeclaration; #[cfg(any())] use crate::catalog::types::LineItem; pub(crate) struct Declaration; impl RelationDeclaration for Declaration { type Item = LineItem; } #[macro_export] macro_rules! line_item { (@marker) => { pub struct LineItem; }; ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item LineItem, row { LineItemRow } } }; }'
+given.files.'catalog/line_item/item.rs' = 'use crate::catalog::collections::relations::interface::RelationDeclaration; #[cfg(any())] use crate::catalog::schema::LineItem; pub(crate) struct Declaration; impl RelationDeclaration for Declaration { type Item = LineItem; } #[macro_export] macro_rules! line_item { (@marker) => { pub struct LineItem; }; ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item LineItem, row { LineItemRow } } }; }'
 then.findings = [{ path = "catalog/line_item/item.rs" }]
 
 [[scenarios]]
 id = "shadowed-marker"
 scenario = "A generic parameter cannot shadow the imported marker."
-given.files.'catalog/line_item/item.rs' = 'use crate::catalog::collections::relations::interface::RelationDeclaration; use crate::catalog::types::LineItem; pub(crate) struct Declaration; impl<LineItem> RelationDeclaration for Declaration { type Item = LineItem; } #[macro_export] macro_rules! line_item { (@marker) => { pub struct LineItem; }; ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item LineItem, row { LineItemRow } } }; }'
+given.files.'catalog/line_item/item.rs' = 'use crate::catalog::collections::relations::interface::RelationDeclaration; use crate::catalog::schema::LineItem; pub(crate) struct Declaration; impl<LineItem> RelationDeclaration for Declaration { type Item = LineItem; } #[macro_export] macro_rules! line_item { (@marker) => { pub struct LineItem; }; ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item LineItem, row { LineItemRow } } }; }'
 then.findings = [{ path = "catalog/line_item/item.rs" }]
 
 [[scenarios]]
 id = "unused-marker"
 scenario = "A correct import does not establish the associated type."
-given.files.'catalog/line_item/item.rs' = 'use crate::catalog::collections::relations::interface::RelationDeclaration; use crate::catalog::types::LineItem; pub(crate) struct Declaration; impl RelationDeclaration for Declaration { type Item = Other; } #[macro_export] macro_rules! line_item { (@marker) => { pub struct LineItem; }; ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item LineItem, row { LineItemRow } } }; }'
+given.files.'catalog/line_item/item.rs' = 'use crate::catalog::collections::relations::interface::RelationDeclaration; use crate::catalog::schema::LineItem; pub(crate) struct Declaration; impl RelationDeclaration for Declaration { type Item = Other; } #[macro_export] macro_rules! line_item { (@marker) => { pub struct LineItem; }; ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item LineItem, row { LineItemRow } } }; }'
 then.findings = [{ path = "catalog/line_item/item.rs" }]
 
 [[scenarios]]
 id = "wrapped-marker"
 scenario = "The associated type must be the marker itself."
-given.files.'catalog/line_item/item.rs' = 'use crate::catalog::collections::relations::interface::RelationDeclaration; use crate::catalog::types::LineItem; pub(crate) struct Declaration; impl RelationDeclaration for Declaration { type Item = Vec<LineItem>; } #[macro_export] macro_rules! line_item { (@marker) => { pub struct LineItem; }; ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item LineItem, row { LineItemRow } } }; }'
+given.files.'catalog/line_item/item.rs' = 'use crate::catalog::collections::relations::interface::RelationDeclaration; use crate::catalog::schema::LineItem; pub(crate) struct Declaration; impl RelationDeclaration for Declaration { type Item = Vec<LineItem>; } #[macro_export] macro_rules! line_item { (@marker) => { pub struct LineItem; }; ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item LineItem, row { LineItemRow } } }; }'
 then.findings = [{ path = "catalog/line_item/item.rs" }]
 
 [[scenarios]]
 id = "foreign-impl"
 scenario = "A second implementation cannot supply the associated type for the declaration."
-given.files.'catalog/line_item/item.rs' = 'use crate::catalog::collections::relations::interface::RelationDeclaration; use crate::catalog::types::LineItem; pub(crate) struct Declaration; impl RelationDeclaration for Declaration { type Item = Other; } impl WrongTrait for Declaration { type Item = LineItem; } #[macro_export] macro_rules! line_item { (@marker) => { pub struct LineItem; }; ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item LineItem, row { LineItemRow } } }; }'
+given.files.'catalog/line_item/item.rs' = 'use crate::catalog::collections::relations::interface::RelationDeclaration; use crate::catalog::schema::LineItem; pub(crate) struct Declaration; impl RelationDeclaration for Declaration { type Item = Other; } impl WrongTrait for Declaration { type Item = LineItem; } #[macro_export] macro_rules! line_item { (@marker) => { pub struct LineItem; }; ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item LineItem, row { LineItemRow } } }; }'
 then.findings = [{ path = "catalog/line_item/item.rs" }]

@@ -1,7 +1,7 @@
 //! The `source_dependency` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::SourceDependencyRow;
+use crate::catalog::schema::SourceDependencyRow;
 use crate::cells::types::FileId;
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

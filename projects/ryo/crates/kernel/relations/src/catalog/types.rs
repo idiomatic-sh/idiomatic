@@ -1,10 +1,5 @@
 //! Catalog data and conversions.
-use crate::cells::types::{FileId, Flag, Integer, NodeId};
-use crate::terms::types::{
-    DeclarationKind, DependencyKind, DependencyOrigin, MappingKind, Optionality, ParameterKind,
-    Symbol, ValueKind,
-};
-use ryo_table::table::types::{ByteSpan, CellKind};
+use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::NodeColumn;
 
 /// Borrowed spelling at the catalog source boundary.

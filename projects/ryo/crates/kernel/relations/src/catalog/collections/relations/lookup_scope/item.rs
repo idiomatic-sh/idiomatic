@@ -1,6 +1,6 @@
 //! For each read or deletion of a name, the namespaces in which the name is looked up, nearest first.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::LookupScope;
+use crate::catalog::schema::LookupScope;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
@@ -21,7 +21,7 @@ macro_rules! lookup_scope {
         ///
         /// ```
         /// use ryo_relations::{
-        ///     catalog::types::LookupScope,
+        ///     catalog::schema::LookupScope,
         ///     factory, catalog::interface::CatalogServicePort,
         ///     catalog::types::{OptionalCapability, RelationPromise},
         ///     description::interface::DescriptionServicePort,
@@ -45,7 +45,7 @@ macro_rules! lookup_scope {
         ///
         /// ```
         /// use ryo_relations::{
-        ///     catalog::types::LookupScopeColumn,
+        ///     catalog::schema::LookupScopeColumn,
         ///     factory,
         ///     catalog::interface::CatalogServicePort,
         ///     catalog::types::Column,

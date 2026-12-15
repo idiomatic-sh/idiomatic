@@ -1,7 +1,7 @@
 //! The `package_dependency` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::PackageDependencyRow;
+use crate::catalog::schema::PackageDependencyRow;
 use crate::terms::types::DependencyKind;
 use crate::terms::types::DependencyOrigin;
 use crate::terms::types::Symbol;

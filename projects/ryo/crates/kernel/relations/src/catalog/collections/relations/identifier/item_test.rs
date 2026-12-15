@@ -1,6 +1,6 @@
 //! Distinct values guard the inherited identifier row layout.
 use super::item::Declaration;
-use crate::catalog::types::IdentifierRow;
+use crate::catalog::schema::IdentifierRow;
 use crate::{
     cells::types::{FileId, NodeId},
     terms::types::Symbol,

@@ -1,5 +1,5 @@
 //! External trybuild input. The declaration is complete and lacks only the catalog's membership conversion.
-use ryo_relations::catalog::types::{NodeExtent, SyntaxChild, SyntaxChildColumn, SyntaxChildRow};
+use ryo_relations::catalog::{schema::{SyntaxChild, SyntaxChildColumn, SyntaxChildRow}, types::NodeExtent};
 use ryo_relations::{catalog::interface::RelationsItem, catalog::types::{Class, Column, FactForm, Relation, RelationNotes, RowScope, TreeColumn}};
 use ryo_table::table::types::CellKind;
 

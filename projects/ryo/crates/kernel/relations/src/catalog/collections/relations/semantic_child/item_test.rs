@@ -1,7 +1,7 @@
 //! The `semantic_child` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::SemanticChildRow;
+use crate::catalog::schema::SemanticChildRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::CellWord;

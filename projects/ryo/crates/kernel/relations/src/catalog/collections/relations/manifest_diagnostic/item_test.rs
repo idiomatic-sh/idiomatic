@@ -1,6 +1,6 @@
 //! Actual primary file identity, reported span and diagnostic categories occupy independent columns.
 use super::item::Declaration;
-use crate::catalog::types::ManifestDiagnosticRow;
+use crate::catalog::schema::ManifestDiagnosticRow;
 use crate::{cells::types::FileId, terms::types::Symbol};
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 

@@ -1,6 +1,6 @@
 //! Concrete replacement and lexical-shadow associations between distinct declaration occurrences.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::BindingShadow;
+use crate::catalog::schema::BindingShadow;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

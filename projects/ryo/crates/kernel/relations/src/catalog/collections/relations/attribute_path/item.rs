@@ -1,6 +1,6 @@
 //! One path an attribute writes, as one name.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::AttributePath;
+use crate::catalog::schema::AttributePath;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

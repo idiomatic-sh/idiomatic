@@ -1,6 +1,6 @@
 //! A decoded format string's grammar outcome and consumption summary.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::FormatParse;
+use crate::catalog::schema::FormatParse;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

@@ -1,6 +1,6 @@
 //! Distinct occurrence and representative IDs protect the shared row contract.
 use super::item::Declaration;
-use crate::catalog::types::ExpressionShapeRow;
+use crate::catalog::schema::ExpressionShapeRow;
 use crate::cells::types::{FileId, NodeId};
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 

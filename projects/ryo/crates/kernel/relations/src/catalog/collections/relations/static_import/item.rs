@@ -1,6 +1,6 @@
 //! The `static_import` relation: a name an import brings into scope.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::StaticImport;
+use crate::catalog::schema::StaticImport;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

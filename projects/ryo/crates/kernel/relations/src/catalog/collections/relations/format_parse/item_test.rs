@@ -1,6 +1,6 @@
 //! The parser outcome, not the summary's zero values, distinguishes empty, malformed and dynamic inputs.
 use super::item::Declaration;
-use crate::catalog::types::FormatParseRow;
+use crate::catalog::schema::FormatParseRow;
 use crate::cells::types::{FileId, Flag, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

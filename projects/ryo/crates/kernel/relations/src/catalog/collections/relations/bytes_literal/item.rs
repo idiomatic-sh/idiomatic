@@ -1,6 +1,6 @@
 //! Decoded byte-string literals, independent of their source spelling.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::BytesLiteral;
+use crate::catalog::schema::BytesLiteral;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

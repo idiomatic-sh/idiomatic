@@ -1,7 +1,7 @@
 //! The `file_package` relation: the package each file of the repository belongs to, the innermost one whose directory holds it; the
 //! language's `project` use case writes it.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::FilePackage;
+use crate::catalog::schema::FilePackage;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

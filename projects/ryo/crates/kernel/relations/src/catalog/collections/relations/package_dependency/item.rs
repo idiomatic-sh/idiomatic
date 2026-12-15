@@ -1,6 +1,6 @@
 //! The `package_dependency` relation: one row for each dependency a package declares.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::PackageDependency;
+use crate::catalog::schema::PackageDependency;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

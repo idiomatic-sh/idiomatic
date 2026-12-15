@@ -1,6 +1,6 @@
 //! The `filesystem_line` relation: every line of each inventoried file, with its 1-based line number, byte span, and UTF-8 text.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::FilesystemLine;
+use crate::catalog::schema::FilesystemLine;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

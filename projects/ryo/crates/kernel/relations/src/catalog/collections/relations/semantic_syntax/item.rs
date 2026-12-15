@@ -1,6 +1,6 @@
 //! The `semantic_syntax` relation: a node or a token of the syntax tree, whitespace and comments included.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::SemanticSyntax;
+use crate::catalog::schema::SemanticSyntax;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

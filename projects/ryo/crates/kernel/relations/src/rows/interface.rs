@@ -15,8 +15,8 @@ pub trait RowsServicePort<Row> {
 macro_rules! writer {
     ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )*) => {
         /// A language writer that accepts every admitted row type.
-        pub trait RowWriter: $( $( RowsServicePort<crate::catalog::types::$row> + )* )* {}
-        impl<W> RowWriter for W where W: $( $( RowsServicePort<crate::catalog::types::$row> + )* )* {}
+        pub trait RowWriter: $( $( RowsServicePort<crate::catalog::schema::$row> + )* )* {}
+        impl<W> RowWriter for W where W: $( $( RowsServicePort<crate::catalog::schema::$row> + )* )* {}
     };
 }
 each_relation!(writer);

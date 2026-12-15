@@ -3,7 +3,10 @@ use super::item::Declaration;
 use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::constants;
 use crate::catalog::interface::RelationsItem;
-use crate::catalog::types::{MappingColumn, NameRef, Relation};
+use crate::catalog::{
+    schema::MappingColumn,
+    types::{NameRef, Relation},
+};
 
 /// Identity paired with this spelling in the catalog.
 pub(crate) const ID: Relation = Declaration::ID;

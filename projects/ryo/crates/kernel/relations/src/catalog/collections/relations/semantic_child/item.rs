@@ -1,6 +1,6 @@
 //! The `semantic_child` relation: an edge of the syntax tree, ordered under its parent.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::SemanticChild;
+use crate::catalog::schema::SemanticChild;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

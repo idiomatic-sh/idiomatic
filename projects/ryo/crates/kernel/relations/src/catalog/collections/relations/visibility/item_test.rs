@@ -1,7 +1,7 @@
 //! The `visibility` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::VisibilityRow;
+use crate::catalog::schema::VisibilityRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

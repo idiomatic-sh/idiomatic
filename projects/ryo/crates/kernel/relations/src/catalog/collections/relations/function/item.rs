@@ -1,6 +1,6 @@
 //! The `function` relation: one row for each function declaration of a file.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::Function;
+use crate::catalog::schema::Function;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

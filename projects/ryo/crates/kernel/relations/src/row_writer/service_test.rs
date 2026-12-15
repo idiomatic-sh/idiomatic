@@ -1,7 +1,7 @@
 //! Delivery uses the selected recorder and retains file and row specificity.
 use super::interface::RowWriterServicePort;
 use super::types::{Missing, PartialReport, ReportScope, ReportText};
-use crate::catalog::types::SyntaxTreeRow;
+use crate::catalog::schema::SyntaxTreeRow;
 use crate::cells::types::FileId;
 use crate::rows::interface::RowsServicePort;
 use instrumentation::recording::Recorder;

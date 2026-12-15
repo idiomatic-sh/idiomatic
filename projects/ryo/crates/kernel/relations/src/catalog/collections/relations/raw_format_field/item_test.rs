@@ -1,6 +1,6 @@
 //! Global order and local conversion identity remain separate typed columns.
 use super::item::Declaration;
-use crate::catalog::types::RawFormatFieldRow;
+use crate::catalog::schema::RawFormatFieldRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

@@ -1,6 +1,6 @@
 //! An imported module whose absolute root belongs to the selected language release's standard library.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::StandardLibraryImport;
+use crate::catalog::schema::StandardLibraryImport;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

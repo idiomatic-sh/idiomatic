@@ -1,6 +1,6 @@
 //! The field shape distinguishes positional conversion selectors from decoded mapping keys.
 use super::item::Declaration;
-use crate::catalog::types::FormatFieldRow;
+use crate::catalog::schema::FormatFieldRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

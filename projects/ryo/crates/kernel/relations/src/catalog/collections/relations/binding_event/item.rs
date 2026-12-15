@@ -1,6 +1,6 @@
 //! Ordered static name events within explicit evaluation phases.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::BindingEvent;
+use crate::catalog::schema::BindingEvent;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

@@ -1,7 +1,7 @@
 //! The `prose` relation: the text a reader of a document reads, in runs: a paragraph, an item of a list, the title of a heading, a cell of
 //! a table, with its inline markup joined and its code and raw markup masked.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::Prose;
+use crate::catalog::schema::Prose;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

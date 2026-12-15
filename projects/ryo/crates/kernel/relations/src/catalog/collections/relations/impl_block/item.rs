@@ -1,6 +1,6 @@
 //! The `impl_block` relation: an inherent or trait implementation block, with its self type and kind (`"inherent"` or `"trait"`).
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::ImplBlock;
+use crate::catalog::schema::ImplBlock;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

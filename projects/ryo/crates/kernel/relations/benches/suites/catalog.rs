@@ -2,7 +2,10 @@
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_relations::catalog::interface::CatalogServicePort;
-use ryo_relations::catalog::types::{Column, Function, Relation, RelationLookup, SourceLookup};
+use ryo_relations::catalog::{
+    schema::Function,
+    types::{Column, Relation, RelationLookup, SourceLookup},
+};
 use ryo_relations::description::types::HostKind;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,

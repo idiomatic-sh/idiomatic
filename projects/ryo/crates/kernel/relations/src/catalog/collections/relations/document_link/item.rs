@@ -1,6 +1,6 @@
 //! The `document_link` relation: a link in a document, with its enclosing node and target as written.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::DocumentLink;
+use crate::catalog::schema::DocumentLink;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

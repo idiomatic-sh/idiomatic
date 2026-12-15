@@ -5,7 +5,10 @@ use instrumentation::{Instruments, Off};
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::Expansions::{Excluded, Included};
 use ryo_relations::catalog::types::NodeExtent::{Embedded, Own};
-use ryo_relations::catalog::types::{Relation, RowScope, SourceDependency, SourceDependencyRow};
+use ryo_relations::catalog::{
+    schema::{SourceDependency, SourceDependencyRow},
+    types::{Relation, RowScope},
+};
 use ryo_relations::cells::interface::CellsServicePort;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::form::interface::FormServicePort;

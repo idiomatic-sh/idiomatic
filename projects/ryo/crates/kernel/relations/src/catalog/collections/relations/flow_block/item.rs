@@ -1,6 +1,6 @@
 //! The basic blocks of the control flow graphs of a file's functions.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::FlowBlock;
+use crate::catalog::schema::FlowBlock;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
@@ -20,7 +20,7 @@ macro_rules! flow_block {
         ///
         /// ```
         /// use ryo_relations::{
-        ///     catalog::types::FlowBlock,
+        ///     catalog::schema::FlowBlock,
         ///     factory, catalog::interface::CatalogServicePort,
         ///     catalog::types::{OptionalCapability, RelationPromise},
         ///     description::interface::DescriptionServicePort,
@@ -44,7 +44,7 @@ macro_rules! flow_block {
         ///
         /// ```
         /// use ryo_relations::{
-        ///     catalog::types::FlowBlockColumn,
+        ///     catalog::schema::FlowBlockColumn,
         ///     factory,
         ///     catalog::interface::CatalogServicePort,
         ///     catalog::types::Column,

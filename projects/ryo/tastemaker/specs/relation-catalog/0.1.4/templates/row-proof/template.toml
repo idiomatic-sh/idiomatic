@@ -4,7 +4,7 @@ content = '''
 //! Check the encoded `{{ entry }}` row in column order.
 {% if scaffold | default(false) %}
 use super::item::Declaration;
-use crate::catalog::types::{{ entry | pascal }}Row;
+use crate::catalog::schema::{{ entry | pascal }}Row;
 
 #[test]
 fn encodes_row_in_column_order() {

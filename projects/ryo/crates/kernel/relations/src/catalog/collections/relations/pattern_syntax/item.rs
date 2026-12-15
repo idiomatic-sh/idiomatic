@@ -1,6 +1,6 @@
 //! One element of a parsed regular-expression pattern.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::PatternSyntax;
+use crate::catalog::schema::PatternSyntax;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

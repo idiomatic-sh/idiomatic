@@ -1,7 +1,7 @@
 //! The `resolves` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::ResolvesRow;
+use crate::catalog::schema::ResolvesRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

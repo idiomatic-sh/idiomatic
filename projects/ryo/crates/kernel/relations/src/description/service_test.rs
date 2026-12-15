@@ -2,8 +2,9 @@
 use super::interface::DescriptionServicePort;
 use super::types::ColumnDescription;
 use crate::catalog::interface::CatalogServicePort as _;
-use crate::catalog::types::{
-    CatalogField, Column, ColumnKeyness, DefinesColumn, FunctionColumn, Relation, RelationPromise,
+use crate::catalog::{
+    schema::{DefinesColumn, FunctionColumn},
+    types::{CatalogField, Column, ColumnKeyness, Relation, RelationPromise},
 };
 use crate::description::types::{
     HostKind, HostedColumn, HostedRelation, KindVocabularies, KindVocabulary,

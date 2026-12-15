@@ -1,6 +1,6 @@
 //! A canonical identifier occurrence retains its original source extent.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::Identifier;
+use crate::catalog::schema::Identifier;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

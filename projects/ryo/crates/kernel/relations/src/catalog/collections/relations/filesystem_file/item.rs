@@ -1,6 +1,6 @@
 //! The `filesystem_file` relation: one row for each file the run inventories, whatever kind of file it is.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::FilesystemFile;
+use crate::catalog::schema::FilesystemFile;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

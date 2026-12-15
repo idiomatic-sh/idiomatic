@@ -1,6 +1,6 @@
 //! Potential implicit names of a language execution environment; file identity binds the provider catalog.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::ImplicitSymbol;
+use crate::catalog::schema::ImplicitSymbol;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

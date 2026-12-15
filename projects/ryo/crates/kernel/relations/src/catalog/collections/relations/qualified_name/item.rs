@@ -1,6 +1,6 @@
 //! Proven lexical origins of expressions, independent of lint policy.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::QualifiedName;
+use crate::catalog::schema::QualifiedName;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

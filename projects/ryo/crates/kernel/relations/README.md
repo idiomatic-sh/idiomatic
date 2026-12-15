@@ -7,7 +7,7 @@ Ryo’s relation catalog defines the columns, encodings and scope of built-in fa
 ```rust
 use ryo_relations::{
     catalog::interface::{CatalogServicePort},
-    catalog::types::{Function, Relation, RowScope},
+    catalog::{schema::Function, types::{Relation, RowScope}},
     terms::interface::TermsServicePort,
     terms::types::WordBlock,
 };

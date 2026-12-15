@@ -1,6 +1,6 @@
 //! Known real declaration candidates for a semantic reference; unresolved references have no fake target edge.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::BindingUse;
+use crate::catalog::schema::BindingUse;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

@@ -1,7 +1,7 @@
 //! The typed row retains the configured version components.
 
 use super::item::Declaration;
-use crate::catalog::types::LanguageTargetRow;
+use crate::catalog::schema::LanguageTargetRow;
 use crate::cells::types::{FileId, Integer};
 use ryo_table::table::types::CellWord;
 

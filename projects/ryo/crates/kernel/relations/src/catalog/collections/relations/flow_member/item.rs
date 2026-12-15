@@ -1,6 +1,6 @@
 //! The basic block each element of a file's functions is evaluated in.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::FlowMember;
+use crate::catalog::schema::FlowMember;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
@@ -20,7 +20,7 @@ macro_rules! flow_member {
         ///
         /// ```
         /// use ryo_relations::{
-        ///     catalog::types::FlowMember,
+        ///     catalog::schema::FlowMember,
         ///     factory, catalog::interface::CatalogServicePort,
         ///     catalog::types::{OptionalCapability, RelationPromise},
         ///     description::interface::DescriptionServicePort,
@@ -44,7 +44,7 @@ macro_rules! flow_member {
         ///
         /// ```
         /// use ryo_relations::{
-        ///     catalog::types::FlowMemberColumn,
+        ///     catalog::schema::FlowMemberColumn,
         ///     factory,
         ///     catalog::interface::CatalogServicePort,
         ///     catalog::types::Column,

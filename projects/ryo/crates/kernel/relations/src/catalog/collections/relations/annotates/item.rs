@@ -1,6 +1,6 @@
 //! The `annotates` relation: the type a parameter, a function result or a single-name `let` is annotated with, as written.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::Annotates;
+use crate::catalog::schema::Annotates;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

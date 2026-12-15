@@ -1,6 +1,6 @@
 //! Typed failure rows preserve the primary identity, derived detail and real file origin.
 use super::item::Declaration;
-use crate::catalog::types::FilesystemReadFailureRow;
+use crate::catalog::schema::FilesystemReadFailureRow;
 use crate::cells::types::FileId;
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

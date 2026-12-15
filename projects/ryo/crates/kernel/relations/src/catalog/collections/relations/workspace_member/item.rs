@@ -1,6 +1,6 @@
 //! The `workspace_member` relation: one row for each package a workspace holds.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::WorkspaceMember;
+use crate::catalog::schema::WorkspaceMember;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

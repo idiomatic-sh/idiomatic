@@ -1,7 +1,7 @@
 //! The `syntax_error` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::SyntaxErrorRow;
+use crate::catalog::schema::SyntaxErrorRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

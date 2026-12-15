@@ -1,6 +1,6 @@
 //! The `comment` relation: content without delimiters and the full source span.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::Comment;
+use crate::catalog::schema::Comment;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

@@ -1,6 +1,6 @@
 //! The `filesystem_line_count` relation: how many lines each inventoried file holds, whatever kind of file it is.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::FilesystemLineCount;
+use crate::catalog::schema::FilesystemLineCount;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

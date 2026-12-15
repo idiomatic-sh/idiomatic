@@ -1,6 +1,6 @@
 //! A row of the shared relation keeps its file, element, annotation and the two words beside them.
 use super::item::Declaration;
-use crate::catalog::types::AnnotationEvaluationRow;
+use crate::catalog::schema::AnnotationEvaluationRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::CellWord;

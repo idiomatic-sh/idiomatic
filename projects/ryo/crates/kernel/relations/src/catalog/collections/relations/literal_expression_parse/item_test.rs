@@ -1,6 +1,6 @@
 //! Every literal parse column has an independently chosen encoding.
 use super::item::Declaration;
-use crate::catalog::types::LiteralExpressionParseRow;
+use crate::catalog::schema::LiteralExpressionParseRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

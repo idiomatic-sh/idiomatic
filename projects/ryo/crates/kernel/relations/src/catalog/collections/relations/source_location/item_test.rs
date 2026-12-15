@@ -1,7 +1,7 @@
 //! Source-location row serialization keeps its coordinate columns distinct.
 
 use super::item::Declaration;
-use crate::catalog::types::SourceLocationRow;
+use crate::catalog::schema::SourceLocationRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 

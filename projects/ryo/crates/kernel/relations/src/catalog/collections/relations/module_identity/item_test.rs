@@ -1,6 +1,6 @@
 //! The real file identity and interned path occupy separate columns.
 use super::item::Declaration;
-use crate::catalog::types::ModuleIdentityRow;
+use crate::catalog::schema::ModuleIdentityRow;
 use crate::{cells::types::FileId, terms::types::Symbol};
 use ryo_table::table::types::CellWord;
 

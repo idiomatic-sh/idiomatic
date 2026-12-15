@@ -1,8 +1,9 @@
 //! Form regression cases.
 use super::schema::{EncodedEntry, TypedEntry};
 use crate::catalog::interface::CatalogServicePort as _;
-use crate::catalog::types::{
-    Expansions, FactForm, FilesystemLineCountRow, NodeExtent, Relation, TreeCoverage,
+use crate::catalog::{
+    schema::FilesystemLineCountRow,
+    types::{Expansions, FactForm, NodeExtent, Relation, TreeCoverage},
 };
 use crate::cells;
 use crate::cells::types::FileId;

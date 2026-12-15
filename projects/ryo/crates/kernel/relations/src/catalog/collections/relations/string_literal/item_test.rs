@@ -1,7 +1,7 @@
 //! The `string_literal` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::StringLiteralRow;
+use crate::catalog::schema::StringLiteralRow;
 use crate::cells::types::{FileId, Flag, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

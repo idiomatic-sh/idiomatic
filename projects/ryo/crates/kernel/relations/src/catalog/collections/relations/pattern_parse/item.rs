@@ -1,6 +1,6 @@
 //! The parse outcome of one regular-expression pattern carried by a source element.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::PatternParse;
+use crate::catalog::schema::PatternParse;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

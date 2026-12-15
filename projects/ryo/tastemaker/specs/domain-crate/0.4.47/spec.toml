@@ -358,7 +358,7 @@ pub(crate) mod constants; mod item; #[cfg(test)] mod item_test;
 given.files.'alpha/src/catalog/collections/relations/call/item.rs' = '''
 pub(crate) struct Declaration;
 impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::Call;
+    type Item = crate::catalog::schema::Call;
 }
 #[macro_export]
 macro_rules! call {
@@ -378,7 +378,7 @@ pub(crate) mod constants; mod item; #[cfg(test)] mod item_test;
 given.files.'alpha/src/catalog/collections/relations/shipment/item.rs' = '''
 pub(crate) struct Declaration;
 impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::Shipment;
+    type Item = crate::catalog::schema::Shipment;
 }
 #[macro_export]
 macro_rules! shipment {
@@ -401,7 +401,7 @@ scenario = "A valid first member cannot cover a sibling that chooses a different
 given.files.'alpha/src/catalog/collections/relations/call/item.rs' = '''
 pub(crate) struct Declaration;
 impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::Call;
+    type Item = crate::catalog::schema::Call;
 }
 #[macro_export]
 macro_rules! call {
@@ -412,7 +412,7 @@ macro_rules! call {
 given.files.'alpha/src/catalog/collections/relations/shipment/item.rs' = '''
 pub(crate) struct Declaration;
 impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
-    type Item = crate::catalog::types::Shipment;
+    type Item = crate::catalog::schema::Shipment;
 }
 #[macro_export]
 macro_rules! shipment {

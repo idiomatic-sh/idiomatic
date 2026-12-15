@@ -1,6 +1,6 @@
 //! When a language evaluates the expression of an annotation, computed by a language provider.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::AnnotationEvaluation;
+use crate::catalog::schema::AnnotationEvaluation;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

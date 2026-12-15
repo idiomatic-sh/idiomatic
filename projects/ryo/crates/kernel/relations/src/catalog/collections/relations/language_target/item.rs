@@ -1,6 +1,6 @@
 //! The source-language parser target associated with a file.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::LanguageTarget;
+use crate::catalog::schema::LanguageTarget;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

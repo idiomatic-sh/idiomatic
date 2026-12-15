@@ -1,7 +1,7 @@
 //! The `decorates` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::DecoratesRow;
+use crate::catalog::schema::DecoratesRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

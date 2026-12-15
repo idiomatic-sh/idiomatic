@@ -1,6 +1,6 @@
 //! The `resolves` relation: a name occurrence, with the declaration or import that binds it in the file.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::Resolves;
+use crate::catalog::schema::Resolves;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

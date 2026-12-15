@@ -4,7 +4,7 @@ use super::constants;
 use super::item::Declaration;
 use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::ProjectNamespaceMembershipRow;
+use crate::catalog::schema::ProjectNamespaceMembershipRow;
 use crate::{
     catalog::types::{Class, Relation},
     cells::types::FileId,

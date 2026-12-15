@@ -1,6 +1,6 @@
 //! The `mapping` relation: one row for each mapping of a data document.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::Mapping;
+use crate::catalog::schema::Mapping;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

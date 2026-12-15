@@ -1,7 +1,7 @@
 //! The `defines` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::DefinesRow;
+use crate::catalog::schema::DefinesRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::DeclarationKind;
 use crate::terms::types::Symbol;

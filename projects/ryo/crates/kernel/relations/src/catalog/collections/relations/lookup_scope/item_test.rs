@@ -1,6 +1,6 @@
 //! Independent distinct cells guard the public lookup-path fact layout.
 use super::item::Declaration;
-use crate::catalog::types::LookupScopeRow;
+use crate::catalog::schema::LookupScopeRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

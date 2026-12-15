@@ -1,6 +1,6 @@
 //! The `sequence_element` relation: one row for each position of a sequence of a data document.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::SequenceElement;
+use crate::catalog::schema::SequenceElement;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

@@ -2,7 +2,7 @@
 use super::catalog;
 use instrumentation::Instruments;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
-use ryo_relations::catalog::types::SyntaxChildRow;
+use ryo_relations::catalog::schema::SyntaxChildRow;
 use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::row_writer::types::{Missing, ReportText};

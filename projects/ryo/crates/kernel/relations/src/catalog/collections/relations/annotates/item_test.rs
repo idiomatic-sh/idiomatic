@@ -1,7 +1,7 @@
 //! The `annotates` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::AnnotatesRow;
+use crate::catalog::schema::AnnotatesRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

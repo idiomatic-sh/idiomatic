@@ -1,6 +1,6 @@
 //! The row keeps three independent predicates and the original source identity.
 use super::item::Declaration;
-use crate::catalog::types::LiteralPropertiesRow;
+use crate::catalog::schema::LiteralPropertiesRow;
 use crate::cells::types::{FileId, Flag, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

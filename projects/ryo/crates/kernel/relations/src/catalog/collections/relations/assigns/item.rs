@@ -1,6 +1,6 @@
 //! The `assigns` relation: the string literal a single-name `let` binds, linked to the binding and the literal.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::Assigns;
+use crate::catalog::schema::Assigns;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

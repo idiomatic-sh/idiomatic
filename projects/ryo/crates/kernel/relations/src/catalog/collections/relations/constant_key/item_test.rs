@@ -1,6 +1,6 @@
 //! A key points to an original occurrence in the same source file.
 use super::item::Declaration;
-use crate::catalog::types::ConstantKeyRow;
+use crate::catalog::schema::ConstantKeyRow;
 use crate::cells::types::{FileId, NodeId};
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 

@@ -1,6 +1,6 @@
 //! Typed source-carrier expression parse outcomes.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::LiteralExpressionParse;
+use crate::catalog::schema::LiteralExpressionParse;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

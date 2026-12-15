@@ -1,7 +1,7 @@
 //! The `impl_block` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::ImplBlockRow;
+use crate::catalog::schema::ImplBlockRow;
 use crate::{
     cells::types::{FileId, NodeId},
     terms::types::Symbol,

@@ -1,6 +1,6 @@
 //! The edges between the basic blocks of the control flow graphs of a file's functions.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::FlowEdge;
+use crate::catalog::schema::FlowEdge;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
@@ -20,7 +20,7 @@ macro_rules! flow_edge {
         ///
         /// ```
         /// use ryo_relations::{
-        ///     catalog::types::FlowEdge,
+        ///     catalog::schema::FlowEdge,
         ///     factory, catalog::interface::CatalogServicePort,
         ///     catalog::types::{OptionalCapability, RelationPromise},
         ///     description::interface::DescriptionServicePort,
@@ -44,7 +44,7 @@ macro_rules! flow_edge {
         ///
         /// ```
         /// use ryo_relations::{
-        ///     catalog::types::FlowEdgeColumn,
+        ///     catalog::schema::FlowEdgeColumn,
         ///     factory,
         ///     catalog::interface::CatalogServicePort,
         ///     catalog::types::Column,

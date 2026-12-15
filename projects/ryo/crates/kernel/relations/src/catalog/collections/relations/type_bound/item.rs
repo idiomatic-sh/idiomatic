@@ -1,6 +1,6 @@
 //! The `type_bound` relation: a trait bound on a generic parameter or associated type, with its enclosing declaration.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::TypeBound;
+use crate::catalog::schema::TypeBound;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;

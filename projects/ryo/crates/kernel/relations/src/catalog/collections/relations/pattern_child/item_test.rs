@@ -1,6 +1,6 @@
 //! Typed item contract for pattern edges.
 use super::item::Declaration;
-use crate::catalog::types::PatternChildRow;
+use crate::catalog::schema::PatternChildRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::CellWord;

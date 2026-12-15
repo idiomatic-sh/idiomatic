@@ -2,7 +2,7 @@
 #![cfg(test)]
 use instrumentation::Off;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
-use ryo_relations::catalog::types::{Relation, SyntaxChildRow};
+use ryo_relations::catalog::{schema::SyntaxChildRow, types::Relation};
 use ryo_relations::cells::types::{FileId, Integer};
 use ryo_relations::row_writer::types::{Missing, ReportText, RowKind};
 use ryo_relations::rows::interface::{RowWriter, RowsServicePort};

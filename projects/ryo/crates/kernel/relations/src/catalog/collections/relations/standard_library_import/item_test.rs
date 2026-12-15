@@ -1,6 +1,6 @@
 //! Typed storage for one real import membership row.
 use super::item::Declaration;
-use crate::catalog::types::StandardLibraryImportRow;
+use crate::catalog::schema::StandardLibraryImportRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::CellWord;

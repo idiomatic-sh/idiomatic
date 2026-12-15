@@ -1,7 +1,7 @@
 //! The `assigns` relation's cases.
 
 use super::item::Declaration;
-use crate::catalog::types::AssignsRow;
+use crate::catalog::schema::AssignsRow;
 use crate::cells::types::{FileId, NodeId};
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};
 

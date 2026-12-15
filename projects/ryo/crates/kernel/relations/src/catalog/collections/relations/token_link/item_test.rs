@@ -1,6 +1,6 @@
 //! Links use existing token IDs and one ordinary typed relation row.
 use super::item::Declaration;
-use crate::catalog::types::TokenLinkRow;
+use crate::catalog::schema::TokenLinkRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::table::types::{ByteSpan, CellWord, Offset};

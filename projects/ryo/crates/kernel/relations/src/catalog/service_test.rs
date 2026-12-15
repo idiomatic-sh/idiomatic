@@ -1,12 +1,16 @@
 //! Catalog regression cases.
 use super::interface::{CatalogServicePort, RelationsItem};
 use super::types::{RelationShape, SourceLookup};
-use crate::catalog::types::{
-    CatalogField, CatalogMembership, Class, Column, ColumnKeyness, ColumnLookup, DefinesColumn,
-    DocumentLinkColumn, FactForm, FilesystemLineColumn, FilledKey, Function, FunctionColumn,
-    ImplBlockColumn, NameRef, NodeExtent, OptionalCapability, Provenance, Relation, RelationLookup,
-    RelationNotes, RelationPromise, RelationSize, RowScope, SyntaxChild, SyntaxChildColumn,
-    TreeReading, TypeBoundColumn,
+use crate::catalog::{
+    schema::{
+        DefinesColumn, DocumentLinkColumn, FilesystemLineColumn, Function, FunctionColumn,
+        ImplBlockColumn, SyntaxChild, SyntaxChildColumn, TypeBoundColumn,
+    },
+    types::{
+        CatalogField, CatalogMembership, Class, Column, ColumnKeyness, ColumnLookup, FactForm,
+        FilledKey, NameRef, NodeExtent, OptionalCapability, Provenance, Relation, RelationLookup,
+        RelationNotes, RelationPromise, RelationSize, RowScope, TreeReading,
+    },
 };
 use crate::description::interface::DescriptionServicePort as _;
 use crate::description::types::{ColumnDescription, HostKind};
@@ -205,7 +209,7 @@ fn every_typed_column_has_the_same_dispatch_ordinal() {
     let catalog = crate::factory::new(Off);
     macro_rules! check_columns {
         ($( $group:ident { $( $item:ident $module:ident $row:ident $col:ident ; )* } )*) => {
-            $($(check::<crate::catalog::types::$item>(&catalog, crate::catalog::types::Column::$item);)*)*
+            $($(check::<crate::catalog::schema::$item>(&catalog, crate::catalog::types::Column::$item);)*)*
         };
     }
     crate::each_relation!(check_columns);
@@ -235,7 +239,7 @@ fn node_table_relations_map_every_column_once() {
             FactForm::Filled { .. } => assert!(I::NODE_COLUMNS.is_empty()),
         }
     }
-    macro_rules! check_all { ($( $g:ident { $( $index:ident $m:ident $relation:ident $column:ident ; )* } )*) => { $($(check::<crate::catalog::types::$index>();)*)* }; }
+    macro_rules! check_all { ($( $g:ident { $( $index:ident $m:ident $relation:ident $column:ident ; )* } )*) => { $($(check::<crate::catalog::schema::$index>();)*)* }; }
     crate::each_relation!(check_all);
 }
 

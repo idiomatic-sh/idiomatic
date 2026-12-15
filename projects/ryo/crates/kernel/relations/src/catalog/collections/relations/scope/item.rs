@@ -1,7 +1,7 @@
 //! The `scope` relation: every scope of a file with the scope that directly encloses it. The module of a file is a scope too, and the
 //! one that encloses itself: of the scopes of a file, exactly one has its own node for its parent.
 use crate::catalog::collections::relations::interface::RelationDeclaration;
-use crate::catalog::types::Scope;
+use crate::catalog::schema::Scope;
 
 /// The member whose columns this entry names and whose rows it encodes.
 pub(crate) struct Declaration;
