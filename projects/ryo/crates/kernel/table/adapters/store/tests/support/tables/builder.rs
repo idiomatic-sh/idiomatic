@@ -33,16 +33,20 @@ pub(crate) type WrittenRows<F> = (Worker<F>, Table<F>);
 const MAGIC: &[u8; 8] = b"RYOREPL1";
 
 /// Decodes a `RYOREPL1` structured capture payload from `capture`.
-pub(crate) fn decode_capture<T>(capture: &Capture) -> Result<T, ReplayError>
-where
-    T: serde::de::DeserializeOwned,
-{
+fn decode_capture(capture: &Capture) -> Result<TablesFixture, ReplayError> {
     let bytes = capture.file("capture.bin")?;
     let body = bytes
         .strip_prefix(MAGIC)
         .ok_or_else(|| ReplayError::new("capture payload missing RYOREPL1 magic"))?;
-    serde_json::from_slice(body)
-        .map_err(|error| ReplayError::new(format!("invalid capture payload: {error}")))
+    let fixture: TablesFixture = serde_json::from_slice(body)
+        .map_err(|error| ReplayError::new(format!("invalid capture payload: {error}")))?;
+    let widths = std::str::from_utf8(capture.file("pool-expected-widths.txt")?)
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    let actual = fixture.columns.iter().map(|schema| schema.0.len());
+    if !actual.map(Ok).eq(widths.lines().map(str::parse::<usize>)) {
+        return Err(ReplayError::new("captured table schema widths changed"));
+    }
+    Ok(fixture)
 }
 
 /// Checks that the declared manifest operation count matches the decoded workload count.
@@ -64,6 +68,8 @@ pub(crate) fn check_operation_count(
 /// Captured keys and keyed probes from a real build-139 corpus run.
 #[derive(serde::Deserialize)]
 pub(crate) struct TablesFixture {
+    /// Original table schemas, verified against pinned widths before timing.
+    columns: Vec<(Vec<String>, Vec<usize>, String, u32)>,
     /// Captured index keys and lookup probes.
     pub(crate) index: CapturedTableIndex,
 }

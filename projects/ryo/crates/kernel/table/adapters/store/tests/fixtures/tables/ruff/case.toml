@@ -21,6 +21,12 @@ path = "capture.bin"
 roles = ["input", "expected"]
 sha256 = "b86000efbdaf55d01bb147c8a75c7b3a5c37a68d7a975b827fd3cfbe414ea944"
 
+# Expected ordinary batch widths, from the original capture's column kind vectors.
+[[files]]
+path = "pool-expected-widths.txt"
+roles = ["expected"]
+sha256 = "15ddb1507f10c2c42a69253626aab44a03dc743628017ccf839de907ace0c3d5"
+
 [components]
 "store.packed.open" = "src/tables/concepts/packed_reader/service.rs"
 "store.kept_indexes.build" = "src/tables/concepts/kept_indexes/service.rs"
