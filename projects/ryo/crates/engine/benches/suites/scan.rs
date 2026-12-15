@@ -281,7 +281,7 @@ where
             SymbolTableService,
             dictionaries.clone(),
             table.clone(),
-            trees.clone(),
+            &trees,
             kit.clone(),
         ),
         run: build_run_service(unmeasured.clone()),

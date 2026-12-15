@@ -16,7 +16,10 @@ use ryo_programs::BoundEmit;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 
-use ryo_table::table::{types::{CellKind, ColumnName, Count, ShapeColumn}, schema::{ColumnNumber, Shape}};
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{CellKind, ColumnName, Count, ShapeColumn},
+};
 
 type TestStore = Store;
 

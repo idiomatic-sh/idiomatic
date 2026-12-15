@@ -15,7 +15,17 @@ use ryo_operators::{
     PreparedProgram, Resources, Run, RunPhase,
 };
 use ryo_relations::cells::types::FileId;
-use ryo_table::{table::{types::{CellKind, CellWord, Count, RowCount, RowNumber}, schema::{ColumnNumber, Shape}}, column_read::interface::ColumnReadServicePort as _, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as _, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, Count, RowCount, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as _,
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 use std::collections::BTreeSet;
 
 /// Whether a plan node is proved empty from independently complete empty bases.
@@ -135,7 +145,6 @@ where
     where
         S: Tables,
         R: Run<S>,
-
     {
         if incomplete.is_empty() {
             return Ok(());
@@ -278,7 +287,7 @@ fn filter_uncertain_output<S>(
         }
         NodeTable::Materialized(table) => table,
     };
-    let columns = ryo_table::table::schema::Shape::as_ref(shape);
+    let columns = Shape::as_ref(shape);
     let file_col = columns
         .iter()
         .enumerate()
@@ -323,7 +332,12 @@ fn filter_uncertain_output<S>(
         ryo_operators::run::service::write(buffers, &prepared, RowCount::from(kept_rows.len()));
     {
         let reader = ryo_operators::run::service::read(buffers, &handle);
-        writer.gather(all_cols.iter().map(|&col| kept_rows.iter().map(move |&row| reader.cell(row,col))),RowCount::from(kept_rows.len()));
+        writer.gather(
+            all_cols
+                .iter()
+                .map(|&col| kept_rows.iter().map(move |&row| reader.cell(row, col))),
+            RowCount::from(kept_rows.len()),
+        );
     }
     let filtered = writer.finish();
     ryo_operators::run::service::seed(buffers, node, filtered);

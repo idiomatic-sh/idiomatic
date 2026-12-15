@@ -13,7 +13,9 @@ use ryo_operators::FileBuffers;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{cells::types::FileId, description::types::LanguageName, terms::types::Symbol};
 use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
-use ryo_table::{table::types::CellWord, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::{
+    table::types::CellWord, worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 use ryo_tree::tree_read::types::FileColumns;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -65,8 +67,7 @@ pub struct LentWalk<'l, 'a, F> {
     pub symbols: &'l mut Symbols,
 }
 
-impl<F> fmt::Debug for LentWalk<'_, '_, F>
-{
+impl<F> fmt::Debug for LentWalk<'_, '_, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(LentWalk))
             .field(stringify!(fields), &self.fields)
@@ -83,8 +84,7 @@ pub enum FileLend<'l, 'a, F> {
     NotLent,
 }
 
-impl<F> fmt::Debug for FileLend<'_, '_, F>
-{
+impl<F> fmt::Debug for FileLend<'_, '_, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Lent(walk) => f.debug_tuple(stringify!(Lent)).field(walk).finish(),

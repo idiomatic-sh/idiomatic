@@ -1,7 +1,5 @@
 //! Unit tests for `AnswerTable::publish`, subject admission, deduplication, and certified location publication.
 
-use ryo_tree::trees::interface::TreesServicePort as _;
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use super::service::{
     CertifiedLocationContext, LocationPublisher, retain_candidates, subject_admitted,
 };
@@ -25,17 +23,32 @@ use ryo_operators::{
 use ryo_programs::BoundEmit;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
 
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{table::{types::{ByteSpan, CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn}, schema::{ColumnNumber, Shape}}, stored_read::interface::StoredReadServicePort as _, table_write::interface::TableWriteServicePort as _, tables::types::WorkerShare};
-use ryo_tree::{locate::{types::{Line, LineColumn, Place, PlaceBytes}, interface::LocateServicePort as _}, tree_events::interface::TreeEventsServicePort as _};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{
+            ByteSpan, CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn,
+        },
+    },
+    table_write::interface::TableWriteServicePort as _,
+    tables::types::WorkerShare,
+};
+use ryo_tree::{
+    locate::types::{Line, LineColumn, Place, PlaceBytes},
+    tree_events::interface::TreeEventsServicePort as _,
+};
 
 type TestStore = Store;
 
 fn prepared_for_shape(shape: Shape) -> PreparedProgram {
-    let cols: Vec<ColumnName> = ryo_table::table::schema::Shape::as_ref(&shape)
+    let cols: Vec<ColumnName> = Shape::as_ref(&shape)
         .iter()
         .map(|col| col.name.clone())
         .collect();
@@ -61,7 +74,11 @@ fn prepared_for_shape(shape: Shape) -> PreparedProgram {
     prepare.prepare(&logical, &[], &mut dict).expect("prepare")
 }
 
-fn locate_test_span(locator: &mut LocateService<Off>, raw: &[u8], span: ByteSpan) -> AnswerPlace {
+fn locate_test_span(
+    locator: &mut impl ryo_tree::locate::interface::LocateServicePort,
+    raw: &[u8],
+    span: ByteSpan,
+) -> AnswerPlace {
     let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
     if end <= raw.len()
         && let Place::At { line, column } = locator.place_of(PlaceBytes::from(raw), span.start)
@@ -351,7 +368,9 @@ fn publish_locations_writes_certified_nodes_and_refuses_missing_path() {
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let kit = instrumentation::recording::Recorder::default();
-    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(&crate::scan::service_test::fake_store::trees(kit.clone()));
+    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(
+        &crate::scan::service_test::fake_store::trees(kit.clone()),
+    );
     {
         let sink = tree.writer(Count::from(4_usize));
         sink.enter_node(1_u16.into(), 0_u16.into(), 0_u32.into());
@@ -378,7 +397,7 @@ fn publish_locations_writes_certified_nodes_and_refuses_missing_path() {
         rows: RowKeeping::OnePerKey,
         file: FileId::from(0_u32),
         paths: &paths,
-        tree: &tree,
+        tree: tree.as_ref(),
     };
 
     let publisher = LocationPublisher::new(kit.clone());

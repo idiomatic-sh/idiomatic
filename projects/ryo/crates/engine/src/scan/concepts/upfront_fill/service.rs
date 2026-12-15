@@ -28,8 +28,15 @@ use ryo_relations::{
     catalog::types::{FactForm, Relation, RowScope},
     description::types::RelationName,
 };
-use ryo_table::{table::{types::{Count, RowCount}, schema::Shape}, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
-use ryo_tree::tree_read::{types::Presence, interface::TreeReadServicePort as _};
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{Count, RowCount},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::tree_read::types::Presence;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -324,11 +331,16 @@ pub(crate) struct UpfrontWords<D, Tab, Lookup> {
     /// Fill operator inputs.
     pub(crate) catalog: CatalogWords<D, Tab, Lookup>,
 }
-impl<D: ryo_symbols::intern::interface::InternServicePort, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort> UpfrontWords<D, Tab, Lookup> {
+impl<
+    D: ryo_symbols::intern::interface::InternServicePort,
+    Tab: ryo_table::table::interface::TableServicePort,
+    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+> UpfrontWords<D, Tab, Lookup>
+{
     /// Install the selected dictionary operations once.
     pub(crate) fn new(dictionaries: D, table: Tab, lookup: Lookup) -> Self {
         Self {
-            catalog: CatalogWords::new(dictionaries,table,lookup),
+            catalog: CatalogWords::new(dictionaries, table, lookup),
         }
     }
     /// Copies any already-filled catalog or engine relations from peer groups sharing the same
@@ -340,7 +352,6 @@ impl<D: ryo_symbols::intern::interface::InternServicePort, Tab: ryo_table::table
         reader_store: &S,
         groups: &mut BTreeMap<GroupKey, GroupWorkerState<S>>,
     ) where
-
         S: Tables,
     {
         let peer_keys: Vec<GroupKey> = groups
@@ -558,7 +569,9 @@ impl<D: ryo_symbols::intern::interface::InternServicePort, Tab: ryo_table::table
         {
             let bounds = ExtentBounds {
                 home: ctx.file.file,
-                elements: Count::from(usize::from(ryo_tree::tree_read::types::FileSummary::from(num_file.tree).elements)),
+                elements: Count::from(usize::from(
+                    ryo_tree::tree_read::types::FileSummary::from(num_file.tree).elements,
+                )),
                 bytes: ctx.source_bytes,
             };
             let facts_cell = RefCell::new(&mut *num_file.facts);
@@ -582,7 +595,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort, Tab: ryo_table::table
                     facts: &worker_group.fact_cache,
                     timing: FillTiming::Eager,
                 };
-                let _res = self.catalog.fill_catalog_relation::<S, F, I>(
+                let _res = self.catalog.fill_catalog_relation::<S, F>(
                     &fill_req,
                     &mut worker_group.buffers,
                     &mut worker_group.dictionary,

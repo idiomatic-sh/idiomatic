@@ -36,7 +36,10 @@ use ryo_relations::{
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::table::{types::{CellWord, ColumnName, Count, ShapeColumn}, schema::{ColumnNumber, Shape}};
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{CellWord, ColumnName, Count, ShapeColumn},
+};
 use std::borrow::Cow;
 
 /// Shared `LowerEnv` + `BindEnv` wired to `I` instrumentation.

@@ -21,7 +21,13 @@ use ryo_symbols::{
     intern::types::Dictionary,
     lookup::types::{FrozenDictionary, TextId},
 };
-use ryo_table::{table::{types::{Count, ReservedWords}, schema::Shape}, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{Count, ReservedWords},
+    },
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 use ryo_tree::{tree_read::types::FileColumns, tree_read::types::Presence};
 
 use std::collections::BTreeMap;
@@ -186,8 +192,7 @@ pub struct SharedScan<'p, H, P> {
     pub(crate) host_tables: SharedHostTables<P>,
 }
 
-impl<H, P> fmt::Debug for SharedScan<'_, H, P>
-{
+impl<H, P> fmt::Debug for SharedScan<'_, H, P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(SharedScan))
             .field(stringify!(frozen), &self.frozen)
@@ -218,8 +223,7 @@ pub struct FrozenScan<'p, H> {
     pub(crate) open_counters: OpenCounters,
 }
 
-impl<H> fmt::Debug for FrozenScan<'_, H>
-{
+impl<H> fmt::Debug for FrozenScan<'_, H> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(FrozenScan))
             .field(stringify!(hosted), &self.hosted.len())

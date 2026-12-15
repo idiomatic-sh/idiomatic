@@ -242,7 +242,6 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> FieldWords<D> {
         dict: &mut Dictionary,
         buf: &mut WordSlice,
     ) where
-
         F: FactAccess,
     {
         if vocab == FieldVocabulary::Fixed {

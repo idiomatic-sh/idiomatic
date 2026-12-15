@@ -59,7 +59,9 @@ impl<
     P,
     O,
     X,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    Tab: ryo_table::table::interface::TableServicePort,
+    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 > NumberedConsumer for VisitConsumer<'_, '_, Pass, Nodes, I, S, L, H, P, O, X, D, Tab, Lookup>
 where
     S: Tables,
@@ -112,8 +114,16 @@ pub(crate) struct FileLendService<Pass, Nodes, Sym, L, I, D, Tab, Lookup> {
     instruments: I,
 }
 
-impl<Pass, Nodes, Sym, L, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    core::fmt::Debug for FileLendService<Pass, Nodes, Sym, L, I, D, Tab, Lookup>
+impl<
+    Pass,
+    Nodes,
+    Sym,
+    L,
+    I,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    Tab: ryo_table::table::interface::TableServicePort,
+    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+> core::fmt::Debug for FileLendService<Pass, Nodes, Sym, L, I, D, Tab, Lookup>
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(FileLendService))
@@ -121,8 +131,16 @@ impl<Pass, Nodes, Sym, L, I, D: ryo_symbols::intern::interface::InternServicePor
     }
 }
 
-impl<Pass, Nodes, Sym, L, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    FileLendService<Pass, Nodes, Sym, L, I, D, Tab, Lookup>
+impl<
+    Pass,
+    Nodes,
+    Sym,
+    L,
+    I,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    Tab: ryo_table::table::interface::TableServicePort,
+    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+> FileLendService<Pass, Nodes, Sym, L, I, D, Tab, Lookup>
 where
     Sym: SymbolTable,
     L: Locate,
@@ -135,10 +153,18 @@ where
         nodes: Nodes,
         symbols: Sym,
         dictionaries: D,
-        table: Tab, lookup: Lookup,
+        table: Tab,
+        lookup: Lookup,
         instruments: I,
     ) -> Self {
-        let eval = EvaluationService::new(pass, nodes, dictionaries, table, lookup, instruments.clone());
+        let eval = EvaluationService::new(
+            pass,
+            nodes,
+            dictionaries,
+            table,
+            lookup,
+            instruments.clone(),
+        );
         Self {
             eval,
             symbols,
@@ -213,7 +239,7 @@ where
             self.instruments.leave(read_start, &[]);
             return ScanResult {
                 counters: ScanCounters::default(),
-                status: Ok(()),
+                status: Err(ScanError::NotDelivered),
             };
         };
         let source_bytes: &[u8] = match file.read {
@@ -227,23 +253,14 @@ where
             source: ByteSlice::from(source_bytes),
             fields: field_request(demand.needs_fields),
         };
+        let symbols = std::mem::take(&mut core.visit_symbols);
         let mut loan = VisitBuffers {
-            symbols: None,
+            symbols,
             table: &self.symbols,
             source_len: Count::from(source_bytes.len()),
             scratch,
         };
-        let Some(active) = loan.scratch.core_mut() else {
-            self.instruments.leave(read_start, &[]);
-            return ScanResult {
-                counters: ScanCounters::default(),
-                status: Err(ScanError::NotDelivered),
-            };
-        };
-
-        let symbols = loan
-            .symbols
-            .insert(std::mem::take(&mut active.visit_symbols));
+        let symbols = &mut loan.symbols;
         let findings_before = findings.rules.len();
         let mut consumer = VisitConsumer {
             instruments: &self.instruments,
@@ -303,7 +320,7 @@ fn field_request(needs_fields: Presence) -> FieldRequest {
 /// Returns the reader's reusable buffers on every exit, including unwinding.
 struct VisitBuffers<'a, 's, S: Tables, L, H, I, Sym: SymbolTable> {
     /// Per-visit symbol storage lent to the reader.
-    symbols: Option<Symbols>,
+    symbols: Symbols,
     /// The worker's symbol table operations.
     table: &'a Sym,
     /// Release oversized arenas even if the reader aborts the visit.
@@ -314,13 +331,12 @@ struct VisitBuffers<'a, 's, S: Tables, L, H, I, Sym: SymbolTable> {
 impl<S: Tables, L, H, I, Sym: SymbolTable> Drop for VisitBuffers<'_, '_, S, L, H, I, Sym> {
     fn drop(&mut self) {
         if let Some(core) = self.scratch.core_mut() {
-            if let Some(mut symbols) = self.symbols.take() {
-                self.table.clear_symbols(&mut symbols);
-                if usize::from(self.source_len)
-                    <= crate::scan::constants::LARGE_FILE_SYMBOLS_SHRINK_BYTES
-                {
-                    core.visit_symbols = symbols;
-                }
+            let mut symbols = std::mem::take(&mut self.symbols);
+            self.table.clear_symbols(&mut symbols);
+            if usize::from(self.source_len)
+                <= crate::scan::constants::LARGE_FILE_SYMBOLS_SHRINK_BYTES
+            {
+                core.visit_symbols = symbols;
             }
         }
     }

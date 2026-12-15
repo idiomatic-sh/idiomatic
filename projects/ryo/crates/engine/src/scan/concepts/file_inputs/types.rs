@@ -15,7 +15,10 @@ use ryo_relations::{
     catalog::types::Relation, cells::types::FileId, description::types::LanguageName,
 };
 use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
-use ryo_table::{table::types::{CellWord, ReservedWords}, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::{
+    table::types::{CellWord, ReservedWords},
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 use ryo_tree::tree_read::types::FileColumns;
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};

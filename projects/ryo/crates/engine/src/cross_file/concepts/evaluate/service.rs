@@ -46,8 +46,17 @@ use ryo_language::SourcePath;
 use ryo_operators::{FileBuffers, NodeTable, OperatorCatalog, Run};
 use ryo_plan::partition::types::RuleCut;
 use ryo_relations::catalog::interface::Catalog;
-use ryo_table::{table::types::{CellWord, Count}, pack_tables::interface::PackTablesServicePort as PackTables, tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare}, stored_read::interface::StoredReadServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
-use ryo_tree::locate::{types::{Line, LineColumn}, interface::LocateServicePort as Locate};
+use ryo_table::{
+    pack_tables::interface::PackTablesServicePort as PackTables,
+    stored_read::interface::StoredReadServicePort as _,
+    table::types::{CellWord, Count},
+    tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::locate::{
+    interface::LocateServicePort as Locate,
+    types::{Line, LineColumn},
+};
 use std::sync::Arc;
 
 /// Constructs a refused [`CrossFileAnswer`] for `entry`.

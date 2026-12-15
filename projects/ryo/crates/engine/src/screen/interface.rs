@@ -10,8 +10,10 @@ use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::{BoundPrograms, Programs};
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
-use ryo_table::{table::{types::CellWord, schema::ColumnNumber}, table_columns::interface::TableColumnsServicePort as TableColumns};
-use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
+use ryo_table::{
+    table::{schema::ColumnNumber, types::CellWord},
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+};
 
 /// Prepares shared screens on the call owner and screens each file in two passes.
 pub trait Screen: Send + Sync {
@@ -51,9 +53,6 @@ pub trait Screen: Send + Sync {
 
 /// The file being screened, so the screen reads one file in place without knowing how it was filled.
 pub trait ScreenFile {
-    /// The tree type; static, so no tree call is virtual.
-
-
     /// The reader of a filled relation, lent in place, so no column is copied.
     type Reader<'r>: TableColumns + Copy
     where
@@ -63,7 +62,10 @@ pub trait ScreenFile {
     fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns;
 
     /// Ask the file worker whether a requested grammar kind occurs.
-    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> ryo_tree::tree_read::types::Presence;
+    fn intersects(
+        &self,
+        kinds: &ryo_tree::tree_read::types::KindsPresent,
+    ) -> ryo_tree::tree_read::types::Presence;
 
     /// The file's bytes, for text tests.
     fn source(&self) -> ByteSlice<'_>;

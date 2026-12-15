@@ -20,7 +20,15 @@ use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextLookup;
 
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn}, schema::{ColumnNumber, Shape}, errors::TableError}, table_write::interface::TableWriteServicePort as _, tables::types::WorkerShare};
+use ryo_table::{
+    table::{
+        errors::TableError,
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    tables::types::WorkerShare,
+};
 
 type TestStore = Store;
 

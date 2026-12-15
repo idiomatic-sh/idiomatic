@@ -39,7 +39,14 @@ use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{table::{types::{ColumnName, Count}, schema::ColumnNumber}, pack_tables::interface::PackTablesServicePort as PackTables, tables::types::WorkerShare};
+use ryo_table::{
+    pack_tables::interface::PackTablesServicePort as PackTables,
+    table::{
+        schema::ColumnNumber,
+        types::{ColumnName, Count},
+    },
+    tables::types::WorkerShare,
+};
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 /// Base carried population row count `N` compared against `4N`.

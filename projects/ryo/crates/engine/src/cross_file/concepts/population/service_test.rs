@@ -35,7 +35,14 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{table::{types::{CellKind, ColumnName, Count, ShapeColumn}, schema::Shape}, pack_tables::interface::PackTablesServicePort as PackTables, stored_read::interface::StoredReadServicePort as _, tables::types::WorkerShare};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::Shape,
+        types::{CellKind, ColumnName, Count, ShapeColumn},
+    },
+    tables::types::WorkerShare,
+};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -170,10 +177,7 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
     );
 }
 
-fn sample_visit<I>(files: Vec<FilePath>) -> VisitContext<I>
-where
-    I: instrumentation::Instruments,
-{
+fn sample_visit(files: Vec<FilePath>) -> VisitContext {
     VisitContext {
         root: RootPath::from("/repo".to_owned()),
         repository: Repository::Given,
@@ -195,7 +199,7 @@ fn empty_population<I>(
     kit: I,
     catalog: PopulationCatalog,
 ) -> ProjectPopulation<
-    <Store as PackTables>::Packed,
+    Store,
     I,
     SymbolTableService,
     TestProjector<I>,
@@ -205,6 +209,7 @@ where
     I: instrumentation::Instruments,
 {
     ProjectPopulation {
+        stores: Arc::new(Store::default()),
         reach: FxHashMap::default(),
         parts: FxHashMap::default(),
         words: FrozenDictionary::default(),
@@ -467,9 +472,9 @@ impl ProjectEngine for PanicOnPerFileProjectEngine {
     fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
 }
 
-struct DummyWalkEngine<I>(std::marker::PhantomData<I>);
+struct DummyWalkEngine;
 
-impl<I: instrumentation::Instruments> ryo_language::WalkEngine for DummyWalkEngine<I> {
+impl ryo_language::WalkEngine for DummyWalkEngine {
     fn capabilities(&self) -> Vec<ryo_relations::catalog::types::OptionalCapability> {
         Vec::new()
     }
@@ -550,7 +555,7 @@ fn unsupported_per_file_language_skips_file_entries_and_file_rows_without_counti
     let conn = LanguageConnection::new(
         LanguageName::from("unsupported-lang".to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
-        DummyWalkEngine(std::marker::PhantomData),
+        DummyWalkEngine,
         PanicOnPerFileProjectEngine,
     );
     let mut visit = sample_visit(vec![FilePath::from("a.ts".to_owned())]);
@@ -706,7 +711,7 @@ fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() 
     let conn = LanguageConnection::new(
         LanguageName::from("py-like".to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
-        DummyWalkEngine(std::marker::PhantomData),
+        DummyWalkEngine,
         PerFileNamespaceAndWholeAnalyzedProject,
     );
     let factory = Arc::new(Store::default());
@@ -763,7 +768,7 @@ fn visit_delivers_partial_through_the_selected_projector_and_writer() {
     visit.connections.push(LanguageConnection::new(
         LanguageName::from("py-like".to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
-        DummyWalkEngine(std::marker::PhantomData),
+        DummyWalkEngine,
         PerFileNamespaceAndWholeAnalyzedProject,
     ));
     let mut buffers = ryo_operators::FileBuffers::from(

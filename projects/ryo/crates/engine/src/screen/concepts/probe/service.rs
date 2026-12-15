@@ -27,7 +27,15 @@ use rustc_hash::FxHashMap;
 use ryo_operators::Comparator;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::{table::{types::{CellKind, CellWord, Count, DirectSlice, Position, RowCount, RowNumber}, schema::ColumnNumber}, column_read::interface::ColumnReadServicePort as _, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as _};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::ColumnNumber,
+        types::{CellKind, CellWord, Count, DirectSlice, Position, RowCount, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as _,
+};
 use ryo_tree::tree_read::types::Presence;
 use std::collections::hash_map::Entry;
 

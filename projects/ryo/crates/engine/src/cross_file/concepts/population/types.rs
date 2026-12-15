@@ -21,7 +21,7 @@ use ryo_relations::{
     row_writer::types::Missing,
 };
 use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
-use ryo_table::{table::types::{CellKind, Count}, stored_read::interface::StoredReadServicePort as StoredRead};
+use ryo_table::table::types::{CellKind, Count};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -290,7 +290,12 @@ where
     /// Per-rule reachability decision (`PerFile` vs `WholeProject`).
     pub(crate) reach: FxHashMap<RuleOrdinal, ProjectReach>,
     /// Relation parts across all per-file-eligible selected layouts.
-    pub(crate) parts: FxHashMap<Relation, PopulationPart<<F::Store as ryo_table::pack_tables::interface::PackTablesServicePort>::Packed>>,
+    pub(crate) parts: FxHashMap<
+        Relation,
+        PopulationPart<
+            <F::Store as ryo_table::pack_tables::interface::PackTablesServicePort>::Packed,
+        >,
+    >,
     /// Frozen symbol dictionary decoding `Symbol` cells stored in precollected packed blocks.
     pub(crate) words: FrozenDictionary,
     /// Present when at least one eligible part reads live notes during file visits.

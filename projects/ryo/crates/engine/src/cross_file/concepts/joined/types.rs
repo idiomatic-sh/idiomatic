@@ -9,7 +9,9 @@ use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText};
 use ryo_operators::{HostedNumber, InputNumber, RelationInput};
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
-use ryo_table::{table::types::CellWord, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::{
+    table::types::CellWord, worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 use ryo_tree::tree_read::types::FileColumns;
 use std::sync::{Arc, RwLock};
 

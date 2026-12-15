@@ -11,8 +11,8 @@ use crate::scan::concepts::answers::service::{CertifiedLocationContext, Location
 use crate::scan::concepts::answers::types::AnswerPlace;
 use crate::scan::concepts::completeness::service::CoverageService;
 use crate::scan::concepts::crossing_origins::service::{
-    FilteredCrossing, ancestors_of, extent_limit, extract_filtered_node_ids,
-    filter_crossing_table, find_node_column,
+    FilteredCrossing, ancestors_of, extent_limit, extract_filtered_node_ids, filter_crossing_table,
+    find_node_column,
 };
 use crate::scan::concepts::crossing_origins::types::{
     CarriedInput, CarryRestriction, CarryTableOwnership, CrossingSlot, KeyWordTest, NodeColumnRole,
@@ -47,8 +47,15 @@ use ryo_plan::partition::types::{Crossing, CrossingBound, Cut, NodeDemand, RuleC
 use ryo_programs::BoundKey;
 use ryo_relations::{catalog::types::NodeExtent, cells::types::FileId};
 use ryo_symbols::lookup::types::TextLookup;
-use ryo_table::{table::{types::{ByteSpan, CellKind, CellWord, Count, Position}, schema::{ColumnNumber, Shape}}, stored_read::interface::StoredReadServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
-use ryo_tree::tree_read::{types::Presence, interface::TreeReadServicePort as _};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{ByteSpan, CellKind, CellWord, Count, Position},
+    },
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeMap;
 
 /// Whether a split-rule crossing was proved absent by screening.
@@ -421,7 +428,9 @@ where
             tree: target.tree_ref,
             bounds: ExtentBounds {
                 home: target.loop_ctx.file.file,
-                elements: Count::from(usize::from(ryo_tree::tree_read::types::FileSummary::from(target.tree_ref).elements)),
+                elements: Count::from(usize::from(
+                    ryo_tree::tree_read::types::FileSummary::from(target.tree_ref).elements,
+                )),
                 bytes: Count::from(raw_bytes.len()),
             },
             language_name: target.loop_ctx.language_name,
@@ -569,31 +578,32 @@ where
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
 {
-/// Strict descendants of `seeds` strictly below `limit`, returned sorted and distinct.
-#[must_use = "Use the sorted descendant positions to restrict bounded crossings."]
-fn descendants_of(
-    &self,
-    seeds: &[Position],
-    limit: Position,
-) -> Vec<Position> {
-    let limit_raw = u32::from(limit);
-    let mut seen: rustc_hash::FxHashSet<Position> = rustc_hash::FxHashSet::default();
-    let mut pending: Vec<Position> = seeds
-        .iter()
-        .copied()
-        .filter(|&pos| u32::from(pos) < limit_raw)
-        .collect();
-    while let Some(parent) = pending.pop() {
-        for child in self.rule.dispatch.eval.child_rows(self.eval_ctx.tree, parent) {
-            if u32::from(child) < limit_raw && seen.insert(child) {
-                pending.push(child);
+    /// Strict descendants of `seeds` strictly below `limit`, returned sorted and distinct.
+    #[must_use = "Use the sorted descendant positions to restrict bounded crossings."]
+    fn descendants_of(&self, seeds: &[Position], limit: Position) -> Vec<Position> {
+        let limit_raw = u32::from(limit);
+        let mut seen: rustc_hash::FxHashSet<Position> = rustc_hash::FxHashSet::default();
+        let mut pending: Vec<Position> = seeds
+            .iter()
+            .copied()
+            .filter(|&pos| u32::from(pos) < limit_raw)
+            .collect();
+        while let Some(parent) = pending.pop() {
+            for child in self
+                .rule
+                .dispatch
+                .eval
+                .child_rows(self.eval_ctx.tree, parent)
+            {
+                if u32::from(child) < limit_raw && seen.insert(child) {
+                    pending.push(child);
+                }
             }
         }
+        let mut out: Vec<Position> = seen.into_iter().collect();
+        out.sort_unstable();
+        out
     }
-    let mut out: Vec<Position> = seen.into_iter().collect();
-    out.sort_unstable();
-    out
-}
 
     /// Reports whether `partials` is empty, `verdict` permits screen-absent skips, and `crossing_idx`
     /// was proved absent by screening.
@@ -865,7 +875,7 @@ fn descendants_of(
                 };
                 let Some(child_col) = find_node_column(crossing_shape, NodeColumnRole::Child)
                     .or_else(|| {
-                        ryo_table::table::schema::Shape::as_ref(crossing_shape)
+                        Shape::as_ref(crossing_shape)
                             .get(1_usize)
                             .filter(|col| col.kind == CellKind::Node)
                             .map(|_| ColumnNumber::from(1_u32))
@@ -988,7 +998,12 @@ fn descendants_of(
                 let limit_raw = u32::from(extent_limit(self.eval_ctx.tree, *extent));
                 let mut rows = Vec::new();
                 for parent in parents {
-                    for child in self.rule.dispatch.eval.child_rows(self.eval_ctx.tree,parent) {
+                    for child in self
+                        .rule
+                        .dispatch
+                        .eval
+                        .child_rows(self.eval_ctx.tree, parent)
+                    {
                         if u32::from(child) < limit_raw {
                             rows.push(child);
                         }

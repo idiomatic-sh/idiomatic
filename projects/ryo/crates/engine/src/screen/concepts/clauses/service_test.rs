@@ -192,11 +192,14 @@ fn build_tree(kinds: &[u16], fields: &[u16]) -> impl TreeReadServicePort + use<>
     tree
 }
 
-fn counting_file<T: TreeReadServicePort>(
+fn counting_file<T>(
     tree: T,
     complete: Completeness,
     field_words: &[CellWord],
-) -> CountingFile<'_, T> {
+) -> CountingFile<'_, T>
+where
+    T: TreeReadServicePort,
+{
     CountingFile {
         tree,
         words: Vec::new(),

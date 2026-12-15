@@ -14,7 +14,10 @@ use ryo_relations::{
     cells::types::FileId,
 };
 use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
-use ryo_table::{table::{schema::ColumnNumber, types::Count}, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::{
+    table::{schema::ColumnNumber, types::Count},
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// Whether a stored project part can decide a pre-screen witness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

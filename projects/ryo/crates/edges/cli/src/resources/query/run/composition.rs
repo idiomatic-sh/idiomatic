@@ -561,7 +561,7 @@ where
         SymbolTableService,
         registered.dictionaries.clone(),
         inputs.table.clone(),
-        registered.trees.clone(),
+        &registered.trees,
         kit.clone(),
     );
     ScanService::<CliScanEnv<I, Words, Trees, Table, Stores>>::new(ScanParts {

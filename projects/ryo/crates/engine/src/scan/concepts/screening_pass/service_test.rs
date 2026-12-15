@@ -1,7 +1,5 @@
 //! Unit tests for `ScreeningPassService`, lend completeness, projections, and lazy checks views.
 
-use ryo_tree::trees::interface::TreesServicePort as _;
-use ryo_table::table::interface::TableServicePort as _;
 use super::interface::ScreeningPass as _;
 use super::service::{ScreeningPassEnv, ScreeningPassService};
 use super::types::{
@@ -61,10 +59,20 @@ use ryo_relations::{
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
 
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{table::{types::{CellKind, CellWord, Count, RowCount}, schema::{ColumnNumber, Shape}}, tables::{interface::TablesServicePort as _, types::WorkerShare}, stored_read::interface::StoredReadServicePort as _, table_fill::interface::TableFillServicePort as TableFill};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, Count, RowCount},
+    },
+    table_fill::interface::TableFillServicePort as TableFill,
+    tables::{interface::TablesServicePort as _, types::WorkerShare},
+};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -215,10 +223,15 @@ impl Screen for RecordingScreen {
     }
 }
 
-struct TestPassEnv<D>(std::marker::PhantomData<fn() -> D>);
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> ScreeningPassEnv
-    for TestPassEnv<D>
+struct TestPassEnv<D, A, T>(std::marker::PhantomData<fn() -> (D, A, T)>);
+impl<
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    A: ryo_table::table::interface::TableServicePort,
+    T: ryo_tree::trees::interface::TreesServicePort,
+> ScreeningPassEnv for TestPassEnv<D, A, T>
 {
+    type Table = A;
+    type Trees = T;
     type Dictionaries = D;
     type Screen = RecordingScreen;
     type Symbols = SymbolTableService;
@@ -261,7 +274,13 @@ impl FactSource for LazyCheckFacts {
     ) -> Vec<Result<FileRows, WalkError>> {
         Vec::new()
     }
-    fn notes(&mut self, _: &ryo_tree::tree_read::types::FileColumns, _: ByteSlice<'_>, _: &mut Bytes) {}
+    fn notes(
+        &mut self,
+        _: &ryo_tree::tree_read::types::FileColumns,
+        _: ByteSlice<'_>,
+        _: &mut Bytes,
+    ) {
+    }
     fn render(
         &mut self,
         _: RenderRequest<'_>,
@@ -287,7 +306,8 @@ fn make_lazy_check_group_and_worker(
         dictionary: FrozenDictionary::default(),
         absent: AbsentWord::Missing,
         reserved_ids: Box::new([]),
-        reserved: crate::scan::service_test::fake_store::table(instrumentation::Off).reserved_words(CellWord::from(0_u64)),
+        reserved: crate::scan::service_test::fake_store::table(Off)
+            .reserved_words(CellWord::from(0_u64)),
         kind_words: WordSlice::default(),
         fixed_field_words: WordSlice::default(),
         text_kinds: Box::new([]),
@@ -309,7 +329,8 @@ fn make_lazy_check_group_and_worker(
         fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
-        reserved: crate::scan::service_test::fake_store::table(instrumentation::Off).reserved_words(CellWord::from(0_u64)),
+        reserved: crate::scan::service_test::fake_store::table(Off)
+            .reserved_words(CellWord::from(0_u64)),
         answer_words: AnswerWords::new(),
         screen_scratch: ScreenScratch::default(),
         lines_interned: ryo_tree::tree_read::types::Presence::Absent,
@@ -329,8 +350,12 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let (group, mut worker_group) = make_lazy_check_group_and_worker(rel, &factory);
     let hosted = BTreeMap::new();
-    let tree = ryo_tree::trees::interface::TreesServicePort::empty(&crate::scan::service_test::fake_store::trees(Off));
-    let empty_tree = ryo_tree::trees::interface::TreesServicePort::empty(&crate::scan::service_test::fake_store::trees(Off));
+    let tree = ryo_tree::trees::interface::TreesServicePort::empty(
+        &crate::scan::service_test::fake_store::trees(Off),
+    );
+    let empty_tree = ryo_tree::trees::interface::TreesServicePort::empty(
+        &crate::scan::service_test::fake_store::trees(Off),
+    );
     let mut facts = LazyCheckFacts { fills: 0_usize };
     let (mut fact_words, mut named_words) = (
         ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
@@ -342,7 +367,7 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         Symbols::default(),
     );
     let mut num_file = NumberedFile {
-        tree: &tree,
+        tree: tree.as_ref(),
         words: &[],
         fields: &fields,
         completeness: FileCompleteness {
@@ -372,17 +397,19 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         hosted: &hosted,
         file_language: FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32)),
     };
-    let pass = ScreeningPassService::<TestPassEnv<_>>::new(
+    let pass = ScreeningPassService::<TestPassEnv<_, _, _>>::new(
         RecordingScreen::default(),
         SymbolTableService,
         ryo_symbols::factory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
+        &crate::scan::service_test::fake_store::trees(Off),
         Off,
     );
     let lazy_rows = with_checks_view_for_test(
         &pass,
         &view_inputs,
         &lang,
-        &empty_tree,
+        empty_tree.as_ref(),
         &mut lend,
         &mut worker_group,
         |view, _| match view.facts(rel) {
@@ -433,7 +460,7 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
             bind: StubBind,
             prepare_screens: RecordingScreen::default(),
         },
-        crate::scan::service_test::fake_store::table(Off).locate(),
+        crate::scan::service_test::fake_store::trees(Off).locate(),
         CatalogService,
         TermsService,
         ryo_symbols::factory::new(Off),
@@ -450,10 +477,12 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
     let mut scratch: ScanScratch<'_, _, _, TestHost, (), Off> =
         ScanScratch::from_parts(Some(core), open_counters, Vec::new(), Off);
     let screen = RecordingScreen::default();
-    let pass = ScreeningPassService::<TestPassEnv<_>>::new(
+    let pass = ScreeningPassService::<TestPassEnv<_, _, _>>::new(
         screen,
         SymbolTableService,
         ryo_symbols::factory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
+        &crate::scan::service_test::fake_store::trees(Off),
         Off,
     );
 
@@ -501,28 +530,31 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
 }
 
 /// Test-only helper invoking `visit` with a checks-phase `FileInputs` view (wiring lazy fills when lent).
-fn with_checks_view_for_test<S, F, R, D>(
-    pass: &ScreeningPassService<TestPassEnv<D>>,
+fn with_checks_view_for_test<S, F, R, D, A, T>(
+    pass: &ScreeningPassService<TestPassEnv<D, A, T>>,
     view_inputs: &GroupViewInputs<'_, S>,
     language_name: &LanguageName,
-    empty_tree: &FileTree<Off>,
+    empty_tree: &ryo_tree::tree_read::types::FileColumns,
     lend: &mut FileLend<'_, '_, F>,
     worker_group: &mut GroupWorkerState<S>,
-    visit: impl FnOnce(&FileInputs<'_, '_, S, F, Off, D>, &mut ScreenScratch) -> R,
+    visit: impl FnOnce(&FileInputs<'_, '_, S, F, D, A, T::Lookup>, &mut ScreenScratch) -> R,
 ) -> R
 where
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
     F: FactAccess,
+    A: ryo_table::table::interface::TableServicePort,
+    T: ryo_tree::trees::interface::TreesServicePort,
 {
-    use ryo_tree::tree_read::interface::TreeReadServicePort as _;
     use std::cell::RefCell;
 
     match lend {
         FileLend::Lent(num_file) => {
             let bounds = ExtentBounds {
                 home: view_inputs.file_id,
-                elements: Count::from(usize::from(num_file.tree.element_count())),
+                elements: Count::from(usize::from(
+                    ryo_tree::tree_read::types::FileSummary::from(num_file.tree).elements,
+                )),
                 bytes: Count::from(<&[u8]>::from(view_inputs.source).len()),
             };
             let facts_cell = RefCell::new(&mut *num_file.facts);
@@ -541,7 +573,7 @@ where
                 },
                 buffers: &buffers_cell,
             };
-            let view = pass.make_screen_view::<S, F, Off>(
+            let view = pass.make_screen_view::<S, F>(
                 view_inputs,
                 num_file.tree,
                 &worker_group.fact_cache,
@@ -553,7 +585,7 @@ where
             out
         }
         FileLend::NotLent => {
-            let view = pass.make_screen_view::<S, F, Off>(
+            let view = pass.make_screen_view::<S, F>(
                 view_inputs,
                 empty_tree,
                 &worker_group.fact_cache,
@@ -575,10 +607,12 @@ fn run_word_projection(
 ) {
     use ryo_language::{FieldNames, NO_SYMBOL, NameText, SymbolTable as _};
 
-    let pass = ScreeningPassService::<TestPassEnv<_>>::new(
+    let pass = ScreeningPassService::<TestPassEnv<_, _, _>>::new(
         RecordingScreen::default(),
         SymbolTableService,
         ryo_symbols::factory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
+        &crate::scan::service_test::fake_store::trees(Off),
         Off,
     );
     let source = b"";
@@ -594,7 +628,9 @@ fn run_word_projection(
             None => NO_SYMBOL,
         })
         .collect();
-    let tree = ryo_tree::trees::interface::TreesServicePort::empty(&crate::scan::service_test::fake_store::trees(Off));
+    let tree = ryo_tree::trees::interface::TreesServicePort::empty(
+        &crate::scan::service_test::fake_store::trees(Off),
+    );
     let mut fact_words = fresh_words();
     let mut named_words = fresh_words();
     let fields = FieldNames(Vec::new());
@@ -603,7 +639,7 @@ fn run_word_projection(
     let mut cache = Vec::new();
     let mut out = Vec::new();
     let lend = FileLend::Lent(LentWalk {
-        tree: &tree,
+        tree: tree.as_ref(),
         words: &word_syms,
         fact_words: &mut fact_words,
         named_words: &mut named_words,

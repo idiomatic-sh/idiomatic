@@ -14,7 +14,14 @@ use ryo_plan::{
 };
 use ryo_programs::{BindEntry, BoundCrossing, BoundEmit, BoundRule, RuleReads};
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn}, schema::{ColumnNumber, Shape}}, table_write::interface::TableWriteServicePort as _, tables::types::WorkerShare};
+use ryo_table::{
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    tables::types::WorkerShare,
+};
 use std::collections::BTreeMap;
 
 #[test]

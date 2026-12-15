@@ -48,7 +48,17 @@ use ryo_relations::{
     description::interface::Description,
 };
 use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
-use ryo_table::{table::{types::{CellKind, ColumnName, Count, RowCount, RowNumber, ShapeColumn}, schema::{ColumnNumber, Shape}}, pack_tables::interface::PackTablesServicePort as PackTables, tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare}, stored_read::interface::StoredReadServicePort as StoredRead, table_fill::interface::TableFillServicePort as TableFill, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, ColumnName, Count, RowCount, RowNumber, ShapeColumn},
+    },
+    table_fill::interface::TableFillServicePort as TableFill,
+    table_write::interface::TableWriteServicePort as _,
+    tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -552,7 +562,12 @@ where
             let mut sub_writer = store.write(&prepared, RowCount::from(rows.len()));
             {
                 let reader = store.read(&table);
-                sub_writer.gather(all_cols.iter().map(|&col| rows.iter().map(move |&row| reader.cell(row,col))),RowCount::from(rows.len()));
+                sub_writer.gather(
+                    all_cols
+                        .iter()
+                        .map(|&col| rows.iter().map(move |&row| reader.cell(row, col))),
+                    RowCount::from(rows.len()),
+                );
             }
             let sub_table = sub_writer.finish();
             let Ok(packed) = pack_whole_table(store, &sub_table, Count::from(kinds.len())) else {
@@ -886,7 +901,7 @@ where
         );
 
         ProjectPopulation {
-                stores: Arc::clone(&self.stores),
+            stores: Arc::clone(&self.stores),
             interner: SymbolInterner::new(Arc::clone(&self.symbols), self.dictionaries.clone()),
             reach,
             parts: build.parts,
@@ -964,10 +979,18 @@ where
             return WitnessAvailability::Unavailable;
         }
         let key = FilePath::from(path.as_ref().to_owned());
-        let packed = entry.slices.get(&key).map(|block| self.stores.packed(block));
-        let _rows =
-            self.interner
-                .write_packed_slice(packed.as_ref(), entry.kinds, &self.words, file, words, output);
+        let packed = entry
+            .slices
+            .get(&key)
+            .map(|block| self.stores.packed(block));
+        let _rows = self.interner.write_packed_slice(
+            packed.as_ref(),
+            entry.kinds,
+            &self.words,
+            file,
+            words,
+            output,
+        );
         WitnessAvailability::Known
     }
 
@@ -1003,7 +1026,10 @@ where
             };
             match self.parts.get(&rel) {
                 Some(entry) if entry.source == PartSource::Precollected => {
-                    let packed = entry.slices.get(&path_key).map(|block| self.stores.packed(block));
+                    let packed = entry
+                        .slices
+                        .get(&path_key)
+                        .map(|block| self.stores.packed(block));
                     let rows = self.interner.write_packed_slice(
                         packed.as_ref(),
                         entry.kinds,

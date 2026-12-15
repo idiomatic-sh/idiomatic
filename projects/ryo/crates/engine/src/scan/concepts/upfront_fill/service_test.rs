@@ -1,6 +1,5 @@
 //! Unit tests for `upfront_fill::service`.
 
-use ryo_table::table::interface::TableServicePort as _;
 use super::service::collect_upfront_relations;
 use super::types::{GroupRuleEntry, UpfrontFillContext};
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords};
@@ -44,8 +43,16 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{table::{types::{CellWord, Count}, schema::ColumnNumber}, table_fill::interface::TableFillServicePort as TableFill, tables::types::WorkerShare};
+use ryo_table::{
+    table::{
+        schema::ColumnNumber,
+        types::{CellWord, Count},
+    },
+    table_fill::interface::TableFillServicePort as TableFill,
+    tables::types::WorkerShare,
+};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -56,7 +63,8 @@ fn make_group(bound: ryo_programs::BoundPrograms, walk: LanguageWalkSnapshot) ->
         dictionary: FrozenDictionary::default(),
         absent: AbsentWord::Missing,
         reserved_ids: Box::new([]),
-        reserved: crate::scan::service_test::fake_store::table(instrumentation::Off).reserved_words(CellWord::from(0_u64)),
+        reserved: crate::scan::service_test::fake_store::table(instrumentation::Off)
+            .reserved_words(CellWord::from(0_u64)),
         kind_words: WordSlice::default(),
         fixed_field_words: WordSlice::default(),
         text_kinds: Box::new([]),
@@ -273,7 +281,8 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
         fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
-        reserved: crate::scan::service_test::fake_store::table(instrumentation::Off).reserved_words(CellWord::from(0_u64)),
+        reserved: crate::scan::service_test::fake_store::table(instrumentation::Off)
+            .reserved_words(CellWord::from(0_u64)),
         answer_words: AnswerWords::new(),
         screen_scratch: ScreenScratch::default(),
         lines_interned: ryo_tree::tree_read::types::Presence::Absent,
@@ -316,8 +325,15 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
         source_bytes: Count::from(0_usize),
         file: &file,
     };
-    super::service::UpfrontWords::new(ryo_symbols::factory::new(instrumentation::Off))
-        .fill_group_upfront::<_, _, _, NoFactSource, instrumentation::Off>(
+    super::service::UpfrontWords::new(
+        ryo_symbols::factory::new(instrumentation::Off),
+        crate::scan::service_test::fake_store::table(instrumentation::Off),
+        ryo_tree::trees::interface::TreesServicePort::lookup(
+            &crate::scan::service_test::fake_store::trees(instrumentation::Off),
+        )
+        .clone(),
+    )
+    .fill_group_upfront::<_, _, _, NoFactSource, instrumentation::Off>(
         &fill_ctx,
         None,
         &mut worker_group,
@@ -345,7 +361,8 @@ fn make_worker_group(stores: &Store) -> GroupWorkerState<Store> {
         fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
-        reserved: crate::scan::service_test::fake_store::table(instrumentation::Off).reserved_words(CellWord::from(0_u64)),
+        reserved: crate::scan::service_test::fake_store::table(instrumentation::Off)
+            .reserved_words(CellWord::from(0_u64)),
         answer_words: AnswerWords::new(),
         screen_scratch: ScreenScratch::default(),
         lines_interned: ryo_tree::tree_read::types::Presence::Absent,
@@ -434,8 +451,15 @@ fn filesystem_line_does_zero_work_when_undemanded_or_skipped() {
             source_bytes: Count::from(sample_bytes.len()),
             file: &file,
         };
-        super::service::UpfrontWords::new(ryo_symbols::factory::new(instrumentation::Off))
-            .fill_group_upfront::<_, _, _, NoFactSource, instrumentation::Off>(&ctx, None, &mut wg);
+        super::service::UpfrontWords::new(
+            ryo_symbols::factory::new(instrumentation::Off),
+            crate::scan::service_test::fake_store::table(instrumentation::Off),
+            ryo_tree::trees::interface::TreesServicePort::lookup(
+                &crate::scan::service_test::fake_store::trees(instrumentation::Off),
+            )
+            .clone(),
+        )
+        .fill_group_upfront::<_, _, _, NoFactSource, instrumentation::Off>(&ctx, None, &mut wg);
         let populated = wg
             .fact_cache
             .slot(line_ord)

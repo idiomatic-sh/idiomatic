@@ -52,8 +52,12 @@ use ryo_relations::{
     description::types::{LanguageName, RelationName},
 };
 
-use ryo_table::{table::types::{Count, RowCount}, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
-use ryo_tree::{locate::interface::LocateServicePort as Locate, tree_read::{types::Presence, interface::TreeReadServicePort as _}};
+use ryo_table::{
+    table::types::{Count, RowCount},
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::{locate::interface::LocateServicePort as Locate, tree_read::types::Presence};
 use std::collections::BTreeMap;
 
 /// Resolves the producing language name for `language` from the frozen scan state.
@@ -62,7 +66,6 @@ fn resolve_active_language_name<S, L, H>(
     core: &ScanScratchCore<'_, S, L, H>,
 ) -> LanguageName
 where
-
     S: Tables,
 {
     match language {
@@ -334,7 +337,6 @@ pub(crate) fn apply_scoped_lazy_failures<S, H>(
     findings: &mut FileAnswers<S>,
     first_finding_idx: Count,
 ) where
-
     S: Tables,
 {
     if failed_by_group.is_empty() {
@@ -433,8 +435,15 @@ pub(crate) struct EvaluationService<Pass, Nodes, L, I, D, Tab, Lookup> {
     _locate: core::marker::PhantomData<fn() -> L>,
 }
 
-impl<Pass, Nodes, L, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    core::fmt::Debug for EvaluationService<Pass, Nodes, L, I, D, Tab, Lookup>
+impl<
+    Pass,
+    Nodes,
+    L,
+    I,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    Tab: ryo_table::table::interface::TableServicePort,
+    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+> core::fmt::Debug for EvaluationService<Pass, Nodes, L, I, D, Tab, Lookup>
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(EvaluationService))
@@ -442,8 +451,15 @@ impl<Pass, Nodes, L, I, D: ryo_symbols::intern::interface::InternServicePort<Ins
     }
 }
 
-impl<Pass, Nodes, L, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    EvaluationService<Pass, Nodes, L, I, D, Tab, Lookup>
+impl<
+    Pass,
+    Nodes,
+    L,
+    I,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    Tab: ryo_table::table::interface::TableServicePort,
+    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+> EvaluationService<Pass, Nodes, L, I, D, Tab, Lookup>
 where
     L: Locate,
     I: Instruments,
@@ -479,7 +495,9 @@ where
             let raw_bytes: &[u8] = source_bytes.into();
             let bounds = ExtentBounds {
                 home: file.file,
-                elements: Count::from(usize::from(ryo_tree::tree_read::types::FileSummary::from(lent_file.tree).elements)),
+                elements: Count::from(usize::from(
+                    ryo_tree::tree_read::types::FileSummary::from(lent_file.tree).elements,
+                )),
                 bytes: Count::from(raw_bytes.len()),
             };
             let named_ctx = NamedReadContext {
@@ -688,13 +706,20 @@ where
     }
     /// Constructs an [`EvaluationService`] owning `pass`, `nodes`, and `instruments`.
     #[must_use = "Store EvaluationService inside FileLendService."]
-    pub(crate) fn new(pass: Pass, nodes: Nodes, dictionaries: D, table: Tab, lookup: Lookup, instruments: I) -> Self {
+    pub(crate) fn new(
+        pass: Pass,
+        nodes: Nodes,
+        dictionaries: D,
+        table: Tab,
+        lookup: Lookup,
+        instruments: I,
+    ) -> Self {
         let dispatch = RuleDispatchService::new(nodes, instruments.clone());
         Self {
             pass,
-            upfront: UpfrontWords::new(dictionaries,table,lookup.clone()),
+            upfront: UpfrontWords::new(dictionaries, table, lookup.clone()),
             dispatch,
-            prefix: ryo_operators::prefix::PrefixService::new(instruments.clone(),lookup),
+            prefix: ryo_operators::prefix::PrefixService::new(instruments.clone(), lookup),
             instruments,
             _locate: core::marker::PhantomData,
         }
@@ -1061,7 +1086,6 @@ fn apply_group_coloring<S, H>(
     language: FileLanguage,
     canonical_order: BindingOrder,
 ) where
-
     S: Tables,
 {
     for (key, worker_group) in groups.iter_mut() {
@@ -1088,7 +1112,6 @@ fn advance_group_release<S, H>(
     phase: ReleasePhase,
     next_unreleased: &mut Vec<GroupTurnCursor>,
 ) where
-
     S: Tables,
 {
     let Some(spec) = shared.state().bindings.get(usize::from(binding.0)) else {
@@ -1286,7 +1309,6 @@ fn activate_surviving_prefix_roots<S, H, P, O>(
     loop_ctx: &RuleLoopContext<'_, S, P, O>,
     state: &mut RuleDispatchState<'_, '_, S, H>,
 ) where
-
     S: Tables,
 {
     let shared = state.shared.state();

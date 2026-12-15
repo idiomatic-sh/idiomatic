@@ -43,7 +43,7 @@ use ryo_operators::FrontierPlace;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::table::types::{Count, Position};
-use ryo_tree::tree_read::{types::Presence, interface::TreeReadServicePort as _};
+use ryo_tree::tree_read::types::Presence;
 
 impl WitnessBitMask {
     /// Pre-allocates zeroed bitset words up to `max_pos` inclusive.
@@ -450,8 +450,7 @@ fn filter_edge_candidates(
     edge: WitnessEdge,
     candidates: &WitnessBitMask,
     targets: &DomainMemoAnswer,
-) -> WitnessBitMask
-{
+) -> WitnessBitMask {
     use DomainMemoAnswer as Ans;
     let mut out = WitnessBitMask::default();
     match (edge.direction, edge.reach, targets) {
@@ -460,7 +459,8 @@ fn filter_edge_candidates(
                 <= usize::from(candidates.popcount()).saturating_mul(2_usize)
             {
                 for_each_position(set, |target_pos| {
-                    let parent = ryo_tree::tree_read::types::Element::from((tree, target_pos)).parent;
+                    let parent =
+                        ryo_tree::tree_read::types::Element::from((tree, target_pos)).parent;
                     if parent != target_pos
                         && candidates.contains_position(parent) == BitHit::Present
                     {
@@ -469,7 +469,8 @@ fn filter_edge_candidates(
                 });
             } else {
                 for_each_position(candidates, |pos| {
-                    if ryo_tree::tree_read::types::Element::from((tree,pos)).children
+                    if ryo_tree::tree_read::types::Element::from((tree, pos))
+                        .children
                         .iter()
                         .copied()
                         .any(|child| set.contains_position(child) == BitHit::Present)
@@ -484,7 +485,9 @@ fn filter_edge_candidates(
                 < usize::from(candidates.popcount())
             {
                 for_each_position(set, |target_pos| {
-                    for &child in ryo_tree::tree_read::types::Element::from((tree, target_pos)).children {
+                    for &child in
+                        ryo_tree::tree_read::types::Element::from((tree, target_pos)).children
+                    {
                         if child != target_pos
                             && candidates.contains_position(child) == BitHit::Present
                         {
@@ -503,7 +506,10 @@ fn filter_edge_candidates(
         }
         (StepDirection::ToChild, ReachMode::Direct, Ans::Unconstrained | Ans::Pending) => {
             for_each_position(candidates, |pos| {
-                if !ryo_tree::tree_read::types::Element::from((tree, pos)).children.is_empty() {
+                if !ryo_tree::tree_read::types::Element::from((tree, pos))
+                    .children
+                    .is_empty()
+                {
                     out.insert_position(pos);
                 }
             });
@@ -981,12 +987,17 @@ where
     match edge.direction {
         StepDirection::ToChild => {
             for_each_position(candidates, |pos| {
-                if ryo_tree::tree_read::types::Element::from((tree, pos)).children.iter().copied().any(|child| {
-                    let idx = usize::try_from(u32::from(child)).unwrap_or(usize::MAX);
-                    words
-                        .get(idx)
-                        .is_some_and(|&word| targets.contains(word) == Presence::Present)
-                }) {
+                if ryo_tree::tree_read::types::Element::from((tree, pos))
+                    .children
+                    .iter()
+                    .copied()
+                    .any(|child| {
+                        let idx = usize::try_from(u32::from(child)).unwrap_or(usize::MAX);
+                        words
+                            .get(idx)
+                            .is_some_and(|&word| targets.contains(word) == Presence::Present)
+                    })
+                {
                     out.insert_position(pos);
                 }
             });
@@ -1203,7 +1214,8 @@ where
         ScreenDomain::Any => DomainMemoAnswer::Unconstrained,
         ScreenDomain::Empty => DomainMemoAnswer::exact(WitnessBitMask::default()),
         ScreenDomain::HasParent => {
-            let elem_count = usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements);
+            let elem_count =
+                usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements);
             let mut mask = if elem_count == 0_usize {
                 WitnessBitMask::default()
             } else {

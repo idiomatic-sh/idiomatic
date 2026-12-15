@@ -30,7 +30,7 @@ use ryo_symbols::{
     lookup::types::{TextBytes, TextId},
 };
 use ryo_table::table::types::{Count, NameText};
-use ryo_tree::tree_read::{types::{FieldCode, KindBits, KindsPresent, Presence}, interface::TreeReadServicePort as _};
+use ryo_tree::tree_read::types::{FieldCode, KindBits, KindsPresent, Presence};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -368,8 +368,7 @@ where
         let complete = file.complete();
         let kinds_missing = if clause.has_kinds == Presence::Present {
             if complete.kinds == ProjectionCoverage::Complete {
-                file.intersects(&clause.kinds)
-                    == Presence::Absent
+                file.intersects(&clause.kinds) == Presence::Absent
             } else {
                 false
             }

@@ -34,7 +34,20 @@ use ryo_symbols::{
     intern::types::Dictionary,
     lookup::types::{BodyMatch, TextBytes, TextId},
 };
-use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, Half, PackedColumn, ReservedWords, RowCount, RowNumber, ShapeColumn, WordMap, WordRenumbering}, schema::{ColumnNumber, Shape}}, column_read::interface::ColumnReadServicePort as _, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as TableColumns, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{
+            CellKind, CellWord, ColumnName, Count, Half, PackedColumn, ReservedWords, RowCount,
+            RowNumber, ShapeColumn, WordMap, WordRenumbering,
+        },
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 use std::collections::BTreeMap;
 
 /// Classifies an engine filesystem relation from its typed catalog item and column kinds
@@ -254,8 +267,9 @@ where
     let elem_limit = u64::try_from(usize::from(bounds.elements)).unwrap_or(u64::MAX);
     let byte_limit = u64::try_from(usize::from(bounds.bytes)).unwrap_or(u64::MAX);
     let diag_base = u64::from(u32::from(DIAGNOSTIC_BASE));
-    let absent_span =
-        (u64::from(u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.start)) << 32_u32) | u64::from(u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.end));
+    let absent_span = (u64::from(u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.start))
+        << 32_u32)
+        | u64::from(u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.end));
     let col_str: &str = col_name.into();
     let cursor = reader.column(column);
     match kind {
@@ -424,7 +438,11 @@ pub(crate) struct RelationWords<D, Tab> {
     /// Translate host cells with the selected dictionary.
     hosts: HostWords<D>,
 }
-impl<D: ryo_symbols::intern::interface::InternServicePort, Tab: ryo_table::table::interface::TableServicePort> RelationWords<D, Tab> {
+impl<
+    D: ryo_symbols::intern::interface::InternServicePort,
+    Tab: ryo_table::table::interface::TableServicePort,
+> RelationWords<D, Tab>
+{
     /// Materializes and packs each unique [`HostSource`] in `referenced` once into sendable
     /// `S::Packed` tables, interning text into `words` so every worker shares exact `TextId`s and
     /// cell buffers without repeating `HostTables::columns`.
@@ -456,7 +474,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort, Tab: ryo_table::table
                             Ok(()) => match ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler) {
                                 Ok(validated) => {
                                     let table = store.bound(&validated);
-                                    let width = ryo_table::table::schema::Shape::as_ref(shape).len();
+                                    let width = Shape::as_ref(shape).len();
                                     let mut cols = Vec::with_capacity(width);
                                     cols.resize_with(width, || PackedColumn::Original);
                                     let packed = store
@@ -513,7 +531,10 @@ impl<D: ryo_symbols::intern::interface::InternServicePort, Tab: ryo_table::table
                         let prepared = ryo_operators::run::service::prepare(buffers, shape);
                         let mut filler =
                             ryo_operators::run::service::write_filled(buffers, &prepared);
-                        match self.hosts.fill_host(host.columns(source.table), words, &mut filler) {
+                        match self
+                            .hosts
+                            .fill_host(host.columns(source.table), words, &mut filler)
+                        {
                             Ok(()) => match ryo_operators::run::service::filled(buffers, filler) {
                                 Ok(validated) => {
                                     Ok(ryo_operators::run::service::bound(buffers, &validated))
@@ -537,7 +558,11 @@ impl<D: ryo_symbols::intern::interface::InternServicePort, Tab: ryo_table::table
     }
     /// Install the selected dictionary operations once.
     pub(crate) fn new(dictionaries: D, table: Tab) -> Self {
-        Self { hosts: HostWords(dictionaries.clone()), dictionaries, table }
+        Self {
+            hosts: HostWords(dictionaries.clone()),
+            dictionaries,
+            table,
+        }
     }
     /// Synchronizes cached translations with `file_dict` and builds an immutable [`WordMap`]
     /// snapshot for one validated fill slot.
@@ -580,10 +605,9 @@ impl<D: ryo_symbols::intern::interface::InternServicePort, Tab: ryo_table::table
                 cache.own_words.push(Half::from(u32::from(run_id)));
             }
         }
-        let mut map = self.table.word_map(
-            WordRenumbering(&cache.base_words),
-            reserved.clone(),
-        );
+        let mut map = self
+            .table
+            .word_map(WordRenumbering(&cache.base_words), reserved.clone());
         for (idx, &run_half) in cache.own_words.iter().enumerate() {
             let file_offset = base_len.saturating_add(u64::try_from(idx).unwrap_or(0_u64));
             self.table.own(
@@ -637,7 +661,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort, Tab: ryo_table::table
     {
         let reader = copy.reader_store.read(copy.src_table);
         let row_count = usize::from(reader.rows());
-        let columns = ryo_table::table::schema::Shape::as_ref(copy.shape);
+        let columns = Shape::as_ref(copy.shape);
         let prepared = ryo_operators::run::service::prepare(dst_buffers, copy.shape);
         let mut writer =
             ryo_operators::run::service::write(dst_buffers, &prepared, RowCount::from(row_count));
@@ -948,7 +972,6 @@ impl<D: ryo_symbols::intern::interface::InternServicePort, Tab: ryo_table::table
         state: &mut NamedReadBuffers<'_, S>,
     ) -> NamedReadResult<S::Table>
     where
-
         S: Tables,
         F: FactAccess,
     {

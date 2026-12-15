@@ -16,7 +16,14 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextId;
 
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{table::{types::{CellKind, CellWord, Count, Half, RowNumber}, errors::TableError}, stored_read::interface::StoredReadServicePort as _, tables::types::WorkerShare};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        errors::TableError,
+        types::{CellKind, CellWord, Count, Half, RowNumber},
+    },
+    tables::types::WorkerShare,
+};
 use ryo_tree::trees::interface::TreesServicePort as _;
 use std::collections::BTreeSet;
 
@@ -29,12 +36,13 @@ fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
     let frontiers = FxHashMap::default();
     let empty_tree = crate::scan::service_test::fake_store::trees(instrumentation::Off).empty();
     let admitted = [CellWord::from(0_u64)];
-    let inputs = PhaseInputs::<TestStore, instrumentation::Off> {
+    let inputs = PhaseInputs::<TestStore, _> {
+        reader: ryo_tree::tree_read::interface::TreeReadServicePort::lookup(&empty_tree),
         admitted: &admitted,
         facts: &facts,
         hosted: &hosted,
         frontiers: &frontiers,
-        empty_tree: &empty_tree,
+        empty_tree: empty_tree.as_ref(),
     };
     assert!(
         matches!(inputs.phase(), RunPhase::AfterLastFile(subjects) if subjects.0.len() == 1_usize)
@@ -111,11 +119,17 @@ fn build_inventory_table_excludes_absent_and_refuses_all_excluded() {
         let reader = ryo_operators::run::service::read(&mut buffers, &table);
         assert_eq!(usize::from(reader.rows()), 2_usize);
         assert_eq!(
-            reader.cell(RowNumber::from(0_u32), ryo_table::table::schema::ColumnNumber::from(0_u32)),
+            reader.cell(
+                RowNumber::from(0_u32),
+                ryo_table::table::schema::ColumnNumber::from(0_u32)
+            ),
             CellWord::from(0_u64)
         );
         assert_eq!(
-            reader.cell(RowNumber::from(1_u32), ryo_table::table::schema::ColumnNumber::from(0_u32)),
+            reader.cell(
+                RowNumber::from(1_u32),
+                ryo_table::table::schema::ColumnNumber::from(0_u32)
+            ),
             CellWord::from(2_u64)
         );
     }

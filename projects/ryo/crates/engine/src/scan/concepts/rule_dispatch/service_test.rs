@@ -1,6 +1,5 @@
 //! Unit tests for `RuleDispatchService` and `flush_buffer_counts`.
 
-use ryo_table::table::interface::TableServicePort as _;
 use super::interface::RuleDispatchServicePort as _;
 use super::service::{RuleDispatchService, flush_buffer_counts};
 use super::types::{PopulatedLayouts, QueuedFrontierKind, RuleDispatchState, RuleLoopContext};
@@ -67,11 +66,19 @@ use ryo_relations::{
     CatalogService, TermsService, cells::types::FileId, description::types::LanguageName,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
 
+use ryo_table::table::{
+    schema::ColumnNumber,
+    types::{ByteSpan, CellKind, CellWord, ColumnName, ShapeColumn},
+};
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::table::{types::{ByteSpan, CellKind, CellWord, ColumnName, ShapeColumn}, schema::ColumnNumber};
-use ryo_table::{table::{types::Count, schema::Shape}, tables::types::WorkerShare};
-use ryo_tree::{tree_read::types::Presence};
+use ryo_table::{
+    table::{schema::Shape, types::Count},
+    tables::types::WorkerShare,
+};
+use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -227,26 +234,20 @@ fn flush_buffer_counts_accumulates_without_overwriting_prior_totals() {
     assert_eq!(counters.nodes_made, StepCount::from(3_u64));
 }
 
-type DispatchVisit<D> = FileVisitService<
-    Store,
-    EmptyBind,
-    EmptyScreen,
-    LocateService<Off>,
-    CatalogService,
-    TermsService,
-    D,
-    ryo_tree::FileTreeFactory<Off>,
-    Off,
->;
-fn dispatch_visit()
--> DispatchVisit<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> {
+type DispatchVisit<D, L, A> =
+    FileVisitService<Store, EmptyBind, EmptyScreen, L, CatalogService, TermsService, D, A, Off>;
+fn dispatch_visit() -> DispatchVisit<
+    impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    impl ryo_tree::locate::interface::LocateServicePort,
+    impl ryo_table::table::interface::TableServicePort,
+> {
     FileVisitService::new(
         crate::scan::concepts::file_visit::types::FilePreparation {
             stores: Store::default(),
             bind: EmptyBind,
             prepare_screens: EmptyScreen,
         },
-        crate::scan::service_test::fake_store::table(Off).locate(),
+        crate::scan::service_test::fake_store::trees(Off).locate(),
         CatalogService,
         TermsService,
         ryo_symbols::factory::new(Off),
@@ -273,7 +274,7 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
     let non_cut_place = BindingPlace(Count::from(8_usize));
     let mut cut_bindings = FxHashSet::default();
     let _inserted = cut_bindings.insert(cut_place);
-    let frozen = FrozenScan::<EmptyHost, Off> {
+    let frozen = FrozenScan::<EmptyHost> {
         bindings: &[],
         languages: &[],
         paths: &[],
@@ -325,6 +326,10 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
         InterruptRunner(&calls),
         crate::scan::service_test::test_catalog(),
         ryo_symbols::factory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
+        crate::scan::service_test::fake_store::trees(Off)
+            .lookup()
+            .clone(),
         Off,
     );
     let (findings, counters, frontiers) = run_turns(nodes, &loop_ctx, &mut core);
@@ -372,6 +377,14 @@ struct RefusingWorker<'a>(&'a std::cell::RefCell<Vec<&'static str>>);
 impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>
     NodeFactoryServicePort<TestStore, Off> for RefusingNodes<'_, D>
 {
+    fn child_rows<'a>(
+        &self,
+        _: &'a ryo_tree::tree_read::types::FileColumns,
+        _: ryo_table::table::types::Position,
+    ) -> impl Iterator<Item = ryo_table::table::types::Position> + 'a {
+        self.0.borrow_mut().push("child_rows");
+        std::iter::empty()
+    }
     fn find_word(
         &self,
         words: &ryo_symbols::intern::types::Dictionary,
@@ -415,8 +428,14 @@ impl RuleEvalServicePort<TestStore> for RefusingWorker<'_> {
         self,
         node: PlanNodeId,
         partials: &mut Vec<PartialRead>,
-    ) -> Result<Option<MaterializedCut<<TestStore as ryo_table::pack_tables::interface::PackTablesServicePort>::Table>>, FileRefusal>
-    {
+    ) -> Result<
+        Option<
+            MaterializedCut<
+                <TestStore as ryo_table::pack_tables::interface::PackTablesServicePort>::Table,
+            >,
+        >,
+        FileRefusal,
+    > {
         assert_eq!(node, PlanNodeId::from(0_u32));
         assert_eq!(partials.len(), 0);
         self.0.borrow_mut().push("cut");
@@ -545,7 +564,8 @@ fn dispatch_group() -> PreparedGroup {
         dictionary: ryo_symbols::lookup::types::FrozenDictionary::default(),
         absent: AbsentWord::Missing,
         reserved_ids: Box::new([]),
-        reserved: crate::scan::service_test::fake_store::table(instrumentation::Off).reserved_words(CellWord::from(0_u64)),
+        reserved: crate::scan::service_test::fake_store::table(Off)
+            .reserved_words(CellWord::from(0_u64)),
         kind_words: WordSlice::default(),
         fixed_field_words: WordSlice::default(),
         text_kinds: Box::new([]),
@@ -586,7 +606,7 @@ fn dispatch_turns(
         load: Count::from(0_usize),
         language: FileLanguage::Unclaimed,
     };
-    let frozen = FrozenScan::<EmptyHost, Off> {
+    let frozen = FrozenScan::<EmptyHost> {
         bindings: &bindings,
         languages: &[],
         paths: &[SourcePath::from("a.src")],
@@ -646,7 +666,12 @@ fn dispatch_turns(
 fn run_turns(
     nodes: impl NodeFactoryServicePort<TestStore, Off>,
     loop_ctx: &RuleLoopContext<'_, TestStore, (), DummyObserve>,
-    core: &mut ScanScratchCore<'_, TestStore, impl ryo_tree::locate::interface::LocateServicePort, EmptyHost>,
+    core: &mut ScanScratchCore<
+        '_,
+        TestStore,
+        impl ryo_tree::locate::interface::LocateServicePort,
+        EmptyHost,
+    >,
 ) -> (
     FileAnswers<TestStore>,
     ScanCounters,
@@ -718,6 +743,10 @@ fn screened_rules_bypass_both_node_factories_and_each_outcome_is_counted_once() 
         InterruptRunner(&calls),
         crate::scan::service_test::test_catalog(),
         ryo_symbols::factory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
+        crate::scan::service_test::fake_store::trees(Off)
+            .lookup()
+            .clone(),
         Off,
     ));
     assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);

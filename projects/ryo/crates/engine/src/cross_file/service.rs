@@ -39,7 +39,13 @@ use ryo_operators::{OperatorCatalog, RuleOrdinal, Run};
 use ryo_programs::Programs;
 use ryo_relations::{catalog::interface::Catalog, description::interface::Description};
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{table::types::Count, pack_tables::interface::PackTablesServicePort as PackTables, tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare}, stored_read::interface::StoredReadServicePort as StoredRead, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::{
+    pack_tables::interface::PackTablesServicePort as PackTables,
+    stored_read::interface::StoredReadServicePort as _,
+    table::types::Count,
+    tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 use ryo_tree::locate::interface::LocateServicePort as Locate;
 use std::sync::Arc;
 

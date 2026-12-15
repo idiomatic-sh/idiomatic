@@ -39,7 +39,17 @@ use ryo_relations::{
     cells::types::FileId,
 };
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::{table::{types::{CellKind, CellWord, Count, RowNumber}, schema::ColumnNumber}, column_read::interface::ColumnReadServicePort as _, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as _, table_fill::interface::TableFillServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::ColumnNumber,
+        types::{CellKind, CellWord, Count, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as _,
+    table_fill::interface::TableFillServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -627,7 +637,9 @@ where
                         words,
                         buffers,
                     )?;
-                    let packed = ryo_table::pack_tables::interface::PackTablesServicePort::packed(buffers,packed);
+                    let packed = ryo_table::pack_tables::interface::PackTablesServicePort::packed(
+                        buffers, packed,
+                    );
                     let cells = Count::from(
                         usize::from(packed.rows())
                             .saturating_mul(usize::from(packed.width()).max(1_usize)),

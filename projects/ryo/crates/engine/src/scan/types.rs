@@ -293,8 +293,7 @@ pub struct ScanInputs<'p, H> {
     pub hosted: &'p [H],
 }
 
-impl<H> Clone for ScanInputs<'_, H>
-{
+impl<H> Clone for ScanInputs<'_, H> {
     fn clone(&self) -> Self {
         *self
     }
@@ -302,8 +301,7 @@ impl<H> Clone for ScanInputs<'_, H>
 
 impl<H> Copy for ScanInputs<'_, H> {}
 
-impl<H> fmt::Debug for ScanInputs<'_, H>
-{
+impl<H> fmt::Debug for ScanInputs<'_, H> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ScanInputs))
             .field(stringify!(loads), &self.loads.len())
@@ -370,6 +368,7 @@ pub struct ScanTarget<'p> {
 }
 
 /// Language metadata pair supplied at its linked ordinal in `ScanInputs.languages`.
+#[derive(Clone, Copy)]
 pub struct ScanLanguage<'p> {
     /// Connection providing walk engine, naming, and declared schemas.
     pub connection: &'p LanguageConnection,
@@ -379,12 +378,6 @@ pub struct ScanLanguage<'p> {
     pub screen: &'p ScreenLanguage<'p>,
 }
 
-impl Copy for ScanLanguage<'_> {}
-impl Clone for ScanLanguage<'_> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
 impl fmt::Debug for ScanLanguage<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ScanLanguage))

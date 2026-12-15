@@ -305,7 +305,7 @@ impl<T: TreeReadServicePort> ScreenFile for FactFile<T> {
     }
 }
 
-fn tree_with_kind(kind: u16) -> impl TreeReadServicePort + use<> {
+fn tree_with_kind(kind: u16) -> impl TreeReadServicePort {
     let mut tree = ryo_tree::factory::new(
         Off,
         ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(

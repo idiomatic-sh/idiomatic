@@ -24,7 +24,10 @@ use ryo_relations::{
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::table::{types::{CellKind, ColumnName, Count, ShapeColumn}, schema::{ColumnNumber, Shape}};
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{CellKind, ColumnName, Count, ShapeColumn},
+};
 use ryo_tree::tree_read::types::{KindBits, Presence};
 
 #[test]

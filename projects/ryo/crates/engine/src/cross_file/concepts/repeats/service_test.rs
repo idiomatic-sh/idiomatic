@@ -10,7 +10,14 @@ use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::service_test::fake_store::Store;
 use ryo_operators::{HostedNumber, InputNumber, PlanNodeId, RelationInput};
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn}, schema::Shape}, table_write::interface::TableWriteServicePort as _, tables::types::WorkerShare};
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    tables::types::WorkerShare,
+};
 
 type TestStore = Store;
 

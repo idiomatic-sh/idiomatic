@@ -95,8 +95,7 @@ where
     }
 }
 
-impl FactAccess for NoFactSource
-{
+impl FactAccess for NoFactSource {
     fn completeness(&self) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,

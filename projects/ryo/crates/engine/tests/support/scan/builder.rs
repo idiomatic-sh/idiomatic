@@ -224,7 +224,7 @@ where
         SymbolTableService,
         ryo_symbols::factory::new(instruments.clone()),
         table.clone(),
-        trees.clone(),
+        &trees,
         instruments.clone(),
     );
     let run = RunService::new(

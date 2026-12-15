@@ -8,7 +8,9 @@ use crate::scan::concepts::outcomes::types::{PartialRead, RuleAnswer};
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::FileBytes;
 use ryo_operators::PlanNodeId;
-use ryo_table::{table::types::ByteSpan, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::{
+    table::types::ByteSpan, worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// Run one node while its worker buffers are exclusively borrowed.
 pub(crate) trait RuleEvalServicePort<S: Tables> {
@@ -35,9 +37,13 @@ pub(crate) trait NodeFactoryServicePort<S: Tables, I>: Sized {
         words: &ryo_symbols::intern::types::Dictionary,
         key: ryo_symbols::lookup::types::TextBytes<'_>,
     ) -> ryo_symbols::lookup::types::TextLookup;
-    /// Execution specialized to this provider, locator and borrow window.
     /// Iterate direct and embedded children with this worker’s selected lookup.
-    fn child_rows<'a>(&self, tree: &'a ryo_tree::tree_read::types::FileColumns, parent: ryo_table::table::types::Position) -> impl Iterator<Item=ryo_table::table::types::Position> + 'a;
+    fn child_rows<'a>(
+        &self,
+        tree: &'a ryo_tree::tree_read::types::FileColumns,
+        parent: ryo_table::table::types::Position,
+    ) -> impl Iterator<Item = ryo_table::table::types::Position> + 'a;
+    /// Execution specialized to this provider, locator and borrow window.
     type Worker<'a, 'f, F, Loc>: RuleEvalServicePort<S>
         + NodeWorkerServicePort<'a, 'f, Self, S, F, Loc, I>
     where

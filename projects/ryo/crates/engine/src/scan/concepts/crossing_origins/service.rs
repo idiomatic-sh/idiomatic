@@ -14,8 +14,16 @@ use ryo_plan::{
 };
 use ryo_programs::{BoundKey, BoundPrograms};
 use ryo_relations::catalog::types::NodeExtent;
-use ryo_table::{table::{types::{CellKind, CellWord, Count, Position, RowCount, RowNumber}, schema::{ColumnNumber, Shape}}, stored_read::interface::StoredReadServicePort as _, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
-use ryo_tree::{tree_read::types::FileColumns, tree_read::interface::TreeReadServicePort as _};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, Count, Position, RowCount, RowNumber},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::tree_read::types::FileColumns;
 
 /// Canonicalizes a slice of crossing literal keys for structural deduplication.
 fn canonicalize_keys(keys: &[CrossingKey]) -> Box<[KeySignature]> {
@@ -236,7 +244,7 @@ fn column_number_from_index(idx: Count) -> Option<ColumnNumber> {
 #[must_use = "Use the column ordinal to filter bounded crossings."]
 pub(crate) fn find_node_column(shape: &Shape, role: NodeColumnRole) -> Option<ColumnNumber> {
     let expected: &[u8] = node_column_role_bytes(role).into();
-    ryo_table::table::schema::Shape::as_ref(shape)
+    Shape::as_ref(shape)
         .iter()
         .enumerate()
         .find_map(|(idx, col)| {
@@ -251,9 +259,12 @@ pub(crate) fn find_node_column(shape: &Shape, role: NodeColumnRole) -> Option<Co
 pub(crate) fn extent_limit(tree: &FileColumns, extent: NodeExtent) -> Position {
     match extent {
         NodeExtent::Own => ryo_tree::tree_read::types::FileSummary::from(tree).own_end,
-        NodeExtent::Embedded => {
-            Position::from(u32::try_from(usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements)).unwrap_or(u32::MAX))
-        }
+        NodeExtent::Embedded => Position::from(
+            u32::try_from(usize::from(
+                ryo_tree::tree_read::types::FileSummary::from(tree).elements,
+            ))
+            .unwrap_or(u32::MAX),
+        ),
     }
 }
 
@@ -383,14 +394,19 @@ where
             ownership: CarryTableOwnership::Borrowed,
         });
     }
-    let width = ryo_table::table::schema::Shape::as_ref(shape).len();
+    let width = Shape::as_ref(shape).len();
     let all_cols: Vec<ColumnNumber> = (0_usize..width)
         .filter_map(|idx| column_number_from_index(Count::from(idx)))
         .collect();
     let prepared = ryo_operators::run::service::prepare(buffers, shape);
     let mut writer =
         ryo_operators::run::service::write(buffers, &prepared, RowCount::from(matching.len()));
-    writer.gather(all_cols.iter().map(|&col| matching.iter().map(move |&row| reader.cell(row,col))),RowCount::from(matching.len()));
+    writer.gather(
+        all_cols
+            .iter()
+            .map(|&col| matching.iter().map(move |&row| reader.cell(row, col))),
+        RowCount::from(matching.len()),
+    );
     let filtered_table = writer.finish();
     Some(FilteredCrossing {
         table: filtered_table,

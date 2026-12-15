@@ -14,7 +14,13 @@ use ryo_relations::{
     description::types::{LanguageName, RelationName},
 };
 use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
-use ryo_table::{table::{types::{CellKind, Count, Half, ReservedWords}, schema::Shape}, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{CellKind, Count, Half, ReservedWords},
+    },
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// Classification of the five built-in engine filesystem relations without naming enum variants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

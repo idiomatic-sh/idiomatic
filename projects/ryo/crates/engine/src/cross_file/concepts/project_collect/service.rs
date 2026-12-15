@@ -45,7 +45,19 @@ use ryo_symbols::{
     intern::types::Dictionary,
     lookup::types::{FrozenDictionary, TextBytes, TextId},
 };
-use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, PackedColumn, RowCount, RowNumber, ShapeColumn}, schema::{ColumnNumber, Shape}, errors::TableError}, stored_read::interface::StoredReadServicePort as StoredRead, table_fill::interface::TableFillServicePort as TableFill, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        errors::TableError,
+        schema::{ColumnNumber, Shape},
+        types::{
+            CellKind, CellWord, ColumnName, Count, PackedColumn, RowCount, RowNumber, ShapeColumn,
+        },
+    },
+    table_fill::interface::TableFillServicePort as TableFill,
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

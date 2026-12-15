@@ -372,7 +372,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<
             SymbolTableService,
             ryo_symbols::factory::new(Off),
             table,
-            trees.clone(),
+            &trees,
             Off,
         ),
         run: RunService::new(

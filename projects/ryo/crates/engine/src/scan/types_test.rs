@@ -176,8 +176,7 @@ fn closed_vocabulary_mappings_cover_all_scan_points_counts_and_outcomes() {
 }
 
 #[test]
-fn borrowed_scan_handles_do_not_require_a_copyable_or_debug_recorder() {
-    struct Opaque;
+fn borrowed_scan_handles_are_copyable_and_debuggable_without_a_recorder() {
     fn require_traits<T>()
     where
         T: Copy + core::fmt::Debug,

@@ -992,7 +992,7 @@ where
             SymbolTableService,
             dictionaries.clone(),
             table,
-            trees.clone(),
+            &trees,
             Off,
         ),
         run,

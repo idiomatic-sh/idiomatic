@@ -27,7 +27,21 @@ use ryo_symbols::{
     intern::types::Dictionary,
     lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup},
 };
-use ryo_table::{table::{types::{CellKind, CellWord, Count, FileRenumbering, Half, PackedColumn, RowNumber, WordRenumbering}, schema::ColumnNumber, errors::TableError}, column_read::interface::ColumnReadServicePort as _, pack_tables::interface::PackTablesServicePort as PackTables, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as _,
+    pack_tables::interface::PackTablesServicePort as PackTables,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        errors::TableError,
+        schema::ColumnNumber,
+        types::{
+            CellKind, CellWord, Count, FileRenumbering, Half, PackedColumn, RowNumber,
+            WordRenumbering,
+        },
+    },
+    table_columns::interface::TableColumnsServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 impl<S: Tables> Handover<S> {
     /// Opens one worker's hand-over seeded with declared words and reserved unknown reasons.

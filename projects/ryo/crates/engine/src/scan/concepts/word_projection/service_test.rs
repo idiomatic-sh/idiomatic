@@ -11,7 +11,7 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 
 #[test]
 fn not_lent_produces_complete_lend_state_and_empty_field_projections() {
-    let lend = FileLend::<NoFactSource, instrumentation::Off>::NotLent;
+    let lend = FileLend::<NoFactSource>::NotLent;
     let state = lend_completeness(&lend);
     assert_eq!(state.parse, ParseRecovery::Whole);
     assert_eq!(state.completeness.kinds, ProjectionCoverage::Complete);

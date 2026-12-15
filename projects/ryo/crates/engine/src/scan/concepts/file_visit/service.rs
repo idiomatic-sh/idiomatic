@@ -41,8 +41,19 @@ use ryo_relations::{
     terms::interface::Terms,
 };
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{table::types::{ByteSpan, CellWord, Count, ReservedWords}, pack_tables::interface::PackTablesServicePort as PackTables, tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare}, worker_tables::interface::WorkerTablesServicePort as Tables};
-use ryo_tree::{tree_read::types::{KindBits, Presence}, locate::{types::{Line, LineColumn, Place, PlaceBytes}, interface::LocateServicePort as Locate}};
+use ryo_table::{
+    pack_tables::interface::PackTablesServicePort as PackTables,
+    table::types::{ByteSpan, CellWord, Count, ReservedWords},
+    tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::{
+    locate::{
+        interface::LocateServicePort as Locate,
+        types::{Line, LineColumn, Place, PlaceBytes},
+    },
+    tree_read::types::{KindBits, Presence},
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -85,8 +96,7 @@ where
     }
 }
 
-impl<H> FrozenScan<'_, H>
-{
+impl<H> FrozenScan<'_, H> {
     /// Borrows this prepared shared scan state.
     pub(crate) const fn state(&self) -> &Self {
         self
@@ -411,7 +421,8 @@ where
             registrar: CrossingRegistrar::new(instruments.clone()),
             terms,
             hosts: crate::scan::concepts::file_relations::service::RelationWords::new(
-                dictionaries.clone(), table,
+                dictionaries.clone(),
+                table,
             ),
             dictionaries,
             instruments,

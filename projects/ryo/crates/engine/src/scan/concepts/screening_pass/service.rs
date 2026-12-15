@@ -42,7 +42,10 @@ use ryo_symbols::{
     },
 };
 use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
-use ryo_tree::{tree_read::types::FileColumns, locate::interface::LocateServicePort as Locate, tree_read::{types::Presence, interface::TreeReadServicePort as _}};
+use ryo_tree::{
+    locate::interface::LocateServicePort as Locate, tree_read::types::FileColumns,
+    tree_read::types::Presence,
+};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -104,10 +107,7 @@ fn build_fill_ctx<'a, P, O>(
 
 /// Returns the lent syntax tree when lent, or `empty_tree` on the no-lend path.
 #[must_use = "Pass the selected tree into ScreenViewContext."]
-fn lend_tree<'a, F>(
-    lend: &'a FileLend<'a, '_, F>,
-    empty_tree: &'a FileColumns,
-) -> &'a FileColumns
+fn lend_tree<'a, F>(lend: &'a FileLend<'a, '_, F>, empty_tree: &'a FileColumns) -> &'a FileColumns
 where
     F: FactAccess,
 {
@@ -121,11 +121,11 @@ where
 pub trait ScreeningPassEnv: Send + Sync {
     /// Two-pass file screener (`contents` and `checks`).
     type Screen: Screen;
-    /// Resolve screening vocabulary.
     /// Table mappings selected for the worker.
     type Table: ryo_table::table::interface::TableServicePort;
     /// Worker-owned syntax services.
     type Trees: ryo_tree::trees::interface::TreesServicePort;
+    /// Resolve screening vocabulary.
     type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
     /// Language symbol table reader for position word projection.
     type Symbols: SymbolTable + Send + Sync;
@@ -147,7 +147,11 @@ where
     E: ScreeningPassEnv,
 {
     /// Fill file inputs.
-    upfront: UpfrontWords<E::Dictionaries,E::Table,<E::Trees as ryo_tree::trees::interface::TreesServicePort>::Lookup>,
+    upfront: UpfrontWords<
+        E::Dictionaries,
+        E::Table,
+        <E::Trees as ryo_tree::trees::interface::TreesServicePort>::Lookup,
+    >,
     /// Bind grammar fields.
     fields: crate::scan::concepts::word_projection::service::FieldWords<E::Dictionaries>,
     /// Clears fact state at each file boundary.
@@ -164,7 +168,8 @@ where
 
 impl<E: ScreeningPassEnv> core::fmt::Debug for ScreeningPassService<E> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("ScreeningPassService").finish_non_exhaustive()
+        f.debug_struct("ScreeningPassService")
+            .finish_non_exhaustive()
     }
 }
 
@@ -181,7 +186,15 @@ where
         cache: &'a FileFactCache<S>,
         run_words: RunWordsView<'a>,
         lazy: Option<LazyScreenHandles<'a, 'f, S, F>>,
-    ) -> FileInputs<'a, 'f, S, F, E::Dictionaries,E::Table,<E::Trees as ryo_tree::trees::interface::TreesServicePort>::Lookup>
+    ) -> FileInputs<
+        'a,
+        'f,
+        S,
+        F,
+        E::Dictionaries,
+        E::Table,
+        <E::Trees as ryo_tree::trees::interface::TreesServicePort>::Lookup,
+    >
     where
         S: Tables,
         F: FactAccess,
@@ -250,14 +263,19 @@ where
         screen: E::Screen,
         symbols: E::Symbols,
         dictionaries: E::Dictionaries,
-        table: E::Table, trees: E::Trees,
+        table: E::Table,
+        trees: &E::Trees,
         instruments: E::Instruments,
     ) -> Self {
         Self {
             fields: crate::scan::concepts::word_projection::service::FieldWords::new(
                 dictionaries.clone(),
             ),
-            upfront: UpfrontWords::new(dictionaries, table, ryo_tree::trees::interface::TreesServicePort::lookup(&trees).clone()),
+            upfront: UpfrontWords::new(
+                dictionaries,
+                table,
+                ryo_tree::trees::interface::TreesServicePort::lookup(trees).clone(),
+            ),
             cache_reset: FactCacheReset::new(instruments.clone()),
             grouper: FileEntryGrouper::new(instruments.clone()),
             screen,
@@ -468,7 +486,9 @@ where
                 FileLend::Lent(num_file) => {
                     let bounds = ExtentBounds {
                         home: view_inputs.file_id,
-                        elements: Count::from(usize::from(ryo_tree::tree_read::types::FileSummary::from(num_file.tree).elements)),
+                        elements: Count::from(usize::from(
+                            ryo_tree::tree_read::types::FileSummary::from(num_file.tree).elements,
+                        )),
                         bytes: Count::from(<&[u8]>::from(view_inputs.source).len()),
                     };
                     let facts_cell = RefCell::new(&mut *num_file.facts);

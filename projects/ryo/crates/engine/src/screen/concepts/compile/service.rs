@@ -42,7 +42,10 @@ use ryo_relations::{
     description::interface::Description,
 };
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::table::{types::{CellKind, Count}, schema::ColumnNumber};
+use ryo_table::table::{
+    schema::ColumnNumber,
+    types::{CellKind, Count},
+};
 use ryo_tree::tree_read::types::{FieldCode, Presence};
 use std::collections::BTreeSet;
 

@@ -989,7 +989,7 @@ where
         SymbolTableService,
         parts.workers.dictionaries.clone(),
         parts.table.clone(),
-        parts.workers.trees.clone(),
+        &parts.workers.trees,
         kit.clone(),
     );
     let locate = parts.workers.trees.locate();
@@ -1399,7 +1399,7 @@ impl<K: Instruments> RunComposer<K> {
             SymbolTableService,
             workers.dictionaries.clone(),
             table.clone(),
-            workers.trees.clone(),
+            &workers.trees,
             self.kit.clone(),
         );
         let locate = workers.trees.locate();

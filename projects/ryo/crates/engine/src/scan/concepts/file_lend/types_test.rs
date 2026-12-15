@@ -37,7 +37,7 @@ fn worker_file_parts_round_trip_and_debug() {
     let observe = DummyObserve(ProjectSearchScope::Undeclared);
     let root = RootPath::from("/repo".to_owned());
     let empty_projects: [(); 0] = [];
-    let mut scratch = ScanScratch::<TestStore, LocateService<Off>, (), (), Off>::from_parts(
+    let mut scratch = ScanScratch::<TestStore, (), (), (), Off>::from_parts(
         None,
         OpenCounters::default(),
         Vec::new(),

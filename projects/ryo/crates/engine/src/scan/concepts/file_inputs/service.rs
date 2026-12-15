@@ -42,7 +42,17 @@ use ryo_symbols::{
     intern::types::Dictionary,
     lookup::types::{TextBytes, TextId, TextLookup},
 };
-use ryo_table::{table::{types::{CellKind, CellWord, Count, DirectSlice, RowCount, RowNumber}, schema::{ColumnNumber, Shape}}, column_read::interface::ColumnReadServicePort as _, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as _, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as _,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, Count, DirectSlice, RowCount, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as _,
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 use ryo_tree::tree_read::types::FileColumns;
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
@@ -210,7 +220,9 @@ impl<
     S: Tables,
     F: FactAccess,
     I: Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    Tab: ryo_table::table::interface::TableServicePort,
+    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 > ScreenFile for FileInputs<'_, '_, S, F, D, Tab, Lookup>
 {
     type Reader<'a>
@@ -226,7 +238,10 @@ impl<
         ByteSlice::from(<&[u8]>::from(self.source))
     }
 
-    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> ryo_tree::tree_read::types::Presence {
+    fn intersects(
+        &self,
+        kinds: &ryo_tree::tree_read::types::KindsPresent,
+    ) -> ryo_tree::tree_read::types::Presence {
         self.catalog_words.lookup.intersects(self.tree, kinds)
     }
 
@@ -292,7 +307,7 @@ impl<
                 facts: self.cache,
                 timing: FillTiming::Lazy,
             };
-            let _res = self.catalog_words.fill_catalog_relation::<S, F, I>(
+            let _res = self.catalog_words.fill_catalog_relation::<S, F>(
                 &req,
                 &mut buffers_cell.borrow_mut(),
                 &mut words_cell.borrow_mut(),
@@ -400,7 +415,9 @@ impl<
     S: Tables,
     F: FactAccess,
     I: Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    Tab: ryo_table::table::interface::TableServicePort,
+    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 > FileInputs<'_, '_, S, F, D, Tab, Lookup>
 {
     /// Borrows the slot for `relation` when it is not recorded as partial.
@@ -436,11 +453,15 @@ impl<
     S: Tables,
     F: FactAccess,
     I: Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    Tab: ryo_table::table::interface::TableServicePort,
+    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 > PlanInputs<S> for FileInputs<'_, '_, S, F, D, Tab, Lookup>
 {
     type TreeReader = Lookup;
-    fn tree_reader(&self) -> &Lookup { &self.catalog_words.lookup }
+    fn tree_reader(&self) -> &Lookup {
+        &self.catalog_words.lookup
+    }
 
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table> {
         match ryo_programs::input(self.bound, relation) {
@@ -536,7 +557,7 @@ impl<
             timing: FillTiming::Lazy,
         };
         self.catalog_words
-            .fill_catalog_relation::<S, F, I>(&req, buffers, symbols)
+            .fill_catalog_relation::<S, F>(&req, buffers, symbols)
             .map_err(|err| record_refusal(self.refusal_out, &err))
     }
 
@@ -639,8 +660,8 @@ impl<
     }
 }
 
-impl<'f, D: ryo_symbols::intern::interface::InternServicePort, F: FactAccess>
-    Resources for FileResources<'_, 'f, F, D>
+impl<'f, D: ryo_symbols::intern::interface::InternServicePort, F: FactAccess> Resources
+    for FileResources<'_, 'f, F, D>
 {
     type Render<'a>
         = StepRenderer<'a, 'f, F, D>
@@ -733,11 +754,17 @@ pub(crate) struct CatalogWords<D, Tab, Lookup> {
     /// Syntax operations for this file.
     pub(crate) lookup: Lookup,
 }
-impl<D: ryo_symbols::intern::interface::InternServicePort, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort> CatalogWords<D, Tab, Lookup> {
+impl<
+    D: ryo_symbols::intern::interface::InternServicePort,
+    Tab: ryo_table::table::interface::TableServicePort,
+    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+> CatalogWords<D, Tab, Lookup>
+{
     /// Install the selected dictionary operations once.
     pub(crate) fn new(dictionaries: D, table: Tab, lookup: Lookup) -> Self {
         Self {
-            relations: RelationWords::new(dictionaries, table),lookup,
+            relations: RelationWords::new(dictionaries, table),
+            lookup,
         }
     }
     /// Validates a completed catalog filler, binds its words, and stores the table or refusal in `slot_cell`.
@@ -751,7 +778,6 @@ impl<D: ryo_symbols::intern::interface::InternServicePort, Tab: ryo_table::table
         run_words: &mut Dictionary,
     ) -> Result<(), FileRefusal>
     where
-
         S: Tables,
         F: FactAccess,
     {
@@ -804,14 +830,13 @@ impl<D: ryo_symbols::intern::interface::InternServicePort, Tab: ryo_table::table
     /// # Errors
     ///
     /// Returns [`FileRefusal`] when filling or extent validation fails.
-    pub(crate) fn fill_catalog_relation<S, F, I>(
+    pub(crate) fn fill_catalog_relation<S, F>(
         &self,
         req: &CatalogFillRequest<'_, '_, S, F>,
         buffers: &mut FileBuffers<S>,
         run_words: &mut Dictionary,
     ) -> Result<(), FileRefusal>
     where
-        I: Instruments,
         S: Tables,
         F: FactAccess,
     {

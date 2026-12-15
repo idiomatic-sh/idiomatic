@@ -16,12 +16,22 @@ use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
 
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, PackedColumn, RowCount, ShapeColumn}, schema::Shape}, pack_tables::interface::PackTablesServicePort as _, tables::{interface::TablesServicePort as _, types::WorkerShare}, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as _};
+use ryo_table::{
+    pack_tables::interface::PackTablesServicePort as _,
+    table::{
+        schema::Shape,
+        types::{CellKind, CellWord, ColumnName, Count, PackedColumn, RowCount, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    tables::{interface::TablesServicePort as _, types::WorkerShare},
+    worker_tables::interface::WorkerTablesServicePort as _,
+};
 use std::sync::RwLock;
 
 type TestStore = Store;
 
-fn dummy_packed() -> <TestStore as ryo_table::pack_tables::interface::PackTablesServicePort>::Packed {
+fn dummy_packed() -> <TestStore as ryo_table::pack_tables::interface::PackTablesServicePort>::Packed
+{
     let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("file".to_owned()),
