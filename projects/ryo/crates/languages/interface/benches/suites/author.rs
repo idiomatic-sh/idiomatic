@@ -8,8 +8,8 @@ use ryo_language::author::service::AuthorService;
 use ryo_language::{
     Builders as _, ByteSlice, CellWord, Decoded as _, DecodedText, ElementReads as _, Elements,
     ExpansionId, ExpansionMarks as _, FilesServicePort as _, Flag, FloatBits, FloatBuffer,
-    Flow as _, FlowEdgeKind, FlowStepKind, Keys as _, KindBits, ManifestName, NO_FIELD, NO_SYMBOL,
-    NameNote, NameText, Names as _, Noted, Notes as _, ObservedEntries, ObservedEntryState, Offset,
+    Flow as _, FlowEdgeKind, FlowStepKind, Keys as _, KindBits, ManifestName, NO_SYMBOL, NameNote,
+    NameText, Names as _, Noted, Notes as _, ObservedEntries, ObservedEntryState, Offset,
     PlaceLookup, Position, PreparedShapes, PrimaryFileRole, ProjectContextServicePort as _,
     ProjectInputsServicePort as _, PropertyId, ReportText, RetainedKeyIndex, ShapeClass,
     ShapeExtent, ShapeIndex, ShapeStep, ShapeWord, Shapes as _, ShapesServicePort as _, SourcePath,
@@ -114,7 +114,7 @@ pub(crate) fn index_shapes_and_keys(
                 shape_svc.push_shape_word(
                     key,
                     ShapeWord::Child {
-                        field: NO_FIELD,
+                        field: ryo_language::FieldCode::NO_FIELD,
                         child: rep,
                     },
                 );
@@ -565,18 +565,18 @@ impl<I: Instruments> ReplayCase<I> for AuthorReplay {
 }
 
 use crate::connection_fake::DiagnosticBatch;
-use ryo_language::{DiagnosticRows as _, DiagnosticRowsService, FileId, FileTree};
+use ryo_language::{DiagnosticRows as _, DiagnosticRowsService, FileId};
 use ryo_replay::{ComponentKit, RecordingKit};
 use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
 
 /// Project the captured parser diagnostic of the last file in each corpus.
 pub(crate) struct DiagnosticsReplay;
-impl<D: ryo_language::Dictionaries> ReplayCase<RecordingKit, (ComponentKit, D)>
-    for DiagnosticsReplay
+impl<D: ryo_language::Dictionaries, T: ryo_language::FileTrees>
+    ReplayCase<RecordingKit, (ComponentKit, D, T)> for DiagnosticsReplay
 {
     const OPERATION: OperationId = OperationId::new("language.diagnostics.rows");
     type Prepared = (
-        FileTree<ComponentKit>,
+        T::File,
         FileId,
         Dictionary,
         DiagnosticBatch,
@@ -586,15 +586,15 @@ impl<D: ryo_language::Dictionaries> ReplayCase<RecordingKit, (ComponentKit, D)>
     type Expected = Vec<String>;
     fn prepare(
         capture: &Capture,
-        (kit, dictionaries): (ComponentKit, D),
+        (kit, dictionaries, trees): (ComponentKit, D, T),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         check_operation_count(
             capture,
-            <Self as ReplayCase<RecordingKit, (ComponentKit, D)>>::OPERATION,
+            <Self as ReplayCase<RecordingKit, (ComponentKit, D, T)>>::OPERATION,
             1,
         )?;
 
-        let (tree, id, expected) = crate::connection_fake::diagnostic_input(&kit, capture)?;
+        let (tree, id, expected) = crate::connection_fake::diagnostic_input(&trees, capture)?;
         let words = dictionaries.layer(&FrozenDictionary::default());
         Ok(Preparation {
             prepared: (
@@ -608,7 +608,12 @@ impl<D: ryo_language::Dictionaries> ReplayCase<RecordingKit, (ComponentKit, D)>
         })
     }
     fn run((tree, file, words, rows, service): &mut Self::Prepared) -> Self::Output<'_> {
-        service.write_diagnostics(tree, *file, words, rows);
+        service.write_diagnostics(
+            ryo_language::FileDiagnostics::from(tree.as_ref()),
+            *file,
+            words,
+            rows,
+        );
         (rows, words)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -672,7 +677,7 @@ impl<const SELECT: bool> ReplayCase<RecordingKit> for ShapeReplay<SELECT> {
                     shapes.push_shape_word(
                         key,
                         ShapeWord::Child {
-                            field: NO_FIELD,
+                            field: ryo_language::FieldCode::NO_FIELD,
                             child: rep,
                         },
                     );

@@ -8,7 +8,7 @@ use crate::author::concepts::symbol_table::service::SymbolTableService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::NameNote;
 use ryo_relations::terms::types::Symbol;
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn a_note_is_kept_for_its_name_until_the_names_are_cleared() {

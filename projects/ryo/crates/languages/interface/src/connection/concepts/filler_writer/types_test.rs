@@ -5,7 +5,7 @@ use crate::connection::types::{FillerSentence, PartialRows};
 use core::marker::PhantomData;
 use ryo_relations::catalog::types::SyntaxError;
 use ryo_relations::row_writer::types::Missing;
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 #[test]
 fn filler_writer_storage_forwards_words_and_records_partial() {

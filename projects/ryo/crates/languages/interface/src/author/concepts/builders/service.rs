@@ -399,7 +399,7 @@ pub(crate) fn enter_implied_node(builder: &mut TableBuilder<'_>, kind: KindBits)
     let position = pushed(
         engine.elements,
         kind,
-        ryo_tree::tree_read::types::Flags::IMPLIED,
+        Flags::IMPLIED,
         ryo_table::table::types::ByteSpan::NO_SPAN.start,
         ryo_table::table::types::ByteSpan::NO_SPAN.end,
         NO_SYMBOL,

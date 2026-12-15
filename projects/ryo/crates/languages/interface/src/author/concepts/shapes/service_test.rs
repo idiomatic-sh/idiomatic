@@ -16,8 +16,8 @@ use crate::author::concepts::keys::types::ShapeWord;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
 use ryo_relations::{row_writer::types::ReportText, terms::types::Symbol};
-use ryo_table::{Count, Offset, Position};
-use ryo_tree::{FieldCode, KindBits, TOKEN};
+use ryo_table::table::types::{Count, Offset, Position};
+use ryo_tree::tree_read::types::{FieldCode, KindBits};
 
 fn off(byte: u32) -> Offset {
     Offset::from(byte)
@@ -63,7 +63,7 @@ fn leaf(builder: &mut TableBuilder<'_>, kind: u16, start: u32) {
 fn kind_and_children(elements: &Elements, at: Position, key: &mut ShapeKey<'_>) -> ShapeStep {
     let kind = ElementReadsService.kind_at(elements, at);
     ShapesService.push_shape_word(key, ShapeWord::Kind(kind));
-    let token_bit = u16::from(TOKEN);
+    let token_bit = u16::from(ryo_tree::tree_read::types::Flags::TOKEN);
     for child in ElementReadsService.children(elements, at) {
         if u16::from(ElementReadsService.flags_at(elements, child)) & token_bit != 0_u16 {
             continue;

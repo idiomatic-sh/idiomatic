@@ -1,16 +1,14 @@
 //! Debugging a visit identifies the request without exposing source or model contents.
 
 use super::types::ParsedFile;
-use crate::{
-    ByteSlice, FieldRequest, FileId, FileTreeFactory, FileTrees as _, SourcePath, WalkRequest,
-};
+use crate::{ByteSlice, FieldRequest, FileId, FileTrees as _, SourcePath, WalkRequest};
 
 #[test]
 fn parsed_file_debug_identifies_the_request_without_dumping_the_model() {
-    let tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let tree = crate::testing::trees::factory::new(instrumentation::Off).empty();
     let mut model = String::from("private model");
     let payload = ParsedFile {
-        tree: &tree,
+        tree: tree.as_ref(),
         request: WalkRequest {
             source: ByteSlice::from(&b"private source"[..]),
             file: FileId::from(3_u32),

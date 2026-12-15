@@ -2,7 +2,7 @@
 use super::errors::FixedNamesError;
 use super::schema::CheckedNames;
 use super::types::FixedWord;
-use ryo_table::NameText;
+use ryo_table::table::types::NameText;
 
 #[test]
 fn fixed_names_each_stated_once_are_checked_as_given() {

@@ -6,8 +6,8 @@ use crate::author::concepts::builders::service::BuildersService;
 use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
-use ryo_table::{Count, Offset, Position};
-use ryo_tree::KindBits;
+use ryo_table::table::types::{Count, Offset, Position};
+use ryo_tree::tree_read::types::KindBits;
 
 /// Fixture node kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

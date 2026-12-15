@@ -7,24 +7,22 @@ use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::walk::concepts::numbered::service_test::SpelledWalk;
 use crate::{
     ByteSlice, Bytes, Dictionaries as _, FactSource, FieldNames, FieldRequest, FileCompleteness,
-    FileId, FileTreeFactory, FileTrees as _, FrozenDictionary, NoteRequest, NumberedConsumer,
-    NumberedFile, SourcePath, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
-    SyntaxCompleteness, WalkRequest, WordRequest,
+    FileId, FileTrees as _, FrozenDictionary, NoteRequest, NumberedConsumer, NumberedFile,
+    SourcePath, SymbolTable as _, SymbolTableService, SymbolText, Symbols, SyntaxCompleteness,
+    WalkRequest, WordRequest,
 };
 use instrumentation::{CountAmount, Off};
 use ryo_relations::terms::types::Symbol;
-use ryo_table::{Count, NameText, Offset};
-use ryo_tree::{FileTree, KindBits, NO_FIELD, TreeWrite as _, tree_write};
+use ryo_table::table::types::{Count, NameText, Offset};
+use ryo_tree::{tree_events::interface::TreeEventsServicePort as _, tree_read::types::KindBits};
 use std::cell::Cell;
 
 struct Sink<'a>(&'a Cell<usize>, &'a [Option<&'a str>]);
 
 impl NumberedConsumer for Sink<'_> {
-    type Instruments = Off;
-
-    fn consume<'file, F>(&mut self, file: NumberedFile<'file, Off, F>, symbols: &mut Symbols)
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = Off> + ?Sized + 'file,
+        F: FactSource + ?Sized + 'file,
     {
         assert_eq!(file.words.len(), self.1.len());
         let source = ByteSlice::from(&b"one"[..]);
@@ -54,7 +52,7 @@ impl NumberedConsumer for Sink<'_> {
 fn check(
     service: &mut impl ParsedVisitServicePort<SpelledWalk>,
     seen: &Cell<usize>,
-    tree: &FileTree<Off>,
+    tree: &crate::FileColumns,
 ) {
     let request = WalkRequest {
         source: ByteSlice::from(&b"one"[..]),
@@ -113,17 +111,21 @@ fn publishes_only_the_first_model_and_counts_both_deliveries() {
 }
 
 fn first_delivery(collector: &impl TokenWordsServicePort) {
-    let mut tree = FileTreeFactory::new(Off).empty();
-    let mut writer = tree_write::service::writer(&mut tree, Count::from(4_usize));
-    writer.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
+    let mut tree = crate::testing::trees::factory::new(Off).empty();
+    let writer = tree.writer(Count::from(4_usize));
+    writer.enter_node(
+        KindBits::from(1_u16),
+        crate::FieldCode::NO_FIELD,
+        Offset::from(0_u32),
+    );
     writer.token(
         KindBits::from(2_u16),
-        NO_FIELD,
+        crate::FieldCode::NO_FIELD,
         Offset::from(0_u32),
         Offset::from(3_u32),
     );
     writer.leave_node(Offset::from(3_u32));
-    let finished = tree_write::service::finished(&mut writer);
+    let finished = writer.finished().as_ref();
     let dictionaries = ryo_symbols::factory::new(Off);
     let base = FrozenDictionary::default();
     let mut state = NumberedVisitState {
@@ -144,6 +146,7 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
             &FieldNames(vec![NameText::from("child")]),
             &mut state,
             &mut Sink(&probe, &[None, Some("one")]),
+            crate::testing::trees::factory::new(Off).lookup(),
             collector,
             &Off,
         ),
@@ -162,6 +165,7 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
             &FieldNames(vec![NameText::from("child")]),
             &mut state,
             &mut Sink(&probe, &[]),
+            crate::testing::trees::factory::new(Off).lookup(),
             collector,
             &Off,
         ),
@@ -176,21 +180,33 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
 
 #[test]
 fn only_a_leaf_has_text_whatever_the_kind() {
-    let mut tree = FileTreeFactory::new(Off).empty();
-    let mut writer = tree_write::service::writer(&mut tree, Count::from(4_usize));
-    writer.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
-    writer.enter_node(KindBits::from(2_u16), NO_FIELD, Offset::from(0_u32));
+    let mut tree = crate::testing::trees::factory::new(Off).empty();
+    let writer = tree.writer(Count::from(4_usize));
+    writer.enter_node(
+        KindBits::from(1_u16),
+        crate::FieldCode::NO_FIELD,
+        Offset::from(0_u32),
+    );
+    writer.enter_node(
+        KindBits::from(2_u16),
+        crate::FieldCode::NO_FIELD,
+        Offset::from(0_u32),
+    );
     writer.token(
         KindBits::from(2_u16),
-        NO_FIELD,
+        crate::FieldCode::NO_FIELD,
         Offset::from(0_u32),
         Offset::from(3_u32),
     );
     writer.leave_node(Offset::from(3_u32));
-    writer.enter_node(KindBits::from(2_u16), NO_FIELD, Offset::from(0_u32));
+    writer.enter_node(
+        KindBits::from(2_u16),
+        crate::FieldCode::NO_FIELD,
+        Offset::from(0_u32),
+    );
     writer.leave_node(Offset::from(3_u32));
     writer.leave_node(Offset::from(3_u32));
-    let finished = tree_write::service::finished(&mut writer);
+    let finished = writer.finished().as_ref();
 
     let dictionaries = ryo_symbols::factory::new(Off);
     let base = FrozenDictionary::default();
@@ -212,6 +228,7 @@ fn only_a_leaf_has_text_whatever_the_kind() {
             &FieldNames(vec![NameText::from("child")]),
             &mut state,
             &mut Sink(&probe, &[None, None, Some("one"), Some("one")]),
+            crate::testing::trees::factory::new(Off).lookup(),
             &collector(),
             &Off,
         ),
@@ -221,3 +238,5 @@ fn only_a_leaf_has_text_whatever_the_kind() {
     assert_eq!(state.visits, Count::from(2_usize));
     assert_eq!(state.elements, CountAmount::from(4_u64));
 }
+
+use crate::TreeRead as _;

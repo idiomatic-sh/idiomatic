@@ -114,6 +114,12 @@ counts = {}
 
 [[points]]
 operation = "language.connection.fill_and_read"
+point = "tree.trees.empty"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
 point = "tree.write.present"
 calls = 6
 counts = {}
@@ -122,6 +128,12 @@ counts = {}
 operation = "language.walk.visit_batch"
 point = "tree.numbering.postings"
 calls = 6
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "tree.trees.empty"
+calls = 1
 counts = {}
 
 [[points]]

@@ -6,13 +6,16 @@ use crate::subject::walk::interface::WalkProviderServicePort;
 use crate::subject::{
     ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnRead as _, FactSource,
     FieldRequest, FileId, FileRows, LanguageNaming, NamedRequest, NoteRequest, NumberedConsumer,
-    NumberedFile, NumberedWalk, Position, RowNumber, SourcePath, Symbols, TextId, TreeRead as _,
-    TypedReader as _, VisitRequest, WalkRequest, WordRequest,
+    NumberedFile, NumberedWalk, Position, RowNumber, SourcePath, Symbols, TextId, TypedReader as _,
+    VisitRequest, WalkRequest, WordRequest,
 };
 use crate::walk_fixture::{FixtureWalk, fixture_tag, named_shape};
 use instrumentation::Off;
-use ryo_language::{FileTreeFactory, FileTrees as _};
-use ryo_table::{StoredRead as _, TableColumns as _, Tables};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table_columns::interface::TableColumnsServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 use sha2::{Digest as _, Sha256};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -142,10 +145,9 @@ impl<T> NumberedConsumer for NamedRecorder<'_, T>
 where
     T: Tables,
 {
-    type Instruments = PointLog;
-    fn consume<'file, F>(&mut self, file: NumberedFile<'file, PointLog, F>, _symbols: &mut Symbols)
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = PointLog> + ?Sized + 'file,
+        F: FactSource + ?Sized + 'file,
     {
         let mut writer = self.store.write_filled(self.shape);
         let req = NamedRequest {
@@ -157,14 +159,14 @@ where
             vec![Ok(FileRows::Complete)],
             "named fill complete",
         );
-        let slot = self.store.filled(writer).expect("valid named fill");
+        let slot = writer.filled().expect("valid named fill");
         let view = self.store.raw(&slot);
         let nodes = view.column(ColumnNumber::from(0_u32));
         let labels = view.column(ColumnNumber::from(1_u32));
         for idx in 0..usize::from(view.rows()) {
             let row = RowNumber::from(u32::try_from(idx).expect("row fits u32"));
             let pos = u32::try_from(u64::from(nodes.at(row)) & 0xffff_ffff).expect("pos fits u32");
-            let span = file.tree.span_of(Position::from(pos));
+            let span = ryo_language::Element::from((file.tree, Position::from(pos))).span;
             let sym = u32::try_from(u64::from(labels.at(row))).expect("sym fits u32");
             let bytes = &file.named_words[TextId::from(sym)];
             let label = std::str::from_utf8(bytes).expect("utf8 label");
@@ -187,15 +189,13 @@ fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
         ryo_symbols::factory::new(kit.clone()),
         || ryo_language::SymbolTableService,
         kit.clone(),
+        crate::fixture_trees::new(kit.clone()),
     ))
     .expect("links");
     let (mut reader, mut store) = (walk.open_typed(), open_worker(Off));
     let tag = fixture_tag();
     let tag_shape = store.prepare(&named_shape(tag));
-    let (mut tree, mut symbols) = (
-        FileTreeFactory::new(kit.clone()).empty(),
-        Symbols::default(),
-    );
+    let mut symbols = Symbols::default();
     let mut lines = Vec::new();
     for &(path, bytes) in samples {
         let request = WalkRequest {
@@ -217,7 +217,6 @@ fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
                     notes: NoteRequest::Unwanted,
                     words: WordRequest::Unwanted,
                 },
-                &mut tree,
                 &mut symbols,
                 &mut recorder,
             )
@@ -383,3 +382,5 @@ fn declared_relation_folders() {
     let err = resolve_relation_folder("not-a-relation", &walk).expect_err("unknown rejected");
     assert!(err.contains("not-a-relation"), "{err}");
 }
+
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;

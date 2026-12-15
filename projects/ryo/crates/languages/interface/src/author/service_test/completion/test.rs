@@ -15,8 +15,8 @@ use crate::author::concepts::symbol_table::service::SymbolTableService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, Bytes};
 use ryo_relations::{NO_SYMBOL, cells::types::FileId};
-use ryo_table::{NameText, Offset, Position};
-use ryo_tree::{FieldCode, KindBits, NO_FIELD};
+use ryo_table::table::types::{NameText, Offset, Position};
+use ryo_tree::tree_read::types::{FieldCode, KindBits};
 
 fn write_notes(completing: &mut ElementCompletion<'_>, write: impl FnOnce(&Tree<'_>, &mut Bytes)) {
     let engine = completing.engine_mut();
@@ -37,9 +37,10 @@ fn write_fields(
     let engine = completing.engine_mut();
     let mut roles = std::mem::take(&mut engine.elements.inner_mut().field);
     roles.values.clear();
-    roles
-        .values
-        .resize(engine.elements.inner().kind.values.len(), NO_FIELD);
+    roles.values.resize(
+        engine.elements.inner().kind.values.len(),
+        FieldCode::NO_FIELD,
+    );
     let tree = Tree {
         elements: engine.elements,
         source: engine.source,
@@ -124,7 +125,7 @@ fn completion_records_field_names_roles_and_notes() {
             if u32::from(at) == 1_u32 {
                 FieldCode::from(1_u16)
             } else {
-                NO_FIELD
+                FieldCode::NO_FIELD
             }
         });
         write_notes(&mut completing, |_tree, notes| {
@@ -133,7 +134,7 @@ fn completion_records_field_names_roles_and_notes() {
     }
     assert_eq!(
         elements.inner().field.values,
-        vec![NO_FIELD, FieldCode::from(1_u16)],
+        vec![FieldCode::NO_FIELD, FieldCode::from(1_u16)],
         "assigned field codes are persisted"
     );
     assert_eq!(

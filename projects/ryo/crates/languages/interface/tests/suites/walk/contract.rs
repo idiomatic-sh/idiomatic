@@ -2,6 +2,7 @@
 
 use crate::catalog_shape;
 use crate::recorder::PointLog;
+use crate::recording_table::RecordingTable;
 use crate::store_table::open_worker;
 use crate::subject::{
     ByteSlice, ByteSpan, CellWord, Cells as _, CellsService, ColumnNumber, ColumnRead as _, Demand,
@@ -10,18 +11,15 @@ use crate::subject::{
     NumberedWalk, Offset, Position, Relation, RowNumber, SourcePath, Symbols, TextId, ToolMessage,
     TypedReader, Value, VisitRequest, WalkError, WalkRequest, WordRequest,
 };
+use crate::subject::{NO_SYMBOL, Symbol, SymbolTable, SymbolTableService};
 use crate::walk_fixture::{FixtureWalk, fixture_tag, named_shape};
 use instrumentation::{Off, outcome_literal, point_literal};
-use ryo_language::{FileTreeFactory, FileTrees as _};
-use ryo_language::{PlaceLookup, SymbolTable, SymbolTableService, SymbolText};
-use ryo_relations::{
-    NO_SYMBOL,
-    cells::types::{Name, NamePlace},
-    terms::types::Symbol,
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _, table::types::RowCount,
+    table_columns::interface::TableColumnsServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-use ryo_table::NameText;
-use ryo_table::{RowCount, StoredRead as _, TableColumns as _, Tables};
-use ryo_tree::KindBits;
+
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -42,21 +40,13 @@ fn simple_request<'a>(path: &'a str, file: u32, source: &'a [u8]) -> WalkRequest
     }
 }
 
-/// Runs one typed reader visit with fresh tree/symbols buffers.
-fn visit_walk<R, C>(
-    kit: &PointLog,
-    reader: &mut R,
-    req: WalkRequest<'_>,
-    consumer: &mut C,
-) -> Result<(), WalkError>
+/// Runs one typed reader visit with reusable file storage and fresh symbols.
+fn visit_walk<R, C>(reader: &mut R, req: WalkRequest<'_>, consumer: &mut C) -> Result<(), WalkError>
 where
-    R: TypedReader<Instruments = PointLog>,
-    C: NumberedConsumer<Instruments = PointLog>,
+    R: TypedReader,
+    C: NumberedConsumer,
 {
-    let (mut tree, mut syms) = (
-        FileTreeFactory::new(kit.clone()).empty(),
-        Symbols::default(),
-    );
+    let mut syms = Symbols::default();
     reader.visit(
         VisitRequest {
             request: req,
@@ -64,7 +54,6 @@ where
             notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         },
-        &mut tree,
         &mut syms,
         consumer,
     )
@@ -85,12 +74,12 @@ where
 fn fill_named_tag<T, F>(
     store: &mut T,
     shape: &T::Prepared,
-    file: &mut NumberedFile<'_, PointLog, F>,
+    file: &mut NumberedFile<'_, F>,
     expected: FileRows,
 ) -> T::Validated
 where
     T: Tables,
-    F: FactSource<Instruments = PointLog> + ?Sized,
+    F: FactSource + ?Sized,
 {
     let mut writer = store.write_filled(shape);
     let named_req = NamedRequest {
@@ -99,7 +88,7 @@ where
     };
     let replies = file.facts.named(named_req, &mut [&mut writer]);
     assert_eq!(replies, vec![Ok(expected)], "named reply");
-    store.filled(writer).expect("valid tag fill")
+    writer.filled().expect("valid tag fill")
 }
 
 /// Consumer filling whole, keyed, diagnostic, and named relations into independent stores in one visit.
@@ -126,32 +115,32 @@ where
     /// Fills `relation` using `self.shapes[shape_idx]`, asserts `expected`, and returns the validated slot.
     fn fill_slot<F>(
         &mut self,
-        file: &mut NumberedFile<'_, PointLog, F>,
+        file: &mut NumberedFile<'_, F>,
         relation: Relation,
         shape_idx: usize,
         demand: &Demand,
         expected: &FactAnswer,
     ) -> T::Validated
     where
-        F: FactSource<Instruments = PointLog> + ?Sized,
+        F: FactSource + ?Sized,
     {
         let mut writer = self.store.write_filled(self.shapes[shape_idx]);
         let ans = file
             .facts
             .fill(relation, demand, file.fact_words, &mut writer);
         assert_eq!(&ans, expected, "fill answer for {relation:?}");
-        self.store.filled(writer).expect("validated fill")
+        writer.filled().expect("validated fill")
     }
 
     /// Fills `TokenLink` with `demand`, asserts `expected`, and returns the validated slot.
     fn fill_link<F>(
         &mut self,
-        file: &mut NumberedFile<'_, PointLog, F>,
+        file: &mut NumberedFile<'_, F>,
         demand: &Demand,
         expected: &FactAnswer,
     ) -> T::Validated
     where
-        F: FactSource<Instruments = PointLog> + ?Sized,
+        F: FactSource + ?Sized,
     {
         self.fill_slot(file, Relation::TokenLink, 1_usize, demand, expected)
     }
@@ -169,9 +158,9 @@ where
     }
 
     /// Checks `Function`, `SyntaxError`, and `fixture_tag` rows through borrowed raw column cursors.
-    fn verify_primary_relations<F>(&mut self, file: &mut NumberedFile<'_, PointLog, F>)
+    fn verify_primary_relations<F>(&mut self, file: &mut NumberedFile<'_, F>)
     where
-        F: FactSource<Instruments = PointLog> + ?Sized,
+        F: FactSource + ?Sized,
     {
         let fid = self.request.file;
         let asked = FactAnswer::Answered(FillExtent::Asked);
@@ -211,9 +200,9 @@ where
     }
 
     /// Checks whole, source-keyed, target-keyed, and fallback `TokenLink` fills in independent stores.
-    fn verify_token_link_modes<F>(&mut self, file: &mut NumberedFile<'_, PointLog, F>)
+    fn verify_token_link_modes<F>(&mut self, file: &mut NumberedFile<'_, F>)
     where
-        F: FactSource<Instruments = PointLog> + ?Sized,
+        F: FactSource + ?Sized,
     {
         let (fid, pivot) = (self.request.file, node_word(self.request.file, 2_u32));
         let asked = FactAnswer::Answered(FillExtent::Asked);
@@ -241,13 +230,9 @@ impl<T> NumberedConsumer for OrderedRowVerifier<'_, T>
 where
     T: Tables,
 {
-    type Instruments = PointLog;
-    fn consume<'file, F>(
-        &mut self,
-        mut file: NumberedFile<'file, PointLog, F>,
-        _symbols: &mut Symbols,
-    ) where
-        F: FactSource<Instruments = PointLog> + ?Sized + 'file,
+    fn consume<'file, F>(&mut self, mut file: NumberedFile<'file, F>, _symbols: &mut Symbols)
+    where
+        F: FactSource + ?Sized + 'file,
     {
         assert_eq!(
             file.facts.fills_are_complete(),
@@ -269,10 +254,9 @@ where
 /// No-op consumer for refusal visits that must never invoke `consume`.
 struct NeverConsume;
 impl NumberedConsumer for NeverConsume {
-    type Instruments = PointLog;
-    fn consume<'file, F>(&mut self, _: NumberedFile<'file, PointLog, F>, _: &mut Symbols)
+    fn consume<'file, F>(&mut self, _: NumberedFile<'file, F>, _: &mut Symbols)
     where
-        F: FactSource<Instruments = PointLog> + ?Sized + 'file,
+        F: FactSource + ?Sized + 'file,
     {
         panic!("refused walk must not invoke consumer");
     }
@@ -295,13 +279,9 @@ impl<T> NumberedConsumer for PartialCheck<'_, T>
 where
     T: Tables,
 {
-    type Instruments = PointLog;
-    fn consume<'file, F>(
-        &mut self,
-        mut file: NumberedFile<'file, PointLog, F>,
-        _symbols: &mut Symbols,
-    ) where
-        F: FactSource<Instruments = PointLog> + ?Sized + 'file,
+    fn consume<'file, F>(&mut self, mut file: NumberedFile<'file, F>, _symbols: &mut Symbols)
+    where
+        F: FactSource + ?Sized + 'file,
     {
         let complete = file.facts.fills_are_complete();
         assert_eq!(complete, FillCompleteness::Incomplete, "marks incomplete");
@@ -321,7 +301,7 @@ where
                 panic!("expected FactAnswer::Partial, got {ans:?}");
             }
         }
-        let slot = self.store.filled(writer).expect("partial fill validates");
+        let slot = writer.filled().expect("partial fill validates");
         let tbl = self.store.bound(&slot);
         let rows = self.store.read(&tbl).rows();
         assert_eq!(rows, RowCount::from(2_usize), "partial rows kept");
@@ -342,6 +322,7 @@ fn numbered_adapter_matches_local_expected_rows() {
         ryo_symbols::factory::new(kit.clone()),
         || SymbolTableService,
         kit.clone(),
+        crate::fixture_trees::new(kit.clone()),
     ))
     .expect("fixture");
     let (mut reader, mut store) = (numbered.open_typed(), open_worker(Off));
@@ -360,7 +341,7 @@ fn numbered_adapter_matches_local_expected_rows() {
         kit: &kit,
         verified: false,
     };
-    visit_walk(&kit, &mut reader, req, &mut verifier).expect("visit ok");
+    visit_walk(&mut reader, req, &mut verifier).expect("visit ok");
     assert!(verifier.verified, "consumer verified all ordered rows");
 }
 
@@ -378,10 +359,11 @@ fn walk_refusals_and_partial_fills() {
             ryo_symbols::factory::new(kit.clone()),
             || SymbolTableService,
             kit.clone(),
+            crate::fixture_trees::new(kit.clone()),
         ))
         .expect("refusing walk links");
         let mut reader = walk.open_typed();
-        let res = visit_walk(&kit, &mut reader, req, &mut NeverConsume);
+        let res = visit_walk(&mut reader, req, &mut NeverConsume);
         assert_eq!(res, Err(error), "{label}");
     }
     let want = vec![outcome_literal(b"library"), outcome_literal(b"unsupported")];
@@ -393,6 +375,7 @@ fn walk_refusals_and_partial_fills() {
         ryo_symbols::factory::new(kit.clone()),
         || SymbolTableService,
         kit.clone(),
+        crate::fixture_trees::new(kit.clone()),
     ))
     .expect("partial");
     let mut store = open_worker(Off);
@@ -405,61 +388,16 @@ fn walk_refusals_and_partial_fills() {
         shapes: [&fn_shape, &tag_shape],
         saw_partial: false,
     };
-    visit_walk(&kit, &mut reader, req, &mut check).expect("partial ok");
+    visit_walk(&mut reader, req, &mut check).expect("partial ok");
     assert!(check.saw_partial, "partial consumer executed");
-}
-
-/// Observe the actual interning path selected by an external registrar.
-#[derive(Clone)]
-struct RecordingTable(Arc<AtomicUsize>);
-
-impl SymbolTable for RecordingTable {
-    fn clear_symbols(&self, symbols: &mut Symbols) {
-        SymbolTableService.clear_symbols(symbols);
-    }
-
-    fn intern_derived(
-        &self,
-        symbols: &mut Symbols,
-        source: ByteSlice<'_>,
-        text: NameText<'_>,
-    ) -> Symbol {
-        let _previous = self.0.fetch_add(1, Ordering::SeqCst);
-        SymbolTableService.intern_derived(symbols, source, text)
-    }
-
-    fn place_of(&self, name: Name, places: &[NamePlace], across: &Symbols) -> PlaceLookup {
-        SymbolTableService.place_of(name, places, across)
-    }
-
-    fn text_of<'a>(
-        &self,
-        symbols: &'a Symbols,
-        source: ByteSlice<'a>,
-        symbol: Symbol,
-    ) -> SymbolText<'a> {
-        SymbolTableService.text_of(symbols, source, symbol)
-    }
-
-    fn vocabulary_symbol(
-        &self,
-        symbols: &mut Symbols,
-        source: ByteSlice<'_>,
-        number: KindBits,
-        text: NameText<'_>,
-    ) -> Symbol {
-        SymbolTableService.vocabulary_symbol(symbols, source, number, text)
-    }
 }
 
 struct TokenBatch(Vec<Symbol>);
 
 impl NumberedConsumer for TokenBatch {
-    type Instruments = PointLog;
-
-    fn consume<'file, F>(&mut self, file: NumberedFile<'file, PointLog, F>, _: &mut Symbols)
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, _: &mut Symbols)
     where
-        F: FactSource<Instruments = PointLog> + ?Sized + 'file,
+        F: FactSource + ?Sized + 'file,
     {
         self.0.extend_from_slice(file.words);
     }
@@ -467,16 +405,16 @@ impl NumberedConsumer for TokenBatch {
 
 fn check_registered_table(table: impl SymbolTable + Clone + Send + Sync + 'static) {
     let kit = PointLog::default();
-    let registrar = ryo_language::OrdinaryRegistration(table);
+    let registrar = ryo_language::OrdinaryRegistration(table, crate::fixture_trees::new(Off));
     let numbered = NumberedWalk::try_from((
         FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
         ryo_symbols::factory::new(kit.clone()),
         || ryo_language::LanguageRegistration::<PointLog>::symbol_table(&registrar),
         kit.clone(),
+        crate::fixture_trees::new(kit.clone()),
     ))
     .expect("fixture");
     let mut reader = numbered.open_typed();
-    let mut tree = FileTreeFactory::new(kit).empty();
     for ordinal in [1_u32, 2] {
         let mut batch = TokenBatch(Vec::new());
         reader
@@ -487,7 +425,6 @@ fn check_registered_table(table: impl SymbolTable + Clone + Send + Sync + 'stati
                     notes: NoteRequest::Unwanted,
                     words: WordRequest::Wanted,
                 },
-                &mut tree,
                 &mut Symbols::default(),
                 &mut batch,
             )
@@ -511,3 +448,5 @@ fn typed_reader_uses_the_registered_symbol_table_across_files() {
     check_registered_table(RecordingTable(Arc::clone(&calls)));
     assert_eq!(calls.load(Ordering::SeqCst), 6);
 }
+
+use ryo_table::fill_writer::interface::FillWriterServicePort as _;

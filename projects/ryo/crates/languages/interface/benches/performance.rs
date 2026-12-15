@@ -105,7 +105,7 @@ fn replay() -> Result<(), ReplayError> {
             .join("tests/fixtures/author/kind_names/case.toml"),
     )?;
     suite.run_corpus_matrix_with::<author::DiagnosticsReplay, _>(&subject_dir, |kit| {
-        symbols(kit.at_point("language.diagnostics.rows"))
+        bindings(kit.at_point("language.diagnostics.rows"))
     })?;
     suite.run_corpus_matrix::<author::ShapeReplay<true>>(&subject_dir)?;
     suite.run_corpus_matrix::<author::ShapeReplay>(&subject_dir)?;
@@ -167,7 +167,7 @@ fn replay_walks(suite: &mut Suite, subject_dir: &std::path::Path) -> Result<(), 
     suite.run_with::<connection::RegistrationReplay, _>(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/linked/registration/case.toml"),
-        |kit| symbols(kit.at_point("language.connection.register")),
+        |kit| bindings(kit.at_point("language.connection.register")),
     )?;
     suite.run::<connection::LinkedVocabularyReplay<true>>(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -177,16 +177,16 @@ fn replay_walks(suite: &mut Suite, subject_dir: &std::path::Path) -> Result<(), 
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/linked/vocabularies/case.toml"),
     )?;
-    suite.run_corpus_matrix_with::<connection::ConnectionReplay, _>(subject_dir, symbols)?;
+    suite.run_corpus_matrix_with::<connection::ConnectionReplay, _>(subject_dir, bindings)?;
     suite.run_corpus_matrix_with::<connection::FillReplay, _>(subject_dir, |kit| {
         symbols(kit.at_point("language.fill.token_link"))
     })?;
     suite.run_corpus_matrix_with::<connection::ColumnReplay, _>(subject_dir, |kit| {
         symbols(kit.at_point("language.columns.submit"))
     })?;
-    suite.run_corpus_matrix_with::<walk::WalkReplay, _>(subject_dir, symbols)?;
+    suite.run_corpus_matrix_with::<walk::WalkReplay, _>(subject_dir, bindings)?;
     suite.run_corpus_matrix_with::<walk::VocabularyReplay, _>(subject_dir, |kit| {
-        symbols(kit.at_point("language.vocabulary.freeze"))
+        bindings(kit.at_point("language.vocabulary.freeze"))
     })?;
     suite.run::<walk_requests::KeyReplay>(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -201,13 +201,13 @@ fn replay_walks(suite: &mut Suite, subject_dir: &std::path::Path) -> Result<(), 
             .join("tests/fixtures/walk/scratch_shrink/case.toml"),
     )?;
     suite.run_corpus_matrix_with::<walk::VisitReplay<false>, _>(subject_dir, |kit| {
-        symbols(kit.at_point("language.token_words"))
+        bindings(kit.at_point("language.token_words"))
     })?;
     suite.run_corpus_matrix_with::<walk::NumberedReplay, _>(subject_dir, |kit| {
-        symbols(kit.at_point("language.walk"))
+        bindings(kit.at_point("language.walk"))
     })?;
     suite.run_corpus_matrix_with::<walk::VisitReplay<true>, _>(subject_dir, |kit| {
-        symbols(kit.at_point("language.numbered_visit"))
+        bindings(kit.at_point("language.numbered_visit"))
     })?;
     Ok(())
 }
@@ -501,4 +501,23 @@ fn main() -> io::Result<()> {
         _ => divan::main(),
     }
     Ok(())
+}
+
+#[path = "../tests/support/trees/builder.rs"]
+mod fixture_trees;
+
+/// Select both worker services outside the observed operation.
+fn bindings<I>(
+    kit: I,
+) -> (
+    I,
+    impl ryo_language::Dictionaries<Instruments = I>,
+    impl ryo_language::FileTrees,
+)
+where
+    I: instrumentation::Instruments,
+{
+    let trees = fixture_trees::new(kit.clone());
+    let (kit, words) = symbols(kit);
+    (kit, words, trees)
 }

@@ -9,8 +9,8 @@ use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
 use ryo_relations::cells::types::Flag;
-use ryo_table::{NameText, Offset, Position};
-use ryo_tree::KindBits;
+use ryo_table::table::types::{NameText, Offset, Position};
+use ryo_tree::tree_read::types::KindBits;
 
 /// Formats a decimal string parsed as binary64 through `DecodedService::binary64_text`.
 fn spelled(written: &str) -> String {

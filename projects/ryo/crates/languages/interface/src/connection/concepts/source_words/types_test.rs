@@ -3,7 +3,7 @@
 use super::interface::IdentifierTest;
 use super::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{DeclaredColumn, Spelling, WordForm};
-use ryo_table::NameText;
+use ryo_table::table::types::NameText;
 
 struct AlphaIdentifier;
 
