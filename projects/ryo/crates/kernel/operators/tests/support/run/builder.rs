@@ -3,7 +3,7 @@ use crate::tables::{Store, TestTable};
 use instrumentation::{Instruments, Off};
 use ops::prepare::service as preparing;
 use ops::prepare::service::PrepareService;
-use ops::run::service::RunService;
+use ops::run::interface::RunServicePort;
 use ryo_operators as ops;
 use ryo_operators::compare::service::CompareService;
 use ryo_operators::kernels::service::KernelsService;
@@ -15,7 +15,7 @@ use ryo_operators::{
     FileBuffers, FrontierPlace, FunctionItems, HeldRows, HostedNumber, InputNumber, LogicalNode,
     NativeExtent, NodeTable, OpenFileBytes, OperatorCall, OperatorCatalogService, OperatorFault,
     OperatorItems, PlanInput, PlanInputList, PlanInputs, PlanNodeId, Prepare as _, PreparedProgram,
-    RelationInput, RenderOutcome, RenderRequest, RenderRows, Resources, Run as _, RunPhase,
+    RelationInput, RenderOutcome, RenderRequest, RenderRows, Resources, RunPhase,
     ScalarSelectionServicePort, StepScope, TextCarriage,
 };
 use ryo_symbols::intern::interface::InternServicePort;
@@ -249,7 +249,14 @@ pub(crate) fn restore<Tree, I, Words, Inputs>(
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-) -> Result<Work<I, Tree, Words, impl PrefixServicePort + use<Tree, I, Words, Inputs>>, OperatorFault>
+) -> Result<
+    Work<
+        Tree,
+        Words,
+        impl RunServicePort<Store> + RunServicePort<Store<true>> + use<Tree, I, Words, Inputs>,
+    >,
+    OperatorFault,
+>
 where
     Inputs: IntoIterator<Item = PlanInput<'static>>,
     Tree: TreeReadServicePort,
@@ -274,7 +281,14 @@ pub(crate) fn restore_graph<'plan, Tree, I, Words>(
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-) -> Result<Work<I, Tree, Words, impl PrefixServicePort + use<Tree, I, Words>>, OperatorFault>
+) -> Result<
+    Work<
+        Tree,
+        Words,
+        impl RunServicePort<Store> + RunServicePort<Store<true>> + use<Tree, I, Words>,
+    >,
+    OperatorFault,
+>
 where
     Tree: TreeReadServicePort,
     I: Instruments,
@@ -292,7 +306,14 @@ pub(crate) fn using_dictionary<'plan, Tree, I, Words>(
     tables: Vec<TestTable>,
     kit: I,
     dictionary: Dictionary,
-) -> Result<Work<I, Tree, Words, impl PrefixServicePort + use<Tree, I, Words>>, OperatorFault>
+) -> Result<
+    Work<
+        Tree,
+        Words,
+        impl RunServicePort<Store> + RunServicePort<Store<true>> + use<Tree, I, Words>,
+    >,
+    OperatorFault,
+>
 where
     Tree: TreeReadServicePort,
     I: Instruments,
@@ -318,7 +339,16 @@ pub(crate) fn using_dictionary_bound<'plan, Tree, I, Words, Prefix>(
     tables: Vec<TestTable>,
     kit: I,
     dictionary: Dictionary,
-) -> Result<Work<I, Tree, Words, Prefix>, OperatorFault>
+) -> Result<
+    Work<
+        Tree,
+        Words,
+        impl RunServicePort<Store, Prefix = Prefix>
+        + RunServicePort<Store<true>, Prefix = Prefix>
+        + use<Tree, I, Words, Prefix>,
+    >,
+    OperatorFault,
+>
 where
     Prefix: PrefixServicePort,
     Tree: TreeReadServicePort,
@@ -345,7 +375,16 @@ pub(crate) fn with_selection<'plan, Tree, I, Fns, Words, Prefix>(
     kit: I,
     dictionary: Dictionary,
     items: Fns,
-) -> Result<Work<I, Tree, Words, Prefix, Fns>, OperatorFault>
+) -> Result<
+    Work<
+        Tree,
+        Words,
+        impl RunServicePort<Store, Prefix = Prefix>
+        + RunServicePort<Store<true>, Prefix = Prefix>
+        + use<Tree, I, Words, Prefix, Fns>,
+    >,
+    OperatorFault,
+>
 where
     Tree: TreeReadServicePort,
     I: Instruments,
@@ -422,7 +461,11 @@ where
     )
     .prepare(&logical, &[], context.symbols())?;
     Ok(Work {
-        driver: RunService::new(kernels, StopsService::new(items, prefix, kit.clone()), kit),
+        driver: ops::run::factory::new::<Store, Store<true>, _, _, _>(
+            kernels,
+            StopsService::new(items, prefix, kit.clone()),
+            kit,
+        ),
         plan,
         worker: FileBuffers::from(Store::<false>::default()),
         input: Inputs {
@@ -441,17 +484,10 @@ where
         node,
     })
 }
-/// A test worker with the same scalar selection type at each boundary.
-type Driver<I, Words, Prefix, Fns> = RunService<
-    KernelsService<CompareService<I, Fns>, I, Words, OperatorItems, Fns>,
-    StopsService<I, Prefix, Fns>,
-    I,
->;
-
 /// Prepared graph, physical worker and file inputs for a single invocation.
-pub(crate) struct Work<I: Instruments, Tree, Words, Prefix, Fns = FunctionItems> {
+pub(crate) struct Work<Tree, Words, D> {
     /// Execution services built with the caller’s observer.
-    pub driver: Driver<I, Words, Prefix, Fns>,
+    pub driver: D,
     /// Retained file-local tables and intermediate results.
     pub worker: FileBuffers<Store>,
     /// Compiled logical program.
@@ -464,28 +500,24 @@ pub(crate) struct Work<I: Instruments, Tree, Words, Prefix, Fns = FunctionItems>
     pub node: PlanNodeId,
 }
 /// Evaluate the last node and read its recorded table.
-pub(crate) fn execute<Tree, I, Fns, Words, Prefix>(
-    work: &mut Work<I, Tree, Words, Prefix, Fns>,
+pub(crate) fn execute<Tree, Words, D>(
+    work: &mut Work<Tree, Words, D>,
 ) -> Result<NodeTable<TestTable>, OperatorFault>
 where
     Tree: TreeReadServicePort,
-    I: Instruments,
-    Fns: ScalarSelectionServicePort + Clone + Send + Sync,
-    Prefix: PrefixServicePort,
+    D: RunServicePort<Store>,
     Words: InternServicePort,
 {
     at(work, work.node)
 }
 /// Evaluate the requested node in the existing worker.
-pub(crate) fn at<Tree, I, Fns, Words, Prefix>(
-    work: &mut Work<I, Tree, Words, Prefix, Fns>,
+pub(crate) fn at<Tree, Words, D>(
+    work: &mut Work<Tree, Words, D>,
     node: PlanNodeId,
 ) -> Result<NodeTable<TestTable>, OperatorFault>
 where
     Tree: TreeReadServicePort,
-    I: Instruments,
-    Fns: ScalarSelectionServicePort + Clone + Send + Sync,
-    Prefix: PrefixServicePort,
+    D: RunServicePort<Store>,
     Words: InternServicePort,
 {
     work.driver.run(

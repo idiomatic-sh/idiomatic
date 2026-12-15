@@ -1,11 +1,12 @@
 //! Typed query fixtures used by the public catalog probes.
 use crate::builder;
 use crate::builder::Work;
+use crate::tables::Store;
 use crate::tables::TestTable;
 use instrumentation::{Instruments, Off};
 use ops::OperatorCall as Call;
 use ryo_operators as ops;
-use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     AntijoinArguments, AsOfArguments, AsOfBound, AxisArguments, CaptureArguments, CaptureSeparator,
     ConstantRow, CountMark, CountedRows, CyclesArguments, Direction, EdgeArguments, EdgeKeys,
@@ -356,7 +357,11 @@ pub(crate) fn workload<I>(
     size: u32,
     kit: I,
 ) -> Result<
-    Work<I, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+    Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
+    >,
     OperatorFault,
 >
 where

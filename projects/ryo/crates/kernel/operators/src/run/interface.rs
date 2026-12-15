@@ -25,9 +25,9 @@ use ryo_tree::tree_read::types::FileColumns;
 ///
 /// ```compile_fail,E0046
 /// struct MissingRunner;
-/// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> ryo_operators::Run<S> for MissingRunner {}
+/// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> ryo_operators::run::interface::RunServicePort<S> for MissingRunner {}
 /// ```
-pub trait Run<S: WorkerTablesServicePort>: Sync {
+pub trait RunServicePort<S: WorkerTablesServicePort>: Sync {
     /// Borrow the configured syntax worker shared by active scans and lazy probes.
     type Prefix: PrefixServicePort;
     /// Borrow the configured syntax worker.

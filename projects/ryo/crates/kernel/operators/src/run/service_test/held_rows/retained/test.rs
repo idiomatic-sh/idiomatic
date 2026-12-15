@@ -9,7 +9,7 @@ use crate::test_worker::Inputs;
 use crate::{
     BoundObservationPlace, FactRows, FileBuffers, FrontierPlace, Function, FunctionCall, HeldRows,
     NodeRows, NodeTable, OperatorCall, OperatorFault, PlanExpression, PlanInput, PlanInputs as _,
-    Run as _, UnionArguments, test_streams, test_worker,
+    RunServicePort as _, UnionArguments, test_streams, test_worker,
 };
 use instrumentation::Off;
 use std::cell::Cell;

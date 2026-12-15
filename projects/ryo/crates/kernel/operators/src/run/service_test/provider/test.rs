@@ -3,8 +3,8 @@
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::TestTable;
 use crate::{
-    AntijoinArguments, NodeTable, OperatorCall, OperatorFault, PlanInput, Run as _, SetArguments,
-    StepInputs, UnionArguments, test_streams,
+    AntijoinArguments, NodeTable, OperatorCall, OperatorFault, PlanInput, RunServicePort as _,
+    SetArguments, StepInputs, UnionArguments, test_streams,
 };
 use instrumentation::Off;
 use ryo_table::table::schema::Shape;

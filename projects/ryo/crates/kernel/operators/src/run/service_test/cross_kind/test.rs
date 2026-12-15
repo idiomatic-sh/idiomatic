@@ -4,7 +4,8 @@ use crate::test_observed::{Observed, Supply};
 use crate::test_streams::number;
 use crate::{
     AntijoinArguments, CountedRows, GroupCountArguments, OperatorCall, OperatorFault, PlanInput,
-    Run as _, SelectItem, SelectedColumns, SetArguments, StepInputs, UnionArguments, test_streams,
+    RunServicePort as _, SelectItem, SelectedColumns, SetArguments, StepInputs, UnionArguments,
+    test_streams,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

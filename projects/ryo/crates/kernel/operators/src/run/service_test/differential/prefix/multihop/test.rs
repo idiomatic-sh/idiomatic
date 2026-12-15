@@ -22,9 +22,8 @@ use crate::prepare::types::{
 };
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::types::OpenFileBytes;
-use crate::run::interface::{PlanInputs, RenderRows, Run as _};
+use crate::run::interface::{PlanInputs, RenderRows, RunServicePort as _};
 use crate::run::service as run;
-use crate::run::service::RunService;
 use crate::run::types::{
     FactRows, FieldWords, HeldRows, NativeExtent, NodeTable, PrefixPassInput, RunPhase,
     TextCarriage,
@@ -491,7 +490,13 @@ fn assert_multihop_parity_with_instruments(
     instruments: impl Instruments,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
     let prefix = builder::prefix(instruments.clone(), run.tree);
-    let runner = RunService::new(
+    let runner = crate::run::factory::new::<
+        crate::test_tables::Store,
+        crate::test_tables::Store<true>,
+        _,
+        _,
+        _,
+    >(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(FunctionItems::all(), prefix.clone(), instruments.clone()),
         instruments,
@@ -552,7 +557,13 @@ fn assert_multihop_parity_with_instruments(
         edge_extent: run.edge_extent,
         filled_edges: run.filled_edges.clone(),
     };
-    let fallback = RunService::new(
+    let fallback = crate::run::factory::new::<
+        crate::test_tables::Store,
+        crate::test_tables::Store<true>,
+        _,
+        _,
+        _,
+    >(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(FunctionItems::all(), builder::prefix(Off, run.tree), Off),
         Off,

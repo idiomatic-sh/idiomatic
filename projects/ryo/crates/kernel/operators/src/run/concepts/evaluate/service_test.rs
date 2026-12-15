@@ -1,11 +1,11 @@
 //! Verify demanded node evaluation helpers and step counts.
 use super::service;
 use super::service::{node_lifetime, output_rows};
-use crate::kernels::concepts::binding::interface::KernelPrepare;
+use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
 use crate::prepare::service as preparing;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
-use crate::run::interface::Run as _;
+use crate::run::interface::RunServicePort as _;
 use crate::run::service as run;
 use crate::run::service::{counts, rows};
 use crate::run::types::{NodeRows, NodeTable, RunPhase};
@@ -13,8 +13,8 @@ use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs};
 use crate::{
     FileBuffers, FunctionItems, NativeExtent, OperatorName, PlanNodeId, Prepare as _,
-    PrepareService, PreparedProgram, Resources as _, RunService, StepScope, StopsService,
-    test_operations, test_worker,
+    PrepareService, PreparedProgram, Resources as _, StepScope, StopsService, test_operations,
+    test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -116,7 +116,13 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
     .prepare(&logical, &[], context.symbols())
     .expect("chain prepares");
     let tree = crate::builder::empty_tree();
-    let driver = RunService::new(
+    let driver = crate::run::factory::new::<
+        crate::test_tables::Store,
+        crate::test_tables::Store<true>,
+        _,
+        _,
+        _,
+    >(
         kernels,
         StopsService::new(
             FunctionItems::all(),
@@ -164,7 +170,7 @@ fn prepare_cross_file_chain<K>(
     context: &mut Context<impl InternServicePort>,
 ) -> (PreparedProgram, [PlanNodeId; 3])
 where
-    K: KernelPrepare,
+    K: KernelPrepareServicePort,
 {
     let call = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
@@ -231,7 +237,13 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let (plan, [n0, n1, n2]) = prepare_cross_file_chain(&shape, kernels.clone(), &mut context);
     let tree = crate::builder::empty_tree();
-    let driver = RunService::new(
+    let driver = crate::run::factory::new::<
+        crate::test_tables::Store,
+        crate::test_tables::Store<true>,
+        _,
+        _,
+        _,
+    >(
         kernels,
         StopsService::new(
             FunctionItems::all(),

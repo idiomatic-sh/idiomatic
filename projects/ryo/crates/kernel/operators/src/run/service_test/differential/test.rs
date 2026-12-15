@@ -19,9 +19,8 @@ use crate::prepare::service::PrepareService;
 use crate::prepare::types::{
     LogicalNode, MultiplicityBlindness, PlanInput, PlanInputList, ProbeReachability, StepScope,
 };
-use crate::run::interface::Run as _;
+use crate::run::interface::RunServicePort as _;
 use crate::run::service as running;
-use crate::run::service::RunService;
 use crate::steps::types::PlanNodeId;
 use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
@@ -1301,7 +1300,13 @@ fn run_real_plan(
     let (plan, last_id) =
         prepare_real_plan(steps, base_tables, &mut dict, is_targeted_heavy, coverage);
     let mut tree = builder::empty_tree();
-    let driver = RunService::new(
+    let driver = crate::run::factory::new::<
+        crate::test_tables::Store,
+        crate::test_tables::Store<true>,
+        _,
+        _,
+        _,
+    >(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(FunctionItems::all(), builder::prefix(Off, &tree), Off),
         Off,

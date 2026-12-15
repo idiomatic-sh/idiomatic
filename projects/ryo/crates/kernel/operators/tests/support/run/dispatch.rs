@@ -3,12 +3,13 @@ use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::{Inputs, Work};
 use crate::{
     CountedRows, FileBuffers, FunctionItems, GroupCountArguments, NodeTable, OperatorCall,
-    OperatorFault, PlanInput, PlanInputs, PlanNodeId, PreparedProgram, Resources, Run as _,
-    ScalarFamily, StopAnswer, Stops, UnionArguments,
+    OperatorFault, PlanInput, PlanInputs, PlanNodeId, PreparedProgram, Resources, ScalarFamily,
+    StopAnswer, Stops, UnionArguments,
 };
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use instrumentation::{Instruments, Off};
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
@@ -197,12 +198,13 @@ pub(crate) fn verify_worker_switches(qualification: &str) {
 
 /// Run the restored public plan with physical table tracing enabled. The driver
 /// must be opened through the table port and read through its borrowed cursors.
-pub(crate) fn execute_with_driver_cursors<I>(
-    work: Work<I, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
-) -> Result<NodeTable<TestTable>, OperatorFault>
-where
-    I: Instruments,
-{
+pub(crate) fn execute_with_driver_cursors(
+    work: Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
+    >,
+) -> Result<NodeTable<TestTable>, OperatorFault> {
     let address = Arc::as_ptr(work.input.tables[0].as_ref()).addr();
     let mut buffers = FileBuffers::from(Store::<true>::default());
     let mut input = Inputs::<_, true>::from(work.input);

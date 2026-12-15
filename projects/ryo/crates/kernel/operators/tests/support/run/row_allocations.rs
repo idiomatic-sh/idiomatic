@@ -2,10 +2,11 @@
 use super::builder;
 use super::builder::Work;
 use super::tables::TestTable;
+use crate::tables::Store;
 use dhat::HeapStats;
 use instrumentation::Off;
 use ryo_operators as ops;
-use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     Comparator, CountMark, ExpressionColumn, NodeTable, OperatorCall, PlanConstant, PlanExpression,
     PlanInput, ProbeMark, ProjectArguments, RowComparison, RowCondition, SelectArguments,
@@ -35,7 +36,11 @@ pub(crate) fn shape(names: &[&str]) -> Shape {
 }
 /// Count only allocations between entering and returning from the real public Run call.
 fn read(
-    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+    work: &mut Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
+    >,
 ) -> (u64, usize, Vec<Vec<u64>>) {
     let before = HeapStats::get().total_blocks;
     let result = builder::execute(work).expect("operator fixture must execute");
@@ -207,7 +212,11 @@ fn defines(size: usize, repeat: bool) -> (Shape, TestTable, Dictionary) {
 
 /// Observe every emitted node, then return both the warm block and byte count.
 pub(crate) fn all_emitted(
-    work: &mut Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+    work: &mut Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
+    >,
     row_counts: &[usize],
     mut check: impl FnMut(usize, &TestTable),
 ) -> (u64, u64) {

@@ -1,6 +1,6 @@
 //! Partitioned walks and delivery of a real result larger than the former cell chunk.
 #![cfg(test)]
-use crate::kernels::concepts::binding::interface::KernelPrepare as _;
+use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::select::service as select;

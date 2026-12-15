@@ -7,7 +7,7 @@ use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
     AntijoinArguments, FileBuffers, NodeRows, NodeTable, OperatorCall, OperatorFault, PlanInput,
-    Run as _, UnionArguments, test_streams, test_worker,
+    RunServicePort as _, UnionArguments, test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::table::schema::Shape;

@@ -5,8 +5,8 @@ use crate::test_observed::{Observed, Supply};
 use crate::test_tables::TestTable;
 use crate::{
     AntijoinArguments, Comparator, CyclesArguments, NoColumnNamedFault, NodeTable, OperatorCall,
-    OperatorFault, OrderedDfsArguments, PlanExpression, PlanInput, RowComparison, Run as _, cases,
-    test_streams, test_worker,
+    OperatorFault, OrderedDfsArguments, PlanExpression, PlanInput, RowComparison,
+    RunServicePort as _, cases, test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

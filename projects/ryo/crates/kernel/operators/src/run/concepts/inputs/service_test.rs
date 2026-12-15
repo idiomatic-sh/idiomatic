@@ -3,13 +3,10 @@ use super::interface::InputsServicePort as _;
 use super::service::lent_relation;
 use crate::kernels::types::Evaluation;
 use crate::prepare::types::Producer;
-use crate::run::interface::Run as _;
+use crate::run::interface::RunServicePort as _;
 use crate::run::schema::ResolvedInput;
 use crate::run::types::RunPhase;
-use crate::{
-    FunctionItems, NodeTable, OperatorFault, OperatorName, RunService, StopsService,
-    test_operations,
-};
+use crate::{FunctionItems, NodeTable, OperatorFault, OperatorName, StopsService, test_operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use std::cell::OnceCell;
@@ -27,7 +24,13 @@ fn reads_lent_relation_inputs_for_union() {
         .is_none()
     );
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
-    let driver = RunService::new(
+    let driver = crate::run::factory::new::<
+        crate::test_tables::Store,
+        crate::test_tables::Store<true>,
+        _,
+        _,
+        _,
+    >(
         kernels,
         StopsService::new(
             FunctionItems::all(),

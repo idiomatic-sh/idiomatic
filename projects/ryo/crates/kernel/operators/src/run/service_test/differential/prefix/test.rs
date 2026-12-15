@@ -23,9 +23,9 @@ use crate::prepare::types::{
 };
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::types::OpenFileBytes;
-use crate::run::interface::{PlanInputs, RenderRows, Run as _};
+use crate::run::interface::{PlanInputs, RenderRows, RunServicePort as _};
 use crate::run::service as run;
-use crate::run::service::{RunService, rows};
+use crate::run::service::rows;
 use crate::run::types::{
     ColoringFingerprint, FactRows, FieldWords, FrameColoring, FrameSlot, HeldRows, NativeExtent,
     NodeRows, NodeTable, PrefixPassInput, RunPhase, SlotColoring, TextCarriage,
@@ -588,7 +588,13 @@ fn assert_prefix_parity(
     run: &ParityRun<'_, impl TreeReadServicePort>,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
     let prefix = builder::prefix(Off, run.tree);
-    let runner = RunService::new(
+    let runner = crate::run::factory::new::<
+        crate::test_tables::Store,
+        crate::test_tables::Store<true>,
+        _,
+        _,
+        _,
+    >(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(FunctionItems::all(), prefix.clone(), Off),
         Off,
@@ -1365,7 +1371,13 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     let (program, first_node, second_node) = prepare_coloring_test_program(kind_words, &mut dict);
     let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     let prefix = builder::prefix(Off, &tree);
-    let runner = RunService::new(
+    let runner = crate::run::factory::new::<
+        crate::test_tables::Store,
+        crate::test_tables::Store<true>,
+        _,
+        _,
+        _,
+    >(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(FunctionItems::all(), prefix.clone(), Off),
         Off,

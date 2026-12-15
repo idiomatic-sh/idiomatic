@@ -1,31 +1,43 @@
 //! Lifetime and access of a worker's table handles.
+use super::interface::{PlanInputs, Resources, RunServicePort};
 use super::types::Materialization::{Counted, Unseen};
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
-use crate::compare::collections::functions::interface::ScalarFamily;
 use crate::compare::types::AnswerBank;
-use crate::kernels::concepts::binding::interface::KernelPrepare;
+use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::schema::GraphScratch;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::types::StepScope;
+use crate::prepare::types::{Consumers, EmissionMode, PreparedProgram};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
+use crate::run::concepts::evaluate::service::{
+    bound_node, cached_recipe, node_lifetime, output_rows, release_temporaries, store_recipe,
+};
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::inputs::service::absent_slot_entry;
+use crate::run::concepts::inputs::service::{
+    fill_and_read_fact, lent_relation, read_filled_fact, read_held, stored,
+};
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::constants::{
     SOFT_CAP_FRAME_DIRTY, SOFT_CAP_GRAPH, SOFT_CAP_LINES, SOFT_CAP_NUMBERS,
     SOFT_CAP_SPELLING_BYTES, SOFT_CAP_TEMPORARIES,
 };
+use crate::run::types::RunPhase;
 use crate::run::types::{
     EmptyRelationMask as RunEmptyRelationMask, FileBuffers, FrameColoring, FrameSlot,
     FrameSlotEntry, NodeRows, NodeTable, OverflowEpoch as RunOverflowEpoch, RunCounts, SlotDirty,
     SlotReplacement, StopEpoch as RunStopEpoch, TableHandle,
 };
 use crate::steps::types::PlanNodeId;
+use crate::stops::interface::Stops;
+use crate::stops::types::StopAnswer;
 use crate::worker_write::interface::WorkerWriteServicePort;
 use instrumentation::Instruments;
+use instrumentation::MeasurementCount;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
@@ -464,62 +476,23 @@ pub fn bind_words<S>(
     }
 }
 
-/// Demand-driven evaluator; immutable collaborators are installed once.
-#[derive(Clone, Debug)]
-pub struct RunService<K, T, I> {
-    /// Kernels used to bind or execute the prepared call.
+/// Immutable collaborators shared by every demanded node.
+pub(super) struct RunService<K, T, E, I> {
     kernels: K,
-    /// Row-free decisions consulted before pulling inputs.
     stops: T,
-    /// Observer supplied by the composition root.
+    evaluator: E,
     instruments: I,
 }
-impl<K, T, I: Instruments> ObservationServicePort for RunService<K, T, I> {
-    type Kit = I;
-    fn operation_observer(&self) -> &I {
-        &self.instruments
-    }
-}
-impl<K: KernelPrepare, T: Send + Sync, I: Instruments> RunService<K, T, I> {
-    /// Install the same kernels, early checks and observer for all nested producer calls.
-    pub fn new(kernels: K, stops: T, instruments: I) -> Self
-    where
-        K: ScalarFamily,
-        T: ScalarFamily<Selection = K::Selection>,
-    {
+
+impl<K, T, E: EvaluateServicePort, I: Instruments> RunService<K, T, E, I> {
+    pub(super) fn new(kernels: K, stops: T, evaluator: E, instruments: I) -> Self {
         Self {
             kernels,
             stops,
+            evaluator,
             instruments,
         }
     }
-}
-
-impl<K, T, I> RunService<K, T, I> {
-    /// Borrow the installed kernel service.
-    fn kernels(&self) -> &K {
-        &self.kernels
-    }
-
-    /// Borrow the installed stop policy.
-    fn stops(&self) -> &T {
-        &self.stops
-    }
-}
-
-/// Borrow the installed kernel service from `RunService` for split `impl` blocks.
-pub(crate) fn kernels_of<K, T, I>(service: &RunService<K, T, I>) -> &K {
-    service.kernels()
-}
-
-/// Borrow the installed stop policy from `RunService` for split `impl` blocks.
-pub(crate) fn stops_of<K, T, I>(service: &RunService<K, T, I>) -> &T {
-    service.stops()
-}
-
-/// Borrow the installed instruments from `RunService` for split `impl` blocks.
-pub(crate) fn instruments_of<K, T, I>(service: &RunService<K, T, I>) -> &I {
-    &service.instruments
 }
 
 /// Sparsely release only the physical file-local frame slots written during the current file,
@@ -558,54 +531,8 @@ fn clear_constants<S>(
     }
 }
 
-impl<Owner: ObservationServicePort> EvaluateServicePort for Owner {
-    fn install<S>(
-        &self,
-        buffers: &mut FileBuffers<S>,
-        node: PlanNodeId,
-        value: NodeTable<TableHandle<S::Table>>,
-        scope: StepScope,
-    ) where
-        S: Tables,
-    {
-        let kit = self.operation_observer();
-        let point = concat!(module_path!(), stringify!(::install)).into();
-        let start = kit.enter(point);
-
-        let state = &mut buffers.scratch;
-        let overwritten = match scope {
-            StepScope::CrossFile => {
-                replace_constant(&mut buffers.store, &mut state.constants, node, value)
-            }
-            StepScope::PerFile => {
-                #[cfg(debug_assertions)]
-                if matches!(state.coloring, FrameColoring::Colored(_)) {
-                    debug_assert!(
-                        !state.released_nodes.contains(&node),
-                        "writing PlanNodeId({node:?}) after static release in same file"
-                    );
-                }
-                let slot = inputs::frame_slot_of(&state.coloring, &state.protected, node);
-                replace_frame(
-                    &mut buffers.store,
-                    &mut state.frame,
-                    &mut state.frame_dirty,
-                    slot,
-                    node,
-                    value,
-                )
-            }
-        };
-        if overwritten == SlotReplacement::Overwritten {
-            inputs::clear_known(&mut state.known, &mut state.known_epoch);
-        }
-        kit.outcome(point, overwritten.into());
-        kit.leave(start, &[]);
-    }
-}
-
 /// Replace one file-local frame entry at physical `slot` and record it in `dirty` at most once per file.
-fn replace_frame<S>(
+pub(super) fn replace_frame<S>(
     store: &mut S,
     frame: &mut Vec<FrameSlotEntry<S::Table>>,
     dirty: &mut Vec<FrameSlot>,
@@ -663,7 +590,7 @@ where
 }
 
 /// Replace one request-wide constant without stranding the previous table.
-fn replace_constant<S>(
+pub(super) fn replace_constant<S>(
     store: &mut S,
     constants: &mut BTreeMap<PlanNodeId, NodeTable<TableHandle<S::Table>>>,
     node: PlanNodeId,
@@ -776,5 +703,333 @@ fn shrink_worklist(queue: &mut WorkQueue, cap: Count) {
     if queue.traversal.emitted.capacity() > limit {
         queue.traversal.emitted.clear();
         queue.traversal.emitted.shrink_to(limit);
+    }
+}
+
+/// Build the single `ROWS_OUT` instrumentation count payload.
+fn rows_out_count(count: RowCount) -> [MeasurementCount; 1] {
+    [MeasurementCount {
+        name: crate::run::constants::ROWS_OUT.into(),
+        value: u64::try_from(usize::from(count)).unwrap_or(u64::MAX).into(),
+    }]
+}
+
+/// Finalize a completed kernel evaluation by installing its output and updating run counts.
+fn commit_output<D, S, P, R>(
+    evaluator: &impl EvaluateServicePort,
+    run: Evaluation<'_, D, S, P, R>,
+    node: PlanNodeId,
+    lifetime: StepScope,
+    answer: Result<(), OperatorFault>,
+) -> Result<(), OperatorFault>
+where
+    S: Tables,
+{
+    answer?;
+    if matches!(run.output, NodeTable::Absent) {
+        return Err(OperatorFault::NotRun);
+    }
+    evaluator.install(run.buffers, node, run.output, lifetime);
+    counted(run.buffers, node);
+    Ok(())
+}
+
+/// Maximum cell count (`rows * width.max(1)`) retained until `request_ended` for cross-file
+/// single-consumer intermediates so caller-side small-node reuse memos can still inspect them.
+const CROSS_FILE_RELEASE_MIN_CELLS: usize = 128;
+
+/// Release materialized single-consumer intermediate tables whose sole consumer is `node` (and
+/// which are not protected) once `node` has completed and dropped its frame readers.
+///
+/// In `RunPhase::File(_)` only file-local intermediates (`StepScope::PerFile`) are released from
+/// `state.frame`; request-wide constants stay alive across files. In `RunPhase::AfterLastFile(_)`
+/// all evaluated nodes reside in `state.constants`, so unprotected owned single-consumer
+/// intermediates larger than `CROSS_FILE_RELEASE_MIN_CELLS` are released promptly instead of
+/// accumulating until `request_ended`, while tiny tables (`<= 128` cells) remain available for
+/// request-end reuse memoization.
+fn release_single_consumers<S>(
+    program: &PreparedProgram,
+    node: PlanNodeId,
+    phase: &RunPhase<'_>,
+    buffers: &mut FileBuffers<S>,
+) where
+    S: Tables,
+{
+    if program.as_ref().emission != EmissionMode::Declared {
+        return;
+    }
+    let Ok(bound) = bound_node(program, node) else {
+        return;
+    };
+    let cross_file = matches!(phase, RunPhase::AfterLastFile(_));
+    let state = &mut buffers.scratch;
+    for &input in &bound.inputs {
+        if input == node || state.protected.contains(&input) {
+            continue;
+        }
+        let ordinal = crate::prepare::concepts::demands::service::plan_index(input).0;
+        let Some(producer) = program.as_ref().nodes.get(ordinal) else {
+            continue;
+        };
+        if producer.consumers != Consumers::Single {
+            continue;
+        }
+        if cross_file {
+            let should_release = match state.constants.get(&input) {
+                Some(NodeTable::Materialized(TableHandle::Owned(table))) => {
+                    let reader = buffers.store.read(table);
+                    usize::from(reader.rows()).saturating_mul(usize::from(reader.width()).max(1))
+                        > CROSS_FILE_RELEASE_MIN_CELLS
+                }
+                _ => false,
+            };
+            if should_release
+                && let Some(NodeTable::Materialized(TableHandle::Owned(table))) =
+                    state.constants.remove(&input)
+            {
+                buffers.store.release(table);
+            }
+            continue;
+        }
+        if producer.lifetime != StepScope::PerFile {
+            continue;
+        }
+        let slot_idx = usize::try_from(
+            crate::run::concepts::inputs::service::frame_slot_of(
+                &state.coloring,
+                &state.protected,
+                input,
+            )
+            .0,
+        )
+        .unwrap_or(usize::MAX);
+        if let Some(entry) = state.frame.get_mut(slot_idx)
+            && entry.owner == input
+            && matches!(entry.value, NodeTable::Materialized(_))
+            && let NodeTable::Materialized(handle) =
+                std::mem::replace(&mut entry.value, NodeTable::Absent)
+        {
+            entry.owner = PlanNodeId::from(u32::MAX);
+            if let TableHandle::Owned(table) = handle {
+                buffers.store.release(table);
+            }
+        }
+    }
+}
+
+/// Count materialized output rows after an evaluation attempt for run-level instrumentation.
+fn published_rows<S>(
+    buffers: &FileBuffers<S>,
+    node: PlanNodeId,
+    outcome: &Result<(), OperatorFault>,
+) -> RowCount
+where
+    S: Tables,
+{
+    match (outcome.is_ok(), rows(buffers, node)) {
+        (true, NodeRows::Materialized(reader)) => reader.rows(),
+        _ => 0.into(),
+    }
+}
+
+/// Evaluate one demanded node inside `RunServicePort::run` or `RunServicePort::as_of_excluding`.
+macro_rules! evaluate_demanded {
+    ($self:expr, $program:expr, $node:expr, $buffers:expr, $inputs:expr, $resources:expr, $excluded:expr) => {{
+        let excluded: Option<&[CellWord]> = $excluded;
+        let start = $self.instruments.enter(crate::run::constants::RUN.into());
+        let mark = Count::from($buffers.scratch.temporaries.len());
+        let mut evaluated = false;
+        let outcome = (|| -> Result<(), OperatorFault> {
+            if excluded.is_none() && !matches!(stored($buffers, $node), NodeTable::Absent) {
+                return Ok(());
+            }
+            evaluated = true;
+            let bound = bound_node($program, $node).map_err(|_err| OperatorFault::NotRun)?;
+            let lifetime = node_lifetime(bound, &$inputs.phase());
+            if let Some(fault) = &bound.fault {
+                return Err(fault.clone());
+            }
+            if $self
+                .stops
+                .stopped($program, $node, $buffers, $inputs, $resources)
+                == StopAnswer::Empty
+            {
+                $self
+                    .evaluator
+                    .install($buffers, $node, NodeTable::Empty, lifetime);
+                return Ok(());
+            }
+            if excluded.is_none()
+                && let Some(output) = $self
+                    .stops
+                    .prefix()
+                    .try_materialize($program, $node, $buffers, $inputs, $resources)?
+            {
+                let output = match output {
+                    NodeTable::Materialized(table) => {
+                        NodeTable::Materialized(TableHandle::Owned(table))
+                    }
+                    NodeTable::Empty => NodeTable::Empty,
+                    NodeTable::Absent => NodeTable::Absent,
+                };
+                $self.evaluator.install($buffers, $node, output, lifetime);
+                counted($buffers, $node);
+                return Ok(());
+            }
+            let frame_slots = [const { std::cell::OnceCell::new() }; 2];
+            let primary_reader = if let Some(producer) =
+                crate::stops::service::frame_gate($program, $node)
+            {
+                let reader = if let Some(source) =
+                    lent_relation($program, producer, $buffers, &$inputs.phase())
+                {
+                    if $buffers.scratch.fills.contains(&source.relation) {
+                        read_filled_fact($buffers, $inputs, source, &frame_slots[0])?
+                    } else {
+                        let fill = $self.instruments.enter(crate::run::constants::FILL.into());
+                        let filled = fill_and_read_fact(
+                            $buffers,
+                            $inputs,
+                            $resources,
+                            source,
+                            &frame_slots[0],
+                        );
+                        let rows_filled = filled.as_ref().map_or(
+                            RowCount::from(0),
+                            ryo_table::stored_read::interface::StoredReadServicePort::rows,
+                        );
+                        $self.instruments.leave(fill, &rows_out_count(rows_filled));
+                        filled?
+                    }
+                } else {
+                    $self.run($program, producer, $buffers, $inputs, $resources)?;
+                    match table($buffers, producer) {
+                        NodeTable::Empty => {
+                            $self
+                                .evaluator
+                                .install($buffers, $node, NodeTable::Empty, lifetime);
+                            counted($buffers, $node);
+                            return Ok(());
+                        }
+                        NodeTable::Absent => return Err(OperatorFault::NotRun),
+                        NodeTable::Materialized(tbl) => {
+                            read_held(&$buffers.store, &frame_slots[0], tbl)?
+                        }
+                    }
+                };
+                if usize::from(reader.rows()) == 0 {
+                    $self
+                        .evaluator
+                        .install($buffers, $node, NodeTable::Empty, lifetime);
+                    counted($buffers, $node);
+                    return Ok(());
+                }
+                Some(reader)
+            } else {
+                None
+            };
+            let step = if let Some(found) = cached_recipe($buffers, $node, bound) {
+                found
+            } else {
+                let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
+                let built = $self.kernels.prepare(
+                    $program,
+                    $node,
+                    &shapes,
+                    $inputs.kind_words(),
+                    $resources.symbols(),
+                )?;
+                store_recipe($buffers, $node, bound, built)?
+            };
+            let kernel_start = $self.instruments.enter(
+                crate::run::types::OperatorsPoint::Kernel(step.as_ref().as_ref().name).into(),
+            );
+            let mut run =
+                crate::kernels::types::KernelRun::from(crate::kernels::types::Evaluation {
+                    driver: $self,
+                    program: $program,
+                    node: $node,
+                    buffers: $buffers,
+                    inputs: $inputs,
+                    resources: $resources,
+                    excluded,
+                    frame_slots: &frame_slots,
+                    primary_reader,
+                    rows_in: 0_u64.into(),
+                    output: NodeTable::Absent,
+                });
+            let answer = $self.kernels.kernel(&step, &mut run);
+            let run = crate::kernels::types::Evaluation::from(run);
+            let rows_out = output_rows(run.buffers, &run.output);
+            $self.instruments.leave(
+                kernel_start,
+                &[
+                    MeasurementCount {
+                        name: crate::run::constants::ROWS_IN.into(),
+                        value: run.rows_in,
+                    },
+                    rows_out_count(rows_out)[0],
+                ],
+            );
+            commit_output(&$self.evaluator, run, $node, lifetime, answer)
+        })();
+        release_temporaries($buffers, mark);
+        if evaluated && excluded.is_none() && outcome.is_ok() {
+            let phase = $inputs.phase();
+            release_single_consumers($program, $node, &phase, $buffers);
+        }
+        let count = published_rows($buffers, $node, &outcome);
+        $self.instruments.leave(start, &rows_out_count(count));
+        outcome
+    }};
+}
+
+impl<Store, K, T, E, I> RunServicePort<Store> for RunService<K, T, E, I>
+where
+    Store: Tables,
+    K: KernelsServicePort<Store>,
+    T: Stops<Store>,
+    E: EvaluateServicePort + Sync,
+    I: Instruments,
+{
+    type Prefix = T::Prefix;
+    fn prefix(&self) -> &Self::Prefix {
+        self.stops.prefix()
+    }
+    fn run(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        buffers: &mut FileBuffers<Store>,
+        inputs: &mut impl PlanInputs<Store>,
+        resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault> {
+        evaluate_demanded!(self, program, node, buffers, inputs, resources, None)
+    }
+
+    fn as_of_excluding(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        excluded_files: &[CellWord],
+        buffers: &mut FileBuffers<Store>,
+        inputs: &mut impl PlanInputs<Store>,
+        resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault> {
+        if !matches!(
+            crate::prepare::service::call(program, node),
+            crate::operator_catalog::types::OperatorCall::AsOf(_)
+        ) {
+            return Err(OperatorFault::WrongOperation);
+        }
+        evaluate_demanded!(
+            self,
+            program,
+            node,
+            buffers,
+            inputs,
+            resources,
+            Some(excluded_files)
+        )
     }
 }

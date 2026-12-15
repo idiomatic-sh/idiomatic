@@ -1,5 +1,6 @@
 //! Build the original whole-node streams and read their actual worker results.
 #![cfg(test)]
+use crate::tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
 use crate::{
@@ -11,7 +12,7 @@ use crate::{
 };
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
-use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
@@ -35,7 +36,14 @@ pub(crate) fn file<'a, Tree, I, Words, Rows>(
     vocabulary: &[&str],
     rows: Rows,
     kit: I,
-) -> Result<Work<I, Tree, Words, impl PrefixServicePort + use<Tree, I, Words, Rows>>, OperatorFault>
+) -> Result<
+    Work<
+        Tree,
+        Words,
+        impl RunServicePort<Store> + RunServicePort<Store<true>> + use<Tree, I, Words, Rows>,
+    >,
+    OperatorFault,
+>
 where
     Tree: TreeReadServicePort,
     Rows: IntoIterator<Item = (&'a str, u64)>,
@@ -77,7 +85,14 @@ pub(crate) fn with_definitions<Tree, I, Words>(
     physical: &[[u64; 7]],
     kit: I,
     dictionary: Dictionary,
-) -> Result<Work<I, Tree, Words, impl PrefixServicePort + use<Tree, I, Words>>, OperatorFault>
+) -> Result<
+    Work<
+        Tree,
+        Words,
+        impl RunServicePort<Store> + RunServicePort<Store<true>> + use<Tree, I, Words>,
+    >,
+    OperatorFault,
+>
 where
     Tree: TreeReadServicePort,
     I: Instruments,
@@ -188,7 +203,11 @@ pub(crate) fn faulting(
     total: usize,
     map_fault: usize,
     filter_fault: usize,
-) -> Work<Recorder, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort> {
+) -> Work<
+    impl TreeReadServicePort,
+    impl InternServicePort,
+    impl RunServicePort<Store> + RunServicePort<Store<true>>,
+> {
     fault_program(total, map_fault, filter_fault, false)
 }
 
@@ -197,7 +216,11 @@ pub(crate) fn fault_program(
     map_fault: usize,
     filter_fault: usize,
     has_tail: bool,
-) -> Work<Recorder, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort> {
+) -> Work<
+    impl TreeReadServicePort,
+    impl InternServicePort,
+    impl RunServicePort<Store> + RunServicePort<Store<true>>,
+> {
     let filter = select(PlanExpression::Call(FunctionCall {
         function: Function::Matches,
         arguments: vec![column("name"), column("name")],
@@ -225,26 +248,28 @@ pub(crate) fn fault_program(
     )
     .unwrap()
 }
-pub(crate) fn output<I>(
-    work: &mut Work<I, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+pub(crate) fn output(
+    work: &mut Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
+    >,
     ordinal: u32,
-) -> Result<Vec<Vec<u64>>, OperatorFault>
-where
-    I: Instruments,
-{
+) -> Result<Vec<Vec<u64>>, OperatorFault> {
     match test_worker::at(work, ordinal.into())? {
         NodeTable::Materialized(table) => Ok(table.rows_as_words()),
         NodeTable::Empty => Ok(Vec::new()),
         NodeTable::Absent => Err(OperatorFault::NotRun),
     }
 }
-pub(crate) fn text<I>(
-    work: &mut Work<I, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+pub(crate) fn text(
+    work: &mut Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
+    >,
     id: u64,
-) -> Vec<u8>
-where
-    I: Instruments,
-{
+) -> Vec<u8> {
     let bytes = TextBytes::from(&work.context.dictionary[u32::try_from(id).unwrap().into()]);
     <&[u8]>::from(bytes).to_vec()
 }

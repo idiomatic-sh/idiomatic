@@ -8,8 +8,8 @@ use crate::test_worker::Inputs;
 use crate::{
     BoundObservationPlace, ConstantRow, Demand, FactRows, FieldWords, FileBuffers, FrontierPlace,
     HeldRows, HostedNumber, InputNumber, NativeExtent, NodeTable, OperatorCall, OperatorFault,
-    PlanInput, PlanInputs, RelationInput, RowsArguments, Run as _, RunPhase, TextCarriage,
-    test_streams, test_worker,
+    PlanInput, PlanInputs, RelationInput, RowsArguments, RunPhase, RunServicePort as _,
+    TextCarriage, test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::types::Dictionary;

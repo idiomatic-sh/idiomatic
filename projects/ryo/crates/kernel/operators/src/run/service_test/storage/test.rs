@@ -11,7 +11,7 @@ use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
     Comparator, FileBuffers, NativeExtent, NodeTable, OperatorCall, OperatorFault, PlanExpression,
-    PlanInput, RowComparison, Run as _, RunService, TreeForm, TreeInput, UnionArguments, cases,
+    PlanInput, RowComparison, RunServicePort as _, TreeForm, TreeInput, UnionArguments, cases,
     test_dispatch, test_streams, test_worker as builder, test_worker,
 };
 use instrumentation::Off;
@@ -292,7 +292,13 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), Operator
                     &mut work.context,
                 )
             } else {
-                RunService::new(
+                crate::run::factory::new::<
+                    crate::test_tables::Store,
+                    crate::test_tables::Store<true>,
+                    _,
+                    _,
+                    _,
+                >(
                     test_worker::kernels(ryo_symbols::factory::new(Off), Off),
                     Proceed(builder::prefix(Off, &builder::empty_tree())),
                     Off,

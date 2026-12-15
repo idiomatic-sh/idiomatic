@@ -6,7 +6,7 @@ use crate::test_worker::Work;
 use crate::{
     Comparator, CountMark, EdgeArguments, EdgeKeys, ExpressionColumn, ExpressionPair, Function,
     FunctionCall, NodeTable, OperatorCall, OperatorFault, PlanExpression, PlanInput, ProbeMark,
-    RowComparison, RowCondition, Run as _, SelectArguments, SelectItem, SelectSource,
+    RowComparison, RowCondition, RunServicePort as _, SelectArguments, SelectItem, SelectSource,
     SelectedColumns, SourceAlias, test_worker,
 };
 use instrumentation::Off;

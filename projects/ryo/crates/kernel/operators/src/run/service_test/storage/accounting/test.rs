@@ -7,7 +7,7 @@ use crate::test_worker::Inputs;
 use crate::{
     FileBuffers, Function, FunctionCall, LogicalNode, NodeTable, OperatorCall, OperatorFault,
     PlanExpression, PlanInput, PlanInputList, Prepare as _, PrepareService, Resources as _,
-    Run as _, StepScope, UnionArguments, cases, test_streams, test_worker,
+    RunServicePort as _, StepScope, UnionArguments, cases, test_streams, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

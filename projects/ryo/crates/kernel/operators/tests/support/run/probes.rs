@@ -1,5 +1,6 @@
 //! The original paired Defines file and physical wide tree used by the probe contracts.
 #![cfg(test)]
+use crate::tables::Store;
 use crate::test_streams::{column, equals, literal, project};
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
@@ -9,7 +10,7 @@ use crate::{
     SourceAlias, StepInputs, TreeForm, TreeInput, test_streams, test_worker,
 };
 use instrumentation::Off;
-use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -25,10 +26,9 @@ pub(crate) fn paired(
     calls: &Steps,
     size: usize,
 ) -> Work<
-    Off,
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl PrefixServicePort + use<>,
+    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
 > {
     let names = (0..size.div_ceil(2))
         .map(|i| format!("n{i}"))
@@ -80,8 +80,11 @@ pub(crate) fn candidate_rows(size: usize) -> Vec<Vec<u64>> {
         .map(|i| vec![i, i / 2, i / 2, i / 2, i, 0, 1])
         .collect()
 }
-pub(crate) fn wide_tree()
--> Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort> {
+pub(crate) fn wide_tree() -> Work<
+    impl TreeReadServicePort,
+    impl InternServicePort,
+    impl RunServicePort<Store> + RunServicePort<Store<true>>,
+> {
     let fixture_words = ryo_symbols::factory::new(Off);
     let shape = |fields: &[(&str, CellKind)]| {
         Shape::from(
@@ -234,10 +237,9 @@ pub(crate) fn indexed_worker(
     names: &[&str],
     shared: bool,
 ) -> Work<
-    Off,
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl PrefixServicePort + use<>,
+    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
 > {
     let fixture_words = ryo_symbols::factory::new(Off);
     let shape = Shape::from(
@@ -309,7 +311,11 @@ pub(crate) fn join_steps(last: PlanInput<'static>) -> Steps {
 }
 
 pub(crate) fn populated(
-    worker: &Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+    worker: &Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
+    >,
 ) -> usize {
     let mut separate = HashSet::new();
     for table in &worker.input.tables[1..] {
@@ -345,7 +351,11 @@ pub(crate) fn tree_edges() -> Vec<Vec<u64>> {
 
 /// Install a valid posting list from different rows in the same table slot, without altering call inputs.
 pub(crate) fn plant_foreign_postings(
-    worker: &Work<Off, impl TreeReadServicePort, impl InternServicePort, impl PrefixServicePort>,
+    worker: &Work<
+        impl TreeReadServicePort,
+        impl InternServicePort,
+        impl RunServicePort<Store> + RunServicePort<Store<true>>,
+    >,
     shape: &Shape,
 ) {
     // Keep the bound plan and the real rows intact, but plant genuine postings from different rows

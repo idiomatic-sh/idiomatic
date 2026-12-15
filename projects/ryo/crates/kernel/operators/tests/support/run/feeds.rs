@@ -1,5 +1,6 @@
 //! Logical programs and physical rows of the original fed and combined cases.
 #![cfg(test)]
+use crate::tables::Store;
 use crate::test_streams::{equals, extend, node, number, project, relation, select};
 use crate::test_tables::TestTable;
 use crate::test_worker::Work;
@@ -10,7 +11,7 @@ use crate::{
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
@@ -254,10 +255,9 @@ pub(crate) fn prepared(
     spellings: &[&str],
     recorder: Recorder,
 ) -> Work<
-    Recorder,
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl PrefixServicePort + use<>,
+    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
 > {
     let fixture_words = ryo_symbols::factory::new(Off);
     let mut dict = fixture_words.layer(&FrozenDictionary::default());

@@ -4,7 +4,7 @@ use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
     EdgeArguments, EdgeKeys, FileBuffers, NodeTable, OperatorCall, OperatorFault, PlanInput,
-    Run as _, StepInputs, WorklistArguments, test_worker,
+    RunServicePort as _, StepInputs, WorklistArguments, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
