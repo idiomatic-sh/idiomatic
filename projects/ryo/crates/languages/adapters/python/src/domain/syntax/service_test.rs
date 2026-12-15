@@ -81,7 +81,7 @@ fn check(service: &impl SyntaxServicePort) {
     let root = Position::from(0_u32);
     let token = Position::from(1_u32);
     let text = ByteSlice::from(b"name".as_slice());
-    let short = ByteSlice::from(b"nam".as_slice());
+    let short = ByteSlice::from(b"key".as_slice());
     assert_eq!(
         service.node(FileId::from(2_u32), token),
         NodeId::from(0x2_0000_0001_u64)
