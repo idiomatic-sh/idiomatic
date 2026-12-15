@@ -3,11 +3,10 @@
 use crate::recorder::EventLog;
 use instrumentation::{Instruments, Off};
 use ryo_operators::{CompareService, OperatorCatalogService, RuleOrdinal, StepNumber};
-use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
-    LowerParts,
+    lower::types::LowerParts,
     lower::types::{
         BindingNumber, BindingSlice, PackPrograms, PackRule, RuleContext, RuleId, RuleRole,
         WorkerRule, WrittenText,
@@ -45,14 +44,6 @@ pub(crate) struct StandardMerge<M, N> {
     instruments: M,
     /// Recorder for normalization.
     normalization: N,
-}
-
-impl<S: MergeSessions> LowerEnv for PlanEnv<S> {
-    type Expand = FixtureExpansion<EventLog>;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, EventLog>;
-    type Passes = PassesService<EventLog>;
-    type Partition = PartitionService<EventLog>;
-    type Instruments = EventLog;
 }
 
 impl<S: MergeSessions> ryo_plan::lower::interface::MergeSessionsServicePort for PlanEnv<S> {
@@ -122,7 +113,10 @@ where
 }
 
 /// Construct a recording lowerer with the selected merge provider.
-pub(crate) fn plan_service<S>(log: EventLog, sessions: S) -> impl ryo_plan::lower::interface::Lower
+pub(crate) fn plan_service<S>(
+    log: EventLog,
+    sessions: S,
+) -> impl ryo_plan::lower::interface::LowerServicePort
 where
     S: MergeSessions,
 {

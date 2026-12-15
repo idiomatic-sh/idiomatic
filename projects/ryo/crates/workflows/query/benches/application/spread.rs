@@ -19,12 +19,12 @@ use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
-use ryo_plan::lower::service::{LowerEnv, LowerParts};
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    lower::interface::Lower as _,
+    lower::interface::LowerServicePort as _,
     lower::types::{
         BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
         RelationSource, RuleEmit, WorkerRule,
@@ -62,28 +62,6 @@ struct SpreadLowerEnv {
     /// Recorder for merge and normalization.
     instruments: InnerOff,
 }
-impl LowerEnv for SpreadLowerEnv {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<InnerOff>,
-        ArgumentsService<InnerOff>,
-        OperatorsService<
-            ArgumentsService<InnerOff>,
-            ParsersService<ArgumentsService<InnerOff>, InnerOff>,
-            TextOpsService<
-                ArgumentsService<InnerOff>,
-                ParsersService<ArgumentsService<InnerOff>, InnerOff>,
-                InnerOff,
-            >,
-            InnerOff,
-        >,
-        InnerOff,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
-    type Passes = PassesService<InnerOff>;
-    type Partition = PartitionService<InnerOff>;
-    type Instruments = InnerOff;
-}
 
 impl ryo_plan::lower::interface::MergeSessionsServicePort for SpreadLowerEnv {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
@@ -114,7 +92,7 @@ where
 }
 
 /// Builds the concrete lowerer used to construct the spread replay fixtures.
-fn build_spread_lower() -> impl ryo_plan::lower::interface::Lower {
+fn build_spread_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
     ryo_plan::factory::new(LowerParts {
         sessions: SpreadLowerEnv {
             catalog: CatalogService,

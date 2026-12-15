@@ -16,9 +16,9 @@ use ryo_operators::{
 };
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    LowerParts,
     lower::errors::PlanError,
-    lower::interface::Lower,
+    lower::interface::LowerServicePort,
+    lower::types::LowerParts,
     lower::types::{
         BindingNumber, BindingSlice, DeclaredShape, EmitSubject, JudgedQuery, LowerRequest,
         PackPrograms, Plan, PlanEmit, PlanRelation, PlannedRule, RelationSource, RuleEmit, RuleId,
@@ -89,16 +89,6 @@ struct PlannerFixture<N> {
     /// Normalization selected before lowering starts.
     normalization: N,
 }
-impl<N> ryo_plan::lower::service::LowerEnv for PlannerFixture<N>
-where
-    N: ryo_plan::lower::interface::CanonicalServicePort + Clone + Send + Sync,
-{
-    type Expand = FixtureExpansion;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Passes = ryo_plan::passes::service::PassesService<Off>;
-    type Partition = ryo_plan::partition::service::PartitionService<Off>;
-    type Instruments = Off;
-}
 
 impl<N> ryo_plan::lower::interface::MergeSessionsServicePort for PlannerFixture<N>
 where
@@ -127,7 +117,7 @@ fn expansion(operators: OperatorCatalogService<Off>, kit: Off) -> FixtureExpansi
 pub(crate) struct ServiceEnv<D, P, L>(std::marker::PhantomData<(D, P, L)>);
 
 impl<
-    L: Lower,
+    L: LowerServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     P: Prepare + Send,
 > BindEnv for ServiceEnv<D, P, L>
@@ -295,14 +285,14 @@ pub(crate) fn sample_language() -> LinkedLanguage {
 }
 
 /// Bind a real planner for the duration of a test session.
-pub(crate) fn real_lower() -> impl Lower {
+pub(crate) fn real_lower() -> impl LowerServicePort {
     lower_with(ryo_plan::factory::new(&Off).canonical())
 }
 
 /// Bind the chosen normalizer to every merge session of the fixture.
 pub(crate) fn lower_with(
     normalization: impl ryo_plan::lower::interface::CanonicalServicePort + Clone + Send + Sync,
-) -> impl Lower {
+) -> impl LowerServicePort {
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     ryo_plan::factory::new(LowerParts {
         sessions: PlannerFixture {
@@ -362,7 +352,7 @@ impl<L> Clone for MockLower<L> {
         }
     }
 }
-impl<L: Lower> MockLower<L> {
+impl<L: LowerServicePort> MockLower<L> {
     /// Inspect calls observed on any clone of this fixture.
     pub(crate) fn trace(&self) -> &LowerTrace {
         &self.trace
@@ -381,7 +371,7 @@ impl<L: Lower> MockLower<L> {
     }
 }
 
-impl<L: Lower> Lower for MockLower<L> {
+impl<L: LowerServicePort> LowerServicePort for MockLower<L> {
     fn lower(&self, request: LowerRequest<'_>) -> Plan {
         lock(&self.trace.packs).push(request.packs.to_vec());
         lock(&self.trace.declaration_counts).push(request.declared.len());

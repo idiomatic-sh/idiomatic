@@ -1,13 +1,13 @@
 //! Replay for pack expansion step and relation counts.
 
 use crate::builder::{matches_rows, relation_rows, verify_scan};
-use crate::fixtures::Environment;
+use crate::fixtures::PackInput;
 use crate::suites::kind_check::{CorpusInputs, expected_lines, load_inputs};
 use instrumentation::{Instruments, Off};
 use ryo_operators::{OperatorCall, OperatorCatalogService, OperatorItems};
 use ryo_plan::expansion::{service::calls, types::ExpandedPack};
 use ryo_plan::{
-    lower::interface::Lower,
+    lower::interface::LowerServicePort,
     lower::types::{LowerRequest, Plan, PlanLoweringError, RelationSource, RuleEmit},
 };
 use ryo_relations::{CatalogService, catalog::types::Relation};
@@ -17,7 +17,7 @@ use ryo_replay::{
 };
 use std::marker::PhantomData;
 
-/// Replay case verifying expanded rule steps and relation declarations through [`Lower`].
+/// Replay case verifying expanded rule steps and relation declarations through [`LowerServicePort`].
 pub(crate) struct ExpansionReplay<I>(PhantomData<I>);
 
 /// Prepared state for [`ExpansionReplay`].
@@ -28,7 +28,7 @@ pub(crate) struct ExpansionInput<L> {
     inputs: CorpusInputs,
 }
 
-impl<I, L: Lower + 'static> ReplayCase<I, L> for ExpansionReplay<I>
+impl<I, L: LowerServicePort + 'static> ReplayCase<I, L> for ExpansionReplay<I>
 where
     I: Instruments,
 {
@@ -84,14 +84,6 @@ where
 
 /// Expand the complete corpus pack before planner rewrites or partitioning.
 pub(crate) struct ExpandPackReplay;
-
-/// The pack, both roots, and their linked modules are prepared before timing.
-pub(crate) struct PackInput<I: Instruments> {
-    /// Public expansion service with the selected recorder.
-    expander: <Environment<I> as ryo_plan::lower::service::LowerEnv>::Expand,
-    /// Corpus declarations and compiled modules.
-    inputs: CorpusInputs,
-}
 
 /// The archives describe the ordered declarations and each query's output.
 #[derive(Eq, PartialEq)]
@@ -202,7 +194,7 @@ impl ReplayCase<RecordingKit> for ExpandPackReplay {
     }
 }
 
-/// Run the real expansion service with the instruments kit in preparation.
+/// Run the real expansion service with the recorder selected during preparation.
 fn expand_pack<I>(state: &PackInput<I>) -> ExpandedPack
 where
     I: Instruments,

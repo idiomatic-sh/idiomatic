@@ -1,8 +1,8 @@
-//! Unit tests for typed query checking via `Lower::judge` (`domain/plan/tests.tsv` typing rows).
+//! Unit tests for typed query checking via `LowerServicePort::judge` (`domain/plan/tests.tsv` typing rows).
 
 use crate::cases::{check_query, check_query_with, lower_service, sample_kinds};
 use crate::lower::errors::PlanError;
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use ryo_ryoql::CheckError;
 
 fn assert_refused(source: &str, expected_substring: &str) {
@@ -244,8 +244,7 @@ emit walk subject \"file\" key(\"pos\");";
 }
 
 #[test]
-fn const_typing_service_accepts_a_query_with_select_and_call() {
-    use crate::typing::interface::Typing as _;
+fn typing_service_accepts_a_query_with_select_and_call() {
     use instrumentation::Off;
     use ryo_relations::{CatalogService, DescriptionService, TermsService};
     let service = crate::factory::new((
@@ -258,7 +257,11 @@ fn const_typing_service_accepts_a_query_with_select_and_call() {
     let checked = check_query(
         "let n = select id, file, span from \"syntax-tree\";\nlet kept = project(from=n, columns=[\"span\",\"file\"]);\nemit kept subject file key(span);",
     );
-    let typed = service.check(&checked).expect("typed projection");
+    check(&service, &checked);
+}
+
+fn check(service: &impl super::interface::TypingServicePort, checked: &CheckedQuery) {
+    let typed = service.check(checked).expect("typed projection");
     assert_eq!(u64::from(typed.steps), 2);
     assert_eq!(
         typed.headings.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
@@ -337,14 +340,14 @@ pub(super) fn missing_input(state: &TypingState<'_>) -> crate::typing::errors::T
 #[test]
 fn statement_typing_contract() {
     use instrumentation::Off;
-    check(&super::factory::new(
+    check_statements(&super::factory::new(
         crate::factory::select(&Off),
         crate::factory::calls(&Off),
         super::concepts::checks::factory::new(&Off),
     ));
 }
 
-fn check(service: &impl super::interface::StatementTypingServicePort) {
+fn check_statements(service: &impl crate::typing_sessions::interface::StatementTypingServicePort) {
     use crate::typing::types::{PreparedTyping, TypingRefusal};
     use crate::{
         lower::types::WrittenText,

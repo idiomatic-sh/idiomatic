@@ -6,12 +6,13 @@ pub(crate) mod constants;
 pub mod errors;
 #[cfg(test)]
 mod errors_test;
-/// Public [`crate::lower::interface::Lower`] trait.
+pub(crate) mod factory;
+/// Public [`crate::lower::interface::LowerServicePort`] trait.
 pub mod interface;
 mod schema;
 #[cfg(test)]
 mod schema_test;
-/// Lowering inputs and `StepNodes` helpers.
+/// `StepNodes` helpers.
 pub mod service;
 #[cfg(test)]
 mod service_test;

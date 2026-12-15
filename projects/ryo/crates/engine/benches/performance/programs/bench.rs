@@ -252,7 +252,7 @@ fn build_split_rule(
 
 /// Lowers and admits one file-local rule from `plan`.
 fn admit_local_rule(
-    lower: &impl ryo_plan::lower::interface::Lower,
+    lower: &impl ryo_plan::lower::interface::LowerServicePort,
     prepare: &BenchPrepare<
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     >,

@@ -5,7 +5,7 @@ use crate::cases::{
     parse_modules, recording_lower_service, sample_kinds, worker_rule,
 };
 use crate::lower::concepts::cse::service::build_wrapper_projection;
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use crate::lower::service::node;
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms};
 use ryo_operators::{

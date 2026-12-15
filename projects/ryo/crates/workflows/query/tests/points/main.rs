@@ -26,10 +26,10 @@ use ryo_operators::{
 };
 use ryo_plan::PartitionService;
 use ryo_plan::PassesService;
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-use ryo_plan::{LowerEnv, LowerParts};
 use ryo_plan::{
-    lower::interface::Lower as _,
+    lower::interface::LowerServicePort as _,
     lower::types::{
         BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
         RelationSource, RuleEmit, RuleId, WorkerRule, WrittenText,
@@ -635,29 +635,6 @@ struct PointsLowerEnv {
     operators: OperatorCatalogService<InnerOff>,
     /// Recorder for merge and normalization.
     instruments: InnerOff,
-}
-
-impl LowerEnv for PointsLowerEnv {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<InnerOff>,
-        ArgumentsService<InnerOff>,
-        OperatorsService<
-            ArgumentsService<InnerOff>,
-            ParsersService<ArgumentsService<InnerOff>, InnerOff>,
-            TextOpsService<
-                ArgumentsService<InnerOff>,
-                ParsersService<ArgumentsService<InnerOff>, InnerOff>,
-                InnerOff,
-            >,
-            InnerOff,
-        >,
-        InnerOff,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
-    type Passes = PassesService<InnerOff>;
-    type Partition = PartitionService<InnerOff>;
-    type Instruments = InnerOff;
 }
 
 impl ryo_plan::lower::interface::MergeSessionsServicePort for PointsLowerEnv {

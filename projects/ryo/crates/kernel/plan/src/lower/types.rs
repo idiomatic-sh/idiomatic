@@ -27,7 +27,7 @@ use crate::lower::concepts::bases::types::{
 use rustc_hash::FxHashSet;
 use ryo_operators::{SharedExpression, SharedItems, SharedRows};
 
-/// What one load hands to [`crate::lower::interface::Lower::lower`].
+/// What one load hands to [`crate::lower::interface::LowerServicePort::lower`].
 #[derive(Clone, Copy, Debug)]
 pub struct LowerRequest<'a> {
     /// One batch per compatible catalog; each lowers once with its producers and observers.
@@ -157,7 +157,7 @@ pub struct DeclaredShape {
 
 pub use super::schema::RuleId;
 
-/// What [`crate::lower::interface::Lower::lower`] returns for one load.
+/// What [`crate::lower::interface::LowerServicePort::lower`] returns for one load.
 #[derive(Clone, Debug)]
 pub struct Plan {
     /// Each relation input, its source, and its schema: input `n` reads `relations[n]`.
@@ -309,7 +309,7 @@ impl AsRef<str> for EmitSubject {
     }
 }
 
-/// A rule that [`crate::lower::interface::Lower::lower`] could not plan.
+/// A rule that [`crate::lower::interface::LowerServicePort::lower`] could not plan.
 #[derive(Clone, Debug)]
 pub struct UnplannedRule {
     /// Original load ordinal.
@@ -318,7 +318,7 @@ pub struct UnplannedRule {
     pub reason: PlanError,
 }
 
-/// Result of [`crate::lower::interface::Lower::judge`] for a valid query.
+/// Result of [`crate::lower::interface::LowerServicePort::judge`] for a valid query.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JudgedQuery {
     /// Typed checked step count (with observations) or runnable lowered step count.
@@ -363,7 +363,7 @@ impl AsRef<StepNodesData> for StepNodes {
 #[derive(Debug, PartialEq, Eq)]
 pub struct MergeKeys(pub(crate) Vec<Option<ryo_table::table::types::NameText<'static>>>);
 
-/// Intermediate owned logical graph built inside [`crate::lower::interface::Lower::logical`]'s frame.
+/// Intermediate owned logical graph built inside [`crate::lower::interface::LowerServicePort::logical`]'s frame.
 #[derive(Debug)]
 pub struct PreparedLogical<'p> {
     /// Declared external inputs in first-seen order.
@@ -407,4 +407,23 @@ impl ProjectedColumns {
     pub fn iter(&self) -> impl Iterator<Item = (&ColumnName, &ColumnName)> {
         self.0.iter()
     }
+}
+
+/// Collaborator bundle passed to [`crate::factory::new`].
+#[derive(Debug)]
+pub struct LowerParts<S, X, K, T, P, R, I> {
+    /// Merge sessions selected by the caller.
+    pub sessions: S,
+    /// Pack expansion seam.
+    pub expand: X,
+    /// Syntax kind check seam.
+    pub kind_check: K,
+    /// Typed query checking seam.
+    pub typing: T,
+    /// Marking passes seam.
+    pub passes: P,
+    /// Partition seam.
+    pub partition: R,
+    /// Measuring adapter.
+    pub instruments: I,
 }

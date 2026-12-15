@@ -3,7 +3,7 @@
 use super::concepts::calls::interface::CallsServicePort;
 use super::concepts::checks::interface::ChecksServicePort;
 use super::concepts::select::interface::SelectServicePort;
-use super::interface::StatementTypingServicePort;
+use crate::typing_sessions::interface::StatementTypingServicePort;
 
 /// Bind the checks for the statement kinds and final output.
 pub(crate) fn new(

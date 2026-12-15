@@ -3,7 +3,7 @@
 use crate::cases::{LogEvent, TestEventLog, lower_service, sample_kinds, single_pack};
 use crate::expansion::service::{bases, calls, emit, emitted, readers};
 use crate::expansion::types::Steps;
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 
 use crate::lower::types::{LowerRequest, RuleEmit};
 use crate::partition::interface::Partition;

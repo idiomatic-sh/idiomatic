@@ -6,7 +6,7 @@ use crate::cases::{
 };
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::LowerRequest;
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::columns::types::{Locality, StepReach};

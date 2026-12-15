@@ -3,12 +3,11 @@ use instrumentation::{Instruments, Off};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
 };
-use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    LowerParts,
+    lower::types::LowerParts,
     lower::types::{
         BindingNumber, BindingSlice, DeclaredShape, RuleId, RuleRole, WorkerRule, WrittenText,
     },
@@ -60,7 +59,7 @@ impl RyoQlSyntaxEnv for BenchSyntaxEnv {
     type Instruments = Off;
 }
 
-/// Production [`LowerEnv`] with zero-cost instrumentation so replay records only program points.
+/// Production merge session with zero-cost instrumentation so replay records only program points.
 pub(crate) struct BenchLowerEnv {
     /// Source of relation descriptions.
     catalog: CatalogService,
@@ -68,25 +67,6 @@ pub(crate) struct BenchLowerEnv {
     operators: OperatorCatalogService<Off>,
     /// Recorder for merge and normalization.
     instruments: Off,
-}
-
-impl LowerEnv for BenchLowerEnv {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<Off>,
-        ArgumentsService<Off>,
-        OperatorsService<
-            ArgumentsService<Off>,
-            ParsersService<ArgumentsService<Off>, Off>,
-            TextOpsService<ArgumentsService<Off>, ParsersService<ArgumentsService<Off>, Off>, Off>,
-            Off,
-        >,
-        Off,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Passes = PassesService<Off>;
-    type Partition = PartitionService<Off>;
-    type Instruments = Off;
 }
 
 impl ryo_plan::lower::interface::MergeSessionsServicePort for BenchLowerEnv {
@@ -103,7 +83,7 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for BenchLowerEnv {
 }
 
 /// Construct the production lowerer with zero-cost instrumentation.
-pub(crate) fn build_lower() -> impl ryo_plan::lower::interface::Lower {
+pub(crate) fn build_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
     ryo_plan::factory::new(LowerParts {
         sessions: BenchLowerEnv {
             catalog: CatalogService,

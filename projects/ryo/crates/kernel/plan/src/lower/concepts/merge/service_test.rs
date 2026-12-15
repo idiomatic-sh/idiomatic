@@ -5,7 +5,7 @@ use crate::cases::{
     sample_kinds, single_pack, worker_rule,
 };
 use crate::expansion::interface::{Expand as _, ExpandRequest};
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use crate::lower::interface::MergeServicePort;
 use crate::lower::service::node;
 use crate::lower::types::SharedPlanData;

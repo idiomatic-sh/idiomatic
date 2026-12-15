@@ -4,7 +4,7 @@
 use core::marker::PhantomData;
 use ryo_plan::{
     lower::errors::PlanError,
-    lower::interface::Lower,
+    lower::interface::LowerServicePort,
     lower::types::{JudgedQuery, LowerRequest, Plan, StepNodes, WorkerRule},
 };
 use ryo_relations::description::types::KindVocabularies;
@@ -85,7 +85,7 @@ impl<T: Check> Check for SharedCheck<T> {
     }
 }
 
-/// Static zero-erasure `Arc` wrapper sharing one constructed [`Lower`] service across loading,
+/// Static zero-erasure `Arc` wrapper sharing one constructed [`LowerServicePort`] service across loading,
 /// binding, validation, and headings resolution.
 #[derive(Debug)]
 pub(crate) struct SharedLower<T>(pub(crate) Arc<T>);
@@ -96,7 +96,7 @@ impl<T> Clone for SharedLower<T> {
     }
 }
 
-impl<T: Lower> Lower for SharedLower<T> {
+impl<T: LowerServicePort> LowerServicePort for SharedLower<T> {
     fn lower(&self, request: LowerRequest<'_>) -> Plan {
         self.0.lower(request)
     }

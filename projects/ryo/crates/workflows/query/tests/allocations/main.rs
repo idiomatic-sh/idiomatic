@@ -25,10 +25,10 @@ use ryo_operators::{
 };
 use ryo_plan::PartitionService;
 use ryo_plan::PassesService;
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-use ryo_plan::{LowerEnv, LowerParts};
 use ryo_plan::{
-    lower::interface::Lower as _,
+    lower::interface::LowerServicePort as _,
     lower::types::{
         BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
         RelationSource, RuleEmit, RuleId, WorkerRule, WrittenText,
@@ -406,29 +406,6 @@ struct AllocLowerEnv {
     instruments: AllocOff,
 }
 
-impl LowerEnv for AllocLowerEnv {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<AllocOff>,
-        ArgumentsService<AllocOff>,
-        OperatorsService<
-            ArgumentsService<AllocOff>,
-            ParsersService<ArgumentsService<AllocOff>, AllocOff>,
-            TextOpsService<
-                ArgumentsService<AllocOff>,
-                ParsersService<ArgumentsService<AllocOff>, AllocOff>,
-                AllocOff,
-            >,
-            AllocOff,
-        >,
-        AllocOff,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<AllocOff>, AllocOff>;
-    type Passes = PassesService<AllocOff>;
-    type Partition = PartitionService<AllocOff>;
-    type Instruments = AllocOff;
-}
-
 impl ryo_plan::lower::interface::MergeSessionsServicePort for AllocLowerEnv {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
@@ -442,7 +419,7 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for AllocLowerEnv {
     }
 }
 
-fn build_alloc_lower() -> impl ryo_plan::lower::interface::Lower {
+fn build_alloc_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
     ryo_plan::factory::new(LowerParts {
         sessions: AllocLowerEnv {
             catalog: CatalogService,

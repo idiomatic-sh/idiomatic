@@ -3,7 +3,7 @@
 use super::constants::ROOT_SOURCE_ID;
 use core::fmt;
 use ryo_language::LanguageConnection;
-use ryo_plan::{lower::errors::PlanError, lower::interface::Lower};
+use ryo_plan::{lower::errors::PlanError, lower::interface::LowerServicePort};
 use ryo_query::outbound::memory::errors::MemoryError;
 use ryo_query::outbound::query_headings::types::Heading;
 use ryo_query::{
@@ -189,7 +189,7 @@ impl<C, L> SdkHeadings<C, L> {
     }
 }
 
-impl<C: Check, L: Lower> QueryHeadingsOutboundPort for SdkHeadings<C, L> {
+impl<C: Check, L: LowerServicePort> QueryHeadingsOutboundPort for SdkHeadings<C, L> {
     fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
         let root_text: &str = query_root(query).into();
         if root_text.trim().is_empty() {

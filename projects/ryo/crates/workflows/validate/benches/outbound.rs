@@ -32,7 +32,7 @@ pub(crate) struct AdapterInput<L> {
     pub(crate) kinds: KindVocabularies,
 }
 
-impl<L: ryo_plan::lower::interface::Lower + 'static> AdapterInput<L> {
+impl<L: ryo_plan::lower::interface::LowerServicePort + 'static> AdapterInput<L> {
     /// Load the requested stage and select the recorded rules.
     pub(crate) fn prepare(
         capture: &Capture,

@@ -15,7 +15,7 @@ use ryo_table::table::{schema::Shape, types::ColumnName};
 use ryo_tree::tree_read::types::Presence;
 
 /// The one plan interface: lower a load's packs, merge a worker's rule plans, judge one query.
-pub trait Lower: Send + Sync {
+pub trait LowerServicePort: Send + Sync {
     /// Lowers each compatible catalog group of a load into one plan per rule.
     fn lower(&self, request: LowerRequest<'_>) -> Plan;
 

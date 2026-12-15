@@ -6,7 +6,7 @@ use crate::cases::{
     recording_lower_service, sample_kinds, single_pack, worker_rule,
 };
 use crate::lower::errors::PlanError;
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort;
 use crate::lower::service::{node, step_nodes};
 use crate::lower::types::{
     BindingNumber, BindingSlice, ContextObservation, LowerRequest, ObservationProducer,
@@ -22,6 +22,49 @@ use ryo_ryoql::{
 };
 use ryo_table::table::types::{CellKind, ColumnName, Count};
 use std::collections::BTreeMap;
+
+#[test]
+fn lower_judge_and_merge_a_single_syntax_selection() {
+    check(&lower_service());
+}
+
+fn check(service: &impl LowerServicePort) {
+    let kinds = sample_kinds();
+    let packs = [single_pack("selection", ALPHA_ROOT_QUERY)];
+    let request = LowerRequest {
+        packs: &packs,
+        hosted: &[],
+        declared: &[],
+        kinds: &kinds,
+    };
+    let plan = service.lower(request);
+    assert_eq!(
+        plan.indices,
+        std::collections::HashMap::from([(RuleOrdinal::from(0_u32), Count::from(0_usize))])
+    );
+    assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
+    let rules = [worker_rule(0, 0, None, BindingSlice::Ordinary)];
+    assert_eq!(
+        service.logical(&plan, &rules, |_, nodes| super::service::step_nodes_map(
+            &nodes
+        )
+        .keys()
+        .copied()
+        .collect::<Vec<_>>()),
+        vec![BindingNumber(Count::from(0_usize))]
+    );
+    let query = check_query(ALPHA_ROOT_QUERY);
+    assert_eq!(
+        service.judge(&query, &kinds).expect("judged select"),
+        crate::lower::types::JudgedQuery {
+            // The runnable plan reads the syntax tree and then projects the selected fields.
+            steps: ryo_operators::StepCount::from(2_u64),
+            headings: ["id", "file", "span"]
+                .map(|name| ColumnName::from(name.to_owned()))
+                .to_vec()
+        }
+    );
+}
 
 #[test]
 fn judge_headings_and_step_counts() {

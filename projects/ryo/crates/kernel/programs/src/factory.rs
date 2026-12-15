@@ -3,7 +3,7 @@ use crate::load::concepts::{admission, assembly, catalog_parse};
 use crate::load::{self, interface::LoadServicePort};
 use instrumentation::Instruments;
 use ryo_operators::Prepare;
-use ryo_plan::lower::interface::Lower;
+use ryo_plan::lower::interface::LowerServicePort;
 use ryo_relations::{catalog::interface::Catalog, terms::interface::Terms};
 use ryo_ryoql::parse::interface::ParseServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -12,7 +12,7 @@ use ryo_symbols::intern::interface::InternServicePort;
 #[must_use = "Use the loader to prepare a group of rules."]
 pub fn new<I>(
     parse: impl ParseServicePort,
-    lower: impl Lower,
+    lower: impl LowerServicePort,
     prepare: impl Prepare + Send,
     terms: impl Terms + Send + Sync,
     catalog: impl Catalog + Send + Sync,

@@ -12,7 +12,7 @@ use ryo_operators::{
     StopsService,
 };
 
-use ryo_plan::lower::service::{LowerEnv, LowerParts};
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
@@ -27,7 +27,7 @@ use ryo_symbols::intern::interface::InternServicePort as Words;
 use ryo_tree::tree_read::types::Presence;
 use std::marker::PhantomData;
 
-/// Production [`LowerEnv`] with zero-cost instrumentation.
+/// Production merge session with zero-cost instrumentation.
 pub(crate) struct BenchLowerEnv {
     /// Source of relation descriptions.
     catalog: CatalogService,
@@ -35,24 +35,6 @@ pub(crate) struct BenchLowerEnv {
     operators: OperatorCatalogService<Off>,
     /// Recorder for merge and normalization.
     instruments: Off,
-}
-impl LowerEnv for BenchLowerEnv {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<Off>,
-        ArgumentsService<Off>,
-        OperatorsService<
-            ArgumentsService<Off>,
-            ParsersService<ArgumentsService<Off>, Off>,
-            TextOpsService<ArgumentsService<Off>, ParsersService<ArgumentsService<Off>, Off>, Off>,
-            Off,
-        >,
-        Off,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Passes = PassesService<Off>;
-    type Partition = PartitionService<Off>;
-    type Instruments = Off;
 }
 
 impl ryo_plan::lower::interface::MergeSessionsServicePort for BenchLowerEnv {
@@ -70,7 +52,7 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for BenchLowerEnv {
 
 /// Keep planning outside the measurement while recording literal preparation on the selected worker.
 pub(crate) struct BenchBindEnv<O, D, L>(PhantomData<(O, D, L)>);
-impl<L: ryo_plan::lower::interface::Lower, O: Words<Instruments = Off>, D: Words> BindEnv
+impl<L: ryo_plan::lower::interface::LowerServicePort, O: Words<Instruments = Off>, D: Words> BindEnv
     for BenchBindEnv<O, D, L>
 {
     type Lower = L;
@@ -81,7 +63,7 @@ impl<L: ryo_plan::lower::interface::Lower, O: Words<Instruments = Off>, D: Words
 }
 
 /// Builds the production lowerer.
-pub(crate) fn build_lower() -> impl ryo_plan::lower::interface::Lower {
+pub(crate) fn build_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
     ryo_plan::factory::new(LowerParts {
         sessions: BenchLowerEnv {
             catalog: CatalogService,

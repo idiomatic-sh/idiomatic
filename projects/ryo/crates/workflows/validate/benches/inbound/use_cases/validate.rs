@@ -11,8 +11,7 @@ use ryo_language::{
     TextCarriage, UnknownName, UnknownReasons, VisitRequest, WalkEngine, WalkError, WalkVocabulary,
 };
 use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::LowerParts;
-use ryo_plan::lower::service::LowerEnv;
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
@@ -112,25 +111,6 @@ pub(crate) struct BenchLowerEnv {
     instruments: Off,
 }
 
-impl LowerEnv for BenchLowerEnv {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<Off>,
-        ArgumentsService<Off>,
-        OperatorsService<
-            ArgumentsService<Off>,
-            ParsersService<ArgumentsService<Off>, Off>,
-            TextOpsService<ArgumentsService<Off>, ParsersService<ArgumentsService<Off>, Off>, Off>,
-            Off,
-        >,
-        Off,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Passes = PassesService<Off>;
-    type Partition = PartitionService<Off>;
-    type Instruments = Off;
-}
-
 impl ryo_plan::lower::interface::MergeSessionsServicePort for BenchLowerEnv {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
@@ -162,7 +142,7 @@ pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
 }
 
 /// Build an uninstrumented production lowerer.
-pub(crate) fn lower_service() -> impl ryo_plan::lower::interface::Lower {
+pub(crate) fn lower_service() -> impl ryo_plan::lower::interface::LowerServicePort {
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     ryo_plan::factory::new(LowerParts {
         sessions: BenchLowerEnv {
@@ -649,8 +629,8 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for RuleAnswers {
     }
 }
 
-impl<I: Instruments + 'static, L: ryo_plan::lower::interface::Lower + 'static> ReplayCase<I, (I, L)>
-    for ValidateReplay<I>
+impl<I: Instruments + 'static, L: ryo_plan::lower::interface::LowerServicePort + 'static>
+    ReplayCase<I, (I, L)> for ValidateReplay<I>
 {
     const OPERATION: OperationId = OperationId::new("validate.validate");
     type Prepared = ValidateInput<I, L>;
@@ -751,8 +731,8 @@ impl<I: Instruments + 'static, L: ryo_plan::lower::interface::Lower + 'static> R
 /// Isolate the first complete validation call, retaining the multi-query workflow separately.
 pub(crate) struct SingleValidationReplay;
 
-impl<L: ryo_plan::lower::interface::Lower + 'static> ReplayCase<RecordingKit, (RecordingKit, L)>
-    for SingleValidationReplay
+impl<L: ryo_plan::lower::interface::LowerServicePort + 'static>
+    ReplayCase<RecordingKit, (RecordingKit, L)> for SingleValidationReplay
 {
     const OPERATION: OperationId = OperationId::new("validate.single");
     type Prepared = ValidateInput<ComponentKit, L>;

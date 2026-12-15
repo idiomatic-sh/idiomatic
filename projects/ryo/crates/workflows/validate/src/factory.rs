@@ -3,7 +3,7 @@
 use crate::inbound::use_cases::validate::{self, interface::ValidateUseCase};
 use instrumentation::Instruments;
 use ryo_language::LanguagePort;
-use ryo_plan::lower::interface::Lower;
+use ryo_plan::lower::interface::LowerServicePort;
 use ryo_ryoql::Check;
 
 /// Validate with the selected checker, planner and language provider.
@@ -16,7 +16,7 @@ use ryo_ryoql::Check;
 #[must_use = "run the constructed validator"]
 pub fn new<I>(
     check: impl Check,
-    lower: impl Lower,
+    lower: impl LowerServicePort,
     language: impl LanguagePort<Instruments = I>,
     kit: I,
 ) -> impl ValidateUseCase + core::fmt::Debug

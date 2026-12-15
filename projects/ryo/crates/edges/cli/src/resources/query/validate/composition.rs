@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use instrumentation::Instruments;
 use ryo_language::LanguagePortService;
 use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::lower::service::{LowerEnv, LowerParts};
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
@@ -55,7 +55,7 @@ impl<I: Instruments> CheckEnv for ValidateCheck<I> {
     type Instruments = I;
 }
 
-/// Static [`LowerEnv`] binding plan lowering collaborators and kit `I`.
+/// Static merge session binding plan lowering collaborators and kit `I`.
 #[derive(Debug)]
 struct ValidateLower<I> {
     /// Source of relation descriptions.
@@ -64,25 +64,6 @@ struct ValidateLower<I> {
     operators: OperatorCatalogService<I>,
     /// Recorder for merge and normalization.
     instruments: I,
-}
-
-impl<I: Instruments> LowerEnv for ValidateLower<I> {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<I>,
-        ArgumentsService<I>,
-        OperatorsService<
-            ArgumentsService<I>,
-            ParsersService<ArgumentsService<I>, I>,
-            TextOpsService<ArgumentsService<I>, ParsersService<ArgumentsService<I>, I>, I>,
-            I,
-        >,
-        I,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<I>, I>;
-    type Passes = PassesService<I>;
-    type Partition = PartitionService<I>;
-    type Instruments = I;
 }
 
 impl<I: Instruments> ryo_plan::lower::interface::MergeSessionsServicePort for ValidateLower<I> {

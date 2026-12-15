@@ -30,7 +30,7 @@ use std::marker::PhantomData;
 pub(crate) struct BenchBindEnv<I, D, P, L>(PhantomData<(I, D, P, L)>);
 
 impl<
-    L: ryo_plan::lower::interface::Lower,
+    L: ryo_plan::lower::interface::LowerServicePort,
     I: Instruments,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     P: ryo_symbols::intern::interface::InternServicePort,

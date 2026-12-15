@@ -23,11 +23,10 @@ use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::prepare::types::StepScope;
 use ryo_operators::run::types::StepCount;
 use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::LowerEnv;
-use ryo_plan::LowerParts;
 use ryo_plan::PartitionService;
 use ryo_plan::PassesService;
 use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::lower::types::{JudgedQuery, PlanLoweringError, UnknownKind};
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_relations::description::types::RelationName;
@@ -109,29 +108,6 @@ struct BddLowerEnv {
     /// Recorder for merge and normalization.
     instruments: BddInstruments,
 }
-impl LowerEnv for BddLowerEnv {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<BddInstruments>,
-        ArgumentsService<BddInstruments>,
-        OperatorsService<
-            ArgumentsService<BddInstruments>,
-            ParsersService<ArgumentsService<BddInstruments>, BddInstruments>,
-            TextOpsService<
-                ArgumentsService<BddInstruments>,
-                ParsersService<ArgumentsService<BddInstruments>, BddInstruments>,
-                BddInstruments,
-            >,
-            BddInstruments,
-        >,
-        BddInstruments,
-    >;
-    type KindCheck =
-        ryo_plan::KindCheckService<CatalogService, CompareService<BddInstruments>, BddInstruments>;
-    type Passes = PassesService<BddInstruments>;
-    type Partition = PartitionService<BddInstruments>;
-    type Instruments = BddInstruments;
-}
 
 impl ryo_plan::lower::interface::MergeSessionsServicePort for BddLowerEnv {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
@@ -178,7 +154,7 @@ fn bdd_check_service() -> CheckService<BddCheckEnv> {
 }
 
 /// Builds a real `LowerService` for multi-fault acceptance scenarios.
-fn bdd_lower_service() -> impl ryo_plan::lower::interface::Lower {
+fn bdd_lower_service() -> impl ryo_plan::lower::interface::LowerServicePort {
     ryo_plan::factory::new(LowerParts {
         sessions: BddLowerEnv {
             catalog: CatalogService,
@@ -306,7 +282,7 @@ struct BddJudge {
     observed: Arc<Mutex<Vec<(CheckedQuery, KindVocabularies)>>>,
 }
 
-impl ryo_plan::lower::interface::Lower for BddJudge {
+impl ryo_plan::lower::interface::LowerServicePort for BddJudge {
     fn logical<T>(
         &self,
         _: &ryo_plan::lower::types::Plan,

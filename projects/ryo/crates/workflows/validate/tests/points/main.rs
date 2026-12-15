@@ -18,15 +18,14 @@ use ryo_language::connection::concepts::language_port::types::{
 use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
 use ryo_operators::run::types::StepCount;
 use ryo_operators::{CompareService, LogicalProgram, OperatorCatalogService};
-use ryo_plan::LowerEnv;
 use ryo_plan::PartitionService;
 use ryo_plan::PassesService;
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::types::{JudgedQuery, UnknownKind};
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    LowerParts,
-    lower::interface::Lower,
+    lower::interface::LowerServicePort,
+    lower::types::LowerParts,
     lower::types::{LowerRequest, Plan, StepNodes, WorkerRule},
 };
 use ryo_relations::{
@@ -149,29 +148,6 @@ struct PointLowerEnv {
     instruments: InnerOff,
 }
 
-impl LowerEnv for PointLowerEnv {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<InnerOff>,
-        ArgumentsService<InnerOff>,
-        OperatorsService<
-            ArgumentsService<InnerOff>,
-            ParsersService<ArgumentsService<InnerOff>, InnerOff>,
-            TextOpsService<
-                ArgumentsService<InnerOff>,
-                ParsersService<ArgumentsService<InnerOff>, InnerOff>,
-                InnerOff,
-            >,
-            InnerOff,
-        >,
-        InnerOff,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
-    type Passes = PassesService<InnerOff>;
-    type Partition = PartitionService<InnerOff>;
-    type Instruments = InnerOff;
-}
-
 impl ryo_plan::lower::interface::MergeSessionsServicePort for PointLowerEnv {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
@@ -229,10 +205,10 @@ impl LanguagePort for PointLanguage {
     }
 }
 
-/// Scripted `ryo_plan::lower::interface::Lower` mock to drive uncompilable and unknown-kind traces directly.
+/// Scripted `ryo_plan::lower::interface::LowerServicePort` mock to drive uncompilable and unknown-kind traces directly.
 struct ScriptedLower(Mutex<VecDeque<Result<JudgedQuery, PlanError>>>);
 
-impl Lower for ScriptedLower {
+impl LowerServicePort for ScriptedLower {
     fn judge(
         &self,
         _query: &CheckedQuery,
@@ -351,7 +327,7 @@ fn point_checker() -> CheckService<PointCheckEnv> {
 }
 
 /// Bind the real planner with its internal clocks disabled for point isolation.
-fn point_lower() -> impl Lower {
+fn point_lower() -> impl LowerServicePort {
     ryo_plan::factory::new(LowerParts {
         sessions: PointLowerEnv {
             catalog: CatalogService,

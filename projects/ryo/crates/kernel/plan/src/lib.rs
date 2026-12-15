@@ -15,8 +15,10 @@ pub mod lower;
 pub mod partition;
 /// Marking passes over expanded steps.
 pub mod passes;
-/// Typed validation run by `Lower::judge`.
+/// Typed validation run by `LowerServicePort::judge`.
 pub mod typing;
+/// Select statement sessions and their shared recorder for typed checking.
+pub mod typing_sessions;
 
 pub use crate::expansion::concepts::arguments::interface::ReadArguments;
 pub use crate::expansion::concepts::arguments::service::ArgumentsService;
@@ -33,6 +35,5 @@ pub use crate::expansion::concepts::text_ops::interface::BuildTextCall;
 pub use crate::expansion::concepts::text_ops::service::TextOpsService;
 pub use crate::expansion::service::ExpansionService;
 pub use crate::kind_check::service::KindCheckService;
-pub use crate::lower::service::{LowerEnv, LowerParts};
 pub use crate::partition::service::PartitionService;
 pub use crate::passes::service::PassesService;

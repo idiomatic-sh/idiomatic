@@ -2,7 +2,7 @@
 
 use crate::cases::{check_query, lower_service, sample_kinds, single_pack};
 use crate::lower::errors::PlanError;
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::LowerRequest;
 use ryo_relations::description::types::KindVocabularies;
 
@@ -115,7 +115,7 @@ fn kind_check_accepts_and_refuses_exact_and_pattern_queries() {
     assert_empty_vocab_behaviour(&service);
 }
 
-fn assert_empty_vocab_behaviour(service: &impl crate::lower::interface::Lower) {
+fn assert_empty_vocab_behaviour(service: &impl crate::lower::interface::LowerServicePort) {
     let empty_kinds = KindVocabularies(Vec::new());
     let empty_query = "let n = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";\nemit n subject \"file\" key(\"span\");";
     let pack = single_pack("empty-vocab", empty_query);

@@ -8,7 +8,7 @@ use crate::lower::concepts::bases::service::{
     BaseInputs, borrow_input, catalog_owned_input, resolve_non_catalog_base,
 };
 use crate::lower::concepts::bases::types::{CatalogBaseInfo, OwnedInput, WorkerBaseLookup};
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::{BindingSlice, LowerRequest};
 use ryo_operators::{PlanInput, RelationInput};
 use ryo_relations::{

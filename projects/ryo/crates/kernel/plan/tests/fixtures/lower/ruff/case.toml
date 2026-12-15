@@ -14,6 +14,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.typing.session" = "src/typing_sessions/service.rs"
 "plan.typing.replace" = "src/typing/concepts/patterns/service.rs"
 "plan.typing.axis" = "src/typing/concepts/graph/service.rs"
 "plan.typing.bounds" = "src/typing/concepts/grouping/service.rs"
@@ -68,6 +69,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.typing.session" = 1
 "plan.typing.replace" = 1
 "plan.typing.axis" = 1
 "plan.typing.bounds" = 1
@@ -463,6 +465,13 @@ point = "plan.typing"
 calls = 2
 counts = { rows_in = 271 }
 
+# Each checked query opens one statement session.
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing_sessions::service::session"
+calls = 2
+counts = {}
+
 [[points]]
 operation = "plan.passes"
 point = "plan.passes.axes"
@@ -652,12 +661,26 @@ point = "plan.typing"
 calls = 3
 counts = { rows_in = 271 }
 
+# Each checked query opens one statement session.
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing_sessions::service::session"
+calls = 3
+counts = {}
+
 # The isolated check uses the typing observation from the original judgment of these exact queries.
 [[points]]
 operation = "plan.typing.check"
 point = "plan.typing"
 calls = 3
 counts = { rows_in = 271 }
+
+# Each checked query opens one statement session.
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing_sessions::service::session"
+calls = 3
+counts = {}
 
 [[points]]
 operation = "plan.passes.semijoins"
@@ -1727,7 +1750,15 @@ point = "ryo_plan::typing::concepts::patterns::service::type_replace"
 calls = 3
 counts = {}
 
+# One direct select with an ordered three-column projection.
+[[points]]
+operation = "plan.typing.session"
+point = "ryo_plan::typing_sessions::service::session"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"plan.typing.session" = ["session-headings", "one-statement-session"]
 "plan.typing.replace" = ["replacement-headings"]
 "plan.typing.axis" = ["axis-headings"]
 "plan.typing.bounds" = ["bounds-headings"]

@@ -7,7 +7,7 @@ use instrumentation::Off;
 use ryo_operators::LogicalProgram;
 use ryo_plan::lower::{
     errors::PlanError,
-    interface::Lower,
+    interface::LowerServicePort,
     types::{JudgedQuery, LowerRequest, Plan, StepNodes, WorkerRule},
 };
 use ryo_relations::description::types::KindVocabularies;
@@ -32,7 +32,7 @@ struct JudgeProbe<'a, L> {
     /// Independent expected vocabulary.
     vocabularies: &'a KindVocabularies,
 }
-impl<L: Lower> Lower for JudgeProbe<'_, L> {
+impl<L: LowerServicePort> LowerServicePort for JudgeProbe<'_, L> {
     fn lower(&self, request: LowerRequest<'_>) -> Plan {
         self.inner.lower(request)
     }
@@ -64,7 +64,7 @@ impl<L: Lower> Lower for JudgeProbe<'_, L> {
 
 /// Replay one real adapter call or the complete recorded batch.
 pub(crate) struct JudgeReplay<const SINGLE: bool = false>;
-impl<const SINGLE: bool, L: Lower + 'static> ReplayCase<RecordingKit, (RecordingKit, L)>
+impl<const SINGLE: bool, L: LowerServicePort + 'static> ReplayCase<RecordingKit, (RecordingKit, L)>
     for JudgeReplay<SINGLE>
 {
     const OPERATION: OperationId = OperationId::new(if SINGLE {

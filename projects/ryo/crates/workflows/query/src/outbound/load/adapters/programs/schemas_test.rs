@@ -15,7 +15,8 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    ExpansionService, KindCheckService, LowerEnv, LowerParts,
+    ExpansionService, KindCheckService,
+    lower::types::LowerParts,
     lower::types::{RuleId, RuleRole, WrittenText},
 };
 use ryo_programs::ProgramSnapshots as _;
@@ -31,7 +32,7 @@ use ryo_relations::{
 use ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new;
 use ryo_ryoql::{QueryText, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService};
 
-/// Concrete test `RyoQlSyntaxEnv` and `LowerEnv` for schema round-trip proofs.
+/// Concrete test `RyoQlSyntaxEnv` and merge session for schema round-trip proofs.
 struct SchemaTestEnv {
     /// Source of relation descriptions.
     catalog: CatalogService,
@@ -54,25 +55,6 @@ impl RyoQlSyntaxEnv for SchemaTestEnv {
         ryo_ryoql::ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Instruments = Off;
-}
-
-impl LowerEnv for SchemaTestEnv {
-    type Expand = ExpansionService<
-        CatalogService,
-        OperatorCatalogService<Off>,
-        ArgumentsService<Off>,
-        OperatorsService<
-            ArgumentsService<Off>,
-            ParsersService<ArgumentsService<Off>, Off>,
-            TextOpsService<ArgumentsService<Off>, ParsersService<ArgumentsService<Off>, Off>, Off>,
-            Off,
-        >,
-        Off,
-    >;
-    type KindCheck = KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Passes = PassesService<Off>;
-    type Partition = PartitionService<Off>;
     type Instruments = Off;
 }
 

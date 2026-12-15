@@ -104,7 +104,7 @@ impl Catalog for ScopeOverrideCatalog {
 struct OverrideBindEnv<D, P, L>(std::marker::PhantomData<(D, P, L)>);
 
 impl<
-    L: ryo_plan::lower::interface::Lower,
+    L: ryo_plan::lower::interface::LowerServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     P: ryo_operators::Prepare + Send,
 > BindEnv for OverrideBindEnv<D, P, L>

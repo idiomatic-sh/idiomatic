@@ -46,10 +46,10 @@ use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
     RunService, StopsService,
 };
-use ryo_plan::lower::service::{LowerEnv, LowerParts};
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{lower::interface::Lower, lower::types::BindingNumber};
+use ryo_plan::{lower::interface::LowerServicePort, lower::types::BindingNumber};
 use ryo_programs::bind::service::BindEnv;
 use ryo_programs::{BindService, BoundPrograms, LoadedRules, Programs};
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
@@ -298,8 +298,11 @@ type SdkCrossFileService<K, Words, Trees, Stores, B, CS, M> =
 #[derive(Debug)]
 pub(super) struct SdkBindEnv<K, Words, L>(PhantomData<(K, Words, L)>);
 
-impl<L: Lower + 'static, K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> BindEnv
-    for SdkBindEnv<K, Words, L>
+impl<
+    L: LowerServicePort + 'static,
+    K: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = K>,
+> BindEnv for SdkBindEnv<K, Words, L>
 {
     type Dictionaries = Words;
     type Lower = SharedLower<L>;
@@ -408,7 +411,7 @@ impl<
     Trees: TreesServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
-    L: Lower + 'static,
+    L: LowerServicePort + 'static,
 > ScanEnv for SdkScanEnv<K, Words, L, Trees, Table, Stores>
 {
     type Dictionaries = Words;
@@ -707,9 +710,24 @@ struct SdkQueryEnv<K, Words, L, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C
     refusal: PhantomData<Rf>,
 }
 
-impl<K, Words, L: Lower + 'static, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
-    PipelineEnv
-    for SdkQueryEnv<K, Words, L, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
+impl<
+    K,
+    Words,
+    L: LowerServicePort + 'static,
+    Trees,
+    Table,
+    Stores,
+    B,
+    S,
+    CS,
+    Co,
+    M,
+    Ld,
+    Pg,
+    C,
+    R,
+    Rf,
+> PipelineEnv for SdkQueryEnv<K, Words, L, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
@@ -769,9 +787,25 @@ struct SdkRowsEnv<K, Words, L, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C,
     memory: PhantomData<Mem>,
 }
 
-impl<K, Words, L: Lower + 'static, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem>
-    RowsEnv
-    for SdkRowsEnv<K, Words, L, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem>
+impl<
+    K,
+    Words,
+    L: LowerServicePort + 'static,
+    Trees,
+    Table,
+    Stores,
+    B,
+    S,
+    CS,
+    Co,
+    M,
+    Ld,
+    Pg,
+    C,
+    R,
+    Rf,
+    Mem,
+> RowsEnv for SdkRowsEnv<K, Words, L, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem>
 where
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
@@ -832,7 +866,7 @@ type SdkScan<K, Words, L, Trees, Table, Stores> =
 pub(crate) struct ComposedParts<
     K,
     Words,
-    L: Lower + 'static,
+    L: LowerServicePort + 'static,
     Trees,
     Table,
     Stores,
@@ -869,7 +903,7 @@ pub(crate) struct ComposedParts<
     kit: K,
 }
 
-impl<K, Words, L: Lower + 'static, Trees, Table, Stores, B, S, CS, M, Ld, Pg, C, R, Rf>
+impl<K, Words, L: LowerServicePort + 'static, Trees, Table, Stores, B, S, CS, M, Ld, Pg, C, R, Rf>
     ComposedParts<
         K,
         Words,
@@ -931,7 +965,7 @@ where
 pub(crate) struct QueryRunParts<
     K,
     Words,
-    L: Lower + 'static,
+    L: LowerServicePort + 'static,
     Trees,
     Table,
     Stores,
@@ -982,7 +1016,7 @@ pub(crate) fn compose<K, Words, L, Trees, Table, Stores, B, S, CS, M, Ports, Out
     parts: QueryRunParts<K, Words, L, Trees, Table, Stores, B, S, CS, M, Ports, Outputs>,
 ) -> ComposedParts<K, Words, L, Trees, Table, Stores, B, S, CS, M, Ports, Outputs>
 where
-    L: Lower + 'static,
+    L: LowerServicePort + 'static,
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
@@ -1125,7 +1159,7 @@ impl<K: Instruments> RunComposer<K> {
     fn build_kernel_services<Words>(
         &self,
         dictionaries: &Words,
-    ) -> KernelServices<impl Lower + use<K, Words>, K, Words>
+    ) -> KernelServices<impl LowerServicePort + use<K, Words>, K, Words>
     where
         Words: ryo_language::Dictionaries<Instruments = K>,
     {
@@ -1236,7 +1270,7 @@ impl<K: Instruments> RunComposer<K> {
         impl PathGlobsOutboundPort + use<K, Words, Trees, L>,
     >
     where
-        L: Lower + 'static,
+        L: LowerServicePort + 'static,
         Words: ryo_language::Dictionaries<Instruments = K>,
     {
         let parse = ryo_ryoql::factory::new(kernels.syntax.clone(), self.kit.clone());
@@ -1483,7 +1517,7 @@ impl<K: Instruments> RunComposer<K> {
 struct RunEntryService<
     K,
     Words,
-    L: Lower + 'static,
+    L: LowerServicePort + 'static,
     Trees,
     Table,
     Stores,
@@ -1547,7 +1581,7 @@ struct RunEntryService<
     kit: K,
 }
 
-impl<K, Words, L: Lower + 'static, Trees, Table, Stores, S, M, D, F, Ld, Pg, C, R, Rf>
+impl<K, Words, L: LowerServicePort + 'static, Trees, Table, Stores, S, M, D, F, Ld, Pg, C, R, Rf>
     RunEntryServicePort
     for RunEntryService<K, Words, L, Trees, Table, Stores, S, M, D, F, Ld, Pg, C, R, Rf>
 where
@@ -1788,7 +1822,7 @@ where
     )
 }
 
-/// Static [`LowerEnv`] binding plan lowering collaborators and kit `K`.
+/// Static merge session binding plan lowering collaborators and kit `K`.
 #[derive(Debug)]
 pub(super) struct SdkLowerEnv<K> {
     /// Source of relation descriptions.
@@ -1797,29 +1831,6 @@ pub(super) struct SdkLowerEnv<K> {
     pub(crate) operators: OperatorCatalogService<K>,
     /// Recorder for merge and normalization.
     pub(crate) instruments: K,
-}
-
-impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<K>,
-        ryo_plan::ArgumentsService<K>,
-        ryo_plan::OperatorsService<
-            ryo_plan::ArgumentsService<K>,
-            ryo_plan::ParsersService<ryo_plan::ArgumentsService<K>, K>,
-            ryo_plan::TextOpsService<
-                ryo_plan::ArgumentsService<K>,
-                ryo_plan::ParsersService<ryo_plan::ArgumentsService<K>, K>,
-                K,
-            >,
-            K,
-        >,
-        K,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<K>, K>;
-    type Passes = PassesService<K>;
-    type Partition = PartitionService<K>;
-    type Instruments = K;
 }
 
 impl<K: Instruments> ryo_plan::lower::interface::MergeSessionsServicePort for SdkLowerEnv<K> {

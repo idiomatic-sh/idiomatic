@@ -60,12 +60,12 @@ use ryo_operators::{
     SelectSource, SelectedColumns, SourceAlias, StepNumber, StepScope, StopsService, TextCarriage,
     WithheldInput,
 };
-use ryo_plan::lower::service::{LowerEnv, LowerParts};
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    lower::interface::Lower as _,
+    lower::interface::LowerServicePort as _,
     lower::types::{
         BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
         RelationSource, RuleEmit, WorkerRule,
@@ -720,24 +720,6 @@ struct ParityLowerEnv {
     /// Recorder for merge and normalization.
     instruments: Off,
 }
-impl LowerEnv for ParityLowerEnv {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<Off>,
-        ArgumentsService<Off>,
-        OperatorsService<
-            ArgumentsService<Off>,
-            ParsersService<ArgumentsService<Off>, Off>,
-            TextOpsService<ArgumentsService<Off>, ParsersService<ArgumentsService<Off>, Off>, Off>,
-            Off,
-        >,
-        Off,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Passes = PassesService<Off>;
-    type Partition = PartitionService<Off>;
-    type Instruments = Off;
-}
 
 impl ryo_plan::lower::interface::MergeSessionsServicePort for ParityLowerEnv {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
@@ -752,7 +734,7 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for ParityLowerEnv {
     }
 }
 
-fn lower_service(instruments: Off) -> impl ryo_plan::lower::interface::Lower {
+fn lower_service(instruments: Off) -> impl ryo_plan::lower::interface::LowerServicePort {
     ryo_plan::factory::new(LowerParts {
         sessions: ParityLowerEnv {
             catalog: CatalogService,
@@ -1821,7 +1803,7 @@ fn catalog_plan_relation(relation: Relation) -> PlanRelation {
 
 struct C3aBindEnv<D, L>(std::marker::PhantomData<fn() -> (D, L)>);
 impl<
-    L: ryo_plan::lower::interface::Lower,
+    L: ryo_plan::lower::interface::LowerServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
 > ryo_programs::BindEnv for C3aBindEnv<D, L>
 {

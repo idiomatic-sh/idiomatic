@@ -25,12 +25,12 @@ use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
-use ryo_plan::lower::service::{LowerEnv, LowerParts};
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    lower::interface::Lower as _,
+    lower::interface::LowerServicePort as _,
     lower::types::{
         BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
         RelationSource, RuleEmit, WorkerRule,
@@ -313,28 +313,6 @@ struct TestLowerEnv {
     /// Recorder for merge and normalization.
     instruments: Recorder,
 }
-impl LowerEnv for TestLowerEnv {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<Recorder>,
-        ArgumentsService<Recorder>,
-        OperatorsService<
-            ArgumentsService<Recorder>,
-            ParsersService<ArgumentsService<Recorder>, Recorder>,
-            TextOpsService<
-                ArgumentsService<Recorder>,
-                ParsersService<ArgumentsService<Recorder>, Recorder>,
-                Recorder,
-            >,
-            Recorder,
-        >,
-        Recorder,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Recorder>, Recorder>;
-    type Passes = PassesService<Recorder>;
-    type Partition = PartitionService<Recorder>;
-    type Instruments = Recorder;
-}
 
 impl ryo_plan::lower::interface::MergeSessionsServicePort for TestLowerEnv {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
@@ -349,7 +327,7 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for TestLowerEnv {
     }
 }
 
-fn build_test_lower(rec: &Recorder) -> impl ryo_plan::lower::interface::Lower + use<> {
+fn build_test_lower(rec: &Recorder) -> impl ryo_plan::lower::interface::LowerServicePort + use<> {
     ryo_plan::factory::new(LowerParts {
         sessions: TestLowerEnv {
             catalog: CatalogService,

@@ -23,9 +23,10 @@ use ryo_operators::{
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
 use ryo_plan::{
-    ArgumentsService, ExpansionService, KindCheckService, LowerEnv, LowerParts, OperatorsService,
-    ParsersService, PartitionService, PassesService, TextOpsService,
-    lower::interface::Lower as _,
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    PartitionService, PassesService, TextOpsService,
+    lower::interface::LowerServicePort as _,
+    lower::types::LowerParts,
     lower::types::{
         BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
         RelationSource, RuleEmit, WorkerRule,
@@ -494,7 +495,7 @@ impl<Trees: FileTrees, I: Instruments, D: Dictionaries<Instruments = I>> CrossFi
     }
 }
 
-/// Zero-cost `LowerEnv` for [`ReplayProgramsLoad`].
+/// Zero-cost merge session for [`ReplayProgramsLoad`].
 struct ReplayLowerEnv {
     /// Source of relation descriptions.
     catalog: CatalogService,
@@ -502,28 +503,6 @@ struct ReplayLowerEnv {
     operators: OperatorCatalogService<InnerOff>,
     /// Recorder for merge and normalization.
     instruments: InnerOff,
-}
-
-/// Argument reader shared by the replay parsers.
-type Arguments = ArgumentsService<InnerOff>;
-/// Parsers selected by the replay composition root.
-type Parsers = ParsersService<Arguments, InnerOff>;
-/// Call lowering assembled from the replay readers.
-type Calls =
-    OperatorsService<Arguments, Parsers, TextOpsService<Arguments, Parsers, InnerOff>, InnerOff>;
-
-impl LowerEnv for ReplayLowerEnv {
-    type Expand = ExpansionService<
-        CatalogService,
-        OperatorCatalogService<InnerOff>,
-        Arguments,
-        Calls,
-        InnerOff,
-    >;
-    type KindCheck = KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
-    type Passes = PassesService<InnerOff>;
-    type Partition = PartitionService<InnerOff>;
-    type Instruments = InnerOff;
 }
 
 impl ryo_plan::lower::interface::MergeSessionsServicePort for ReplayLowerEnv {

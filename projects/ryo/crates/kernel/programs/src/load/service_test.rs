@@ -82,7 +82,7 @@ impl Instruments for EventKit {
 struct RecordingEnv<D, P, L>(std::marker::PhantomData<(D, P, L)>);
 
 impl<
-    L: ryo_plan::lower::interface::Lower,
+    L: ryo_plan::lower::interface::LowerServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = EventKit>,
     P: ryo_operators::Prepare + Send,
 > BindEnv for RecordingEnv<D, P, L>
@@ -96,7 +96,7 @@ impl<
 
 /// Construct a [`LoadServicePort`] wired to `TestEnv` with explicit `lower` and `prepare`.
 fn load_svc(
-    lower: impl ryo_plan::lower::interface::Lower,
+    lower: impl ryo_plan::lower::interface::LowerServicePort,
     prepare: MockPrepare,
 ) -> impl LoadServicePort {
     let parse = ryo_ryoql::factory::new(
@@ -519,7 +519,7 @@ fn multi_rule_pack_preserves_pack_wide_relation_input_on_program_base() {
 struct RealPrepareEnv<D, L>(std::marker::PhantomData<(D, L)>);
 
 impl<
-    L: ryo_plan::lower::interface::Lower,
+    L: ryo_plan::lower::interface::LowerServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
 > BindEnv for RealPrepareEnv<D, L>
 {

@@ -1,4 +1,4 @@
-//! Typed checking run by `Lower::judge`.
+//! Typed checking run by `LowerServicePort::judge`.
 
 pub(crate) mod concepts;
 pub(crate) mod constants;

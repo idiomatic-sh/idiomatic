@@ -55,7 +55,7 @@ impl Prepare for KindWordsPrepare {
 /// Bind environment recording `kind_words`.
 struct KindWordsBindEnv<D, L>(std::marker::PhantomData<(D, L)>);
 impl<
-    L: ryo_plan::lower::interface::Lower,
+    L: ryo_plan::lower::interface::LowerServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
 > BindEnv for KindWordsBindEnv<D, L>
 {
@@ -304,7 +304,7 @@ impl Prepare for CountingPrepare {
 struct CountingBindEnv<D, L>(std::marker::PhantomData<(D, L)>);
 
 impl<
-    L: ryo_plan::lower::interface::Lower,
+    L: ryo_plan::lower::interface::LowerServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
 > BindEnv for CountingBindEnv<D, L>
 {

@@ -11,7 +11,7 @@ use ryo_plan::expansion::{service::calls, types::Steps};
 use ryo_plan::lower::service::step_nodes_map;
 use ryo_plan::{
     lower::errors::PlanError,
-    lower::interface::Lower,
+    lower::interface::LowerServicePort,
     lower::types::{BindingNumber, JudgedQuery, LowerRequest, Plan, StepNodes, WorkerRule},
 };
 use ryo_relations::description::types::KindVocabularies;
@@ -51,7 +51,7 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for LowerExpected {
     }
 }
 
-impl<I, L: Lower + 'static> ReplayCase<I, L> for LowerReplay<I>
+impl<I, L: LowerServicePort + 'static> ReplayCase<I, L> for LowerReplay<I>
 where
     I: Instruments,
 {
@@ -147,7 +147,7 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for LogicalExpected {
     }
 }
 
-impl<I, L: Lower + 'static> ReplayCase<I, L> for LogicalReplay<I>
+impl<I, L: LowerServicePort + 'static> ReplayCase<I, L> for LogicalReplay<I>
 where
     I: Instruments,
 {
@@ -280,7 +280,7 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for JudgeExpected {
     }
 }
 
-impl<T: JudgeTarget, L: Lower + 'static> ReplayCase<ryo_replay::RecordingKit, L>
+impl<T: JudgeTarget, L: LowerServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, L>
     for JudgeReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
@@ -359,7 +359,7 @@ impl<T: JudgeTarget, L: Lower + 'static> ReplayCase<ryo_replay::RecordingKit, L>
     }
 }
 
-/// Measure [`Lower::lower`] per pack across `size` iterations.
+/// Measure [`LowerServicePort::lower`] per pack across `size` iterations.
 pub(crate) fn lower(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let inputs = default_inputs()?;
     let planner = service(Off);
@@ -377,7 +377,7 @@ pub(crate) fn lower(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), Re
     Ok(())
 }
 
-/// Measure [`Lower::logical`] per merge across `size` iterations.
+/// Measure [`LowerServicePort::logical`] per merge across `size` iterations.
 pub(crate) fn logical(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let inputs = default_inputs()?;
     let planner = service(Off);
@@ -404,7 +404,7 @@ pub(crate) fn logical(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), 
     Ok(())
 }
 
-/// Measure [`Lower::judge`] across `size` checked queries.
+/// Measure [`LowerServicePort::judge`] across `size` checked queries.
 pub(crate) fn judge(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let inputs = default_inputs()?;
     let checked = check_queries(&inputs.requests)?;
@@ -445,7 +445,7 @@ pub(crate) fn prepare_primary<L>(
     kit: L,
 ) -> Result<Preparation<LowerInput<L>, PrimaryExpected>, ReplayError>
 where
-    L: Lower,
+    L: LowerServicePort,
 {
     let mut inputs = load_inputs(capture)?;
     inputs.pack.rules.truncate(1);
@@ -477,7 +477,7 @@ pub(crate) fn verify_primary(expected: &PrimaryExpected, actual: &Plan, checks: 
 /// Check every syntax kind in the primary rule against its linked vocabulary.
 pub(crate) struct CheckKindsReplay;
 
-impl<L: Lower + 'static> ReplayCase<ryo_replay::RecordingKit, L> for CheckKindsReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, L> for CheckKindsReplay {
     const OPERATION: OperationId = OperationId::new("plan.check-kinds");
     type Prepared = LowerInput<L>;
     type Expected = PrimaryExpected;
@@ -509,7 +509,7 @@ fn prepare_scan<L>(
     kit: L,
 ) -> Result<Preparation<LowerInput<L>, Vec<String>>, ReplayError>
 where
-    L: Lower,
+    L: LowerServicePort,
 {
     Ok(Preparation {
         prepared: LowerInput {
@@ -523,7 +523,9 @@ where
 /// Unfold one-to-one projections before interning each batch of steps.
 pub(crate) struct BaseProjectionsReplay;
 
-impl<L: Lower + 'static> ReplayCase<ryo_replay::RecordingKit, L> for BaseProjectionsReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, L>
+    for BaseProjectionsReplay
+{
     const OPERATION: OperationId = OperationId::new("plan.unfold");
     type Prepared = LowerInput<L>;
     type Expected = Vec<String>;
@@ -554,7 +556,7 @@ impl<L: Lower + 'static> ReplayCase<ryo_replay::RecordingKit, L> for BaseProject
 /// Intern literals and normalize select aliases for a batch of steps.
 pub(crate) struct StepInternerReplay;
 
-impl<L: Lower + 'static> ReplayCase<ryo_replay::RecordingKit, L> for StepInternerReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, L> for StepInternerReplay {
     const OPERATION: OperationId = OperationId::new("plan.intern");
     type Prepared = LowerInput<L>;
     type Expected = Vec<String>;
@@ -590,7 +592,7 @@ impl<L: Lower + 'static> ReplayCase<ryo_replay::RecordingKit, L> for StepInterne
 /// The unique native id makes the helper projection safe to remove.
 pub(crate) struct BaseKeysReplay;
 
-impl<L: Lower + 'static> ReplayCase<ryo_replay::RecordingKit, L> for BaseKeysReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, L> for BaseKeysReplay {
     const OPERATION: OperationId = OperationId::new("plan.base-keys");
     type Prepared = LowerInput<L>;
     type Expected = Vec<String>;
@@ -634,7 +636,7 @@ fn prepare_logical<L>(
     operation: OperationId,
 ) -> Result<Preparation<LogicalInput<L>, LogicalExpected>, ReplayError>
 where
-    L: Lower,
+    L: LowerServicePort,
 {
     let inputs = load_inputs(capture)?;
     if capture.operation_count(operation)? != 1_u64 {
@@ -662,7 +664,7 @@ where
 /// Price the worker graph merge before assembling the borrowed logical program.
 pub(crate) struct WorkerMergeReplay;
 
-impl<L: Lower + 'static> ReplayCase<ryo_replay::RecordingKit, L> for WorkerMergeReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, L> for WorkerMergeReplay {
     const OPERATION: OperationId = OperationId::new("plan.worker-merge");
     type Prepared = LogicalInput<L>;
     type Expected = LogicalExpected;
@@ -693,7 +695,7 @@ impl<L: Lower + 'static> ReplayCase<ryo_replay::RecordingKit, L> for WorkerMerge
 /// Merge a direct scan with a pair of narrower and aliased scans.
 pub(crate) struct WidenReplay;
 
-impl<L: Lower + 'static> ReplayCase<ryo_replay::RecordingKit, L> for WidenReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, L> for WidenReplay {
     const OPERATION: OperationId = OperationId::new("plan.widen");
     type Prepared = LogicalInput<L>;
     type Expected = Vec<String>;
@@ -743,7 +745,9 @@ impl<L: Lower + 'static> ReplayCase<ryo_replay::RecordingKit, L> for WidenReplay
 /// Normalize one explicitly aliased scan of the captured syntax kind.
 pub(crate) struct NormalizeSelectReplay;
 
-impl<L: Lower + 'static> ReplayCase<ryo_replay::RecordingKit, L> for NormalizeSelectReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, L>
+    for NormalizeSelectReplay
+{
     const OPERATION: OperationId = OperationId::new("plan.normalize-select");
     type Prepared = (LowerInput<L>, Steps);
     // Challenge the normalized answer. The pre-pass graph is supporting evidence.

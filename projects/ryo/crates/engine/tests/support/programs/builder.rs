@@ -8,12 +8,12 @@ use ryo_operators::{
     SelectArguments, SelectSource, SelectedColumns, SharedExpression, SourceAlias, StepNumber,
     StepScope,
 };
-use ryo_plan::lower::service::{LowerEnv, LowerParts};
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    lower::interface::Lower as _,
+    lower::interface::LowerServicePort as _,
     lower::types::{
         BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
         RelationSource, RuleEmit, WorkerRule,
@@ -41,7 +41,7 @@ use ryo_table::table::{
 };
 use std::borrow::Cow;
 
-/// Shared `LowerEnv` + `BindEnv` wired to `I` instrumentation.
+/// Shared merge session + `BindEnv` wired to `I` instrumentation.
 pub(crate) struct BuilderEnv<I> {
     /// Source of relation descriptions.
     catalog: CatalogService,
@@ -49,28 +49,6 @@ pub(crate) struct BuilderEnv<I> {
     operators: OperatorCatalogService<Off>,
     /// Recorder for merge and normalization.
     instruments: I,
-}
-
-impl<I> LowerEnv for BuilderEnv<I>
-where
-    I: Instruments + Clone,
-{
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<Off>,
-        ArgumentsService<I>,
-        OperatorsService<
-            ArgumentsService<I>,
-            ParsersService<ArgumentsService<I>, I>,
-            TextOpsService<ArgumentsService<I>, ParsersService<ArgumentsService<I>, I>, I>,
-            I,
-        >,
-        I,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, I>;
-    type Passes = PassesService<Off>;
-    type Partition = PartitionService<Off>;
-    type Instruments = I;
 }
 
 impl<I> ryo_plan::lower::interface::MergeSessionsServicePort for BuilderEnv<I>
@@ -92,7 +70,7 @@ where
 /// Bind a lowered program with the selected dictionary services.
 pub(crate) struct BindFixture<I, D, O, L>(std::marker::PhantomData<(I, D, O, L)>);
 impl<
-    L: ryo_plan::lower::interface::Lower,
+    L: ryo_plan::lower::interface::LowerServicePort,
     I,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
@@ -108,7 +86,7 @@ where
 }
 
 /// Builds a real `LowerService` with `instruments`.
-pub(crate) fn lower_service<I>(instruments: I) -> impl ryo_plan::lower::interface::Lower
+pub(crate) fn lower_service<I>(instruments: I) -> impl ryo_plan::lower::interface::LowerServicePort
 where
     I: Instruments + Clone,
 {

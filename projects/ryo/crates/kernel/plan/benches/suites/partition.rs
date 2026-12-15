@@ -10,10 +10,9 @@ use crate::suites::lower::{
 use crate::suites::passes::capture_steps;
 use instrumentation::{Instruments, Off};
 use ryo_operators::{CompareService, OperatorCatalogService, RuleOrdinal, StepScope, SubjectScope};
-use ryo_plan::LowerParts;
 use ryo_plan::expansion::types::Steps;
-use ryo_plan::lower::interface::Lower;
-use ryo_plan::lower::service::LowerEnv;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::lower::types::{LowerRequest, Plan};
 use ryo_plan::partition::interface::Partition;
 use ryo_plan::partition::service::PartitionService;
@@ -56,14 +55,6 @@ struct UnpackEnv {
     operators: OperatorCatalogService<Off>,
     /// Recorder for merge and normalization.
     instruments: Off,
-}
-
-impl LowerEnv for UnpackEnv {
-    type Expand = <crate::fixtures::Environment<Off> as LowerEnv>::Expand;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Passes = PassesService<Off>;
-    type Partition = ReplayPartition;
-    type Instruments = Off;
 }
 
 impl ryo_plan::lower::interface::MergeSessionsServicePort for UnpackEnv {
@@ -277,7 +268,7 @@ fn prepare_crossing<L>(
     kit: L,
 ) -> Result<Preparation<LowerInput<L>, Vec<String>>, ReplayError>
 where
-    L: Lower,
+    L: LowerServicePort,
 {
     let inputs = control_inputs(capture, "controls/dependency.ryoql")?;
     Ok(Preparation {
@@ -325,7 +316,7 @@ fn verify_crossing(expected: &[String], actual: &Plan, checks: &mut OracleChecks
 /// Cut a corpus query whose emitted rows feed a project dependency join.
 pub(crate) struct DependencyCutReplay;
 
-impl<L: Lower + 'static> ReplayCase<RecordingKit, L> for DependencyCutReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for DependencyCutReplay {
     const OPERATION: OperationId = OperationId::new("plan.dependency-cut");
     type Prepared = LowerInput<L>;
     type Expected = Vec<String>;
@@ -351,7 +342,7 @@ impl<L: Lower + 'static> ReplayCase<RecordingKit, L> for DependencyCutReplay {
 /// Collect just the columns and key predicates that cross the cut.
 pub(crate) struct ProjectCrossingReplay;
 
-impl<L: Lower + 'static> ReplayCase<RecordingKit, L> for ProjectCrossingReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for ProjectCrossingReplay {
     const OPERATION: OperationId = OperationId::new("plan.project-crossing");
     type Prepared = LowerInput<L>;
     type Expected = Vec<String>;
@@ -377,7 +368,7 @@ impl<L: Lower + 'static> ReplayCase<RecordingKit, L> for ProjectCrossingReplay {
 /// Track the file subject back to the local input.
 pub(crate) struct SubjectColumnsReplay;
 
-impl<L: Lower + 'static> ReplayCase<RecordingKit, L> for SubjectColumnsReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for SubjectColumnsReplay {
     const OPERATION: OperationId = OperationId::new("plan.subject-columns");
     type Prepared = LowerInput<L>;
     type Expected = Vec<String>;
@@ -406,7 +397,7 @@ fn prepare_demand<L>(
     kit: L,
 ) -> Result<Preparation<LowerInput<L>, Vec<String>>, ReplayError>
 where
-    L: Lower,
+    L: LowerServicePort,
 {
     Ok(Preparation {
         prepared: LowerInput {
@@ -453,7 +444,7 @@ fn verify_demand(expected: &[String], actual: &Plan, checks: &mut OracleChecks) 
 /// Prove which parent rows a cross-file join can consume.
 pub(crate) struct KeyedDemandReplay;
 
-impl<L: Lower + 'static> ReplayCase<RecordingKit, L> for KeyedDemandReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for KeyedDemandReplay {
     const OPERATION: OperationId = OperationId::new("plan.keyed-demand");
     type Prepared = LowerInput<L>;
     type Expected = Vec<String>;
@@ -479,7 +470,7 @@ impl<L: Lower + 'static> ReplayCase<RecordingKit, L> for KeyedDemandReplay {
 /// Trace the file-local source of a projected node identifier.
 pub(crate) struct NodeOriginReplay;
 
-impl<L: Lower + 'static> ReplayCase<RecordingKit, L> for NodeOriginReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for NodeOriginReplay {
     const OPERATION: OperationId = OperationId::new("plan.node-origin");
     type Prepared = LowerInput<L>;
     type Expected = Vec<String>;
@@ -505,7 +496,7 @@ impl<L: Lower + 'static> ReplayCase<RecordingKit, L> for NodeOriginReplay {
 /// Price one rewrite of a local predicate in a cross-file join.
 pub(crate) struct FilterReplay;
 
-impl<L: Lower + 'static> ReplayCase<RecordingKit, L> for FilterReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for FilterReplay {
     const OPERATION: OperationId = OperationId::new("plan.pushdown");
     type Prepared = LowerInput<L>;
     type Expected = Vec<String>;
@@ -561,7 +552,7 @@ impl<L: Lower + 'static> ReplayCase<RecordingKit, L> for FilterReplay {
 /// Resolve the held catalog relation for a file-keyed project join.
 pub(crate) struct SliceReplay;
 
-impl<L: Lower + 'static> ReplayCase<RecordingKit, L> for SliceReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for SliceReplay {
     const OPERATION: OperationId = OperationId::new("plan.project-relations");
     type Prepared = LowerInput<L>;
     type Expected = Vec<String>;
@@ -726,7 +717,7 @@ impl ReplayCase<RecordingKit> for EscapedClassReplay {
 /// Cut the primary rule into per-file and cross-file work.
 pub(crate) struct PartitionRuleReplay;
 
-impl<L: Lower + 'static> ReplayCase<RecordingKit, L> for PartitionRuleReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for PartitionRuleReplay {
     const OPERATION: OperationId = OperationId::new("plan.partition-rule");
     type Prepared = LowerInput<L>;
     type Expected = PrimaryExpected;
@@ -752,7 +743,7 @@ impl<L: Lower + 'static> ReplayCase<RecordingKit, L> for PartitionRuleReplay {
 /// Classify ordinary step locality and convert it to worker scopes.
 pub(crate) struct ClassifyScopesReplay;
 
-impl<L: Lower + 'static> ReplayCase<RecordingKit, L> for ClassifyScopesReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for ClassifyScopesReplay {
     const OPERATION: OperationId = OperationId::new("plan.classify-scopes");
     type Prepared = LowerInput<L>;
     type Expected = PrimaryExpected;
@@ -778,7 +769,7 @@ impl<L: Lower + 'static> ReplayCase<RecordingKit, L> for ClassifyScopesReplay {
 /// Determine the cut and the dependencies that cross the file boundary.
 pub(crate) struct RuleCutReplay;
 
-impl<L: Lower + 'static> ReplayCase<RecordingKit, L> for RuleCutReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for RuleCutReplay {
     const OPERATION: OperationId = OperationId::new("plan.rule-cut");
     type Prepared = LowerInput<L>;
     type Expected = PrimaryExpected;

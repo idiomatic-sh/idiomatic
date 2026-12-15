@@ -1,17 +1,24 @@
 //! Compose typing and lowering sessions borrowing the caller's recorder.
 
+use crate::expansion::interface::Expand;
+use crate::kind_check::interface::KindCheck;
 use crate::lower::concepts::{canonical, merge};
 use crate::lower::interface::CanonicalServicePort;
 use crate::lower::interface::MergeServicePort;
-use crate::lower::service::{LowerEnv, LowerParts};
+use crate::lower::interface::{LowerServicePort, MergeSessionsServicePort};
+use crate::lower::types::LowerParts;
+use crate::partition::interface::Partition;
+use crate::passes::interface::Passes;
+use crate::typing::interface::TypingServicePort;
+
 use crate::typing;
 use crate::typing::concepts::calls::interface::CallsServicePort;
 use crate::typing::concepts::select::interface::SelectServicePort;
 use crate::typing::concepts::{
     calls, checks, conditions, graph, grouping, patterns, reshape, resolve, select,
 };
-use crate::typing::interface::{StatementTypingServicePort, TypingSessionsServicePort};
 use crate::typing::service::TypingService;
+use crate::typing_sessions::interface::{StatementTypingServicePort, TypingSessionsServicePort};
 use instrumentation::Instruments;
 use ryo_relations::catalog::interface::ResolveCatalog;
 use ryo_relations::description::interface::DescribeColumns;
@@ -39,17 +46,26 @@ where
 {
     /// Bind catalog lookup, vocabulary checks and statement sessions.
     #[must_use = "The typing service must be used to validate a query."]
-    pub fn typing(self) -> impl typing::interface::Typing {
+    pub fn typing(self) -> impl TypingServicePort {
         let (catalog, description, terms, sessions) = self.inputs;
         TypingService::new(catalog, description, terms, sessions)
     }
 }
 
-impl<E: LowerEnv, T: typing::interface::Typing> Planner<LowerParts<E, T>> {
+impl<S, X, K, T, P, R, I> Planner<LowerParts<S, X, K, T, P, R, I>>
+where
+    S: MergeSessionsServicePort,
+    X: Expand,
+    K: KindCheck,
+    T: TypingServicePort,
+    P: Passes,
+    R: Partition,
+    I: Instruments,
+{
     /// Bind the selected lowering graph.
     #[must_use = "Use the planner to lower or judge a query."]
-    pub fn lower(self) -> impl crate::lower::interface::Lower {
-        crate::lower::service::LowerService::new(self.inputs)
+    pub fn lower(self) -> impl LowerServicePort {
+        crate::lower::factory::new(self.inputs)
     }
 }
 
@@ -80,29 +96,17 @@ impl<I: Instruments> Planner<I> {
     /// Bind statement sessions to the selected recorder before constructing a type checker.
     #[must_use = "Pass the chosen sessions into the typing service."]
     pub fn sessions(self) -> impl TypingSessionsServicePort<Instruments = I> {
-        TypingSessionsService(self.inputs)
+        crate::typing_sessions::factory::new(self.inputs, statements)
     }
 }
 
-/// Use the standard RyoQL statement checks with the supplied recorder.
-#[derive(Debug)]
-struct TypingSessionsService<I>(I);
-
-impl<I: Instruments> TypingSessionsServicePort for TypingSessionsService<I> {
-    type Instruments = I;
-
-    fn instruments(&self) -> &Self::Instruments {
-        &self.0
-    }
-
-    fn session(&self) -> impl StatementTypingServicePort {
-        let instruments = self.instruments();
-        typing::factory::new(
-            select(instruments),
-            calls(instruments),
-            checks::factory::new(instruments),
-        )
-    }
+/// Bind a statement graph borrowing the recorder selected for this session.
+pub(crate) fn statements(instruments: &impl Instruments) -> impl StatementTypingServicePort {
+    typing::factory::new(
+        select(instruments),
+        calls(instruments),
+        checks::factory::new(instruments),
+    )
 }
 
 /// Bind select source resolution and condition typing to the same recorder.

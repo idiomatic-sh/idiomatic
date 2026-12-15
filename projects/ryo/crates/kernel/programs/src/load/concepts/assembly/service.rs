@@ -1,4 +1,4 @@
-//! Lower compatible packs, classify their rules and assemble a shared prepared program.
+//! LowerServicePort compatible packs, classify their rules and assemble a shared prepared program.
 
 use super::interface::AssemblyServicePort;
 use super::types::{
@@ -22,7 +22,7 @@ use ryo_operators::{
 use ryo_plan::lower::types::DeclaredShape;
 use ryo_plan::{
     lower::errors::PlanError,
-    lower::interface::Lower,
+    lower::interface::LowerServicePort,
     lower::types::{
         BindingNumber, BindingSlice, LowerRequest, Plan, PlanEmit, RelationSource, RuleEmit,
         StepNodes,
@@ -131,7 +131,7 @@ pub(super) struct AssemblyService<L, P, T, D, A, I> {
     instruments: I,
 }
 impl<
-    L: Lower,
+    L: LowerServicePort,
     P: Prepare + Send,
     T: Terms + Send + Sync,
     D: Dictionaries<Instruments = I>,
@@ -430,7 +430,7 @@ impl<
     }
 }
 impl<
-    L: Lower,
+    L: LowerServicePort,
     P: Prepare + Send,
     T: Terms + Send + Sync,
     D: Dictionaries<Instruments = I>,

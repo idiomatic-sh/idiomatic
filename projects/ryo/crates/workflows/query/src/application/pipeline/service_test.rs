@@ -72,7 +72,7 @@ use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, PrepareService,
     RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
-use ryo_plan::lower::service::{LowerEnv, LowerParts};
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
@@ -601,28 +601,6 @@ struct MatrixLowerEnv {
     /// Recorder for merge and normalization.
     instruments: Recorder,
 }
-impl LowerEnv for MatrixLowerEnv {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<Recorder>,
-        ArgumentsService<Recorder>,
-        OperatorsService<
-            ArgumentsService<Recorder>,
-            ParsersService<ArgumentsService<Recorder>, Recorder>,
-            TextOpsService<
-                ArgumentsService<Recorder>,
-                ParsersService<ArgumentsService<Recorder>, Recorder>,
-                Recorder,
-            >,
-            Recorder,
-        >,
-        Recorder,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Recorder>, Recorder>;
-    type Passes = PassesService<Recorder>;
-    type Partition = PartitionService<Recorder>;
-    type Instruments = Recorder;
-}
 
 impl ryo_plan::lower::interface::MergeSessionsServicePort for MatrixLowerEnv {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
@@ -644,7 +622,7 @@ struct MatrixLoad {
 
 fn load_matrix_group(
     group: &LoadGroup<'_>,
-    lower: &impl ryo_plan::lower::interface::Lower,
+    lower: &impl ryo_plan::lower::interface::LowerServicePort,
     prepare: &impl ryo_operators::Prepare,
 ) -> LoadedRules {
     let dict_service = ryo_symbols::factory::new(instrumentation::Off);

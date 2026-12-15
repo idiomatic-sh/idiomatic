@@ -3,7 +3,7 @@
 use crate::outbound::corpus::memory::InnerOff;
 use instrumentation::Instruments;
 use ryo_operators::{CompareService, KernelsService, OperatorCatalogService, PrepareService};
-use ryo_plan::lower::service::{LowerEnv, LowerParts};
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
@@ -52,7 +52,7 @@ impl RyoQlSyntaxEnv for ReplaySyntaxEnv {
     type Instruments = InnerOff;
 }
 
-/// Real `LowerEnv` for the captured program loader.
+/// Real merge session for the captured program loader.
 struct ReplayLoadLowerEnv {
     /// Source of relation descriptions.
     catalog: CatalogService,
@@ -60,28 +60,6 @@ struct ReplayLoadLowerEnv {
     operators: OperatorCatalogService<InnerOff>,
     /// Recorder for merge and normalization.
     instruments: InnerOff,
-}
-impl LowerEnv for ReplayLoadLowerEnv {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<InnerOff>,
-        ArgumentsService<InnerOff>,
-        OperatorsService<
-            ArgumentsService<InnerOff>,
-            ParsersService<ArgumentsService<InnerOff>, InnerOff>,
-            TextOpsService<
-                ArgumentsService<InnerOff>,
-                ParsersService<ArgumentsService<InnerOff>, InnerOff>,
-                InnerOff,
-            >,
-            InnerOff,
-        >,
-        InnerOff,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
-    type Passes = PassesService<InnerOff>;
-    type Partition = PartitionService<InnerOff>;
-    type Instruments = InnerOff;
 }
 
 impl ryo_plan::lower::interface::MergeSessionsServicePort for ReplayLoadLowerEnv {

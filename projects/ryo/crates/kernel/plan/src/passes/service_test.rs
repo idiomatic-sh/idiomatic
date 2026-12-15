@@ -5,7 +5,7 @@ use crate::cases::{
 };
 use crate::expansion::service::{calls, emit, emitted, readers, shape};
 use crate::expansion::types::Steps;
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 
 use crate::lower::types::{LowerRequest, PackPrograms, RuleEmit, RuleRole};
 use crate::partition::service::PartitionService;
@@ -17,7 +17,7 @@ use ryo_operators::{CountMark, OperatorCall, ProbeMark, RuleOrdinal, StepNumber}
 use ryo_tree::tree_read::types::Presence;
 use std::sync::{Arc, Mutex};
 
-/// No-op [`Passes`] fixture verifying `LowerEnv::Passes` swaps cleanly.
+/// No-op [`Passes`] fixture verifying the chosen passes service swaps cleanly.
 struct NoopPasses;
 
 impl Passes for NoopPasses {

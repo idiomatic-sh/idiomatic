@@ -28,7 +28,7 @@ use ryo_language::{
     WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::lower::service::LowerParts;
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;

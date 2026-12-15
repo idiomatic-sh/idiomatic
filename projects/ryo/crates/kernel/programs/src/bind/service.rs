@@ -24,7 +24,7 @@ use crate::load::types::{
 use instrumentation::Instruments;
 use ryo_operators::{PlanNodeId, Prepare, PreparedProgram, RelationInput, RuleOrdinal, StepNumber};
 use ryo_plan::{
-    lower::interface::Lower,
+    lower::interface::LowerServicePort,
     lower::types::{BindingNumber, StepNodes, WorkerRule},
     partition::types::RuleCut,
 };
@@ -37,7 +37,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// Collaborator environment injected into [`BindService`].
 pub trait BindEnv: Send + Sync {
     /// Plan's logical merger for combining surviving bindings into one shared graph.
-    type Lower: Lower;
+    type Lower: LowerServicePort;
     /// Operators' prepare, which compiles the merged graph once for all workers.
     type Prepare: Prepare + Send;
     /// Relations' catalog for scope, tree reading, and fact form lookup.

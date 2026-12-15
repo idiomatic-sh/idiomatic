@@ -5,7 +5,7 @@ use crate::fixtures::{
     plan_service, standard_merge,
 };
 use crate::recorder::{Event, EventLog, IsolatedRecorder};
-use ryo_plan::{lower::interface::Lower as _, lower::types::LowerRequest};
+use ryo_plan::{lower::interface::LowerServicePort as _, lower::types::LowerRequest};
 use std::collections::BTreeSet;
 
 /// Expected nested point for merge.
@@ -158,11 +158,11 @@ fn assert_recorded_plan_events(events: &[Event]) {
 }
 
 use ryo_plan::factory::new;
-use ryo_plan::typing::interface::{StatementTypingServicePort, TypingSessionsServicePort};
 use ryo_plan::typing::types::{PreparedTyping, TypingRefusal};
+use ryo_plan::typing_sessions::interface::{StatementTypingServicePort, TypingSessionsServicePort};
 use ryo_plan::{
     typing::errors::TypingError,
-    typing::interface::Typing as _,
+    typing::interface::TypingServicePort as _,
     typing::types::{LocatedFault, TypedQuery},
 };
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
@@ -253,6 +253,17 @@ fn caller_selects_the_statement_session_and_its_recorder() {
         }
     );
     assert_eq!(standard_log.events(), events);
+    assert_eq!(alternate_log.events(), events);
+
+    // A refusal in the alternate session cannot affect a later standard query.
+    let repeated = standard
+        .check(&query)
+        .expect("the original session still accepts");
+    assert_eq!(repeated, typed);
+    assert_eq!(
+        standard_log.events(),
+        [events.as_slice(), events.as_slice()].concat()
+    );
     assert_eq!(alternate_log.events(), events);
 }
 
@@ -353,7 +364,7 @@ fn caller_selects_merge_implementation_and_normalization_recorder() {
 }
 
 fn check_merge(
-    service: &impl ryo_plan::lower::interface::Lower,
+    service: &impl ryo_plan::lower::interface::LowerServicePort,
     pack: &ryo_plan::lower::types::PackPrograms,
 ) {
     let plan = service.lower(LowerRequest {

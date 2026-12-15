@@ -5,8 +5,7 @@ use ryo_operators::{
     OperatorLookup, OperatorName, OptionalColumn, PlanConstant, PlanNumber, WholeNumber,
 };
 use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::LowerParts;
-use ryo_plan::lower::service::LowerEnv;
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
@@ -92,7 +91,15 @@ type FixtureExpansion<I> = ryo_plan::ExpansionService<
     I,
 >;
 
-/// Concrete [`LowerEnv`] wiring real domain collaborators over `I`.
+/// The pack, both roots, and their linked modules are prepared before timing.
+pub(crate) struct PackInput<I: Instruments> {
+    /// Public expansion service with the selected recorder.
+    pub(crate) expander: FixtureExpansion<I>,
+    /// Corpus declarations and compiled modules.
+    pub(crate) inputs: crate::suites::kind_check::CorpusInputs,
+}
+
+/// Concrete merge session wiring real domain collaborators over `I`.
 pub(crate) struct Environment<I> {
     /// Source of relation descriptions.
     catalog: CatalogService,
@@ -100,17 +107,6 @@ pub(crate) struct Environment<I> {
     operators: OperatorCatalogService<Off>,
     /// Recorder for merge and normalization.
     instruments: I,
-}
-
-impl<I> LowerEnv for Environment<I>
-where
-    I: Instruments,
-{
-    type Expand = FixtureExpansion<I>;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, I>;
-    type Passes = PassesService<I>;
-    type Partition = PartitionService<I>;
-    type Instruments = I;
 }
 
 impl<I> ryo_plan::lower::interface::MergeSessionsServicePort for Environment<I>
@@ -130,7 +126,7 @@ where
 }
 
 /// Construct the production lowerer over the supplied measuring kit.
-pub(crate) fn service<I>(kit: I) -> impl ryo_plan::lower::interface::Lower
+pub(crate) fn service<I>(kit: I) -> impl ryo_plan::lower::interface::LowerServicePort
 where
     I: Instruments,
 {

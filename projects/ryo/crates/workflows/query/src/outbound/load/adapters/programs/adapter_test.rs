@@ -32,7 +32,8 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    ExpansionService, KindCheckService, LowerEnv, LowerParts,
+    ExpansionService, KindCheckService,
+    lower::types::LowerParts,
     lower::types::{RuleId, RuleRole, WrittenText},
 };
 use ryo_programs::ProgramSnapshots as _;
@@ -100,7 +101,7 @@ impl LoadServicePort for MockLoad {
     }
 }
 
-/// Concrete `RyoQlSyntaxEnv` and `LowerEnv` for real-loader adapter cache tests.
+/// Concrete `RyoQlSyntaxEnv` and merge session for real-loader adapter cache tests.
 struct RealTestEnv {
     /// Source of relation descriptions.
     catalog: CatalogService,
@@ -123,25 +124,6 @@ impl RyoQlSyntaxEnv for RealTestEnv {
         ryo_ryoql::ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Instruments = Off;
-}
-
-impl LowerEnv for RealTestEnv {
-    type Expand = ExpansionService<
-        CatalogService,
-        OperatorCatalogService<Off>,
-        ArgumentsService<Off>,
-        OperatorsService<
-            ArgumentsService<Off>,
-            ParsersService<ArgumentsService<Off>, Off>,
-            TextOpsService<ArgumentsService<Off>, ParsersService<ArgumentsService<Off>, Off>, Off>,
-            Off,
-        >,
-        Off,
-    >;
-    type KindCheck = KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Passes = PassesService<Off>;
-    type Partition = PartitionService<Off>;
     type Instruments = Off;
 }
 

@@ -1,7 +1,7 @@
 //! Shared unit-test helpers and local collaborator fixtures for `ryo_plan`.
 
 use crate::lower::interface::CanonicalServicePort;
-use crate::lower::service::{LowerEnv, LowerParts};
+use crate::lower::types::LowerParts;
 use crate::lower::types::{
     BaseAlias, BindingNumber, BindingSlice, GivenBase, PackPrograms, PackRule, RuleContext, RuleId,
     RuleRole, WorkerRule, WrittenText,
@@ -47,7 +47,7 @@ pub(crate) const NORMALIZE_SELECT: &str =
     "ryo_plan::lower::concepts::canonical::service::normalize_select";
 
 /// Components selected for one planner, shared across all its merge sessions.
-struct PlannerFixture<I, N, P, R> {
+struct PlannerFixture<I, N> {
     /// Source of relation descriptions.
     catalog: CatalogService,
     /// Operators available for logical merging.
@@ -56,30 +56,12 @@ struct PlannerFixture<I, N, P, R> {
     instruments: I,
     /// Normalization service bound at fixture construction.
     normalization: N,
-    /// The pass and partition services are stored on the lowerer.
-    phases: std::marker::PhantomData<(P, R)>,
 }
 
-impl<I, N, P, R> LowerEnv for PlannerFixture<I, N, P, R>
+impl<I, N> crate::lower::interface::MergeSessionsServicePort for PlannerFixture<I, N>
 where
     I: Instruments,
     N: CanonicalServicePort + Clone + Send + Sync,
-    P: crate::passes::interface::Passes,
-    R: crate::partition::interface::Partition,
-{
-    type Expand = FixtureExpansion<I>;
-    type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, I>;
-    type Passes = P;
-    type Partition = R;
-    type Instruments = I;
-}
-
-impl<I, N, P, R> crate::lower::interface::MergeSessionsServicePort for PlannerFixture<I, N, P, R>
-where
-    I: Instruments,
-    N: CanonicalServicePort + Clone + Send + Sync,
-    P: crate::passes::interface::Passes,
-    R: crate::partition::interface::Partition,
 {
     fn merge(&self) -> impl crate::lower::interface::MergeServicePort {
         crate::factory::new((
@@ -205,7 +187,7 @@ pub(crate) fn lower_with<I, N, P, R>(
     normalization: N,
     passes: P,
     partition: R,
-) -> impl crate::lower::interface::Lower
+) -> impl crate::lower::interface::LowerServicePort
 where
     I: Instruments,
     N: CanonicalServicePort + Clone + Send + Sync,
@@ -214,12 +196,11 @@ where
 {
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     crate::factory::new(LowerParts {
-        sessions: PlannerFixture::<I, N, P, R> {
+        sessions: PlannerFixture {
             catalog: CatalogService,
             operators: operators.clone(),
             instruments: kit.clone(),
             normalization,
-            phases: std::marker::PhantomData,
         },
         expand: expansion(CatalogService, operators, kit.clone()),
         kind_check: crate::KindCheckService::new(
@@ -242,7 +223,7 @@ where
 }
 
 /// Build a lowerer with real lower-layer services and `Off` instrumentation.
-pub(crate) fn lower_service() -> impl crate::lower::interface::Lower {
+pub(crate) fn lower_service() -> impl crate::lower::interface::LowerServicePort {
     lower_with(
         Off,
         crate::factory::new(&Off).canonical(),
@@ -252,7 +233,9 @@ pub(crate) fn lower_service() -> impl crate::lower::interface::Lower {
 }
 
 /// Build a lowerer recording all plan events into `log`.
-pub(crate) fn recording_lower_service(log: &TestEventLog) -> impl crate::lower::interface::Lower {
+pub(crate) fn recording_lower_service(
+    log: &TestEventLog,
+) -> impl crate::lower::interface::LowerServicePort {
     lower_with(
         log.clone(),
         crate::factory::new(log).canonical(),

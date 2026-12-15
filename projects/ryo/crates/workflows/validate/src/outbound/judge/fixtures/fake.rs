@@ -5,13 +5,12 @@ use crate::outbound::check::fixtures::fake::{
     CallLog, CallStep, NoopInstruments, real_check_service,
 };
 use ryo_operators::{CompareService, OperatorCatalogService, OperatorFault, StepCount, StepNumber};
-use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    LowerParts,
     lower::errors::PlanError,
+    lower::types::LowerParts,
     lower::types::{JudgedQuery, PlanLoweringError, UnknownKind, WrittenText},
 };
 use ryo_relations::{
@@ -43,33 +42,6 @@ pub(crate) struct ContractLowerEnv {
     instruments: NoopInstruments,
 }
 
-impl LowerEnv for ContractLowerEnv {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<NoopInstruments>,
-        ArgumentsService<NoopInstruments>,
-        OperatorsService<
-            ArgumentsService<NoopInstruments>,
-            ParsersService<ArgumentsService<NoopInstruments>, NoopInstruments>,
-            TextOpsService<
-                ArgumentsService<NoopInstruments>,
-                ParsersService<ArgumentsService<NoopInstruments>, NoopInstruments>,
-                NoopInstruments,
-            >,
-            NoopInstruments,
-        >,
-        NoopInstruments,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<
-        CatalogService,
-        CompareService<NoopInstruments>,
-        NoopInstruments,
-    >;
-    type Passes = PassesService<NoopInstruments>;
-    type Partition = PartitionService<NoopInstruments>;
-    type Instruments = NoopInstruments;
-}
-
 impl ryo_plan::lower::interface::MergeSessionsServicePort for ContractLowerEnv {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
@@ -84,7 +56,7 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for ContractLowerEnv {
 }
 
 /// Builds a real plan lowering service for adapter contract proofs.
-pub(crate) fn real_lower_service() -> impl ryo_plan::lower::interface::Lower {
+pub(crate) fn real_lower_service() -> impl ryo_plan::lower::interface::LowerServicePort {
     ryo_plan::factory::new(LowerParts {
         sessions: ContractLowerEnv {
             catalog: CatalogService,

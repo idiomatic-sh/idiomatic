@@ -10,7 +10,7 @@ use ryo_language::{LanguagePortService, Languages};
 use ryo_operators::{
     CompareService, OperatorCatalog as _, OperatorCatalogService, OperatorName, OperatorWord,
 };
-use ryo_plan::lower::service::{LowerEnv, LowerParts};
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_relations::catalog::service::CatalogReader;
@@ -191,7 +191,7 @@ pub(in crate::resources::query) fn build_operator_word(
     OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InstrumentsOff).word(name)
 }
 
-/// Static [`LowerEnv`] binding plan lowering collaborators and kit `K`.
+/// Static merge session binding plan lowering collaborators and kit `K`.
 #[derive(Debug)]
 struct SdkLowerEnv<K> {
     /// Source of relation descriptions.
@@ -200,29 +200,6 @@ struct SdkLowerEnv<K> {
     pub(crate) operators: OperatorCatalogService<K>,
     /// Recorder for merge and normalization.
     pub(crate) instruments: K,
-}
-
-impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<K>,
-        ryo_plan::ArgumentsService<K>,
-        ryo_plan::OperatorsService<
-            ryo_plan::ArgumentsService<K>,
-            ryo_plan::ParsersService<ryo_plan::ArgumentsService<K>, K>,
-            ryo_plan::TextOpsService<
-                ryo_plan::ArgumentsService<K>,
-                ryo_plan::ParsersService<ryo_plan::ArgumentsService<K>, K>,
-                K,
-            >,
-            K,
-        >,
-        K,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<K>, K>;
-    type Passes = PassesService<K>;
-    type Partition = PartitionService<K>;
-    type Instruments = K;
 }
 
 impl<K: Instruments> ryo_plan::lower::interface::MergeSessionsServicePort for SdkLowerEnv<K> {

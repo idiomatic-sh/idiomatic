@@ -28,7 +28,7 @@ use std::sync::Arc;
 struct RealBindEnv<D, L>(std::marker::PhantomData<(D, L)>);
 
 impl<
-    L: ryo_plan::lower::interface::Lower,
+    L: ryo_plan::lower::interface::LowerServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
 > BindEnv for RealBindEnv<D, L>
 {
@@ -45,7 +45,7 @@ fn real_services() -> (
     BindService<
         RealBindEnv<
             impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-            impl ryo_plan::lower::interface::Lower,
+            impl ryo_plan::lower::interface::LowerServicePort,
         >,
     >,
 ) {

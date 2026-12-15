@@ -9,13 +9,14 @@ use ryo_operators::{
 };
 use ryo_plan::expansion::service::calls;
 use ryo_plan::expansion::types::Steps;
-use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::interface::Partition;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::partition::types::PartitionedRule;
 use ryo_plan::passes::interface::Passes;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{LowerParts, lower::interface::Lower as _, lower::types::LowerRequest};
+use ryo_plan::{
+    lower::interface::LowerServicePort as _, lower::types::LowerParts, lower::types::LowerRequest,
+};
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::hint::black_box;
@@ -78,14 +79,6 @@ struct CaptureEnv {
     operators: OperatorCatalogService<Off>,
     /// Recorder for merge and normalization.
     instruments: Off,
-}
-
-impl LowerEnv for CaptureEnv {
-    type Expand = <crate::fixtures::Environment<Off> as LowerEnv>::Expand;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Passes = CapturePasses;
-    type Partition = CapturePartition;
-    type Instruments = Off;
 }
 
 impl ryo_plan::lower::interface::MergeSessionsServicePort for CaptureEnv {

@@ -6,11 +6,12 @@ use crate::typing::concepts::checks::interface::ChecksServicePort;
 use crate::typing::concepts::resolve::service::{find_step, step_identity};
 use crate::typing::concepts::select::interface::SelectServicePort;
 use crate::typing::errors::TypingError;
-use crate::typing::interface::{StatementTypingServicePort, Typing, TypingSessionsServicePort};
+use crate::typing::interface::TypingServicePort;
 use crate::typing::types::{
     ClosedWordSet, LocatedFault, NativeEdges, PreparedTyping, TypedQuery, TypedStep, TypingRefusal,
     TypingState,
 };
+use crate::typing_sessions::interface::{StatementTypingServicePort, TypingSessionsServicePort};
 use instrumentation::{Instruments as _, MeasurementCount};
 use ryo_operators::{StepCount, StepScope};
 use ryo_relations::catalog::interface::ResolveCatalog;
@@ -88,7 +89,7 @@ impl From<LocatedFault> for CheckError {
     }
 }
 
-/// Concrete [`Typing`] service backed by injected collaborators and `Instruments`.
+/// Concrete [`TypingServicePort`] service backed by injected collaborators and `Instruments`.
 #[derive(Debug)]
 pub(crate) struct TypingService<C, D, T, S> {
     /// Built-in relation catalog.
@@ -303,7 +304,7 @@ impl<S: SelectServicePort, C: CallsServicePort, H: ChecksServicePort> StatementT
     }
 }
 
-impl<C, D, T, S> Typing for TypingService<C, D, T, S>
+impl<C, D, T, S> TypingServicePort for TypingService<C, D, T, S>
 where
     C: ResolveCatalog + Send + Sync,
     D: DescribeColumns + Send + Sync,

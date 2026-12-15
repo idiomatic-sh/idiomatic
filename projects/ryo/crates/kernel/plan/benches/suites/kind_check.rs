@@ -5,7 +5,7 @@ use instrumentation::{Instruments, Off};
 use ryo_operators::RuleOrdinal;
 use ryo_plan::{
     lower::errors::PlanError,
-    lower::interface::Lower,
+    lower::interface::LowerServicePort,
     lower::types::{
         DeclaredShape, LowerRequest, PackPrograms, PackRule, Plan, RuleContext, RuleId, RuleRole,
         WrittenText,
@@ -255,7 +255,7 @@ pub(crate) fn expected_lines(capture: &Capture, prefix: &str) -> Result<Vec<Stri
     Ok(lines)
 }
 
-/// Replay case verifying known and unknown syntax kind verdicts through [`Lower::lower`].
+/// Replay case verifying known and unknown syntax kind verdicts through [`LowerServicePort::lower`].
 pub(crate) struct KindCheckReplay<I>(PhantomData<I>);
 
 /// Prepared state for [`KindCheckReplay`].
@@ -268,7 +268,7 @@ pub(crate) struct KindCheckInput<L> {
     empty_kinds: KindVocabularies,
 }
 
-impl<I, L: Lower + 'static> ReplayCase<I, L> for KindCheckReplay<I>
+impl<I, L: LowerServicePort + 'static> ReplayCase<I, L> for KindCheckReplay<I>
 where
     I: Instruments,
 {
@@ -340,7 +340,7 @@ where
 /// Identify the first unsatisfied word of the primary rule with no linked vocabulary.
 pub(crate) struct UnknownKindReplay;
 
-impl<L: Lower + 'static> ReplayCase<ryo_replay::RecordingKit, L> for UnknownKindReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, L> for UnknownKindReplay {
     const OPERATION: OperationId = OperationId::new("plan.unknown-kind");
     type Prepared = (L, CorpusInputs);
     type Expected = Vec<String>;

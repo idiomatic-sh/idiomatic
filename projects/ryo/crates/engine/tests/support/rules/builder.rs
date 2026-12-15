@@ -10,7 +10,7 @@ use ryo_operators::{
     StepScope, SubjectScope,
 };
 use ryo_plan::{
-    lower::interface::Lower as _,
+    lower::interface::LowerServicePort as _,
     lower::types::{
         BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
         RuleEmit, WorkerRule,

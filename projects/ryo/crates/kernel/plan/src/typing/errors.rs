@@ -1,4 +1,4 @@
-//! Typed refusal errors produced by `Lower::judge` and converted into `ryo_ryoql::CheckError`.
+//! Typed refusal errors produced by `LowerServicePort::judge` and converted into `ryo_ryoql::CheckError`.
 
 use crate::lower::types::WrittenText;
 use ryo_ryoql::{QueryOrigin, QuerySpan};

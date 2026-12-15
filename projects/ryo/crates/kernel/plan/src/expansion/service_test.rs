@@ -3,7 +3,7 @@
 use crate::cases::{
     check_query, lower_service, pack_rule, parse_modules, sample_kinds, single_pack,
 };
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::{LowerRequest, PackPrograms, RuleContext, RuleId, WrittenText};
 use crate::{ArgKeyRef, GivenArgPresence, GivenArgs, lower::types::PlanLoweringError};
 use instrumentation::Instruments as _;

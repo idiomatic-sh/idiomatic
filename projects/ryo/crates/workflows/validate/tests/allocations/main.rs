@@ -16,10 +16,9 @@ use ryo_language::connection::concepts::language_port::types::{
 };
 use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
 use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::LowerEnv;
-use ryo_plan::LowerParts;
 use ryo_plan::PartitionService;
 use ryo_plan::PassesService;
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_relations::description::types::{
     HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation,
@@ -103,29 +102,6 @@ struct AllocLowerEnv {
     operators: OperatorCatalogService<AllocOff>,
     /// Recorder for merge and normalization.
     instruments: AllocOff,
-}
-
-impl LowerEnv for AllocLowerEnv {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<AllocOff>,
-        ArgumentsService<AllocOff>,
-        OperatorsService<
-            ArgumentsService<AllocOff>,
-            ParsersService<ArgumentsService<AllocOff>, AllocOff>,
-            TextOpsService<
-                ArgumentsService<AllocOff>,
-                ParsersService<ArgumentsService<AllocOff>, AllocOff>,
-                AllocOff,
-            >,
-            AllocOff,
-        >,
-        AllocOff,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<AllocOff>, AllocOff>;
-    type Passes = PassesService<AllocOff>;
-    type Partition = PartitionService<AllocOff>;
-    type Instruments = AllocOff;
 }
 
 impl ryo_plan::lower::interface::MergeSessionsServicePort for AllocLowerEnv {
@@ -264,7 +240,7 @@ fn measure_batch(validator: &impl ValidateUseCase, batch: &[ValidateRequest]) ->
     }
 }
 
-fn build_alloc_lower() -> impl ryo_plan::lower::interface::Lower {
+fn build_alloc_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
     ryo_plan::factory::new(LowerParts {
         sessions: AllocLowerEnv {
             catalog: CatalogService,

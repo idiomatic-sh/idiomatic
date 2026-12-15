@@ -4,7 +4,7 @@ use crate::cases::{
     lower_service, pack_rule, parse_modules, sample_kinds, single_pack, worker_rule,
 };
 use crate::lower::errors::PlanError;
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use crate::lower::service::{node, step_nodes};
 use crate::lower::types::{
     BaseAlias, BindingNumber, BindingSlice, ContextObservation, ContextValue, EmitSubject,

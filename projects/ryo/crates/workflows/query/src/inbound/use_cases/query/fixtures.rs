@@ -45,7 +45,7 @@ use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, PrepareService,
     RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
-use ryo_plan::lower::service::{LowerEnv, LowerParts};
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
@@ -479,29 +479,6 @@ struct FixtureLowerEnv {
     instruments: Recorder,
 }
 
-impl LowerEnv for FixtureLowerEnv {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<Recorder>,
-        ArgumentsService<Recorder>,
-        OperatorsService<
-            ArgumentsService<Recorder>,
-            ParsersService<ArgumentsService<Recorder>, Recorder>,
-            TextOpsService<
-                ArgumentsService<Recorder>,
-                ParsersService<ArgumentsService<Recorder>, Recorder>,
-                Recorder,
-            >,
-            Recorder,
-        >,
-        Recorder,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Recorder>, Recorder>;
-    type Passes = PassesService<Recorder>;
-    type Partition = PartitionService<Recorder>;
-    type Instruments = Recorder;
-}
-
 impl ryo_plan::lower::interface::MergeSessionsServicePort for FixtureLowerEnv {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
@@ -563,7 +540,7 @@ fn fixture_admitted_entry(rule: RuleOrdinal, plan: ryo_operators::PreparedProgra
 /// Loads one fixture rule group into [`LoadedRules`] via `LowerService::logical` + `PrepareService`.
 fn load_one_fixture_group(
     group: &crate::outbound::load::types::LoadGroup<'_>,
-    lower: &impl ryo_plan::lower::interface::Lower,
+    lower: &impl ryo_plan::lower::interface::LowerServicePort,
     prepare: &impl ryo_operators::Prepare,
 ) -> LoadedRules {
     let dictionary_service = ryo_symbols::factory::new(instrumentation::Off);

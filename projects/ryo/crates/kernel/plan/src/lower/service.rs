@@ -17,8 +17,9 @@ use crate::lower::concepts::split::service::{
 };
 use crate::lower::constants::{PlanCount, PlanOutcome, PlanPoint};
 use crate::lower::errors::PlanError;
-use crate::lower::interface::Lower;
 use crate::lower::interface::MergeServicePort as _;
+use crate::lower::interface::{LowerServicePort, MergeSessionsServicePort};
+use crate::lower::types::LowerParts;
 use crate::lower::types::PreparedLogical;
 use crate::lower::types::SharedPlanData;
 use crate::lower::types::SplitRuleSteps;
@@ -30,7 +31,7 @@ use crate::partition::concepts::pushdown::service::CutFilters;
 use crate::partition::interface::Partition;
 use crate::partition::types::PartitionedRuleData;
 use crate::passes::interface::Passes;
-use crate::typing::interface::Typing;
+use crate::typing::interface::TypingServicePort;
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_operators::{LogicalProgram, PlanInput, PlanNodeId, RelationInput, StepNumber};
@@ -40,7 +41,11 @@ use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, HashMap};
 
 /// Collaborator environment required to construct a lowerer.
-pub trait LowerEnv: crate::lower::interface::MergeSessionsServicePort {
+pub(super) trait LowerEnv: Send + Sync {
+    /// Selected logical merge sessions.
+    type Sessions: MergeSessionsServicePort;
+    /// Selected query checker.
+    type Typing: TypingServicePort;
     /// Pack expansion seam.
     type Expand: Expand;
     /// Syntax kind check seam.
@@ -53,24 +58,35 @@ pub trait LowerEnv: crate::lower::interface::MergeSessionsServicePort {
     type Instruments: Instruments;
 }
 
-/// Collaborator bundle passed to [`crate::factory::new`].
-#[derive(Debug)]
-pub struct LowerParts<E: LowerEnv, Checker: Typing> {
-    /// Merge sessions selected by the caller.
-    pub sessions: E,
-    /// Pack expansion seam.
-    pub expand: E::Expand,
-    /// Syntax kind check seam.
-    pub kind_check: E::KindCheck,
-    /// Typed query checking seam.
-    pub typing: Checker,
-    /// Marking passes seam.
-    pub passes: E::Passes,
-    /// Partition seam.
-    pub partition: E::Partition,
-    /// Measuring adapter.
-    pub instruments: E::Instruments,
+impl<S, X, K, T, P, R, I> LowerEnv for LowerParts<S, X, K, T, P, R, I>
+where
+    S: MergeSessionsServicePort,
+    X: Expand,
+    K: KindCheck,
+    T: TypingServicePort,
+    P: Passes,
+    R: Partition,
+    I: Instruments,
+{
+    type Sessions = S;
+    type Expand = X;
+    type KindCheck = K;
+    type Typing = T;
+    type Passes = P;
+    type Partition = R;
+    type Instruments = I;
 }
+
+/// The same collaborator bundle projected through the service's environment.
+type BoundParts<E> = LowerParts<
+    <E as LowerEnv>::Sessions,
+    <E as LowerEnv>::Expand,
+    <E as LowerEnv>::KindCheck,
+    <E as LowerEnv>::Typing,
+    <E as LowerEnv>::Passes,
+    <E as LowerEnv>::Partition,
+    <E as LowerEnv>::Instruments,
+>;
 
 /// Borrowed context passed to [`LowerService::finish_pack_rules`].
 #[derive(Clone, Copy)]
@@ -89,10 +105,10 @@ struct PackFinishInput<'a> {
     skip_observing: ryo_tree::tree_read::types::Presence,
 }
 
-/// Concrete [`Lower`] service holding its injected collaborators.
-pub(crate) struct LowerService<E: LowerEnv, Checker: Typing> {
+/// Concrete [`LowerServicePort`] service holding its injected collaborators.
+pub(super) struct LowerService<E: LowerEnv> {
     /// Collaborators and merge sessions bound at the composition root.
-    parts: LowerParts<E, Checker>,
+    parts: BoundParts<E>,
     /// Push file-local filters before partitioning.
     cut_filters: CutFilters<E::Instruments>,
     /// Count the distinct dependencies of each emitted result.
@@ -101,10 +117,10 @@ pub(crate) struct LowerService<E: LowerEnv, Checker: Typing> {
     query_packs: QueryPacks<E::Instruments>,
 }
 
-impl<E, Checker: Typing> std::fmt::Debug for LowerService<E, Checker>
+impl<E> std::fmt::Debug for LowerService<E>
 where
     E: LowerEnv,
-    LowerParts<E, Checker>: std::fmt::Debug,
+    BoundParts<E>: std::fmt::Debug,
     E::Instruments: std::fmt::Debug,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -117,15 +133,31 @@ where
     }
 }
 
-impl<E: LowerEnv, Checker: Typing> LowerService<E, Checker> {
+impl<E: LowerEnv> LowerService<E> {
     /// Construct the plan service from its injected collaborators.
     #[must_use = "Constructing LowerService has no effect unless the service is used."]
-    pub(crate) fn new(parts: LowerParts<E, Checker>) -> Self {
+    pub(super) fn new(
+        sessions: E::Sessions,
+        expand: E::Expand,
+        kind_check: E::KindCheck,
+        typing: E::Typing,
+        passes: E::Passes,
+        partition: E::Partition,
+        instruments: E::Instruments,
+    ) -> Self {
         Self {
-            cut_filters: CutFilters::new(parts.instruments.clone()),
-            reachability: StepReachability::new(parts.instruments.clone()),
-            query_packs: QueryPacks::new(parts.instruments.clone()),
-            parts,
+            cut_filters: CutFilters::new(instruments.clone()),
+            reachability: StepReachability::new(instruments.clone()),
+            query_packs: QueryPacks::new(instruments.clone()),
+            parts: LowerParts {
+                sessions,
+                expand,
+                kind_check,
+                typing,
+                passes,
+                partition,
+                instruments,
+            },
         }
     }
 
@@ -291,7 +323,7 @@ impl<E: LowerEnv, Checker: Typing> LowerService<E, Checker> {
     }
 }
 
-impl<E: LowerEnv, Checker: Typing> Lower for LowerService<E, Checker> {
+impl<E: LowerEnv> LowerServicePort for LowerService<E> {
     fn lower(&self, request: LowerRequest<'_>) -> Plan {
         let lower_start = self.parts.instruments.enter(PlanPoint::Lower.into());
         let mut plan = Plan {

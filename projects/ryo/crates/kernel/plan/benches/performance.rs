@@ -245,6 +245,10 @@ fn replay_passes_and_typing(
     suite.run_corpus_matrix::<suites::expansion::TextCallsReplay>(subject_dir)?;
     suite.run_corpus_matrix::<suites::expansion::ConstantRowsReplay>(subject_dir)?;
     suite.run_corpus_matrix::<suites::expansion::FragmentScopesReplay>(subject_dir)?;
+    suite.run_corpus_matrix_with::<suites::typing_sessions::StatementSessionReplay, _>(
+        subject_dir,
+        |kit| suites::typing_sessions::observed_checker(&kit),
+    )?;
     suite.run_corpus_matrix_with::<suites::typing::SelectTypesReplay, _>(subject_dir, |kit| {
         suites::typing::typing_service(
             kit.at_point("ryo_plan::typing::concepts::select::service::type_select"),

@@ -7,7 +7,7 @@ use instrumentation::Off;
 use ryo_operators::LogicalProgram;
 use ryo_plan::lower::{
     errors::PlanError,
-    interface::Lower,
+    interface::LowerServicePort,
     types::{JudgedQuery, LowerRequest, Plan, StepNodes, WorkerRule},
 };
 use ryo_relations::description::types::KindVocabularies;
@@ -30,7 +30,7 @@ struct LocateProbe<L> {
     /// Captured kind used for the location check.
     word: KindWord,
 }
-impl<L: Lower> Lower for LocateProbe<L> {
+impl<L: LowerServicePort> LowerServicePort for LocateProbe<L> {
     fn lower(&self, request: LowerRequest<'_>) -> Plan {
         self.inner.lower(request)
     }
@@ -52,7 +52,7 @@ impl<L: Lower> Lower for LocateProbe<L> {
 
 /// Replay one real adapter call or the complete recorded batch.
 pub(crate) struct CheckReplay<const SINGLE: bool = false>;
-impl<const SINGLE: bool, L: Lower + 'static> ReplayCase<RecordingKit, (RecordingKit, L)>
+impl<const SINGLE: bool, L: LowerServicePort + 'static> ReplayCase<RecordingKit, (RecordingKit, L)>
     for CheckReplay<SINGLE>
 {
     const OPERATION: OperationId = OperationId::new(if SINGLE {

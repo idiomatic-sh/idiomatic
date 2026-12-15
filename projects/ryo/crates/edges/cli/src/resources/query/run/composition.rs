@@ -22,8 +22,8 @@ use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RunService,
     StopsService,
 };
-use ryo_plan::lower::interface::Lower;
-use ryo_plan::lower::service::{LowerEnv, LowerParts};
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_programs::BindService;
@@ -197,7 +197,7 @@ impl<I: Instruments> CheckEnv for CliCheck<I> {
     type Instruments = I;
 }
 
-/// Static [`LowerEnv`] binding plan lowering collaborators and kit `I`.
+/// Static merge session binding plan lowering collaborators and kit `I`.
 #[derive(Debug)]
 pub(crate) struct CliLower<I> {
     /// Source of relation descriptions.
@@ -206,25 +206,6 @@ pub(crate) struct CliLower<I> {
     operators: OperatorCatalogService<I>,
     /// Recorder for merge and normalization.
     instruments: I,
-}
-
-impl<I: Instruments> LowerEnv for CliLower<I> {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<I>,
-        ArgumentsService<I>,
-        OperatorsService<
-            ArgumentsService<I>,
-            ParsersService<ArgumentsService<I>, I>,
-            TextOpsService<ArgumentsService<I>, ParsersService<ArgumentsService<I>, I>, I>,
-            I,
-        >,
-        I,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<I>, I>;
-    type Passes = PassesService<I>;
-    type Partition = PartitionService<I>;
-    type Instruments = I;
 }
 
 impl<I: Instruments> ryo_plan::lower::interface::MergeSessionsServicePort for CliLower<I> {
@@ -244,8 +225,11 @@ impl<I: Instruments> ryo_plan::lower::interface::MergeSessionsServicePort for Cl
 #[derive(Debug)]
 pub(crate) struct CliBind<I, Words, L>(WorkerTypes<(I, Words, L)>);
 
-impl<L: Lower + 'static, I: Instruments, Words: ryo_language::Dictionaries<Instruments = I>> BindEnv
-    for CliBind<I, Words, L>
+impl<
+    L: LowerServicePort + 'static,
+    I: Instruments,
+    Words: ryo_language::Dictionaries<Instruments = I>,
+> BindEnv for CliBind<I, Words, L>
 {
     type Dictionaries = Words;
     type Lower = SharedLower<L>;
@@ -305,7 +289,7 @@ impl<
     Trees: TreesServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
-    L: Lower + 'static,
+    L: LowerServicePort + 'static,
 > ScanEnv for CliScanEnv<I, Words, L, Trees, Table, Stores>
 {
     type Dictionaries = Words;
@@ -407,8 +391,24 @@ struct CliRowsEnv<I, Words, L, Trees, Table, Stores, B, S, Sp, Co, Ld, Pg, C, R,
     memory: PhantomData<fn() -> Mem>,
 }
 
-impl<I, Words, L: Lower + 'static, Trees, Table, Stores, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem>
-    RowsEnv for CliRowsEnv<I, Words, L, Trees, Table, Stores, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem>
+impl<
+    I,
+    Words,
+    L: LowerServicePort + 'static,
+    Trees,
+    Table,
+    Stores,
+    B,
+    S,
+    Sp,
+    Co,
+    Ld,
+    Pg,
+    C,
+    R,
+    Rf,
+    Mem,
+> RowsEnv for CliRowsEnv<I, Words, L, Trees, Table, Stores, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem>
 where
     I: Instruments,
     Words: ryo_language::Dictionaries<Instruments = I>,
@@ -507,7 +507,7 @@ fn build_scan<I, Words, L, Trees, Table, Stores>(
     registered: &crate::languages::Registered<I, Words, Trees>,
 ) -> ScanService<CliScanEnv<I, Words, L, Trees, Table, Stores>>
 where
-    L: Lower + 'static,
+    L: LowerServicePort + 'static,
     I: Instruments,
     Words: ryo_language::Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
@@ -611,7 +611,7 @@ where
 fn build_query_tools<I, Words>(
     kit: &I,
     dictionaries: &Words,
-) -> QueryTools<I, Words, impl Lower + use<I, Words>>
+) -> QueryTools<I, Words, impl LowerServicePort + use<I, Words>>
 where
     I: Instruments,
     Words: ryo_language::Dictionaries<Instruments = I>,
