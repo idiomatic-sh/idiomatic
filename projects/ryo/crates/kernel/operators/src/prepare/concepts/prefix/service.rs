@@ -22,9 +22,7 @@ use crate::prepare::concepts::prefix_expand::service::{
 };
 use crate::prepare::concepts::prefix_fields::service::{field_always, field_is_always};
 use crate::prepare::concepts::prefix_joins::{interface::PairCompilation, schema::PairSelectCtx};
-use crate::prepare::concepts::prefix_patterns::service::{
-    compile_multi_reg_select, edges_source_chain,
-};
+use crate::prepare::concepts::prefix_patterns::service::edges_source_chain;
 use crate::prepare::concepts::prefix_predicates::interface::KindBinding;
 use crate::prepare::concepts::prefix_predicates::service::{
     and_expr, compile_scalar, condition_needs, extract_kinds,
@@ -34,7 +32,7 @@ use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
 use crate::steps::types::RelationInput;
-use ryo_symbols::lookup::{interface::LookupServicePort as _, types::TextLookup};
+
 use ryo_table::{CellWord, ColumnNumber, Shape};
 use ryo_tree::Presence;
 
@@ -247,6 +245,7 @@ fn compile_single_node_select(
 
 /// Resolve the input chain for a single-source `Select` step and compile it.
 fn compile_select_bound(
+    owner: &impl crate::prepare::concepts::prefix_patterns::interface::PatternBinding,
     bound: &BoundNode,
     selection: &Selection,
     chains: &[Option<ChainState>],
@@ -280,7 +279,7 @@ fn compile_select_bound(
                 .source_shapes
                 .first()
                 .and_then(|shape| edges_source_chain(*rel, columns, shape))?;
-            compile_multi_reg_select(&base, selection, symbols, compiler)
+            owner.compile_multi_reg_select(&base, selection, symbols, compiler)
         }
         (Some(Producer::Node(src_id)), _) => {
             let prev = chains.get(plan_index(*src_id).0).and_then(Option::as_ref)?;
@@ -289,7 +288,7 @@ fn compile_select_bound(
             {
                 return Some(single);
             }
-            compile_multi_reg_select(prev, selection, symbols, compiler)
+            owner.compile_multi_reg_select(prev, selection, symbols, compiler)
         }
         _ => None,
     }
@@ -321,6 +320,7 @@ fn compile_base_step(bound: &BoundNode) -> Option<ChainState> {
 
 /// Compile a single-source `Select` on an existing [`ChainState`].
 fn compile_select_chain(
+    owner: &impl crate::prepare::concepts::prefix_patterns::interface::PatternBinding,
     prev: &ChainState,
     selection: &Selection,
     symbols: &ryo_symbols::intern::types::Dictionary,
@@ -331,7 +331,7 @@ fn compile_select_chain(
     {
         return Some(single);
     }
-    compile_multi_reg_select(prev, selection, symbols, compiler)
+    owner.compile_multi_reg_select(prev, selection, symbols, compiler)
 }
 
 /// Box a single-chain step result.
@@ -379,11 +379,13 @@ fn compile_select_step(
                 selection,
                 symbols,
                 compiler,
-                compile_select_chain,
+                |prev, selection, symbols, compiler| {
+                    compile_select_chain(owner, prev, selection, symbols, compiler)
+                },
             )
             .map(StepResult::Union);
         }
-        compile_select_bound(bound, selection, chains, symbols, compiler).map(single_step)
+        compile_select_bound(owner, bound, selection, chains, symbols, compiler).map(single_step)
     } else if args.sources.len() == 2 && bound.producers.len() == 2 {
         owner
             .compile_select_pair(context, symbols, compiler)
@@ -645,13 +647,7 @@ fn register_chain_matcher(
 
 /// Compile all eligible per-file single-node, multi-hop, and union syntax prefix DAGs in `graph`.
 fn build_program(
-    owner: &(
-         impl PrefixDispatch
-         + UnionRegistration
-         + KindBinding
-         + PairCompilation
-         + crate::compare::concepts::binding::interface::LiteralBinding
-     ),
+    owner: &(impl PrefixDispatch + UnionRegistration + KindBinding + PairCompilation + PrefixExpansion),
     graph: &BoundGraph,
     kind_words: &[CellWord],
     symbols: &ryo_symbols::intern::types::Dictionary,
@@ -676,15 +672,7 @@ fn build_program(
     let mut node_to_binding: Vec<Option<PrefixNodeBinding>> = vec![None; count];
     let mut node_to_matcher: Vec<Option<PrefixMatcherId>> = vec![None; count];
 
-    let empty_word = match owner.literals().find(symbols, [].as_slice().into()) {
-        TextLookup::Found(id) => Some(LiteralWord(u64::from(u32::from(id)))),
-        TextLookup::Missing => None,
-    };
-    let mut compiler = PrefixCompiler {
-        empty_word,
-        ..PrefixCompiler::default()
-    };
-
+    let mut compiler = PrefixCompiler::default();
     for (idx, bound) in graph.nodes.iter().enumerate() {
         let Some(step) = compile_bound_step(
             owner,

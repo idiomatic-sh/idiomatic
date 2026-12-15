@@ -191,8 +191,6 @@ pub(crate) enum KindConstraint {
 /// Temporary compiler builder holding deduplicated predicates, constant texts, and matchers during `prepare`.
 #[derive(Default)]
 pub(crate) struct PrefixCompiler {
-    /// The ordinary ID of the empty spelling in this plan's immutable dictionary.
-    pub empty_word: Option<LiteralWord>,
     /// Deduplicated byte predicates.
     pub predicates: Vec<BytePredicate>,
     /// Predicate key -> dense [`PrefixPredicateId`].
