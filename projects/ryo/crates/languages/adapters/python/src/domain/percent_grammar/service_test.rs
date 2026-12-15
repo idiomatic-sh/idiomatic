@@ -1,6 +1,5 @@
 //! Percent grammar cases on decoded strings.
 use super::interface::PercentGrammarServicePort;
-use super::types::Failure;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::format_syntax::types::{
     FormatArgument, FormatCharacter, FormatErrorKind, FormatFieldOrdinal, FormatFieldValue,
@@ -36,7 +35,12 @@ fn check(service: &impl PercentGrammarServicePort) {
         }))
     );
 }
-const CASES: &[Case<FormatInput<'static>, PositionalConsumption, Failure>] = &[
+
+type Input = FormatInput<'static>;
+type Value = PositionalConsumption;
+type Failure = super::types::Failure;
+
+const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("escaped percent consumes nothing and both stars consume arguments"),
         word: Word::Succeeds,
@@ -54,21 +58,25 @@ const CASES: &[Case<FormatInput<'static>, PositionalConsumption, Failure>] = &[
         })),
     },
 ];
-fn subject(input: FormatInput<'_>) -> Result<PositionalConsumption, Failure> {
+
+fn subject(input: Input) -> Result<Value, Failure> {
     super::factory::new(QuietKit)
         .parse_percent_string(input)
         .map(|result| result.summary.positional_consumption)
 }
+
 #[test]
 fn succeeds() {
     check(&super::factory::new(QuietKit));
     run(CASES, Word::Succeeds, subject);
     run(FLAG_CASES, Word::Succeeds, |input| Ok(flag_run(input)));
 }
+
 #[test]
 fn refuses() {
     run(CASES, Word::Refuses, subject);
 }
+
 /// The characters after a `%`, fed to the flag grammar in order.
 type FlagInput = &'static str;
 /// How many characters the grammar consumed as flags, and the canonical spelling of the flags it kept.

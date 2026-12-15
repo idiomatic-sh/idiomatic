@@ -31,7 +31,12 @@ fn check(service: &impl BraceGrammarServicePort) {
         Err(BraceFormatError::UnmatchedBracket)
     );
 }
-const CASES: &[Case<FormatInput<'static>, BraceFieldCount, BraceFormatError>] = &[
+
+type Input = FormatInput<'static>;
+type Value = BraceFieldCount;
+type Failure = BraceFormatError;
+
+const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a nested field counts as a second keyword"),
         word: Word::Succeeds,
@@ -45,16 +50,19 @@ const CASES: &[Case<FormatInput<'static>, BraceFieldCount, BraceFormatError>] = 
         expect: Expect::Error(BraceFormatError::MissingStartBracket),
     },
 ];
-fn subject(input: FormatInput<'_>) -> Result<BraceFieldCount, BraceFormatError> {
+
+fn subject(input: Input) -> Result<Value, Failure> {
     super::factory::new(QuietKit)
         .parse_braces(input)
         .map(|result| result.keyword_count)
 }
+
 #[test]
 fn succeeds() {
     check(&super::factory::new(QuietKit));
     run(CASES, Word::Succeeds, subject);
 }
+
 #[test]
 fn refuses() {
     run(CASES, Word::Refuses, subject);
