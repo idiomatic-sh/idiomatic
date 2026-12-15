@@ -19,6 +19,10 @@ enum Scenario {
     ExistingSelection,
     /// Invalid UTF-8 is not appended.
     InvalidName,
+    /// A fixture inserts one key with its selected recorder.
+    RecordedFixture,
+    /// The selected dictionary records the completed name once.
+    RecordedSelection,
 }
 
 type Input = Scenario;
@@ -56,6 +60,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Scenario::InvalidName,
         expect: Expect::Value(1),
     },
+    Case {
+        name: CaseName("fixture_inserts_key_once_on_the_selected_recorder"),
+        word: Word::Succeeds,
+        input: || Scenario::RecordedFixture,
+        expect: Expect::Value(3),
+    },
+    Case {
+        name: CaseName("completed_name_is_interned_by_the_configured_dictionary"),
+        word: Word::Succeeds,
+        input: || Scenario::RecordedSelection,
+        expect: Expect::Value(2),
+    },
 ];
 
 #[test]
@@ -86,14 +102,14 @@ fn succeeds() {
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
     );
-    run(CASES, Word::Succeeds, |prefix| {
-        Ok(subject(&service, prefix))
-    });
+    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// Intern a composite name against a dictionary with a known complete entry.
 fn subject(service: &impl WordAssemblyServicePort, input: Input) -> Value {
     let prefix = match input {
+        Scenario::RecordedFixture => return recorded_fixture_key_length(),
+        Scenario::RecordedSelection => return recorded_selection_id(),
         Scenario::Joined(prefix) => prefix,
         Scenario::CompositeName => {
             let mut words = crate::fixtures::contracts::dictionary(QuietKit, &[]);
@@ -229,17 +245,19 @@ impl PartialEq<Assembled> for WordSink<'_> {
     }
 }
 
-#[test]
-fn fixture_uses_the_selected_storage_instruments_for_every_spelling() {
+/// Verify the measured insertion and return the stored key length.
+fn recorded_fixture_key_length() -> Value {
     let probe = ryo_replay::PointProbe::new("symbols.intern");
     let words = probe
         .verify_once(|| crate::fixtures::contracts::dictionary(probe.worker(), &["key"]))
         .expect("one recorded fixture insertion");
-    assert_eq!(&words[TextId::from(0)], b"key");
+    let key = &words[TextId::from(0)];
+    assert_eq!(key, b"key");
+    u32::try_from(key.len()).expect("fixture length fits in u32")
 }
 
-#[test]
-fn completed_name_is_interned_by_the_configured_dictionary() {
+/// Verify the recorded spelling and return the ID assigned to the new selection.
+fn recorded_selection_id() -> Value {
     let probe = ryo_replay::PointProbe::new("symbols.intern");
     let service = super::factory::new(
         probe.storage(),
@@ -255,4 +273,5 @@ fn completed_name_is_interned_by_the_configured_dictionary() {
         .verify_once(|| service.selection(&mut sink, Symbol::from(0), Symbol::from(1)))
         .expect("one intern on the configured dictionary");
     assert_eq!(&sink.words[TextId::from(u32::from(id))], b"x.y");
+    u32::from(id)
 }
