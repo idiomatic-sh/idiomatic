@@ -1,10 +1,16 @@
-//! project_input_factories: the compiler rejects this.
+//! None of the project input constructors is accessible to a language provider.
 use instrumentation::Off;
 
+macro_rules! construct {
+    ($($entry:path),+ $(,)?) => {
+        $(let _ = $entry(Off);)+
+    };
+}
+
 fn main() {
-    let _files = ryo_language::author::concepts::files::factory::new(Off);
-    let _context =
-        ryo_language::author::concepts::project_context::factory::new(Off);
-    let _concrete =
-        ryo_language::author::concepts::files::service::FilesService::new(Off);
+    construct!(
+        ryo_language::author::concepts::files::factory::new,
+        ryo_language::author::concepts::project_context::factory::new,
+        ryo_language::author::concepts::files::service::FilesService::new,
+    );
 }

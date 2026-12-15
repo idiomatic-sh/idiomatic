@@ -1,52 +1,52 @@
 error[E0603]: module `factory` is private
- --> tests/ui/fail_project_input_factories.rs:5:57
-  |
-5 |     let _files = ryo_language::author::concepts::files::factory::new(Off);
-  |                                                         ^^^^^^^  --- function `new` is not publicly re-exported
-  |                                                         |
-  |                                                         private module
-  |
+  --> tests/ui/fail_project_input_factories.rs:12:48
+   |
+12 |         ryo_language::author::concepts::files::factory::new,
+   |                                                ^^^^^^^  --- function `new` is not publicly re-exported
+   |                                                |
+   |                                                private module
+   |
 note: the module `factory` is defined here
- --> src/author/concepts/files.rs
-  |
-  | pub(crate) mod factory;
-  | ^^^^^^^^^^^^^^^^^^^^^^
+  --> src/author/concepts/files.rs
+   |
+   | pub(crate) mod factory;
+   | ^^^^^^^^^^^^^^^^^^^^^^
 
 error[E0603]: module `factory` is private
- --> tests/ui/fail_project_input_factories.rs:7:58
-  |
-7 |         ryo_language::author::concepts::project_context::factory::new(Off);
-  |                                                          ^^^^^^^  --- function `new` is not publicly re-exported
-  |                                                          |
-  |                                                          private module
-  |
+  --> tests/ui/fail_project_input_factories.rs:13:58
+   |
+13 |         ryo_language::author::concepts::project_context::factory::new,
+   |                                                          ^^^^^^^  --- function `new` is not publicly re-exported
+   |                                                          |
+   |                                                          private module
+   |
 note: the module `factory` is defined here
- --> src/author/concepts/project_context.rs
-  |
-  | pub(crate) mod factory;
-  | ^^^^^^^^^^^^^^^^^^^^^^
+  --> src/author/concepts/project_context.rs
+   |
+   | pub(crate) mod factory;
+   | ^^^^^^^^^^^^^^^^^^^^^^
 
 error[E0603]: module `service` is private
- --> tests/ui/fail_project_input_factories.rs:9:48
-  |
-9 |         ryo_language::author::concepts::files::service::FilesService::new(Off);
-  |                                                ^^^^^^^  ------------ struct `FilesService` is not publicly re-exported
-  |                                                |
-  |                                                private module
-  |
+  --> tests/ui/fail_project_input_factories.rs:14:48
+   |
+14 |         ryo_language::author::concepts::files::service::FilesService::new,
+   |                                                ^^^^^^^  ------------ struct `FilesService` is not publicly re-exported
+   |                                                |
+   |                                                private module
+   |
 note: the module `service` is defined here
- --> src/author/concepts/files.rs
-  |
-  | mod service;
-  | ^^^^^^^^^^^
+  --> src/author/concepts/files.rs
+   |
+   | mod service;
+   | ^^^^^^^^^^^
 
 error[E0624]: associated function `new` is private
- --> tests/ui/fail_project_input_factories.rs:9:71
-  |
-9 |         ryo_language::author::concepts::files::service::FilesService::new(Off);
-  |                                                                       ^^^ private associated function
-  |
- ::: src/author/concepts/files/service.rs
-  |
-  |     pub(super) const fn new(instruments: I) -> Self {
-  |     ----------------------------------------------- private associated function defined here
+  --> tests/ui/fail_project_input_factories.rs:14:71
+   |
+14 |         ryo_language::author::concepts::files::service::FilesService::new,
+   |                                                                       ^^^ private associated function
+   |
+  ::: src/author/concepts/files/service.rs
+   |
+   |     pub(super) const fn new(instruments: I) -> Self {
+   |     ----------------------------------------------- private associated function defined here
