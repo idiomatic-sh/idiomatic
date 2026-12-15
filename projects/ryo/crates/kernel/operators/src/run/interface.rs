@@ -5,7 +5,6 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::types::PreparedProgram;
-#[cfg(test)]
 use crate::run::types::FileBuffers;
 use crate::run::types::{NativeExtent, NodeTable};
 #[cfg(test)]
@@ -29,17 +28,33 @@ use ryo_tree::tree_read::types::Presence;
 /// }
 /// ```
 ///
-/// The internal frame loan is private to the worker implementation.
+/// The public factory does not expose mutable access to retained buffers.
 ///
 /// ```compile_fail,E0277
 /// use ryo_operators::run::{factory, types::FileBuffers};
 /// use ryo_operators::run_driver::interface::RunDriverServicePort;
 /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-/// use std::borrow::BorrowMut;
 /// fn replace<S: WorkerTablesServicePort>(store: S, driver: impl RunDriverServicePort<S>) {
 ///     let mut worker = factory::new(driver, store, instrumentation::Off);
-///     let _: &mut FileBuffers<S> = BorrowMut::borrow_mut(&mut worker);
+///     let _ = AsMut::<FileBuffers<S>>::as_mut(&mut worker);
 /// }
+/// ```
+///
+/// Having mutable access to a buffer does not make an outside type a worker.
+///
+/// ```compile_fail,E0277
+/// use ryo_operators::run::types::FileBuffers;
+/// use ryo_operators::worker_frame::interface::WorkerFrameServicePort;
+/// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+/// struct Client<S: WorkerTablesServicePort>(FileBuffers<S>);
+/// impl<S: WorkerTablesServicePort> AsRef<FileBuffers<S>> for Client<S> {
+///     fn as_ref(&self) -> &FileBuffers<S> { &self.0 }
+/// }
+/// impl<S: WorkerTablesServicePort> AsMut<FileBuffers<S>> for Client<S> {
+///     fn as_mut(&mut self) -> &mut FileBuffers<S> { &mut self.0 }
+/// }
+/// fn require_frame<S: WorkerTablesServicePort, W: WorkerFrameServicePort<S>>() {}
+/// fn check<S: WorkerTablesServicePort>() { require_frame::<S, Client<S>>(); }
 /// ```
 ///
 /// The catalog and evaluator own the concrete kernel operations. Implementors provide the public call.
@@ -149,4 +164,10 @@ pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> 
     /// Check that the selected driver and worker storage are paired.
     #[cfg(test)]
     fn split_frame(&mut self) -> (&impl RunDriverServicePort<S>, &mut FileBuffers<S>);
+}
+
+/// Only the retained buffers and the worker that owns them share this implementation.
+pub(crate) trait FrameOwner<S: WorkerTablesServicePort>:
+    AsRef<FileBuffers<S>> + AsMut<FileBuffers<S>>
+{
 }

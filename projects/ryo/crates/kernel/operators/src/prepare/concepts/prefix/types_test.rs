@@ -1,6 +1,6 @@
 //! A witness retains both its register and the requested polarity.
 use super::types::{CheckPolarity, ExistentialCheck, PrefixReg};
-use crate::prepare::concepts::prefix_fields::service::always_node_check;
+use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 
 #[test]
 fn witness_projection_preserves_the_register_and_each_polarity() {
@@ -8,7 +8,7 @@ fn witness_projection_preserves_the_register_and_each_polarity() {
         let check = ExistentialCheck {
             host: PrefixReg(1),
             polarity,
-            host_cond: always_node_check(),
+            host_cond: prefix_fields::always_node_check(),
             steps: Box::new([]),
         };
         assert_eq!(

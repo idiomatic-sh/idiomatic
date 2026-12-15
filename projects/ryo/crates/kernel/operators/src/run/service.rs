@@ -1,5 +1,5 @@
 //! Lifetime and access of a worker's table handles.
-use super::interface::RunServicePort;
+use super::interface::{FrameOwner, RunServicePort};
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
 use super::types::{NativeExtent, PrefixPassInput};
 use crate::compare::types::AnswerBank;
@@ -39,7 +39,6 @@ use ryo_table::table::types::{CellWord, Count, PackedColumn, RowCount, WordBindi
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::Presence;
-use std::borrow::{Borrow, BorrowMut};
 use std::collections::BTreeMap;
 use std::panic::AssertUnwindSafe;
 
@@ -123,23 +122,36 @@ impl<'loan, S: Tables> WorkerWriteServicePort for &'loan mut S {
     }
 }
 
-impl<S: Tables, F: BorrowMut<FileBuffers<S>>> WorkerFrameServicePort<S> for F {
+impl<S: Tables> AsRef<FileBuffers<S>> for FileBuffers<S> {
+    fn as_ref(&self) -> &FileBuffers<S> {
+        self
+    }
+}
+impl<S: Tables> AsMut<FileBuffers<S>> for FileBuffers<S> {
+    fn as_mut(&mut self) -> &mut FileBuffers<S> {
+        self
+    }
+}
+impl<S: Tables> FrameOwner<S> for FileBuffers<S> {}
+impl<D, S: Tables, I> FrameOwner<S> for RunService<D, S, I> {}
+
+impl<S: Tables, F: FrameOwner<S>> WorkerFrameServicePort<S> for F {
     fn writes<'loan>(&'loan mut self) -> impl WorkerWriteServicePort<Store = S> + 'loan
     where
         S: 'loan,
     {
-        let frame = self.borrow_mut();
+        let frame = self.as_mut();
         &mut frame.store
     }
     fn counts(&self) -> RunCounts {
-        let frame = self.borrow();
+        let frame = self.as_ref();
         RunCounts {
             nodes_made: frame.scratch.counts.nodes_made,
             step_runs: frame.scratch.counts.step_runs,
         }
     }
     fn rows(&self, node: PlanNodeId) -> NodeRows<'_, S> {
-        let frame = self.borrow();
+        let frame = self.as_ref();
         match inputs::stored(&frame.scratch, node) {
             NodeTable::Absent => NodeRows::Absent,
             NodeTable::Empty => NodeRows::Empty,
@@ -149,7 +161,7 @@ impl<S: Tables, F: BorrowMut<FileBuffers<S>>> WorkerFrameServicePort<S> for F {
         }
     }
     fn table(&self, node: PlanNodeId) -> NodeTable<S::Table> {
-        let frame = self.borrow();
+        let frame = self.as_ref();
         match inputs::stored(&frame.scratch, node) {
             NodeTable::Absent => NodeTable::Absent,
             NodeTable::Empty => NodeTable::Empty,
@@ -157,7 +169,7 @@ impl<S: Tables, F: BorrowMut<FileBuffers<S>>> WorkerFrameServicePort<S> for F {
         }
     }
     fn seed(&mut self, node: PlanNodeId, value: S::Table) {
-        let frame = self.borrow_mut();
+        let frame = self.as_mut();
         let state = &mut frame.scratch;
         inputs::clear_known(&mut state.known, &mut state.known_epoch);
         let _replaced = frame.store.replace_constant(
@@ -167,7 +179,7 @@ impl<S: Tables, F: BorrowMut<FileBuffers<S>>> WorkerFrameServicePort<S> for F {
         );
     }
     fn set_coloring(&mut self, coloring: FrameColoring) {
-        let frame = self.borrow_mut();
+        let frame = self.as_mut();
         let state = &mut frame.scratch;
         let unchanged = match (&state.coloring, &coloring) {
             (FrameColoring::Identity, FrameColoring::Identity) => true,
@@ -198,7 +210,7 @@ impl<S: Tables, F: BorrowMut<FileBuffers<S>>> WorkerFrameServicePort<S> for F {
         state.coloring = coloring;
     }
     fn ended(&mut self) {
-        let frame = self.borrow_mut();
+        let frame = self.as_mut();
         let state = &mut frame.scratch;
         frame.store.clear_dirty(state);
         #[cfg(debug_assertions)]
@@ -230,7 +242,7 @@ impl<S: Tables, F: BorrowMut<FileBuffers<S>>> WorkerFrameServicePort<S> for F {
         };
     }
     fn clear_file_memo(&mut self) {
-        let frame = self.borrow_mut();
+        let frame = self.as_mut();
         let state = &mut frame.scratch;
         frame.store.clear_dirty(state);
         #[cfg(debug_assertions)]
@@ -244,7 +256,7 @@ impl<S: Tables, F: BorrowMut<FileBuffers<S>>> WorkerFrameServicePort<S> for F {
         }
     }
     fn request_ended(&mut self) {
-        let frame = self.borrow_mut();
+        let frame = self.as_mut();
         let state = &mut frame.scratch;
         frame.store.clear_constants(state);
         state.protected.clear();
@@ -256,7 +268,7 @@ impl<S: Tables, F: BorrowMut<FileBuffers<S>>> WorkerFrameServicePort<S> for F {
         crate::compare::service::clear_local(&mut state.answers);
     }
     fn protect(&mut self, nodes: &[PlanNodeId]) {
-        let frame = self.borrow_mut();
+        let frame = self.as_mut();
         let state = &mut frame.scratch;
         for &node in nodes {
             let old_slot = inputs::frame_slot_of(&state.coloring, &state.protected, node);
@@ -278,7 +290,7 @@ impl<S: Tables, F: BorrowMut<FileBuffers<S>>> WorkerFrameServicePort<S> for F {
         }
     }
     fn release_frame_nodes(&mut self, nodes: &[PlanNodeId]) {
-        let frame = self.borrow_mut();
+        let frame = self.as_mut();
         let state = &mut frame.scratch;
         for &node in nodes {
             if state.protected.contains(&node) {
@@ -292,7 +304,7 @@ impl<S: Tables, F: BorrowMut<FileBuffers<S>>> WorkerFrameServicePort<S> for F {
         }
     }
     fn with_restricted_frame<R>(&mut self, visit: impl FnOnce(&mut Self) -> R) -> R {
-        let frame = self.borrow_mut();
+        let frame = self.as_mut();
         let state = &mut frame.scratch;
         let original = std::mem::take(&mut state.frame);
         let original_dirty = std::mem::take(&mut state.frame_dirty);
@@ -304,7 +316,7 @@ impl<S: Tables, F: BorrowMut<FileBuffers<S>>> WorkerFrameServicePort<S> for F {
         let prefix = state.prefix_mut();
         prefix.suspended_depth.0 = prefix.suspended_depth.0.saturating_add(1);
         let result = std::panic::catch_unwind(AssertUnwindSafe(|| visit(self)));
-        let active = self.borrow_mut();
+        let active = self.as_mut();
         let restored = &mut active.scratch;
         if let Some(restored_prefix) = restored.prefix.as_deref_mut() {
             restored_prefix.suspended_depth.0 = restored_prefix.suspended_depth.0.saturating_sub(1);
@@ -324,7 +336,7 @@ impl<S: Tables, F: BorrowMut<FileBuffers<S>>> WorkerFrameServicePort<S> for F {
         }
     }
     fn bind_words(&mut self, slot: &S::Validated, make: impl FnOnce() -> WordMap) {
-        let frame = self.borrow_mut();
+        let frame = self.as_mut();
         if frame.store.words_bound(slot) == WordBinding::Unbound {
             frame.store.bind_words(slot, make());
         }
@@ -435,13 +447,13 @@ impl<D, S: Tables, I> AsRef<S> for RunService<D, S, I> {
         self.frame.as_ref()
     }
 }
-impl<D, S: Tables, I> Borrow<FileBuffers<S>> for RunService<D, S, I> {
-    fn borrow(&self) -> &FileBuffers<S> {
+impl<D, S: Tables, I> AsRef<FileBuffers<S>> for RunService<D, S, I> {
+    fn as_ref(&self) -> &FileBuffers<S> {
         &self.frame
     }
 }
-impl<D, S: Tables, I> BorrowMut<FileBuffers<S>> for RunService<D, S, I> {
-    fn borrow_mut(&mut self) -> &mut FileBuffers<S> {
+impl<D, S: Tables, I> AsMut<FileBuffers<S>> for RunService<D, S, I> {
+    fn as_mut(&mut self) -> &mut FileBuffers<S> {
         &mut self.frame
     }
 }
