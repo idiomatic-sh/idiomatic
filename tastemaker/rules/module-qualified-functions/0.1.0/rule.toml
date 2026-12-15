@@ -2,12 +2,45 @@ description = "Call imported Rust free functions through their parent module."
 why = "The module at a call site identifies the source of a function. Type constructors, local functions, methods, macros, re-exports alone and function values passed as data do not establish an unqualified call."
 
 query = '''
-let imports = select file,span,binding from "static-import" where matches(target,"::(r#)?[a-z_][a-zA-Z0-9_]*$") and binding!="_";
+let imports = select file,occurrence as id,binding from "static-import" where matches(target,"::(r#)?[a-z_][a-zA-Z0-9_]*$") and binding!="_";
 let candidates = select file,target,span,occurrence from "static-call" where matches(target,"^(r#)?[a-zA-Z_][a-zA-Z0-9_]*$");
 let expressions = select id from "syntax-tree" where kind="call-expr";
 let callees = select e.child as id from "syntax-child" as e join expressions as x on e.parent=x.id;
-let calls = select c.file as file,c.target as target,c.span as span from candidates as c join callees as e on c.occurrence=e.id;
-let found = select c.file as file,c.span as span from calls as c join imports as i on c.file=i.file and c.target=i.binding;
+let calls = select c.occurrence as id,c.file as file,c.target as target,c.span as span from candidates as c join callees as e on c.occurrence=e.id;
+let suspects = select c.id as id,c.file as file,c.span as span,c.target as name,i.id as source from calls as c join imports as i on c.file=i.file and c.target=i.binding;
+let nodes = select id,kind from "syntax-tree" where text="";
+let modules = select id from nodes where glob_any(kind,"{source-file,item-list}");
+let owners = axis(from=imports,relation="syntax-child",direction=nearest-ancestor,domain=modules);
+let sites = axis(from=suspects,relation="syntax-child",direction=nearest-ancestor,domain=modules);
+let local = select c.id as id,c.file as file,c.span as span,c.name as name,c.related as scope from sites as c join owners as i on c.source=i.id and c.related=i.related;
+let functions = select id,name from "defines" where kind="function";
+let scopes = select id from nodes where glob_any(kind,"{source-file,item-list,stmt-list,assoc-item-list}");
+let functions-in = axis(from=functions,relation="syntax-child",direction=nearest-ancestor,domain=scopes);
+let enclosing = axis(from=local,relation="syntax-child",direction=ancestor,domain=scopes);
+let defined = select c.id as id from enclosing as c join functions-in as f on c.related=f.related and c.name=f.name;
+let named = select id from nodes where kind="name";
+let binds = select id from nodes where kind="ident-pat";
+let patterns = select b.id as id,e.child as child from binds as b join "syntax-child" as e on b.id=e.parent;
+let labels = select p.id as id,p.child as child from patterns as p join named as n on p.child=n.id;
+let tokens = select l.id as id,e.child as token from labels as l join "syntax-child" as e on l.child=e.parent;
+let names = select b.id as id,t.text as name from tokens as b join "syntax-tree" as t on b.token=t.id where t.kind="ident";
+let boundaries = select id from nodes where glob_any(kind,"{param,let-stmt}");
+let bindings = axis(from=names,relation="syntax-child",direction=nearest-ancestor,domain=boundaries);
+let params = select b.id as id,b.name as name from bindings as b join nodes as n on b.related=n.id where n.kind="param";
+let bodies = select id from nodes where glob_any(kind,"{fn,closure-expr}");
+let workers = axis(from=params,relation="syntax-child",direction=nearest-ancestor,domain=bodies);
+let nesting = axis(from=local,relation="syntax-child",direction=ancestor,domain=bodies);
+let arguments = select c.id as id from nesting as c join workers as p on c.related=p.related and c.name=p.name;
+let blocks = select id from nodes where kind="stmt-list";
+let statements = select e.child as id,e.parent as parent,e.ordinal as pos from blocks as b join "syntax-child" as e on b.id=e.parent;
+let assigned = select s.parent as parent,s.pos as pos,b.name as name from bindings as b join statements as s on b.related=s.id;
+let enclosing-stmts = axis(from=local,relation="syntax-child",direction=ancestor,domain=statements);
+let positions = select c.id as id,c.name as name,s.parent as parent,s.pos as pos from enclosing-stmts as c join statements as s on c.related=s.id;
+let shadowed = select c.id as id from positions as c join assigned as a on c.parent=a.parent and c.name=a.name where c.pos>a.pos;
+let declared = union(left=defined,right=arguments);
+let hidden = union(left=declared,right=shadowed);
+let actual = antijoin(left=local,right=hidden,left-on=["id"],right-on=["id"]);
+let found = select file,span from actual;
 emit found subject "file" key("span");
 '''
 
@@ -69,3 +102,41 @@ use crate::ops::start;
 pub fn run() { crate::ops::start(); }
 '''
 given.files.'src/jobs.rs' = "fn start() {} fn run() { start(); }"
+
+[[scenarios]]
+id = "separate-namespaces"
+scenario = "An imported module and a local function may share a spelling in different namespaces."
+given.files.'src/lib.rs' = '''
+use std::process;
+fn process() {}
+fn entry() { process(); }
+mod other { fn entry() { process(); } }
+'''
+
+[[scenarios]]
+id = "local-borrow"
+scenario = "A parameter, closure or prior local can shadow an import without exempting calls in another block."
+given.files.'src/lib.rs' = '''
+use api::fetch;
+fn choose(fetch: impl Fn()) { fetch(); }
+fn run() {
+    fetch();
+    { let fetch = || {}; fetch(); }
+    fetch();
+    let fetch = || {};
+    fetch();
+}
+'''
+then.findings = [{path = "src/lib.rs", line = 4}, {path = "src/lib.rs", line = 6}]
+
+[[scenarios]]
+id = "closure"
+scenario = "A closure parameter overrides the imported binding within the closure only."
+given.files.'src/lib.rs' = '''
+use api::fetch;
+fn caller() {
+    let run = |fetch: fn()| fetch();
+    fetch();
+}
+'''
+then.findings = [{path = "src/lib.rs", line = 4}]
