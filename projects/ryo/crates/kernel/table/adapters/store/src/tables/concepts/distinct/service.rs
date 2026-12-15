@@ -1,8 +1,8 @@
 //! `DistinctService` for `WorkerTablesServicePort::distinct`, `WorkerTablesServicePort::each_key`, and `DistinctKeys` iteration.
 use super::interface::DistinctServicePort;
 use super::types::{DistinctKeys, DistinctKeysStorage, SharedKeyVec};
+use crate::tables::concepts::packed_population::interface::PackedPopulationServicePort as _;
 use crate::tables::concepts::packed_words::types::{PackedPrefix, Words};
-use crate::tables::concepts::population::interface::PopulationServicePort as _;
 use crate::tables::concepts::worker_column::types::NodeWord;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
 use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};

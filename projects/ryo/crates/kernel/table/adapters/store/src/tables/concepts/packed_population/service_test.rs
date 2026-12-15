@@ -1,5 +1,5 @@
-//! Behavioral proofs of `population::service` assembly, routing, equality, and materialization.
-use super::interface::PopulationServicePort;
+//! Behavioral proofs of `packed_population::service` assembly, routing, equality, and materialization.
+use super::interface::PackedPopulationServicePort;
 use super::types::{PieceIndex, PieceSelection};
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::packed_words::types::{StoredWords, Words};
@@ -39,7 +39,7 @@ fn assemble_routes_local_file_pieces_and_compares_equality() {
     );
     check(&service);
 }
-fn check(service: &impl PopulationServicePort) {
+fn check(service: &impl PackedPopulationServicePort) {
     let decl = types_test::test_shape(&[("file", CellKind::File)]);
     let p1 = PackedTable::from_parts(
         decl.clone(),

@@ -1,8 +1,8 @@
 //! Unit tests for `packed_table` schema interning, population validation, overflow, and `renumber`.
 use super::interface::PackedTableServicePort;
 use super::types::{HomeFile, PackedTable, SchemaHash};
+use crate::tables::concepts::packed_population::interface::PackedPopulationServicePort as _;
 use crate::tables::concepts::packed_words::types::{StoredWords, Words};
-use crate::tables::concepts::population::interface::PopulationServicePort as _;
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
@@ -88,7 +88,7 @@ fn a_declaration_is_told_by_its_content_not_by_the_room_it_was_in() {
 
     // Checked usize overflow without row allocation: TooManyRows on overflow, 2^32 succeeds on 64-bit.
     let room = Rc::new(WorkerRoom::default());
-    let population = crate::tables::concepts::population::factory::new(
+    let population = crate::tables::concepts::packed_population::factory::new(
         Rc::new(crate::tables::concepts::worker_room::factory::new(
             Rc::clone(&room),
             Off,

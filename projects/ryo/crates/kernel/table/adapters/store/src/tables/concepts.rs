@@ -10,12 +10,12 @@ pub(crate) mod answer_writer;
 pub(crate) mod distinct;
 /// Lazy per-column index storage and lookup.
 pub(crate) mod kept_indexes;
+/// Multi-piece population assembly, routing, and equality.
+pub(crate) mod packed_population;
 /// Sendable packed table blocks and schema interning.
 pub(crate) mod packed_table;
 /// Narrow word-encoding variants for packed columns.
 pub(crate) mod packed_words;
-/// Multi-piece population assembly, routing, and equality.
-pub(crate) mod population;
 /// Worker-local prepared step shapes and fill spares.
 pub(crate) mod prepared_shape;
 /// Worker-local store and `PackTablesServicePort` implementation.

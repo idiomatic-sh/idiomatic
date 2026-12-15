@@ -1,8 +1,8 @@
 //! Operations for worker table.
 use super::types::{FilledInner, WorkerTableInner};
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort;
-use crate::tables::concepts::population::interface::PopulationServicePort;
-use crate::tables::concepts::population::types::Population;
+use crate::tables::concepts::packed_population::interface::PackedPopulationServicePort;
+use crate::tables::concepts::packed_population::types::Population;
 use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort;
 use instrumentation::Instruments;
@@ -27,7 +27,7 @@ pub(crate) trait WorkerTableServicePort: Sized {
     /// Borrowed column translator.
     type Columns: WorkerColumnServicePort;
     /// Lookup and materialization service for packed files.
-    type Population: PopulationServicePort;
+    type Population: PackedPopulationServicePort;
 
     /// Reserve an outer list for the provider’s columns.
     fn take_fill_columns(&self, width: Count) -> Vec<Vec<CellWord>>;

@@ -2,7 +2,7 @@
 
 use crate::tables::concepts::kept_indexes::types::KeptIndexes;
 
-use crate::tables::concepts::population::types::Population;
+use crate::tables::concepts::packed_population::types::Population;
 
 use crate::tables::concepts::worker_column::types::ColumnCache;
 

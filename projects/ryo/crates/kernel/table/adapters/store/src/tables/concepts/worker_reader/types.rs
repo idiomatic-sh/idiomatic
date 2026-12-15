@@ -1,6 +1,6 @@
 //! `WorkerReader`, `WorkerPieces` and raw untranslated `RawFillReader`.
 
-use crate::tables::concepts::population::types::{PieceSelection, Population};
+use crate::tables::concepts::packed_population::types::{PieceSelection, Population};
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 
 use crate::tables::concepts::worker_room::types::PieceBlock;

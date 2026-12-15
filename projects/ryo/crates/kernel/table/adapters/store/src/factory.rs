@@ -6,8 +6,8 @@ use crate::tables::concepts::store::interface::{ColumnStorage, Operations};
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
 use crate::tables::concepts::{
-    answer_rows, distinct, kept_indexes, packed_table, packed_words, population, prepared_shape,
-    store, worker_column, worker_reader, worker_room, worker_table, worker_writer,
+    answer_rows, distinct, kept_indexes, packed_population, packed_table, packed_words,
+    prepared_shape, store, worker_column, worker_reader, worker_room, worker_table, worker_writer,
 };
 use instrumentation::Instruments;
 use ryo_table::column_pool::interface::ColumnPoolServicePort;
@@ -223,8 +223,11 @@ pub(crate) fn bind(
                 kit.clone(),
             ));
             let columns = worker_column::factory::new(kit.clone());
-            let populations =
-                population::factory::new(Rc::clone(&rooms), Rc::clone(&indexes), kit.clone());
+            let populations = packed_population::factory::new(
+                Rc::clone(&rooms),
+                Rc::clone(&indexes),
+                kit.clone(),
+            );
             let context = Rc::new(worker_table::factory::new(
                 worker_pool,
                 kit.clone(),

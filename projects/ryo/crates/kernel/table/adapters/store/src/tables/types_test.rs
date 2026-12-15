@@ -13,7 +13,7 @@ use super::concepts::worker_reader::interface::WorkerReaderServicePort;
 use super::concepts::worker_room::types::WorkerRoom;
 use super::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
 use super::concepts::worker_writer::interface::WorkerWriterServicePort;
-use super::concepts::{kept_indexes, population, worker_column, worker_room, worker_table};
+use super::concepts::{kept_indexes, packed_population, worker_column, worker_room, worker_table};
 use super::types::StorePoint;
 use instrumentation::{
     Instruments, MeasurementCount, Off, OutcomeName, PointName, count_literal, point_literal,
@@ -86,7 +86,8 @@ where
 {
     let rooms = Rc::new(worker_room::factory::new(room, kit.clone()));
     let indexes = Rc::new(indexes());
-    let populations = population::factory::new(Rc::clone(&rooms), Rc::clone(&indexes), kit.clone());
+    let populations =
+        packed_population::factory::new(Rc::clone(&rooms), Rc::clone(&indexes), kit.clone());
     Rc::new(worker_table::factory::new(
         pool,
         kit.clone(),

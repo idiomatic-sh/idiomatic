@@ -9,7 +9,7 @@ use ryo_table::table::types::CellWord;
 use ryo_table::table::types::{KeyReach, PopulationEquality, RowNumber};
 
 /// Route lookups over a collection of packed files.
-pub(crate) trait PopulationServicePort {
+pub(crate) trait PackedPopulationServicePort {
     /// Validate shapes and link packed pieces without copying their cells.
     fn assemble(
         &self,

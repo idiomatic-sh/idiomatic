@@ -1,7 +1,7 @@
 //! Unit tests for `worker_table` `TableService` constructors and metadata accessors.
 use super::super::kept_indexes::interface::KeptIndexesServicePort as _;
 use super::super::kept_indexes::types::KeptIndexes;
-use super::super::population::interface::PopulationServicePort as _;
+use super::super::packed_population::interface::PackedPopulationServicePort as _;
 use super::super::worker_column::interface::WorkerColumnServicePort as _;
 use super::super::worker_column::types::ColumnCache;
 use super::super::worker_room::interface::WorkerRoomServicePort as _;
@@ -43,8 +43,11 @@ fn worker_owns_each_backing_and_recycles_fill_buffers() {
         probe.clone(),
     ));
     let indexes = Rc::new(types_test::indexes());
-    let population =
-        concepts::population::factory::new(Rc::clone(&rooms), Rc::clone(&indexes), probe.clone());
+    let population = concepts::packed_population::factory::new(
+        Rc::clone(&rooms),
+        Rc::clone(&indexes),
+        probe.clone(),
+    );
     let columns = concepts::worker_column::factory::new(probe.clone());
     let pool = types_test::pool::new(probe.clone());
     // Check that equality distinguishes fresh handles with identical initial state.

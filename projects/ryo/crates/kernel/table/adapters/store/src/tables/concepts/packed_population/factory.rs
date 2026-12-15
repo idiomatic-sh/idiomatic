@@ -1,6 +1,6 @@
 //! Bind population before opening the worker.
-use super::interface::PopulationServicePort;
-use super::service::PopulationService;
+use super::interface::PackedPopulationServicePort;
+use super::service::PackedPopulationService;
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort;
 use instrumentation::Instruments;
@@ -11,11 +11,11 @@ pub(crate) fn new<I, R, X>(
     rooms: Rc<R>,
     indexes: Rc<X>,
     instruments: I,
-) -> impl PopulationServicePort
+) -> impl PackedPopulationServicePort
 where
     I: Instruments,
     R: WorkerRoomServicePort<Start = I::Start>,
     X: KeptIndexesServicePort,
 {
-    PopulationService::new(rooms, indexes, instruments)
+    PackedPopulationService::new(rooms, indexes, instruments)
 }

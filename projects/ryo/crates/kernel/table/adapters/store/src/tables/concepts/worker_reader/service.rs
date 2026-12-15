@@ -2,9 +2,9 @@
 use super::interface::WorkerReaderServicePort;
 use super::types::{PiecesCursor, ReaderSource, WorkerPieces};
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
+use crate::tables::concepts::packed_population::interface::PackedPopulationServicePort as _;
+use crate::tables::concepts::packed_population::types::{PieceSelection, Population};
 use crate::tables::concepts::packed_words::types::PackedCell;
-use crate::tables::concepts::population::interface::PopulationServicePort as _;
-use crate::tables::concepts::population::types::{PieceSelection, Population};
 use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort;
 use crate::tables::concepts::worker_column::types::{ColumnCursor, NodeWord};
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;

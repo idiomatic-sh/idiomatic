@@ -1,4 +1,4 @@
-//! Population assembly, equality, piece routing, full materialization and keyed matching via `PopulationService`.
+//! Population assembly, equality, piece routing, full materialization and keyed matching via `PackedPopulationService`.
 
 use super::types::{
     HomePieces, MaterializedTable, PieceIndex, PieceMatch, PieceSelection, Population, PopulationId,
@@ -28,10 +28,10 @@ use ryo_table::table::types::RowNumber;
 use std::cell::OnceCell;
 use std::rc::Rc;
 
-use super::interface::PopulationServicePort;
+use super::interface::PackedPopulationServicePort;
 
 /// Route lookups over a collection of packed files.
-pub(super) struct PopulationService<I, R, X>
+pub(super) struct PackedPopulationService<I, R, X>
 where
     I: Instruments,
     R: WorkerRoomServicePort<Start = I::Start>,
@@ -44,7 +44,7 @@ where
     /// Injected instruments.
     instruments: I,
 }
-impl<I, R, X> PopulationService<I, R, X>
+impl<I, R, X> PackedPopulationService<I, R, X>
 where
     I: Instruments,
     R: WorkerRoomServicePort<Start = I::Start>,
@@ -59,7 +59,7 @@ where
         }
     }
 }
-impl<I, R, X> PopulationServicePort for PopulationService<I, R, X>
+impl<I, R, X> PackedPopulationServicePort for PackedPopulationService<I, R, X>
 where
     I: Instruments,
     R: WorkerRoomServicePort<Start = I::Start>,

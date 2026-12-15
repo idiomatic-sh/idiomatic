@@ -2,8 +2,8 @@
 use super::interface::{WorkerTable, WorkerTableServicePort};
 use super::types::{FilledInner, OwnedInner, TableId, TableStorage, WorkerTableInner};
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort;
-use crate::tables::concepts::population::interface::PopulationServicePort;
-use crate::tables::concepts::population::types::Population;
+use crate::tables::concepts::packed_population::interface::PackedPopulationServicePort;
+use crate::tables::concepts::packed_population::types::Population;
 use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort;
 use crate::tables::constants::MAX_SPARE_COLUMN_CAP;
@@ -23,7 +23,7 @@ where
     R: WorkerRoomServicePort<Start = I::Start>,
     X: KeptIndexesServicePort,
     L: WorkerColumnServicePort,
-    A: PopulationServicePort,
+    A: PackedPopulationServicePort,
 {
     /// Injected pool.
     pool: P,
@@ -45,7 +45,7 @@ where
     R: WorkerRoomServicePort<Start = I::Start>,
     X: KeptIndexesServicePort,
     L: WorkerColumnServicePort,
-    A: PopulationServicePort,
+    A: PackedPopulationServicePort,
 {
     /// Retain this worker's configured inputs.
     pub(super) fn new(
@@ -73,7 +73,7 @@ where
     R: WorkerRoomServicePort<Start = I::Start>,
     X: KeptIndexesServicePort,
     L: WorkerColumnServicePort,
-    A: PopulationServicePort,
+    A: PackedPopulationServicePort,
 {
     type Pool = P;
     type Kit = I;

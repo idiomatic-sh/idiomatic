@@ -2,7 +2,7 @@
 use super::interface::WorkerTableServicePort;
 use super::service::WorkerTableService;
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort;
-use crate::tables::concepts::population::interface::PopulationServicePort;
+use crate::tables::concepts::packed_population::interface::PackedPopulationServicePort;
 use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort;
 use instrumentation::Instruments;
@@ -24,7 +24,7 @@ where
     R: WorkerRoomServicePort<Start = I::Start>,
     X: KeptIndexesServicePort,
     L: WorkerColumnServicePort,
-    A: PopulationServicePort,
+    A: PackedPopulationServicePort,
 {
     WorkerTableService::new(pool, instruments, rooms, indexes, columns, population)
 }
