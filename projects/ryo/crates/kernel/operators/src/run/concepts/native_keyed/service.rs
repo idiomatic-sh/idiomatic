@@ -20,7 +20,6 @@ use ryo_table::{
     table_columns::interface::TableColumnsServicePort as TableColumns,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 
 /// An equality between one driver column and a projected native column.
 #[derive(Clone, Copy)]
@@ -183,7 +182,12 @@ where
                     continue;
                 }
                 if visited.insert(u64::from(id)) {
-                    matched.extend(tree.child_rows(id.into()).filter_map(visible));
+                    matched.extend(
+                        inputs
+                            .tree_reader()
+                            .child_rows(tree, id.into())
+                            .filter_map(visible),
+                    );
                 }
             }
             Probe::Span { .. } => {
@@ -198,9 +202,20 @@ where
                     .map_err(|_overflow| OperatorFault::InvalidSpan)?;
                 let end = u32::try_from(encoded & u64::from(u32::MAX))
                     .map_err(|_overflow| OperatorFault::InvalidSpan)?;
-                matched.extend(tree.starting_at(start.into()).filter_map(|pos| {
-                    visible(pos).filter(|_| u32::from(tree.span_of(pos).end) == end)
-                }));
+                matched.extend(
+                    inputs
+                        .tree_reader()
+                        .starting_at(tree, start.into())
+                        .filter_map(|pos| {
+                            visible(pos).filter(|_| {
+                                u32::from(
+                                    ryo_tree::tree_read::types::Element::from((tree, pos))
+                                        .span
+                                        .end,
+                                ) == end
+                            })
+                        }),
+                );
             }
         }
     }
@@ -397,17 +412,21 @@ where
     let tree = run.inputs.tree();
     if form == TreeForm::Elements
         && projects(1.into())
-        && tree
-            .kinds()
+        && run
+            .inputs
+            .tree_reader()
+            .kinds(tree)
             .any(|code| usize::from(u16::from(code)) >= run.inputs.kind_words().len())
     {
         return Err(OperatorFault::Unbound);
     }
     let limit = match run.inputs.native_extent(relation) {
-        NativeExtent::Own => usize::try_from(u32::from(tree.own_end()))
-            .map(ryo_table::table::types::Count::from)
-            .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
-        NativeExtent::Whole => tree.element_count(),
+        NativeExtent::Own => usize::try_from(u32::from(
+            ryo_tree::tree_read::types::FileSummary::from(tree).own_end,
+        ))
+        .map(ryo_table::table::types::Count::from)
+        .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+        NativeExtent::Whole => ryo_tree::tree_read::types::FileSummary::from(tree).elements,
         NativeExtent::Filled => return Ok(NativePartner::Declined),
     };
     let matched = positions(&key, driving, run.inputs, file, limit)?;
@@ -540,3 +559,5 @@ where
     crate::run::concepts::inputs::service::count_input(&mut run.rows_in, reader.rows());
     Ok(BucketedScan::Matched(BucketedReader { reader, column }))
 }
+
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;

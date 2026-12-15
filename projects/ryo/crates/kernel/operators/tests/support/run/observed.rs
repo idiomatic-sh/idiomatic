@@ -18,7 +18,7 @@ impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort>
     crate::PlanInputs<crate::test_tables::Store> for Observed<'_, Tree>
 {
     type Instruments = instrumentation::Off;
-    type Tree = Tree;
+    type TreeReader = Tree::Lookup;
     fn facts(
         &self,
         relation: crate::RelationInput,
@@ -67,7 +67,10 @@ impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort>
         self.external.set(self.external.get() + 1);
         self.input.supplied(number)
     }
-    fn tree(&self) -> &Self::Tree {
+    fn tree_reader(&self) -> &Self::TreeReader {
+        self.input.tree_reader()
+    }
+    fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns {
         self.input.tree()
     }
     fn phase(&self) -> crate::RunPhase<'_> {

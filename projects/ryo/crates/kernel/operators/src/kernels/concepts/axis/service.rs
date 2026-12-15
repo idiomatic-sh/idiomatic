@@ -20,7 +20,7 @@ use ryo_table::{
     table_read::interface::TableReadServicePort as TableRead,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+
 use std::collections::VecDeque;
 use std::hash::Hasher as _;
 use std::ops::ControlFlow;
@@ -404,8 +404,13 @@ where
 {
     let tree = inputs.tree();
     let limit = match extent {
-        NativeExtent::Own => u64::from(u32::from(tree.own_end())),
-        NativeExtent::Whole => u64::try_from(usize::from(tree.element_count())).unwrap_or(u64::MAX),
+        NativeExtent::Own => u64::from(u32::from(
+            ryo_tree::tree_read::types::FileSummary::from(tree).own_end,
+        )),
+        NativeExtent::Whole => u64::try_from(usize::from(
+            ryo_tree::tree_read::types::FileSummary::from(tree).elements,
+        ))
+        .unwrap_or(u64::MAX),
         NativeExtent::Filled => 0,
     };
     Links::Tree(inputs, NodeId::from(limit))
@@ -461,13 +466,16 @@ where
             };
             if u64::from(position) < u64::from(*limit) {
                 if matches!(direction, Direction::Parent | Direction::Ancestor) {
-                    let parent = u32::from(tree.parent_of(position.into()));
+                    let parent = u32::from(
+                        ryo_tree::tree_read::types::Element::from((tree, position.into())).parent,
+                    );
                     if position != 0 && parent != position {
                         visit(NodeId::from(u64::from(parent)))?;
                     }
                 } else {
-                    for child in tree
-                        .child_rows(position.into())
+                    for child in inputs
+                        .tree_reader()
+                        .child_rows(tree, position.into())
                         .map(u32::from)
                         .filter(|id| u64::from(*id) < u64::from(*limit))
                     {
@@ -548,11 +556,11 @@ where
     if id == 0 || u64::from(id) >= u64::from(*limit) {
         return Ok(None);
     }
-    let parent = tree.parent_of(id.into());
+    let parent = ryo_tree::tree_read::types::Element::from((tree, id.into())).parent;
     if u32::from(parent) == id {
         return Ok(None);
     }
-    let children = tree.children_of(parent);
+    let children = ryo_tree::tree_read::types::Element::from((tree, parent)).children;
     let offset = if direction == Direction::NextSibling {
         1
     } else {
@@ -679,7 +687,9 @@ where
                 while let Some(candidate) = stack.pop() {
                     let position = u32::try_from(u64::from(candidate))
                         .map_err(|_overflow| OperatorFault::WrongBinding)?;
-                    if u32::from(tree.parent_of(position.into())) != origin
+                    if u32::from(
+                        ryo_tree::tree_read::types::Element::from((tree, position.into())).parent,
+                    ) != origin
                         && allowed(candidate).is_some()
                     {
                         emit(candidate);
@@ -791,3 +801,5 @@ where
     let links = tree_links::<S, P, S::Reader<'_>>(inputs, extent);
     axis_run_filtered::<S, P, _>(args, source, s0, &links, out, Some)
 }
+
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;

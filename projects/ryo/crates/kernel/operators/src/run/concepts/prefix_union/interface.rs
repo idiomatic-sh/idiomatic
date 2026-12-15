@@ -2,17 +2,14 @@
 
 use super::types::{ResolvedUnion, UnionMaterialize};
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::concepts::prefix::types::{PrefixMatcherId, SyntaxPrefixProgram};
-use crate::run::concepts::prefix::types::PrefixScratch;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
-use crate::run::types::PrefixPassInput;
 use crate::run::types::TableHandle;
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
+
 use ryo_tree::tree_read::types::Presence;
 /// Materialize bound union branches from syntax matches.
 pub(crate) trait PrefixUnion {
@@ -26,17 +23,6 @@ pub(crate) trait PrefixUnion {
     ) -> Option<ResolvedUnion>
     where
         S: Tables;
-    /// Lazily resolve `Pending*` branches of a `Union` matcher inside `StopsService::known`,
-    /// short-circuiting immediately as soon as any branch proves non-empty or falls back.
-    fn eval_pending_union<T>(
-        &self,
-        program: &SyntaxPrefixProgram,
-        mid: PrefixMatcherId,
-        input: &PrefixPassInput<'_, T>,
-        budget: Option<Count>,
-        scratch: &mut PrefixScratch,
-    ) where
-        T: TreeRead;
     /// Finalize a raw union table, releasing on error/empty and deduplicating only when needed.
     fn finish_union_table<S>(
         &self,
@@ -60,3 +46,20 @@ pub(crate) trait PrefixUnion {
     where
         S: Tables;
 }
+
+/// Resolve branches using one borrowed worker.
+pub(crate) trait PendingUnion {
+    /// Lazily resolve `Pending*` branches of a `Union` matcher inside `StopsService::known`,
+    /// short-circuiting immediately as soon as any branch proves non-empty or falls back.
+    fn eval_pending_union(
+        &self,
+        program: &SyntaxPrefixProgram,
+        mid: PrefixMatcherId,
+        input: &PrefixPassInput<'_>,
+        budget: Option<Count>,
+        scratch: &mut PrefixScratch,
+    );
+}
+use crate::prepare::concepts::prefix::types::{PrefixMatcherId, SyntaxPrefixProgram};
+use crate::run::concepts::prefix::types::PrefixScratch;
+use crate::run::types::PrefixPassInput;
