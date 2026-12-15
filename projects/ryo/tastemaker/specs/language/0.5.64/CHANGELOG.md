@@ -1,3 +1,7 @@
+## 0.5.64
+
+Allow distinct local outbound adapter factories for additional worker roles. Require exactly one syntax parser. Reject adapter selection inside the reader builder.
+
 ## 0.5.63
 
 Bind the relation reader builder alongside the four worker factories. Accept only distinct private domain constructors beyond these five roles.
