@@ -164,40 +164,42 @@ impl<S: Tables> WorkerRecipeServicePort for S {
     }
 }
 
-/// Count a completed or gated-empty evaluation, recording the node only on its first run.
-pub(crate) fn count_run<T, P>(state: &mut WorkerStorage<T, P>, node: PlanNodeId) {
-    let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
-    let first_run = if let Some(made) = state.made.get_mut(ordinal) {
-        std::mem::replace(made, Counted) == Unseen
-    } else {
-        state.made.resize(ordinal, Unseen);
-        state.made.push(Counted);
-        true
-    };
-    if first_run {
-        state.counts.nodes_made = (u64::from(state.counts.nodes_made) + 1).into();
+impl<S: Tables> FrameStorageServicePort for S {
+    fn count_run(
+        &mut self,
+        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
+        node: PlanNodeId,
+    ) {
+        let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
+        let first_run = if let Some(made) = state.made.get_mut(ordinal) {
+            std::mem::replace(made, Counted) == Unseen
+        } else {
+            state.made.resize(ordinal, Unseen);
+            state.made.push(Counted);
+            true
+        };
+        if first_run {
+            state.counts.nodes_made = (u64::from(state.counts.nodes_made) + 1).into();
+        }
+        state.counts.step_runs = (u64::from(state.counts.step_runs) + 1).into();
     }
-    state.counts.step_runs = (u64::from(state.counts.step_runs) + 1).into();
-}
 
-/// Invalidate restricted results and their stops without marking static last use.
-pub(crate) fn clear_temporary_subgraph<S>(buffers: &mut FileBuffers<S>, nodes: &[PlanNodeId])
-where
-    S: Tables,
-{
-    let state = &mut buffers.scratch;
-    for &node in nodes {
-        buffers.store.release_frame_slot(state, node);
-        if let Some(known) = state
-            .known
-            .get_mut(crate::prepare::concepts::demands::service::plan_index(node).0)
-        {
-            known.epoch = StopEpoch(0);
+    fn clear_temporary_subgraph(
+        &mut self,
+        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
+        nodes: &[PlanNodeId],
+    ) {
+        for &node in nodes {
+            self.release_frame_slot(state, node);
+            if let Some(known) = state
+                .known
+                .get_mut(crate::prepare::concepts::demands::service::plan_index(node).0)
+            {
+                known.epoch = StopEpoch(0);
+            }
         }
     }
-}
 
-impl<S: Tables> FrameStorageServicePort for S {
     fn release_frame_slot(
         &mut self,
         state: &mut WorkerStorage<Self::Table, Self::Prepared>,

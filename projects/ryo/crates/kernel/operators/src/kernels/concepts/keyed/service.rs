@@ -22,7 +22,7 @@ use crate::prepare::types::PreparedNode;
 use crate::prepare::types::{
     BoundNode, Consumers, FaultRisk, PreparedProgram, ProbeReachability, Producer, StepScope,
 };
-use crate::run::concepts::evaluate::service::count_run;
+use crate::run::concepts::evaluate::interface::FrameStorageServicePort as _;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::types::{FileBuffers, NodeRows, RunPhase, WriterSlot};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
@@ -182,7 +182,7 @@ where
         return Ok(AntiStep::Fallback);
     };
     if usize::from(buffers.store.read(&inner_left).rows()) == 0 {
-        count_run(&mut buffers.scratch, id);
+        buffers.store.count_run(&mut buffers.scratch, id);
         return Ok(AntiStep::Empty(inner_left));
     }
     stack.push(PendingAnti {
@@ -586,7 +586,7 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
         };
         buffers.store.release(frame.left);
         let table = next?;
-        count_run(&mut buffers.scratch, frame.id);
+        buffers.store.count_run(&mut buffers.scratch, frame.id);
         Ok(table)
     }
     /// Complete a restricted union probe and transition into unwind.
@@ -604,7 +604,7 @@ impl<Owner: ObservationServicePort + PairedBindingServicePort> KeyedServicePort 
         let id = target.id;
         let ans = self.finish_restricted_union(buffers, target, mapping, lhs, rhs)?;
         if ans.is_some() {
-            count_run(&mut buffers.scratch, id);
+            buffers.store.count_run(&mut buffers.scratch, id);
         }
         Ok(AntiPhase::Unwind { current: ans })
     }

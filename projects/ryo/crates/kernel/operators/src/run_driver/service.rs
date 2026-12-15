@@ -11,8 +11,8 @@ use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{Consumers, EmissionMode, PreparedProgram};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
+use crate::run::concepts::evaluate::interface::FrameStorageServicePort as _;
 use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
-use crate::run::concepts::evaluate::service::count_run;
 use crate::run::concepts::evaluate::service::{bound_node, node_lifetime};
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::inputs::service::{
@@ -206,7 +206,7 @@ macro_rules! evaluate_demanded {
                 $self
                     .evaluator
                     .install($buffers, $node, Publication(output), lifetime);
-                count_run(&mut $buffers.scratch, $node);
+                $buffers.store.count_run(&mut $buffers.scratch, $node);
                 return Ok(());
             }
             let frame_slots = [const { std::cell::OnceCell::new() }; 2];
@@ -244,7 +244,7 @@ macro_rules! evaluate_demanded {
                                 Publication(NodeTable::Empty),
                                 lifetime,
                             );
-                            count_run(&mut $buffers.scratch, $node);
+                            $buffers.store.count_run(&mut $buffers.scratch, $node);
                             return Ok(());
                         }
                         NodeTable::Absent => return Err(OperatorFault::NotRun),
@@ -260,7 +260,7 @@ macro_rules! evaluate_demanded {
                         Publication(NodeTable::Empty),
                         lifetime,
                     );
-                    count_run(&mut $buffers.scratch, $node);
+                    $buffers.store.count_run(&mut $buffers.scratch, $node);
                     return Ok(());
                 }
                 Some(reader)
@@ -324,7 +324,7 @@ macro_rules! evaluate_demanded {
             $self
                 .evaluator
                 .install($buffers, $node, Publication(result.output), lifetime);
-            count_run(&mut $buffers.scratch, $node);
+            $buffers.store.count_run(&mut $buffers.scratch, $node);
             Ok(())
         })();
         $buffers

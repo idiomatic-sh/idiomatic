@@ -89,8 +89,8 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::{BoundNode, Producer, StepScope};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
+use crate::run::concepts::evaluate::interface::FrameStorageServicePort as _;
 use crate::run::concepts::evaluate::service as evaluate;
-use crate::run::concepts::evaluate::service::count_run;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::inputs::types::ResolvedInput;
@@ -1004,7 +1004,10 @@ where
         )?;
         let filtered_rows = self.run.buffers.store.read(&filtered_left).rows();
         if usize::from(filtered_rows) == 0 {
-            count_run(&mut self.run.buffers.scratch, target_id);
+            self.run
+                .buffers
+                .store
+                .count_run(&mut self.run.buffers.scratch, target_id);
             probe.phase = Some(PairProbePhase::Unwind {
                 current: Some(filtered_left),
             });
@@ -1107,7 +1110,10 @@ where
         let filtered_rows = self.run.buffers.store.read(&filtered_source).rows();
         if usize::from(filtered_rows) == 0 {
             self.run.buffers.store.release(filtered_source);
-            count_run(&mut self.run.buffers.scratch, target_id);
+            self.run
+                .buffers
+                .store
+                .count_run(&mut self.run.buffers.scratch, target_id);
             let empty = keyed::empty_table_of(self.run.buffers, target_id, &target_node.shape)?;
             probe.phase = Some(PairProbePhase::Unwind {
                 current: Some(empty),
@@ -1232,7 +1238,10 @@ where
         };
         self.run.buffers.store.release(filtered_left);
         let table = next?;
-        count_run(&mut self.run.buffers.scratch, id);
+        self.run
+            .buffers
+            .store
+            .count_run(&mut self.run.buffers.scratch, id);
         Ok(table)
     }
 
@@ -1298,7 +1307,10 @@ where
         }
         self.run.buffers.store.release(filtered_source);
         let table = result?;
-        count_run(&mut self.run.buffers.scratch, frame.id);
+        self.run
+            .buffers
+            .store
+            .count_run(&mut self.run.buffers.scratch, frame.id);
         Ok(table)
     }
 
@@ -1514,7 +1526,10 @@ where
                     Publication(NodeTable::Empty),
                     StepScope::PerFile,
                 );
-                count_run(&mut self.run.buffers.scratch, entry.entry_id);
+                self.run
+                    .buffers
+                    .store
+                    .count_run(&mut self.run.buffers.scratch, entry.entry_id);
                 probe.phase = Some(PairProbePhase::RunSubgraph {
                     target_id,
                     subgraph_nodes: entry.subgraph_nodes,
@@ -1541,7 +1556,10 @@ where
             Publication(installed),
             StepScope::PerFile,
         );
-        count_run(&mut self.run.buffers.scratch, entry.entry_id);
+        self.run
+            .buffers
+            .store
+            .count_run(&mut self.run.buffers.scratch, entry.entry_id);
         probe.phase = Some(PairProbePhase::RunSubgraph {
             target_id,
             subgraph_nodes: entry.subgraph_nodes,
@@ -1631,19 +1649,18 @@ where
                     target_id,
                     subgraph_nodes,
                 }) => {
-                    let owned = match self.run.buffers.table(target_id) {
+                    let buffers = &mut *self.run.buffers;
+                    let owned = match buffers.table(target_id) {
                         NodeTable::Materialized(tbl) => Some(tbl),
                         NodeTable::Empty => {
-                            let target_node = evaluate::bound_node(self.run.program, target_id)?;
-                            Some(keyed::empty_table_of(
-                                self.run.buffers,
-                                target_id,
-                                &target_node.shape,
-                            )?)
+                            let shape = &evaluate::bound_node(self.run.program, target_id)?.shape;
+                            Some(keyed::empty_table_of(buffers, target_id, shape)?)
                         }
                         NodeTable::Absent => None,
                     };
-                    evaluate::clear_temporary_subgraph(self.run.buffers, subgraph_nodes);
+                    buffers
+                        .store
+                        .clear_temporary_subgraph(&mut buffers.scratch, subgraph_nodes);
                     probe.phase = Some(PairProbePhase::Unwind { current: owned });
                 }
                 Some(PairProbePhase::Unwind { current }) => {
@@ -2080,7 +2097,10 @@ where
                 };
                 let ans = self.finish_restricted_select(probe, &readers, &handles)?;
                 if ans.is_some() {
-                    count_run(&mut self.run.buffers.scratch, id);
+                    self.run
+                        .buffers
+                        .store
+                        .count_run(&mut self.run.buffers.scratch, id);
                 }
                 AntiPhase::Unwind { current: ans }
             }
@@ -2398,7 +2418,10 @@ where
                     self.run.buffers.store.release(owned);
                 }
                 Some(PairProbePhase::RunSubgraph { subgraph_nodes, .. }) => {
-                    evaluate::clear_temporary_subgraph(self.run.buffers, subgraph_nodes);
+                    let buffers = &mut *self.run.buffers;
+                    buffers
+                        .store
+                        .clear_temporary_subgraph(&mut buffers.scratch, subgraph_nodes);
                 }
                 Some(PairProbePhase::Descend { .. } | PairProbePhase::Unwind { current: None })
                 | None => {}
