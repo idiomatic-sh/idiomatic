@@ -8,19 +8,18 @@ use crate::store_table::open_worker;
 use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Demand, FactAnswer,
     FactSource, FieldRequest, FileId, FileNote, FilePath, FileRows, FileTree, FillExtent,
-    FixedWord, GivenProjectInventory, Intern as _, LanguageConnection, LanguageName,
-    LanguageNaming, LanguageNumber, LanguagePort as _, LanguagePortService, Languages,
-    ManifestFile, ManifestReading, ManifestText, NamedRequest, NoteRequest, NumberedConsumer,
-    NumberedFile, NumberedWalk, ObservedEntries, PointName, ProjectEntries, ProjectFileRows,
-    ProjectRequest, ProjectSearchScope, ProjectToRead, ReasonName, Recognition, Relation,
-    Repository, RootPath, SourcePath, Symbols, TextBytes, TextId, TypedReader, UnknownName,
-    UnknownReason, VisitRequest, WalkRequest, WordRequest,
+    FixedWord, GivenProjectInventory, LanguageConnection, LanguageName, LanguageNaming,
+    LanguageNumber, LanguagePort as _, LanguagePortService, Languages, ManifestFile,
+    ManifestReading, ManifestText, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile,
+    NumberedWalk, ObservedEntries, PointName, ProjectEntries, ProjectFileRows, ProjectRequest,
+    ProjectSearchScope, ProjectToRead, ReasonName, Recognition, Relation, Repository, RootPath,
+    SourcePath, Symbols, TextBytes, TextId, TypedReader, UnknownName, UnknownReason, VisitRequest,
+    WalkRequest, WordRequest,
 };
 use crate::walk_fixture::{
     FIXTURE_SKIP, FixtureWalk, NoProject, SECOND_SKIP, SHARED_SKIP, fixture_tag, named_shape,
 };
 use instrumentation::{Off, outcome_literal, point_literal};
-use ryo_language::DictionaryFactory;
 use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_table::Tables;
 
@@ -215,9 +214,9 @@ fn language_enters_every_point() {
     let kit = PointLog::default();
     let connection = ryo_language::link!(
         "fixture",
-        walk: FixtureWalk::factory(kit.clone()),
+        walk: FixtureWalk::factory(kit.clone(),ryo_symbols::factory::new(kit.clone())),
         project: FixtureProject::primary(ProjectMode::Normal),
-        dictionaries: DictionaryFactory::new(kit.clone()),
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
         register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
@@ -253,9 +252,9 @@ fn multi_language_linking_and_shared_skips() {
     let kit = PointLog::default();
     let first = ryo_language::link!(
         "alpha",
-        walk: FixtureWalk::factory(kit.clone()),
+        walk: FixtureWalk::factory(kit.clone(),ryo_symbols::factory::new(kit.clone())),
         project: FixtureProject::primary(ProjectMode::Normal),
-        dictionaries: DictionaryFactory::new(kit.clone()),
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
         register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
@@ -264,7 +263,7 @@ fn multi_language_linking_and_shared_skips() {
         "beta",
         walk: SecondWalk::factory(kit.clone()),
         project: FixtureProject::secondary(ProjectMode::Normal),
-        dictionaries: DictionaryFactory::new(kit.clone()),
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
         register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
@@ -318,7 +317,8 @@ fn multi_language_linking_and_shared_skips() {
 }
 
 /// Consumer asserting fixed-word ids match interning of the same names on every file visit.
-struct FixedCheck {
+struct FixedCheck<D> {
+    dictionaries: D,
     /// Expected id of `"pub"`.
     expected_pub: TextId,
     /// Expected id of the second fixed word.
@@ -327,15 +327,21 @@ struct FixedCheck {
     other_text: &'static [u8],
 }
 
-impl NumberedConsumer for FixedCheck {
+impl<D: ryo_language::Dictionaries> NumberedConsumer for FixedCheck<D> {
     type Instruments = PointLog;
     fn consume<'file, F>(&mut self, file: NumberedFile<'file, PointLog, F>, _symbols: &mut Symbols)
     where
         F: FactSource<Instruments = PointLog> + ?Sized + 'file,
     {
-        let got_pub = file.fact_words.intern(TextBytes::from(&b"pub"[..]));
-        let got_other = file.fact_words.intern(TextBytes::from(self.other_text));
-        let transient = file.fact_words.intern(TextBytes::from(&b"ephemeral"[..]));
+        let got_pub = self
+            .dictionaries
+            .intern(file.fact_words, TextBytes::from(&b"pub"[..]));
+        let got_other = self
+            .dictionaries
+            .intern(file.fact_words, TextBytes::from(self.other_text));
+        let transient = self
+            .dictionaries
+            .intern(file.fact_words, TextBytes::from(&b"ephemeral"[..]));
         assert_eq!(got_pub, self.expected_pub, "pub fixed word stays stable");
         assert_eq!(got_other, self.expected_other, "other word stays stable");
         assert_ne!(transient, self.expected_pub, "file words follow fixed");
@@ -348,7 +354,7 @@ fn visit_fixed<R>(
     path: &str,
     index: u32,
     ctx: &mut (NoProject, FileTree<PointLog>, Symbols),
-    check: &mut FixedCheck,
+    check: &mut FixedCheck<impl ryo_language::Dictionaries>,
 ) where
     R: TypedReader<Instruments = PointLog>,
 {
@@ -371,20 +377,20 @@ fn visit_fixed<R>(
 #[test]
 fn fixed_words_remain_stable_across_files_and_languages() {
     let kit = PointLog::default();
-    let provider_a = FixtureWalk::factory(kit.clone());
+    let provider_a = FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone()));
     let provider_b = SecondWalk::factory(kit.clone());
     let vocab_a = crate::subject::Fillers::vocabulary(&provider_a());
     let vocab_b = crate::subject::Fillers::vocabulary(&provider_b());
     let first = NumberedWalk::try_from((
         provider_a,
-        DictionaryFactory::new(kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
         || ryo_language::SymbolTableService,
         kit.clone(),
     ))
     .expect("first");
     let second = NumberedWalk::try_from((
         provider_b,
-        DictionaryFactory::new(kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
         || ryo_language::SymbolTableService,
         kit.clone(),
     ))
@@ -403,11 +409,13 @@ fn fixed_words_remain_stable_across_files_and_languages() {
         Symbols::default(),
     );
     let mut check_a = FixedCheck {
+        dictionaries: ryo_symbols::factory::new(Off),
         expected_pub: pub_a,
         expected_other: fn_a,
         other_text: b"fn",
     };
     let mut check_b = FixedCheck {
+        dictionaries: ryo_symbols::factory::new(Off),
         expected_pub: pub_b,
         expected_other: let_b,
         other_text: b"let",

@@ -6,14 +6,14 @@ use crate::store_table::open_worker;
 use crate::subject::{
     ByteSlice, ByteSpan, CellWord, Cells as _, CellsService, ColumnNumber, ColumnRead as _, Demand,
     FactAnswer, FactSource, FieldRequest, FileId, FileRows, FillCompleteness, FillExtent,
-    LanguageNaming, Lookup as _, Missing, NamedRequest, NoteRequest, NumberedConsumer,
-    NumberedFile, NumberedWalk, Offset, Position, Relation, RowNumber, SourcePath, Symbols, TextId,
-    ToolMessage, TypedReader, Value, VisitRequest, WalkError, WalkRequest, WordRequest,
+    LanguageNaming, Missing, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile,
+    NumberedWalk, Offset, Position, Relation, RowNumber, SourcePath, Symbols, TextId, ToolMessage,
+    TypedReader, Value, VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 use crate::walk_fixture::{FixtureWalk, fixture_tag, named_shape};
 use instrumentation::{Off, outcome_literal, point_literal};
-use ryo_language::{DictionaryFactory, PlaceLookup, SymbolTable, SymbolTableService, SymbolText};
 use ryo_language::{FileTreeFactory, FileTrees as _};
+use ryo_language::{PlaceLookup, SymbolTable, SymbolTableService, SymbolText};
 use ryo_relations::{
     NO_SYMBOL,
     cells::types::{Name, NamePlace},
@@ -196,7 +196,7 @@ where
             let row = RowNumber::from(u32::try_from(idx).expect("row fits u32"));
             assert_eq!(id_col.at(row), node_word(fid, pos), "function node id");
             let raw = u32::try_from(u64::from(name_col.at(row))).expect("text id fits u32");
-            let got = <&[u8]>::from(file.fact_words.text(TextId::from(raw)));
+            let got = &file.fact_words[TextId::from(raw)];
             assert_eq!(got, expected_text.as_bytes(), "function spelling");
         }
 
@@ -338,8 +338,8 @@ where
 fn numbered_adapter_matches_local_expected_rows() {
     let kit = PointLog::default();
     let numbered = NumberedWalk::try_from((
-        FixtureWalk::factory(kit.clone()),
-        DictionaryFactory::new(kit.clone()),
+        FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
+        ryo_symbols::factory::new(kit.clone()),
         || SymbolTableService,
         kit.clone(),
     ))
@@ -374,8 +374,8 @@ fn walk_refusals_and_partial_fills() {
         (WalkError::Unsupported, "unsupported stays Unsupported"),
     ] {
         let walk = NumberedWalk::try_from((
-            FixtureWalk::refusing(error, kit.clone()),
-            DictionaryFactory::new(kit.clone()),
+            FixtureWalk::refusing(error, kit.clone(), ryo_symbols::factory::new(kit.clone())),
+            ryo_symbols::factory::new(kit.clone()),
             || SymbolTableService,
             kit.clone(),
         ))
@@ -389,8 +389,8 @@ fn walk_refusals_and_partial_fills() {
     assert_eq!(got, want, "walk outcomes distinguish failure modes");
 
     let partial = NumberedWalk::try_from((
-        FixtureWalk::factory(kit.clone()),
-        DictionaryFactory::new(kit.clone()),
+        FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
+        ryo_symbols::factory::new(kit.clone()),
         || SymbolTableService,
         kit.clone(),
     ))
@@ -469,8 +469,8 @@ fn check_registered_table(table: impl SymbolTable + Clone + Send + Sync + 'stati
     let kit = PointLog::default();
     let registrar = ryo_language::OrdinaryRegistration(table);
     let numbered = NumberedWalk::try_from((
-        FixtureWalk::factory(kit.clone()),
-        DictionaryFactory::new(kit.clone()),
+        FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
+        ryo_symbols::factory::new(kit.clone()),
         || ryo_language::LanguageRegistration::<PointLog>::symbol_table(&registrar),
         kit.clone(),
     ))

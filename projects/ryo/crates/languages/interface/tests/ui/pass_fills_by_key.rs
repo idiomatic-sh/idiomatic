@@ -1,6 +1,6 @@
 //! fills_by_key: the compiler accepts this.
 
-use ryo_language::{DictionaryFactory,Dictionaries as _};
+use ryo_language::{Dictionaries as _};
 use ryo_language::{
     AbsenceCause, ByteSpan, CellWord, Cells as _, CellsService, Column, ColumnNumber,
       Coverage, Demand, FileCompleteness, FileId, Fill,
@@ -127,7 +127,7 @@ fn main() {
         count: 3_u32,
     };
     let base = FrozenDictionary::default();
-    let mut words = DictionaryFactory::new(instrumentation::Off).layer(&base);
+    let mut words = ryo_symbols::factory::new(instrumentation::Off).layer(&base);
 
     let mut whole = Kept::default();
     let fill = ryo_language::KeyedFillDispatch::filled_keyed(

@@ -6,10 +6,10 @@ use crate::author::concepts::symbol_table::interface::TokenWordsServicePort;
 use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::walk::concepts::numbered::service_test::SpelledWalk;
 use crate::{
-    ByteSlice, Bytes, Dictionaries as _, DictionaryFactory, FactSource, FieldNames, FieldRequest,
-    FileCompleteness, FileId, FileTreeFactory, FileTrees as _, FrozenDictionary, NoteRequest,
-    NumberedConsumer, NumberedFile, SourcePath, SymbolTable as _, SymbolTableService, SymbolText,
-    Symbols, SyntaxCompleteness, WalkRequest, WordRequest,
+    ByteSlice, Bytes, Dictionaries as _, FactSource, FieldNames, FieldRequest, FileCompleteness,
+    FileId, FileTreeFactory, FileTrees as _, FrozenDictionary, NoteRequest, NumberedConsumer,
+    NumberedFile, SourcePath, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
+    SyntaxCompleteness, WalkRequest, WordRequest,
 };
 use instrumentation::{CountAmount, Off};
 use ryo_relations::terms::types::Symbol;
@@ -124,7 +124,7 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
     );
     writer.leave_node(Offset::from(3_u32));
     let finished = tree_write::service::finished(&mut writer);
-    let dictionaries = DictionaryFactory::new(Off);
+    let dictionaries = ryo_symbols::factory::new(Off);
     let base = FrozenDictionary::default();
     let mut state = NumberedVisitState {
         notes_request: NoteRequest::Wanted,
@@ -192,7 +192,7 @@ fn only_a_leaf_has_text_whatever_the_kind() {
     writer.leave_node(Offset::from(3_u32));
     let finished = tree_write::service::finished(&mut writer);
 
-    let dictionaries = DictionaryFactory::new(Off);
+    let dictionaries = ryo_symbols::factory::new(Off);
     let base = FrozenDictionary::default();
     let mut state = NumberedVisitState {
         notes_request: NoteRequest::Wanted,
