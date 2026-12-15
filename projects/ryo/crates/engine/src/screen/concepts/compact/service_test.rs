@@ -43,6 +43,48 @@ fn compile_lazy_edges_recognizes_parent_and_child_intersections() {
         ScreenDomain::HasParent,
         ScreenDomain::Parents(DomainId(2_usize)),
         ScreenDomain::Both {
+            left: crate::screen::concepts::compile::types::DOMAIN_ANY,
+            right: DomainId(3_usize),
+        },
+        ScreenDomain::Children(DomainId(2_usize)),
+        ScreenDomain::Both {
+            left: DomainId(5_usize),
+            right: crate::screen::concepts::compile::types::DOMAIN_ANY,
+        },
+    ];
+    let edges = super::service::compile_lazy_edges(&domains);
+    let to_child = edges.get(4_usize).and_then(|item| *item);
+    assert!(
+        to_child.is_some_and(
+            |edge| edge.direction == StepDirection::ToChild && edge.reach == ReachMode::Direct
+        ),
+        "Both(Any, Parents(target)) must compile into a ToChild lazy edge"
+    );
+    let to_parent = edges.get(6_usize).and_then(|item| *item);
+    assert!(
+        to_parent.is_some_and(
+            |edge| edge.direction == StepDirection::ToParent && edge.reach == ReachMode::Direct
+        ),
+        "Both(Children(target), Any) must compile into a ToParent lazy edge"
+    );
+}
+
+fn root_domain(program: &WitnessProgram, ordinal: usize) -> DomainId {
+    let root = program.roots.get(ordinal).expect("retained root");
+    let Some(ScreenNeed::Some(domain)) = program.needs.get(root.0) else {
+        panic!("root must identify a domain")
+    };
+    *domain
+}
+
+#[test]
+fn compaction_keeps_both_directions_reachable() {
+    let domains = vec![
+        ScreenDomain::Any,
+        ScreenDomain::Empty,
+        ScreenDomain::HasParent,
+        ScreenDomain::Parents(DomainId(2_usize)),
+        ScreenDomain::Both {
             left: DomainId(2),
             right: DomainId(3_usize),
         },
@@ -59,15 +101,15 @@ fn compile_lazy_edges_recognizes_parent_and_child_intersections() {
         .extend([ScreenNeed::Some(DomainId(4)), ScreenNeed::Some(DomainId(6))]);
     program.roots.extend([NeedId(2), NeedId(3)]);
     super::factory::new(Off).compact(&mut program, &[]);
-    let edges = program.edges;
-    let to_child = edges.get(4_usize).and_then(|item| *item);
+    let edges = &program.edges;
+    let to_child = edges.get(root_domain(&program, 0).0).and_then(|item| *item);
     assert!(
         to_child.is_some_and(
             |edge| edge.direction == StepDirection::ToChild && edge.reach == ReachMode::Direct
         ),
         "Both(HasParent, Parents(target)) must compile into a ToChild lazy edge"
     );
-    let to_parent = edges.get(6_usize).and_then(|item| *item);
+    let to_parent = edges.get(root_domain(&program, 1).0).and_then(|item| *item);
     assert!(
         to_parent.is_some_and(
             |edge| edge.direction == StepDirection::ToParent && edge.reach == ReachMode::Direct
@@ -95,19 +137,29 @@ fn compute_syntax_only_propagates_fact_reads_through_combinators() {
         .extend([ScreenNeed::Some(DomainId(3)), ScreenNeed::Some(DomainId(4))]);
     program.roots.extend([NeedId(2), NeedId(3)]);
     super::factory::new(Off).compact(&mut program, &[]);
-    let flags = program.syntax_only;
+    let parent = root_domain(&program, 0);
+    let shape = root_domain(&program, 1);
+    let Some(ScreenDomain::Parents(fact)) = program.domains.get(parent.0) else {
+        panic!("retained parents")
+    };
+    assert!(matches!(
+        program.domains.get(fact.0),
+        Some(ScreenDomain::Fact { .. })
+    ));
+    assert_eq!(program.domains.get(shape.0), Some(&ScreenDomain::HasParent));
+    let flags = &program.syntax_only;
     assert_eq!(
-        flags.get(2_usize).copied(),
+        flags.get(fact.0).copied(),
         Some(SyntaxOnlyFlag::ReadsFacts),
         "fact domain must be classified as reading facts"
     );
     assert_eq!(
-        flags.get(3_usize).copied(),
+        flags.get(parent.0).copied(),
         Some(SyntaxOnlyFlag::ReadsFacts),
         "parents over a fact domain must inherit ReadsFacts"
     );
     assert_eq!(
-        flags.get(4_usize).copied(),
+        flags.get(shape.0).copied(),
         Some(SyntaxOnlyFlag::SyntaxOnly),
         "HasParent must remain SyntaxOnly"
     );

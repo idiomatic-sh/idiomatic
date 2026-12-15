@@ -1,6 +1,6 @@
 //! Membership and set algebra for witness positions.
 
-use crate::screen::concepts::evaluate::types::BitHit;
+use crate::screen::concepts::witness_run::types::BitHit;
 use ryo_table::table::types::{Count, Position};
 
 /// Membership and set algebra for witness positions.

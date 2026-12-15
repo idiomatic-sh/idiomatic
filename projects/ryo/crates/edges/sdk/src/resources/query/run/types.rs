@@ -135,7 +135,7 @@ impl<
 #[derive(Debug)]
 pub(crate) struct SdkScanEnv<Sc, K, Words, Binder, Trees, Prefix, Table, Stores>(
     PhantomData<(K, Words, Binder, Trees, Prefix, Table, Stores)>,
-    PhantomData<Sc>,
+    PhantomData<fn() -> Sc>,
 );
 
 impl<
@@ -248,7 +248,7 @@ pub(crate) struct SdkQueryEnv<
     /// Measuring kit type marker.
     kit: PhantomData<(K, Words, Binder, Trees, Prefix, Table, Stores)>,
     /// Selected screen implementation.
-    screen: PhantomData<Sc>,
+    screen: PhantomData<fn() -> Sc>,
     /// Rule budget type marker.
     budget: PhantomData<B>,
     /// Worker scheduler type marker.

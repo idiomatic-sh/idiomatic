@@ -6,7 +6,7 @@ use crate::screen::concepts::distinct_words::interface::DistinctWords as _;
 use crate::screen::concepts::file_cache::interface::FileCache as _;
 
 use super::constants::{CLAUSE_CAP, FIELD_PREFIX, KIND_PREFIX};
-use super::interface::Clauses;
+use super::interface::ClausesServicePort;
 use super::types::{
     BindingClausePlan, BoundShapeClause, BoundWordClause, ClauseAnswer, ClauseId, ClauseList,
     ClauseSpelling, ClauseTable, CutStatus, DerivedRequirements, EarlyRetireEligibility,
@@ -14,7 +14,7 @@ use super::types::{
     UnsatisfiableFlag, WordClauseKey, WordClauseOrigin,
 };
 use crate::screen::concepts::compile::types::{FactAvailability, TargetOffer};
-use crate::screen::concepts::evaluate::types::BitHit;
+use crate::screen::concepts::witness_run::types::BitHit;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
     Availability, ParseRecovery, PositionWords, ProjectionCoverage, ScreenCount, ScreenLanguage,
@@ -481,9 +481,9 @@ fn record_binding_verdict(
     }
 }
 
-/// Default [`Clauses`] service implementing the pre-fill contents pass.
+/// Default [`ClausesServicePort`] service implementing the pre-fill contents pass.
 #[derive(Clone, Debug)]
-pub struct ClausesService<I> {
+pub(super) struct ClausesService<I> {
     /// Measuring adapter injected at composition time.
     instruments: I,
 }
@@ -493,8 +493,8 @@ where
     I: Instruments,
 {
     /// Builds the contents-pass service with its measuring kit.
-    #[must_use = "Constructing ClausesService has no effect unless handed to ScreenService or Clauses::contents is called."]
-    pub fn new(instruments: I) -> Self {
+    #[must_use = "Constructing ClausesService has no effect unless handed to ScreenService or ClausesServicePort::contents is called."]
+    pub(super) fn new(instruments: I) -> Self {
         Self { instruments }
     }
 
@@ -579,7 +579,7 @@ where
     }
 }
 
-impl<I> Clauses for ClausesService<I>
+impl<I> ClausesServicePort for ClausesService<I>
 where
     I: Instruments,
 {
@@ -678,7 +678,7 @@ impl ClauseScratch for FileClauseState {
     }
 
     fn end_file_and_shrink(&mut self) {
-        use crate::screen::concepts::evaluate::constants::SOFT_CAP_CLAUSE_SCRATCH;
+        use crate::screen::concepts::witness_run::constants::SOFT_CAP_CLAUSE_SCRATCH;
         self.present_fields.clear();
         if self.present_fields.capacity() > SOFT_CAP_CLAUSE_SCRATCH {
             self.present_fields.shrink_to(SOFT_CAP_CLAUSE_SCRATCH);

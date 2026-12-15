@@ -32,21 +32,17 @@ macro_rules! single_dispatch {
                 ComponentKit, impl Words<Instruments = ComponentKit>,
                 impl Words<Instruments = Off>,impl TreesServicePort,impl TableServicePort+'static,impl PrefixServicePort,
                 impl RuleBudgetServicePort,
-            >, cross_file_workers, B: RuleBudgetServicePort
+            >, cross_file_workers,D:Words<Instruments=ComponentKit>,A:TableServicePort,Prefix:PrefixServicePort,B: RuleBudgetServicePort
         );
     };
-    ($case:ident, screen::ScreenReplay, $point:literal) => {
-        single_dispatch!($case, screen::ScreenReplay, concat!("engine.", $point), $point,
-         <screen::ScreenReplay as ReplayCase<ComponentKit,(Workers<ComponentKit,D,O,T,A,Prefix>,S)>>::prepare);
+    ($case:ident, $batch:path, $point:literal) => {
+        single_dispatch!($case,$batch,concat!("engine.",$point),$point,
+         <$batch as ReplayCase<ComponentKit,(S,O,T)>>::prepare);
     };
-    ($case:ident, screen::ScreenReplay, $op:expr, $point:literal, $prepare:expr) => {
-        single_dispatch!(@impl $case, screen::ScreenReplay, $op, $point, $prepare,
-                (Workers<ComponentKit,D,O,T,A,Prefix>, S), (Workers<
-                ComponentKit,
-                impl Words<Instruments = ComponentKit>,
-                impl Words<Instruments = Off>,impl TreesServicePort,impl TableServicePort+'static,impl PrefixServicePort,
-            >, impl ryo_engine::ScreenServicePort+'static),
-            |kit| crate::screening::bind_screen(crate::workers::bind(kit)), S:ryo_engine::ScreenServicePort);
+    ($case:ident, $batch:path, $op:expr, $point:literal, $prepare:expr) => {
+        single_dispatch!(@impl $case, $batch, $op, $point, $prepare,
+                (S,O,T), (impl ryo_engine::ScreenServicePort+'static,impl Words<Instruments=Off>,impl TreesServicePort),
+                |kit| crate::screening::bind_screen(crate::workers::bind(kit)), S:ryo_engine::ScreenServicePort);
     };
     (@impl $case:ident, $batch:path, $op:expr, $point:literal, $prepare:expr, $input:ty, $return:ty, $bind:expr $(,$binder:ident:$port:path)*) => {
         #[doc = concat!("One production dispatch of ", $point, ".")]
@@ -58,7 +54,7 @@ macro_rules! single_dispatch {
                 ($bind)(kit.at_point($point))
             }
         }
-        impl<D: Words<Instruments = ComponentKit>, O: Words<Instruments = Off>,T:TreesServicePort,A:TableServicePort+'static,Prefix:PrefixServicePort+'static $(,$binder:$port +'static)*>
+        impl<O: Words<Instruments = Off>,T:TreesServicePort $(,$binder:$port +'static)*>
             ReplayCase<RecordingKit, $input> for $case
         {
             const OPERATION: OperationId = OperationId::new($op);
@@ -104,7 +100,7 @@ macro_rules! scan_dispatch {
                 ComponentKit,
                 impl Words<Instruments = ComponentKit>,
                 impl Words<Instruments = Off>,impl TreesServicePort,impl TableServicePort+'static,impl PrefixServicePort,
-            >, impl ryo_programs::bind::interface::BindServicePort+'static,[impl ryo_engine::ScreenServicePort+'static;2]), |kit| scan::bind_scan(crate::workers::bind(kit)), B:ryo_programs::bind::interface::BindServicePort,S:ryo_engine::ScreenServicePort);
+            >, impl ryo_programs::bind::interface::BindServicePort+'static,[impl ryo_engine::ScreenServicePort+'static;2]), |kit| scan::bind_scan(crate::workers::bind(kit)),D:Words<Instruments=ComponentKit>,A:TableServicePort,Prefix:PrefixServicePort,B:ryo_programs::bind::interface::BindServicePort,S:ryo_engine::ScreenServicePort);
     };
 }
 single_dispatch!(ScreenPlan, screen::ScreenReplay, "screen.prepare_screens");

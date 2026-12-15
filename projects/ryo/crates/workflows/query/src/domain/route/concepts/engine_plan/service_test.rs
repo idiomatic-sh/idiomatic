@@ -10,10 +10,9 @@ use instrumentation::Off;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    BindingPlace, ClausesService, CrossFileEnv, CrossFileParts, CrossFileService, ExactService,
+    BindingPlace, CrossFileEnv, CrossFileParts, CrossFileService, ExactService,
     MissingContribution, ProjectPopulation, ScanEnv, ScanParts, ScanService, ScreenParts,
     ScreenServicePort, ScreeningPassEnv, ScreeningPassService, SerialSpread, WholeFileOpeners,
-    WitnessRunService,
 };
 use ryo_language::FileTrees;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
@@ -893,14 +892,18 @@ where
 {
     ryo_engine::factory::new(ScreenParts {
         dictionaries,
-        price: ryo_engine::factory::new(ryo_engine::selection::types::CostInputs {
+        price: ryo_engine::factory::new(ryo_engine::screen::types::CostInputs {
             compactor: ryo_engine::factory::new(Off).compact(),
             price: Count::from,
             instruments: Off,
         })
         .cost(),
-        clauses: ClausesService::new(Off),
-        witness_run: WitnessRunService::new(Off),
+        clauses: ryo_engine::factory::new(Off).clauses(),
+        witness_run: ryo_engine::factory::new(ryo_engine::selection::types::WitnessRunInputs {
+            guards: ryo_engine::factory::new(Off).probe(),
+            instruments: Off,
+        })
+        .witness_run(),
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
         exact: ExactService::new(
             CatalogService,

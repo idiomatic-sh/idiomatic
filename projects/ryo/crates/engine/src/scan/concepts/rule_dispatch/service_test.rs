@@ -37,8 +37,8 @@ use crate::scan::types::{
 use crate::screen::concepts::compile::types::{
     BindingWitnessPlan, DOMAIN_EMPTY, NEED_EMPTY, RootCertificate, RootIndex,
 };
-use crate::screen::concepts::evaluate::types::WitnessBitMask;
 use crate::screen::concepts::exact::types::LocationColumn;
+use crate::screen::concepts::witness_run::types::WitnessBitMask;
 use crate::screen::interface::{ScreenFile, ScreenServicePort as Screen};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
 use instrumentation::Off;

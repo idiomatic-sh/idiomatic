@@ -1,6 +1,6 @@
 //! Incremental index of literal occurrences.
 
-use crate::screen::concepts::evaluate::types::WitnessBitMask;
+use crate::screen::concepts::witness_run::types::WitnessBitMask;
 use ryo_symbols::lookup::types::TextId;
 
 /// Incremental index of literal occurrences.
