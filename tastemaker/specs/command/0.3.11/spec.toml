@@ -219,7 +219,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 fn subject(greeting: Input) -> Result<Value, Failure> {
     let connections = super::connections::GreetingShowConnections { store: "memory".into() };
-    let service = super::composition::compose(connections, super::composition::GreetingShowParts { greeting });
+    let operation = GreetingWorkflow::new(connections.store, greeting);
+    let service = super::composition::compose(super::composition::GreetingShowParts { operation }, super::factory::new);
     Ok(service.greeting())
 }
 #[test]
@@ -990,7 +991,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 fn subject(greeting: Input) -> Result<Value, Failure> {
     let connections = super::connections::GreetingShowConnections { store: "memory".into() };
-    let service = compose(connections, super::composition::GreetingShowParts { greeting });
+    let operation = GreetingWorkflow::new(connections.store, greeting);
+    let service = compose(super::composition::GreetingShowParts { operation }, super::factory::new);
     Ok(service.greeting())
 }
 #[test]
@@ -3162,7 +3164,7 @@ fn refuses() {
 '''
 then.findings = [
   { rule = 'idiomatic.arch/composition-wiring', path = 'src/resources/greeting/show/composition.rs', line = 11 },
-  { rule = 'idiomatic.arch/edge-composition', path = 'src/resources/greeting/show/composition.rs', line = 2 },
+  { rule = 'idiomatic.arch/edge-composition', path = 'src/resources/greeting/show/composition.rs', line = 11 },
 ]
 
 [[scenarios]]
@@ -3294,7 +3296,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 fn subject(greeting: Input) -> Result<Value, Failure> {
     let connections = super::connections::GreetingShowConnections { store: "memory".into() };
-    let service = compose(connections, super::composition::GreetingShowParts { greeting });
+    let operation = GreetingWorkflow::new(connections.store, greeting);
+    let service = compose(super::composition::GreetingShowParts { operation }, super::factory::new);
     Ok(service.greeting())
 }
 #[test]
@@ -5441,7 +5444,7 @@ pub(crate) fn build_alternate(workflow: impl ShowUseCase) -> impl ShowCommandSer
 then.only = ["idiomatic.arch/command/composition#template", "idiomatic.arch/composition-wiring", "idiomatic.arch/edge-composition"]
 then.findings = [
   { rule = "idiomatic.arch/command/composition#template", path = "src/resources/greeting/show/composition.rs" },
-  { rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 1 },
+  { rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 5 },
 ]
 
 [[scenarios]]
@@ -5457,7 +5460,7 @@ pub(crate) fn build(workflow: impl ShowUseCase) -> impl ShowEntryServicePort {
 }
 '''
 then.only = ["idiomatic.arch/edge-composition"]
-then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 1 }]
+then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 5 }]
 
 [[scenarios]]
 id = "additional-production-selector"
@@ -5470,10 +5473,10 @@ pub(crate) fn compose<U, T>(parts: GreetingShowParts<U>, bind: impl FnOnce(U) ->
 pub(crate) fn build(workflow: impl ShowUseCase) -> impl ShowCommandServicePort {
     compose(GreetingShowParts { workflow }, super::factory::new)
 }
-fn build_worker() -> Native { providers::factory::new() }
+fn build_worker() -> Native { Native }
 '''
 then.only = ["idiomatic.arch/edge-composition"]
-then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 1 }]
+then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 8 }]
 
 [[scenarios]]
 id = "renamed-method"
@@ -5489,7 +5492,7 @@ pub(crate) fn build(workflow: impl ShowUseCase) -> impl ShowCommandServicePort {
 impl Parts { fn choose(&self) -> Native { providers::factory::new() } }
 '''
 then.only = ["idiomatic.arch/edge-composition"]
-then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 1 }]
+then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 8 }]
 
 [[scenarios]]
 id = "additional-crate-builder"
@@ -5502,10 +5505,10 @@ pub(crate) fn compose<U, T>(parts: GreetingShowParts<U>, bind: impl FnOnce(U) ->
 pub(crate) fn build(workflow: impl ShowUseCase) -> impl ShowCommandServicePort {
     compose(GreetingShowParts { workflow }, super::factory::new)
 }
-pub(crate) fn build_extra() -> Native { providers::factory::new() }
+pub(crate) fn build_extra() -> Native { Native }
 '''
 then.only = ["idiomatic.arch/edge-composition"]
-then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 1 }]
+then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 8 }]
 
 [[scenarios]]
 id = "wrong-operation-name"
@@ -5520,4 +5523,21 @@ pub(crate) fn build(workflow: impl ShowUseCase) -> impl OtherCommandServicePort 
 }
 '''
 then.only = ["idiomatic.arch/edge-composition"]
-then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 1 }]
+then.findings = [{ rule = "idiomatic.arch/edge-composition", path = "src/resources/greeting/show/composition.rs", line = 5 }]
+
+[[scenarios]]
+id = "prepared-connection"
+scenario = "A pre-opened client reaches the tested constructor in the typed operation input."
+given.files.'src/resources/greeting/show/composition.rs' = '''
+use super::connections::GreetingShowConnections;
+pub(crate) struct GreetingShowParts<U> { operation: U, inputs: ShowInputs }
+pub(crate) fn compose<U, T>(parts: GreetingShowParts<U>, bind: impl FnOnce(U, ShowInputs) -> T) -> T {
+    bind(parts.operation, parts.inputs)
+}
+pub(crate) fn build(operation: impl ShowUseCase, handles: GreetingShowConnections) -> impl ShowCommandServicePort {
+    let inputs = ShowInputs { store: handles.store };
+    compose(GreetingShowParts { operation, inputs }, super::factory::new)
+}
+'''
+then.only = ["idiomatic.arch/command/composition#template", "idiomatic.arch/composition-wiring", "idiomatic.arch/edge-composition"]
+then.findings = []

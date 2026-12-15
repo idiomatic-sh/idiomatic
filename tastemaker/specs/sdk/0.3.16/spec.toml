@@ -51,7 +51,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 fn subject(greeting: Input) -> Result<Value, Failure> {
     let connections = super::connections::GreetingListConnections { greetings: "memory".into() };
-    let service = super::composition::compose(connections, super::composition::GreetingListParts { greeting });
+    let operation = GreetingWorkflow::new(connections.greetings, greeting);
+    let service = super::composition::compose(super::composition::GreetingListParts { operation }, super::factory::new);
     Ok(service.greeting())
 }
 #[test]
@@ -80,7 +81,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 fn subject(greeting: Input) -> Result<Value, Failure> {
     let connections = super::connections::GreetingShowConnections { greetings: "memory".into() };
-    let service = super::composition::compose(connections, super::composition::GreetingShowParts { greeting });
+    let operation = GreetingWorkflow::new(connections.greetings, greeting);
+    let service = super::composition::compose(super::composition::GreetingShowParts { operation }, super::factory::new);
     Ok(service.greeting())
 }
 #[test]
@@ -7620,7 +7622,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 fn subject(greeting: Input) -> Result<Value, Failure> {
     let connections = super::connections::FarewellSayConnections { greetings: "memory".into() };
-    let service = super::composition::compose(connections, super::composition::FarewellSayParts { greeting });
+    let operation = GreetingWorkflow::new(connections.greetings, greeting);
+    let service = super::composition::compose(super::composition::FarewellSayParts { operation }, super::factory::new);
     Ok(service.greeting())
 }
 #[test]

@@ -1,6 +1,6 @@
 ## 0.4.32
 
-Apply the single production build to CLI commands. Import the numbered walk dependency contract from its owner in generated registrations.
+Apply the single production build to CLI commands.
 
 ## 0.4.31
 

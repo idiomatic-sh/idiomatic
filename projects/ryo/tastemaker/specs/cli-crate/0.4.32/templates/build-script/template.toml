@@ -15,7 +15,7 @@ const HEADER: &str =
 
 fn render(names: &[(String, bool)]) -> Result<String, std::fmt::Error> {
     let mut code = format!("{HEADER}\n\n");
-    code.push_str("use ryo_language::{\n    Dictionaries, FixedNamesError, Instruments, LanguageRegistration,\n};\nuse ryo_language::walk::concepts::numbered::interface::WalkDependenciesServicePort;\n\n");
+    code.push_str("use ryo_language::{\n    Dictionaries, FixedNamesError, Instruments, LanguageRegistration, WalkDependenciesServicePort,\n};\n\n");
     let parameters = (0..names.len())
         .map(|i| format!("P{i}"))
         .collect::<Vec<_>>()

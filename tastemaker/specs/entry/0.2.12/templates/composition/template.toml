@@ -1,8 +1,9 @@
 description = "Inject the inbound workflow into a single SDK handle."
-why = "The caller supplies the selected workflow. The parts and compose function expose substitution to tests. Only build selects production dependencies and passes the adjacent component factory directly to compose. Private helpers only assemble supplied inputs."
+why = "The caller supplies the selected workflow and prepares any client handles before build. The parts and compose function expose substitution to tests. Only build selects production dependencies and passes the adjacent component factory directly to compose. Private helpers only assemble supplied inputs."
 content = '''
 //! Wiring for {{ resource }} {{ part }}.
 {% if scaffold | default(false) %}
+//! Carry opened connections in the supplied inputs when this operation needs clients.
 use super::interface::{ {{- part | pascal }}EntryServicePort, {{ part | pascal }}Inputs};
 compile_error!("TM: import the same {{ part | pascal }}UseCase contract as the entry");
 {%- endif %}
