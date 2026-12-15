@@ -43,7 +43,8 @@ use ryo_relations::{
     catalog::types::Relation, cells::types::FileId, description::types::RelationName,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_symbols::{lookup::types::{FrozenDictionary, TextBytes}, intern::interface::InternServicePort as _};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use ryo_tree::LocateService;
 use std::marker::PhantomData;
@@ -101,12 +102,16 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for SpreadLowerEnv {
 }
 
 /// Use the replay's chosen scalar and operator collections for each worker.
-fn build_spread_kernels() -> KernelsService<CompareService<InnerOff>, InnerOff> {
+fn build_spread_kernels<D>(dictionaries: D) -> KernelsService<CompareService<InnerOff>, InnerOff, D>
+where
+    D: ryo_language::Dictionaries<Instruments = InnerOff>,
+{
     let functions = ryo_operators::FunctionItems::all();
     let compare = CompareService::new(functions.clone(), InnerOff);
     KernelsService::new(
         &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
         compare,
+        dictionaries,
         InnerOff,
     )
 }
@@ -159,13 +164,15 @@ fn file_package_name() -> RelationName {
 /// Builds a two-rule project-only `Programs` so `SpreadReplay` exercises real multi-shard fan-out.
 fn build_replay_spread_programs() -> Programs {
     let lower = build_spread_lower();
-    let prepare = PrepareService::new(build_spread_kernels(), InnerOff);
-    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(InnerOff),
-        &FrozenDictionary::default(),
+    let prepare = PrepareService::new(
+        build_spread_kernels(ryo_symbols::factory::new(InnerOff)),
+        ryo_symbols::factory::new(InnerOff),
+        InnerOff,
     );
-    let _empty = dict.intern(TextBytes::from(&[][..]));
-    let absent = dict.reserve(TextBytes::from(&[][..]));
+    let dict_service = ryo_symbols::factory::new(InnerOff);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let _empty = dict_service.intern(&mut dict, TextBytes::from(&[][..]));
+    let absent = dict_service.reserve(&mut dict, TextBytes::from(&[][..]));
     let cols: Vec<ShapeColumn> = CatalogService
         .columns(Relation::FilePackage)
         .iter()
@@ -246,7 +253,7 @@ fn build_replay_spread_programs() -> Programs {
             }),
         });
     }
-    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let frozen = dict_service.freeze(dict);
     programs(frozen, absent, vec![plan], entries)
 }
 
@@ -272,14 +279,15 @@ impl ryo_engine::CrossFileSource for ReplayEmptyProject {
 }
 
 /// `CrossFileEnv` wiring the scheduler-backed spread.
-struct ReplaySpreadEnv<S>(PhantomData<S>);
+struct ReplaySpreadEnv<S, D>(PhantomData<(S, D)>);
 
-impl<S> CrossFileEnv for ReplaySpreadEnv<S>
+impl<S, D: ryo_language::Dictionaries<Instruments = InnerOff>> CrossFileEnv
+    for ReplaySpreadEnv<S, D>
 where
     S: ryo_engine::CrossFileSpread<ReplayStore> + 'static,
 {
     type Trees = ryo_tree::FileTreeFactory<InnerOff>;
-    type Dictionaries = ryo_symbols::DictionaryFactory<InnerOff>;
+    type Dictionaries = D;
     type Language = ryo_language::LanguagePortService<InnerOff>;
     type Stores = ReplayStore;
     type Host = RequestHosts;
@@ -305,7 +313,7 @@ where
         Self::Instruments,
     >;
     type Run = RunService<
-        KernelsService<CompareService<InnerOff>, InnerOff>,
+        KernelsService<CompareService<InnerOff>, InnerOff, D>,
         StopsService<InnerOff>,
         InnerOff,
     >;
@@ -433,7 +441,7 @@ where
         // starts receive before spread and finishes cross_file after it. Keep both outside
         // the component clock. The workflow points test covers the shared recorder path.
         let sched = rayon_scheduler(WorkersAsked::from(2_u32), state.kit.clone());
-        let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_>> {
+        let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_, _>> {
             language: ryo_language::LanguagePortService::new(
                 ryo_language::Languages::default(),
                 InnerOff,
@@ -447,7 +455,7 @@ where
             populations: ryo_engine::ProjectPopulationFactory::default(),
             symbols: SymbolTableService,
             run: RunService::new(
-                build_spread_kernels(),
+                build_spread_kernels(ryo_symbols::factory::new(InnerOff)),
                 StopsService::new(ryo_operators::FunctionItems::all(), InnerOff),
                 InnerOff,
             ),
