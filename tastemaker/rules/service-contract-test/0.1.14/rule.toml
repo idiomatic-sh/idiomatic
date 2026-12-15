@@ -1032,7 +1032,9 @@ let all-service-readings = union(left=existing-readings,right=imported-products)
 
 let mapper-invocations = select c.site as site,c.id as id,c.file as file,t.id as group from value-targets as c join tokens as t on c.site=t.site where t.pos=7 and t.kind="token-tree";
 let mapper-calls = select c.site as site,c.id as id,c.file as file,c.group as group from mapper-invocations as c join nonempty as m on c.site=m.site where m.method="map";
-let mapper-nodes = select m.site as site,e.child as id,e.ordinal as pos from mapper-calls as m join "syntax-child" as e on m.group=e.parent;
+let stream-mapper-calls = select c.site as site,c.id as id,c.file as file,c.group as group from mapper-invocations as c join collected-readers as m on c.site=m.site where m.method="map";
+let all-mapper-calls = union(left=mapper-calls,right=stream-mapper-calls);
+let mapper-nodes = select m.site as site,e.child as id,e.ordinal as pos from all-mapper-calls as m join "syntax-child" as e on m.group=e.parent;
 let mapper-atoms = select a.site as site,a.id as id,a.pos as pos,t.text as text,t.kind as kind from mapper-nodes as a join tree as t on a.id=t.id where not glob_any(t.kind,"{whitespace,comment}");
 let mapper-order = select a.id as id,b.id as prior from mapper-atoms as a join mapper-atoms as b on a.site=b.site where b.pos<a.pos;
 let mapper-ranks = group-count(from=mapper-order,keys=["id"],count="pos",distinct="prior");
@@ -1541,7 +1543,49 @@ let product-targets = select p.file as file,p.id as id,p.method as method,p.path
 let product-contracts = select p.file as file,p.id as id,p.method as method,s.crate as package,p.target as target from product-targets as p join sources as s on p.path=s.path;
 let product-imports = select p.file as file,p.id as id,p.method as method,p.target as target,p.package as package from product-contracts as p join imports as i on p.file=i.file and p.target=i.target;
 let product-proof = select p.id as id,p.file as file from product-imports as p join chain-terminals as t on p.package=t.package and p.target=t.target and p.method=t.method;
-let projection-proof = union(left=chain-proof,right=product-proof);
+let stream-grammar = select site,pos from mapper-tokens where (pos=1 or pos=3) and text="|" or (pos=2 or pos=4 or pos=6) and kind="ident" or pos=5 and kind="dot" or pos=7 and kind="token-tree" or pos=8 and kind="r-paren";
+let stream-lengths = group-count(from=stream-grammar,keys=["site"],count="n",distinct="pos");
+let stream-shapes = select m.site as site from stream-lengths as m join mapper-names as n on m.site=n.site where m.n=8;
+let stream-args = select a.site as site,a.id as id from mapper-atoms as a join mapper-ranks as i on a.id=i.id where i.pos=7 and a.kind="token-tree";
+let stream-inputs = select c.site as site,e.child as id from stream-args as c join "syntax-child" as e on c.id=e.parent;
+let stream-nonempty = select a.site as site from stream-inputs as a join tree as t on a.id=t.id where not glob_any(t.kind,"{l-paren,r-paren,whitespace,comment}");
+let stream-direct = antijoin(left=stream-shapes,right=stream-nonempty,left-on=["site"],right-on=["site"]);
+let stream-observers = select a.site as site,v.text as method from stream-direct as a join mapper-tokens as v on a.site=v.site where v.pos=6;
+let stream-subjects = select c.site as site,c.file as file,c.id as id,m.method as method from stream-mapper-calls as c join stream-observers as m on c.site=m.site;
+let stream-repeated = select s.site as site from stream-subjects as s join rhs-terms as t on s.site=t.site where t.text=s.method;
+let stream-independent = antijoin(left=stream-subjects,right=stream-repeated,left-on=["site"],right-on=["site"]);
+let stream-clear = antijoin(left=stream-independent,right=shadow-files,left-on=["file"],right-on=["file"]);
+let stream-validated = antijoin(left=stream-clear,right=unfinished-operations,left-on=["id"],right-on=["id"]);
+let stream-ops = select c.site as site,c.id as id,c.file as file,c.method as method,m.path as path,m.service as service,m.port as port from stream-validated as c join active-values as m on c.id=m.id;
+let stream-impls = select c.site as site,c.id as id,c.file as file,c.method as method,c.path as path,c.service as service,c.port as port,i.impl as impl,i.target as target from stream-ops as c join primary-impls as i on c.path=i.path and c.port=i.port and c.service=i.service;
+let stream-owners = select c.site as site,c.id as id,c.file as file,c.method as method,c.path as path,c.port as port,c.impl as impl,c.target as target,h.spelling as spelling from stream-impls as c join handle-productions as h on c.id=h.id;
+let stream-local = select c.id as id,c.file as file,c.method as method,c.path as path,c.port as port,c.spelling as spelling from stream-owners as c join issuing-methods as r on c.id=r.producer and c.file=r.file where c.target=concat("super::interface::",c.port);
+let forwarding-types = select a.impl as impl,a.member as member,a.value as value,p.variable as variable,p.target as target,p.package as package from assigned-types as a join provider-links as p on a.impl=p.impl where starts_with(a.value,concat(p.variable,"::"));
+let forwarding-members = replace(from=forwarding-types,text="value",pattern="^[^:]+::",replacement="",output="source");
+let stream-forwarders = select c.id as id,c.file as file,c.method as method,c.impl as impl,c.spelling as spelling from stream-owners as c join named-subjects as n on c.file=n.file and c.target=n.target;
+let stream-forwarded = select c.id as id,c.file as file,c.method as method,p.package as package,p.target as target,p.source as source from stream-forwarders as c join forwarding-members as p on c.impl=p.impl where c.spelling=concat("Self::",p.member);
+let stream-spellings = replace(from=stream-forwarded,text="source",pattern="^",replacement="Self::",output="spelling");
+let stream-contracts = select c.id as id,c.file as file,c.method as method,m.path as path,m.port as port,c.spelling as spelling from stream-spellings as c join provider-modules as m on c.package=m.package where c.target=concat("crate::",m.module,"::interface::",m.port);
+let stream-boundaries = union(left=stream-local,right=stream-contracts);
+let stream-declarations = select b.path as path,b.port as port,b.member as member,b.bound as bound from assoc-bounds as b join types as t on b.bound=t.owner where glob_any(t.target,"{Iterator,std::iter::Iterator,core::iter::Iterator}");
+let stream-unmasked = antijoin(left=stream-declarations,right=shadow-files,left-on=["path"],right-on=["file"]);
+let stream-paths = select d.path as path,d.port as port,d.member as member,p.id as node from stream-unmasked as d join paths as p on d.bound=p.owner;
+let stream-segments = select d.path as path,d.port as port,d.member as member,e.id as segment from stream-paths as d join edges as e on d.node=e.parent where e.kind="path-segment";
+let stream-lists = select d.path as path,d.port as port,d.member as member,e.id as list from stream-segments as d join edges as e on d.segment=e.parent where e.kind="generic-arg-list";
+let stream-items = select d.path as path,d.port as port,d.member as member,e.id as arg from stream-lists as d join edges as e on d.list=e.parent where e.kind="assoc-type-arg";
+let stream-fields = select a.arg as arg,e.id as name from stream-items as a join edges as e on a.arg=e.parent where e.kind="name-ref";
+let stream-titles = select a.arg as arg,e.child as word from stream-fields as a join "syntax-child" as e on a.name=e.parent;
+let stream-bindings = select a.arg as arg from stream-titles as a join words as w on a.word=w.id where w.text="Item";
+let stream-payloads = select d.path as path,d.port as port,d.member as member,t.target as item,t.owner as arg from stream-items as d join references as t on d.arg=t.owner;
+let stream-associated = select d.path as path,d.port as port,d.member as member,d.item as item from stream-payloads as d join stream-bindings as b on d.arg=b.arg;
+let stream-elements = select d.path as path,d.port as port,d.member as member,m.definition as definition from stream-associated as d join declared-reader-members as m on d.path=m.path and d.port=m.port where d.item=concat("Self::",m.member);
+let stream-receivers = select c.id as id,c.file as file,c.method as method,m.path as path,m.definition as definition from stream-boundaries as c join stream-elements as m on c.path=m.path and c.port=m.port where c.spelling=concat("Self::",m.member);
+let stream-unique = antijoin(left=stream-receivers,right=ambiguous-inspections,left-on=["definition","method"],right-on=["definition","method"]);
+let stream-implementations = select c.id as id,c.file as file,c.method as method,m.path as path,m.service as service,m.port as port,m.target as target from stream-unique as c join reader-impl-ports as m on c.path=m.path and c.definition=m.definition;
+let stream-values = select c.id as id,c.file as file,c.target as target from stream-implementations as c join complete-values as v on c.path=v.path and c.service=v.service and c.port=v.port and c.method=v.method;
+let stream-proof = select v.id as id,v.file as file from stream-values as v join imports as i on v.file=i.file and v.target=i.target;
+let nested-proof = union(left=chain-proof,right=product-proof);
+let projection-proof = union(left=nested-proof,right=stream-proof);
 let linked-proof = union(left=linked-pairs,right=projection-proof);
 let single-proof = union(left=previous-single-proof,right=linked-proof);
 let proven = union(left=single-proof,right=paired-proof);
@@ -9791,3 +9835,455 @@ fn check(service: &impl super::interface::ReadServicePort) {
 }
 '''
 then.findings = []
+
+[[scenarios]]
+id = "project-stream-checked"
+scenario = "Map the actual declared item observed at each position, including through a provider."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Entry: domain::item::interface::ItemServicePort;
+    type Items: Iterator<Item = Self::Entry>;
+    fn one(&self) -> Self::Entry;
+    fn all(&self) -> Self::Items;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::item::interface::ItemServicePort;
+struct Host(Kit);
+struct Entry(u8);
+impl super::interface::ReadServicePort for Host {
+    type Entry = Entry;
+    type Items = std::vec::IntoIter<Self::Entry>;
+    fn one(&self) -> Self::Entry { Entry(self.0.value()) }
+    fn all(&self) -> Self::Items { vec![self.one()].into_iter() }
+}
+impl ItemServicePort for Entry { fn amount(&self) -> u8 { self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::item::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.one().amount(), 5);
+    let expected = vec![5];
+    assert_eq!(service.all().map(|item| item.amount()).collect::<Vec<_>>(), expected);
+}
+'''
+given.files.'src/forward/service.rs' = '''
+impl<P> domain::tables::interface::TablesServicePort for Tables<P>
+where P: crate::read::interface::ReadServicePort {
+    type Views = P::Items;
+    fn views(&self) -> Self::Views { self.reader.all() }
+}
+'''
+given.files.'src/forward/service_test.rs' = '''
+use domain::item::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::tables::interface::TablesServicePort) {
+    let expected = vec![5];
+    assert_eq!(service.views().map(|view| view.amount()).collect::<Vec<_>>(), expected);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "project-stream-wrong-provider"
+scenario = "A forwarding role cannot borrow an unrelated provider with the same port name."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Entry: domain::item::interface::ItemServicePort;
+    type Items: Iterator<Item = Self::Entry>;
+    fn one(&self) -> Self::Entry;
+    fn all(&self) -> Self::Items;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::item::interface::ItemServicePort;
+struct Host(Kit);
+struct Entry(u8);
+impl super::interface::ReadServicePort for Host {
+    type Entry = Entry;
+    type Items = std::vec::IntoIter<Self::Entry>;
+    fn one(&self) -> Self::Entry { Entry(self.0.value()) }
+    fn all(&self) -> Self::Items { vec![self.one()].into_iter() }
+}
+impl ItemServicePort for Entry { fn amount(&self) -> u8 { self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::item::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.one().amount(), 5);
+    let expected = vec![5];
+    assert_eq!(service.all().map(|item| item.amount()).collect::<Vec<_>>(), expected);
+}
+'''
+given.files.'src/forward/service.rs' = '''
+impl<P> domain::tables::interface::TablesServicePort for Tables<P>
+where P: crate::other::interface::ReadServicePort {
+    type Views = P::Items;
+    fn views(&self) -> Self::Views { self.reader.all() }
+}
+'''
+given.files.'src/forward/service_test.rs' = '''
+use domain::item::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::tables::interface::TablesServicePort) {
+    let expected = vec![5];
+    assert_eq!(service.views().map(|view| view.amount()).collect::<Vec<_>>(), expected);
+}
+'''
+then.findings = [{ path = "src/forward/service.rs" }]
+
+[[scenarios]]
+id = "project-stream-wrong-assignment"
+scenario = "Follow the exact associated type selected for the iterator."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Entry: domain::item::interface::ItemServicePort;
+    type Items: Iterator<Item = Self::Entry>;
+    fn one(&self) -> Self::Entry;
+    fn all(&self) -> Self::Items;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::item::interface::ItemServicePort;
+struct Host(Kit);
+struct Entry(u8);
+impl super::interface::ReadServicePort for Host {
+    type Entry = Entry;
+    type Items = std::vec::IntoIter<Self::Entry>;
+    fn one(&self) -> Self::Entry { Entry(self.0.value()) }
+    fn all(&self) -> Self::Items { vec![self.one()].into_iter() }
+}
+impl ItemServicePort for Entry { fn amount(&self) -> u8 { self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::item::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.one().amount(), 5);
+    let expected = vec![5];
+    assert_eq!(service.all().map(|item| item.amount()).collect::<Vec<_>>(), expected);
+}
+'''
+given.files.'src/forward/service.rs' = '''
+impl<P> domain::tables::interface::TablesServicePort for Tables<P>
+where P: crate::read::interface::ReadServicePort {
+    type Views = P::Unrelated;
+    fn views(&self) -> Self::Views { self.reader.all() }
+}
+'''
+given.files.'src/forward/service_test.rs' = '''
+use domain::item::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::tables::interface::TablesServicePort) {
+    let expected = vec![5];
+    assert_eq!(service.views().map(|view| view.amount()).collect::<Vec<_>>(), expected);
+}
+'''
+then.findings = [{ path = "src/forward/service.rs" }]
+
+[[scenarios]]
+id = "project-stream-wrong-item"
+scenario = "Inspect only the associated member declared as the iterator item."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Entry: domain::item::interface::ItemServicePort;
+    type Items: Iterator<Item = Self::Other>;
+    fn one(&self) -> Self::Entry;
+    fn all(&self) -> Self::Items;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::item::interface::ItemServicePort;
+struct Host(Kit);
+struct Entry(u8);
+impl super::interface::ReadServicePort for Host {
+    type Entry = Entry;
+    type Items = std::vec::IntoIter<Self::Entry>;
+    fn one(&self) -> Self::Entry { Entry(self.0.value()) }
+    fn all(&self) -> Self::Items { vec![self.one()].into_iter() }
+}
+impl ItemServicePort for Entry { fn amount(&self) -> u8 { self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::item::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.one().amount(), 5);
+    let expected = vec![5];
+    assert_eq!(service.all().map(|item| item.amount()).collect::<Vec<_>>(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "project-stream-other"
+scenario = "An observer on another instance cannot prove the stream."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Entry: domain::item::interface::ItemServicePort;
+    type Items: Iterator<Item = Self::Entry>;
+    fn one(&self) -> Self::Entry;
+    fn all(&self) -> Self::Items;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::item::interface::ItemServicePort;
+struct Host(Kit);
+struct Entry(u8);
+impl super::interface::ReadServicePort for Host {
+    type Entry = Entry;
+    type Items = std::vec::IntoIter<Self::Entry>;
+    fn one(&self) -> Self::Entry { Entry(self.0.value()) }
+    fn all(&self) -> Self::Items { vec![self.one()].into_iter() }
+}
+impl ItemServicePort for Entry { fn amount(&self) -> u8 { self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::item::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.one().amount(), 5);
+    let expected = vec![5];
+    assert_eq!(service.all().map(|item| other.amount()).collect::<Vec<_>>(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "project-stream-filtered"
+scenario = "Sampling only a prefix does not establish the complete output."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Entry: domain::item::interface::ItemServicePort;
+    type Items: Iterator<Item = Self::Entry>;
+    fn one(&self) -> Self::Entry;
+    fn all(&self) -> Self::Items;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::item::interface::ItemServicePort;
+struct Host(Kit);
+struct Entry(u8);
+impl super::interface::ReadServicePort for Host {
+    type Entry = Entry;
+    type Items = std::vec::IntoIter<Self::Entry>;
+    fn one(&self) -> Self::Entry { Entry(self.0.value()) }
+    fn all(&self) -> Self::Items { vec![self.one()].into_iter() }
+}
+impl ItemServicePort for Entry { fn amount(&self) -> u8 { self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::item::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.one().amount(), 5);
+    let expected = vec![5];
+    assert_eq!(service.all().take(1).map(|item| item.amount()).collect::<Vec<_>>(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "project-stream-wrong-call"
+scenario = "Reject unrelated terminal reads."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Entry: domain::item::interface::ItemServicePort;
+    type Items: Iterator<Item = Self::Entry>;
+    fn one(&self) -> Self::Entry;
+    fn all(&self) -> Self::Items;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::item::interface::ItemServicePort;
+struct Host(Kit);
+struct Entry(u8);
+impl super::interface::ReadServicePort for Host {
+    type Entry = Entry;
+    type Items = std::vec::IntoIter<Self::Entry>;
+    fn one(&self) -> Self::Entry { Entry(self.0.value()) }
+    fn all(&self) -> Self::Items { vec![self.one()].into_iter() }
+}
+impl ItemServicePort for Entry { fn amount(&self) -> u8 { self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::item::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.one().amount(), 5);
+    let expected = vec![5];
+    assert_eq!(service.all().map(|item| item.other()).collect::<Vec<_>>(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "project-stream-circular"
+scenario = "The expected collection must be independent of the actual iterator."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Entry: domain::item::interface::ItemServicePort;
+    type Items: Iterator<Item = Self::Entry>;
+    fn one(&self) -> Self::Entry;
+    fn all(&self) -> Self::Items;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::item::interface::ItemServicePort;
+struct Host(Kit);
+struct Entry(u8);
+impl super::interface::ReadServicePort for Host {
+    type Entry = Entry;
+    type Items = std::vec::IntoIter<Self::Entry>;
+    fn one(&self) -> Self::Entry { Entry(self.0.value()) }
+    fn all(&self) -> Self::Items { vec![self.one()].into_iter() }
+}
+impl ItemServicePort for Entry { fn amount(&self) -> u8 { self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::item::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.one().amount(), 5);
+    let expected = service.all().map(|item| item.amount()).collect::<Vec<_>>();
+    assert_eq!(service.all().map(|item| item.amount()).collect::<Vec<_>>(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "project-stream-incorrect-owner"
+scenario = "The actual stream must come from the selected subject."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Entry: domain::item::interface::ItemServicePort;
+    type Items: Iterator<Item = Self::Entry>;
+    fn one(&self) -> Self::Entry;
+    fn all(&self) -> Self::Items;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::item::interface::ItemServicePort;
+struct Host(Kit);
+struct Entry(u8);
+impl super::interface::ReadServicePort for Host {
+    type Entry = Entry;
+    type Items = std::vec::IntoIter<Self::Entry>;
+    fn one(&self) -> Self::Entry { Entry(self.0.value()) }
+    fn all(&self) -> Self::Items { vec![self.one()].into_iter() }
+}
+impl ItemServicePort for Entry { fn amount(&self) -> u8 { self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::item::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.one().amount(), 5);
+    let expected = vec![5];
+    assert_eq!(other.all().map(|item| item.amount()).collect::<Vec<_>>(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "project-stream-stub"
+scenario = "Do not accept an unfinished producer."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Entry: domain::item::interface::ItemServicePort;
+    type Items: Iterator<Item = Self::Entry>;
+    fn one(&self) -> Self::Entry;
+    fn all(&self) -> Self::Items;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::item::interface::ItemServicePort;
+struct Host(Kit);
+struct Entry(u8);
+impl super::interface::ReadServicePort for Host {
+    type Entry = Entry;
+    type Items = std::vec::IntoIter<Self::Entry>;
+    fn one(&self) -> Self::Entry { Entry(self.0.value()) }
+    fn all(&self) -> Self::Items { todo!() }
+}
+impl ItemServicePort for Entry { fn amount(&self) -> u8 { self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::item::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.one().amount(), 5);
+    let expected = vec![5];
+    assert_eq!(service.all().map(|item| item.amount()).collect::<Vec<_>>(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "project-stream-unused"
+scenario = "Require the projected stream as a complete assertion operand."
+given.files.'src/read/factory.rs' = '''
+fn new(kit: Kit) -> impl super::interface::ReadServicePort { Host(kit) }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Entry: domain::item::interface::ItemServicePort;
+    type Items: Iterator<Item = Self::Entry>;
+    fn one(&self) -> Self::Entry;
+    fn all(&self) -> Self::Items;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::item::interface::ItemServicePort;
+struct Host(Kit);
+struct Entry(u8);
+impl super::interface::ReadServicePort for Host {
+    type Entry = Entry;
+    type Items = std::vec::IntoIter<Self::Entry>;
+    fn one(&self) -> Self::Entry { Entry(self.0.value()) }
+    fn all(&self) -> Self::Items { vec![self.one()].into_iter() }
+}
+impl ItemServicePort for Entry { fn amount(&self) -> u8 { self.0 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::item::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    assert_eq!(service.one().amount(), 5);
+    let expected = vec![5];
+    let _ = service.all().map(|item| item.amount()).collect::<Vec<_>>(); assert_eq!(expected, vec![5]);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
