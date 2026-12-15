@@ -61,6 +61,7 @@ macro_rules! relation_row {
             const NOTES: $crate::catalog::types::RelationNotes = $crate::catalog::types::RelationNotes::$notes;
             const FORM: $crate::catalog::types::FactForm = $( $form )*;
             const NODE_COLUMNS: &'static [$crate::catalog::types::TreeColumn<Self::Column>] = &[ $( $nodes )* ];
+            const TYPED_COLUMNS: &'static [Self::Column] = &[ $( Self::Column::$variant ),* ];
             const COLUMNS: &'static [Column] = &[$(Column::$item($crate::catalog::types::$column::$variant)),*];
             const KEYS: &'static [$crate::catalog::types::Column] = &[ $( $keys )* ];
 
@@ -72,11 +73,7 @@ macro_rules! relation_row {
                 &[ $( ryo_table::table::types::CellKind::$kind ),* ]
             }
 
-            fn columns() -> &'static [Self::Column] {
-                &[ $( Self::Column::$variant ),* ]
-            }
-
-            fn kind(column: Self::Column) -> ryo_table::table::types::CellKind {
+            fn kind(&self, column: Self::Column) -> ryo_table::table::types::CellKind {
                 match column {
                     $( Self::Column::$variant => ryo_table::table::types::CellKind::$kind, )*
                 }

@@ -64,7 +64,7 @@ impl<W: WalkProviderServicePort<Instruments = I>, I: Instruments> Reader<W, I> {
         CatalogMembership: From<[Item; 0]>,
     {
         let relation = Item::relation();
-        let count = Count::from(Item::columns().len());
+        let count = Count::from(Item::TYPED_COLUMNS.len());
         match FillProbe::new(&self.walk, self.storage).fill(
             SourcePath::from(shown),
             ryo_language::ByteSlice::from(source),

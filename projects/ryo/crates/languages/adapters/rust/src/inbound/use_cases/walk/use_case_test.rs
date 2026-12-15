@@ -551,17 +551,17 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
     for (relation, columns, [own, expanded, cells, derived]) in [
         (
             Relation::Comment,
-            ryo_language::Comment::columns().len(),
+            ryo_language::Comment::TYPED_COLUMNS.len(),
             [1, 0, 1, 1],
         ),
         (
             Relation::Function,
-            ryo_language::Function::columns().len(),
+            ryo_language::Function::TYPED_COLUMNS.len(),
             [1, 0, 1, 0],
         ),
         (
             Relation::NumericLiteral,
-            ryo_language::NumericLiteral::columns().len(),
+            ryo_language::NumericLiteral::TYPED_COLUMNS.len(),
             [0, 1, 2, 2],
         ),
     ] {
@@ -602,7 +602,7 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
     assert_eq!(selected.cells.load(Ordering::Relaxed), 12);
     assert_eq!(selected.derived.load(Ordering::Relaxed), 12);
     let source = ByteSlice::from(b"fn sample() {}".as_slice());
-    let columns = Count::from(ryo_language::Scope::columns().len());
+    let columns = Count::from(ryo_language::Scope::TYPED_COLUMNS.len());
     let expected = FillProbe::new(&ordinary, QuietKit, trees.empty()).fill(
         path,
         source,

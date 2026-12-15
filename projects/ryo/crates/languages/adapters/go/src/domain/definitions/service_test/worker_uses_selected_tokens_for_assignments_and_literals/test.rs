@@ -68,8 +68,8 @@ fn subject(source: Input) -> Value {
         ryo_language::testing::trees::factory::new(QuietKit),
     );
     [
-        (Relation::Assigns, Assigns::columns().len()),
-        (Relation::StringLiteral, StringLiteral::columns().len()),
+        (Relation::Assigns, Assigns::TYPED_COLUMNS.len()),
+        (Relation::StringLiteral, StringLiteral::TYPED_COLUMNS.len()),
     ]
     .map(|(relation, columns)| {
         let request = || all_columns(Count::from(columns));

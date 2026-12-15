@@ -139,7 +139,7 @@ impl<W: WalkProviderServicePort, D: ryo_language::Dictionaries, T: ryo_language:
             SourcePath::from(path),
             ByteSlice::from(source.as_bytes()),
             R::relation(),
-            all_columns(Count::from(R::columns().len())),
+            all_columns(Count::from(R::TYPED_COLUMNS.len())),
         );
         let Ok(summary) = result else {
             panic!("sample walk failed")
@@ -148,7 +148,7 @@ impl<W: WalkProviderServicePort, D: ryo_language::Dictionaries, T: ryo_language:
             summary.answer,
             FactAnswer::Answered(ryo_language::FillExtent::Asked)
         );
-        assert_eq!(usize::from(summary.columns), R::columns().len());
+        assert_eq!(usize::from(summary.columns), R::TYPED_COLUMNS.len());
         for column in &summary.sink.columns {
             assert_eq!(column.len(), usize::from(summary.rows));
         }

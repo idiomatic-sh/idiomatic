@@ -161,6 +161,8 @@ where
     const NOTES: RelationNotes;
     /// How rows come about; carries the extent or the size.
     const FORM: FactForm;
+    /// Columns in the order encoded by this relation.
+    const TYPED_COLUMNS: &'static [Self::Column];
     /// The same column order as the typed item, tagged with the relation.
     const COLUMNS: &'static [Column];
     /// The columns a fill by key is promised on (not uniqueness).
@@ -171,12 +173,10 @@ where
     fn words(row: Self::Row) -> Self::Words;
     /// The relation this item declares.
     fn relation() -> Relation;
-    /// The item's columns in row order, a static slice.
-    fn columns() -> &'static [Self::Column];
     /// The cell kinds in row order.
     fn kinds() -> &'static [ryo_table::table::types::CellKind];
-    /// The cell kind of one column.
-    fn kind(column: Self::Column) -> ryo_table::table::types::CellKind;
+    /// The cell kind declared by this item for a typed column.
+    fn kind(&self, column: Self::Column) -> ryo_table::table::types::CellKind;
 }
 
 /// Select the readers used to bind declared schemas and closed vocabulary.

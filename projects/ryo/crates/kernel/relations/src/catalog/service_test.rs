@@ -176,10 +176,11 @@ fn every_typed_column_has_the_same_dispatch_ordinal() {
         I: ErasedColumns,
         crate::catalog::types::CatalogMembership: From<[I; 0]>,
     {
-        assert_eq!(I::COLUMNS.len(), I::columns().len());
-        for &column in I::columns() {
+        assert_eq!(I::COLUMNS.len(), I::TYPED_COLUMNS.len());
+        for &column in I::TYPED_COLUMNS {
             let index = usize::try_from(u32::from(item.ordinal(column))).expect("column index");
             assert_eq!(I::COLUMNS.get(index), Some(&tag(column)));
+            assert_eq!(I::kinds()[index], item.kind(column));
         }
     }
     macro_rules! check_columns {
@@ -200,8 +201,8 @@ fn node_table_relations_map_every_column_once() {
     {
         match I::FORM {
             FactForm::NodeTable(_) => {
-                assert_eq!(I::NODE_COLUMNS.len(), I::columns().len());
-                for col in I::columns() {
+                assert_eq!(I::NODE_COLUMNS.len(), I::TYPED_COLUMNS.len());
+                for col in I::TYPED_COLUMNS {
                     assert_eq!(
                         I::NODE_COLUMNS
                             .iter()

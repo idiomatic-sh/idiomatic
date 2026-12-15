@@ -484,7 +484,7 @@ where
                 SourcePath::from(shown),
                 ByteSlice::from(bytes),
                 Item::relation(),
-                &all_columns(Count::from(Item::columns().len())),
+                &all_columns(Count::from(Item::TYPED_COLUMNS.len())),
             )
             .expect("complete relation");
         for (column, kind) in summary.sink.columns.iter().zip(Item::kinds()) {

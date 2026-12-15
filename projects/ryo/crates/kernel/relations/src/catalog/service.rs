@@ -69,7 +69,7 @@ macro_rules! catalog_methods {
             match column { $($(Column::$item(_) => Relation::$item,)*)* }
         }
         fn kind(&self, column: Column) -> CellKind {
-            match column { $($(Column::$item(column) => crate::catalog::types::$item::kind(column),)*)* }
+            match column { $($(Column::$item(column) => crate::catalog::types::$item.kind(column),)*)* }
         }
         fn kinds(&self, relation: Relation) -> &'static [CellKind] {
             match relation { $($(Relation::$item => crate::catalog::types::$item::kinds(),)*)* }

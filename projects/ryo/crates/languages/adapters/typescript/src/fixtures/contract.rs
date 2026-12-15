@@ -170,7 +170,7 @@ impl RelationProbe {
             let mut sink = ColumnSink::default();
             let words: &mut Dictionary = file.fact_words;
             let answer = file.facts.fill(relation, &demand, words, &mut sink);
-            assert_eq!(width, R::columns().len());
+            assert_eq!(width, R::TYPED_COLUMNS.len());
             assert_eq!(sink.columns.len(), width);
             let count = sink.columns.first().map_or(0, Vec::len);
             assert!(sink.columns.iter().all(|column| column.len() == count));

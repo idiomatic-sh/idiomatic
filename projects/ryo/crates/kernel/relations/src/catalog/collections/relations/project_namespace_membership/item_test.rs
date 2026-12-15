@@ -55,7 +55,7 @@ fn file_root_path_membership_kind_keep_five_distinct_cells() {
     let actual = Observed {
         class: <Declaration as RelationDeclaration>::Item::CLASS,
         relation: <Declaration as RelationDeclaration>::Item::relation(),
-        columns: <Declaration as RelationDeclaration>::Item::columns()
+        columns: <Declaration as RelationDeclaration>::Item::TYPED_COLUMNS
             .iter()
             .copied()
             .map(|column| constants::column_name(column).into())

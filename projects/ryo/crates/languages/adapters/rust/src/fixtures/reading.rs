@@ -15,7 +15,7 @@ impl<W: WalkProviderServicePort, T: ryo_language::TreeRead> FillProbe<'_, W, T> 
         Item: RelationsItem,
         CatalogMembership: From<[Item; 0]>,
     {
-        let count = Count::from(Item::columns().len());
+        let count = Count::from(Item::TYPED_COLUMNS.len());
         let result = self
             .fill(
                 SourcePath::from(shown),
@@ -38,7 +38,7 @@ where
         result.answer,
         ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Asked)
     );
-    assert_eq!(usize::from(result.columns), Item::columns().len());
+    assert_eq!(usize::from(result.columns), Item::TYPED_COLUMNS.len());
     for column in &result.sink.columns {
         assert_eq!(column.len(), usize::from(result.rows));
     }
