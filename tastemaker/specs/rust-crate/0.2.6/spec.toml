@@ -1,0 +1,216 @@
+description = "A zero-mirror Rust crate spec: validates `Cargo.toml` and `README.md` directly from each crate's manifest without repeating `package`, `library`, `binary`, or `distribution` params in `tastemaker.toml`, and folds optional `build.rs`, `tests/compile_fail.rs`, and `tests/ui/*` templates."
+why = "Eliminates Cargo.toml mirroring from product manifests while enforcing every crate invariant: manifest/README consistency (`cargo-manifest-shape`), crate root doc attributes, test/bench layout, BDD runner shape, `thiserror` error discipline, `compiler-ui`, and orphan-file checks."
+params = { case-layout = { type = "identifier", from = "workspace-name", description = "Set `flat_domain_unit` for a flat domain package with its own unit assertions; defaults to workspace name for layered crates." } }
+conditions = { archive-manifest = { description = "An archived benchmark manifest.", rule = { rule = "present", include = ["benches/archive/sources/*.rs.in"] } }, features = { description = "The crate holds a feature file: `src/inbound/use_cases/<use_case>/acceptance.feature`.", rule = { rule = "present", include = ["src/inbound/use_cases/*.rs", "src/inbound/contracts/*.rs", "tests/features/*.feature", "tests/*/acceptance.feature"] } }, cases = { description = "The crate keeps tests of the one shape: a core, domain, SDK, or CLI.", rule = { rule = "tested-by-cases", params = { case-layout = { param = "case-layout" } }, include = ["src/lib.rs", "src/inbound.rs", "src/domain.rs", "src/application.rs", "src/resources.rs", "src/main.rs", "src/*/adapters.rs", "src/*/interface.rs"] } } }
+templates = [
+  { template = "cargo-package", file = "Cargo.toml", description = "The crate's Cargo manifest, validated structurally by `cargo-manifest-shape`." },
+  { template = "idiomatic.arch/crate-readme@0.1.0", file = "README.md", description = "The package name, one short purpose paragraph and one runnable Rust example under Usage example." },
+  { template = "crate-root", file = "src/lib.rs", description = "The library root: the README as the crate's documentation, and the modules its specs place." },
+  { alias = "public-api-listing", template = "idiomatic.arch/public-api@0.1.0", file = "api.txt", count = { min = 0, max = 1 }, description = "Optional pinned public API listing for the crate." },
+  { alias = "fit-test", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/fit.rs", count = { min = 0, max = 1 }, description = "Optional external public-API fit integration test." },
+  { alias = "check-test", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/check.rs", count = { min = 0, max = 1 }, description = "Optional package-owned check acceptance test." },
+  { alias = "check-acceptance-feature", template = "idiomatic.arch/unchecked@0.1.0", file = "tests/check/acceptance.feature", count = { min = 0, max = 1 }, description = "Optional check acceptance feature." },
+  { alias = "check-acceptance-runner", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/check/acceptance.rs", count = { min = 0, max = 1 }, description = "Optional check acceptance runner." },
+  { alias = "feature-files", template = "idiomatic.arch/unchecked@0.1.0", file = "tests/features/{feature}.feature", count = { min = 0 }, description = "Optional Gherkin acceptance feature files." },
+  { alias = "test-support-fixtures", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/support/{group}/fixtures.rs", count = { min = 0 }, description = "Provide the shared fixtures for one group." },
+  { alias = "bench-fixtures", template = "idiomatic.arch/local-test-support@0.1.0", file = "benches/fixtures.rs", count = { min = 0, max = 1 }, description = "Optional benchmark fixtures module." },
+  { alias = "archive-manifest", template = "idiomatic.arch/unchecked@0.1.0", file = "benches/archive/sources/Cargo.toml.in", count = { when = { condition = "archive-manifest" }, then = 1, else = 0 }, description = "An archived benchmark manifest." },
+  { alias = "archive-source", template = "idiomatic.arch/unchecked@0.1.0", file = "benches/archive/sources/{source}.rs.in", count = { min = 0 }, description = "An inert Rust source snapshot." },
+  { alias = "archive-patch", template = "idiomatic.arch/unchecked@0.1.0", file = "benches/archive/sources/{project}.patch", count = { min = 0 }, description = "A patch applied to archived benchmark sources." },
+  { template = "bdd-runner", params = { folder = { param = "case-layout" } }, file = "tests/bdd.rs", count = { when = { condition = "features" }, then = 1, else = 0 }, description = "The cucumber runner of the crate's features." },
+  { template = "cases", params = { folder = { param = "case-layout" } }, file = "src/cases.rs", count = { when = { condition = "cases" }, then = 1, else = 0 }, description = "The shared unit test support." },
+  { alias = "test-root", template = "integration-test", file = "tests/{target}/main.rs", exclude = ["tests/fixtures/**", "tests/support/**", "tests/suites/**", "tests/*/fixtures/**", "tests/*/**/fixtures/**"], count = { min = 0 }, description = "Grouped integration test target root." },
+  { alias = "test-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "tests/{target}/{group:dir}.rs", exclude = ["tests/fixtures/**", "tests/support/**", "tests/suites/**", "tests/*/fixtures/**", "tests/*/**/fixtures/**"], count = { min = 0 }, description = "Module file of one group of a test target." },
+  { alias = "nested-test-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "tests/{target}/{*outer}/{group:dir}.rs", exclude = ["tests/fixtures/**", "tests/support/**", "tests/suites/**", "tests/*/fixtures/**", "tests/*/**/fixtures/**"], count = { min = 0 }, description = "Nested test group module file." },
+  { alias = "test-group-test", template = "integration-test", file = "tests/{target}/{*group}/test.rs", exclude = ["tests/fixtures/**", "tests/support/**", "tests/suites/**", "tests/*/fixtures/**", "tests/*/**/fixtures/**"], count = { min = 0 }, description = "Integration test group file." },
+  { alias = "test-group-fixtures", template = "integration-test", file = "tests/{target}/{*group}/fixtures.rs", exclude = ["tests/fixtures/**", "tests/support/**", "tests/suites/**", "tests/*/fixtures/**", "tests/*/**/fixtures/**"], count = { min = 0 }, description = "Integration test group fixtures." },
+  { alias = "test-target-fixtures", template = "integration-test", file = "tests/{target}/fixtures.rs", exclude = ["tests/fixtures/**", "tests/support/**", "tests/suites/**", "tests/*/fixtures/**", "tests/*/**/fixtures/**"], count = { min = 0 }, description = "Test target fixtures beside main.rs." },
+  { alias = "cases-test", template = "idiomatic.arch/unit-test@0.1.1", file = "src/cases_test.rs", count = { min = 0 }, params = { kind = { param = "case-layout" }, part = "cases" }, description = "Proof of `src/cases.rs`." },
+  { template = "fixture-tree", file = "tests/fixtures/{*path}", exclude = ["tests/fixtures/suite/**", "tests/fixtures/standard/**", "tests/fixtures/corpus/**", "tests/fixtures/relations/**"], count = { min = 0 }, description = "Fixture tree files." },
+  { template = "crate-bench", file = "benches/performance.rs", count = { min = 0 }, description = "Optional benchmark target." },
+  { template = "bench-workload", file = "benches/performance/{workload}/bench.rs", count = { min = 0 }, description = "Optional split benchmark workload." },
+]
+rules = [
+  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["benches/performance.rs"], description = "Bind the executable benchmark target to its actual workloads." },
+  { rule = "idiomatic.arch/crate-readme@0.1.0", include = ["README.md"], description = "Show one complete example after the crate purpose." },
+  { rule = "cargo-manifest-shape", include = ["Cargo.toml", "README.md", "benches/performance.rs", "tests/bdd.rs"], description = "Cargo manifest inherits workspace lints, sets autobenches = false, registers bench/bdd targets, and matches README.md top heading." },
+  { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "Every Rust file of the crate is reachable from a crate root." },
+  { rule = "idiomatic.arch/bdd-members@0.1.0", include = ["src/inbound/use_cases/*.rs", "src/inbound/contracts/*.rs", "src/inbound/use_cases/*/acceptance.*", "src/inbound/contracts/*/acceptance.*", "tests/bdd.rs"], description = "Acceptance pairs have an owner and harness registration." },
+  { rule = "idiomatic.arch/extension-point-ports@0.1.0", include = ["**"], params = { exposed = [] }, description = "Every port has an adapter and ends in `Port`, unless exposed." },
+  { rule = "idiomatic.arch/collection-members@0.2.0", include = ["src/**/collections.rs", "src/**/collections/**"], params = { item-trait = [] }, description = "A collection is whole: its list, module file, interface, and items." },
+  { rule = "idiomatic.arch/use-case-module-beside@0.1.0", include = ["src/inbound/use_cases/**"], description = "Each use case directory has its module file beside it." },
+  { rule = "idiomatic.arch/item-contract@0.1.0", include = ["src/**/collections/**"], description = "Each item's test runs its collection's shared contract when present." },
+  { rule = "idiomatic.arch/thin-command@0.2.0", include = ["src/resources/*/*/command.rs", "src/resources/*/*/entry.rs", "**/interface.rs"], description = "Every command and SDK entry only parses, calls one service, and presents the result." },
+  { rule = "domain-unit-cases", params = { case-layout = { param = "case-layout" } }, include = ["src/cases.rs", "src/inbound.rs", "src/domain.rs", "src/application.rs", "src/resources.rs", "src/main.rs"], description = "A flat domain's test helper compares actual to expected." },
+  { rule = "domain-case-proof", params = { case-layout = { param = "case-layout" } }, include = ["src/cases.rs", "src/cases_test.rs"], description = "A flat helper proof compares the observed helper result to an independent literal." },
+  { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = ["src/cases.rs"], description = "The shared case runner rejects empty selections and compares expected error content." },
+  { rule = "captured-workload", include = ["Cargo.toml", "src/**/adapters/recorded/adapter.rs", "benches/performance/captured/bench.rs"], description = "A crate that records a port replays recordings in its captured workload." },
+  { rule = "bdd-runner", alias = "runner-shape", include = ["tests/bdd.rs", "src/inbound/use_cases/*/acceptance.rs", "src/inbound/contracts/*/acceptance.rs"], params = { world = "Behavior", case-layout = { param = "case-layout" } }, description = "The BDD runner drives the `Behavior` world." },
+  { rule = "thiserror-in-errors", include = ["**"], exclude = ["**/errors.rs", "**/schemas.rs"], description = "Outside errors.rs and schemas.rs nothing names `thiserror`." },
+  { rule = "error-shape", include = ["**"], description = "Every error type derives `thiserror::Error`." },
+  { rule = "fixtures-feature", include = ["Cargo.toml"], description = "The crate declares no fixtures feature." },
+  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "test-group-module" }, { placed-by = "nested-test-group-module" }], params = { case-table = "refused" }, description = "Test group module files declare modules only." },
+]
+
+[[scenarios]]
+id = 'complete-zero-param-crate-passes'
+scenario = 'A complete crate with zero manual params passes.'
+given.at = 'app'
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["app"]
+resolver = "3"
+'''
+given.files.'app/Cargo.toml' = '''
+[package]
+name = "demo-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobenches = false
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[lints]
+workspace = true
+'''
+given.files.'app/README.md' = '''
+# demo-app
+
+Runs the demo so a caller can inspect its result.
+
+## Usage example
+
+```rust
+assert!(demo_app::run().is_ok());
+```
+'''
+given.files.'app/benches/performance.rs' = '''
+//! app's workloads.
+
+fn main() {}
+'''
+given.files.'app/src/lib.rs' = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+'''
+
+[[scenarios]]
+id = 'mismatched-readme-and-missing-lints-fail'
+scenario = 'A crate whose Cargo.toml omits workspace lints or whose README heading disagrees with Cargo.toml fails.'
+given.at = 'app'
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["app"]
+resolver = "3"
+'''
+given.files.'app/Cargo.toml' = '''
+[package]
+name = "demo-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobenches = false
+'''
+given.files.'app/README.md' = '''
+# wrong-heading
+
+Runs the demo so a caller can inspect its result.
+
+## Usage example
+
+```rust
+assert!(demo_app::run().is_ok());
+```
+'''
+given.files.'app/src/lib.rs' = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+'''
+then.only = ['idiomatic.arch/rust-crate/cargo-manifest-shape']
+then.findings = [
+  { rule = 'idiomatic.arch/rust-crate/cargo-manifest-shape', path = 'app/Cargo.toml' },
+  { rule = 'idiomatic.arch/rust-crate/cargo-manifest-shape', path = 'app/README.md' },
+]
+
+[[scenarios]]
+id = "unfinished-performance-target"
+scenario = "A generated entry point cannot silently succeed before it runs a workload."
+given.at = "app"
+given.files.'app/benches/performance.rs' = '''
+fn main() {
+    compile_error!("TM: dispatch the declared workloads and return failure when a check fails");
+}
+'''
+then.only = ["idiomatic.arch/unfilled-scaffold"]
+then.findings = [{ rule = "idiomatic.arch/unfilled-scaffold", path = "app/benches/performance.rs", line = 2 }]
+
+[[scenarios]]
+id = "unfinished-readme"
+scenario = "A fresh README needs a purpose and a runnable example before it can ship."
+given.at = "app"
+given.files."app/README.md" = '''
+# app
+
+<!-- TM: Explain what this crate does and why a caller needs it. -->
+
+## Usage example
+
+```rust
+compile_error!("TM: demonstrate the public API with a runnable example");
+```
+'''
+then.only = ["idiomatic.arch/crate-readme"]
+then.findings = [{ rule = "idiomatic.arch/crate-readme", path = "app/README.md" }]
+
+[[scenarios]]
+id = "group-support-roles"
+scenario = "Groups may own test and fixture modules. Archived benchmark sources remain inert data."
+given.at = "app"
+given.files.'app/tests/support/index/fixtures.rs' = 'struct Data;'
+given.files.'app/tests/traversal/main.rs' = 'mod cases;'
+given.files.'app/tests/traversal/cases.rs' = 'mod fixtures; mod test;'
+given.files.'app/tests/traversal/cases/test.rs' = '#[test] fn order() { assert_eq!(first(), 1); }'
+given.files.'app/tests/traversal/cases/fixtures.rs' = 'struct Data;'
+given.files.'app/tests/fixtures/broken/source.rs' = 'intentionally invalid Rust'
+given.files.'app/benches/archive/sources/Cargo.toml.in' = '[package]'
+given.files.'app/benches/archive/sources/sort-list.rs.in' = 'fn snapshot() {}'
+given.files.'app/benches/archive/sources/sort-list.patch' = 'diff'
+then.only = ["idiomatic.arch/rust-crate#closed"]
+
+[[scenarios]]
+id = "undeclared-code-roles"
+scenario = "Generic targets cannot claim extra modules in suite, support, fixture or archive directories."
+given.at = "app"
+given.files.'app/tests/suites/helper.rs' = 'fn helper() {}'
+given.files.'app/tests/suites/lookup/main.rs' = 'fn main() {}'
+given.files.'app/tests/suites/lookup/extra.rs' = 'fn extra() {}'
+given.files.'app/tests/suites/lookup/nested/contract.rs' = 'fn hidden() {}'
+given.files.'app/tests/support/lookup/test.rs' = 'fn hidden() {}'
+given.files.'app/tests/support/lookup/nested/fake.rs' = 'struct Fake;'
+given.files.'app/tests/support/lookup/tools.txt' = 'unplaced'
+given.files.'app/tests/sample/fixtures/extra.rs' = 'fn extra() {}'
+given.files.'app/tests/sample/group/fixtures/test.rs' = 'fn extra() {}'
+given.files.'app/benches/archive/sources/hidden.rs' = 'fn hidden() {}'
+given.files.'app/LICENSE.rs' = 'fn hidden() {}'
+then.only = ["idiomatic.arch/rust-crate#closed"]
+then.findings = [
+  { rule = "#closed", path = "app/tests/suites/helper.rs" },
+  { rule = "#closed", path = "app/tests/suites/lookup/main.rs" },
+  { rule = "#closed", path = "app/tests/suites/lookup/extra.rs" },
+  { rule = "#closed", path = "app/tests/suites/lookup/nested/contract.rs" },
+  { rule = "#closed", path = "app/tests/support/lookup/test.rs" },
+  { rule = "#closed", path = "app/tests/support/lookup/nested/fake.rs" },
+  { rule = "#closed", path = "app/tests/support/lookup/tools.txt" },
+  { rule = "#closed", path = "app/tests/sample/fixtures/extra.rs" },
+  { rule = "#closed", path = "app/tests/sample/group/fixtures/test.rs" },
+  { rule = "#closed", path = "app/benches/archive/sources/hidden.rs" },
+  { rule = "#closed", path = "app/LICENSE.rs" },
+]
