@@ -2,14 +2,15 @@
 use crate::fake_store::Store;
 use crate::recorder::PointLog;
 use crate::scan_builder::{DemoHost, DemoProjectTables, RecordingSink};
+use crate::subject::completeness::types::CompletenessInputs;
 use crate::subject::selection::interface::SelectionServicePort as _;
 use crate::subject::{
-    BindingLayout, BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers,
-    FileBytes, FileLanguage, FileRead, FileRefusal, HostSource, HostTables, InputReadFailure,
-    JobRules, ProjectNotes, RequestPlace, RowKeeping, ScanBinding, ScanEnv, ScanInputs,
-    ScanLanguage, ScanLoad, ScanParts, ScanResult, ScanServicePort, ScanTarget, ScreenRequirements,
-    ScreenServicePort, ScreeningPassInputs, SelectionNumber, SyntaxGate, WholeFileOpeners,
-    WorkerState as _,
+    BindingLayout, BindingPlace, CompletenessParts, EnabledRule, EnabledRules,
+    ExecutablePermission, FileAnswers, FileBytes, FileLanguage, FileRead, FileRefusal, HostSource,
+    HostTables, InputReadFailure, JobRules, ProjectNotes, RequestPlace, RowKeeping, ScanBinding,
+    ScanEnv, ScanInputs, ScanLanguage, ScanLoad, ScanParts, ScanResult, ScanServicePort,
+    ScanTarget, ScreenRequirements, ScreenServicePort, ScreeningPassInputs, SelectionNumber,
+    SyntaxGate, WholeFileOpeners, WorkerState as _,
 };
 use crate::walk_fixture::{DemoFileProject, DemoWalkFactory};
 use crate::{program_builder, scan_builder, screen_fixture, walk_fixture};
@@ -341,7 +342,7 @@ pub(crate) fn build_host_scan_service() -> impl ScanServicePort<
 > {
     let table = crate::fake_store::table(Off);
     let trees = ryo_tree::factory::new(Off, table.clone().row_lookup());
-    crate::subject::factory::new(ScanParts::<HostScanEnv<_, _, _, _, _, _>, _> {
+    crate::subject::factory::new(ScanParts::<HostScanEnv<_, _, _, _, _, _>, _, _> {
         trees: trees.clone(),
         table: table.clone(),
         dictionaries: ryo_symbols::factory::new(Off),
@@ -354,20 +355,27 @@ pub(crate) fn build_host_scan_service() -> impl ScanServicePort<
             instruments: Off,
         })
         .screening_pass(),
-        run: RunService::new(
-            KernelsService::new(
-                &OperatorCatalogService::new(OperatorItems::all(), Off),
-                CompareService::new(FunctionItems::all(), Off),
-                ryo_symbols::factory::new(Off),
+        completeness: CompletenessParts {
+            runner: RunService::new(
+                KernelsService::new(
+                    &OperatorCatalogService::new(OperatorItems::all(), Off),
+                    CompareService::new(FunctionItems::all(), Off),
+                    ryo_symbols::factory::new(Off),
+                    Off,
+                ),
+                StopsService::new(
+                    FunctionItems::all(),
+                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+                    Off,
+                ),
                 Off,
             ),
-            StopsService::new(
-                FunctionItems::all(),
-                ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
-                Off,
-            ),
-            Off,
-        ),
+            classifier: crate::subject::factory::new(CompletenessInputs {
+                operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+                instruments: Off,
+            })
+            .completeness(),
+        },
         stores: Store::default(),
         bind: program_builder::bind_with(
             Off,
@@ -378,7 +386,6 @@ pub(crate) fn build_host_scan_service() -> impl ScanServicePort<
         locate: trees.locate(),
         catalog: CatalogService,
         terms: TermsService,
-        operators: OperatorCatalogService::new(OperatorItems::all(), Off),
         symbols: SymbolTableService,
         openers: HostOpeners {
             walk: Arc::new(

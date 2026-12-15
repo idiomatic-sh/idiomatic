@@ -16,14 +16,15 @@ use crate::resources::query::validate::interface::ValidateCommandServicePort;
 use crate::resources::query::{QueryCommand, run, validate};
 use core::marker::PhantomData;
 use instrumentation::Instruments;
+use ryo_engine::completeness::types::CompletenessInputs;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::screen::types::{CostInputs, ExactInputs};
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::selection::types::WitnessRunInputs;
 use ryo_engine::{
-    CrossFileEnv, CrossFileParts, CrossFileServicePort, CrossFileSpread, PopulationParts,
-    ProjectPopulation, ProjectSourceParts, ScanEnv, ScanParts, ScanServicePort, ScreenParts,
-    ScreenServicePort, ScreeningPassInputs,
+    CompletenessParts, CrossFileEnv, CrossFileParts, CrossFileServicePort, CrossFileSpread,
+    PopulationParts, ProjectPopulation, ProjectSourceParts, ScanEnv, ScanParts, ScanServicePort,
+    ScreenParts, ScreenServicePort, ScreeningPassInputs,
 };
 use ryo_language::{
     Dictionaries, LanguageConnection, LanguagePortService, Languages,
@@ -506,12 +507,8 @@ where
     let named = collect_named_declarations(&registered.languages.0)
         .map_err(|reason| RowsError::Query { reason })?;
     let memory_port = ryo_query::outbound::memory::factory::sysinfo(memory, kit.clone());
-    let fixed_memory = capture_budget(memory_port)?;
-    let guard = (
-        fixed_memory.inner.clone(),
-        fixed_memory.captured,
-        kit.clone(),
-    );
+    let fixed = capture_budget(memory_port)?;
+    let guard = (fixed.inner.clone(), fixed.captured, kit.clone());
     let resident_budget = ryo_query::factory::new(guard).budget();
 
     let languages = registered.languages.clone();
@@ -561,9 +558,15 @@ where
         dictionaries: registered.dictionaries.clone(),
         instruments: kit.clone(),
     };
-    let coordinator = CrossFileParts::<CliCrossFileEnv<I, Words, Trees, _, _, _, _, _>, _> {
-        operators: compiler.operators,
-        run: compiler.run,
+    let coordinator = CrossFileParts::<CliCrossFileEnv<I, Words, Trees, _, _, _, _, _>, _, _> {
+        completeness: CompletenessParts {
+            runner: compiler.run,
+            classifier: ryo_engine::factory::new(CompletenessInputs {
+                operators: compiler.operators,
+                instruments: kit.clone(),
+            })
+            .completeness(),
+        },
         locate,
         spread: ryo_query::factory::new((shared_scheduler.clone(), kit.clone())).spread(),
         budget: resident_budget,
@@ -598,7 +601,7 @@ where
             session_report: ryo_query::outbound::session_report::factory::off(kit),
             refusal: CliRefusal::new(validator),
             scheduler: shared_scheduler,
-            memory: fixed_memory,
+            memory: fixed,
             headings,
         },
     )
@@ -783,16 +786,23 @@ where
     ryo_engine::factory::new(ScanParts::<
         CliScanEnv<_, I, Words, _, Trees, Prefix, Table, Stores>,
         _,
+        _,
     > {
         pass,
-        run: inputs.run,
+        completeness: CompletenessParts {
+            runner: inputs.run,
+            classifier: ryo_engine::factory::new(CompletenessInputs {
+                operators: inputs.operators,
+                instruments: kit.clone(),
+            })
+            .completeness(),
+        },
         stores: inputs.stores,
         bind,
         prepare_screens: screen,
         locate: inputs.locate,
         catalog: CatalogService,
         terms: TermsService,
-        operators: inputs.operators,
         symbols: SymbolTableService,
         openers: CliOpeners {
             registered: inputs.port,

@@ -11,14 +11,16 @@ use crate::outbound::scheduler::types::{WorkerCount, WorkersAsked};
 use core::marker::PhantomData;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_engine::completeness::types::CompletenessInputs;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
     AbsentWord, BindingLayout, BindingPlace, BudgetCheck, ClosedPopulations, ClosedRule,
-    CrossFileAnswers, CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRequest, CrossFileRun,
-    CrossFileServicePort, CrossFileSource, CrossFileSpread, FileBytes, Handovers,
-    MissingContribution, PopulationParts, ProjectAuthority, ProjectInputs, ProjectRoot,
-    ProjectSource, ProjectSourceParts, RequestFile, RequestPlace, RowKeeping, ScanBinding,
+    CompletenessParts, CrossFileAnswers, CrossFileEnv, CrossFileError, CrossFileParts,
+    CrossFileRequest, CrossFileRun, CrossFileServicePort, CrossFileSource, CrossFileSpread,
+    FileBytes, Handovers, MissingContribution, PopulationParts, ProjectAuthority, ProjectInputs,
+    ProjectRoot, ProjectSource, ProjectSourceParts, RequestFile, RequestPlace, RowKeeping,
+    ScanBinding,
 };
 use ryo_language::{
     Dictionaries, FilePath, FileProject, FileTrees, GivenProjectInventory, LanguageConnection,
@@ -229,10 +231,16 @@ where
             dictionaries: ryo_symbols::factory::new(Off),
             instruments: Off,
         };
-        CrossFileParts::<SpreadTestEnv<_, S, B, _, _>, _> {
+        CrossFileParts::<SpreadTestEnv<_, S, B, _, _>, _, _> {
             trees: trees.clone(),
-            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-            run,
+            completeness: CompletenessParts {
+                runner: run,
+                classifier: ryo_engine::factory::new(CompletenessInputs {
+                    operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+                    instruments: Off,
+                })
+                .completeness(),
+            },
             locate: trees.locate(),
             spread,
             budget,

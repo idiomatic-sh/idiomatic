@@ -1,4 +1,5 @@
 //! Register engine replays across the four-corpus matrix and Divan growth workloads.
+use crate::suites::completeness::CompletenessReplay;
 use crate::suites::cross_file::{CrossFileReplay, cross_file_workers};
 use crate::suites::rule_budget::RuleBudgetReplay;
 use dispatch::{
@@ -113,6 +114,9 @@ fn replay() -> Result<(), ReplayError> {
 
 /// Exercise complete services before their independently selected dispatches.
 fn replay_services(suite: &mut Suite, dir: &Path) -> Result<(), ReplayError> {
+    suite.run_corpus_matrix_with::<CompletenessReplay, _>(dir, |kit| {
+        CompletenessReplay::bind(&kit)
+    })?;
     suite.run_corpus_matrix_with::<ScreenReplay, _>(dir, |kit| {
         screening::bind_screen(workers::bind(kit))
     })?;

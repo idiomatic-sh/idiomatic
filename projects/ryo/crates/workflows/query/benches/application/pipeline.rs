@@ -3,15 +3,17 @@ use crate::fake_store::{Store as ReplayStore, TestTable as ReplayAnswers};
 use crate::outbound::corpus::memory;
 use crate::outbound::corpus::memory::{CorpusFixture, InnerOff, format_report};
 use instrumentation::Instruments;
+use ryo_engine::completeness::types::CompletenessInputs;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    AbsentWord, AnswerWords, ClosedPopulations, CrossFileAnswer, CrossFileAnswers, CrossFileEnv,
-    CrossFileError, CrossFileParts, CrossFileRun, CrossFileServicePort, CrossFileSink,
-    CrossFileSource, FileAnswers, FileRead, Handover, Handovers, JobRules, MissingContribution,
-    OpenCounters, PopulationParts, ProjectInputs, ProjectPopulation, ProjectSourceParts,
-    RowKeeping, RuleAnswer, RuleOutcome, ScanCounters, ScanFile, ScanInputs, ScanResult,
-    ScanServicePort, ScanWorkers, SerialSpread, TransferVocabulary, WorkerState,
+    AbsentWord, AnswerWords, ClosedPopulations, CompletenessParts, CrossFileAnswer,
+    CrossFileAnswers, CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRun,
+    CrossFileServicePort, CrossFileSink, CrossFileSource, FileAnswers, FileRead, Handover,
+    Handovers, JobRules, MissingContribution, OpenCounters, PopulationParts, ProjectInputs,
+    ProjectPopulation, ProjectSourceParts, RowKeeping, RuleAnswer, RuleOutcome, ScanCounters,
+    ScanFile, ScanInputs, ScanResult, ScanServicePort, ScanWorkers, SerialSpread,
+    TransferVocabulary, WorkerState,
 };
 use ryo_language::{
     FilePath, FileProject, FileTrees, GivenProjectInventory, LanguagePortService, Languages,
@@ -427,9 +429,15 @@ where
                 dictionaries,
                 instruments: kit,
             };
-            CrossFileParts::<CfEnv<_, B, Trees, I, D>, _> {
-                operators,
-                run: RunService::new(kernels, stops, sources.instruments.clone()),
+            CrossFileParts::<CfEnv<_, B, Trees, I, D>, _, _> {
+                completeness: CompletenessParts {
+                    runner: RunService::new(kernels, stops, sources.instruments.clone()),
+                    classifier: ryo_engine::factory::new(CompletenessInputs {
+                        operators,
+                        instruments: sources.instruments.clone(),
+                    })
+                    .completeness(),
+                },
                 locate: trees.locate(),
                 spread: SerialSpread::new(sources.instruments.clone()),
                 budget,

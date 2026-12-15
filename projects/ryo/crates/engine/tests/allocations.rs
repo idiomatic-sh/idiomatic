@@ -5,6 +5,9 @@ use ryo_engine as subject;
 use std::io::Write;
 use std::process::Command;
 
+#[path = "support/completeness/builder.rs"]
+mod completeness_builder;
+
 #[path = "support/tables/fake.rs"]
 mod fake_store;
 #[path = "support/programs/builder.rs"]

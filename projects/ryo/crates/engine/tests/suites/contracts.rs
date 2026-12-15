@@ -1,5 +1,7 @@
 //! Native contract suite module registration.
 
+#[path = "completeness/contracts_suite.rs"]
+mod completeness;
 #[path = "cross_file/contracts_suite.rs"]
 mod cross_file;
 #[path = "rule_budget/contracts_suite.rs"]

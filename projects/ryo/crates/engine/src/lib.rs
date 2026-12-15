@@ -1,6 +1,8 @@
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
+pub use completeness::types::CompletenessParts;
+pub use completeness::types::{IncompleteRead, IncompleteScope};
 pub use cross_file::concepts::carry::types::{FileHandover, Handover, TransferVocabulary};
 pub use cross_file::concepts::missing::interface::MissingContribution;
 pub use cross_file::concepts::population::interface::PopulationServicePort;
@@ -27,8 +29,6 @@ pub use scan::concepts::answers::types::{
     AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerTable, AnswerText, AnswerWord,
     AnswerWords, AnswerWordsRead, NodeOrigin, PublishAnswers, RowKeeping,
 };
-pub use scan::concepts::completeness::service::CompletenessService;
-pub use scan::concepts::completeness::types::{IncompleteRead, IncompleteScope};
 pub use scan::concepts::crossing_origins::interface::ProjectTables;
 pub use scan::concepts::crossing_origins::types::{
     CarriedBlock, CarriedInput, CarrySource, CarryTable, CrossingOutput, CutFrontier,
@@ -77,6 +77,8 @@ pub use screen::types::{
 pub use selection::types::ScanParts;
 pub use selection::types::ScreeningPassInputs;
 
+/// Shared policy for incomplete operator inputs during file and project evaluation.
+pub mod completeness;
 /// Cross-file evaluation: handover transfer, project population joining, last-reader release,
 /// repeat memoization, rule budgets, and shard spreading.
 pub mod cross_file;

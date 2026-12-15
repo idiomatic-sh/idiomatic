@@ -1,5 +1,4 @@
 //! Acceptance runner for `ryo_query` (`query` and `rows`) Cucumber features.
-
 use ::cargo_metadata::{Error as MetadataError, MetadataCommand};
 use ::cucumber::World;
 use ::cucumber::feature::Ext;
@@ -10,19 +9,21 @@ use core::marker::PhantomData;
 use fake_store::{Store as BddStore, TestTable as BddAnswers};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_engine::completeness::types::CompletenessInputs;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    AbsentWord, AnswerWords, ClosedPopulations, CrossFileAnswers, CrossFileEnv, CrossFileError,
-    CrossFileParts, CrossFileRun, CrossFileServicePort, CrossFileSink, CrossFileSource,
-    FileAnswers, FileRead, Handover, Handovers, JobRules, MissingContribution, OpenCounters,
-    PartialCause, PartialRead, PartialRelation, PopulationParts, ProjectInputs, ProjectPopulation,
-    ProjectSourceParts, RuleAnswer, RuleOutcome, ScanCounters, ScanFile, ScanInputs, ScanResult,
-    ScanServicePort, ScanWorkers, SerialSpread, TransferVocabulary, WorkerState,
+    AbsentWord, AnswerWords, ClosedPopulations, CompletenessParts, CrossFileAnswers, CrossFileEnv,
+    CrossFileError, CrossFileParts, CrossFileRun, CrossFileServicePort, CrossFileSink,
+    CrossFileSource, FileAnswers, FileRead, Handover, Handovers, JobRules, MissingContribution,
+    OpenCounters, PartialCause, PartialRead, PartialRelation, PopulationParts, ProjectInputs,
+    ProjectPopulation, ProjectSourceParts, RuleAnswer, RuleOutcome, ScanCounters, ScanFile,
+    ScanInputs, ScanResult, ScanServicePort, ScanWorkers, SerialSpread, TransferVocabulary,
+    WorkerState,
 };
 use ryo_language::{
-    FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError, LanguagePort,
-    LinkedNames, ManifestReading, ObservedEntryState, ProjectAnswer, ProjectEntries,
+    FilePath, FileProject, FileTrees, GivenProjectInventory, LanguageConnection, LanguageError,
+    LanguagePort, LinkedNames, ManifestReading, ObservedEntryState, ProjectAnswer, ProjectEntries,
     ProjectFileRows, ProjectSearchScope, ProjectToRead, RootPath, SymbolTableService, Symbols,
     ToolMessage, UnknownReasons,
 };
@@ -70,15 +71,14 @@ use ryo_query::{
     RowLimit, RowsError, RunReport, RunRequest, SchedulerError, SchedulerOutboundPort,
     SessionReportOutboundPort, SourceLanguage, SourceText, Spread,
 };
-use ryo_relations::{FormService, RowEncoder, RowWriterService};
-use ryo_symbols::intern::interface::InternServicePort;
-
-use ryo_language::FileTrees;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::{HostedRelation, KindVocabularies, RelationName};
 use ryo_relations::row_writer::types::Missing;
-use ryo_relations::{CatalogService, DescriptionService};
+use ryo_relations::{
+    CatalogService, DescriptionService, FormService, RowEncoder, RowWriterService,
+};
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, ShapeColumn};
@@ -367,12 +367,18 @@ where
                 dictionaries,
                 instruments: rec,
             };
-            CrossFileParts::<BddCrossFileEnv<_, _, _, _>, _> {
-                operators: OperatorCatalogService::new(
-                    OperatorItems::all(),
-                    sources.instruments.clone(),
-                ),
-                run,
+            CrossFileParts::<BddCrossFileEnv<_, _, _, _>, _, _> {
+                completeness: CompletenessParts {
+                    runner: run,
+                    classifier: ryo_engine::factory::new(CompletenessInputs {
+                        operators: OperatorCatalogService::new(
+                            OperatorItems::all(),
+                            sources.instruments.clone(),
+                        ),
+                        instruments: sources.instruments.clone(),
+                    })
+                    .completeness(),
+                },
                 locate: trees.locate(),
                 spread: SerialSpread::new(sources.instruments.clone()),
                 budget,

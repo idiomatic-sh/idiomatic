@@ -6,8 +6,9 @@ use crate::subject::{
     CrossFileEnv, CrossFileParts, CrossFileServicePort, CrossFileSpread, MissingContribution,
 };
 use instrumentation::{Instruments, Off};
+use ryo_engine::completeness::types::CompletenessInputs;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
-use ryo_engine::{PopulationParts, ProjectSourceParts};
+use ryo_engine::{CompletenessParts, PopulationParts, ProjectSourceParts};
 use ryo_language::{
     ByteSlice, DependencyFingerprint, EntryObservation, FilePath, LanguageConnection,
     LanguageError, LanguagePort, LinkedNames, ManifestReading, ObservedEntryState, ProjectAnswer,
@@ -268,20 +269,26 @@ where
             dictionaries: ryo_symbols::factory::new(instruments.clone()),
             instruments,
         };
-        CrossFileParts::<DemoCrossFileEnv<_, Sp, B, I, _, _, _>, _> {
+        CrossFileParts::<DemoCrossFileEnv<_, Sp, B, I, _, _, _>, _, _> {
             locate: trees.locate(),
             trees,
-            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-            run: RunService::new(
-                KernelsService::new(
-                    &OperatorCatalogService::new(OperatorItems::all(), Off),
-                    CompareService::new(FunctionItems::all(), Off),
-                    ryo_symbols::factory::new(Off),
+            completeness: CompletenessParts {
+                runner: RunService::new(
+                    KernelsService::new(
+                        &OperatorCatalogService::new(OperatorItems::all(), Off),
+                        CompareService::new(FunctionItems::all(), Off),
+                        ryo_symbols::factory::new(Off),
+                        Off,
+                    ),
+                    StopsService::new(FunctionItems::all(), prefix, Off),
                     Off,
                 ),
-                StopsService::new(FunctionItems::all(), prefix, Off),
-                Off,
-            ),
+                classifier: ryo_engine::factory::new(CompletenessInputs {
+                    operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+                    instruments: Off,
+                })
+                .completeness(),
+            },
             spread,
             budget,
             missing: DemoMissing,

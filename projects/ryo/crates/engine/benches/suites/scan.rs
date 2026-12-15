@@ -6,12 +6,14 @@ use crate::workers::Workers;
 use crate::{corpus, programs, screening, walk};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
+use ryo_engine::completeness::types::CompletenessInputs;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    AbsentWord, BindingLayout, BindingPlace, CrossFileServicePort, EnabledRule, FileAnswers,
-    FileLanguage, Handover, JobRules, RequestPlace, RowKeeping, RuleAnswer, ScanBinding, ScanEnv,
-    ScanInputs, ScanLanguage, ScanLoad, ScanParts, ScanServicePort, ScanTarget, ScreenRequirements,
-    ScreenServicePort, ScreeningPassInputs, SyntaxGate, WholeFileOpeners, WorkerState as _,
+    AbsentWord, BindingLayout, BindingPlace, CompletenessParts, CrossFileServicePort, EnabledRule,
+    FileAnswers, FileLanguage, Handover, JobRules, RequestPlace, RowKeeping, RuleAnswer,
+    ScanBinding, ScanEnv, ScanInputs, ScanLanguage, ScanLoad, ScanParts, ScanServicePort,
+    ScanTarget, ScreenRequirements, ScreenServicePort, ScreeningPassInputs, SyntaxGate,
+    WholeFileOpeners, WorkerState as _,
 };
 use ryo_language::{
     LanguageBuild, LanguageConnection, LanguageNumber, NumberedConsumer, NumberedWalk, RootPath,
@@ -315,32 +317,41 @@ where
         conn_walk,
         EmptyHost,
     );
-    let svc = ryo_engine::factory::new(ScanParts::<BenchScanEnv<I, D, O, T, A, Prefix, B, S>, _> {
-        pass: ryo_engine::factory::new(ScreeningPassInputs {
-            screen,
-            symbols: SymbolTableService,
-            dictionaries: dictionaries.clone(),
-            table: table.clone(),
-            lookup: trees.lookup().clone(),
-            instruments: kit.clone(),
-        })
-        .screening_pass(),
-        run: screening::build_run_service(unmeasured.clone(), prefix),
-        stores: Store::default(),
-        bind: binder,
-        prepare_screens: preparation,
-        locate: trees.locate(),
-        catalog: CatalogService,
-        terms: TermsService,
-        operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-        symbols: SymbolTableService,
-        openers: ScanOpeners(walk_arc),
-        trees,
-        table,
-        dictionaries: dictionaries.clone(),
-        instruments: kit,
-    })
-    .scan();
+    let svc =
+        ryo_engine::factory::new(
+            ScanParts::<BenchScanEnv<I, D, O, T, A, Prefix, B, S>, _, _> {
+                pass: ryo_engine::factory::new(ScreeningPassInputs {
+                    screen,
+                    symbols: SymbolTableService,
+                    dictionaries: dictionaries.clone(),
+                    table: table.clone(),
+                    lookup: trees.lookup().clone(),
+                    instruments: kit.clone(),
+                })
+                .screening_pass(),
+                completeness: CompletenessParts {
+                    runner: screening::build_run_service(unmeasured.clone(), prefix),
+                    classifier: ryo_engine::factory::new(CompletenessInputs {
+                        operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+                        instruments: kit.clone(),
+                    })
+                    .completeness(),
+                },
+                stores: Store::default(),
+                bind: binder,
+                prepare_screens: preparation,
+                locate: trees.locate(),
+                catalog: CatalogService,
+                terms: TermsService,
+                symbols: SymbolTableService,
+                openers: ScanOpeners(walk_arc),
+                trees,
+                table,
+                dictionaries: dictionaries.clone(),
+                instruments: kit,
+            },
+        )
+        .scan();
     Ok(ScanPrepared(svc, programs, conn, files))
 }
 

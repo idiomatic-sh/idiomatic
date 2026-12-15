@@ -1,12 +1,13 @@
 //! `ScanService` wiring, `WholeFileOpeners`, `HostTables`, `ProjectTables`, `RecordingSink`, and scan helpers.
 use crate::fake_store::{CrossingCounter, NoCount, Store, TestTable};
+use crate::subject::completeness::types::CompletenessInputs;
 use crate::subject::selection::interface::SelectionServicePort as _;
 use crate::subject::{
-    BindingLayout, BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, EnabledRules,
-    ExecutablePermission, FileLanguage, FileRead, FileRefusal, FileTablesRequest, HostTables,
-    InputReadFailure, ProjectFileRead, ProjectNotes, ProjectTables, RequestPlace, RuleAnswer,
-    ScanBinding, ScanEnv, ScanFile, ScanParts, ScanServicePort, ScreenServicePort,
-    ScreeningPassInputs, WholeFileOpeners, WitnessAvailability,
+    BindingLayout, BindingPlace, CarrySource, CarryTable, CompletenessParts, CrossFileSink,
+    CutFrontier, EnabledRules, ExecutablePermission, FileLanguage, FileRead, FileRefusal,
+    FileTablesRequest, HostTables, InputReadFailure, ProjectFileRead, ProjectNotes, ProjectTables,
+    RequestPlace, RuleAnswer, ScanBinding, ScanEnv, ScanFile, ScanParts, ScanServicePort,
+    ScreenServicePort, ScreeningPassInputs, WholeFileOpeners, WitnessAvailability,
 };
 use crate::walk_fixture::DemoWalkFactory;
 use crate::{program_builder, screen_fixture};
@@ -214,9 +215,16 @@ where
         ),
         Off,
     );
-    crate::subject::factory::new(ScanParts::<DemoScanEnv<_, _, I, _, _, _, _, _, C>, _> {
+    crate::subject::factory::new(ScanParts::<DemoScanEnv<_, _, I, _, _, _, _, _, C>, _, _> {
         pass,
-        run,
+        completeness: CompletenessParts {
+            runner: run,
+            classifier: crate::subject::factory::new(CompletenessInputs {
+                operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+                instruments: Off,
+            })
+            .completeness(),
+        },
         stores,
         bind: program_builder::bind_with(
             instruments.clone(),
@@ -230,7 +238,6 @@ where
         locate: trees.locate(),
         catalog: CatalogService,
         terms: TermsService,
-        operators: OperatorCatalogService::new(OperatorItems::all(), Off),
         symbols: SymbolTableService,
         openers: DemoOpeners::new(
             instruments.clone(),

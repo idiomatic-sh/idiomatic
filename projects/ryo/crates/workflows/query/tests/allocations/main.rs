@@ -9,15 +9,16 @@ use core::marker::PhantomData;
 use dhat::{Alloc, HeapStats, Profiler};
 use fake_store::{Store as AllocStore, TestTable as AllocAnswers};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
+use ryo_engine::completeness::types::CompletenessInputs;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    AbsentWord, AnswerWords, ClosedPopulations, CrossFileAnswers, CrossFileEnv, CrossFileError,
-    CrossFileParts, CrossFileRun, CrossFileServicePort, CrossFileSink, CrossFileSource,
-    FileAnswers, FileRead, Handover, Handovers, JobRules, MissingContribution, OpenCounters,
-    PopulationParts, ProjectInputs, ProjectPopulation, ProjectSourceParts, RuleAnswer, RuleOutcome,
-    ScanCounters, ScanFile, ScanInputs, ScanResult, ScanServicePort, ScanWorkers, SerialSpread,
-    TransferVocabulary, WorkerState,
+    AbsentWord, AnswerWords, ClosedPopulations, CompletenessParts, CrossFileAnswers, CrossFileEnv,
+    CrossFileError, CrossFileParts, CrossFileRun, CrossFileServicePort, CrossFileSink,
+    CrossFileSource, FileAnswers, FileRead, Handover, Handovers, JobRules, MissingContribution,
+    OpenCounters, PopulationParts, ProjectInputs, ProjectPopulation, ProjectSourceParts,
+    RuleAnswer, RuleOutcome, ScanCounters, ScanFile, ScanInputs, ScanResult, ScanServicePort,
+    ScanWorkers, SerialSpread, TransferVocabulary, WorkerState,
 };
 use ryo_language::{
     FilePath, FileProject, FileTrees, GivenProjectInventory, LanguageConnection, LanguageError,
@@ -293,22 +294,28 @@ where
                 dictionaries,
                 instruments: AllocOff,
             };
-            CrossFileParts::<CfEnv<_, _, _, _>, _> {
-                operators: OperatorCatalogService::new(OperatorItems::all(), AllocOff),
-                run: RunService::new(
-                    KernelsService::new(
-                        &OperatorCatalogService::new(OperatorItems::all(), AllocOff),
-                        CompareService::new(FunctionItems::all(), AllocOff),
-                        sources.dictionaries.clone(),
+            CrossFileParts::<CfEnv<_, _, _, _>, _, _> {
+                completeness: CompletenessParts {
+                    runner: RunService::new(
+                        KernelsService::new(
+                            &OperatorCatalogService::new(OperatorItems::all(), AllocOff),
+                            CompareService::new(FunctionItems::all(), AllocOff),
+                            sources.dictionaries.clone(),
+                            AllocOff,
+                        ),
+                        StopsService::new(
+                            FunctionItems::all(),
+                            ryo_operators::factory::new(AllocOff, trees.lookup().clone()).prefix(),
+                            AllocOff,
+                        ),
                         AllocOff,
                     ),
-                    StopsService::new(
-                        FunctionItems::all(),
-                        ryo_operators::factory::new(AllocOff, trees.lookup().clone()).prefix(),
-                        AllocOff,
-                    ),
-                    AllocOff,
-                ),
+                    classifier: ryo_engine::factory::new(CompletenessInputs {
+                        operators: OperatorCatalogService::new(OperatorItems::all(), AllocOff),
+                        instruments: AllocOff,
+                    })
+                    .completeness(),
+                },
                 locate: trees.locate(),
                 spread: SerialSpread::new(AllocOff),
                 budget,

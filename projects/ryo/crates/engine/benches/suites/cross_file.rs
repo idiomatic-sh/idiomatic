@@ -7,15 +7,16 @@ use crate::workers::Workers;
 use crate::{corpus, programs, screening};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
+use ryo_engine::completeness::types::CompletenessInputs;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFileAnswers, CrossFileEnv,
-    CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileServicePort, CrossFileSource,
-    FileBytes, Handovers, MissingContribution, PopulationParts, PopulationServicePort,
-    ProjectAuthority, ProjectInputs, ProjectPopulation, ProjectReach, ProjectRoot, ProjectSource,
-    ProjectSourceParts, RequestFile, RequestPlace, RowKeeping, RuleAnswer, ScanBinding,
-    SerialSpread,
+    BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CompletenessParts,
+    CrossFileAnswers, CrossFileEnv, CrossFileParts, CrossFileRequest, CrossFileRun,
+    CrossFileServicePort, CrossFileSource, FileBytes, Handovers, MissingContribution,
+    PopulationParts, PopulationServicePort, ProjectAuthority, ProjectInputs, ProjectPopulation,
+    ProjectReach, ProjectRoot, ProjectSource, ProjectSourceParts, RequestFile, RequestPlace,
+    RowKeeping, RuleAnswer, ScanBinding, SerialSpread,
 };
 use ryo_language::{
     EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
@@ -23,10 +24,12 @@ use ryo_language::{
     ProjectAnswer, ProjectEntries, ProjectFileRows, ProjectSearchScope, ProjectToRead, RootPath,
     SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
+use ryo_operators::completeness::interface::CompletenessServicePort;
+use ryo_operators::completeness::types::AbsenceSensitivity;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCatalogService, OperatorItems, RuleOrdinal, RunService,
-    StopsService,
+    CompareService, KernelsService, OperatorCall, OperatorCatalog as _, OperatorCatalogService,
+    OperatorItems, OperatorName, PlanNodeId, RuleOrdinal, RunService, StopsService,
 };
 use ryo_plan::lower::types::BindingSlice;
 use ryo_programs::Programs;
@@ -263,6 +266,33 @@ fn verify_join<const REQUESTS: usize>(
     Ok(())
 }
 
+/// Borrow the captured join step for the coordinator preflight and the classifier replay.
+pub(super) fn closed_emit(programs: &Programs) -> Result<&OperatorCall, ReplayError> {
+    let rule = RuleOrdinal::from(2);
+    let plan = ryo_programs::program_plan(programs, rule);
+    let step = ryo_programs::program_emit(programs, rule).step;
+    let index = u32::try_from(usize::from(step))
+        .map_err(|error| ReplayError::new(format!("closed emit step overflow: {error}")))?;
+    let call = ryo_operators::prepare::service::call(plan, PlanNodeId::from(index));
+    Ok(call)
+}
+
+/// The fixture joins positive evidence. No missing input may turn it into a negative test.
+fn check_completeness(
+    policy: &impl CompletenessServicePort,
+    programs: &Programs,
+) -> Result<(), ReplayError> {
+    let call = closed_emit(programs)?;
+    if policy.operators().name(call) != OperatorName::Select
+        || policy.sensitivity_of(call) != AbsenceSensitivity::Monotonic
+    {
+        return Err(ReplayError::new(
+            "the closed join must use a monotonic two-source select",
+        ));
+    }
+    Ok(())
+}
+
 /// Check the selected builder against the captured reach before timing the coordinator.
 fn check_population<I, P, D>(
     builder: &impl PopulationServicePort<
@@ -427,11 +457,19 @@ where
         })
         .population();
         check_population(&population, &programs, &inv, whole)?;
-        CrossFileParts::<BenchCrossFileEnv<I, D, O, T, Prefix, B>, _> {
+        let classifier = ryo_engine::factory::new(CompletenessInputs {
+            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+            instruments: kit.clone(),
+        })
+        .completeness();
+        check_completeness(&classifier, &programs)?;
+        CrossFileParts::<BenchCrossFileEnv<I, D, O, T, Prefix, B>, _, _> {
             population,
             trees: trees.clone(),
-            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-            run: screening::build_run_service(unmeasured.clone(), prefix),
+            completeness: CompletenessParts {
+                runner: screening::build_run_service(unmeasured.clone(), prefix),
+                classifier,
+            },
             locate: trees.locate(),
             spread: SerialSpread::new(kit.clone()),
             budget,

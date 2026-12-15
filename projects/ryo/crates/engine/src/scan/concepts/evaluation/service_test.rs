@@ -2,7 +2,6 @@
 //! and `apply_scoped_lazy_failures`.
 use super::service;
 use super::service::EvaluationService;
-use crate::HostValue;
 use crate::scan::concepts::answers::types::{AbsentWord, RowKeeping};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::{
@@ -30,6 +29,7 @@ use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::concepts::screening_pass::types::FileLend;
 use crate::scan::errors::{FileRefusal, ProjectRefusal, ScanError};
+use crate::scan::service_test;
 use crate::scan::service_test::RecordingSink;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
@@ -41,6 +41,7 @@ use crate::screen::interface::{ScreenFile, ScreenServicePort as Screen};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
 use crate::selection::interface::SelectionServicePort as _;
 use crate::selection::types::ScreeningPassInputs;
+use crate::{CompletenessParts, HostValue};
 use instrumentation::{Instruments, Off};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{
@@ -332,8 +333,7 @@ fn empty_group() -> PreparedGroup {
         dictionary: FrozenDictionary::default(),
         absent: AbsentWord::Missing,
         reserved_ids: Box::new([]),
-        reserved: crate::scan::service_test::fake_store::table(Off)
-            .reserved_words(CellWord::from(0_u64)),
+        reserved: service_test::fake_store::table(Off).reserved_words(CellWord::from(0_u64)),
         kind_words: WordSlice::default(),
         fixed_field_words: WordSlice::default(),
         text_kinds: Box::new([]),
@@ -423,8 +423,7 @@ fn make_group_with_reads(places: &[(BindingPlace, Option<Relation>)]) -> Prepare
         dictionary: FrozenDictionary::default(),
         absent: AbsentWord::Missing,
         reserved_ids: Box::new([]),
-        reserved: crate::scan::service_test::fake_store::table(Off)
-            .reserved_words(CellWord::from(0_u64)),
+        reserved: service_test::fake_store::table(Off).reserved_words(CellWord::from(0_u64)),
         kind_words: WordSlice::default(),
         fixed_field_words: WordSlice::default(),
         text_kinds: Box::new([]),
@@ -454,11 +453,7 @@ fn translate_word(
         .groups
         .get_mut(&key)
         .expect("group");
-    let map = RelationWords::new(
-        dict_service,
-        crate::scan::service_test::fake_store::table(Off),
-    )
-    .snapshot(
+    let map = RelationWords::new(dict_service, service_test::fake_store::table(Off)).snapshot(
         &mut wg.file_word_cache,
         &dict,
         &mut wg.dictionary,
@@ -466,7 +461,7 @@ fn translate_word(
     );
     (
         id,
-        crate::scan::service_test::fake_store::table(Off)
+        service_test::fake_store::table(Off)
             .run_word(&map, CellWord::from(u64::from(u32::from(id)))),
     )
 }
@@ -508,11 +503,11 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
             bind: EmptyBind,
             prepare_screens: EmptyScreen,
         },
-        crate::scan::service_test::fake_store::trees(Off).locate(),
+        service_test::fake_store::trees(Off).locate(),
         CatalogService,
         TermsService,
         ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
+        service_test::fake_store::table(Off),
         Off,
     );
     let shared = visit.share(ScanInputs {
@@ -536,12 +531,12 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     let mut scratch = ScanScratch::from_parts(Some(core), open_counters, Vec::new(), Off);
     let observe = StubObserve(ProjectSearchScope::Undeclared);
     let root = RootPath::from("/repo".to_owned());
-    let trees = crate::scan::service_test::fake_store::trees(Off);
+    let trees = service_test::fake_store::trees(Off);
     let pass = crate::factory::new(ScreeningPassInputs {
         screen: EmptyScreen,
         symbols: SymbolTableService,
         dictionaries: ryo_symbols::factory::new(Off),
-        table: crate::scan::service_test::fake_store::table(Off),
+        table: service_test::fake_store::table(Off),
         lookup: trees.lookup().clone(),
         instruments: Off,
     })
@@ -549,15 +544,19 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     let eval_svc = EvaluationService::new(
         pass,
         RuleEvalService::new(
-            EmptyRunner(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            crate::scan::service_test::test_catalog(),
+            CompletenessParts {
+                runner: EmptyRunner(
+                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+                ),
+                classifier: crate::completeness::factory::new(service_test::test_catalog(), Off),
+            },
             ryo_symbols::factory::new(Off),
-            crate::scan::service_test::fake_store::table(Off),
+            service_test::fake_store::table(Off),
             trees.lookup().clone(),
             Off,
         ),
         ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
+        service_test::fake_store::table(Off),
         trees.lookup().clone(),
         Off,
     );
@@ -689,11 +688,11 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
             bind: EmptyBind,
             prepare_screens: EmptyScreen,
         },
-        crate::scan::service_test::fake_store::trees(Off).locate(),
+        service_test::fake_store::trees(Off).locate(),
         CatalogService,
         TermsService,
         ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
+        service_test::fake_store::table(Off),
         Off,
     );
     let mut core = visit.open_core(
@@ -1039,7 +1038,7 @@ fn assert_both_groups_have_shared_function_row(
 }
 
 fn build_single_root_tree() -> impl TreeReadServicePort {
-    let mut tree = TreesServicePort::empty(&crate::scan::service_test::fake_store::trees(Off));
+    let mut tree = TreesServicePort::empty(&service_test::fake_store::trees(Off));
     let sink = tree.writer(Count::from(2_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0_u32));
     sink.leave_node(Offset::from(4_u32));
@@ -1066,11 +1065,11 @@ fn open_two_load_scratch<'p>(
             bind: EmptyBind,
             prepare_screens: EmptyScreen,
         },
-        crate::scan::service_test::fake_store::trees(Off).locate(),
+        service_test::fake_store::trees(Off).locate(),
         CatalogService,
         TermsService,
         ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
+        service_test::fake_store::table(Off),
         Off,
     );
     let core = visit.open_core(frozen, WorkerShare(Count::from(1_usize)), JobRules(places));
@@ -1208,10 +1207,8 @@ fn checks_screening_pass() -> impl ScreeningPassServicePort<Off> {
         screen: ChecksReadingFunctionScreen,
         symbols: SymbolTableService,
         dictionaries: ryo_symbols::factory::new(Off),
-        table: crate::scan::service_test::fake_store::table(Off),
-        lookup: crate::scan::service_test::fake_store::trees(Off)
-            .lookup()
-            .clone(),
+        table: service_test::fake_store::table(Off),
+        lookup: service_test::fake_store::trees(Off).lookup().clone(),
         instruments: Off,
     })
     .screening_pass()
@@ -1227,10 +1224,8 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
     let bindings = [0_usize, 1].map(|load| binding_spec(load, 0, BindingLayout::NoneNeeded));
     let (hosts, paths) = ([EmptyHost; 0], [SourcePath::from("src/shared.ext")]);
     let (frozen, keys) = make_two_load_frozen(lang, &places, &bindings, &paths, &hosts);
-    let (mut scratch, tree) = (
-        open_two_load_scratch(&frozen, &places),
-        build_single_root_tree(),
-    );
+    let mut scratch = open_two_load_scratch(&frozen, &places);
+    let tree = build_single_root_tree();
     let mut facts = CountingFacts {
         dictionaries: ryo_symbols::factory::new(Off),
         fill_calls: 0_usize,
@@ -1275,8 +1270,8 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
     assert_both_groups_have_shared_function_row(&mut scratch, &frozen.catalog, keys);
 
     let dictionaries = ryo_symbols::factory::new(Off);
-    let table = crate::scan::service_test::fake_store::table(Off);
-    let trees = crate::scan::service_test::fake_store::trees(Off);
+    let table = service_test::fake_store::table(Off);
+    let trees = service_test::fake_store::trees(Off);
     let reader = trees.lookup().clone();
     let evaluation_pass = crate::factory::new(ScreeningPassInputs {
         screen: EmptyScreen,
@@ -1288,8 +1283,10 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
     })
     .screening_pass();
     let executor = RuleEvalService::new(
-        EmptyRunner(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-        crate::scan::service_test::test_catalog(),
+        CompletenessParts {
+            runner: EmptyRunner(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
+            classifier: crate::completeness::factory::new(service_test::test_catalog(), Off),
+        },
         dictionaries.clone(),
         table.clone(),
         reader.clone(),
@@ -1334,12 +1331,12 @@ fn absent_named_relation_materializes_empty_table_without_language_lend() {
         absent_named: vec![&TWO_LOAD_NAMED_SCHEMA],
         ..FileDemand::default()
     };
-    let trees = crate::scan::service_test::fake_store::trees(Off);
+    let trees = service_test::fake_store::trees(Off);
     let pass = crate::factory::new(ScreeningPassInputs {
         screen: EmptyScreen,
         symbols: SymbolTableService,
         dictionaries: ryo_symbols::factory::new(Off),
-        table: crate::scan::service_test::fake_store::table(Off),
+        table: service_test::fake_store::table(Off),
         lookup: trees.lookup().clone(),
         instruments: Off,
     })
@@ -1347,15 +1344,19 @@ fn absent_named_relation_materializes_empty_table_without_language_lend() {
     let eval_svc = EvaluationService::new(
         pass,
         RuleEvalService::new(
-            EmptyRunner(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            crate::scan::service_test::test_catalog(),
+            CompletenessParts {
+                runner: EmptyRunner(
+                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+                ),
+                classifier: crate::completeness::factory::new(service_test::test_catalog(), Off),
+            },
             ryo_symbols::factory::new(Off),
-            crate::scan::service_test::fake_store::table(Off),
+            service_test::fake_store::table(Off),
             trees.lookup().clone(),
             Off,
         ),
         ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
+        service_test::fake_store::table(Off),
         trees.lookup().clone(),
         Off,
     );

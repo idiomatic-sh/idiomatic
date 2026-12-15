@@ -4,14 +4,15 @@ use crate::fake_store::Store as ReplayStore;
 use crate::outbound::corpus::memory;
 use crate::outbound::corpus::memory::InnerOff;
 use instrumentation::Instruments;
+use ryo_engine::completeness::types::CompletenessInputs;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    AbsentWord, BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFileAnswers,
-    CrossFileEnv, CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileServicePort as _,
-    CrossFileSource, CrossFileSpread, FileBytes, Handovers, PopulationParts, ProjectAuthority,
-    ProjectInputs, ProjectRoot, ProjectSource, ProjectSourceParts, RequestFile, RequestPlace,
-    RowKeeping, ScanBinding,
+    AbsentWord, BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CompletenessParts,
+    CrossFileAnswers, CrossFileEnv, CrossFileParts, CrossFileRequest, CrossFileRun,
+    CrossFileServicePort as _, CrossFileSource, CrossFileSpread, FileBytes, Handovers,
+    PopulationParts, ProjectAuthority, ProjectInputs, ProjectRoot, ProjectSource,
+    ProjectSourceParts, RequestFile, RequestPlace, RowKeeping, ScanBinding,
 };
 use ryo_language::{
     Dictionaries, FilePath, FileProject, FileTrees, GivenProjectInventory, LanguagePortService,
@@ -442,14 +443,20 @@ where
             dictionaries: ryo_symbols::factory::new(InnerOff),
             instruments: InnerOff,
         };
-        let coordinator = CrossFileParts::<ReplaySpreadEnv<_, _, _, _, _>, _> {
+        let coordinator = CrossFileParts::<ReplaySpreadEnv<_, _, _, _, _>, _, _> {
             trees: trees.clone(),
-            operators: OperatorCatalogService::new(OperatorItems::all(), InnerOff),
-            run: RunService::new(
-                build_spread_kernels(ryo_symbols::factory::new(InnerOff)),
-                StopsService::new(FunctionItems::all(), prefix, InnerOff),
-                InnerOff,
-            ),
+            completeness: CompletenessParts {
+                runner: RunService::new(
+                    build_spread_kernels(ryo_symbols::factory::new(InnerOff)),
+                    StopsService::new(FunctionItems::all(), prefix, InnerOff),
+                    InnerOff,
+                ),
+                classifier: ryo_engine::factory::new(CompletenessInputs {
+                    operators: OperatorCatalogService::new(OperatorItems::all(), InnerOff),
+                    instruments: InnerOff,
+                })
+                .completeness(),
+            },
             locate: trees.locate(),
             spread: ryo_query::factory::new((sched, state.kit.clone())).spread(),
             budget: ryo_engine::factory::new(InnerOff).budget(),

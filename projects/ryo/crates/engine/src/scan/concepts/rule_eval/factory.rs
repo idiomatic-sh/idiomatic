@@ -7,7 +7,8 @@ use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_visit::types::GroupWorkerState;
 use crate::scan::types::FileBytes;
 use instrumentation::Instruments;
-use ryo_operators::{OperatorCatalog, Run};
+use ryo_operators::Run;
+use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
@@ -37,22 +38,22 @@ where
 
 impl<
     Runner,
-    Op,
+    Policy,
     S,
     I,
     D: InternServicePort<Instruments = I>,
     Tab: TableServicePort,
     Lookup: TreeLookupServicePort,
-> NodeFactoryServicePort<S, I> for RuleEvalService<Runner, Op, I, D, Tab, Lookup>
+> NodeFactoryServicePort<S, I> for RuleEvalService<Runner, Policy, I, D, Tab, Lookup>
 where
     S: Tables,
     Runner: Run<S>,
-    Op: OperatorCatalog,
+    Policy: CompletenessServicePort,
     I: Instruments,
 {
-    type Prefix = Runner::Prefix;
+    type Prefix = <Runner as Run<S>>::Prefix;
     fn prefix(&self) -> &Self::Prefix {
-        self.completeness.runner().prefix()
+        self.completeness.runner.prefix()
     }
     /// Resolve a crossing key in this worker's dictionary.
     fn find_word(&self, words: &Dictionary, key: TextBytes<'_>) -> TextLookup {
@@ -67,7 +68,7 @@ where
         self.catalog_words.lookup.child_rows(tree, parent)
     }
     type Worker<'a, 'f, F, Loc>
-        = NodeExecutionService<'a, 'f, Runner, Op, S, F, Loc, I, D, Tab, Lookup>
+        = NodeExecutionService<'a, 'f, Runner, Policy, S, F, Loc, I, D, Tab, Lookup>
     where
         Self: 'a,
         S: 'a,
@@ -81,7 +82,7 @@ impl<
     'a,
     'f,
     Runner,
-    Op,
+    Policy,
     S: Tables,
     F: FactAccess,
     Loc,
@@ -89,11 +90,11 @@ impl<
     D: InternServicePort<Instruments = I>,
     Tab: TableServicePort,
     Lookup: TreeLookupServicePort,
-> NodeWorkerServicePort<'a, 'f, RuleEvalService<Runner, Op, I, D, Tab, Lookup>, S, F, Loc, I>
-    for NodeExecutionService<'a, 'f, Runner, Op, S, F, Loc, I, D, Tab, Lookup>
+> NodeWorkerServicePort<'a, 'f, RuleEvalService<Runner, Policy, I, D, Tab, Lookup>, S, F, Loc, I>
+    for NodeExecutionService<'a, 'f, Runner, Policy, S, F, Loc, I, D, Tab, Lookup>
 {
     fn new(
-        factory: &'a RuleEvalService<Runner, Op, I, D, Tab, Lookup>,
+        factory: &'a RuleEvalService<Runner, Policy, I, D, Tab, Lookup>,
         ctx: &'a NodeEvalContext<'a, S>,
         worker_group: &'a mut GroupWorkerState<S>,
         lent: &'a mut Option<LentFile<'f, F>>,

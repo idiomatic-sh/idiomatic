@@ -6,12 +6,13 @@ use super::concepts::{demand, file_lend, file_visit};
 use super::interface::ScanServicePort;
 use super::service::{ScanEnv, ScanService};
 use crate::selection::types::ScanParts;
+use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_tree::trees::interface::TreesServicePort;
 
 /// Bind the caller-selected worker graph to the scan.
-pub(crate) fn new<E, Pass>(
-    parts: ScanParts<E, Pass>,
+pub(crate) fn new<E, Pass, Policy>(
+    parts: ScanParts<E, Pass, Policy>,
 ) -> impl ScanServicePort<
     Instruments = E::Instruments,
     Store = <E::Stores as StoreFactory>::Store,
@@ -20,18 +21,18 @@ pub(crate) fn new<E, Pass>(
 >
 where
     E: ScanEnv,
+    Policy: CompletenessServicePort<Operators = E::Operators> + Send + Sync,
     Pass: ScreeningPassServicePort<E::Instruments>,
 {
     let ScanParts {
         pass,
-        run,
+        completeness,
         stores,
         bind,
         prepare_screens,
         locate,
         catalog,
         terms,
-        operators,
         symbols,
         openers,
         instruments,
@@ -54,8 +55,7 @@ where
     );
     let reader = TreesServicePort::lookup(&trees);
     let nodes = RuleEvalService::new(
-        run,
-        operators,
+        completeness,
         dictionaries.clone(),
         table.clone(),
         reader.clone(),

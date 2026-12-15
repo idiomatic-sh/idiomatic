@@ -3,6 +3,9 @@
 
 use ryo_engine as subject;
 
+#[path = "support/completeness/builder.rs"]
+mod completeness_builder;
+
 #[path = "support/cross_file/fake.rs"]
 mod cross_file_fixture;
 #[path = "support/tables/fake.rs"]

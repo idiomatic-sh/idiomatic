@@ -2,7 +2,6 @@
 use super::interface::FileLendServicePort;
 use super::service::effective_notes;
 use super::types::WorkerFile;
-use crate::HostValue;
 use crate::scan::concepts::answers::types::RowKeeping;
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::{
@@ -27,6 +26,7 @@ use crate::screen::interface::{ScreenFile, ScreenServicePort as Screen};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
 use crate::selection::interface::SelectionServicePort as _;
 use crate::selection::types::ScreeningPassInputs;
+use crate::{CompletenessParts, HostValue};
 use instrumentation::{Instruments, Off};
 use ryo_language::{
     ByteSlice, Bytes, FactAnswer, FactSource, FieldNames, FileCompleteness, FilePath, FileProject,
@@ -282,8 +282,15 @@ fn make_test_lend_svc() -> impl FileLendServicePort<TestStore, Off> {
     super::factory::new(
         pass,
         RuleEvalService::new(
-            StubRunner(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            OperatorCatalogService::new(OperatorItems::all(), Off),
+            CompletenessParts {
+                runner: StubRunner(
+                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+                ),
+                classifier: crate::completeness::factory::new(
+                    OperatorCatalogService::new(OperatorItems::all(), Off),
+                    Off,
+                ),
+            },
             ryo_symbols::factory::new(Off),
             crate::scan::service_test::fake_store::table(Off),
             trees.lookup().clone(),
@@ -668,8 +675,15 @@ fn selected_reader_controls_delivery_and_the_unclaimed_path_skips_it() {
     let service = super::factory::new(
         pass,
         RuleEvalService::new(
-            StubRunner(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            OperatorCatalogService::new(OperatorItems::all(), Off),
+            CompletenessParts {
+                runner: StubRunner(
+                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+                ),
+                classifier: crate::completeness::factory::new(
+                    OperatorCatalogService::new(OperatorItems::all(), Off),
+                    Off,
+                ),
+            },
             ryo_symbols::factory::new(Off),
             crate::scan::service_test::fake_store::table(Off),
             trees.lookup().clone(),

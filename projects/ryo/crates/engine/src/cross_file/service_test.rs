@@ -15,6 +15,7 @@ use super::types::{
     BudgetCheck, ClosedRule, CrossFileRequest, CrossFileRun, Handovers, ProjectAuthority,
     ProjectInputs, ProjectReach, ProjectRoot, RequestFile, ShardCount, ShardOrdinal,
 };
+use crate::completeness::types::CompletenessInputs;
 use crate::scan::concepts::answers::types::{AbsentWord, RowKeeping};
 use crate::scan::concepts::crossing_origins::types::{CarriedInput, CutFrontier};
 use crate::scan::concepts::file_relations::interface::HostTables;
@@ -24,7 +25,9 @@ use crate::scan::interface::CrossFileSink as _;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{BindingLayout, FileBytes, RequestPlace, ScanBinding};
 use crate::selection::interface::SelectionServicePort as _;
-use crate::{HostValue, PopulationParts, PopulationServicePort, ProjectSourceParts};
+use crate::{
+    CompletenessParts, HostValue, PopulationParts, PopulationServicePort, ProjectSourceParts,
+};
 use instrumentation::Off;
 use ryo_language::{
     DependencyFingerprint, EntryObservation, FilePath, FileProject, GivenProjectInventory,
@@ -289,18 +292,24 @@ where
             dictionaries: ryo_symbols::factory::new(Off),
             instruments: Off,
         };
-        CrossFileParts::<TestEnv<_, Sp, B, _, _>, _> {
+        CrossFileParts::<TestEnv<_, Sp, B, _, _>, _, _> {
             trees: trees.clone(),
-            operators: crate::scan::service_test::test_catalog(),
-            run: RunService::new(
-                crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
-                StopsService::new(
-                    FunctionItems::all(),
-                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+            completeness: CompletenessParts {
+                runner: RunService::new(
+                    crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
+                    StopsService::new(
+                        FunctionItems::all(),
+                        ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+                        Off,
+                    ),
                     Off,
                 ),
-                Off,
-            ),
+                classifier: crate::factory::new(CompletenessInputs {
+                    operators: crate::scan::service_test::test_catalog(),
+                    instruments: Off,
+                })
+                .completeness(),
+            },
             locate: trees.locate(),
             spread,
             budget,
@@ -678,18 +687,24 @@ fn make_counting_service(
             dictionaries: ryo_symbols::factory::new(Off),
             instruments: Off,
         };
-        CrossFileParts::<CountingEnv<_, _, _, _>, _> {
+        CrossFileParts::<CountingEnv<_, _, _, _>, _, _> {
             trees: trees.clone(),
-            operators: crate::scan::service_test::test_catalog(),
-            run: RunService::new(
-                crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
-                StopsService::new(
-                    FunctionItems::all(),
-                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+            completeness: CompletenessParts {
+                runner: RunService::new(
+                    crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
+                    StopsService::new(
+                        FunctionItems::all(),
+                        ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+                        Off,
+                    ),
                     Off,
                 ),
-                Off,
-            ),
+                classifier: crate::factory::new(CompletenessInputs {
+                    operators: crate::scan::service_test::test_catalog(),
+                    instruments: Off,
+                })
+                .completeness(),
+            },
             locate: trees.locate(),
             spread: SerialSpread::new(Off),
             budget: crate::factory::new(Off).budget(),

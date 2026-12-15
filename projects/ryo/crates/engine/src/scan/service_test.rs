@@ -1,14 +1,15 @@
 //! End-to-end unit tests for `ScanService`, `ScanWorkers`, and `WorkerState`.
 use super::concepts::file_lend::service_test::TestReader;
 use crate::{
-    BindingLayout, BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, EnabledRule,
-    EnabledRules, ExecutablePermission, FactAccess, FileAnswers, FileBytes, FileLanguage, FileLend,
-    FileRead, FileRefusal, FileTablesRequest, HostTables, HostValue, JobRules, ManifestRole,
-    ProjectFileRead, ProjectNotes, ProjectTables, RequestPlace, RowKeeping, ScanBinding, ScanEnv,
-    ScanError, ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanParts, ScanScratch,
-    ScanServicePort, ScanTarget, ScreenFile, ScreenLanguage, ScreenRequirements, ScreenScratch,
-    ScreenServicePort as Screen, ScreenTarget, ScreenedFile, ScreeningPassServicePort, Screens,
-    SelectionNumber, SyntaxGate, Verdict, WholeFileOpeners, WitnessAvailability, WorkerState as _,
+    BindingLayout, BindingPlace, CarrySource, CarryTable, CompletenessParts, CrossFileSink,
+    CutFrontier, EnabledRule, EnabledRules, ExecutablePermission, FactAccess, FileAnswers,
+    FileBytes, FileLanguage, FileLend, FileRead, FileRefusal, FileTablesRequest, HostTables,
+    HostValue, JobRules, ManifestRole, ProjectFileRead, ProjectNotes, ProjectTables, RequestPlace,
+    RowKeeping, ScanBinding, ScanEnv, ScanError, ScanFile, ScanInputs, ScanLanguage, ScanLoad,
+    ScanParts, ScanScratch, ScanServicePort, ScanTarget, ScreenFile, ScreenLanguage,
+    ScreenRequirements, ScreenScratch, ScreenServicePort as Screen, ScreenTarget, ScreenedFile,
+    ScreeningPassServicePort, Screens, SelectionNumber, SyntaxGate, Verdict, WholeFileOpeners,
+    WitnessAvailability, WorkerState as _,
 };
 use fake_store::{LocalTable, NoCount, Store, TestReader as FakeStoreTestReader, TestTable};
 use instrumentation::{Instruments, Off};
@@ -347,16 +348,18 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
     let stores = Store::default();
     let trees = fake_store::trees(Off);
     let locate = trees.locate();
-    let service = super::factory::new(ScanParts::<TestEnv<_, _, _, _>, _> {
+    let service = super::factory::new(ScanParts::<TestEnv<_, _, _, _>, _, _> {
         pass: stub,
-        run: StubRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
+        completeness: CompletenessParts {
+            runner: StubRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
+            classifier: crate::completeness::factory::new(test_catalog(), Off),
+        },
         stores,
         bind: stub,
         prepare_screens: stub,
         locate,
         catalog: CatalogService,
         terms: TermsService,
-        operators: test_catalog(),
         symbols: SymbolTableService,
         openers: openers.clone(),
         dictionaries: ryo_symbols::factory::new(Off),

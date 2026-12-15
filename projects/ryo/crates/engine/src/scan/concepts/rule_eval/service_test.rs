@@ -4,8 +4,9 @@ use super::interface::RuleEvalServicePort as _;
 use super::service;
 use super::service::RuleEvalService;
 use super::types::{LentFile, NodeEvalContext};
+use crate::CompletenessParts;
+use crate::completeness::types::IncompleteScope;
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerPlace, AnswerWords};
-use crate::scan::concepts::completeness::types::IncompleteScope;
 use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::fact_access::types::NoFactSource;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
@@ -24,6 +25,8 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{LanguageNumber, SourcePath};
+use ryo_operators::completeness::interface::CompletenessServicePort;
+use ryo_operators::completeness::types::AbsenceSensitivity;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
@@ -58,6 +61,7 @@ use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::Presence;
 use ryo_tree::trees::interface::TreesServicePort;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 type TestStore = Store;
 
@@ -199,8 +203,13 @@ fn build_incomplete_reads_matches_exact_catalog_relation_and_syntax_tree() {
         Off,
     );
     let eval_svc = RuleEvalService::new(
-        runner_svc,
-        crate::scan::service_test::test_catalog(),
+        CompletenessParts {
+            runner: runner_svc,
+            classifier: crate::completeness::factory::new(
+                crate::scan::service_test::test_catalog(),
+                Off,
+            ),
+        },
         ryo_symbols::factory::new(Off),
         crate::scan::service_test::fake_store::table(Off),
         trees.lookup().clone(),
@@ -397,6 +406,29 @@ fn with_antijoin(
     check(eval_ctx, &mut worker_group, anti_node);
 }
 
+/// Observe retries at the policy boundary independently of the selected runner.
+struct RecordingPolicy<'a, P> {
+    selected: P,
+    retries: &'a AtomicUsize,
+}
+
+impl<P> CompletenessServicePort for RecordingPolicy<'_, P>
+where
+    P: CompletenessServicePort,
+{
+    type Operators = P::Operators;
+    fn operators(&self) -> &Self::Operators {
+        self.selected.operators()
+    }
+    fn sensitivity_of(&self, call: &OperatorCall) -> AbsenceSensitivity {
+        let decision = self.selected.sensitivity_of(call);
+        if matches!(decision, AbsenceSensitivity::WithholdInput(_)) {
+            let _prior = self.retries.fetch_add(1, Ordering::Relaxed);
+        }
+        decision
+    }
+}
+
 #[test]
 fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_complete_memo() {
     let relation = Relation::Function;
@@ -419,9 +451,17 @@ fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_compl
                 ),
                 Off,
             );
+            let retries = AtomicUsize::new(0);
+            let selected =
+                crate::completeness::factory::new(crate::scan::service_test::test_catalog(), Off);
             let eval = RuleEvalService::new(
-                runner,
-                crate::scan::service_test::test_catalog(),
+                CompletenessParts {
+                    runner,
+                    classifier: RecordingPolicy {
+                        selected,
+                        retries: &retries,
+                    },
+                },
                 ryo_symbols::factory::new(Off),
                 crate::scan::service_test::fake_store::table(Off),
                 trees.lookup().clone(),
@@ -441,6 +481,7 @@ fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_compl
                 rows, 0,
                 "an unavailable right input cannot prove the left row is unmatched"
             );
+            assert_eq!(retries.load(Ordering::Relaxed), 1);
             assert_eq!(partials.len(), 1);
             assert_eq!(partials[0].catalog_relation(), Some(relation));
             assert!(matches!(
@@ -472,8 +513,13 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
                 Off,
             );
             let eval_svc = RuleEvalService::new(
-                runner,
-                crate::scan::service_test::test_catalog(),
+                CompletenessParts {
+                    runner,
+                    classifier: crate::completeness::factory::new(
+                        crate::scan::service_test::test_catalog(),
+                        Off,
+                    ),
+                },
                 ryo_symbols::factory::new(Off),
                 crate::scan::service_test::fake_store::table(Off),
                 trees.lookup().clone(),
@@ -550,8 +596,13 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
 fn no_emit_table_records_its_outcome_without_starting_another_clock() {
     let kit = Recorder::default();
     let eval = RuleEvalService::new(
-        (),
-        crate::scan::service_test::test_catalog(),
+        CompletenessParts {
+            runner: (),
+            classifier: crate::completeness::factory::new(
+                crate::scan::service_test::test_catalog(),
+                Off,
+            ),
+        },
         ryo_symbols::factory::new(kit.clone()),
         crate::scan::service_test::fake_store::table(kit.clone()),
         crate::scan::service_test::fake_store::trees(kit.clone())

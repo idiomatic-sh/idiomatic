@@ -46,14 +46,15 @@ use crate::outbound::session_report::interface::SessionReportOutboundPort;
 use core::marker::PhantomData;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_engine::completeness::types::CompletenessInputs;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    AbsentWord, AnswerWords, ClosedPopulations, CrossFileAnswers, CrossFileEnv, CrossFileError,
-    CrossFileParts, CrossFileRun, CrossFileServicePort, CrossFileSink, CrossFileSource,
-    FileAnswers, Handover, Handovers, JobRules, MissingContribution, OpenCounters, PopulationParts,
-    ProjectInputs, ProjectPopulation, ProjectSourceParts, RuleAnswer, RuleOutcome, ScanCounters,
-    ScanFile, ScanInputs, ScanResult, ScanServicePort, ScanWorkers, SerialSpread,
+    AbsentWord, AnswerWords, ClosedPopulations, CompletenessParts, CrossFileAnswers, CrossFileEnv,
+    CrossFileError, CrossFileParts, CrossFileRun, CrossFileServicePort, CrossFileSink,
+    CrossFileSource, FileAnswers, Handover, Handovers, JobRules, MissingContribution, OpenCounters,
+    PopulationParts, ProjectInputs, ProjectPopulation, ProjectSourceParts, RuleAnswer, RuleOutcome,
+    ScanCounters, ScanFile, ScanInputs, ScanResult, ScanServicePort, ScanWorkers, SerialSpread,
     TransferVocabulary, WorkerState,
 };
 use ryo_language::{
@@ -271,32 +272,38 @@ where
                 dictionaries,
                 instruments: rec,
             };
-            CrossFileParts::<RowsFakeCrossFileEnv<_, _, _, _>, _> {
-                operators: OperatorCatalogService::new(
-                    OperatorItems::all(),
-                    sources.instruments.clone(),
-                ),
-                run: RunService::new(
-                    KernelsService::new(
-                        &OperatorCatalogService::new(
+            CrossFileParts::<RowsFakeCrossFileEnv<_, _, _, _>, _, _> {
+                completeness: CompletenessParts {
+                    runner: RunService::new(
+                        KernelsService::new(
+                            &OperatorCatalogService::new(
+                                OperatorItems::all(),
+                                sources.instruments.clone(),
+                            ),
+                            CompareService::new(FunctionItems::all(), sources.instruments.clone()),
+                            sources.dictionaries.clone(),
+                            sources.instruments.clone(),
+                        ),
+                        StopsService::new(
+                            FunctionItems::all(),
+                            ryo_operators::factory::new(
+                                sources.instruments.clone(),
+                                trees.lookup().clone(),
+                            )
+                            .prefix(),
+                            sources.instruments.clone(),
+                        ),
+                        sources.instruments.clone(),
+                    ),
+                    classifier: ryo_engine::factory::new(CompletenessInputs {
+                        operators: OperatorCatalogService::new(
                             OperatorItems::all(),
                             sources.instruments.clone(),
                         ),
-                        CompareService::new(FunctionItems::all(), sources.instruments.clone()),
-                        sources.dictionaries.clone(),
-                        sources.instruments.clone(),
-                    ),
-                    StopsService::new(
-                        FunctionItems::all(),
-                        ryo_operators::factory::new(
-                            sources.instruments.clone(),
-                            trees.lookup().clone(),
-                        )
-                        .prefix(),
-                        sources.instruments.clone(),
-                    ),
-                    sources.instruments.clone(),
-                ),
+                        instruments: sources.instruments.clone(),
+                    })
+                    .completeness(),
+                },
                 locate: trees.locate(),
                 spread: SerialSpread::new(sources.instruments.clone()),
                 budget,

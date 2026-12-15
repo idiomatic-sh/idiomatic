@@ -1,5 +1,6 @@
 //! Work-entry grouping, shard data/scratch, fact binding, and framed evaluation input types.
 
+use crate::completeness::types::IncompleteRead;
 use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
 use crate::cross_file::concepts::last_reader::types::{
     ReaderTracker, RepeatEligibility, WorkScope,
@@ -11,7 +12,6 @@ use crate::cross_file::concepts::repeats::types::{
 };
 use crate::cross_file::types::{CrossFileRequest, CrossFileRun};
 use crate::scan::concepts::answers::types::{AnswerWords, RowKeeping};
-use crate::scan::concepts::completeness::types::IncompleteRead;
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::types::{FileBytes, RequestPlace, ScanBinding};
 use rustc_hash::{FxHashMap, FxHashSet};

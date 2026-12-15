@@ -1,10 +1,10 @@
 //! Readiness verdict, readiness request descriptor, cut presence, and per-file `Locate` cache
 //! types.
 
+use crate::completeness::types::IncompleteRead;
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::concepts::population::types::CollectedPopulation;
 use crate::cross_file::types::{CrossFilePartial, RequestFile};
-use crate::scan::concepts::completeness::types::IncompleteRead;
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;

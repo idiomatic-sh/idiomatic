@@ -554,7 +554,13 @@ fn framing() -> impl FramingServicePort<Off> {
     super::factory::new(
         Arc::clone(&catalog),
         joined::factory::new(Arc::clone(&catalog), dictionaries.clone(), Off),
-        readiness::factory::new(catalog, Arc::new(crate::scan::service_test::test_catalog())),
+        readiness::factory::new(
+            catalog,
+            Arc::new(crate::completeness::factory::new(
+                crate::scan::service_test::test_catalog(),
+                Off,
+            )),
+        ),
         last_reader::factory::new(Off),
         dictionaries,
         Off,

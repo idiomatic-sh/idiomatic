@@ -2,8 +2,8 @@
 
 use super::types::ReadinessRequest;
 use super::types::ReadinessVerdict;
+use crate::completeness::types::IncompleteRead;
 use crate::cross_file::types::RequestFile;
-use crate::scan::concepts::completeness::types::IncompleteRead;
 use crate::scan::errors::FileRefusal;
 use rustc_hash::FxHashSet;
 use ryo_language::FilePath;

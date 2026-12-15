@@ -99,6 +99,8 @@ pub use stops::types::StopAnswer;
 
 /// Scalar expressions and bound comparisons.
 pub mod compare;
+/// Sensitivity of operator results to incomplete inputs.
+pub mod completeness;
 pub mod factory;
 /// Bind and execute operator kernels.
 pub mod kernels;

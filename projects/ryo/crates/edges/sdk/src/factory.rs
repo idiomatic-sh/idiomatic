@@ -42,12 +42,13 @@ use crate::resources::query::validate::interface::ValidateEntryServicePort;
 use crate::resources::query::{lint, run};
 use core::marker::PhantomData;
 use instrumentation::{Instruments, Off};
+use ryo_engine::completeness::types::CompletenessInputs;
 use ryo_engine::screen::types::{CostInputs, ExactInputs};
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::selection::types::WitnessRunInputs;
 use ryo_engine::{
-    CrossFileParts, PopulationParts, ProjectSourceParts, ScanParts, ScreenParts, ScreenServicePort,
-    ScreeningPassInputs,
+    CompletenessParts, CrossFileParts, PopulationParts, ProjectSourceParts, ScanParts, ScreenParts,
+    ScreenServicePort, ScreeningPassInputs,
 };
 use ryo_language::{
     Dictionaries, FilePath, GivenProjectInventory, LanguagePortService, Languages, RootPath,
@@ -857,7 +858,7 @@ where
 
     let closed_scheduler = select_closed_scheduler(connections, &kit, closed_workers, &scheduler);
     let ScanBinding {
-        operators,
+        classifier,
         run,
         scan,
         locate,
@@ -873,9 +874,11 @@ where
         dictionaries: workers.dictionaries.clone(),
         instruments: kit.clone(),
     };
-    let coordinator = CrossFileParts::<SdkCrossFileEnv<K, Words, Trees, _, _, _, _, _>, _> {
-        operators,
-        run,
+    let coordinator = CrossFileParts::<SdkCrossFileEnv<K, Words, Trees, _, _, _, _, _>, _, _> {
+        completeness: CompletenessParts {
+            runner: run,
+            classifier: ryo_engine::factory::new(classifier).completeness(),
+        },
         locate,
         spread,
         budget,
@@ -967,7 +970,7 @@ where
     let stores = stores(kit.clone(), table.clone());
 
     let ScanBinding {
-        operators,
+        classifier,
         run,
         scan,
         locate,
@@ -997,25 +1000,29 @@ where
                 dictionaries: workers.dictionaries.clone(),
                 instruments: kit.clone(),
             };
-            let coordinator = CrossFileParts::<SdkCrossFileEnv<K, Words, Trees, _, _, _, _, _>, _> {
-                operators: operators.clone(),
-                run: run.clone(),
-                locate: locate.clone(),
-                spread: ryo_query::factory::new((closed_scheduler.clone(), kit.clone())).spread(),
-                budget: resident_budget,
-                missing: missing.clone(),
-                trees: workers.trees.clone(),
-                population: ryo_engine::factory::new(PopulationParts {
-                    description: DescriptionService,
-                    projector: FormService::new(
-                        RowEncoder::new(kit.clone()),
-                        RowWriterService::new(kit.clone()),
-                        kit.clone(),
-                    ),
-                    sources,
-                })
-                .population(),
-            };
+            let coordinator =
+                CrossFileParts::<SdkCrossFileEnv<K, Words, Trees, _, _, _, _, _>, _, _> {
+                    completeness: CompletenessParts {
+                        runner: run.clone(),
+                        classifier: ryo_engine::factory::new(classifier.clone()).completeness(),
+                    },
+                    locate: locate.clone(),
+                    spread: ryo_query::factory::new((closed_scheduler.clone(), kit.clone()))
+                        .spread(),
+                    budget: resident_budget,
+                    missing: missing.clone(),
+                    trees: workers.trees.clone(),
+                    population: ryo_engine::factory::new(PopulationParts {
+                        description: DescriptionService,
+                        projector: FormService::new(
+                            RowEncoder::new(kit.clone()),
+                            RowWriterService::new(kit.clone()),
+                            kit.clone(),
+                        ),
+                        sources,
+                    })
+                    .population(),
+                };
             let cross_file =
                 SharedCrossFile(Arc::new(ryo_engine::factory::new(coordinator).cross_file()));
 
@@ -1049,8 +1056,8 @@ where
 }
 /// Typed file scan and its matching cross-file locator.
 struct ScanBinding<S, L, K, O> {
-    /// Shared operator catalog.
-    operators: OperatorCatalogService<K>,
+    /// Shared classification vocabulary and recorder.
+    classifier: CompletenessInputs<OperatorCatalogService<K>, K>,
     /// Shared operator execution.
     run: O,
     /// The worker scanner.
@@ -1093,6 +1100,10 @@ where
     })
     .binder();
     let kernels = services.scan;
+    let classifier = CompletenessInputs {
+        operators: kernels.operators,
+        instruments: kit.clone(),
+    };
     let screen = kernels.screen;
     let pass = ryo_engine::factory::new(ScreeningPassInputs {
         screen: screen.clone(),
@@ -1110,16 +1121,19 @@ where
         ryo_engine::factory::new(ScanParts::<
             SdkScanEnv<Sc, K, Words, _, Trees, Prefix, Table, Stores>,
             _,
+            _,
         > {
             pass,
-            run: kernels.run.clone(),
+            completeness: CompletenessParts {
+                runner: kernels.run.clone(),
+                classifier: ryo_engine::factory::new(classifier.clone()).completeness(),
+            },
             stores: stores.clone(),
             bind,
             prepare_screens: screen,
             locate: locate.clone(),
             catalog: CatalogService,
             terms: TermsService,
-            operators: kernels.operators.clone(),
             symbols: SymbolTableService,
             openers,
             table,
@@ -1130,7 +1144,7 @@ where
         .scan(),
     ));
     ScanBinding {
-        operators: kernels.operators,
+        classifier,
         run: kernels.run,
         scan,
         locate,

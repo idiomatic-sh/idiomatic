@@ -1,6 +1,7 @@
 //! Unit tests for `ReadinessService`, path admission checks, and Decision 22 span placement.
 use super::interface::ReadinessServicePort;
 use super::types::{CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict};
+use crate::completeness::types::{IncompleteRead, IncompleteScope};
 use crate::cross_file::concepts::framing::types::FileSource;
 use crate::cross_file::concepts::joined::types::{
     FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
@@ -9,7 +10,6 @@ use crate::cross_file::concepts::source_read::interface::CrossFileSource;
 use crate::cross_file::concepts::source_read::types::ProjectSource;
 use crate::cross_file::constants::{MSG_ABSENT_FILE, MSG_WITHHELD_SKIPPED};
 use crate::cross_file::types::{CrossFileCount, CrossFilePoint, PartialPlace, RequestFile};
-use crate::scan::concepts::completeness::types::{IncompleteRead, IncompleteScope};
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::service_test::fake_store::Store;
@@ -250,7 +250,10 @@ fn empty_joined() -> JoinedHandovers<TestStore> {
 fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
     let svc = super::factory::new(
         Arc::new(CatalogService),
-        Arc::new(crate::scan::service_test::test_catalog()),
+        Arc::new(crate::completeness::factory::new(
+            crate::scan::service_test::test_catalog(),
+            Off,
+        )),
     );
     check(&svc);
 }

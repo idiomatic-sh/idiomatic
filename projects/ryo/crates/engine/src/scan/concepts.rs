@@ -1,7 +1,6 @@
 //! Sub-concepts of per-file scanning.
 
 pub mod answers;
-pub mod completeness;
 pub mod crossing_origins;
 pub(crate) mod demand;
 pub(crate) mod evaluation;

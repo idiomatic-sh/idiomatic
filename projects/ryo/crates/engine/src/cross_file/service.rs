@@ -22,6 +22,7 @@ use super::types::{
     CrossFileAnswers, CrossFileCount, CrossFilePoint, CrossFileRun, CrossFileWorkers, Handovers,
     ProjectAuthority, ProjectInputs, RequestDependencies, RequestUnread,
 };
+use crate::completeness::types::CompletenessParts;
 use crate::cross_file::concepts::carry::interface::CarryServicePort;
 use crate::cross_file::concepts::evaluate::interface::EvaluateServicePort;
 use crate::cross_file::concepts::framing::interface::FramingServicePort;
@@ -87,7 +88,7 @@ pub trait CrossFileEnv: Send + Sync {
 }
 
 /// Collaborators supplied to the cross-file selection.
-pub struct CrossFileParts<E, Population>
+pub struct CrossFileParts<E, Population, Policy>
 where
     E: CrossFileEnv,
 {
@@ -95,10 +96,8 @@ where
     pub population: Population,
     /// Worker file tree factory.
     pub trees: E::Trees,
-    /// Static operator catalog metadata.
-    pub operators: E::Operators,
-    /// Operator graph evaluator.
-    pub run: E::Run,
+    /// Shared policy for operator execution and readiness.
+    pub completeness: CompletenessParts<E::Run, Policy>,
     /// Template line/column locator cloned per file on each shard.
     pub locate: E::Locate,
     /// Shard spreading policy.
@@ -109,7 +108,7 @@ where
     pub missing: E::Missing,
 }
 
-impl<E, Population> Debug for CrossFileParts<E, Population>
+impl<E, Population, Policy> Debug for CrossFileParts<E, Population, Policy>
 where
     E: CrossFileEnv,
 {

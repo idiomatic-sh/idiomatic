@@ -1,5 +1,6 @@
 //! Publication request descriptor and evaluation gate enums for cross-file rule evaluation.
 
+use crate::completeness::types::IncompleteRead;
 use crate::cross_file::concepts::framing::types::{FileSource, WorkEntry};
 use crate::cross_file::concepts::joined::types::{JoinedHandovers, ShardPaths};
 use crate::cross_file::concepts::last_reader::types::WorkScope;
@@ -9,7 +10,6 @@ use crate::cross_file::concepts::repeats::types::{
 };
 use crate::cross_file::types::CrossFileRequest;
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerPlace, AnswerWords, RowKeeping};
-use crate::scan::concepts::completeness::types::IncompleteRead;
 use crate::scan::types::ScanBinding;
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
@@ -28,10 +28,6 @@ pub(super) struct LocatedEmit<T> {
     /// Materialized emit table handle offered to the repeat memo.
     pub(super) table: T,
 }
-
-/// Shared handle forwarding `OperatorCatalog` calls through an `Arc<Op>`.
-#[derive(Debug)]
-pub(crate) struct SharedOperators<Op>(pub(crate) Arc<Op>);
 
 /// Whether a finished emit table should be offered to the repeat memo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

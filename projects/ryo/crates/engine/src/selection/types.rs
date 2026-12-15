@@ -1,4 +1,5 @@
 //! Engine construction inputs.
+use crate::completeness::types::CompletenessParts;
 use crate::scan::service::ScanEnv;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 
@@ -12,14 +13,14 @@ pub struct WitnessRunInputs<G, I> {
 }
 
 /// Collaborator bundle passed to the scan factory.
-pub struct ScanParts<E, Pass>
+pub struct ScanParts<E, Pass, Policy>
 where
     E: ScanEnv,
 {
     /// Two-pass file screening driver.
     pub pass: Pass,
-    /// Operator graph runner.
-    pub run: E::Run,
+    /// Selected completeness policy owning the runner and operator catalog.
+    pub completeness: CompletenessParts<E::Run, Policy>,
     /// Table store factory.
     pub stores: E::Stores,
     /// Program binder.
@@ -32,8 +33,6 @@ where
     pub catalog: E::Catalog,
     /// Static declared and unknown symbol terms.
     pub terms: E::Terms,
-    /// Operator catalog metadata.
-    pub operators: E::Operators,
     /// Language symbol table collaborator.
     pub symbols: E::Symbols,
     /// Typed per-language worker opener.
@@ -48,7 +47,7 @@ where
     pub trees: E::Trees,
 }
 
-impl<E, Pass> Debug for ScanParts<E, Pass>
+impl<E, Pass, Policy> Debug for ScanParts<E, Pass, Policy>
 where
     E: ScanEnv,
 {

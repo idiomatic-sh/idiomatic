@@ -1,8 +1,7 @@
 //! Unit tests for `EvaluateService` (`run_shard`, `publish_emit_answer`, budget checks, and
 //! early last-reader table release).
 use super::interface::EvaluateServicePort;
-use super::types::{EvaluationServices, MemoAdmissionGate, PublishRequest, SharedOperators};
-use crate::HostValue;
+use super::types::{EvaluationServices, MemoAdmissionGate, PublishRequest};
 use crate::cross_file::concepts::framing::interface::FramingServicePort;
 use crate::cross_file::concepts::framing::types::{RequestIndex, ShardData, WorkEntry};
 use crate::cross_file::concepts::joined::types::{
@@ -27,13 +26,13 @@ use crate::cross_file::types::{
     ShardCount, ShardOrdinal,
 };
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords, RowKeeping};
-use crate::scan::concepts::completeness::service::CompletenessService;
 use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput};
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::outcomes::types::{BindingPlace, RuleAnswer};
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::RequestPlace;
+use crate::{CompletenessParts, HostValue};
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::{
@@ -143,10 +142,13 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
     let trees = crate::scan::service_test::fake_store::trees(Off);
     let svc = super::factory::new(
         services(Arc::clone(&factory)),
-        CompletenessService::new(
-            NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            SharedOperators(Arc::new(crate::scan::service_test::test_catalog())),
-        ),
+        CompletenessParts {
+            runner: NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
+            classifier: Arc::new(crate::completeness::factory::new(
+                crate::scan::service_test::test_catalog(),
+                Off,
+            )),
+        },
         trees.locate(),
         ConstBudget(Ok(BudgetCheck::Fits)),
         Off,
@@ -297,10 +299,13 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
     let trees = crate::scan::service_test::fake_store::trees(Off);
     let svc_exceeds = super::factory::new(
         services(Arc::clone(&stores)),
-        CompletenessService::new(
-            NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            SharedOperators(Arc::new(crate::scan::service_test::test_catalog())),
-        ),
+        CompletenessParts {
+            runner: NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
+            classifier: Arc::new(crate::completeness::factory::new(
+                crate::scan::service_test::test_catalog(),
+                Off,
+            )),
+        },
         trees.locate(),
         ConstBudget(Ok(BudgetCheck::Exceeds)),
         Off,
@@ -311,10 +316,13 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
     // Budget Err -> CrossFileError::MemoryRead(original message)
     let svc_err = super::factory::new(
         services(stores),
-        CompletenessService::new(
-            NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            SharedOperators(Arc::new(crate::scan::service_test::test_catalog())),
-        ),
+        CompletenessParts {
+            runner: NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
+            classifier: Arc::new(crate::completeness::factory::new(
+                crate::scan::service_test::test_catalog(),
+                Off,
+            )),
+        },
         trees.locate(),
         ConstBudget(Err(ToolMessage::from("procfs unreadable".to_owned()))),
         Off,
@@ -500,10 +508,13 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
     let trees = crate::scan::service_test::fake_store::trees(Off);
     let svc = super::factory::new(
         services(stores),
-        CompletenessService::new(
-            NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
-            SharedOperators(Arc::new(crate::scan::service_test::test_catalog())),
-        ),
+        CompletenessParts {
+            runner: NoRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
+            classifier: Arc::new(crate::completeness::factory::new(
+                crate::scan::service_test::test_catalog(),
+                Off,
+            )),
+        },
         trees.locate(),
         budget,
         Off,
@@ -552,11 +563,14 @@ fn services(
 > {
     let catalog = Arc::new(CatalogService);
     let dictionaries = ryo_symbols::factory::new(Off);
-    let operators = Arc::new(crate::scan::service_test::test_catalog());
+    let classifier = Arc::new(crate::completeness::factory::new(
+        crate::scan::service_test::test_catalog(),
+        Off,
+    ));
     let framing = framing::factory::new(
         Arc::clone(&catalog),
         joined::factory::new(Arc::clone(&catalog), dictionaries.clone(), Off),
-        readiness::factory::new(Arc::clone(&catalog), Arc::clone(&operators)),
+        readiness::factory::new(Arc::clone(&catalog), Arc::clone(&classifier)),
         last_reader::factory::new(Off),
         dictionaries,
         Off,
@@ -565,7 +579,7 @@ fn services(
         stores,
         framing,
         last_reader: last_reader::factory::new(Off),
-        readiness: readiness::factory::new(Arc::clone(&catalog), operators),
+        readiness: readiness::factory::new(Arc::clone(&catalog), classifier),
         repeats: repeats::factory::new(catalog, Off),
     }
 }

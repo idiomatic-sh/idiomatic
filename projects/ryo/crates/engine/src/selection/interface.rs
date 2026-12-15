@@ -20,10 +20,16 @@
 //! select `.cross_file()`. This replaces `ProjectPopulationFactory` and its
 //! implicit builder selection.
 //!
+//! Pass the operator catalog and kit in `CompletenessInputs` to `factory::new` and select `.completeness()`
+//! instead of constructing `CompletenessService`. Pair that classifier or
+//! another `CompletenessServicePort` with the chosen runner in `CompletenessParts`
+//! for both `ScanParts` and `CrossFileParts`.
+//!
 //! Pattern memoization, witness compilation and root finalization consume private
 //! engine state. Their contracts are selectable inside the engine at its composition
 //! root. Callers supply comparison, exact analysis and description policies through
 //! `ScreenParts`. Use `.exact()` with `ExactInputs` for catalog-backed analysis.
+use crate::completeness::types::CompletenessInputs;
 use crate::cross_file::interface::{CrossFileServicePort, RuleBudgetServicePort};
 use crate::cross_file::service::{CrossFileEnv, CrossFileParts};
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
@@ -40,6 +46,7 @@ use crate::{
 };
 use instrumentation::Instruments;
 use ryo_language::{LanguagePort, SymbolTable};
+use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_operators::{CompareServicePort, OperatorCatalog};
 use ryo_relations::catalog::interface::Catalog;
 use ryo_relations::description::interface::Description;
@@ -54,6 +61,12 @@ use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 pub trait SelectionServicePort {
     /// Dependencies supplied to the constructor.
     type Inputs;
+    /// Classify incomplete operator inputs using the selected catalog.
+    fn completeness<Op, I>(self) -> impl CompletenessServicePort<Operators = Op> + Send + Sync
+    where
+        Op: OperatorCatalog + Send + Sync,
+        I: Instruments,
+        Self::Inputs: Into<CompletenessInputs<Op, I>>;
     /// Bind project table construction to the selected sources and shared catalog.
     fn population<L, F, Cat, Desc, Sym, I, P, D>(
         self,
@@ -74,7 +87,7 @@ pub trait SelectionServicePort {
         I: Instruments + Clone,
         Self::Inputs: Into<PopulationParts<L, F, Cat, Desc, Sym, I, P, D>>;
     /// Bind the prepared population service and selected cross-file policies.
-    fn cross_file<E, Population>(
+    fn cross_file<E, Population, Policy>(
         self,
     ) -> impl CrossFileServicePort<
         Store = <E::Stores as StoreFactory>::Store,
@@ -87,6 +100,7 @@ pub trait SelectionServicePort {
     >
     where
         E: CrossFileEnv,
+        Policy: CompletenessServicePort<Operators = E::Operators> + Send + Sync,
         Population: PopulationServicePort<
                 Sources = ProjectSourceParts<
                     E::Language,
@@ -106,7 +120,7 @@ pub trait SelectionServicePort {
                 >,
             > + Send
             + Sync,
-        Self::Inputs: Into<CrossFileParts<E, Population>>;
+        Self::Inputs: Into<CrossFileParts<E, Population, Policy>>;
     /// Assemble the per-file pass with the supplied screening and lookup policies.
     fn screening_pass<Sc, Sym, D, Tab, Lookup, Kit>(self) -> impl ScreeningPassServicePort<Kit>
     where
@@ -119,7 +133,7 @@ pub trait SelectionServicePort {
         Self::Inputs: Into<ScreeningPassInputs<Sc, Sym, D, Tab, Lookup, Kit>>;
     /// Bind language readers, the selected screening pass and execution contracts once per request.
     #[must_use = "Use the selected scan for the request."]
-    fn scan<E, Pass>(
+    fn scan<E, Pass, Policy>(
         self,
     ) -> impl ScanServicePort<
         Instruments = E::Instruments,
@@ -129,8 +143,9 @@ pub trait SelectionServicePort {
     >
     where
         E: ScanEnv,
+        Policy: CompletenessServicePort<Operators = E::Operators> + Send + Sync,
         Pass: ScreeningPassServicePort<E::Instruments>,
-        Self::Inputs: Into<ScanParts<E, Pass>>;
+        Self::Inputs: Into<ScanParts<E, Pass, Policy>>;
     /// Select the unbounded budget with its own recorder.
     #[must_use = "use the selected budget component"]
     fn budget(self) -> impl RuleBudgetServicePort

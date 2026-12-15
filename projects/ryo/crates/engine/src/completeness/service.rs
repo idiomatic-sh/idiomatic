@@ -1,6 +1,6 @@
 //! Propagates uncertainty from incomplete inputs, withholds uncertain negative/group outputs,
 //! excludes affected right partitions before `as-of` ranking, and detects covered-empty emits.
-use super::types::{IncompleteRead, IncompleteScope};
+use super::types::{CompletenessPoint, IncompleteRead, IncompleteScope};
 use crate::scan::concepts::file_visit::types::{GroupKey, PreparedGroup};
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::concepts::rule_dispatch::types::{GroupLayoutKey, RuleLoopContext};
@@ -8,10 +8,12 @@ use crate::scan::constants::NULL_WORD;
 use crate::scan::types::{BindingLayout, ScanPoint};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_operators::completeness::interface::CompletenessServicePort;
+use ryo_operators::completeness::types::AbsenceSensitivity;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
-    BoundSource, FileBuffers, NodeTable, OperatorCatalog, OperatorFault, OperatorName, PlanInputs,
-    PlanNodeId, PreparedProgram, Resources, Run, RunPhase,
+    BoundSource, FileBuffers, NodeTable, OperatorCall, OperatorCatalog, OperatorFault,
+    OperatorName, PlanInputs, PlanNodeId, PreparedProgram, Resources, Run, RunPhase,
 };
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::cells::types::FileId;
@@ -37,114 +39,125 @@ pub(crate) enum EmptinessProof {
     NotProved,
 }
 
-/// Identifies which upstream input ordinal is absence-sensitive for negative or grouping steps.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AbsenceSensitivity {
-    /// No absence sensitivity (monotonic step).
-    Monotonic,
-    /// Ordered nearest-match step whose right input must exclude affected files.
-    OrderedRight(Count),
-    /// Negative or grouping step whose output must withhold rows from affected files.
-    WithholdInput(Count),
-}
-
-/// Constructed completeness service owning its operator runner and operator catalog.
-#[derive(Clone, Debug)]
-pub struct CompletenessService<R, Op> {
-    /// Operator graph runner used to execute restricted uncertain steps.
-    runner: R,
-    /// Operator catalog resolving operator names for absence sensitivity.
+/// Determine when uncertain input changes a step's result.
+#[derive(Debug)]
+pub(super) struct CompletenessService<Op, I> {
+    /// The caller's operator vocabulary.
     operators: Op,
+    /// Worker recorder for the classification operation.
+    instruments: I,
 }
 
-impl<R, Op> CompletenessService<R, Op> {
-    /// Constructs a [`CompletenessService`] from its injected `runner` and `operators`.
-    #[must_use = "Constructing CompletenessService has no effect unless restrict_uncertain is called."]
-    pub const fn new(runner: R, operators: Op) -> Self {
-        Self { runner, operators }
-    }
-
-    /// Borrows the owned operator runner.
-    #[must_use = "Use the borrowed runner to execute operator graphs."]
-    pub(crate) const fn runner(&self) -> &R {
-        &self.runner
-    }
-
-    /// Borrows the owned operator catalog.
-    #[must_use = "Use the borrowed operator catalog to resolve operator names."]
-    pub(crate) const fn operators(&self) -> &Op {
-        &self.operators
-    }
-}
-
-impl<R, Op> CompletenessService<R, Op>
+impl<Op, I> CompletenessService<Op, I>
 where
-    Op: OperatorCatalog,
+    I: Instruments,
 {
-    /// Classifies an operator's absence sensitivity from its catalog [`OperatorName`].
-    fn sensitivity_of(&self, plan: &PreparedProgram, node: PlanNodeId) -> AbsenceSensitivity {
-        let call = ryo_operators::prepare::service::call(plan, node);
-        match self.operators.name(call) {
-            OperatorName::AsOf => AbsenceSensitivity::OrderedRight(Count::from(1_usize)),
-            OperatorName::Antijoin | OperatorName::Difference => {
-                AbsenceSensitivity::WithholdInput(Count::from(1_usize))
-            }
-            OperatorName::GroupCount | OperatorName::GroupDigest => {
-                AbsenceSensitivity::WithholdInput(Count::from(0_usize))
-            }
-            OperatorName::Axis
-            | OperatorName::Base
-            | OperatorName::Capture
-            | OperatorName::Closure
-            | OperatorName::Cycles
-            | OperatorName::Extend
-            | OperatorName::FitsRendered
-            | OperatorName::Follow
-            | OperatorName::GroupMax
-            | OperatorName::GroupMin
-            | OperatorName::GroupOrdinal
-            | OperatorName::Intersection
-            | OperatorName::Join
-            | OperatorName::Order
-            | OperatorName::OrderedDfs
-            | OperatorName::OrderedMatch
-            | OperatorName::Prefixes
-            | OperatorName::Project
-            | OperatorName::Rank
-            | OperatorName::RenderSyntax
-            | OperatorName::Replace
-            | OperatorName::Rows
-            | OperatorName::Select
-            | OperatorName::SourceMatches
-            | OperatorName::SpanBetween
-            | OperatorName::SpanBounds
-            | OperatorName::SubtreeClass
-            | OperatorName::Union
-            | OperatorName::Words
-            | OperatorName::Worklist => AbsenceSensitivity::Monotonic,
+    /// Bind one catalog for the whole worker.
+    pub(super) const fn new(operators: Op, instruments: I) -> Self {
+        Self {
+            operators,
+            instruments,
         }
     }
+}
 
-    /// Propagates repository and per-file uncertainty from `incomplete` inputs through `plan` up to
-    /// `root`, withholding uncertain negative/group rows and excluding affected right partitions
-    /// before `as-of` ranking.
+impl<Op, I> CompletenessServicePort for CompletenessService<Op, I>
+where
+    I: Instruments,
+    Op: OperatorCatalog,
+{
+    type Operators = Op;
+    fn operators(&self) -> &Op {
+        &self.operators
+    }
+    fn sensitivity_of(&self, call: &OperatorCall) -> AbsenceSensitivity {
+        self.instruments
+            .measure(CompletenessPoint::Sensitivity.into(), || {
+                match self.operators.name(call) {
+                    OperatorName::AsOf => AbsenceSensitivity::OrderedRight(Count::from(1_usize)),
+                    OperatorName::Antijoin | OperatorName::Difference => {
+                        AbsenceSensitivity::WithholdInput(Count::from(1_usize))
+                    }
+                    OperatorName::GroupCount | OperatorName::GroupDigest => {
+                        AbsenceSensitivity::WithholdInput(Count::from(0_usize))
+                    }
+                    OperatorName::Axis
+                    | OperatorName::Base
+                    | OperatorName::Capture
+                    | OperatorName::Closure
+                    | OperatorName::Cycles
+                    | OperatorName::Extend
+                    | OperatorName::FitsRendered
+                    | OperatorName::Follow
+                    | OperatorName::GroupMax
+                    | OperatorName::GroupMin
+                    | OperatorName::GroupOrdinal
+                    | OperatorName::Intersection
+                    | OperatorName::Join
+                    | OperatorName::Order
+                    | OperatorName::OrderedDfs
+                    | OperatorName::OrderedMatch
+                    | OperatorName::Prefixes
+                    | OperatorName::Project
+                    | OperatorName::Rank
+                    | OperatorName::RenderSyntax
+                    | OperatorName::Replace
+                    | OperatorName::Rows
+                    | OperatorName::Select
+                    | OperatorName::SourceMatches
+                    | OperatorName::SpanBetween
+                    | OperatorName::SpanBounds
+                    | OperatorName::SubtreeClass
+                    | OperatorName::Union
+                    | OperatorName::Words
+                    | OperatorName::Worklist => AbsenceSensitivity::Monotonic,
+                }
+            })
+    }
+}
+
+/// Exclusive worker frame used during a single restricted evaluation.
+pub(crate) struct RestrictedFrame<'a, R, P, S, Input, Context>
+where
+    S: Tables,
+{
+    /// The graph bound to this worker.
+    pub(crate) runner: &'a R,
+    /// The absence policy selected at construction.
+    pub(crate) classifier: &'a P,
+    /// Materialized node outputs and scoped memo entries.
+    pub(crate) buffers: &'a mut FileBuffers<S>,
+    /// The active file's inputs or the shard's closed inputs.
+    pub(crate) inputs: &'a mut Input,
+    /// Scoped symbols and rendering state.
+    pub(crate) resources: &'a mut Context,
+}
+
+impl<R, P, S, Input, Context> RestrictedFrame<'_, R, P, S, Input, Context>
+where
+    S: Tables,
+    R: Run<S>,
+    P: CompletenessServicePort,
+    Input: PlanInputs<S>,
+    Context: Resources,
+{
+    /// Restrict absence-sensitive steps before the worker evaluates the root.
     ///
     /// # Errors
-    ///
-    /// Propagates any [`OperatorFault`] raised while evaluating an affected cross-file step.
-    pub fn restrict_uncertain<S>(
-        &self,
+    /// Propagate the runner's error for a failed restricted step.
+    pub(crate) fn restrict_uncertain(
+        self,
         plan: &PreparedProgram,
         root: PlanNodeId,
         incomplete: &[IncompleteRead],
-        buffers: &mut FileBuffers<S>,
-        inputs: &mut impl PlanInputs<S>,
-        resources: &mut impl Resources,
-    ) -> Result<(), OperatorFault>
-    where
-        S: Tables,
-        R: Run<S>,
-    {
+    ) -> Result<(), OperatorFault> {
+        let Self {
+            runner,
+            classifier,
+            buffers,
+            inputs,
+            resources,
+        } = self;
         if incomplete.is_empty() {
             return Ok(());
         }
@@ -167,7 +180,7 @@ where
                     here.extend(src_scopes.iter().copied());
                 }
             }
-            match self.sensitivity_of(plan, node) {
+            match classifier.sensitivity_of(ryo_operators::prepare::service::call(plan, node)) {
                 AbsenceSensitivity::Monotonic => {}
                 AbsenceSensitivity::OrderedRight(src_idx) => {
                     let src_scopes = match ryo_operators::prepare::service::sources(plan, node)
@@ -193,7 +206,7 @@ where
                                     }
                                     IncompleteScope::Repository => None,
                                 }));
-                            self.runner.as_of_excluding(
+                            runner.as_of_excluding(
                                 plan, node, &excluded, buffers, inputs, resources,
                             )?;
                             match ryo_operators::run::service::table(buffers, node) {
@@ -224,7 +237,7 @@ where
                         if !after_last_file || src_scopes.contains(&IncompleteScope::Repository) {
                             seed_empty_node(buffers, shape, node);
                         } else {
-                            self.runner.run(plan, node, buffers, inputs, resources)?;
+                            runner.run(plan, node, buffers, inputs, resources)?;
                             filter_uncertain_output(buffers, node, shape, src_scopes);
                         }
                     }

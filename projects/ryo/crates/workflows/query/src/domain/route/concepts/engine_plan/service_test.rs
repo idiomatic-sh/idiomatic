@@ -7,15 +7,17 @@ use crate::domain::admit::types::{AdmittedRuleSpec, QueryApplicability};
 use crate::domain::route::service_test::fake_store::Store as FakeStore;
 use crate::domain::route::types::{ByteLength, FileIndex, RequestHosts, ShardBudget};
 use instrumentation::Off;
+use ryo_engine::completeness::types::CompletenessInputs;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::screen::types::{CostInputs, ExactInputs};
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::selection::types::WitnessRunInputs;
 use ryo_engine::{
-    BindingPlace, CrossFileEnv, CrossFileParts, CrossFileServicePort, EnabledRule, FileLanguage,
-    MissingContribution, PopulationParts, ProjectPopulation, ProjectSourceParts, RequestPlace,
-    RowKeeping, ScanEnv, ScanParts, ScanServicePort, ScreenParts, ScreenServicePort,
-    ScreeningPassInputs, SelectionNumber, SerialSpread, SyntaxGate, WholeFileOpeners,
+    BindingPlace, CompletenessParts, CrossFileEnv, CrossFileParts, CrossFileServicePort,
+    EnabledRule, FileLanguage, MissingContribution, PopulationParts, ProjectPopulation,
+    ProjectSourceParts, RequestPlace, RowKeeping, ScanEnv, ScanParts, ScanServicePort, ScreenParts,
+    ScreenServicePort, ScreeningPassInputs, SelectionNumber, SerialSpread, SyntaxGate,
+    WholeFileOpeners,
 };
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
@@ -932,7 +934,7 @@ where
         Off,
     );
     let table = ryo_table::factory::new(Off, IndexSpare::default());
-    ryo_engine::factory::new(ScanParts::<FullScanEnv<_, _, D, _, _>, _> {
+    ryo_engine::factory::new(ScanParts::<FullScanEnv<_, _, D, _, _>, _, _> {
         table: table.clone(),
         dictionaries: dictionaries.clone(),
         trees: trees.clone(),
@@ -945,7 +947,14 @@ where
             instruments: Off,
         })
         .screening_pass(),
-        run,
+        completeness: CompletenessParts {
+            runner: run,
+            classifier: ryo_engine::factory::new(CompletenessInputs {
+                operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+                instruments: Off,
+            })
+            .completeness(),
+        },
         stores: FakeStore,
         bind: FullBind(PrepareService::new(
             KernelsService::new(
@@ -961,7 +970,6 @@ where
         locate: trees.locate(),
         catalog: CatalogService,
         terms: TermsService,
-        operators: OperatorCatalogService::new(OperatorItems::all(), Off),
         symbols: SymbolTableService,
         openers: FullOpeners::new(dictionaries, trees),
         instruments: Off,
@@ -993,23 +1001,29 @@ where
             dictionaries: dictionaries.clone(),
             instruments: Off,
         };
-        CrossFileParts::<FullCfEnv<_, _, D, _>, _> {
+        CrossFileParts::<FullCfEnv<_, _, D, _>, _, _> {
             trees: trees.clone(),
-            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-            run: RunService::new(
-                KernelsService::new(
-                    &OperatorCatalogService::new(OperatorItems::all(), Off),
-                    CompareService::new(FunctionItems::all(), Off),
-                    dictionaries,
+            completeness: CompletenessParts {
+                runner: RunService::new(
+                    KernelsService::new(
+                        &OperatorCatalogService::new(OperatorItems::all(), Off),
+                        CompareService::new(FunctionItems::all(), Off),
+                        dictionaries,
+                        Off,
+                    ),
+                    StopsService::new(
+                        FunctionItems::all(),
+                        ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+                        Off,
+                    ),
                     Off,
                 ),
-                StopsService::new(
-                    FunctionItems::all(),
-                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
-                    Off,
-                ),
-                Off,
-            ),
+                classifier: ryo_engine::factory::new(CompletenessInputs {
+                    operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+                    instruments: Off,
+                })
+                .completeness(),
+            },
             locate: trees.locate(),
             spread: SerialSpread::new(Off),
             budget: ryo_engine::factory::new(Off).budget(),

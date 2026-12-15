@@ -3,8 +3,10 @@
 use super::interface::EvaluateServicePort;
 use super::types::{
     EvaluationServices, LocatedEmit, MemoAdmissionGate, PartialPresence, PublishRequest,
-    ReadyEntryInput, RepeatSeeded, SharedOperators,
+    ReadyEntryInput, RepeatSeeded,
 };
+use crate::completeness::service::RestrictedFrame;
+use crate::completeness::types::CompletenessParts;
 use crate::cross_file::concepts::framing::interface::FramingServicePort;
 use crate::cross_file::concepts::framing::types::{
     FrameEntryInput, FramedEval, GroupMemos, ShardData, ShardScratch, ShardTableCache, WorkEntry,
@@ -34,7 +36,6 @@ use crate::scan::concepts::answers::types::{
     AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerTable, AnswerWords, NodeOrigin,
     PublishAnswers,
 };
-use crate::scan::concepts::completeness::service::CompletenessService;
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::outcomes::types::RuleAnswer;
 use crate::scan::constants::MSG_BINDING_OUT_OF_RANGE;
@@ -42,15 +43,12 @@ use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::SourcePath;
-use ryo_operators::{
-    FileBuffers, NodeTable, OperatorCall, OperatorCatalog, OperatorFault, OperatorLookup,
-    OperatorName, OperatorWord, Run, StepInputs,
-};
+use ryo_operators::completeness::interface::CompletenessServicePort;
+use ryo_operators::{FileBuffers, NodeTable, Run};
 use ryo_plan::partition::types::RuleCut;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellWord, Count};
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_table::tables::types::WorkerShare;
@@ -95,42 +93,13 @@ where
     }
 }
 
-impl<Op> OperatorCatalog for SharedOperators<Op>
-where
-    Op: OperatorCatalog,
-{
-    fn operators(&self) -> &'static [OperatorName] {
-        self.0.operators()
-    }
-
-    fn name(&self, call: &OperatorCall) -> OperatorName {
-        self.0.name(call)
-    }
-
-    fn word(&self, name: OperatorName) -> OperatorWord<'static> {
-        self.0.word(name)
-    }
-
-    fn shape(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
-        self.0.shape(call, inputs)
-    }
-
-    fn find(&self, word: OperatorWord<'_>) -> OperatorLookup {
-        self.0.find(word)
-    }
-
-    fn inputs(&self, call: &OperatorCall) -> StepInputs {
-        self.0.inputs(call)
-    }
-}
-
 /// Sub-service owning store factory, completeness runner, locator template, budget guard,
 /// sub-services, and instrumentation for interleaved cross-file shard evaluation.
-pub(super) struct EvaluateService<F, Frame, Readers, Validation, Reuse, Op, R, L, B, I, T, D> {
+pub(super) struct EvaluateService<F, Frame, Readers, Validation, Reuse, R, Policy, L, B, I, T, D> {
     /// Shared table store factory creating one worker store per shard.
     stores: Arc<F>,
     /// Completeness and operator graph evaluation sub-service.
-    completeness: CompletenessService<R, SharedOperators<Op>>,
+    completeness: CompletenessParts<R, Arc<Policy>>,
     /// Template locator cloned per file on each shard.
     locate: L,
     /// Per-rule memory/work budget guard.
@@ -151,8 +120,8 @@ pub(super) struct EvaluateService<F, Frame, Readers, Validation, Reuse, Op, R, L
     trees: T,
 }
 
-impl<F, Frame, Readers, Validation, Reuse, Op, R, L, B, I, T, D> Debug
-    for EvaluateService<F, Frame, Readers, Validation, Reuse, Op, R, L, B, I, T, D>
+impl<F, Frame, Readers, Validation, Reuse, R, Policy, L, B, I, T, D> Debug
+    for EvaluateService<F, Frame, Readers, Validation, Reuse, R, Policy, L, B, I, T, D>
 {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(EvaluateService))
@@ -160,15 +129,15 @@ impl<F, Frame, Readers, Validation, Reuse, Op, R, L, B, I, T, D> Debug
     }
 }
 
-impl<F, Frame, Readers, Validation, Reuse, Op, R, L, B, I, T, D>
-    EvaluateService<F, Frame, Readers, Validation, Reuse, Op, R, L, B, I, T, D>
+impl<F, Frame, Readers, Validation, Reuse, R, Policy, L, B, I, T, D>
+    EvaluateService<F, Frame, Readers, Validation, Reuse, R, Policy, L, B, I, T, D>
 where
     F: StoreFactory + Send + Sync,
     Frame: FramingServicePort<I>,
     Readers: LastReaderServicePort,
     Validation: ReadinessServicePort,
     Reuse: RepeatsServicePort,
-    Op: OperatorCatalog + Send + Sync,
+    Policy: CompletenessServicePort + Send + Sync,
     R: Run<F::Store> + Send + Sync,
     L: Locate + Clone + Send + Sync,
     B: RuleBudgetServicePort,
@@ -185,7 +154,7 @@ where
             readiness,
             repeats,
         }: EvaluationServices<F, Frame, Readers, Validation, Reuse>,
-        completeness: CompletenessService<R, SharedOperators<Op>>,
+        completeness: CompletenessParts<R, Arc<Policy>>,
         locate: L,
         budget: B,
         instruments: I,
@@ -507,19 +476,18 @@ where
             extra_paths: &scratch.paths.extra_paths,
             absent: ryo_programs::absent_word(input.req.programs),
         };
-        self.completeness
-            .restrict_uncertain(
-                framed.plan,
-                framed.emit.node,
-                input.incomplete,
-                &mut scratch.buffers,
-                &mut phase_inputs,
-                &mut phase_resources,
-            )
-            .map_err(FileRefusal::Operator)?;
+        RestrictedFrame {
+            runner: &self.completeness.runner,
+            classifier: self.completeness.classifier.as_ref(),
+            buffers: &mut scratch.buffers,
+            inputs: &mut phase_inputs,
+            resources: &mut phase_resources,
+        }
+        .restrict_uncertain(framed.plan, framed.emit.node, input.incomplete)
+        .map_err(FileRefusal::Operator)?;
         self.instruments.leave(frame_start, &[]);
         self.completeness
-            .runner()
+            .runner
             .run(
                 framed.plan,
                 framed.emit.node,
@@ -570,15 +538,15 @@ where
     }
 }
 
-impl<F, Frame, Readers, Validation, Reuse, Op, R, L, B, I, T, D> EvaluateServicePort<F, L, I>
-    for EvaluateService<F, Frame, Readers, Validation, Reuse, Op, R, L, B, I, T, D>
+impl<F, Frame, Readers, Validation, Reuse, R, Policy, L, B, I, T, D> EvaluateServicePort<F, L, I>
+    for EvaluateService<F, Frame, Readers, Validation, Reuse, R, Policy, L, B, I, T, D>
 where
     F: StoreFactory + Send + Sync,
     Frame: FramingServicePort<I>,
     Readers: LastReaderServicePort,
     Validation: ReadinessServicePort,
     Reuse: RepeatsServicePort,
-    Op: OperatorCatalog + Send + Sync,
+    Policy: CompletenessServicePort + Send + Sync,
     R: Run<F::Store> + Send + Sync,
     L: Locate + Clone + Send + Sync,
     B: RuleBudgetServicePort,

@@ -9,15 +9,17 @@ use core::marker::PhantomData;
 use fake_store::{Store as PointsStore, TestTable as PointsAnswers};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use query_fixture::QueryScenario;
+use ryo_engine::completeness::types::CompletenessInputs;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    AbsentWord, AnswerWords, BudgetCheck, ClosedPopulations, CrossFileAnswer, CrossFileAnswers,
-    CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRun, CrossFileServicePort,
-    CrossFileSink, CrossFileSource, CrossFileSpread, FileAnswers, FileRead, Handover, Handovers,
-    JobRules, MissingContribution, OpenCounters, PopulationParts, ProjectInputs, ProjectPopulation,
-    ProjectSource, ProjectSourceParts, RuleAnswer, RuleOutcome, ScanCounters, ScanFile, ScanInputs,
-    ScanResult, ScanServicePort, ScanWorkers, SerialSpread, TransferVocabulary, WorkerState,
+    AbsentWord, AnswerWords, BudgetCheck, ClosedPopulations, CompletenessParts, CrossFileAnswer,
+    CrossFileAnswers, CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRun,
+    CrossFileServicePort, CrossFileSink, CrossFileSource, CrossFileSpread, FileAnswers, FileRead,
+    Handover, Handovers, JobRules, MissingContribution, OpenCounters, PopulationParts,
+    ProjectInputs, ProjectPopulation, ProjectSource, ProjectSourceParts, RuleAnswer, RuleOutcome,
+    ScanCounters, ScanFile, ScanInputs, ScanResult, ScanServicePort, ScanWorkers, SerialSpread,
+    TransferVocabulary, WorkerState,
 };
 use ryo_language::{
     FilePath, FileProject, FileTrees, GivenProjectInventory, LanguageConnection, LanguageError,
@@ -541,32 +543,38 @@ where
                 dictionaries,
                 instruments: rec,
             };
-            CrossFileParts::<CfEnv<_, _, _, _>, _> {
-                operators: OperatorCatalogService::new(
-                    OperatorItems::all(),
-                    sources.instruments.clone(),
-                ),
-                run: RunService::new(
-                    KernelsService::new(
-                        &OperatorCatalogService::new(
+            CrossFileParts::<CfEnv<_, _, _, _>, _, _> {
+                completeness: CompletenessParts {
+                    runner: RunService::new(
+                        KernelsService::new(
+                            &OperatorCatalogService::new(
+                                OperatorItems::all(),
+                                sources.instruments.clone(),
+                            ),
+                            CompareService::new(FunctionItems::all(), sources.instruments.clone()),
+                            sources.dictionaries.clone(),
+                            sources.instruments.clone(),
+                        ),
+                        StopsService::new(
+                            FunctionItems::all(),
+                            ryo_operators::factory::new(
+                                sources.instruments.clone(),
+                                trees.lookup().clone(),
+                            )
+                            .prefix(),
+                            sources.instruments.clone(),
+                        ),
+                        sources.instruments.clone(),
+                    ),
+                    classifier: ryo_engine::factory::new(CompletenessInputs {
+                        operators: OperatorCatalogService::new(
                             OperatorItems::all(),
                             sources.instruments.clone(),
                         ),
-                        CompareService::new(FunctionItems::all(), sources.instruments.clone()),
-                        sources.dictionaries.clone(),
-                        sources.instruments.clone(),
-                    ),
-                    StopsService::new(
-                        FunctionItems::all(),
-                        ryo_operators::factory::new(
-                            sources.instruments.clone(),
-                            trees.lookup().clone(),
-                        )
-                        .prefix(),
-                        sources.instruments.clone(),
-                    ),
-                    sources.instruments.clone(),
-                ),
+                        instruments: sources.instruments.clone(),
+                    })
+                    .completeness(),
+                },
                 locate: trees.locate(),
                 spread: SerialSpread::new(sources.instruments.clone()),
                 budget,
@@ -1164,22 +1172,28 @@ fn exercise_spread_point(kit: &TestInstruments) {
             dictionaries: ryo_symbols::factory::new(kit.clone()),
             instruments: kit.clone(),
         };
-        CrossFileParts::<SpreadEnv<_, _, _, _, _>, _> {
-            operators: OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
-            run: RunService::new(
-                KernelsService::new(
-                    &OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
-                    CompareService::new(FunctionItems::all(), kit.clone()),
-                    ryo_symbols::factory::new(kit.clone()),
+        CrossFileParts::<SpreadEnv<_, _, _, _, _>, _, _> {
+            completeness: CompletenessParts {
+                runner: RunService::new(
+                    KernelsService::new(
+                        &OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
+                        CompareService::new(FunctionItems::all(), kit.clone()),
+                        ryo_symbols::factory::new(kit.clone()),
+                        kit.clone(),
+                    ),
+                    StopsService::new(
+                        FunctionItems::all(),
+                        ryo_operators::factory::new(kit.clone(), trees.lookup().clone()).prefix(),
+                        kit.clone(),
+                    ),
                     kit.clone(),
                 ),
-                StopsService::new(
-                    FunctionItems::all(),
-                    ryo_operators::factory::new(kit.clone(), trees.lookup().clone()).prefix(),
-                    kit.clone(),
-                ),
-                kit.clone(),
-            ),
+                classifier: ryo_engine::factory::new(CompletenessInputs {
+                    operators: OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
+                    instruments: kit.clone(),
+                })
+                .completeness(),
+            },
             locate: trees.locate(),
             spread: ryo_query::factory::new((sched, kit.clone())).spread(),
             budget: ryo_engine::factory::new(kit.clone()).budget(),

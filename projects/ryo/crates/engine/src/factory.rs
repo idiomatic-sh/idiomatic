@@ -1,12 +1,12 @@
 //! Bind the selected engine component to its caller-supplied inputs.
-use crate::cross_file::concepts::evaluate::types::{EvaluationServices, SharedOperators};
+use crate::completeness::types::{CompletenessInputs, CompletenessParts};
+use crate::cross_file::concepts::evaluate::types::EvaluationServices;
 use crate::cross_file::concepts::{
     carry, evaluate, framing, joined, last_reader, project_collect, readiness, repeats,
 };
 use crate::cross_file::interface::{CrossFileServicePort, RuleBudgetServicePort};
 use crate::cross_file::service::{CrossFileEnv, CrossFileParts};
 use crate::cross_file::types::CrossFileWorkers;
-use crate::scan::concepts::completeness::service::CompletenessService;
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::interface::ScanServicePort;
 use crate::scan::service::ScanEnv;
@@ -23,6 +23,7 @@ use crate::{
 };
 use instrumentation::Instruments;
 use ryo_language::{LanguagePort, SymbolTable};
+use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_operators::{CompareServicePort, OperatorCatalog};
 use ryo_relations::catalog::interface::Catalog;
 use ryo_relations::description::interface::Description;
@@ -48,6 +49,15 @@ struct SelectionService<T> {
 
 impl<T> SelectionServicePort for SelectionService<T> {
     type Inputs = T;
+    fn completeness<Op, I>(self) -> impl CompletenessServicePort<Operators = Op> + Send + Sync
+    where
+        Op: OperatorCatalog + Send + Sync,
+        I: Instruments,
+        T: Into<CompletenessInputs<Op, I>>,
+    {
+        let parts = self.inputs.into();
+        crate::completeness::factory::new(parts.operators, parts.instruments)
+    }
     fn population<L, F, Cat, Desc, Sym, I, P, D>(
         self,
     ) -> impl PopulationServicePort<
@@ -69,7 +79,7 @@ impl<T> SelectionServicePort for SelectionService<T> {
     {
         crate::cross_file::concepts::population::factory::new(self.inputs.into())
     }
-    fn cross_file<E, Population>(
+    fn cross_file<E, Population, Policy>(
         self,
     ) -> impl CrossFileServicePort<
         Store = <E::Stores as StoreFactory>::Store,
@@ -82,6 +92,7 @@ impl<T> SelectionServicePort for SelectionService<T> {
     >
     where
         E: CrossFileEnv,
+        Policy: CompletenessServicePort<Operators = E::Operators> + Send + Sync,
         Population: PopulationServicePort<
                 Sources = ProjectSourceParts<
                     E::Language,
@@ -101,14 +112,14 @@ impl<T> SelectionServicePort for SelectionService<T> {
                 >,
             > + Send
             + Sync,
-        T: Into<CrossFileParts<E, Population>>,
+        T: Into<CrossFileParts<E, Population, Policy>>,
     {
-        let parts: CrossFileParts<E, Population> = self.inputs.into();
+        let parts: CrossFileParts<E, Population, Policy> = self.inputs.into();
         let sources = parts.population.sources().clone();
         let language = sources.language;
         let stores = sources.stores;
         let catalog = sources.catalog;
-        let operators = Arc::new(parts.operators);
+        let classifier = Arc::new(parts.completeness.classifier);
         let symbols = sources.symbols;
         let carry = carry::factory::new(sources.instruments.clone(), sources.dictionaries.clone());
         let population = parts.population;
@@ -130,7 +141,7 @@ impl<T> SelectionServicePort for SelectionService<T> {
                     sources.dictionaries.clone(),
                     sources.instruments.clone(),
                 ),
-                readiness::factory::new(Arc::clone(&catalog), Arc::clone(&operators)),
+                readiness::factory::new(Arc::clone(&catalog), Arc::clone(&classifier)),
                 last_reader::factory::new(sources.instruments.clone()),
                 sources.dictionaries.clone(),
                 sources.instruments.clone(),
@@ -140,14 +151,16 @@ impl<T> SelectionServicePort for SelectionService<T> {
         let services = EvaluationServices {
             stores: Arc::clone(&stores),
             framing: frame(),
-            readiness: readiness::factory::new(Arc::clone(&catalog), Arc::clone(&operators)),
+            readiness: readiness::factory::new(Arc::clone(&catalog), Arc::clone(&classifier)),
             last_reader: last_reader::factory::new(sources.instruments.clone()),
             repeats: repeats::factory::new(catalog, sources.instruments.clone()),
         };
-        let completeness = CompletenessService::new(parts.run, SharedOperators(operators));
         let evaluate = evaluate::factory::new(
             services,
-            completeness,
+            CompletenessParts {
+                runner: parts.completeness.runner,
+                classifier,
+            },
             parts.locate,
             parts.budget,
             sources.instruments.clone(),
@@ -182,7 +195,7 @@ impl<T> SelectionServicePort for SelectionService<T> {
     {
         crate::scan::concepts::screening_pass::factory::new(self.inputs.into())
     }
-    fn scan<E, Pass>(
+    fn scan<E, Pass, Policy>(
         self,
     ) -> impl ScanServicePort<
         Instruments = E::Instruments,
@@ -192,8 +205,9 @@ impl<T> SelectionServicePort for SelectionService<T> {
     >
     where
         E: ScanEnv,
+        Policy: CompletenessServicePort<Operators = E::Operators> + Send + Sync,
         Pass: ScreeningPassServicePort<E::Instruments>,
-        T: Into<ScanParts<E, Pass>>,
+        T: Into<ScanParts<E, Pass, Policy>>,
     {
         crate::scan::factory::new(self.inputs.into())
     }

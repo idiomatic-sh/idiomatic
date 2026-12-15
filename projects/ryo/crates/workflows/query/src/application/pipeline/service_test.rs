@@ -71,18 +71,18 @@ use crate::outbound::session_report::interface::SessionReportOutboundPort;
 use core::marker::PhantomData;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_engine::completeness::types::CompletenessInputs;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
-use ryo_engine::factory as engine;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    AbsentWord, AnswerWords, BindingPlace, ClosedPopulations, ClosedRule, CrossFileAnswers,
-    CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRun, CrossFileServicePort,
-    CrossFileSink, CrossFileSource, ExecutablePermission, FileAnswers, FileRead, FileRefusal,
-    Handover, Handovers, JobRules, MissingContribution, OpenCounters, PopulationParts,
-    ProjectInputs, ProjectPopulation, ProjectSource, ProjectSourceParts, ProviderFault, RowKeeping,
-    RuleAnswer, RuleOutcome, ScanCounters, ScanError, ScanFile, ScanInputs, ScanResult,
-    ScanServicePort, ScanWorkers, ScreenRequirements, SerialSpread, TransferVocabulary,
-    WorkerState,
+    AbsentWord, AnswerWords, BindingPlace, ClosedPopulations, ClosedRule, CompletenessParts,
+    CrossFileAnswers, CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRun,
+    CrossFileServicePort, CrossFileSink, CrossFileSource, ExecutablePermission, FileAnswers,
+    FileRead, FileRefusal, Handover, Handovers, JobRules, MissingContribution, OpenCounters,
+    PopulationParts, ProjectInputs, ProjectPopulation, ProjectSource, ProjectSourceParts,
+    ProviderFault, RowKeeping, RuleAnswer, RuleOutcome, ScanCounters, ScanError, ScanFile,
+    ScanInputs, ScanResult, ScanServicePort, ScanWorkers, ScreenRequirements, SerialSpread,
+    TransferVocabulary, WorkerState, factory as engine,
 };
 use ryo_language::testing::trees::factory as trees;
 use ryo_language::{
@@ -527,29 +527,38 @@ where
             dictionaries,
             instruments: rec,
         };
-        CrossFileParts::<CfEnv<_, _, _, _>, _> {
-            operators: OperatorCatalogService::new(
-                OperatorItems::all(),
-                sources.instruments.clone(),
-            ),
-            run: RunService::new(
-                KernelsService::new(
-                    &OperatorCatalogService::new(OperatorItems::all(), sources.instruments.clone()),
-                    CompareService::new(FunctionItems::all(), sources.instruments.clone()),
-                    sources.dictionaries.clone(),
-                    sources.instruments.clone(),
-                ),
-                StopsService::new(
-                    FunctionItems::all(),
-                    ryo_operators::factory::new(
+        CrossFileParts::<CfEnv<_, _, _, _>, _, _> {
+            completeness: CompletenessParts {
+                runner: RunService::new(
+                    KernelsService::new(
+                        &OperatorCatalogService::new(
+                            OperatorItems::all(),
+                            sources.instruments.clone(),
+                        ),
+                        CompareService::new(FunctionItems::all(), sources.instruments.clone()),
+                        sources.dictionaries.clone(),
                         sources.instruments.clone(),
-                        trees.lookup().clone(),
-                    )
-                    .prefix(),
+                    ),
+                    StopsService::new(
+                        FunctionItems::all(),
+                        ryo_operators::factory::new(
+                            sources.instruments.clone(),
+                            trees.lookup().clone(),
+                        )
+                        .prefix(),
+                        sources.instruments.clone(),
+                    ),
                     sources.instruments.clone(),
                 ),
-                sources.instruments.clone(),
-            ),
+                classifier: ryo_engine::factory::new(CompletenessInputs {
+                    operators: OperatorCatalogService::new(
+                        OperatorItems::all(),
+                        sources.instruments.clone(),
+                    ),
+                    instruments: sources.instruments.clone(),
+                })
+                .completeness(),
+            },
             locate: trees.locate(),
             spread: SerialSpread::new(sources.instruments.clone()),
             budget,

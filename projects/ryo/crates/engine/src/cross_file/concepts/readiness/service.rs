@@ -4,6 +4,7 @@ use super::interface::ReadinessServicePort;
 use super::types::{
     CachedDiskSource, CutPresence, LocateCache, PerFileLocators, ReadinessRequest, ReadinessVerdict,
 };
+use crate::completeness::types::{IncompleteRead, IncompleteScope};
 use crate::cross_file::concepts::framing::types::FileSource;
 use crate::cross_file::concepts::joined::types::{
     FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
@@ -19,15 +20,15 @@ use crate::cross_file::types::{
     CrossFileCount, CrossFilePartial, CrossFilePoint, PartialPlace, RequestFile,
 };
 use crate::scan::concepts::answers::types::AnswerPlace;
-use crate::scan::concepts::completeness::types::{IncompleteRead, IncompleteScope};
 use crate::scan::concepts::outcomes::types::{BindingPlace, PartialRead};
 use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
 use crate::scan::types::{FileBytes, RequestPlace};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{Bytes, FilePath, SourcePath, ToolMessage};
+use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_operators::{
-    FileBuffers, OperatorCall, OperatorCatalog, OperatorName, OperatorWord, PlanNodeId,
+    FileBuffers, OperatorCall, OperatorCatalog as _, OperatorName, OperatorWord, PlanNodeId,
     PreparedProgram,
 };
 use ryo_programs::{BoundEmit, RuleCoverage};
@@ -341,24 +342,27 @@ struct FrontierReadiness {
     all_skipped: AllSkipped,
 }
 
-/// Sub-service owning the injected catalog and operator catalog for evaluating request readiness,
+/// Sub-service owning the injected relation and operator catalogs for evaluating request readiness,
 /// closed plan scope verification, and withheld verdicts.
 #[derive(Debug)]
-pub(super) struct ReadinessService<Cat, Op> {
+pub(super) struct ReadinessService<Cat, Policy> {
     /// Shared relation catalog metadata.
     catalog: Arc<Cat>,
     /// Shared operator catalog metadata.
-    operators: Arc<Op>,
+    classifier: Arc<Policy>,
 }
 
-impl<Cat, Op> ReadinessService<Cat, Op>
+impl<Cat, Policy> ReadinessService<Cat, Policy>
 where
     Cat: Catalog,
-    Op: OperatorCatalog,
+    Policy: CompletenessServicePort,
 {
-    /// Constructs a readiness service owning `catalog` and `operators`.
-    pub(super) const fn new(catalog: Arc<Cat>, operators: Arc<Op>) -> Self {
-        Self { catalog, operators }
+    /// Constructs a readiness service owning `catalog` and the shared classifier.
+    pub(super) const fn new(catalog: Arc<Cat>, classifier: Arc<Policy>) -> Self {
+        Self {
+            catalog,
+            classifier,
+        }
     }
 
     /// Returns the query word of an operator call when it is unverified in cross-file scope under
@@ -368,7 +372,7 @@ where
         call: &OperatorCall,
         certainty: InputCertainty,
     ) -> Option<OperatorWord<'static>> {
-        let name = self.operators.name(call);
+        let name = self.classifier.operators().name(call);
         let unverified = match name {
             OperatorName::Order | OperatorName::SubtreeClass => {
                 certainty == InputCertainty::Uncertain
@@ -407,7 +411,7 @@ where
             | OperatorName::Union
             | OperatorName::Words => false,
         };
-        unverified.then(|| self.operators.word(name))
+        unverified.then(|| self.classifier.operators().word(name))
     }
 
     /// Returns the catalog name of `filesystem.file` from the injected catalog.
@@ -558,10 +562,10 @@ where
     }
 }
 
-impl<Cat, Op> ReadinessServicePort for ReadinessService<Cat, Op>
+impl<Cat, Policy> ReadinessServicePort for ReadinessService<Cat, Policy>
 where
     Cat: Catalog + Send + Sync,
-    Op: OperatorCatalog + Send + Sync,
+    Policy: CompletenessServicePort + Send + Sync,
 {
     fn resolve_admitted_paths(
         &self,

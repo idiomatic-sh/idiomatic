@@ -2,15 +2,20 @@
 use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
 use crate::cross_file::types::RequestFile;
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
+use instrumentation::Off;
 use ryo_language::{FilePath, SourcePath};
-use ryo_relations::{CatalogService, cells::types::FileId};
+use ryo_relations::CatalogService;
+use ryo_relations::cells::types::FileId;
 use std::sync::Arc;
 
 #[test]
 fn resolve_admitted_paths_rejects_undeclared_and_duplicate_paths() {
     check(&super::super::super::factory::new(
         Arc::new(CatalogService),
-        Arc::new(crate::scan::service_test::test_catalog()),
+        Arc::new(crate::completeness::factory::new(
+            crate::scan::service_test::test_catalog(),
+            Off,
+        )),
     ));
 }
 fn check(svc: &impl ReadinessServicePort) {

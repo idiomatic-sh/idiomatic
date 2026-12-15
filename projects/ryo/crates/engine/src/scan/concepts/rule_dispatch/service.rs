@@ -6,9 +6,9 @@ use super::types::{
     GroupLayoutKey, QueuedFrontier, QueuedFrontierKind, ResolvedRuleGroup, RuleDispatchState,
     RuleLoopContext, RuleOutputs, RuleTarget,
 };
+use crate::completeness::service::CoverageService;
 use crate::scan::concepts::answers::service::{CertifiedLocationContext, LocationPublisher};
 use crate::scan::concepts::answers::types::AnswerPlace;
-use crate::scan::concepts::completeness::service::CoverageService;
 use crate::scan::concepts::crossing_origins::service as crossing_origins;
 use crate::scan::concepts::crossing_origins::service::FilteredCrossing;
 use crate::scan::concepts::crossing_origins::types::{

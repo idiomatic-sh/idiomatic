@@ -5,7 +5,6 @@ use super::service::{RuleDispatchService, carry_outcome};
 use super::types::{
     PopulatedLayouts, QueuedFrontier, QueuedFrontierKind, RuleDispatchState, RuleLoopContext,
 };
-use crate::HostValue;
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerPlace, RowKeeping};
 use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CrossingRegistry};
 use crate::scan::concepts::fact_access::interface::FactAccess;
@@ -42,6 +41,7 @@ use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::concepts::witness_run::types::WitnessBitMask;
 use crate::screen::interface::{ScreenFile, ScreenServicePort as Screen};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
+use crate::{CompletenessParts, HostValue};
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{
@@ -324,11 +324,16 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
     let calls = AtomicU32::new(0);
     let trees = crate::scan::service_test::fake_store::trees(Off);
     let nodes = RuleEvalService::new(
-        InterruptRunner(
-            &calls,
-            ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
-        ),
-        crate::scan::service_test::test_catalog(),
+        CompletenessParts {
+            runner: InterruptRunner(
+                &calls,
+                ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+            ),
+            classifier: crate::completeness::factory::new(
+                crate::scan::service_test::test_catalog(),
+                Off,
+            ),
+        },
         ryo_symbols::factory::new(Off),
         crate::scan::service_test::fake_store::table(Off),
         trees.lookup().clone(),
@@ -713,11 +718,16 @@ fn screened_rules_bypass_both_node_factories_and_each_outcome_is_counted_once() 
     let calls = AtomicU32::new(0);
     let trees = crate::scan::service_test::fake_store::trees(Off);
     check_dispatch(RuleEvalService::new(
-        InterruptRunner(
-            &calls,
-            ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
-        ),
-        crate::scan::service_test::test_catalog(),
+        CompletenessParts {
+            runner: InterruptRunner(
+                &calls,
+                ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
+            ),
+            classifier: crate::completeness::factory::new(
+                crate::scan::service_test::test_catalog(),
+                Off,
+            ),
+        },
         ryo_symbols::factory::new(Off),
         crate::scan::service_test::fake_store::table(Off),
         trees.lookup().clone(),
