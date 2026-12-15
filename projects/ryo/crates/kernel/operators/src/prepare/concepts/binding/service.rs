@@ -1,8 +1,8 @@
 //! Bind public graph inputs to their shapes, consumers, and admission faults.
 use super::interface::BindingServicePort;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
+use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::operands::types::{CountMark, CountedRows, FileDomain, RowCondition};
-use crate::operator_catalog::collections::operators::interface::OperatorShape;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
@@ -376,7 +376,7 @@ impl<K, I, Words, C> BindingServicePort for PrepareService<K, I, Words, C>
 where
     C: CatalogServicePort,
     Self: ObservationServicePort
-        + OperatorShape<OperatorCall>
+        + OperatorShapeServicePort<OperatorCall>
         + DemandsServicePort
         + BindingWordsServicePort,
 {

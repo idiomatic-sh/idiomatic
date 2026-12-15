@@ -1,11 +1,11 @@
 //! Run the real dispatch boundary with one swapped operation.
 use super::service::KernelsService;
-use crate::compare::collections::functions::interface::ScalarFamily;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::compare::types::FunctionItems;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
+use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::kernels::concepts::active_kernel::interface::{
     ActiveKernelFactory, ActiveKernelServicePort,
 };
@@ -20,7 +20,6 @@ use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
 use crate::kernels::types::PreparedStep;
 use crate::kernels::types::{Evaluation, KernelOutcome};
-use crate::operator_catalog::collections::operators::interface::OperatorShape;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorItems;
@@ -44,6 +43,7 @@ use crate::run::types::{TableHandle, WriterSlot};
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker;
+use crate::worker::interface::ScalarFamily;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
@@ -101,7 +101,7 @@ enum ProjectOverride {
     Refuse,
     Publish,
 }
-impl OperatorShape<OperatorCall> for ProjectOverride {
+impl OperatorShapeServicePort<OperatorCall> for ProjectOverride {
     fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         if inputs.is_empty() {
             return Err(OperatorFault::WrongBinding);

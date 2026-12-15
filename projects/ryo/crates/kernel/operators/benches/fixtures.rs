@@ -6,7 +6,6 @@ use instrumentation::{Instruments, Off};
 use op::prepare::interface::PrepareServicePort as _;
 use op::prepare::types::PlanInput::Node;
 use ryo_operators as op;
-use ryo_operators::compare::collections::functions::interface::ScalarFamily;
 use ryo_operators::compare::types::Comparator;
 use ryo_operators::compare::types::ExpressionColumn;
 use ryo_operators::compare::types::ExpressionPair;
@@ -18,6 +17,7 @@ use ryo_operators::compare::types::SourceAlias;
 use ryo_operators::compare::types::WholeNumber;
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::kernel_prepare::interface::OperatorShapeServicePort;
 use ryo_operators::kernels::concepts::active_kernel;
 use ryo_operators::kernels::concepts::active_kernel::interface::{
     ActiveKernelFactory, ActiveKernelServicePort,
@@ -29,7 +29,6 @@ use ryo_operators::operands::types::ProbeMark;
 use ryo_operators::operands::types::RowCondition;
 use ryo_operators::operands::types::SelectItem;
 use ryo_operators::operands::types::SelectedColumns;
-use ryo_operators::operator_catalog::collections::operators::interface::OperatorShape;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::operator_catalog::types::AntijoinArguments;
 use ryo_operators::operator_catalog::types::OperatorCall;
@@ -51,6 +50,7 @@ use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::NativeExtent;
 use ryo_operators::run::types::NodeTable;
 use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::worker::interface::ScalarFamily;
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -880,7 +880,7 @@ impl<Owner: ?Sized> Counterexample<Owner> for Oracle {
 /// Pass-through wrapper exercising the `KernelsServicePort::kernel` trait boundary directly in benches.
 #[derive(Clone, Debug)]
 pub(crate) struct DirectKernel<K>(pub(crate) K);
-impl<K: KernelPrepareServicePort> OperatorShape<OperatorCall> for DirectKernel<K> {
+impl<K: KernelPrepareServicePort> OperatorShapeServicePort<OperatorCall> for DirectKernel<K> {
     fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         self.0.shape_of(call, inputs)
     }

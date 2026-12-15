@@ -18,7 +18,7 @@ use ryo_table::table::schema::Shape;
 /// # use ryo_operators::{operator_catalog::errors::OperatorFault, steps::types::PlanNodeId, prepare::types::PreparedProgram, kernels::types::PreparedStep};
 /// # #[derive(Clone)]
 /// # struct MissingKernel<K>(K);
-/// # impl<K: KernelPrepareServicePort> ryo_operators::operator_catalog::collections::operators::interface::OperatorShape<ryo_operators::operator_catalog::types::OperatorCall> for MissingKernel<K> {
+/// # impl<K: KernelPrepareServicePort> ryo_operators::kernel_prepare::interface::OperatorShapeServicePort<ryo_operators::operator_catalog::types::OperatorCall> for MissingKernel<K> {
 /// #     fn shape_of(&self, call: &ryo_operators::operator_catalog::types::OperatorCall, shapes: &[&ryo_table::table::schema::Shape]) -> Result<ryo_table::table::schema::Shape, OperatorFault> { self.0.shape_of(call,shapes) }
 /// # }
 /// # impl<K: KernelPrepareServicePort> KernelPrepareServicePort for MissingKernel<K> {
@@ -44,7 +44,7 @@ use ryo_table::table::schema::Shape;
 /// ```compile_fail,E0046
 /// #[derive(Clone)]
 /// struct MissingRecipe;
-/// # impl ryo_operators::operator_catalog::collections::operators::interface::OperatorShape<ryo_operators::operator_catalog::types::OperatorCall> for MissingRecipe {
+/// # impl ryo_operators::kernel_prepare::interface::OperatorShapeServicePort<ryo_operators::operator_catalog::types::OperatorCall> for MissingRecipe {
 /// #     fn shape_of(&self, _: &ryo_operators::operator_catalog::types::OperatorCall, _: &[&ryo_table::table::schema::Shape]) -> Result<ryo_table::table::schema::Shape, ryo_operators::operator_catalog::errors::OperatorFault> { todo!() }
 /// # }
 /// impl ryo_operators::kernel_prepare::interface::KernelPrepareServicePort for MissingRecipe {}
@@ -164,15 +164,6 @@ pub trait OperatorBindings<Call> {
     /// # Errors
     /// Returns the selected operator’s preparation fault.
     fn bind_item(&self, call: &Call, inputs: &[&Shape]) -> Result<SelectedRecipe, OperatorFault>;
-}
-
-/// Resolve an operator schema while preparing a logical graph.
-pub trait OperatorShape<Call> {
-    /// Compute the output shape of the supplied call.
-    ///
-    /// # Errors
-    /// Returns the shape fault from the selected kernel.
-    fn shape_of(&self, call: &Call, inputs: &[&Shape]) -> Result<Shape, OperatorFault>;
 }
 
 /// Bind a typed operator through the collection chosen by the worker.

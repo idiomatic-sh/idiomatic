@@ -1,10 +1,10 @@
 //! Consume the recorder and the selected component constructor once.
 use super::interface::WorkerServicePort;
-use crate::compare::collections::functions::interface::ScalarFamily;
 use crate::kernels::interface::KernelsServicePort;
 use crate::operator_catalog::types::OperatorName;
 use crate::prefix::interface::PrefixServicePort;
 use crate::snapshot::interface::SnapshotServicePort;
+use crate::worker::interface::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// Only the selected worker component is built.

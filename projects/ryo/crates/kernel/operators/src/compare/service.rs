@@ -2,11 +2,11 @@
 use super::collections::functions;
 use super::collections::functions::interface::{
     FunctionInput, FunctionKind, FunctionResult, FunctionsItem, PredicateInput, PredicateMode,
-    ScalarFamily,
 };
 use super::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use super::concepts::glob_pattern::types::TextGlobProgram;
 use super::types::FunctionItems;
+use crate::worker::interface::ScalarFamily;
 
 use super::schema::{DynamicPatternScope, ScalarCell};
 

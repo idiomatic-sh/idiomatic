@@ -10,7 +10,6 @@ use super::interface::KernelsServicePort;
 use super::schema::{
     PairDescent, PairPartner, PairProbeOutcome, RestrictedSelectFrame, SubgraphDescent,
 };
-use crate::compare::collections::functions::interface::ScalarFamily;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort;
@@ -40,9 +39,11 @@ use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::types::Publication;
+use crate::worker::interface::ScalarFamily;
 use instrumentation::MeasurementCount;
 
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis::service as axis_kernel;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
@@ -72,7 +73,6 @@ use crate::kernels::schema::{Destinations, Endpoints};
 use crate::kernels::types::Evaluation;
 use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators;
-use crate::operator_catalog::collections::operators::interface::OperatorShape;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
@@ -169,7 +169,8 @@ where
 }
 
 impl<Select, Uniqueness, C, I, Words: InternServicePort, Ops: OperatorBindings<OperatorCall>, Fns>
-    OperatorShape<OperatorCall> for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+    OperatorShapeServicePort<OperatorCall>
+    for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 {
     fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         self.operators.shape_of(call, inputs)

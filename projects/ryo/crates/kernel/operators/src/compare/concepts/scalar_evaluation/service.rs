@@ -1,8 +1,6 @@
 //! Evaluate worker cells with a borrowed file dictionary and the selected scalar dispatch.
 use super::interface::ScalarEvaluationServicePort;
-use crate::compare::collections::functions::interface::{
-    FunctionKind, PredicateMode, ScalarFamily,
-};
+use crate::compare::collections::functions::interface::{FunctionKind, PredicateMode};
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
@@ -23,6 +21,7 @@ use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::scalar_match::interface::ScalarMatchServicePort;
+use crate::worker::interface::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;

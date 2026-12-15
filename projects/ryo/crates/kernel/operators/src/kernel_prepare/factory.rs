@@ -1,7 +1,6 @@
 //! Bind one replacement into the worker's kernel selection.
 use super::service::KernelPrepareService;
 use super::service::RoutedKernelService;
-use crate::compare::collections::functions::interface::ScalarFamily;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::active_kernel::interface::{
     ActiveKernelFactory, ActiveKernelServicePort,
@@ -10,6 +9,7 @@ use crate::kernels::interface::KernelsServicePort;
 use crate::operator_catalog::types::OperatorName;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
+use crate::worker::interface::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 

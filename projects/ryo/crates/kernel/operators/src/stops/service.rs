@@ -1,5 +1,4 @@
 //! Early emptiness uses already-established facts, without filling an unrequested relation.
-use crate::compare::collections::functions::interface::ScalarFamily;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
@@ -35,6 +34,7 @@ use crate::stops::concepts::sets::interface::SetsServicePort as _;
 use crate::stops::concepts::sets::service as sets;
 use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
+use crate::worker::interface::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
 use ryo_table::stored_read::interface::StoredReadServicePort;

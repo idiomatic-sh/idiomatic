@@ -12,7 +12,6 @@ use ops::run::concepts::{
 use ops::run::interface::RunServicePort;
 use ops::snapshot;
 use ryo_operators as ops;
-use ryo_operators::compare::collections::functions::interface::ScalarFamily;
 use ryo_operators::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use ryo_operators::compare::types::FunctionItems;
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
@@ -51,6 +50,7 @@ use ryo_operators::run::types::RunPhase;
 use ryo_operators::run::types::TextCarriage;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::RelationInput;
+use ryo_operators::worker::interface::ScalarFamily;
 use ryo_operators::worker::interface::WorkerServicePort;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_relations::catalog::interface::CatalogServicePort;

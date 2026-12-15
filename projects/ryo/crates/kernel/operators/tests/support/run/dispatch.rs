@@ -1,5 +1,4 @@
 //! Run and observe the physical operator selected for historical inputs.
-use crate::compare::collections::functions::interface::ScalarFamily;
 use crate::compare::types::FunctionItems;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operands::types::CountedRows;
@@ -17,6 +16,7 @@ use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::{Inputs, Work};
+use crate::worker::interface::ScalarFamily;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_operators::prefix::interface::PrefixServicePort;

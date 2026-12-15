@@ -21,11 +21,11 @@ use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::{
-    compare::collections::functions::interface::ScalarFamily,
     compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort,
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::types::Function, compare::types::FunctionItems,
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorItems,
+    worker::interface::ScalarFamily,
 };
 use PredicateOutcome::{Fails, Holds};
 use instrumentation::Off;

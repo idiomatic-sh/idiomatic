@@ -1,10 +1,10 @@
 //! Bind the policies used for recursive producer requests.
 use super::interface::RunDriverServicePort;
 use super::service::RunDriverService;
-use crate::compare::collections::functions::interface::ScalarFamily;
 use crate::kernels::interface::KernelsServicePort;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::stops::interface::StopsServicePort;
+use crate::worker::interface::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 

@@ -1,7 +1,6 @@
 //! Assemble a worker from independently chosen kernel policies.
 use super::interface::KernelsServicePort;
 use super::service::KernelsService;
-use crate::compare::collections::functions::interface::ScalarFamily;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
@@ -11,6 +10,7 @@ use crate::operator_catalog::collections::operators::interface::{
     OperatorBindings, OperatorSelection,
 };
 use crate::operator_catalog::types::OperatorCall;
+use crate::worker::interface::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;

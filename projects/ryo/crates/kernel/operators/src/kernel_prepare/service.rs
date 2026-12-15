@@ -1,12 +1,10 @@
 //! Route each operation to its selected binder and executor.
-use super::interface::KernelPrepareServicePort;
-use crate::compare::collections::functions::interface::ScalarFamily;
+use super::interface::{KernelPrepareServicePort, OperatorShapeServicePort};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::active_kernel;
 use crate::kernels::concepts::active_kernel::interface::ActiveKernelServicePort;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::{KernelOutcome, KernelRun, PreparedStep};
-use crate::operator_catalog::collections::operators::interface::OperatorShape;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::service as operator_catalog;
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
@@ -15,6 +13,7 @@ use crate::prepare::types::PreparedNode;
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
+use crate::worker::interface::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
@@ -34,8 +33,8 @@ pub(super) struct KernelPrepareService<K, X, I> {
     pub(super) kit: I,
 }
 
-impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort> OperatorShape<Call>
-    for KernelPrepareService<K, X, I>
+impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>
+    OperatorShapeServicePort<Call> for KernelPrepareService<K, X, I>
 {
     fn shape_of(&self, call: &Call, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         self.kit.measure_result(

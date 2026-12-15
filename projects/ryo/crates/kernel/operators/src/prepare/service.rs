@@ -2,8 +2,8 @@
 use super::concepts::demands::service as demands_service;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
+use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep};
-use crate::operator_catalog::collections::operators::interface::OperatorShape;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorCall};
@@ -42,7 +42,7 @@ pub(super) struct PrepareService<K, I, Words, C> {
     /// Observer supplied by the composition root.
     instruments: I,
 }
-impl<K: KernelPrepareServicePort, I, Words, C> OperatorShape<OperatorCall>
+impl<K: KernelPrepareServicePort, I, Words, C> OperatorShapeServicePort<OperatorCall>
     for PrepareService<K, I, Words, C>
 {
     fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
