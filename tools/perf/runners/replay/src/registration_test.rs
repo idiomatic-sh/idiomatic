@@ -388,3 +388,114 @@ fn batch_replay_preserves_two_independent_production_calls() {
     kit.verify_points(&capture, OperationId::new("reader-batch"))
         .expect("each call in the batch ran");
 }
+
+struct BoundRead;
+struct Reader<const ID: u8>(RecordingKit);
+
+impl<const ID: u8> ReplayCase<RecordingKit, Reader<ID>> for BoundRead {
+    const OPERATION: OperationId = OperationId::new("sample.outcomes");
+    type Prepared = Reader<ID>;
+    type Expected = u64;
+    type Output<'a> = u64;
+
+    fn prepare(
+        capture: &Capture,
+        kit: Reader<ID>,
+    ) -> Result<Preparation<Self::Prepared, u64>, ReplayError> {
+        Ok(Preparation {
+            prepared: kit,
+            expected: capture.operation_count(OperationId::new("sample.outcomes"))?,
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> u64 {
+        state.0.outcome("sample.point".into(), "complete".into());
+        1
+    }
+
+    fn verify<'a>(expected: &u64, actual: u64, checks: &mut crate::OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "completion",
+            if *expected == actual {
+                Ok(())
+            } else {
+                Err(ReplayError::new("wrong count"))
+            },
+        );
+    }
+}
+
+#[test]
+fn binding_runs_once_per_sample_and_again_for_the_independent_audit() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed-point/case.toml");
+    for args in [vec!["--samples", "2"], vec!["--audit"]] {
+        let calls = std::cell::Cell::new(0_usize);
+        let mut output = Vec::new();
+        let mut suite = Suite::from_args(args, &mut output).expect("runner options");
+        suite
+            .run_with::<BoundRead, _>(&path, |kit| {
+                calls.set(calls.get() + 1);
+                // Setup observations must disappear before the operation starts.
+                kit.outcome("sample.point".into(), "setup".into());
+                Reader::<1>(kit)
+            })
+            .expect("execute bound reader");
+        let passed = suite.finish().is_ok();
+        assert!(passed, "{}", String::from_utf8_lossy(&output));
+        assert_eq!(calls.get(), 2);
+    }
+}
+
+#[test]
+fn detached_service_cannot_supply_recording_evidence_even_on_the_audit_rerun() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed-point/case.toml");
+    for detach_at in [1_usize, 2] {
+        let calls = std::cell::Cell::new(0_usize);
+        let mut output = Vec::new();
+        let mut suite = Suite::from_args(["--audit"], &mut output).expect("audit");
+        suite
+            .run_with::<BoundRead, _>(&path, |kit| {
+                calls.set(calls.get() + 1);
+                Reader::<1>(if calls.get() == detach_at {
+                    RecordingKit::default()
+                } else {
+                    kit
+                })
+            })
+            .expect("write transcript");
+        assert!(suite.finish().is_err());
+        assert_eq!(calls.get(), detach_at);
+        let report = str::from_utf8(&output).expect("transcript");
+        assert!(report.contains("FAIL\tsample.outcomes"), "{report}");
+        assert_eq!(
+            report.contains("FAIL\tsample.outcomes\taudit.wrong-answer"),
+            detach_at == 2
+        );
+    }
+}
+
+#[test]
+fn listing_and_filtering_skip_binding_and_registration_tracks_the_input_type() {
+    let mut output = Vec::new();
+    let mut list = Suite::from_args(["--list"], &mut output).expect("list");
+    list.run_corpus_matrix_with::<BoundRead, Reader<1>>("absent", |_| panic!("list bound"))
+        .expect("discovery must be lazy");
+    let error = list
+        .run_with::<BoundRead, Reader<2>>("absent", |_| panic!("duplicate bound"))
+        .expect_err("a second input must not replace the first");
+    assert!(
+        error
+            .to_string()
+            .contains("multiple replay implementations")
+    );
+    list.finish().expect("matched");
+    assert_eq!(output, b"sample.outcomes\n");
+    let mut selected = Suite::from_args(["--case", "other"], std::io::sink()).expect("filter");
+    selected
+        .run_with::<BoundRead, Reader<1>>("absent", |_| panic!("unselected bound"))
+        .expect("skip unrelated case");
+    assert!(selected.finish().is_err());
+}
