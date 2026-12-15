@@ -59,13 +59,15 @@ fn projection_widening_merges_syntax_scans_and_isolates_text_column() {
                     ryo_operators::FunctionItems::all(),
                     instrumentation::Off,
                 ),
+                ryo_symbols::factory::new(instrumentation::Off),
                 instrumentation::Off,
             ),
+            ryo_symbols::factory::new(instrumentation::Off),
             instrumentation::Off,
         );
-        let mut dict = ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
-            &ryo_symbols::FrozenDictionary::default(),
+        let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+            &ryo_symbols::factory::new(instrumentation::Off),
+            &ryo_symbols::lookup::types::FrozenDictionary::default(),
         );
         let prepared = ryo_operators::Prepare::prepare(&prepare, program, &[], &mut dict)
             .expect("merged CSE program must prepare cleanly");
@@ -146,13 +148,15 @@ fn projection_widening_preserves_distinct_projection_via_wrapper() {
                     ryo_operators::FunctionItems::all(),
                     instrumentation::Off,
                 ),
+                ryo_symbols::factory::new(instrumentation::Off),
                 instrumentation::Off,
             ),
+            ryo_symbols::factory::new(instrumentation::Off),
             instrumentation::Off,
         );
-        let mut dict = ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
-            &ryo_symbols::FrozenDictionary::default(),
+        let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+            &ryo_symbols::factory::new(instrumentation::Off),
+            &ryo_symbols::lookup::types::FrozenDictionary::default(),
         );
         let prepared = ryo_operators::Prepare::prepare(&prepare, program, &[], &mut dict)
             .expect("merged Distinct-wrapper program must prepare cleanly");
@@ -267,13 +271,15 @@ fn consumer_with_unqualified_literal_cannot_directly_reuse_widened_scan() {
                     ryo_operators::FunctionItems::all(),
                     instrumentation::Off,
                 ),
+                ryo_symbols::factory::new(instrumentation::Off),
                 instrumentation::Off,
             ),
+            ryo_symbols::factory::new(instrumentation::Off),
             instrumentation::Off,
         );
-        let mut dict = ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
-            &ryo_symbols::FrozenDictionary::default(),
+        let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+            &ryo_symbols::factory::new(instrumentation::Off),
+            &ryo_symbols::lookup::types::FrozenDictionary::default(),
         );
         let prepared = ryo_operators::Prepare::prepare(&prepare, program, &[], &mut dict)
             .expect("merged program must prepare cleanly");
