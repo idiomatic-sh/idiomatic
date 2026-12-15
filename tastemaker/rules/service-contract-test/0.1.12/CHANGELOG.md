@@ -1,3 +1,7 @@
+## 0.1.12
+
+Check owned factory outcomes and receiver transitions. Resolve forwarded operations only through declared worker and implementation paths in scope.
+
 ## 0.1.11
 
 Verify isolated writer operations and shared read results on the declared associated type. Check the complete ordered output for standard exact-size iterators. Reject unrelated, ambiguous or repeated projections and shadowed stream types.

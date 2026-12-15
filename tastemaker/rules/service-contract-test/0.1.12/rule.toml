@@ -1,5 +1,5 @@
 description = "Every service implementation runs a shared behavioral checker over its ServicePort."
-why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
+why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
 query = '''
 param roles: set<string>;
 param declarations: set<string>;
@@ -547,10 +547,16 @@ let independent-checks = antijoin(left=called-through,right=circular-answers,lef
 let matched-return = select c.checker as checker,s.id as id,c.file as file from independent-checks as c join selectors as s on c.path=s.path and c.port=s.port and c.operation=s.operation and c.method=s.method;
 let returned-proof = select id,file from matched-return;
 let consumed-return = select f.path as path,f.file as file,f.checker as checker from single-roles as f join matched-return as r on f.checker=r.checker;
+let solo-checks = antijoin(left=single-roles,right=shadows,left-on=["checker"],right-on=["checker"]);
+let plain-checks = antijoin(left=solo-checks,right=obstructed,left-on=["checker"],right-on=["owner"]);
+let owned-examples = select c.path as path,c.file as file,c.checker as checker,a.port as port,a.operation as operation,a.expected as expected from plain-checks as c join answers as a on c.checker=a.checker;
+let direct-examples = select o.id as id,e.file as file,e.expected as expected from owned-examples as e join operations as o on e.path=o.path and e.port=o.port and e.operation=o.operation;
+let ordinary-examples = antijoin(left=direct-examples,right=selectors,left-on=["id"],right-on=["id"]);
 let selected-service = select c.checker as checker,c.file as file,c.path as path,i.port as port,i.service as service from consumed-return as c join owned as i on c.path=i.path;
 let companion-answers = select c.path as path,c.file as file,c.service as service,a.port as port,a.operation as operation,a.expected as expected from selected-service as c join answers as a on c.checker=a.checker and c.port=a.port;
 let owned-measurements = select o.id as id,w.expected as expected,w.file as file from operations as o join companion-answers as w on o.path=w.path and o.service=w.service and o.port=w.port and o.operation=w.operation;
-let measurements = union(left=borrowed-measurements,right=owned-measurements);
+let checked-examples = union(left=ordinary-examples,right=owned-measurements);
+let measurements = union(left=borrowed-measurements,right=checked-examples);
 let values = select m.id as id,m.expected as expected,m.file as file from measurements as m join valued as v on m.id=v.id;
 let successes = select id,file from measurements where expected="Ok";
 let refusals = select id,file from measurements where expected="Err";
@@ -874,7 +880,19 @@ let owned-output = select s.path as path,s.service as service,s.file as file,s.p
 let tested-output = union(left=borrowed-output,right=owned-output);
 let written-effects = select c.id as id,t.file as file from commands as c join tested-output as t on c.path=t.path and c.service=t.service and c.port=t.port and c.operation=t.operation;
 let projections = union(left=views,right=written-effects);
-let existing-proof = union(left=direct-proof,right=returned-proof);
+let stable-owned = antijoin(left=solo-checks,right=reassigned,left-on=["checker"],right-on=["owner"]);
+let measured-changes = select f.path as path,f.file as file,f.checker as checker,e.operation as action,e.site as site from stable-owned as f join checked-effects as e on f.checker=e.checker;
+let owned-transitions = select m.path as path,m.file as file,m.checker as checker,m.action as action,r.reader as reader from measured-changes as m join independent-results as r on m.checker=r.checker and m.site=r.site;
+let actual-transitions = select t.checker as checker,t.path as path,t.file as file,t.action as action,t.reader as reader,g.port as port from owned-transitions as t join generic as g on t.checker=g.id;
+let measured-mutations = select t.checker as checker,c.id as command,c.path as path,c.service as service,t.reader as reader,t.file as file from actual-transitions as t join commands as c on t.path=c.path and t.action=c.operation and t.port=c.port;
+let measured-access = select m.command as command,m.file as file,m.path as path,m.service as service,m.reader as reader,g.port as port from measured-mutations as m join generic as g on m.checker=g.id;
+let measured-readers = select m.command as command,m.file as file,o.id as reader from measured-access as m join operations as o on m.path=o.path and m.service=o.service and m.reader=o.operation and m.port=o.port;
+let paired-changes = select m.command as command,m.file as file,m.reader as reader from measured-readers as m join read-ops as o on m.reader=o.id;
+let confirmed-command = select command as id,file from paired-changes;
+let confirmed-state = select reader as id,file from paired-changes;
+let owned-transitions-proof = union(left=confirmed-command,right=confirmed-state);
+let direct-returns = union(left=direct-proof,right=returned-proof);
+let existing-proof = union(left=direct-returns,right=owned-transitions-proof);
 let ordinary-proof = union(left=existing-proof,right=projections);
 let projection-calls = select c.site as site,c.file as file,c.id as id,m.method as method from readable-calls as c join nonempty as m on c.site=m.site;
 let repeated-reads = select c.site as site from projection-calls as c join rhs-terms as t on c.site=t.site and c.method=t.text;
@@ -913,7 +931,69 @@ let external-impl-ports = select i.path as path,i.port as port,i.service as serv
 let external-impl-roles = select i.path as path,i.port as port,i.service as service,i.target as target,s.crate as package from external-impl-ports as i join sources as s on i.path=s.path;
 let external-values = select i.package as package,i.target as target,v.method as method from external-impl-roles as i join value-operations as v on i.path=v.path and i.service=v.service and i.port=v.port;
 let external-readings = select a.id as id,a.file as file from assoc-packages as a join external-values as e on a.package=e.package and a.target=e.target and a.method=e.method;
-let all-service-readings = union(left=projected-readings,right=external-readings);
+let service-paths = select t.owner as owner,t.pos as pos,t.target as target,e.id as ty from types as t join edges as e on t.owner=e.parent and t.pos=e.pos where e.kind="path-type" and glob_any(t.name,"?*ServicePort");
+let exact-spellings = select t.owner as owner,t.target as target from service-paths as t join references as r on t.owner=r.owner and t.pos=r.pos and t.target=r.target where glob_any(r.target,"*::*");
+let resolved-ports = select t.owner as owner,t.target as target,r.definition as definition from service-paths as t join "resolves" as r on t.ty=r.occurrence;
+let import-counts = group-count(from="static-import",keys=["file","binding"],count="n",distinct="occurrence");
+let unique-imports = select i.occurrence as id,i.target as target from "static-import" as i join import-counts as c on i.file=c.file and i.binding=c.binding where c.n=1;
+let use-items = select id from active where kind="use";
+let use-nodes = antijoin(left=use-items,right=guarded,left-on=["id"],right-on=["id"]);
+let root-imports = axis(from=unique-imports,relation="syntax-child",direction=nearest-ancestor,domain=use-nodes);
+let exact-imports = select r.owner as owner,r.target as target from resolved-ports as r join root-imports as i on r.definition=i.id and r.target=i.target;
+let exact-ports = union(left=exact-spellings,right=exact-imports);
+let exact-impls = select i.id as impl,i.path as path,i.port as port,i.service as service,t.target as target from owned as i join exact-ports as t on i.id=t.owner where ends_with(t.target,concat("::",i.port));
+let definite-impls = antijoin(left=exact-impls,right=guarded,left-on=["impl"],right-on=["id"]);
+let impl-names = group-count(from=owned,keys=["path","service","port"],count="n",distinct="id");
+let primary-impls = select p.impl as impl,p.path as path,p.port as port,p.service as service,p.target as target from definite-impls as p join impl-names as n on p.path=n.path and p.service=n.service and p.port=n.port where n.n=1;
+let direct-bounds = select g.file as file,e.id as list from generic-params as g join edges as e on g.id=e.parent where e.kind="type-bound-list";
+let explicit-ports = select b.file as file,e.id as bound from direct-bounds as b join edges as e on b.list=e.parent where e.kind="type-bound";
+let named-subjects = select b.file as file,p.target as target from explicit-ports as b join exact-ports as p on b.bound=p.owner;
+let projected-impls = select p.file as file,p.id as id,p.method as method,i.impl as impl,i.path as path,i.target as target from projected-methods as p join primary-impls as i on p.path=i.path and p.service=i.service and p.port=i.port;
+let verified-subjects = select p.file as file,p.id as id,p.method as method,p.impl as impl,p.path as path from projected-impls as p join named-subjects as n on p.file=n.file and p.target=n.target;
+let projected-owners = select p.file as file,p.id as id,p.method as method,p.impl as impl,s.crate as package from verified-subjects as p join sources as s on p.path=s.path;
+let exact-readers = select i.path as path,i.service as service,i.port as port,i.target as target,e.package as package from primary-impls as i join external-impl-roles as e on i.path=e.path and i.service=e.service and i.port=e.port and i.target=e.target;
+let active-values = antijoin(left=value-operations,right=guarded,left-on=["id"],right-on=["id"]);
+let known-readers = select r.package as package,r.target as target,v.method as method from exact-readers as r join active-values as v on r.path=v.path and r.service=v.service and r.port=v.port;
+let explicit-returns = select b.id as id,p.target as target from port-bounds as b join exact-ports as p on b.bound=p.owner;
+let direct-outputs = select p.file as file,p.id as id,p.method as method,p.package as package,r.target as target from projected-owners as p join explicit-returns as r on p.id=r.id;
+
+let worker-generics = select i.impl as impl,e.id as list from primary-impls as i join edges as e on i.impl=e.parent where e.kind="generic-param-list";
+let worker-variables = select l.impl as impl,e.id as id from worker-generics as l join edges as e on l.list=e.parent where e.kind="type-param";
+let inline-constraints = select parent as id from edges where kind="type-bound-list";
+let bare-variables = antijoin(left=worker-variables,right=inline-constraints,left-on=["id"],right-on=["id"]);
+let generic-workers = select v.impl as impl,d.name as variable from bare-variables as v join "defines" as d on v.id=d.id;
+let worker-clauses = select w.impl as impl,e.id as id from worker-generics as w join edges as e on w.impl=e.parent where e.kind="where-clause";
+let worker-predicates = select w.impl as impl,e.id as id from worker-clauses as w join edges as e on w.id=e.parent where e.kind="where-pred";
+let worker-conditions = select p.impl as impl,p.id as id,r.target as variable from worker-predicates as p join references as r on p.id=r.owner;
+let variable-conditions = select w.impl as impl,w.id as id,w.variable as variable from worker-conditions as w join generic-workers as g on w.impl=g.impl and w.variable=g.variable;
+let variable-lists = select w.impl as impl,w.variable as variable,e.id as id from variable-conditions as w join edges as e on w.id=e.parent where e.kind="type-bound-list";
+let variable-bounds = select w.impl as impl,w.variable as variable,e.id as bound from variable-lists as w join edges as e on w.id=e.parent where e.kind="type-bound";
+let bound-counts = group-count(from=variable-bounds,keys=["impl","variable"],count="n",distinct="bound");
+let single-bounds = select b.impl as impl,b.variable as variable,b.bound as bound from variable-bounds as b join bound-counts as c on b.impl=c.impl and b.variable=c.variable where c.n=1;
+let provider-paths = select b.impl as impl,b.variable as variable,p.target as target from single-bounds as b join exact-ports as p on b.bound=p.owner where starts_with(p.target,"crate::");
+let provider-owners = select p.impl as impl,p.variable as variable,p.target as target,i.path as path from provider-paths as p join primary-impls as i on p.impl=i.impl;
+let provider-links = select p.impl as impl,p.variable as variable,p.target as target,s.crate as package from provider-owners as p join sources as s on p.path=s.path;
+let member-readers = select c.path as path,c.port as port,c.member as member,t.target as target from assoc-bounds as c join exact-ports as t on c.bound=t.owner;
+let provider-locations = select a.port as port,a.member as member,a.target as target,s.crate as package,s.role as role from member-readers as a join sources as s on a.path=s.path;
+let provider-directories = replace(from=provider-locations,text="role",pattern="/service[.]rs$",replacement="",output="directory");
+let provider-modules = replace(from=provider-directories,text="directory",pattern="/",replacement="::",output="module");
+let provider-members = select p.impl as impl,p.variable as variable,m.member as member,m.target as target from provider-links as p join provider-modules as m on p.package=m.package where p.target=concat("crate::",m.module,"::interface::",m.port);
+let impl-bodies = select p.impl as impl,e.id as id from primary-impls as p join edges as e on p.impl=e.parent where e.kind="assoc-item-list";
+let impl-bindings = select b.impl as impl,e.id as id from impl-bodies as b join edges as e on b.id=e.parent where e.kind="type-alias";
+let unconditional-bindings = antijoin(left=impl-bindings,right=guarded,left-on=["id"],right-on=["id"]);
+let impl-aliases = select b.impl as impl,b.id as id,d.name as member from unconditional-bindings as b join "defines" as d on b.id=d.id;
+let assigned-types = select a.impl as impl,a.member as member,r.target as value from impl-aliases as a join references as r on a.id=r.owner;
+let assigned-members = select a.impl as impl,a.member as member,p.target as target from assigned-types as a join provider-members as p on a.impl=p.impl where a.value=concat(p.variable,"::",p.member);
+let assigned-products = select o.id as id,o.file as file,o.method as method,o.package as package,o.impl as impl,h.spelling as spelling from projected-owners as o join handle-productions as h on o.id=h.id;
+let forwarded-outputs = select p.file as file,p.id as id,p.method as method,p.package as package,a.target as target from assigned-products as p join assigned-members as a on p.impl=a.impl where p.spelling=concat("Self::",a.member);
+let external-products = union(left=direct-outputs,right=forwarded-outputs);
+let possible-readers = select r.package as package,r.target as target,v.operation as method from exact-readers as r join operations as v on r.path=v.path and r.service=v.service and r.port=v.port;
+let exposed-methods = select p.id as id,p.file as file,p.method as method,p.target as target from external-products as p join possible-readers as r on p.package=r.package and p.target=r.target and p.method=r.method;
+let method-counts = group-count(from=exposed-methods,keys=["id","file","method"],count="n",distinct="target");
+let independent-methods = select p.id as id,p.file as file,p.method as method,p.package as package,p.target as target from external-products as p join method-counts as c on p.id=c.id and p.file=c.file and p.method=c.method where c.n=1;
+let imported-products = select p.id as id,p.file as file from independent-methods as p join known-readers as r on p.package=r.package and p.target=r.target and p.method=r.method;
+let existing-readings = union(left=projected-readings,right=external-readings);
+let all-service-readings = union(left=existing-readings,right=imported-products);
 
 let mapper-invocations = select c.site as site,c.id as id,c.file as file,t.id as group from value-targets as c join tokens as t on c.site=t.site where t.pos=7 and t.kind="token-tree";
 let mapper-calls = select c.site as site,c.id as id,c.file as file,c.group as group from mapper-invocations as c join nonempty as m on c.site=m.site where m.method="map";
@@ -6415,3 +6495,777 @@ fn check(service: &impl ReadServicePort) {
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-reader"
+scenario = "A worker forwards an associated type from the unique crate-local interface named by the where bound. The exact external reader has an infallible implementation here."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/issue/interface.rs' = 'use vendor::reader::interface::ReaderServicePort as Reader; trait IssueServicePort { type Reader: Reader; }'
+given.files.'src/issue/service.rs' = 'struct Issue;'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+use crate::issue::interface::IssueServicePort as Issue;
+impl<W> WorkServicePort for ReadService<W> where W: Issue {
+    type Cursor = W::Reader;
+    fn open(&self) -> Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl vendor::work::interface::WorkServicePort) { assert_eq!(service.open().read(5), 6); }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "forwarded-opaque"
+scenario = "An external reader returned directly has the exact port path implemented in the same package."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+impl WorkServicePort for ReadService {
+    fn open(&self) -> impl vendor::reader::interface::ReaderServicePort + Copy { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl vendor::work::interface::WorkServicePort) { assert_eq!(service.open().read(5), 6); }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "forwarded-wrong-module"
+scenario = "No other same-named supplier can stand in for the requested module."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/issue/interface.rs' = 'use vendor::reader::interface::ReaderServicePort as Reader; trait IssueServicePort { type Reader: Reader; }'
+given.files.'src/issue/service.rs' = 'struct Issue;'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+use crate::elsewhere::interface::IssueServicePort as Issue;
+impl<W> WorkServicePort for ReadService<W> where W: Issue {
+    type Cursor = W::Reader;
+    fn open(&self) -> Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl vendor::work::interface::WorkServicePort) { assert_eq!(service.open().read(5), 6); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-wrong-external"
+scenario = "A same-named reader from a different dependency cannot prove the projected method."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/issue/interface.rs' = 'use other::reader::interface::ReaderServicePort as Reader; trait IssueServicePort { type Reader: Reader; }'
+given.files.'src/issue/service.rs' = 'struct Issue;'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+use crate::issue::interface::IssueServicePort as Issue;
+impl<W> WorkServicePort for ReadService<W> where W: Issue {
+    type Cursor = W::Reader;
+    fn open(&self) -> Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl vendor::work::interface::WorkServicePort) { assert_eq!(service.open().read(5), 6); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-worker-path"
+scenario = "The checker must use the exact imported worker role."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/issue/interface.rs' = 'use vendor::reader::interface::ReaderServicePort as Reader; trait IssueServicePort { type Reader: Reader; }'
+given.files.'src/issue/service.rs' = 'struct Issue;'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+use crate::issue::interface::IssueServicePort as Issue;
+impl<W> WorkServicePort for ReadService<W> where W: Issue {
+    type Cursor = W::Reader;
+    fn open(&self) -> Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl other::work::interface::WorkServicePort) {
+    assert_eq!(service.open().read(5), 6);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-extra-bound"
+scenario = "A second supplier bound leaves the projection ambiguous."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/issue/interface.rs' = 'use vendor::reader::interface::ReaderServicePort as Reader; trait IssueServicePort { type Reader: Reader; }'
+given.files.'src/issue/service.rs' = 'struct Issue;'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+use crate::issue::interface::IssueServicePort as Issue;
+impl<W> WorkServicePort for ReadService<W> where W: Issue + OtherServicePort {
+    type Cursor = W::Reader;
+    fn open(&self) -> Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl vendor::work::interface::WorkServicePort) { assert_eq!(service.open().read(5), 6); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-other-variable"
+scenario = "A bound on W says nothing about V."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/issue/interface.rs' = 'use vendor::reader::interface::ReaderServicePort as Reader; trait IssueServicePort { type Reader: Reader; }'
+given.files.'src/issue/service.rs' = 'struct Issue;'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+use crate::issue::interface::IssueServicePort as Issue;
+impl<W,V> WorkServicePort for ReadService<W> where W: Issue {
+    type Cursor = V::Reader;
+    fn open(&self) -> Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl vendor::work::interface::WorkServicePort) { assert_eq!(service.open().read(5), 6); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-wrong-member"
+scenario = "Only the actual associated member can select the reader."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/issue/interface.rs' = 'use vendor::reader::interface::ReaderServicePort as Reader; trait IssueServicePort { type Reader: Reader; }'
+given.files.'src/issue/service.rs' = 'struct Issue;'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+use crate::issue::interface::IssueServicePort as Issue;
+impl<W> WorkServicePort for ReadService<W> where W: Issue {
+    type Cursor = W::Other;
+    fn open(&self) -> Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl vendor::work::interface::WorkServicePort) { assert_eq!(service.open().read(5), 6); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-copied"
+scenario = "The answer must be independent of the projected method."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/issue/interface.rs' = 'use vendor::reader::interface::ReaderServicePort as Reader; trait IssueServicePort { type Reader: Reader; }'
+given.files.'src/issue/service.rs' = 'struct Issue;'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+use crate::issue::interface::IssueServicePort as Issue;
+impl<W> WorkServicePort for ReadService<W> where W: Issue {
+    type Cursor = W::Reader;
+    fn open(&self) -> Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl vendor::work::interface::WorkServicePort) {
+    assert_eq!(service.open().read(5), service.open().read(5));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-direct-wrong"
+scenario = "An opaque reader cannot borrow a method from another same-named port."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+impl WorkServicePort for ReadService {
+    fn open(&self) -> impl other::reader::interface::ReaderServicePort + Copy { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl vendor::work::interface::WorkServicePort) { assert_eq!(service.open().read(5), 6); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-direct-same-name"
+scenario = "Checking an unrelated worker with a matching leaf cannot prove an opaque operation."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+impl WorkServicePort for ReadService {
+    fn open(&self) -> impl vendor::reader::interface::ReaderServicePort + Copy { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl other::work::interface::WorkServicePort) {
+    assert_eq!(service.open().read(5), 6);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-unseen"
+scenario = "An opaque reader with no declared operation cannot prove an arbitrary method."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+impl WorkServicePort for ReadService {
+    fn open(&self) -> impl vendor::reader::interface::ReaderServicePort + Copy { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl vendor::work::interface::WorkServicePort) {
+    assert_eq!(service.open().invented(5), 6);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-borrowed-gat"
+scenario = "A forwarded lifetime-bearing reader can expose an independently checked operation from its declared port."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/issue/interface.rs' = '''
+use vendor::reader::interface::ReaderServicePort as Reader;
+trait IssueServicePort {
+    type Reader<'a>: Reader + Copy + 'a where Self: 'a;
+}
+'''
+given.files.'src/issue/service.rs' = 'struct Issue;'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+use crate::issue::interface::IssueServicePort as Issue;
+impl<W> WorkServicePort for ReadService<W> where W: Issue {
+    type Cursor<'a> = W::Reader<'a> where Self: 'a;
+    fn open(&self) -> Self::Cursor<'_> { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl vendor::work::interface::WorkServicePort) { assert_eq!(service.open().read(5), 6); }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "forwarded-redirected-import"
+scenario = "A gated import cannot establish the identity of the local supplier."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/issue/interface.rs' = 'use vendor::reader::interface::ReaderServicePort as Reader; trait IssueServicePort { type Reader: Reader; }'
+given.files.'src/issue/service.rs' = 'struct Issue;'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+#[cfg(feature="extra")] use crate::issue::interface::IssueServicePort as Issue;
+impl<W> WorkServicePort for ReadService<W> where W: Issue {
+    type Cursor = W::Reader;
+    fn open(&self) -> Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl vendor::work::interface::WorkServicePort) { assert_eq!(service.open().read(5), 6); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-guarded-reader"
+scenario = "A reader implementation behind a configuration flag cannot be the sole evidence of an external operation."
+given.files.'src/reader/service.rs' = '#[cfg(feature="extra")] impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+impl WorkServicePort for ReadService {
+    fn open(&self) -> impl vendor::reader::interface::ReaderServicePort + Copy { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl vendor::work::interface::WorkServicePort) { assert_eq!(service.open().read(5), 6); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-unknown-bound"
+scenario = "An indirect trait with no visible operation declaration cannot identify a projected method."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/issue/interface.rs' = 'use vendor::extras::interface::ExtraServicePort as Reader; trait IssueServicePort { type Reader: Reader; }'
+given.files.'src/issue/service.rs' = 'struct Issue;'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+use crate::issue::interface::IssueServicePort as Issue;
+impl<W> WorkServicePort for ReadService<W> where W: Issue {
+    type Cursor = W::Reader;
+    fn open(&self) -> Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl vendor::work::interface::WorkServicePort) { assert_eq!(service.open().read(5), 6); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-wrong-package"
+scenario = "A reader implementation in a different package cannot prove an operation here."
+given.files.'sibling/src/reader/service.rs' = '''
+impl vendor::reader::interface::ReaderServicePort for Reader {
+    fn read(&self, n: u8) -> u8 { n + 1 }
+}
+'''
+given.files.'sibling/src/reader/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReaderServicePort) { assert_eq!(reader.read(5), 6); }
+'''
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+impl WorkServicePort for ReadService {
+    fn open(&self) -> impl vendor::reader::interface::ReaderServicePort + Copy { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl vendor::work::interface::WorkServicePort) { assert_eq!(service.open().read(5), 6); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-fallible"
+scenario = "A single successful read on a fallible projected operation does not cover its failure."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> Result<u8, Error> { todo!() } }'
+given.files.'src/reader/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReaderServicePort) {
+    assert_eq!(reader.read(5), Ok(6));
+    assert_eq!(reader.read(255), Err(Overflow));
+}
+'''
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+impl WorkServicePort for ReadService {
+    fn open(&self) -> impl vendor::reader::interface::ReaderServicePort + Copy { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl vendor::work::interface::WorkServicePort) {
+    assert_eq!(service.open().read(5), Ok(6));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-shadowed-parameter"
+scenario = "An additional inline trait bound on a supplier type parameter is ambiguous."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/issue/interface.rs' = 'use vendor::reader::interface::ReaderServicePort as Reader; trait IssueServicePort { type Reader: Reader; }'
+given.files.'src/issue/service.rs' = 'struct Issue;'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+use crate::issue::interface::IssueServicePort as Issue;
+impl<W: ConflictingServicePort> WorkServicePort for ReadService<W> where W: Issue {
+    type Cursor = W::Reader;
+    fn open(&self) -> Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl vendor::work::interface::WorkServicePort) { assert_eq!(service.open().read(5), 6); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-nested-checker"
+scenario = "A nested service bound on an unrelated checker parameter does not identify the service being checked."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/issue/interface.rs' = 'use vendor::reader::interface::ReaderServicePort as Reader; trait IssueServicePort { type Reader: Reader; }'
+given.files.'src/issue/service.rs' = 'struct Issue;'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+use crate::issue::interface::IssueServicePort as Issue;
+impl<W> WorkServicePort for ReadService<W> where W: Issue {
+    type Cursor = W::Reader;
+    fn open(&self) -> Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl Container<Other: vendor::work::interface::WorkServicePort>) {
+    assert_eq!(service.open().read(5), 6);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "forwarded-duplicate-port"
+scenario = "If two associated bounds declare the same method, the name does not identify a reader."
+given.files.'src/reader/service.rs' = 'impl vendor::reader::interface::ReaderServicePort for Reader { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/second/service.rs' = '''
+impl other::reader::interface::ReaderServicePort for Second {
+    fn read(&self, n: u8) -> u8 { n + 1 }
+}
+'''
+given.files.'src/second/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReaderServicePort) { assert_eq!(reader.read(5), 6); }
+'''
+given.files.'src/issue/interface.rs' = '''
+use vendor::reader::interface::ReaderServicePort as Reader;
+trait IssueServicePort {
+    type Reader: Reader + other::reader::interface::ReaderServicePort;
+}
+'''
+given.files.'src/issue/service.rs' = 'struct Issue;'
+given.files.'src/read/service.rs' = '''
+use vendor::work::interface::WorkServicePort;
+use crate::issue::interface::IssueServicePort as Issue;
+impl<W> WorkServicePort for ReadService<W> where W: Issue {
+    type Cursor = W::Reader;
+    fn open(&self) -> Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use vendor::reader::interface::ReaderServicePort as _;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl vendor::work::interface::WorkServicePort) { assert_eq!(service.open().read(5), 6); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-input"
+scenario = "A worker that must be consumed is checked by value against a fixed outcome."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Worker {
+    fn finish(self) -> u8 { 9 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(super::factory::new(kit)); }
+fn check(worker: impl super::interface::ReadServicePort) {
+    assert_eq!(worker.finish(), 9);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "owned-input-mut"
+scenario = "An owned worker can be bound mutably and read before consumption."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Worker {
+    fn read(&mut self) -> u8 { 8 }
+    fn finish(self) -> u8 { 9 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(super::factory::new(kit)); }
+fn check(mut worker: impl super::interface::ReadServicePort) {
+    assert_eq!(worker.read(), 8); assert_eq!(worker.finish(), 9);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "owned-input-other"
+scenario = "A different constructor must not prove the worker."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Worker {
+    fn finish(self) -> u8 { 9 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(fake()); }
+fn check(worker: impl super::interface::ReadServicePort) {
+    assert_eq!(worker.finish(), 9);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-input-wrap"
+scenario = "An intervening substitute can discard the worker."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Worker {
+    fn finish(self) -> u8 { 9 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(swap(super::factory::new(kit))); }
+fn check(worker: impl super::interface::ReadServicePort) {
+    assert_eq!(worker.finish(), 9);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-input-unrelated"
+scenario = "A checker cannot prove an unrelated subject through a second parameter."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Worker {
+    fn finish(self) -> u8 { 9 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(fake(), super::factory::new(kit)); }
+fn check(worker: impl super::interface::ReadServicePort, other: impl super::interface::ReadServicePort) {
+    assert_eq!(worker.finish(), 9);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-input-shadow"
+scenario = "A shadowed local cannot stand in for the selected worker."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Worker {
+    fn finish(self) -> u8 { 9 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(super::factory::new(kit)); }
+fn check(worker: impl super::interface::ReadServicePort) {
+    let worker = fake(); assert_eq!(worker.finish(), 9);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-input-ignored"
+scenario = "Discarding a result cannot prove the consuming method."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Worker {
+    fn finish(self) -> u8 { 9 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(super::factory::new(kit)); }
+fn check(worker: impl super::interface::ReadServicePort) {
+    worker.finish(); assert_eq!(9, 9);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-input-unrelated-read"
+scenario = "A separate valid read cannot prove a selector through an expected value derived from the same worker."
+given.files.'src/read/service.rs' = '''
+impl super::interface::InputsServicePort for InputsService {
+    fn size(&self) -> usize { 7 }
+    fn reader(self) -> impl crate::reader::interface::ReaderServicePort { Reader }
+    fn apply(&self, out: &mut usize) { *out = 7; }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(super::factory::new(kit)); }
+fn check(input: impl super::interface::InputsServicePort) {
+    assert_eq!(input.size(), 7);
+    let mut out = 0;
+    assert_ne!(out, 7);
+    input.apply(&mut out);
+    assert_eq!(out, 7);
+
+    assert_eq!(input.reader().read(5), out);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-input-reassigned"
+scenario = "An assignment cannot replace the factory output."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Worker {
+    fn finish(self) -> u8 { 9 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(super::factory::new(kit)); }
+fn check(mut worker: impl super::interface::ReadServicePort) {
+    worker = fake(); assert_eq!(worker.finish(), 9);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-input-closure"
+scenario = "A deferred assertion may never run."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Worker {
+    fn finish(self) -> u8 { 9 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(super::factory::new(kit)); }
+fn check(mut worker: impl super::interface::ReadServicePort) {
+    let later = || assert_eq!(worker.finish(), 9);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-input-replaced"
+scenario = "A helper cannot exchange the worker before the assertion."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Worker {
+    fn finish(self) -> u8 { 9 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(super::factory::new(kit)); }
+fn check(mut worker: impl super::interface::ReadServicePort) {
+    swap(&mut worker); assert_eq!(worker.finish(), 9);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-input-ambiguous"
+scenario = "Two implementations of the same operation need separate attributable checks."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Second { fn finish(self) -> u8 { 3 } }
+impl super::interface::ReadServicePort for Worker {
+    fn finish(self) -> u8 { 9 }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(super::factory::new(kit)); }
+fn check(mut worker: impl super::interface::ReadServicePort) {
+    assert_eq!(worker.finish(), 9);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-transition-single"
+scenario = "A single command changes the same independently observed receiver."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Worker {
+    fn update(&mut self, number: u8) { self.number = number; }
+    fn read(&self) -> u8 { self.number }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(super::factory::new(kit)); }
+fn check(mut worker: impl super::interface::ReadServicePort) {
+    assert_ne!(worker.read(), 9);
+    worker.update(9);
+    assert_eq!(worker.read(), 9);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "owned-transition-missing"
+scenario = "A final result without the before observation cannot establish the command."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Worker {
+    fn update(&mut self, number: u8) { self.number = number; }
+    fn read(&self) -> u8 { self.number }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(super::factory::new(kit)); }
+fn check(mut worker: impl super::interface::ReadServicePort) {
+    worker.update(9);
+    assert_eq!(worker.read(), 9);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-transition-different"
+scenario = "The before and after observations must agree about the target result."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Worker {
+    fn update(&mut self, number: u8) { self.number = number; }
+    fn read(&self) -> u8 { self.number }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(super::factory::new(kit)); }
+fn check(mut worker: impl super::interface::ReadServicePort) {
+    assert_ne!(worker.read(), 7);
+    worker.update(9);
+    assert_eq!(worker.read(), 9);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-transition-interleaved"
+scenario = "An intervening call cannot establish which mutation mattered."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Worker {
+    fn update(&mut self, number: u8) { self.number = number; }
+    fn read(&self) -> u8 { self.number }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(super::factory::new(kit)); }
+fn check(mut worker: impl super::interface::ReadServicePort) {
+    assert_ne!(worker.read(), 9);
+    worker.update(9); worker.update(8);
+    assert_eq!(worker.read(), 9);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-transition-replaced"
+scenario = "Another receiver cannot prove the operation."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Worker {
+    fn update(&mut self, number: u8) { self.number = number; }
+    fn read(&self) -> u8 { self.number }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(super::factory::new(kit)); }
+fn check(mut worker: impl super::interface::ReadServicePort) {
+    assert_ne!(worker.read(), 9);
+    other.update(9);
+    assert_eq!(worker.read(), 9);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-transition-derived"
+scenario = "The worker cannot supply its own expected result."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Worker {
+    fn update(&mut self, number: u8) { self.number = number; }
+    fn read(&self) -> u8 { self.number }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(super::factory::new(kit)); }
+fn check(mut worker: impl super::interface::ReadServicePort) {
+    let expected = worker.read(); assert_ne!(worker.read(), expected);
+    worker.update(9);
+    assert_eq!(worker.read(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]

@@ -1,3 +1,7 @@
+## 0.1.22
+
+Check owned factory outcomes and receiver transitions. Resolve forwarded operations only through declared worker and implementation paths in scope.
+
 ## 0.1.21
 
 Verify isolated writer operations and shared read results on the declared associated type. Reject unrelated, ambiguous or repeated projections.
