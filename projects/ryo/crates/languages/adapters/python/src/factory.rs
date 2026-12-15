@@ -30,7 +30,6 @@ use crate::domain::name_facts::service::CallArgumentWriter;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::service::NodeService;
 use crate::domain::node::types::IdentifierWriter;
-use crate::domain::numeric_literals::service::NumericLiteralWriter;
 use crate::domain::packages::types::MetadataDemand;
 use crate::domain::relations::collections::relations as rows;
 #[cfg(test)]
@@ -56,6 +55,7 @@ use crate::settings::Settings;
 use crate::types::PythonWalk;
 use crate::types::{ModelLookups, PythonSemantics, SemanticProvider};
 use rows::annotation_evaluation;
+use ryo_language::AuthorInputsServicePort as _;
 #[cfg(test)]
 use ryo_language::CellsService;
 use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
@@ -447,7 +447,12 @@ where
         literal_properties: rows::literal_properties::factory::new(kit_copy(), literals.clone()),
         numeric_literal: rows::numeric_literal::factory::new(
             kit_copy(),
-            NumericLiteralWriter::new(words(), nodes, kit_copy()),
+            crate::domain::numeric_literals::factory::new(
+                words(),
+                nodes,
+                ryo_language::factory::new(kit_copy()).decoded(),
+                kit_copy(),
+            ),
         ),
         parameter: rows::parameter::factory::new(words(), kit_copy(), nodes, arguments()),
         standard_library_import: rows::standard_library_import::factory::new(

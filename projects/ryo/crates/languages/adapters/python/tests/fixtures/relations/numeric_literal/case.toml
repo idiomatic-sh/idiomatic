@@ -17,7 +17,7 @@ sha256 = "5a3aa6591816ac7836c9f9af8e0549ffd487e989dc022028c9a42cd5b0c397bd"
 "fill.numeric_literal" = "src/domain/relations/collections/relations/numeric_literal/item.rs"
 
 [operations]
-"rows.numeric_literal" = 1
+"rows.numeric_literal" = 6
 "fill.numeric_literal" = 1
 
 [[points]]
@@ -30,19 +30,19 @@ counts = {}
 "rows.numeric_literal" = ["decoded-rows"]
 "fill.numeric_literal" = ["decoded-rows"]
 
-[entry_clocks]
+[batch_clocks]
 "rows.numeric_literal" = "ryo_python::domain::numeric_literals::service::NumericLiteralWriter.numeric_literal_rows"
 
 [[points]]
 operation = "rows.numeric_literal"
 point = "ryo_python::domain::numeric_literals::service::NumericLiteralWriter.numeric_literal_rows"
-calls = 1
+calls = 6
 counts = {}
 
 [[points]]
 operation = "fill.numeric_literal"
 point = "ryo_python::domain::numeric_literals::service::NumericLiteralWriter.numeric_literal_rows"
-calls = 1
+calls = 6
 counts = {}
 
 [[points]]

@@ -1,5 +1,5 @@
 //! Normalize existing parser-owned payloads; never parse Python source spelling again.
-use super::interface::{NumericLiterals, WriteNumericLiterals};
+use super::interface::NumericLiteralsServicePort;
 use super::types::NumberFacts;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::interface::NameBatchServicePort;
@@ -11,39 +11,14 @@ use crate::domain::syntax::constants::{FLOAT_SCALAR, INTEGER_SCALAR};
 use crate::domain::syntax::types::Kind;
 use num_bigint::BigUint;
 use ruff_python_ast::{AnyNodeRef, Int, Number};
-use ryo_language::author::concepts::decoded::service::Binary64Writer;
 use ryo_language::{
-    Decoded, DecodedService, Dictionary, Flag, FloatBits, FloatBuffer, Instruments, NameText,
-    NumericLiteral, NumericLiteralRow, PointName, Position, RelationsItem, Rows,
+    Decoded, Dictionary, Flag, FloatBits, FloatBuffer, Instruments, NameText, NumericLiteralRow,
+    PointName, Position,
 };
 use std::fmt::Write as _;
 
 /// Maximum bytes needed to hold any exact float literal's significant digits.
 const WRITTEN_DIGITS_CAPACITY: usize = 1026;
-
-/// Whether the digits a float is written with are the value's: the digits before an exponent, without separators or leading
-/// zeros, read back as the same binary64.
-fn exact(spelling: NameText<'_>, bits: FloatBits) -> Flag {
-    let mut digits = [0_u8; WRITTEN_DIGITS_CAPACITY];
-    let mut length = 0;
-    for byte in <&str>::from(spelling)
-        .bytes()
-        .take_while(|byte| !matches!(byte, b'e' | b'E'))
-        .filter(|byte| *byte != b'_')
-        .skip_while(|byte| *byte == b'0')
-    {
-        let Some(slot) = digits.get_mut(length) else {
-            return Flag::Lowered;
-        };
-        *slot = byte;
-        length += 1;
-    }
-    match digits.get(..length).map(std::str::from_utf8) {
-        Some(Ok(text)) => Decoded::exact_digits(&DecodedService, NameText::from(text), bits),
-        // digits copied from a float's spelling are ASCII; a cut that is not text writes no digits to give back
-        Some(Err(_)) | None => Flag::Lowered,
-    }
-}
 
 /// Validate a parser-normalized integer payload, without imposing a machine-width bound.
 fn canonical_integer(value: NameText<'_>) -> Flag {
@@ -59,12 +34,58 @@ fn canonical_integer(value: NameText<'_>) -> Flag {
     }
 }
 
-/// The `numeric_literals` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct NumericLiteralsService;
+/// Projects numeric literals with the worker's node reader and instruments.
+#[derive(Debug)]
+pub(super) struct NumericLiteralsService<I, G, Voc, D> {
+    /// Interprets significant digits using the worker's decoding policy.
+    decoded: D,
+    /// Worker-selected spelling operations.
+    spelling: Voc,
+    /// Worker-selected node access.
+    nodes: G,
+    /// Worker-selected recorder.
+    instruments: I,
+}
 
-impl NumericLiterals for NumericLiteralsService {
-    fn integer_text(&self, integer: &Int, out: &mut TextBuffer) -> Option<()> {
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, D: Decoded>
+    NumericLiteralsService<I, G, Voc, D>
+{
+    /// Bind the projection at worker construction.
+    pub(super) const fn new(spelling: Voc, nodes: G, decoded: D, instruments: I) -> Self {
+        Self {
+            decoded,
+            spelling,
+            nodes,
+            instruments,
+        }
+    }
+
+    /// Whether the digits a float is written with are the value's: the digits before an exponent, without separators or leading
+    /// zeros, read back as the same binary64.
+    fn exact(&self, spelling: NameText<'_>, bits: FloatBits) -> Flag {
+        let mut digits = [0_u8; WRITTEN_DIGITS_CAPACITY];
+        let mut length = 0;
+        for byte in <&str>::from(spelling)
+            .bytes()
+            .take_while(|byte| !matches!(byte, b'e' | b'E'))
+            .filter(|byte| *byte != b'_')
+            .skip_while(|byte| *byte == b'0')
+        {
+            let Some(slot) = digits.get_mut(length) else {
+                return Flag::Lowered;
+            };
+            *slot = byte;
+            length += 1;
+        }
+        match digits.get(..length).map(std::str::from_utf8) {
+            Some(Ok(text)) => self.decoded.exact_digits(NameText::from(text), bits),
+            // digits copied from a float's spelling are ASCII; a cut that is not text writes no digits to give back
+            Some(Err(_)) | None => Flag::Lowered,
+        }
+    }
+
+    /// Normalize a parsed integer, including nondecimal literals exceeding u64.
+    fn integer_text(integer: &Int, out: &mut TextBuffer) -> Option<()> {
         let out = &mut out.0;
         out.clear();
         match write!(out, "{integer}") {
@@ -94,30 +115,8 @@ impl NumericLiterals for NumericLiteralsService {
     }
 }
 
-/// Projects numeric literals with the worker's node reader and instruments.
-#[derive(Debug)]
-pub(crate) struct NumericLiteralWriter<I, G, Voc> {
-    /// Worker-selected spelling operations.
-    spelling: Voc,
-    /// Worker-selected node access.
-    nodes: G,
-    /// Worker-selected recorder.
-    instruments: I,
-}
-
-impl<Voc: NameBatchServicePort, I, G> NumericLiteralWriter<I, G, Voc> {
-    /// Bind the projection at worker construction.
-    pub(crate) const fn new(spelling: Voc, nodes: G, instruments: I) -> Self {
-        Self {
-            spelling,
-            nodes,
-            instruments,
-        }
-    }
-}
-
-impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteNumericLiterals
-    for NumericLiteralWriter<I, G, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, D: Decoded>
+    NumericLiteralsServicePort for NumericLiteralsService<I, G, Voc, D>
 {
     fn number(
         &self,
@@ -131,7 +130,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteNumeric
         value.0.clear();
         match &literal.value {
             Number::Int(integer) => {
-                NumericLiteralsService.integer_text(integer, value)?;
+                Self::integer_text(integer, value)?;
                 Some(NumberFacts {
                     kind: NameText::from(INTEGER_SCALAR),
                     exact: Flag::Raised,
@@ -140,49 +139,44 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteNumeric
             Number::Float(float) => {
                 let bits = FloatBits::from(float.to_bits());
                 let mut buffer = FloatBuffer::default();
-                value.0.push_str(<&str>::from(
-                    Binary64Writer::new(&self.instruments).binary64_text(bits, &mut buffer),
-                ));
+                value
+                    .0
+                    .push_str(<&str>::from(self.decoded.binary64_text(bits, &mut buffer)));
                 Some(NumberFacts {
                     kind: NameText::from(FLOAT_SCALAR),
-                    exact: exact(self.nodes.written(file, id), bits),
+                    exact: self.exact(self.nodes.written(file, id), bits),
                 })
             }
             Number::Complex { .. } => None,
         }
     }
 
-    fn numeric_literal_rows(
-        &self,
-        syntax: &SyntaxFile<'_>,
-        memo: &mut FixedWords,
-        value: &mut TextBuffer,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<NumericLiteralRow>,
-    ) {
-        /// One row of the relation.
-        type Row = <NumericLiteral as RelationsItem>::Row;
-        let mark = self.instruments.enter(PointName::from(concat!(
+    fn numeric_literal_rows<'a>(
+        &'a self,
+        syntax: &'a SyntaxFile<'_>,
+        memo: &'a mut FixedWords,
+        value: &'a mut TextBuffer,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = NumericLiteralRow> + 'a {
+        let point = PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(NumericLiteralWriter.numeric_literal_rows)
-        )));
-        for Numbered { id, .. } in self
+        ));
+        let rows = self
             .nodes
             .semantic_nodes_of_kind(syntax, Kind::Node(Node::Constant))
-        {
-            if let Some(found) = self.number(syntax, id, value) {
-                rows.write(Row {
+            .filter_map(move |Numbered { id, .. }| {
+                let found = self.number(syntax, id, value)?;
+                Some(NumericLiteralRow {
                     id: self.nodes.node_cell(syntax, id),
                     kind: self.spelling.fixed_word(words, memo, found.kind),
                     value: self.spelling.word(words, NameText::from(value.0.as_ref())),
                     exact_digits: found.exact,
                     file: syntax.file,
                     span: self.nodes.span_at(syntax, id),
-                });
-            }
-        }
-
-        self.instruments.leave(mark, &[]);
+                })
+            });
+        self.instruments.measure_pulls(point, rows)
     }
 }

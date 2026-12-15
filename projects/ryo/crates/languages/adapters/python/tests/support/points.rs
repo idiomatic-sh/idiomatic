@@ -1276,14 +1276,14 @@ fn exercise_file_writers(language: &FixtureLanguage, log: &PointLog) {
         )],
         [("foo = bar + baz\n", [3]), ("pass\n", [0])],
     );
-    exercise_batches(
+    exercise_row_clocks(
         language,
         log,
         [(
             Relation::NumericLiteral,
             "ryo_python::domain::numeric_literals::service::NumericLiteralWriter.numeric_literal_rows",
         )],
-        [("0x10, 2.0, 1j, True\n", [2]), ("pass\n", [0])],
+        [("0x10, 2.0, 1j, True\n", [2], [3]), ("pass\n", [0], [1])],
     );
     exercise_batches(
         language,
@@ -1343,10 +1343,25 @@ fn exercise_batches<const N: usize>(
     writers: [(Relation, &'static str); N],
     cases: [(&str, [usize; N]); 2],
 ) {
+    exercise_row_clocks(
+        language,
+        log,
+        writers,
+        cases.map(|(source, counts)| (source, counts, [1; N])),
+    );
+}
+
+/// Compare independently expected row counts and measurement counts on two demands.
+fn exercise_row_clocks<const N: usize>(
+    language: &FixtureLanguage,
+    log: &PointLog,
+    writers: [(Relation, &'static str); N],
+    cases: [(&str, [usize; N], [usize; N]); 2],
+) {
     let mut reader = language.walk().open();
 
     let mut symbols = Symbols::default();
-    for (source, expected) in cases {
+    for (source, expected, clocks) in cases {
         let request = VisitRequest {
             request: WalkRequest {
                 path: SourcePath::from("writers.py"),
@@ -1361,7 +1376,8 @@ fn exercise_batches<const N: usize>(
         let mut visits = 0_usize;
         let walked = reader.visit(request, &mut symbols, &mut |file, _| {
             visits += 1;
-            for ((relation, point), count) in writers.into_iter().zip(expected) {
+            for (((relation, point), count), calls) in writers.into_iter().zip(expected).zip(clocks)
+            {
                 assert_eq!(log.scope_count(point), 0, "unused {relation:?}");
                 let demand = super::conformance::all_columns_demand(relation);
                 let mut first = ColumnSink::default();
@@ -1380,8 +1396,8 @@ fn exercise_batches<const N: usize>(
                     );
                     assert_eq!(
                         log.scope_count(point),
-                        round,
-                        "one batch per request for {relation:?}"
+                        round * calls,
+                        "measurement calls per request for {relation:?}"
                     );
                 }
                 assert_eq!(

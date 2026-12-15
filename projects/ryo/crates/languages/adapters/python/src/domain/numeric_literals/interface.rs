@@ -3,18 +3,10 @@ use super::types::NumberFacts;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
-use ruff_python_ast::Int;
-use ryo_language::{Dictionary, NumericLiteralRow, Position, Rows};
+use ryo_language::{Dictionary, NumericLiteralRow, Position};
 
 /// The `numeric_literals` concept interface.
-pub(crate) trait NumericLiterals {
-    /// Write the canonical decimal value from Ruff's parsed integer. Ruff retains
-    /// the radix-prefixed token as its payload when the integer exceeds u64.
-    fn integer_text(&self, integer: &Int, out: &mut TextBuffer) -> Option<()>;
-}
-
-/// Stream the requested facts in syntax order.
-pub(crate) trait WriteNumericLiterals {
+pub(crate) trait NumericLiteralsServicePort {
     /// What the number at `id` is, its value written into `value`: an integer's decimal digits, a float's binary64 text. None for a
     /// complex number and for any other node.
     fn number(
@@ -24,13 +16,12 @@ pub(crate) trait WriteNumericLiterals {
         value: &mut TextBuffer,
     ) -> Option<NumberFacts>;
 
-    /// Emit the complete result of one file request.
-    fn numeric_literal_rows(
-        &self,
-        syntax: &SyntaxFile<'_>,
-        memo: &mut FixedWords,
-        value: &mut TextBuffer,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<NumericLiteralRow>,
-    );
+    /// Yield numeric constants in syntax order, formatting only as the caller advances.
+    fn numeric_literal_rows<'a>(
+        &'a self,
+        syntax: &'a SyntaxFile<'_>,
+        memo: &'a mut FixedWords,
+        value: &'a mut TextBuffer,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = NumericLiteralRow> + 'a;
 }

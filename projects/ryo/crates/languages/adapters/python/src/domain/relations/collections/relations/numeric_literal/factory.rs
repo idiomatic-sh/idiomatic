@@ -1,6 +1,6 @@
 //! Construct the worker's `numeric_literal` reader.
 use super::item::NumericLiteralItem;
-use crate::domain::numeric_literals::interface::WriteNumericLiterals;
+use crate::domain::numeric_literals::interface::NumericLiteralsServicePort;
 use crate::types::IndexedFile;
 use ryo_language::{FillItem, Instruments, NumericLiteral};
 
@@ -14,7 +14,7 @@ pub(crate) fn new<I, W>(
 + 'static
 where
     I: Instruments,
-    W: WriteNumericLiterals + Send + Sync + 'static,
+    W: NumericLiteralsServicePort + Send + Sync + 'static,
 {
     NumericLiteralItem::new(instruments, writer)
 }

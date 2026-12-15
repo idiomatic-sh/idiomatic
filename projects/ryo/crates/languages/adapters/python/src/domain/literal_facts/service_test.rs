@@ -8,11 +8,10 @@ use crate::domain::model::types::TextBuffer;
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::node::types::Numbered;
-use crate::domain::numeric_literals::interface::WriteNumericLiterals as _;
-use crate::domain::numeric_literals::service::NumericLiteralWriter;
+use crate::domain::numeric_literals::interface::NumericLiteralsServicePort as _;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::syntax_files;
-use ryo_language::Flag;
+use ryo_language::{AuthorInputsServicePort as _, Flag};
 
 /// A source.
 type Input = &'static str;
@@ -44,9 +43,10 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     syntax_files::with_file(source, &mut |file| {
         let (mut buffer, mut pieces) = (TextBuffer::default(), Vec::new());
-        let numbers = NumericLiteralWriter::new(
+        let numbers = crate::domain::numeric_literals::factory::new(
             crate::fixtures::contracts::spelling(),
             NodeService,
+            ryo_language::factory::new(QuietKit).decoded(),
             QuietKit,
         );
         let literals = LiteralWriter::new(

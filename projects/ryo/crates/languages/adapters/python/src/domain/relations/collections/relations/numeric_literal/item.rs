@@ -1,5 +1,5 @@
 //! Read only demanded numeric occurrences, preserving partiality and real source IDs.
-use crate::domain::numeric_literals::interface::WriteNumericLiterals;
+use crate::domain::numeric_literals::interface::NumericLiteralsServicePort;
 use crate::types::IndexedFile;
 use ryo_language::{FillItem, Instruments, NumericLiteral};
 
@@ -21,7 +21,7 @@ impl<I, W> NumericLiteralItem<I, W> {
     }
 }
 
-impl<I: Instruments, W: WriteNumericLiterals> FillItem for NumericLiteralItem<I, W> {
+impl<I: Instruments, W: NumericLiteralsServicePort> FillItem for NumericLiteralItem<I, W> {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
     type Relation = NumericLiteral;
@@ -32,7 +32,11 @@ impl<I: Instruments, W: WriteNumericLiterals> FillItem for NumericLiteralItem<I,
             words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
         ) {
-            self.writer.numeric_literal_rows(&file.syntax, &mut file.model.words.get_mut().fixed, &mut file.buffers.text, words, rows);
+            for row in self.writer.numeric_literal_rows(
+                &file.syntax, &mut file.model.words.get_mut().fixed, &mut file.buffers.text, words,
+            ) {
+                rows.write(row);
+            }
         }
     }
 }
