@@ -1,3 +1,7 @@
+## 0.8.28
+
+Give the provider its tree and scratch at construction. Pass only request data to the bound operation and lend passive columns to the visitor.
+
 ## 0.8.27
 
 Render the implementation prompt when scaffolding a selected member. Keep the constructor declaration visible to the checker.

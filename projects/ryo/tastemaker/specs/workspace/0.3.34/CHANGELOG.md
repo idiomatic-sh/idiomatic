@@ -1,3 +1,7 @@
+## 0.3.34
+
+Permit both composition roots to bind the column pool. Keep provider dependencies out of the SDK.
+
 ## 0.3.33
 
 Both edge composition roots can select the symbol service. The SDK still rejects provider dependencies.

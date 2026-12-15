@@ -1,3 +1,7 @@
+## 0.5.60
+
+Use worker-owned syntax storage and passive file columns in provider scaffolds and their proof cases.
+
 ## 0.5.59
 
 Use the test dictionary factory for provider fixtures and enable test support in development dependencies.

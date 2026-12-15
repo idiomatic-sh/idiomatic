@@ -68,7 +68,7 @@ timeout-seconds = 3600
 id = "test-core"
 groups = ["check"]
 # The tests of every non-language, non-CLI package under crates/, every feature on.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "-E", "package(=idiomatic-sh-ryo-table) | package(=idiomatic-sh-ryo-store) | package(=idiomatic-sh-ryo-symbols) | package(=idiomatic-sh-ryo-tree) | package(=idiomatic-sh-ryo-relations) | package(=idiomatic-sh-ryo-operators) | package(=idiomatic-sh-ryo-ryoql) | package(=idiomatic-sh-ryo-plan) | package(=idiomatic-sh-ryo-programs) | package(=idiomatic-sh-ryo-language) | package(=idiomatic-sh-ryo-engine) | package(=idiomatic-sh-ryo-validate) | package(=idiomatic-sh-ryo-query) | package(=idiomatic-sh-ryo-sdk)"]
+run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "-E", "package(=idiomatic-sh-ryo-table) | package(=idiomatic-sh-ryo-store) | package(=idiomatic-sh-ryo-column-pool) | package(=idiomatic-sh-ryo-symbols) | package(=idiomatic-sh-ryo-tree) | package(=idiomatic-sh-ryo-relations) | package(=idiomatic-sh-ryo-operators) | package(=idiomatic-sh-ryo-ryoql) | package(=idiomatic-sh-ryo-plan) | package(=idiomatic-sh-ryo-programs) | package(=idiomatic-sh-ryo-language) | package(=idiomatic-sh-ryo-engine) | package(=idiomatic-sh-ryo-validate) | package(=idiomatic-sh-ryo-query) | package(=idiomatic-sh-ryo-sdk)"]
 timeout-seconds = 3600
 
 [[tools]]
@@ -270,7 +270,7 @@ id = "check-32bit"
 groups = ["nightly-32bit"]
 # Compile-check every pure Rust kernel crate under 32-bit pointer width (`wasm32-unknown-unknown`, pure stdlib, zero C cross-compiler)
 # so compile-time 64-bit `usize` assumptions do not enter `crates/kernel/*`.
-run = ["bash", "-c", "set -euo pipefail; installed=$(rustup target list --installed); grep -qxF wasm32-unknown-unknown <<< \"$installed\" || rustup target add wasm32-unknown-unknown; cargo check --target wasm32-unknown-unknown --locked --all-features --lib -p idiomatic-sh-ryo-table -p idiomatic-sh-ryo-store -p idiomatic-sh-ryo-symbols -p idiomatic-sh-ryo-tree -p idiomatic-sh-ryo-relations -p idiomatic-sh-ryo-operators -p idiomatic-sh-ryo-ryoql -p idiomatic-sh-ryo-plan -p idiomatic-sh-ryo-programs"]
+run = ["bash", "-c", "set -euo pipefail; installed=$(rustup target list --installed); grep -qxF wasm32-unknown-unknown <<< \"$installed\" || rustup target add wasm32-unknown-unknown; cargo check --target wasm32-unknown-unknown --locked --all-features --lib -p idiomatic-sh-ryo-table -p idiomatic-sh-ryo-store -p idiomatic-sh-ryo-column-pool -p idiomatic-sh-ryo-symbols -p idiomatic-sh-ryo-tree -p idiomatic-sh-ryo-relations -p idiomatic-sh-ryo-operators -p idiomatic-sh-ryo-ryoql -p idiomatic-sh-ryo-plan -p idiomatic-sh-ryo-programs"]
 timeout-seconds = 1800
 
 [[tools]]

@@ -1,3 +1,7 @@
+## 0.2.21
+
+Bind tree storage once per provider benchmark reader.
+
 ## 0.2.20
 
 Compose the benchmark dictionary through the test support factory.

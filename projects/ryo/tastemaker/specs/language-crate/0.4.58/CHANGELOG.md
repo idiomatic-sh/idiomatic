@@ -1,3 +1,7 @@
+## 0.4.58
+
+Compose the worker-bound language and replay templates.
+
 ## 0.4.57
 
 Select the provider fixture and benchmark contracts for injected dictionary services.
