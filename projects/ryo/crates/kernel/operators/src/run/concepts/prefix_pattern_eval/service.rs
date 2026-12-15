@@ -9,7 +9,7 @@ use crate::prepare::concepts::prefix::types::{
 use crate::run::concepts::prefix::types::{MatcherEvalStatus, PrefixHitOffset, PrefixScratch};
 use crate::run::concepts::prefix_match::interface::AnchorSelection as _;
 use crate::run::concepts::prefix_match::service::PrefixPass;
-use crate::run::concepts::prefix_match::service::{inspect_seed, slice_for_extent};
+use crate::run::concepts::prefix_match::service::inspect_seed;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::concepts::prefix_match::types::{AnchorChoice, AnchorSource, SeedStatus};
 use crate::run::concepts::prefix_pattern_walk::interface::PatternDispatch as _;
@@ -416,12 +416,9 @@ impl<
                     if self.walker.presence(kind) == Presence::Absent {
                         continue;
                     }
-                    let slice = slice_for_extent(
-                        &self.walker.frame().input.tree[kind],
-                        self.walker.frame().is_own,
-                        self.walker.frame().limit,
-                        self.walker.frame().has_embedded,
-                    );
+                    let slice = self
+                        .walker
+                        .visible_positions(&self.walker.frame().input.tree[kind]);
                     for &pos in slice {
                         match self.walker.check(anchor_node, pos) {
                             EvalOutcome::Fallback => return WalkOutcome::Fallback,

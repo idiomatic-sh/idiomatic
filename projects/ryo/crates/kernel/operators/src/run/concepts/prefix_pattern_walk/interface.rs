@@ -27,6 +27,8 @@ pub(crate) trait PatternDispatch {
     ) -> &'a PatternKindDispatch;
     /// The active limits and borrowed file data.
     fn frame(&self) -> &PatternEvalCtx<'_>;
+    /// Restrict sorted postings to the current file's visible tree positions.
+    fn visible_positions<'a>(&self, positions: &'a [Position]) -> &'a [Position];
     /// Check a candidate against the active predicates.
     fn check(&self, node: &NodeCheck, at: Position) -> EvalOutcome;
     /// Check the current file's kind mask.
