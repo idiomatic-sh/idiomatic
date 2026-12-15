@@ -15,7 +15,7 @@ fn vocabulary_lookups_borrow_static_spellings() {
     }
     let _profiler = Profiler::builder().testing().build();
     let catalog = crate::builder::operator_catalog(Off);
-    assert!(!catalog.operators().is_empty());
+    assert_ne!(catalog.operators(), []);
     let before = HeapStats::get();
     for _ in 0_u32..64 {
         for &name in black_box(catalog.operators()) {
