@@ -106,7 +106,7 @@ pub(crate) fn piece(
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
-use ryo_table::table::types::{ColumnNumber, RowNumber};
+use ryo_table::table::{schema::ColumnNumber, types::RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 /// Stream each selected column through its cursor, without copying the source.
 pub(crate) fn projection<'a>(

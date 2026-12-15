@@ -4,8 +4,11 @@ use crate::support::tables::fake::CountingStore;
 use ryo_table::{
     answer_write::interface::AnswerWriteServicePort as _,
     column_read::interface::ColumnReadServicePort as _,
-    stored_read::interface::StoredReadServicePort as _, table::types::AnswerLocation,
-    table::types::CellKind, table::types::ColumnNumber, table::types::RowNumber,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::ColumnNumber,
+        types::{AnswerLocation, CellKind, RowNumber},
+    },
     table_columns::interface::TableColumnsServicePort as _,
     worker_tables::interface::WorkerTablesServicePort as _,
 };

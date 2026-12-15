@@ -5,10 +5,10 @@ use divan::Bencher;
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
 use ryo_table::table::interface::TableServicePort as _;
-use ryo_table::{
-    table::errors::TableError, table::schema::Shape, table::types::CellKind,
-    table::types::CellWord, table::types::ColumnNumber, table::types::Half, table::types::NameText,
-    table::types::ShapeColumn, table::types::WordMap, table::types::WordRenumbering,
+use ryo_table::table::{
+    errors::TableError,
+    schema::{ColumnNumber, Shape},
+    types::{CellKind, CellWord, Half, NameText, ShapeColumn, WordMap, WordRenumbering},
 };
 use std::hint::black_box;
 

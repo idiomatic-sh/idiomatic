@@ -1,8 +1,8 @@
 use super::interface::TableServicePort as _;
 use super::types as table;
-use crate::{
-    table::schema::Shape, table::types::CellKind, table::types::ColumnNumber,
-    table::types::ShapeColumn,
+use crate::table::{
+    schema::{ColumnNumber, Shape},
+    types::{CellKind, ShapeColumn},
 };
 use std::sync::atomic::Ordering;
 

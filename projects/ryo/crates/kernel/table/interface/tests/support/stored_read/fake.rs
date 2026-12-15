@@ -1,11 +1,16 @@
 //! Sendable blocks and located answer rows for the local table fixture.
 
 use crate::subject::{
-    row_lookup::types::ColumnIndex, stored_read::interface::StoredReadServicePort,
-    table::errors::TableError, table::schema::Shape, table::types::AnswerLocation,
-    table::types::CellKind, table::types::CellWord, table::types::ColumnNumber,
-    table::types::Count, table::types::FileRenumbering, table::types::PackedColumn,
-    table::types::RowCount, table::types::RowNumber, table::types::WordRenumbering,
+    row_lookup::types::ColumnIndex,
+    stored_read::interface::StoredReadServicePort,
+    table::{
+        errors::TableError,
+        schema::{ColumnNumber, Shape},
+        types::{
+            AnswerLocation, CellKind, CellWord, Count, FileRenumbering, PackedColumn, RowCount,
+            RowNumber, WordRenumbering,
+        },
+    },
 };
 use std::sync::{Arc, OnceLock};
 

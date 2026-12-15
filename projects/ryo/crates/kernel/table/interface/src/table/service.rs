@@ -1,13 +1,10 @@
 //! Resolve table names and translate file-local symbols for a bound relation.
 
 use super::errors::TableError;
-use super::schema::{Shape, ShapeStorage};
-use super::types::{
-    CellWord, ColumnName, ColumnNumber, Count, Half, NameText, ReservedWords, ShapeColumn, WordMap,
-    WordRenumbering,
-};
+use super::schema::{ColumnNumber, Shape};
+use super::types::{CellWord, ColumnName, Half, NameText, ReservedWords, WordMap, WordRenumbering};
 use super::types::{FileDictionary, ReservedDictionary};
-use std::borrow::Borrow as _;
+
 use std::sync::Arc;
 
 // A borrowed [CellWord] must hash identically to the reference engine's [u64],
@@ -72,68 +69,6 @@ impl From<ColumnName> for String {
     fn from(value: ColumnName) -> Self {
         value.0.into_string()
     }
-}
-
-/// For repeated expensive queries, search an ordinal-only shared index.
-fn stored_ordinal(shape: &Shape, name: NameText<'_>) -> Option<ColumnNumber> {
-    let backing = match shape.borrow() {
-        ShapeStorage::Linear(columns) => return scan(columns, name),
-        ShapeStorage::Indexed(backing) => backing,
-    };
-    let columns = &backing.columns;
-    if let Some(order) = backing.ordered.get() {
-        let position = order.partition_point(|ordinal| spelling(columns, *ordinal) < Some(name));
-        let ordinal = *order.get(position)?;
-        return (spelling(columns, ordinal) == Some(name)).then_some(ordinal);
-    }
-    let ordinal = scan(columns, name);
-    let scanned = ordinal.map_or(columns.len(), |i| {
-        usize::try_from(u32::from(i))
-            .unwrap_or(usize::MAX)
-            .saturating_add(1)
-    });
-    let comparisons =
-        usize::from(super::schema::IndexBudget::from(Count::from(columns.len())).comparisons);
-    let savings = scanned.saturating_sub(comparisons);
-    if savings != 0
-        && backing
-            .remaining_scan_cost
-            .try_update(
-                std::sync::atomic::Ordering::Relaxed,
-                std::sync::atomic::Ordering::Relaxed,
-                |remaining| remaining.checked_sub(savings),
-            )
-            .is_err()
-    {
-        let _order = backing.ordered.get_or_init(|| {
-            let mut ordinals: Vec<_> = (0..=u32::MAX)
-                .zip(columns.iter())
-                .map(|(position, _)| ColumnNumber::from(position))
-                .collect();
-            ordinals.sort_unstable_by(|left, right| {
-                spelling(columns, *left)
-                    .cmp(&spelling(columns, *right))
-                    .then_with(|| left.cmp(right))
-            });
-            ordinals.into_boxed_slice()
-        });
-    }
-    ordinal
-}
-
-/// Resolves the first matching declaration, preserving original column order.
-fn scan(columns: &[ShapeColumn], name: NameText<'_>) -> Option<ColumnNumber> {
-    (0..=u32::MAX)
-        .zip(columns)
-        .find(|(_, column)| column.name.as_ref() == <&str>::from(name))
-        .map(|(ordinal, _)| ColumnNumber::from(ordinal))
-}
-
-/// Borrows the original spelling for a representable ordinal.
-fn spelling(columns: &[ShapeColumn], ordinal: ColumnNumber) -> Option<NameText<'_>> {
-    columns
-        .get(usize::try_from(u32::from(ordinal)).unwrap_or(usize::MAX))
-        .map(|column| NameText::from(column.name.as_ref()))
 }
 
 impl core::fmt::Debug for WordMap {
@@ -250,7 +185,7 @@ impl<
     }
     fn column_number(&self, shape: &Shape, name: NameText<'_>) -> Result<ColumnNumber, TableError> {
         let spelling = <&str>::from(name);
-        stored_ordinal(shape, name).ok_or_else(|| TableError::NoSuchColumn {
+        ColumnNumber::try_from((shape, name)).map_err(|_missing| TableError::NoSuchColumn {
             name: ColumnName::from(spelling.to_owned()),
             shape: shape.clone(),
         })

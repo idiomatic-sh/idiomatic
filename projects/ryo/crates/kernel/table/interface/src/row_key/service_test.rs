@@ -78,7 +78,7 @@ fn owned_and_borrowed_keys_match_the_raw_fx_hash() {
 
 #[test]
 fn grouping_keeps_the_first_equal_key_and_resets_both_buffers() {
-    use crate::{table::types::ColumnNumber, table::types::RowNumber};
+    use crate::table::{schema::ColumnNumber, types::RowNumber};
     let recorder = instrumentation::recording::Recorder::default();
     let grouping = super::factory::new(recorder.clone());
     let mut order = vec![RowNumber::from(99)];

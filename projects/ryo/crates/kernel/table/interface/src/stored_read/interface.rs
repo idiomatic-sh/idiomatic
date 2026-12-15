@@ -1,8 +1,8 @@
 //! The `stored_read` contract.
 
+use crate::table::schema::ColumnNumber;
 use crate::table::types::CellKind;
 use crate::table::types::CellWord;
-use crate::table::types::ColumnNumber;
 use crate::table::types::Count;
 use crate::table::types::RowCount;
 use crate::table::types::RowNumber;

@@ -2,17 +2,25 @@
 use super::interface::TableServicePort as _;
 use super::types::RowHit;
 use crate::{
-    answer_write::interface::AnswerWriteServicePort, column_read::interface::ColumnReadServicePort,
-    pack_tables::interface::PackTablesServicePort, stored_read::interface::StoredReadServicePort,
-    table::errors::TableError, table::schema::Shape, table::types::AnswerLocation,
-    table::types::CellKind, table::types::CellWord, table::types::ColumnNumber,
-    table::types::Count, table::types::FileRenumbering, table::types::Half, table::types::KeyReach,
-    table::types::MatchedRows, table::types::PackedColumn, table::types::PopulationEquality,
-    table::types::RowCount, table::types::RowNumber, table::types::WordMap,
-    table::types::WordRenumbering, table_columns::interface::TableColumnsServicePort,
-    table_fill::interface::TableFillServicePort, table_read::interface::TableReadServicePort,
-    table_write::interface::TableWriteServicePort, tables::interface::TablesServicePort,
-    tables::types::WorkerShare, worker_tables::interface::WorkerTablesServicePort,
+    answer_write::interface::AnswerWriteServicePort,
+    column_read::interface::ColumnReadServicePort,
+    pack_tables::interface::PackTablesServicePort,
+    stored_read::interface::StoredReadServicePort,
+    table::{
+        errors::TableError,
+        schema::{ColumnNumber, Shape},
+        types::{
+            AnswerLocation, CellKind, CellWord, Count, FileRenumbering, Half, KeyReach,
+            MatchedRows, PackedColumn, PopulationEquality, RowCount, RowNumber, WordMap,
+            WordRenumbering,
+        },
+    },
+    table_columns::interface::TableColumnsServicePort,
+    table_fill::interface::TableFillServicePort,
+    table_read::interface::TableReadServicePort,
+    table_write::interface::TableWriteServicePort,
+    tables::{interface::TablesServicePort, types::WorkerShare},
+    worker_tables::interface::WorkerTablesServicePort,
 };
 
 #[derive(Clone, Copy)]

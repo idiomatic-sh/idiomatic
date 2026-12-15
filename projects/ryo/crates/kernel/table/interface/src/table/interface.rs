@@ -3,9 +3,9 @@
 use crate::row_key::interface::RowKeyServicePort;
 use crate::row_lookup::interface::RowLookupServicePort;
 use crate::table::errors::TableError;
+use crate::table::schema::ColumnNumber;
 use crate::table::schema::Shape;
 use crate::table::types::CellWord;
-use crate::table::types::ColumnNumber;
 use crate::table::types::NameText;
 use crate::table::types::ReservedWords;
 use crate::table::types::WordMap;

@@ -1,7 +1,7 @@
 //! The `table_read` contract.
 
+use crate::table::schema::ColumnNumber;
 use crate::table::types::CellWord;
-use crate::table::types::ColumnNumber;
 use crate::table::types::MatchedRows;
 use crate::table::types::RowNumber;
 use crate::table_columns::interface::TableColumnsServicePort;

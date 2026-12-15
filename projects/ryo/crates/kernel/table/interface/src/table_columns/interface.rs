@@ -2,7 +2,7 @@
 
 use crate::column_read::interface::ColumnReadServicePort;
 use crate::stored_read::interface::StoredReadServicePort;
-use crate::table::types::ColumnNumber;
+use crate::table::schema::ColumnNumber;
 /// Opens borrowed column cursors for positional reads of a worker table or a provider fill.
 pub trait TableColumnsServicePort: StoredReadServicePort {
     /// Borrows one column for repeated reads.

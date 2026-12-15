@@ -56,7 +56,7 @@ fn bound_symbol_lookup_preserves_provider_words_and_adopted_storage() {
 fn raw_extent_columns_open_once_and_stop_at_the_first_fault() {
     use crate::support::tables::builder::{fill, numbers, ord};
     use ryo_table::{
-        table::types::ColumnNumber, table_columns::interface::TableColumnsServicePort,
+        table::schema::ColumnNumber, table_columns::interface::TableColumnsServicePort,
     };
     use std::sync::atomic::Ordering;
 

@@ -5,11 +5,16 @@ use super::super::table_read::fake::{Contents, CountingPieces, CountingReader, L
 use super::super::table_write::fake::{CountingAnswerWriter, CountingWriter};
 use super::recorder::Crossings;
 use crate::subject::{
-    pack_tables::interface::PackTablesServicePort, stored_read::interface::StoredReadServicePort,
-    table::errors::TableError, table::schema::Shape, table::types::CellKind,
-    table::types::CellWord, table::types::ColumnNumber, table::types::FileRenumbering,
-    table::types::KeyReach, table::types::PackedColumn, table::types::PopulationEquality,
-    table::types::RowCount, table::types::WordMap, table::types::WordRenumbering,
+    pack_tables::interface::PackTablesServicePort,
+    stored_read::interface::StoredReadServicePort,
+    table::{
+        errors::TableError,
+        schema::{ColumnNumber, Shape},
+        types::{
+            CellKind, CellWord, FileRenumbering, KeyReach, PackedColumn, PopulationEquality,
+            RowCount, WordMap, WordRenumbering,
+        },
+    },
     table_columns::interface::TableColumnsServicePort,
     worker_tables::interface::WorkerTablesServicePort,
 };

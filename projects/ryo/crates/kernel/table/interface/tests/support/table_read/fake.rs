@@ -2,11 +2,15 @@
 use super::super::stored_read::fake::{CountingPacked, NULL, ordinal, slot};
 use super::super::tables::recorder::{Crossings, add};
 use crate::subject::{
-    column_read::interface::ColumnReadServicePort, row_lookup::types::IndexSpare,
-    stored_read::interface::StoredReadServicePort, table::types::CellKind, table::types::CellWord,
-    table::types::ColumnNumber, table::types::Count, table::types::KeyReach,
-    table::types::MatchedRows, table::types::RowCount, table::types::RowNumber,
-    table_columns::interface::TableColumnsServicePort, table_read::interface::TableReadServicePort,
+    column_read::interface::ColumnReadServicePort,
+    row_lookup::types::IndexSpare,
+    stored_read::interface::StoredReadServicePort,
+    table::{
+        schema::ColumnNumber,
+        types::{CellKind, CellWord, Count, KeyReach, MatchedRows, RowCount, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort,
+    table_read::interface::TableReadServicePort,
 };
 use crate::subject::{row_lookup::types::ColumnIndex, table::schema::Shape, table::types::WordMap};
 use ryo_table::{
