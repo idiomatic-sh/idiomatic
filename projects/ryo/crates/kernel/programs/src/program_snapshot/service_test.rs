@@ -422,11 +422,12 @@ fn check(service: &impl ProgramSnapshotServicePort) {
             .map(|programs| programs.as_ref().absent),
         Err(ProgramsRestoreFault::InvalidAbsentWord)
     );
+    let absent = TextId::from(0_u32);
     let fresh = service.snapshot_programs(&empty).unwrap();
     assert_eq!(
         service
             .restore_programs(fresh)
             .map(|programs| programs.as_ref().absent),
-        Ok(TextId::from(0_u32))
+        Ok(absent)
     );
 }

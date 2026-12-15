@@ -10,10 +10,19 @@ use crate::cases::{
     ordinary_worker,
 };
 
-use crate::program_snapshot::interface::ProgramSnapshotServicePort as _;
+use crate::load::{
+    interface::LoadServicePort as _,
+    types::{LoadEntry, LoadRequest, LoadedRules, PackSource, RuleRefusal, RuleSource},
+};
+use crate::program_snapshot::{
+    interface::ProgramSnapshotServicePort as _, types::ProgramsSnapshotFault,
+};
 use instrumentation::Off;
+use ryo_plan::lower::types::RuleRole;
 use ryo_relations::{CatalogService, TermsService};
+use ryo_ryoql::RuleText;
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::TextId;
 
 #[test]
 fn selected_components_handle_real_requests() {
@@ -61,16 +70,23 @@ fn selected_components_handle_real_requests() {
         dictionaries,
         instruments: Off,
     };
+    let rejecting = SnapshotParts {
+        plan_codec: snapshots.plan_codec.clone(),
+        dictionaries: snapshots.dictionaries.clone(),
+        instruments: Off,
+    };
     check(
         super::factory::new(loader, Off),
         super::factory::new(binder, Off),
         super::factory::new(snapshots, Off),
+        super::factory::new(rejecting, Off),
     );
 }
 fn check<R, L, P, D, C>(
-    load: impl SelectionServicePort<LoadParts<R, L, P, TermsService, CatalogService, D, Off>>,
-    bind: impl SelectionServicePort<BindParts<L, P, CatalogService, D, Off>>,
+    loading: impl SelectionServicePort<LoadParts<R, L, P, TermsService, CatalogService, D, Off>>,
+    binding_owner: impl SelectionServicePort<BindParts<L, P, CatalogService, D, Off>>,
     codec: impl SelectionServicePort<SnapshotParts<C, D, Off>>,
+    rejecting: impl SelectionServicePort<SnapshotParts<C, D, Off>>,
 ) where
     R: ryo_ryoql::parse::interface::ParseServicePort,
     L: ryo_plan::lower::interface::LowerServicePort,
@@ -78,22 +94,30 @@ fn check<R, L, P, D, C>(
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     C: ryo_operators::SnapshotServicePort + Clone + Send + Sync,
 {
-    let selected = load.loader();
     let ordinal = 19_u32.into();
-    let loaded = crate::cases::load_pack(&selected, &["selected"], &[ordinal], &[]);
-    assert_eq!(loaded.refused.len(), 0);
-    assert_eq!(
-        loaded.programs.as_ref().admitted_index.get(&ordinal),
-        Some(&0_usize.into())
-    );
-    assert!(matches!(
-        crate::program_cut(&loaded.programs, ordinal),
-        ryo_plan::partition::types::RuleCut::FileLocal
-    ));
-    assert_eq!(
-        u32::from(crate::program_emit(&loaded.programs, ordinal).subject_column),
-        0
-    );
+    let modules = crate::cases::empty_catalog();
+    let id = crate::cases::rule_id("selected");
+    let text = RuleText::Written(crate::cases::SAMPLE_QUERY.to_owned().into());
+    let rules = [RuleSource {
+        rule: &id,
+        role: RuleRole::Emits,
+        text: &text,
+        parameters: &[],
+        observes: &[],
+        ordinal,
+        tables: &[],
+    }];
+    let packs = [PackSource {
+        modules: &modules,
+        rules: &rules,
+    }];
+    let request = LoadRequest {
+        packs: &packs,
+        hosted: &[],
+        languages: &[],
+    };
+    let accepted = LocalRule(ordinal);
+    assert_eq!(loading.loader().load(request), accepted);
     let empty = crate::programs(
         ryo_symbols::lookup::types::FrozenDictionary::default(),
         0_u32.into(),
@@ -111,11 +135,51 @@ fn check<R, L, P, D, C>(
     };
     let expected = MissingBinding(binding);
     assert_eq!(
-        bind.binder().bind(&empty, bind_request, &mut words),
+        binding_owner
+            .binder()
+            .bind(&empty, bind_request, &mut words),
         expected
     );
-    assert_eq!(
-        codec.snapshots().snapshot_programs(&empty).unwrap().absent,
-        ryo_symbols::lookup::types::TextId::from(0_u32)
+    let refused = crate::programs(
+        ryo_symbols::lookup::types::FrozenDictionary::default(),
+        0_u32.into(),
+        Vec::new(),
+        vec![LoadEntry {
+            rule: ordinal,
+            result: Err(RuleRefusal::NoEngineSchema),
+        }],
     );
+    let absent = TextId::from(0_u32);
+    assert_eq!(
+        codec
+            .snapshots()
+            .snapshot_programs(&empty)
+            .map(|snapshot| snapshot.absent),
+        Ok(absent)
+    );
+    assert_eq!(
+        rejecting
+            .snapshots()
+            .snapshot_programs(&refused)
+            .map(|snapshot| snapshot.absent),
+        Err(ProgramsSnapshotFault::HasRefusals)
+    );
+}
+
+/// The only admitted rule must emit its first column in the same file.
+#[derive(Debug)]
+struct LocalRule(ryo_operators::RuleOrdinal);
+
+impl PartialEq<LocalRule> for LoadedRules {
+    fn eq(&self, other: &LocalRule) -> bool {
+        let state = self.programs.as_ref();
+        self.refused.is_empty()
+            && state.admitted_index.len() == 1
+            && state.admitted_index.get(&other.0) == Some(&0_usize.into())
+            && matches!(
+                crate::program_cut(&self.programs, other.0),
+                ryo_plan::partition::types::RuleCut::FileLocal
+            )
+            && u32::from(crate::program_emit(&self.programs, other.0).subject_column) == 0
+    }
 }
