@@ -14853,6 +14853,89 @@ fn check(input: &impl InputsServicePort) {
 then.findings = []
 
 [[scenarios]]
+id = "selector-stream-multiple-elements"
+scenario = "A grouped import and alias still name the declared sibling port when collecting several elements."
+given.files.'src/read/interface.rs' = '''
+use crate::reader::interface::ReaderServicePort as Stream;
+pub trait InputsServicePort {
+    fn reader(&self) -> impl Stream + Clone + Send + Sync + use<Self>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use super::interface::InputsServicePort;
+use crate::reader::{factory, interface::ReaderServicePort as Stream};
+impl InputsServicePort for InputsService {
+    fn reader(&self) -> impl Stream + Clone + Send + Sync + use<> { factory::new() }
+}
+'''
+given.files.'src/reader/interface.rs' = '''
+pub trait ReaderServicePort {
+    fn read(&self, batch: impl IntoIterator<Item = u8>) -> impl Iterator<Item = u8>;
+}
+'''
+given.files.'src/reader/service.rs' = '''
+use super::interface::ReaderServicePort;
+impl ReaderServicePort for Reader {
+    fn read(&self, batch: impl IntoIterator<Item = u8>) -> impl Iterator<Item = u8> { batch.into_iter() }
+}
+'''
+given.files.'src/reader/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReaderServicePort) {
+    assert_eq!(reader.read([2, 3]).collect::<Vec<_>>(), [2, 3]);
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(&super::factory::new(kit)); }
+fn check(input: &impl InputsServicePort) {
+    assert_eq!(input.reader().read([5, 6]).collect::<Vec<_>>(), [5, 6]);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "selector-stream-named-input"
+scenario = "A named batch and a separate argument stay inside the selected method call."
+given.files.'src/read/interface.rs' = '''
+use crate::reader::interface::ReaderServicePort;
+pub trait InputsServicePort {
+    fn reader(&self) -> impl ReaderServicePort + Clone + Send + Sync + use<Self>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use super::interface::InputsServicePort;
+use crate::reader::interface::ReaderServicePort;
+impl InputsServicePort for InputsService {
+    fn reader(&self) -> impl ReaderServicePort + Clone + Send + Sync + use<> { Reader }
+}
+'''
+given.files.'src/reader/interface.rs' = '''
+pub trait ReaderServicePort {
+    fn read(&self, batch: impl IntoIterator<Item = u8>, last: u8) -> impl Iterator<Item = u8>;
+}
+'''
+given.files.'src/reader/service.rs' = '''
+use super::interface::ReaderServicePort;
+impl ReaderServicePort for Reader {
+    fn read(&self, batch: impl IntoIterator<Item = u8>, last: u8) -> impl Iterator<Item = u8> { batch.into_iter().chain([last]) }
+}
+'''
+given.files.'src/reader/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReaderServicePort) {
+    assert_eq!(reader.read([2, 3], 4).collect::<Vec<_>>(), [2, 3, 4]);
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(&super::factory::new(kit)); }
+fn check(input: &impl InputsServicePort) {
+    let input_rows = [5, 6];
+    assert_eq!(input.reader().read(input_rows, 7).collect::<Vec<_>>(), [5, 6, 7]);
+}
+'''
+then.findings = []
+
+[[scenarios]]
 id = "selector-count"
 scenario = "Counting the selected stream cannot verify its contents."
 given.files.'src/read/interface.rs' = '''
