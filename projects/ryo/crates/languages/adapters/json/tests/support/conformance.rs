@@ -7,7 +7,7 @@
 //! - verifies every spelled JSON token/extra kind is observed with text.
 
 use super::contract::{
-    Cell, QuietKit, all_columns, decode_columns, offset_to_point, record_spelled_kinds,
+    Cell, QuietKit, Reading, all_columns, decode_columns, offset_to_point, record_spelled_kinds,
     verify_all_spelled_kinds_seen,
 };
 use super::relations::catalog_fixtures;
@@ -216,7 +216,7 @@ pub(super) fn read_catalog_fixture(
     shown: &str,
     source: &[u8],
     seen_spelled: &mut BTreeSet<String>,
-) -> Result<Vec<Vec<Cell>>, String> {
+) -> Result<Reading, String> {
     let walk = linked.walk();
     let vocabulary = walk.vocabulary();
     let unknowns = walk.unknown_reasons();
@@ -233,7 +233,7 @@ pub(super) fn read_catalog_fixture(
         notes: NoteRequest::Unwanted,
         words: WordRequest::Wanted,
     };
-    let mut out = Vec::new();
+    let mut out = None;
     reader
         .visit(visit, &mut symbols, &mut |file, syms| {
             record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
@@ -260,7 +260,10 @@ pub(super) fn read_catalog_fixture(
                     shown,
                     dfs_map: &dfs_map,
                 };
-                out = project_tree_relation(native, &view);
+                out = Some(Reading {
+                    rows: project_tree_relation(native, &view),
+                    answer: None,
+                });
                 return;
             }
             let kinds = CatalogService.kinds(relation);
@@ -279,10 +282,13 @@ pub(super) fn read_catalog_fixture(
             assert!(shape.is_ok(), "{shown}: {shape:?}");
             let lookup = &*file.fact_words;
             let decoded = decode_columns(&sink, kinds, lookup, source, shown, unknowns);
-            out = remap_nodes(decoded, &dfs_map);
+            out = Some(Reading {
+                rows: remap_nodes(decoded, &dfs_map),
+                answer: Some(answer),
+            });
         })
         .map_err(|err| format!("walk of {shown} for {relation:?} failed: {err:?}"))?;
-    Ok(out)
+    out.ok_or_else(|| format!("{shown}: no visit for {relation:?}"))
 }
 
 /// Exact expected `project` coverage verdict for every catalog relation of JSON.
@@ -586,8 +592,8 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
         let actual =
             read_catalog_fixture(&linked, item.relation, &shown, &source, &mut seen_spelled)?;
         assert_eq!(
-            actual, item.expected.rows,
-            "conformance row mismatch for relation {:?} ({shown})",
+            actual, item.expected.reading,
+            "conformance reading mismatch for relation {:?} ({shown})",
             item.relation
         );
     }

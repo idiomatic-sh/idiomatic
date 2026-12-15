@@ -20,7 +20,13 @@ fn relation_item_contracts() -> Result<(), ryo_replay::ReplayError> {
     check_item_contracts(
         support::relations::item_fixtures(),
         env!("CARGO_MANIFEST_DIR"),
-        |case| (case.expected.relation, case.relation, case.expected.rows),
+        |case| {
+            (
+                case.expected.relation,
+                case.relation,
+                case.expected.reading.rows,
+            )
+        },
         support::replay::Provider::open,
         support::replay::Provider::read,
         support::replay::Provider::expected,

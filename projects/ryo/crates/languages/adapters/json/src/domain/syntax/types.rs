@@ -8,7 +8,7 @@ use crate::domain::language::constants::{
 use crate::domain::language::types::FileName;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use ryo_language::SourcePath;
+use ryo_language::{FieldCode, NameText, SourcePath};
 
 /// What a node or a token of a json syntax tree is: a node or a token of the standard, or an extra the standard lacks. The element table
 /// holds its number: the nodes first, then the tokens, then the extras, each in the order of its enum.
@@ -98,4 +98,65 @@ pub(crate) enum Field {
     Name,
     /// The value of a member, an element of an array, or the document's value: `1` of `"a": 1`, each of `[1, 2]`.
     Value,
+}
+
+ryo_language::kinds!(@codes pub(super) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
+
+impl From<Kind> for ryo_language::KindBits {
+    fn from(kind: Kind) -> Self {
+        kind_bits(kind)
+    }
+}
+
+impl From<ryo_language::KindBits> for Kind {
+    fn from(bits: ryo_language::KindBits) -> Self {
+        kind_of(bits)
+    }
+}
+
+impl From<Kind> for NameText<'static> {
+    fn from(kind: Kind) -> Self {
+        kind_name(kind)
+    }
+}
+impl From<Kind> for Valueness {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Token(
+                Token::String | Token::Number | Token::True | Token::False | Token::Null,
+            )
+            | Kind::Node(Node::Object | Node::Array) => Valueness::Value,
+            Kind::Node(Node::JsonText | Node::Member)
+            | Kind::Token(
+                Token::BeginArray
+                | Token::BeginObject
+                | Token::EndArray
+                | Token::EndObject
+                | Token::NameSeparator
+                | Token::ValueSeparator
+                | Token::Ws,
+            )
+            | Kind::Extra(Extra::Error | Extra::LineComment | Extra::BlockComment) => {
+                Valueness::Other
+            }
+        }
+    }
+}
+
+impl From<Field> for FieldCode {
+    fn from(field: Field) -> Self {
+        let raw: u16 = match field {
+            Field::None => 0,
+            Field::Name => 1,
+            Field::Value => 2,
+        };
+        FieldCode(raw)
+    }
+}
+
+impl From<Field> for NameText<'static> {
+    fn from(field: Field) -> Self {
+        let text: &'static str = field.into();
+        Self::from(text)
+    }
 }
