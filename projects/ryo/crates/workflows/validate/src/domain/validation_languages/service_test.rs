@@ -3,12 +3,12 @@
 use crate::domain::validation_languages::interface::ValidationLanguagesServicePort;
 use crate::outbound::check::fixtures::fake::NoopInstruments;
 use ryo_language::{
-    AbsenceCause, Bytes, Coverage, Expansions, FileColumn, FileId, FileRelation, FileTree,
-    KindBits, LanguageBuild, LanguageConnection, ManifestName, NameRef, NumberedFile,
-    NumberedReader, ObservedEntries, OptionalCapability, ParseConfigurationIdentity,
-    PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
-    ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath, SourceWords,
-    Symbols, TextCarriage, UnknownName, VisitRequest, WalkEngine, WalkError, WalkVocabulary,
+    AbsenceCause, Bytes, Coverage, Expansions, FileColumn, FileId, FileRelation, KindBits,
+    LanguageBuild, LanguageConnection, ManifestName, NameRef, NumberedFile, NumberedReader,
+    ObservedEntries, OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole,
+    ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectUse,
+    Recognition, Relation, Resolved, SkippedDirectory, SourcePath, SourceWords, Symbols,
+    TextCarriage, UnknownName, VisitRequest, WalkEngine, WalkError, WalkVocabulary,
 };
 use ryo_language::{LanguagePortService, Languages};
 use ryo_relations::description::types::{
@@ -19,13 +19,13 @@ use std::sync::LazyLock;
 
 struct StubReader;
 impl NumberedReader for StubReader {
-    type Instruments = NoopInstruments;
+    fn release_tree(&mut self) {}
+
     fn visit(
         &mut self,
         _: VisitRequest<'_>,
-        _: &mut FileTree<Self::Instruments>,
         _: &mut Symbols,
-        _: &mut dyn FnMut(NumberedFile<'_, Self::Instruments>, &mut Symbols),
+        _: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
     ) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
@@ -33,7 +33,6 @@ impl NumberedReader for StubReader {
 
 struct DeclaringWalk(&'static [FileRelation]);
 impl WalkEngine for DeclaringWalk {
-    type Instruments = NoopInstruments;
     fn capabilities(&self) -> Vec<OptionalCapability> {
         Vec::new()
     }
@@ -52,7 +51,7 @@ impl WalkEngine for DeclaringWalk {
     fn named_declarations(&self) -> &'static [FileRelation] {
         self.0
     }
-    fn open(&self) -> Box<dyn NumberedReader<Instruments = Self::Instruments> + '_> {
+    fn open(&self) -> Box<dyn NumberedReader + '_> {
         Box::new(StubReader)
     }
     fn projections(&self) -> &'static [Relation] {
