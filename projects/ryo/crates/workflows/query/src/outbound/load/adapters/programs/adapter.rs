@@ -28,7 +28,7 @@ pub(super) struct LoadProgramsAdapter<L, I, C> {
     instruments: I,
 }
 
-impl<L, I, C> LoadProgramsAdapter<L, I, C> {
+impl<L: LoadServicePort, I, C> LoadProgramsAdapter<L, I, C> {
     /// Bind the chosen loader, cache state and measurement kit.
     pub(super) const fn new(loader: L, cache: C, instruments: I) -> Self {
         Self {
@@ -37,46 +37,43 @@ impl<L, I, C> LoadProgramsAdapter<L, I, C> {
             instruments,
         }
     }
-}
 
-/// Lowers one [`LoadGroup`] through `loader`.
-fn load_uncached<L>(loader: &L, group: &LoadGroup<'_>) -> LoadedRules
-where
-    L: LoadServicePort,
-{
-    let per_pack_rules: Vec<Vec<RuleSource<'_>>> = group
-        .packs
-        .iter()
-        .map(|pack| {
-            pack.rules
-                .iter()
-                .map(|rule| RuleSource {
-                    rule: rule.rule,
-                    role: rule.role,
-                    text: rule.text,
-                    parameters: rule.parameters,
-                    observes: rule.observes,
-                    ordinal: rule.ordinal,
-                    tables: rule.tables,
-                })
-                .collect()
-        })
-        .collect();
-    let packs: Vec<PackSource<'_>> = group
-        .packs
-        .iter()
-        .zip(per_pack_rules.iter())
-        .map(|(pack, rules)| PackSource {
-            modules: pack.modules,
-            rules: rules.as_slice(),
-        })
-        .collect();
-    let request = LoadRequest {
-        packs: packs.as_slice(),
-        hosted: group.hosted,
-        languages: group.languages,
-    };
-    loader.load(request)
+    /// Lower a single cache miss through the bound program loader.
+    fn load_uncached(&self, group: &LoadGroup<'_>) -> LoadedRules {
+        let per_pack_rules: Vec<Vec<RuleSource<'_>>> = group
+            .packs
+            .iter()
+            .map(|pack| {
+                pack.rules
+                    .iter()
+                    .map(|rule| RuleSource {
+                        rule: rule.rule,
+                        role: rule.role,
+                        text: rule.text,
+                        parameters: rule.parameters,
+                        observes: rule.observes,
+                        ordinal: rule.ordinal,
+                        tables: rule.tables,
+                    })
+                    .collect()
+            })
+            .collect();
+        let packs: Vec<PackSource<'_>> = group
+            .packs
+            .iter()
+            .zip(per_pack_rules.iter())
+            .map(|(pack, rules)| PackSource {
+                modules: pack.modules,
+                rules: rules.as_slice(),
+            })
+            .collect();
+        let request = LoadRequest {
+            packs: packs.as_slice(),
+            hosted: group.hosted,
+            languages: group.languages,
+        };
+        self.loader.load(request)
+    }
 }
 
 impl<K, E> PackCacheState<K, E> {
@@ -177,9 +174,7 @@ impl<L: LoadServicePort, I: Instruments, C: GroupCacheServicePort<I>> LoadOutbou
 
         for group in groups.groups {
             let group_start = self.instruments.enter(group_point);
-            let (loaded, outcome) = self
-                .cache
-                .resolve(group, |input| load_uncached(&self.loader, input));
+            let (loaded, outcome) = self.cache.resolve(group, |input| self.load_uncached(input));
             if let Some(outcome) = outcome {
                 self.instruments
                     .outcome(group_point, OutcomeName::from(outcome));

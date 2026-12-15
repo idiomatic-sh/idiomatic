@@ -8,11 +8,11 @@
 //! restoration, excluding disk I/O.
 
 use super::adapters::programs::concepts::operator_codec::service::PackRelations;
-use super::adapters::programs::concepts::pack_key::service::PackKeyService;
+use super::adapters::programs::concepts::pack_key::service::{PackKey, PackKeyService};
 use super::adapters::programs::concepts::{
     call_args_codec::service::CallArgsCodecService,
     call_codec::service::CallCodecService,
-    frame_codec::service::FrameCodecService,
+    frame_codec::service::{FrameCodec, FrameCodecService},
     operator_codec::service::OperatorCodecService,
     pack_wire::service::PackWireService,
     prefix_codec::service::PrefixCodecService,
@@ -54,7 +54,8 @@ where
     X: ryo_programs::ProgramSnapshots<Instruments = I> + Clone + Send + Sync,
     I: Instruments,
 {
-    PackFormat::new(catalog, kit).cached(loader, snapshots, cache)
+    let cache = PackFormat::new(catalog, kit.clone()).cache(snapshots, cache);
+    super::adapters::programs::factory::new(loader, cache, kit)
 }
 
 /// Catalog and recorder that determine the cache's binary representation.
@@ -76,34 +77,28 @@ where
     }
 
     /// Select one numbering policy for addressing and interpreting cached programs.
-    pub(super) fn cached<L, X>(
+    pub(super) fn cache<X>(
         self,
-        loader: L,
         snapshots: X,
         cache: PackCachePolicy,
-    ) -> impl LoadOutboundPort
+    ) -> Option<PackCacheState<impl PackKey<Instruments = I>, impl FrameCodec<Instruments = I>>>
     where
-        L: LoadServicePort,
         X: ryo_programs::ProgramSnapshots<Instruments = I> + Clone + Send + Sync,
     {
         let kit = self.kit.clone();
-        super::adapters::programs::factory::new(
-            loader,
-            PackCacheState::resolve(
-                cache,
-                PackKeyService::new(
-                    self.catalog.clone(),
-                    ryo_relations::CatalogService,
-                    kit.clone(),
-                ),
-                FrameCodecService::new(
-                    super::adapters::programs::types::PostcardEnvelope,
-                    self.codec_with(snapshots.clone()),
-                    move |snapshot| snapshots.restore_programs(snapshot),
-                    kit.clone(),
-                ),
+        PackCacheState::resolve(
+            cache,
+            PackKeyService::new(
+                self.catalog.clone(),
+                ryo_relations::CatalogService,
+                kit.clone(),
             ),
-            kit,
+            FrameCodecService::new(
+                super::adapters::programs::types::PostcardEnvelope,
+                self.codec_with(snapshots.clone()),
+                move |snapshot| snapshots.restore_programs(snapshot),
+                kit,
+            ),
         )
     }
 

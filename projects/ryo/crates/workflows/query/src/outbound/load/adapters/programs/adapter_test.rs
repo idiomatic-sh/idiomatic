@@ -777,14 +777,14 @@ where
     let dir = tempdir().expect("invalid ordinal cache");
     let (loader, calls) = counting_real_load(ryo_symbols::factory::new(Off));
     let recorder = Recorder::default();
-    let adapter = PackFormat::new(catalog, recorder.clone()).cached(
-        loader,
+    let cache = PackFormat::new(catalog, recorder.clone()).cache(
         snapshots_for(recorder.clone()),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: PackCacheDirectory::from(dir.path().to_path_buf()),
             build: PackBuild::Explicit(build.clone()),
         }),
     );
+    let adapter = super::factory::new(loader, cache, recorder.clone());
     let result = adapter.load(LoadGroups { groups: &[group] });
     assert!(result[0].refused.is_empty());
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -814,14 +814,14 @@ fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
     let dir = tempdir().expect("catalog directory");
     let directory = PackCacheDirectory::from(dir.path().to_path_buf());
     let (loader, calls) = counting_real_load(ryo_symbols::factory::new(Off));
-    let adapter = PackFormat::new(OffsetRelations::<32768>, Off).cached(
-        loader,
+    let cache = PackFormat::new(OffsetRelations::<32768>, Off).cache(
         snapshots_for(Off),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: directory.clone(),
             build: PackBuild::Explicit(build.clone()),
         }),
     );
+    let adapter = super::factory::new(loader, cache, Off);
     let key = PackKeyService::new(OffsetRelations::<32768>, CatalogService, Off)
         .compute_group_key(V1, build, &group);
     let canonical = PackKeyService::new(CatalogService, CatalogService, Off)
