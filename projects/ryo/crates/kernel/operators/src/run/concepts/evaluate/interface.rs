@@ -3,8 +3,8 @@ use crate::kernels::concepts::recipe::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
 use crate::prepare::types::StepScope;
-use crate::run::types::WorkerStorage;
 use crate::run::types::{FileBuffers, NodeTable, TableHandle};
+use crate::run::types::{FrameSlot, SlotReplacement, WorkerStorage};
 use crate::steps::types::PlanNodeId;
 use ryo_table::table::types::{Count, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -49,4 +49,28 @@ pub(crate) trait WorkerRecipeServicePort: Tables + Sized {
         state: &mut WorkerStorage<Self::Table, Self::Prepared>,
         mark: Count,
     );
+}
+
+/// Replace frame slots and release owned tables through this worker's selected store.
+pub(in crate::run) trait FrameStorageServicePort: Tables + Sized {
+    /// Sparsely release only the physical file-local frame slots written during the current file,
+    /// keeping the `frame` buffer intact to avoid per-file full-length clears and resizes.
+    fn clear_dirty(&mut self, state: &mut WorkerStorage<Self::Table, Self::Prepared>);
+    /// Return uniquely owned request-wide constant storage to this worker.
+    fn clear_constants(&mut self, state: &mut WorkerStorage<Self::Table, Self::Prepared>);
+    /// Replace one file-local frame entry at physical `slot` and record it in `dirty` at most once per file.
+    fn replace_frame(
+        &mut self,
+        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
+        slot: FrameSlot,
+        node: PlanNodeId,
+        value: NodeTable<TableHandle<Self::Table>>,
+    ) -> SlotReplacement;
+    /// Replace one request-wide constant without stranding the previous table.
+    fn replace_constant(
+        &mut self,
+        state: &mut WorkerStorage<Self::Table, Self::Prepared>,
+        node: PlanNodeId,
+        value: NodeTable<TableHandle<Self::Table>>,
+    ) -> SlotReplacement;
 }

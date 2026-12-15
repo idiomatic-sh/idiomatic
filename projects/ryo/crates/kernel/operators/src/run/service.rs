@@ -16,7 +16,7 @@ use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::types::PreparedProgram;
-use crate::run::concepts::evaluate::service as evaluate;
+use crate::run::concepts::evaluate::interface::FrameStorageServicePort as _;
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::inputs::service::absent_slot_entry;
 use crate::run::concepts::row_groups::schema::DistinctRows;
@@ -26,9 +26,8 @@ use crate::run::constants::{
     SOFT_CAP_SPELLING_BYTES, SOFT_CAP_TEMPORARIES,
 };
 use crate::run::types::{
-    EmptyRelationMask as RunEmptyRelationMask, FileBuffers, FrameColoring, FrameSlot,
-    FrameSlotEntry, NodeRows, NodeTable, OverflowEpoch as RunOverflowEpoch, RunCounts, SlotDirty,
-    StopEpoch as RunStopEpoch, TableHandle,
+    EmptyRelationMask as RunEmptyRelationMask, FileBuffers, FrameColoring, NodeRows, NodeTable,
+    OverflowEpoch as RunOverflowEpoch, RunCounts, StopEpoch as RunStopEpoch, TableHandle,
 };
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
@@ -162,9 +161,8 @@ impl<S: Tables, F: FrameOwner<S>> WorkerFrameServicePort<S> for F {
         let frame = self.frame_mut();
         let state = &mut frame.scratch;
         inputs::clear_known(&mut state.known, &mut state.known_epoch);
-        let _replaced = evaluate::replace_constant(
-            &mut frame.store,
-            &mut state.constants,
+        let _replaced = frame.store.replace_constant(
+            state,
             node,
             NodeTable::Materialized(TableHandle::Owned(value)),
         );
@@ -184,7 +182,7 @@ impl<S: Tables, F: FrameOwner<S>> WorkerFrameServicePort<S> for F {
         if unchanged {
             return;
         }
-        clear_dirty(&mut frame.store, &mut state.frame, &mut state.frame_dirty);
+        frame.store.clear_dirty(state);
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
         inputs::clear_known(&mut state.known, &mut state.known_epoch);
@@ -203,7 +201,7 @@ impl<S: Tables, F: FrameOwner<S>> WorkerFrameServicePort<S> for F {
     fn ended(&mut self) {
         let frame = self.frame_mut();
         let state = &mut frame.scratch;
-        clear_dirty(&mut frame.store, &mut state.frame, &mut state.frame_dirty);
+        frame.store.clear_dirty(state);
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
         state.fills.clear();
@@ -235,7 +233,7 @@ impl<S: Tables, F: FrameOwner<S>> WorkerFrameServicePort<S> for F {
     fn clear_file_memo(&mut self) {
         let frame = self.frame_mut();
         let state = &mut frame.scratch;
-        clear_dirty(&mut frame.store, &mut state.frame, &mut state.frame_dirty);
+        frame.store.clear_dirty(state);
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
         state.fills.clear();
@@ -249,7 +247,7 @@ impl<S: Tables, F: FrameOwner<S>> WorkerFrameServicePort<S> for F {
     fn request_ended(&mut self) {
         let frame = self.frame_mut();
         let state = &mut frame.scratch;
-        clear_constants(&mut frame.store, &mut state.constants);
+        frame.store.clear_constants(state);
         state.protected.clear();
         state.prepared.clear();
         state.steps.clear();
@@ -275,14 +273,7 @@ impl<S: Tables, F: FrameOwner<S>> WorkerFrameServicePort<S> for F {
                 {
                     entry.owner = PlanNodeId::from(u32::MAX);
                     let moved = std::mem::replace(&mut entry.value, NodeTable::Absent);
-                    let _replaced = evaluate::replace_frame(
-                        &mut frame.store,
-                        &mut state.frame,
-                        &mut state.frame_dirty,
-                        new_slot,
-                        node,
-                        moved,
-                    );
+                    let _replaced = frame.store.replace_frame(state, new_slot, node, moved);
                 }
             }
         }
@@ -331,11 +322,7 @@ impl<S: Tables, F: FrameOwner<S>> WorkerFrameServicePort<S> for F {
         if let Some(restored_prefix) = restored.prefix.as_deref_mut() {
             restored_prefix.suspended_depth.0 = restored_prefix.suspended_depth.0.saturating_sub(1);
         }
-        clear_dirty(
-            &mut active.store,
-            &mut restored.frame,
-            &mut restored.frame_dirty,
-        );
+        active.store.clear_dirty(restored);
         restored.frame = original;
         restored.frame_dirty = original_dirty;
         #[cfg(debug_assertions)]
@@ -406,42 +393,6 @@ fn shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
     if vec.capacity() > limit {
         vec.clear();
         vec.shrink_to(limit);
-    }
-}
-
-/// Sparsely release only the physical file-local frame slots written during the current file,
-/// keeping the `frame` buffer intact to avoid per-file full-length clears and resizes.
-fn clear_dirty<S>(store: &mut S, frame: &mut [FrameSlotEntry<S::Table>], dirty: &mut Vec<FrameSlot>)
-where
-    S: Tables,
-{
-    for slot_id in dirty.drain(..) {
-        let Ok(slot_idx) = usize::try_from(slot_id.0) else {
-            continue;
-        };
-        if let Some(entry) = frame.get_mut(slot_idx) {
-            entry.owner = PlanNodeId::from(u32::MAX);
-            entry.dirty = SlotDirty::Clean;
-            if let NodeTable::Materialized(TableHandle::Owned(value)) =
-                std::mem::replace(&mut entry.value, NodeTable::Absent)
-            {
-                store.release(value);
-            }
-        }
-    }
-}
-
-/// Return uniquely owned request-wide constant storage to this worker.
-fn clear_constants<S>(
-    store: &mut S,
-    constants: &mut BTreeMap<PlanNodeId, NodeTable<TableHandle<S::Table>>>,
-) where
-    S: Tables,
-{
-    for (_, node) in std::mem::take(constants) {
-        if let NodeTable::Materialized(TableHandle::Owned(value)) = node {
-            store.release(value);
-        }
     }
 }
 
