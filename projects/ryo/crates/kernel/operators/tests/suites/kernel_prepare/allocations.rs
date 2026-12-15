@@ -1,9 +1,5 @@
 //! Routing a projection fault must not allocate a recipe.
-use crate::{
-    builder,
-    row_allocations::{name, shape},
-    tables::Store,
-};
+use crate::{builder, row_allocations, tables::Store};
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use ryo_operators::{
@@ -37,10 +33,10 @@ fn selected_projection_rejects_missing_input_without_allocating() {
         words,
         &OperatorCall::Project(ProjectArguments {
             from: 0.into(),
-            columns: vec![name("id")],
+            columns: vec![row_allocations::name("id")],
         }),
         [PlanInput::Relation(0.into())],
-        &[shape(&["id"])],
+        &[row_allocations::shape(&["id"])],
         vec![],
         Off,
     )

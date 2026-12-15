@@ -1,16 +1,12 @@
 //! A projection needs only the boxed ordinals, independent of input width.
-use crate::{
-    builder,
-    row_allocations::{name, shape},
-};
+use crate::{builder, row_allocations};
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use ryo_operators::{
     kernel_prepare::interface::KernelPrepareServicePort as _,
     operator_catalog::types::{OperatorCall, ProjectArguments},
-    prepare::types::PlanInput,
+    prepare::types::{ColumnSet, PlanInput},
 };
-use ryo_table::table::schema::ColumnNumber;
 
 #[test]
 fn projection_retains_only_the_four_selected_ordinals() {
@@ -22,10 +18,12 @@ fn projection_retains_only_the_four_selected_ordinals() {
     }
     let words = ryo_symbols::factory::new(Off);
     let kernels = builder::kernels(words.clone(), Off);
-    let source = shape(&["id", "parent", "file", "line", "start", "end"]);
+    let source = row_allocations::shape(&["id", "parent", "file", "line", "start", "end"]);
     let call = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
-        columns: ["file", "end", "start", "id"].map(name).to_vec(),
+        columns: ["file", "end", "start", "id"]
+            .map(row_allocations::name)
+            .to_vec(),
     });
     let mut work = builder::restore(
         builder::empty_tree(),
@@ -37,6 +35,7 @@ fn projection_retains_only_the_four_selected_ordinals() {
         Off,
     )
     .expect("valid projection");
+    let ordinals = ColumnSet([2.into(), 5.into(), 4.into(), 0.into()].into());
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     let recipe = std::hint::black_box(kernels.prepare(
@@ -51,7 +50,7 @@ fn projection_retains_only_the_four_selected_ordinals() {
     assert_eq!(bound.total_blocks - before.total_blocks, 1);
     assert_eq!(
         bound.curr_bytes - before.curr_bytes,
-        size_of::<[ColumnNumber; 4]>()
+        size_of_val(ordinals.0.as_ref())
     );
     drop(recipe);
     assert_eq!(HeapStats::get().curr_bytes, before.curr_bytes);

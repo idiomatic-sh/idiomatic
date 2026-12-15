@@ -10,6 +10,7 @@ use ryo_operators::{
     operator_catalog::types::{OperatorCall, ProjectArguments},
     prepare::types::PlanInput,
     run::types::NodeTable,
+    worker::interface::ScalarFamily,
 };
 use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
 
@@ -24,10 +25,7 @@ fn projection_uses_written_column_order_and_keeps_first_distinct_rows() {
     assert_eq!(points["ryo_operators::kernels::service::kernel"].calls, 1);
 }
 
-fn project(
-    kernels: impl KernelsServicePort<Store>
-    + ryo_operators::worker::interface::ScalarFamily<Selection = FunctionItems>,
-) {
+fn project(kernels: impl KernelsServicePort<Store> + ScalarFamily<Selection = FunctionItems>) {
     let tree = builder::empty_tree();
     let words = ryo_symbols::factory::new(Off);
     let dictionary = words.layer(&FrozenDictionary::default());
