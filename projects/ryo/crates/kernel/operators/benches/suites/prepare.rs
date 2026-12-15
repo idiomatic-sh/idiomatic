@@ -7,19 +7,17 @@ use std::hint::black_box;
 
 /// Construct the planner with the supplied kernels.
 pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
-    let kernels = crate::builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let kernels = crate::builder::kernels(dictionaries.clone(), Off);
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
-            ops::PrepareService::new(
-                black_box(kernels.clone()),
-                ryo_symbols::factory::new(Off),
-                Off,
-            )
+            ops::PrepareService::new(black_box(kernels.clone()), dictionaries.clone(), Off)
         });
     });
 }
 /// Construct the kernel service with its comparison service.
 pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
+    let dictionaries = ryo_symbols::factory::new(Off);
     let compare = ops::CompareService::new(ryo_operators::FunctionItems::all(), Off);
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
@@ -29,7 +27,7 @@ pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
                     Off,
                 ),
                 black_box(compare.clone()),
-                ryo_symbols::factory::new(Off),
+                dictionaries.clone(),
                 Off,
             )
         });
@@ -62,8 +60,9 @@ pub(crate) fn swapped_with(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Prepare one graph containing the specified number of projection nodes.
 pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
-    let kernels = crate::builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let service = ops::PrepareService::new(kernels, ryo_symbols::factory::new(Off), Off);
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let kernels = crate::builder::kernels(dictionaries.clone(), Off);
+    let service = ops::PrepareService::new(kernels, dictionaries.clone(), Off);
     let call = ops::OperatorCall::Project(ops::ProjectArguments {
         from: 0.into(),
         columns: vec!["node".to_owned().into()],
@@ -81,8 +80,8 @@ pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
             },
         );
     }
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary =
+        dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     bencher.bench_local(|| {
         crate::fixtures::checked(
             service.prepare(black_box(&graph), &[], &mut dictionary),
@@ -92,8 +91,9 @@ pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Bind a single prepared projection repeatedly.
 pub(crate) fn kernel_prepare(bencher: Bencher<'_, '_>, size: u32) {
-    let kernels = crate::builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let service = ops::PrepareService::new(kernels.clone(), ryo_symbols::factory::new(Off), Off);
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let kernels = crate::builder::kernels(dictionaries.clone(), Off);
+    let service = ops::PrepareService::new(kernels.clone(), dictionaries.clone(), Off);
     let schema = crate::test_operations::schema();
     let call = ops::OperatorCall::Project(ops::ProjectArguments {
         from: 0.into(),
@@ -110,8 +110,8 @@ pub(crate) fn kernel_prepare(bencher: Bencher<'_, '_>, size: u32) {
             scope: ops::StepScope::PerFile,
         },
     );
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary =
+        dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let program = crate::fixtures::checked(
         service.prepare(&graph, &[], &mut dictionary),
         "projection prepares",
