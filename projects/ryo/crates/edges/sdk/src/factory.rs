@@ -33,8 +33,8 @@ use core::marker::PhantomData;
 use instrumentation::Instruments;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    CrossFileParts, CrossFileService, ExactService, ScanParts, ScanService, ScreenParts,
-    ScreenServicePort, ScreeningPassService,
+    CrossFileParts, CrossFileService, ScanParts, ScanService, ScreenParts, ScreenServicePort,
+    ScreeningPassService,
 };
 use ryo_language::{
     FilePath, GivenProjectInventory, LanguagePortService, Languages, RootPath, SymbolTableService,
@@ -742,7 +742,12 @@ where
             })
             .witness_run(),
             compare,
-            exact: ExactService::new(CatalogService, operators.clone(), kit.clone()),
+            exact: ryo_engine::factory::new(ryo_engine::screen::types::ExactInputs {
+                catalog: CatalogService,
+                operators: operators.clone(),
+                instruments: kit.clone(),
+            })
+            .exact(),
             description: DescriptionService,
             instruments: kit.clone(),
         })
