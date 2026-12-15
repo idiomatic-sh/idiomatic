@@ -210,8 +210,8 @@ impl<
     S: Tables,
     F: FactAccess,
     I: Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-> ScreenFile for FileInputs<'_, '_, S, F, I, D>
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+> ScreenFile for FileInputs<'_, '_, S, F, D, Tab, Lookup>
 {
     type Reader<'a>
         = S::Reader<'a>
@@ -224,6 +224,10 @@ impl<
 
     fn source(&self) -> ByteSlice<'_> {
         ByteSlice::from(<&[u8]>::from(self.source))
+    }
+
+    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> ryo_tree::tree_read::types::Presence {
+        self.catalog_words.lookup.intersects(self.tree, kinds)
     }
 
     fn tree(&self) -> &FileColumns {
@@ -396,8 +400,8 @@ impl<
     S: Tables,
     F: FactAccess,
     I: Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-> FileInputs<'_, '_, S, F, I, D>
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+> FileInputs<'_, '_, S, F, D, Tab, Lookup>
 {
     /// Borrows the slot for `relation` when it is not recorded as partial.
     fn complete_slot(&self, relation: Relation) -> Option<&OnceCell<RelationSlot<S::Table>>> {
@@ -432,11 +436,11 @@ impl<
     S: Tables,
     F: FactAccess,
     I: Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-> PlanInputs<S> for FileInputs<'_, '_, S, F, I, D>
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+> PlanInputs<S> for FileInputs<'_, '_, S, F, D, Tab, Lookup>
 {
-    type Instruments = I;
-    type Tree = FileColumns;
+    type TreeReader = Lookup;
+    fn tree_reader(&self) -> &Lookup { &self.catalog_words.lookup }
 
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table> {
         match ryo_programs::input(self.bound, relation) {
@@ -559,7 +563,7 @@ impl<
         HeldRows::Withheld(0_u32.into())
     }
 
-    fn tree(&self) -> &Self::Tree {
+    fn tree(&self) -> &FileColumns {
         self.tree
     }
 
@@ -638,7 +642,6 @@ impl<
 impl<'f, D: ryo_symbols::intern::interface::InternServicePort, F: FactAccess>
     Resources for FileResources<'_, 'f, F, D>
 {
-    type Instruments = D::Instruments;
     type Render<'a>
         = StepRenderer<'a, 'f, F, D>
     where
@@ -724,19 +727,21 @@ impl<I: Instruments> FactCacheReset<I> {
 
 /// Bind spelling translation for this worker's file relations.
 #[derive(Debug)]
-pub(crate) struct CatalogWords<D> {
+pub(crate) struct CatalogWords<D, Tab, Lookup> {
     /// Translate catalog words.
-    pub(crate) relations: RelationWords<D>,
+    pub(crate) relations: RelationWords<D, Tab>,
+    /// Syntax operations for this file.
+    pub(crate) lookup: Lookup,
 }
-impl<D: ryo_symbols::intern::interface::InternServicePort> CatalogWords<D> {
+impl<D: ryo_symbols::intern::interface::InternServicePort, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort> CatalogWords<D, Tab, Lookup> {
     /// Install the selected dictionary operations once.
-    pub(crate) fn new(dictionaries: D) -> Self {
+    pub(crate) fn new(dictionaries: D, table: Tab, lookup: Lookup) -> Self {
         Self {
-            relations: RelationWords::new(dictionaries),
+            relations: RelationWords::new(dictionaries, table),lookup,
         }
     }
     /// Validates a completed catalog filler, binds its words, and stores the table or refusal in `slot_cell`.
-    fn validate_and_store_slot<S, F, I>(
+    fn validate_and_store_slot<S, F>(
         &self,
         req: &CatalogFillRequest<'_, '_, S, F>,
         rel_name: RelationName,
@@ -746,7 +751,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> CatalogWords<D> {
         run_words: &mut Dictionary,
     ) -> Result<(), FileRefusal>
     where
-        I: Instruments,
+
         S: Tables,
         F: FactAccess,
     {
@@ -853,12 +858,12 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> CatalogWords<D> {
                         partial_rows.missing,
                     ),
                 );
-                self.validate_and_store_slot::<S, F, I>(
+                self.validate_and_store_slot::<S, F>(
                     req, rel_name, filler, slot_cell, buffers, run_words,
                 )
             }
             FactAnswer::Answered(FillExtent::Whole | FillExtent::Asked) => self
-                .validate_and_store_slot::<S, F, I>(
+                .validate_and_store_slot::<S, F>(
                     req, rel_name, filler, slot_cell, buffers, run_words,
                 ),
         }

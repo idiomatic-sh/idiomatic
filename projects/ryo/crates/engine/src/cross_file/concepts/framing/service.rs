@@ -297,7 +297,7 @@ pub(crate) struct FramingService<Cat, Op, I, D> {
     /// Joined project table materialization sub-service.
     joined: JoinedService<Cat, I, D>,
     /// Resolve host text in the evaluation dictionary.
-    hosts: crate::scan::concepts::file_relations::service::RelationWords<D>,
+    hosts: crate::scan::concepts::file_relations::service::HostWords<D>,
     /// Readiness and closed-plan validation sub-service.
     readiness: ReadinessService<Cat, Op>,
     /// Last-reader reference counting sub-service.
@@ -329,7 +329,7 @@ where
         Self {
             catalog,
             joined,
-            hosts: crate::scan::concepts::file_relations::service::RelationWords::new(dictionaries),
+            hosts: crate::scan::concepts::file_relations::service::HostWords(dictionaries),
             readiness,
             last_reader,
             instruments,
@@ -627,6 +627,7 @@ where
                         words,
                         buffers,
                     )?;
+                    let packed = ryo_table::pack_tables::interface::PackTablesServicePort::packed(buffers,packed);
                     let cells = Count::from(
                         usize::from(packed.rows())
                             .saturating_mul(usize::from(packed.width()).max(1_usize)),

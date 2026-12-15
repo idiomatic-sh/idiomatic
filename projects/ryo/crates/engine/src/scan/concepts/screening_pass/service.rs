@@ -104,7 +104,7 @@ fn build_fill_ctx<'a, P, O>(
 
 /// Returns the lent syntax tree when lent, or `empty_tree` on the no-lend path.
 #[must_use = "Pass the selected tree into ScreenViewContext."]
-fn lend_tree<'a, F, I>(
+fn lend_tree<'a, F>(
     lend: &'a FileLend<'a, '_, F>,
     empty_tree: &'a FileColumns,
 ) -> &'a FileColumns
@@ -122,6 +122,10 @@ pub trait ScreeningPassEnv: Send + Sync {
     /// Two-pass file screener (`contents` and `checks`).
     type Screen: Screen;
     /// Resolve screening vocabulary.
+    /// Table mappings selected for the worker.
+    type Table: ryo_table::table::interface::TableServicePort;
+    /// Worker-owned syntax services.
+    type Trees: ryo_tree::trees::interface::TreesServicePort;
     type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
     /// Language symbol table reader for position word projection.
     type Symbols: SymbolTable + Send + Sync;
@@ -138,13 +142,12 @@ struct ChecksCounts {
 }
 
 /// Concrete [`ScreeningPass`] driving contents screening, up-front filling, and witness checks.
-#[derive(Debug)]
 pub struct ScreeningPassService<E>
 where
     E: ScreeningPassEnv,
 {
     /// Fill file inputs.
-    upfront: UpfrontWords<E::Dictionaries>,
+    upfront: UpfrontWords<E::Dictionaries,E::Table,<E::Trees as ryo_tree::trees::interface::TreesServicePort>::Lookup>,
     /// Bind grammar fields.
     fields: crate::scan::concepts::word_projection::service::FieldWords<E::Dictionaries>,
     /// Clears fact state at each file boundary.
@@ -159,20 +162,26 @@ where
     instruments: E::Instruments,
 }
 
+impl<E: ScreeningPassEnv> core::fmt::Debug for ScreeningPassService<E> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ScreeningPassService").finish_non_exhaustive()
+    }
+}
+
 impl<E> ScreeningPassService<E>
 where
     E: ScreeningPassEnv,
 {
     /// Builds a `FileInputs` view over `inputs` for `Screen::contents`/`checks`.
     #[must_use = "Pass the built FileInputs view into Screen::contents or Screen::checks."]
-    pub(super) fn make_screen_view<'a, 'f, S, F, I>(
+    pub(super) fn make_screen_view<'a, 'f, S, F>(
         &'a self,
         inputs: &'a GroupViewInputs<'a, S>,
         tree: &'a FileColumns,
         cache: &'a FileFactCache<S>,
         run_words: RunWordsView<'a>,
         lazy: Option<LazyScreenHandles<'a, 'f, S, F>>,
-    ) -> FileInputs<'a, 'f, S, F, I, E::Dictionaries>
+    ) -> FileInputs<'a, 'f, S, F, E::Dictionaries,E::Table,<E::Trees as ryo_tree::trees::interface::TreesServicePort>::Lookup>
     where
         S: Tables,
         F: FactAccess,
@@ -241,13 +250,14 @@ where
         screen: E::Screen,
         symbols: E::Symbols,
         dictionaries: E::Dictionaries,
+        table: E::Table, trees: E::Trees,
         instruments: E::Instruments,
     ) -> Self {
         Self {
             fields: crate::scan::concepts::word_projection::service::FieldWords::new(
                 dictionaries.clone(),
             ),
-            upfront: UpfrontWords::new(dictionaries),
+            upfront: UpfrontWords::new(dictionaries, table, ryo_tree::trees::interface::TreesServicePort::lookup(&trees).clone()),
             cache_reset: FactCacheReset::new(instruments.clone()),
             grouper: FileEntryGrouper::new(instruments.clone()),
             screen,
@@ -407,7 +417,7 @@ where
     {
         let contents_start = self.instruments.enter(ScanPoint::ScanContents.into());
         if matches!(file.read, FileRead::Available { .. }) {
-            let view = self.make_screen_view::<S, F, E::Instruments>(
+            let view = self.make_screen_view::<S, F>(
                 view_inputs,
                 tree,
                 &worker_group.fact_cache,
@@ -478,7 +488,7 @@ where
                         },
                         buffers: &buffers_cell,
                     };
-                    let view = self.make_screen_view::<S, F, E::Instruments>(
+                    let view = self.make_screen_view::<S, F>(
                         view_inputs,
                         num_file.tree,
                         &worker_group.fact_cache,
@@ -495,7 +505,7 @@ where
                     worker_group.file_word_cache = word_cache_cell.into_inner();
                 }
                 FileLend::NotLent => {
-                    let view = self.make_screen_view::<S, F, E::Instruments>(
+                    let view = self.make_screen_view::<S, F>(
                         view_inputs,
                         empty_tree,
                         &worker_group.fact_cache,

@@ -401,7 +401,6 @@ impl<I> PhaseResources<'_, I> {
 }
 
 impl<I: ryo_symbols::intern::interface::InternServicePort> Resources for PhaseResources<'_, I> {
-    type Instruments = I::Instruments;
     type Render<'a>
         = PhaseRender
     where
@@ -658,6 +657,7 @@ where
             Shape::from(columns)
         };
         let prepared = ryo_operators::run::service::prepare(buffers, &shape);
+        let packed = ryo_table::pack_tables::interface::PackTablesServicePort::packed(buffers,packed);
         let row_count = usize::from(packed.rows());
         let width = usize::from(packed.width());
         if row_count == 0_usize {

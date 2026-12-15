@@ -139,7 +139,7 @@ where
 
 /// Per-file tables returned by this environment's builder.
 type PopulationFor<E> = ProjectPopulation<
-    <<<E as CrossFileEnv>::Stores as StoreFactory>::Store as PackTables>::Packed,
+    <E as CrossFileEnv>::Stores,
     <E as CrossFileEnv>::Instruments,
     <E as CrossFileEnv>::Symbols,
     <E as CrossFileEnv>::Projector,
@@ -655,6 +655,7 @@ where
     E: CrossFileEnv,
 {
     type Store = <E::Stores as StoreFactory>::Store;
+    type Stores = E::Stores;
     type Host = E::Host;
     type Instruments = E::Instruments;
     type Symbols = E::Symbols;
