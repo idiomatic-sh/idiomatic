@@ -112,6 +112,15 @@ fn check_file_rejection(
         .file_rejection(&filter, file.1, domain)
         .expect("second conjunct rejects the file");
     assert!(std::ptr::eq(failed, expected));
+
+    let reject = || Box::new(Scalar::Compare(Comparator::Less, value(high), value(low)));
+    let left = reject();
+    let expected_left = std::ptr::from_ref(left.as_ref());
+    let both = Scalar::And(left, reject());
+    let first = service
+        .file_rejection(&both, file.1, domain)
+        .expect("both conjuncts reject the file");
+    assert!(std::ptr::eq(first, expected_left));
 }
 
 fn check(

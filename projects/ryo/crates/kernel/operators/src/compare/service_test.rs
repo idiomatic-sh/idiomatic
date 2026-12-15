@@ -172,7 +172,7 @@ fn check(
 }
 
 #[test]
-fn a_failed_glob_write_preserves_the_last_successful_output() {
+fn rejected_calls_preserve_the_output_buffer_for_the_next_writer() {
     let service = super::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
     let inputs = [b"alpha".as_slice().into(), b"a*".as_slice().into()];
     let mut output = MadeText(b"stale".to_vec());
@@ -189,6 +189,17 @@ fn a_failed_glob_write_preserves_the_last_successful_output() {
         Err(OperatorFault::WrongBinding)
     ));
     assert_eq!(output.0, b"alphaa*");
+    assert!(matches!(
+        service.apply(Function::Lower, FunctionInput::Write(&inputs, &mut output)),
+        Err(OperatorFault::WrongBinding)
+    ));
+    assert_eq!(output.0, b"alphaa*");
+    let valid = [b"NEW".as_slice().into()];
+    assert!(matches!(
+        service.apply(Function::Lower, FunctionInput::Write(&valid, &mut output)),
+        Ok(FunctionResult::Written)
+    ));
+    assert_eq!(output.0, b"new");
 }
 
 /// Select an ordinary predicate where a list binder is required.
