@@ -449,19 +449,24 @@ fn check<C>(
     prefix.row(&[key]);
     let same = PopulationEquality::Same;
     assert_eq!(service.same_rows(&prefix.finish(), &retained_table), same);
-    let mut filler = service.write_filled(&prepared);
-    filler.column(vec![symbol]);
-    let submitted = &filler.filled().expect("validated fill");
+    // Identical fills on one worker must still have independent dictionaries.
+    let [submitted, control] = &[symbol; 2].map(|word| {
+        let mut filler = service.write_filled(&prepared);
+        filler.column(vec![word]);
+        filler.filled().expect("validated fill")
+    });
     assert_eq!(service.raw(submitted).cell(0.into(), column), symbol);
     let dictionary = types_test::table();
-    let map = dictionary.word_map(words, dictionary.reserved_words(91.into()));
-    let bound = WordBinding::Bound;
-    assert_ne!(service.words_bound(submitted), bound);
-    service.bind_words(submitted, map);
-    assert_eq!(service.words_bound(submitted), bound);
+    let translations = dictionary.word_map(words, dictionary.reserved_words(91.into()));
+    let installed = WordBinding::Bound;
+    assert_ne!(service.words_bound(submitted), installed);
+    service.bind_words(submitted, translations);
+    assert_eq!(service.words_bound(submitted), installed);
     assert_eq!(RowCount::from(&service.bound(submitted)), RowCount::from(1));
     let translated = service.bound(submitted);
     assert_eq!(service.same_rows(&translated, &retained_table), same);
+    let unchanged = service.bound(control);
+    check_control_fill(service.words_bound(control), &service.read(&unchanged));
     assert_eq!(
         service.write_answers(&prepared, rows).finish().rows(),
         RowCount::from(0)
@@ -473,6 +478,15 @@ fn check<C>(
     assert_ne!(probe.last(), released);
     service.release(retained_table);
     assert_eq!(probe.last(), released);
+}
+
+fn check_control_fill(
+    binding: WordBinding,
+    view: &impl ryo_table::stored_read::interface::StoredReadServicePort,
+) {
+    assert_eq!(binding, WordBinding::Unbound);
+    assert_eq!(view.rows(), RowCount::from(1));
+    assert_eq!(view.cell(0.into(), 0.into()), CellWord::from(3_u64));
 }
 
 fn check_published_answer(
