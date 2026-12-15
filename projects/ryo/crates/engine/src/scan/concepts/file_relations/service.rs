@@ -18,6 +18,7 @@ use crate::scan::types::{ExecutablePermission, FileBytes, FileRead, HostSource, 
 use rustc_hash::FxHashMap;
 use ryo_language::{FileRelation, FileRows, NamedRequest};
 use ryo_operators::FileBuffers;
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_relations::{
     DIAGNOSTIC_BASE,
     catalog::interface::Catalog,
@@ -346,7 +347,7 @@ fn empty_with_partial<S>(
 where
     S: Tables,
 {
-    let writer = buffers.as_mut().write(prepared, RowCount::from(0_usize));
+    let writer = buffers.writes().write(prepared, RowCount::from(0_usize));
     let partial = PartialRead::catalog(
         relation,
         PartialCause::from(reason.as_ref().to_owned()),
@@ -528,8 +529,8 @@ impl<
             let result = match suppliers.get(supplier_idx) {
                 Some(host) => match host.shapes().get(table_idx) {
                     Some(shape) => {
-                        let prepared = buffers.as_mut().prepare(shape);
-                        let mut filler = buffers.as_mut().write_filled(&prepared);
+                        let prepared = buffers.writes().prepare(shape);
+                        let mut filler = buffers.writes().write_filled(&prepared);
                         match self
                             .hosts
                             .fill_host(host.columns(source.table), words, &mut filler)
@@ -661,9 +662,9 @@ impl<
         let reader = copy.reader_store.read(copy.src_table);
         let row_count = usize::from(reader.rows());
         let columns = Shape::as_ref(copy.shape);
-        let prepared = dst_buffers.as_mut().prepare(copy.shape);
+        let prepared = dst_buffers.writes().prepare(copy.shape);
         let mut writer = dst_buffers
-            .as_mut()
+            .writes()
             .write(&prepared, RowCount::from(row_count));
         if row_count == 0_usize {
             return writer.finish();
@@ -751,7 +752,7 @@ impl<
     {
         let raw: &[u8] = bytes.into();
         let line_count = usize::from(count_lines(bytes));
-        let mut writer = buffers.as_mut().write(prepared, RowCount::from(line_count));
+        let mut writer = buffers.writes().write(prepared, RowCount::from(line_count));
         let mut push_line = |line_num: Count, start: Count, end: Count| {
             let start_idx = usize::from(start);
             let end_idx = usize::from(end);
@@ -815,12 +816,12 @@ impl<
     {
         let empty_shape = Shape::from(Vec::new());
         let shape = catalog.shape(req.relation).unwrap_or(&empty_shape);
-        let prepared = buffers.as_mut().prepare(shape);
+        let prepared = buffers.writes().prepare(shape);
         let file_word = CellWord::from(u64::from(u32::from(req.file_id)));
         match req.kind {
             EngineRelationKind::File => match req.read {
                 FileRead::Available { .. } | FileRead::Unreadable(_) => {
-                    let mut writer = buffers.as_mut().write(&prepared, RowCount::from(1_usize));
+                    let mut writer = buffers.writes().write(&prepared, RowCount::from(1_usize));
                     writer.row(&[file_word]);
                     EngineFillResult {
                         table: writer.finish(),
@@ -834,7 +835,7 @@ impl<
             EngineRelationKind::Executable => match req.executable {
                 Ok(perm) => {
                     let flag = u64::from(perm == ExecutablePermission::Executable);
-                    let mut writer = buffers.as_mut().write(&prepared, RowCount::from(1_usize));
+                    let mut writer = buffers.writes().write(&prepared, RowCount::from(1_usize));
                     writer.row(&[file_word, CellWord::from(flag)]);
                     EngineFillResult {
                         table: writer.finish(),
@@ -855,7 +856,7 @@ impl<
             EngineRelationKind::LineCount => match req.read {
                 FileRead::Available { bytes, .. } => {
                     let lines = u64::try_from(usize::from(count_lines(bytes))).unwrap_or(u64::MAX);
-                    let mut writer = buffers.as_mut().write(&prepared, RowCount::from(1_usize));
+                    let mut writer = buffers.writes().write(&prepared, RowCount::from(1_usize));
                     writer.row(&[file_word, CellWord::from(lines)]);
                     EngineFillResult {
                         table: writer.finish(),
@@ -868,7 +869,7 @@ impl<
             },
             EngineRelationKind::ReadFailure => match req.read {
                 FileRead::Available { .. } => {
-                    let writer = buffers.as_mut().write(&prepared, RowCount::from(0_usize));
+                    let writer = buffers.writes().write(&prepared, RowCount::from(0_usize));
                     EngineFillResult {
                         table: writer.finish(),
                         partial: None,
@@ -878,7 +879,7 @@ impl<
                     let sym = self
                         .dictionaries
                         .intern(run_words, TextBytes::from(reason.as_ref().as_bytes()));
-                    let mut writer = buffers.as_mut().write(&prepared, RowCount::from(1_usize));
+                    let mut writer = buffers.writes().write(&prepared, RowCount::from(1_usize));
                     writer.row(&[
                         file_word,
                         CellWord::from(u64::from(u32::from(sym))),
@@ -959,8 +960,8 @@ impl<
         let mut fillers = Vec::with_capacity(ctx.schemas.len());
         for schema in ctx.schemas {
             let shape = named_shape(schema);
-            let prepared = state.buffers.as_mut().prepare(&shape);
-            fillers.push(state.buffers.as_mut().write_filled(&prepared));
+            let prepared = state.buffers.writes().prepare(&shape);
+            fillers.push(state.buffers.writes().write_filled(&prepared));
         }
         let request = NamedRequest {
             relations: ctx.schemas,

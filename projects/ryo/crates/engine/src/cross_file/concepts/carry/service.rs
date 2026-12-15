@@ -127,11 +127,11 @@ impl<S: Tables, I> Drop for FileHandover<'_, S, I> {
 
 impl<'a, S, N> WorkerTransfer<'a, S, N>
 where
-    S: PackTables,
+    S: ryo_operators::run::interface::WorkerWriteServicePort,
     N: CarryNumbers,
 {
     /// Bind the worker resources once for the tables produced by this source.
-    pub(crate) const fn new(store: &'a mut S, numbers: &'a mut N) -> Self {
+    pub(crate) const fn new(store: S, numbers: &'a mut N) -> Self {
         Self { store, numbers }
     }
 
@@ -143,11 +143,11 @@ where
     pub(crate) fn carry<'t, B>(
         &mut self,
         home: CellWord,
-        blocks: impl IntoIterator<Item = CarryBlock<'t, B, S::Table>>,
-        mut publish: impl FnMut(B, S::Packed),
+        blocks: impl IntoIterator<Item = CarryBlock<'t, B, <S::Store as PackTables>::Table>>,
+        mut publish: impl FnMut(B, <S::Store as PackTables>::Packed),
     ) -> Result<(), TableError>
     where
-        S::Table: 't,
+        <S::Store as PackTables>::Table: 't,
     {
         for item in blocks {
             publish(item.block, self.pack(item.table, home, item.retained)?);
@@ -163,10 +163,10 @@ where
     /// public absent identity, or packing mismatches.
     pub(crate) fn pack(
         &mut self,
-        table: &S::Table,
+        table: &<S::Store as PackTables>::Table,
         home: CellWord,
         retained: &[ColumnNumber],
-    ) -> Result<S::Packed, TableError> {
+    ) -> Result<<S::Store as PackTables>::Packed, TableError> {
         let origin = self.numbers.file(home)?;
         let reader = self.store.columns(table);
         let width = usize::from(reader.width());
@@ -345,7 +345,7 @@ impl<
         self.file = Some(file);
         let home = CellWord::from(u64::from(u32::from(file)));
         let mut mapper = source_numbers(self.dictionaries, source, self.handover)?;
-        let mut transfer = WorkerTransfer::new(buffers.as_mut(), &mut mapper);
+        let mut transfer = WorkerTransfer::new(buffers.writes(), &mut mapper);
         let iter = tables.into_iter().map(|entry| CarryBlock {
             block: entry.block,
             table: entry.table,

@@ -16,6 +16,7 @@ use crate::screen::concepts::proved_nodes::interface::ProvedNodes as _;
 use crate::screen::types::LocatedNodes;
 use core::cmp::Ordering;
 use ryo_language::{SourcePath, ToolMessage};
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_operators::{FileBuffers, NodeTable};
 use ryo_relations::cells::types::{FileId, Flag, Integer};
 use ryo_symbols::lookup::types::{TextBytes, TextId};
@@ -404,9 +405,9 @@ pub(crate) fn emit_candidates<S>(
 where
     S: Tables,
 {
-    let prepared = buffers.as_mut().prepare(shape);
+    let prepared = buffers.writes().prepare(shape);
     let mut writer = buffers
-        .as_mut()
+        .writes()
         .write_answers(&prepared, RowCount::from(retained.len()));
     for candidate in retained {
         let pos = place(candidate.row)?;

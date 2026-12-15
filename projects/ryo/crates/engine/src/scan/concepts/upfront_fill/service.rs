@@ -23,6 +23,7 @@ use crate::scan::errors::FileRefusal;
 use crate::scan::types::{BindingLayout, ScanFile};
 use crate::screen::types::Verdict;
 use rustc_hash::FxHashSet;
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{
     catalog::types::{FactForm, Relation, RowScope},
@@ -239,8 +240,8 @@ fn fill_project_witness<S, P, O, I>(
     };
     let empty_shape = Shape::from(Vec::new());
     let shape = catalog.shape(rel).unwrap_or(&empty_shape);
-    let prepared = worker_group.buffers.as_mut().prepare(shape);
-    let mut filler = worker_group.buffers.as_mut().write_filled(&prepared);
+    let prepared = worker_group.buffers.writes().prepare(shape);
+    let mut filler = worker_group.buffers.writes().write_filled(&prepared);
     let availability = project_tables.witness(
         rel,
         file.path,
@@ -429,10 +430,10 @@ impl<
                         RelationSlot::Table(tbl)
                     }
                     RelationSlot::Absent(_) => {
-                        let prepared = target.buffers.as_mut().prepare(shape);
+                        let prepared = target.buffers.writes().prepare(shape);
                         let empty = target
                             .buffers
-                            .as_mut()
+                            .writes()
                             .write(&prepared, RowCount::from(0_usize))
                             .finish();
                         RelationSlot::Absent(empty)

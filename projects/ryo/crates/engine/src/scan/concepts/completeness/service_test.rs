@@ -4,6 +4,7 @@ use super::service::{CompletenessService, EmptinessProof, covered_empty, reachab
 use super::types::{IncompleteRead, IncompleteScope};
 use crate::scan::service_test::fake_store::{Store, TestTable};
 use instrumentation::Off;
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     AdmittedSubjects, AntijoinArguments, AsOfArguments, AsOfBound, CapturePath, Demand, FactRows,
     FieldWords, FileBuffers, HeldRows, InputNumber, LogicalNode, NativeExtent, NodeTable,
@@ -158,9 +159,9 @@ impl Run<TestStore> for RecordingRunner {
         _resources: &mut impl Resources,
     ) -> Result<(), OperatorFault> {
         let shape = ryo_operators::prepare::service::shape(program, node);
-        let prepared = buffers.as_mut().prepare(shape);
+        let prepared = buffers.writes().prepare(shape);
         let mut writer = buffers
-            .as_mut()
+            .writes()
             .write(&prepared, RowCount::from(self.run_rows.len()));
         for &(file, val) in &self.run_rows {
             writer.row(&[CellWord::from(file), CellWord::from(val)]);
@@ -183,8 +184,8 @@ impl Run<TestStore> for RecordingRunner {
             .expect("lock")
             .extend(excluded_files.iter().copied().map(u64::from));
         let shape = ryo_operators::prepare::service::shape(program, node);
-        let prepared = buffers.as_mut().prepare(shape);
-        let writer = buffers.as_mut().write(&prepared, RowCount::from(0_usize));
+        let prepared = buffers.writes().prepare(shape);
+        let writer = buffers.writes().write(&prepared, RowCount::from(0_usize));
         ryo_operators::run::service::seed(buffers, node, writer.finish());
         Ok(())
     }

@@ -79,8 +79,8 @@ pub(crate) struct PackedSuffix {
 
 /// The packing capability and numbering for one source and destination.
 pub(crate) struct WorkerTransfer<'a, S, N> {
-    /// Packing store or worker buffers.
-    pub store: &'a mut S,
+    /// Restricted packing loan, borrowed for this transfer.
+    pub store: S,
     /// Per-source file and symbol mapper.
     pub numbers: &'a mut N,
 }
