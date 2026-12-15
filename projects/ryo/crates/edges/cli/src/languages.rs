@@ -9,18 +9,18 @@ use ryo_language::{FilesServicePort, FixedNamesError, Languages, OrdinaryRegistr
 
 /// Paired language connections registered once from the nine linked providers.
 #[derive(Clone, Debug)]
-pub(crate) struct Registered<I> {
+pub(crate) struct Registered<I, Words> {
     /// Ordered connections shared by validation, scan and cross-file execution.
     pub(crate) languages: Languages<I>,
     /// Dictionary factory selected for every walk and worker.
-    pub(crate) dictionaries: ryo_language::DictionaryFactory<I>,
+    pub(crate) dictionaries: Words,
     /// Factory for the worker trees.
     pub(crate) trees: ryo_tree::FileTreeFactory<I>,
     /// Instruments shared with the workers.
     pub(crate) kit: I,
 }
 
-impl<I: Instruments> Registered<I> {
+impl<I: Instruments, Words> Registered<I, Words> {
     /// Directory exclusions declared by the registered languages in stable order.
     pub(crate) fn skipped(&self) -> std::collections::BTreeSet<&'static str> {
         self.languages
@@ -66,8 +66,8 @@ where
     /// # Errors
     ///
     /// Returns [`FixedNamesError`] if any linked language declares invalid fixed vocabulary names.
-    pub(crate) fn connect(self) -> Result<Registered<I>, FixedNamesError> {
-        let dictionaries = ryo_language::DictionaryFactory::new(self.kit.clone());
+    pub(crate) fn connect(self) -> Result<Registered<I, impl ryo_language::Dictionaries<Instruments = I>>, FixedNamesError> {
+        let dictionaries = ryo_symbols::factory::new(self.kit.clone());
         let mut registrar = OrdinaryRegistration(ryo_language::SymbolTableService);
         let connections = Vec::from([
             ryo_css::factory::new(
@@ -180,7 +180,7 @@ where
                     files: (self.files)(self.kit.clone()),
                     context: (self.context)(self.kit.clone()),
                 },
-                ryo_language::DictionaryFactory::new(self.kit.clone()),
+                ryo_symbols::factory::new(self.kit.clone()),
                 &mut OrdinaryRegistration(ryo_language::SymbolTableService),
             )?,
             ryo_go::factory::new(
@@ -189,7 +189,7 @@ where
                     files: (self.files)(self.kit.clone()),
                     context: (self.context)(self.kit.clone()),
                 },
-                ryo_language::DictionaryFactory::new(self.kit.clone()),
+                ryo_symbols::factory::new(self.kit.clone()),
                 &mut OrdinaryRegistration(ryo_language::SymbolTableService),
             )?,
             ryo_html::factory::new(
@@ -198,7 +198,7 @@ where
                     files: (self.files)(self.kit.clone()),
                     context: (self.context)(self.kit.clone()),
                 },
-                ryo_language::DictionaryFactory::new(self.kit.clone()),
+                ryo_symbols::factory::new(self.kit.clone()),
                 &mut OrdinaryRegistration(ryo_language::SymbolTableService),
             )?,
             ryo_json::factory::new(
@@ -207,7 +207,7 @@ where
                     files: (self.files)(self.kit.clone()),
                     context: (self.context)(self.kit.clone()),
                 },
-                ryo_language::DictionaryFactory::new(self.kit.clone()),
+                ryo_symbols::factory::new(self.kit.clone()),
                 &mut OrdinaryRegistration(ryo_language::SymbolTableService),
             )?,
             ryo_markdown::factory::new(
@@ -216,7 +216,7 @@ where
                     files: (self.files)(self.kit.clone()),
                     context: (self.context)(self.kit.clone()),
                 },
-                ryo_language::DictionaryFactory::new(self.kit.clone()),
+                ryo_symbols::factory::new(self.kit.clone()),
                 &mut OrdinaryRegistration(ryo_language::SymbolTableService),
             )?,
             ryo_python::factory::new(
@@ -225,7 +225,7 @@ where
                     files: (self.files)(self.kit.clone()),
                     context: (self.context)(self.kit.clone()),
                 },
-                ryo_language::DictionaryFactory::new(self.kit.clone()),
+                ryo_symbols::factory::new(self.kit.clone()),
                 &mut OrdinaryRegistration(ryo_language::SymbolTableService),
                 ryo_python::settings::Settings::default(),
             )?,
@@ -235,7 +235,7 @@ where
                     files: (self.files)(self.kit.clone()),
                     context: (self.context)(self.kit.clone()),
                 },
-                ryo_language::DictionaryFactory::new(self.kit.clone()),
+                ryo_symbols::factory::new(self.kit.clone()),
                 &mut OrdinaryRegistration(ryo_language::SymbolTableService),
             )?,
             ryo_toml::factory::new(
@@ -244,7 +244,7 @@ where
                     files: (self.files)(self.kit.clone()),
                     context: (self.context)(self.kit.clone()),
                 },
-                ryo_language::DictionaryFactory::new(self.kit.clone()),
+                ryo_symbols::factory::new(self.kit.clone()),
                 &mut OrdinaryRegistration(ryo_language::SymbolTableService),
             )?,
             ryo_typescript::factory::new(
@@ -253,7 +253,7 @@ where
                     files: (self.files)(self.kit.clone()),
                     context: (self.context)(self.kit.clone()),
                 },
-                ryo_language::DictionaryFactory::new(self.kit.clone()),
+                ryo_symbols::factory::new(self.kit.clone()),
                 &mut OrdinaryRegistration(ryo_language::SymbolTableService),
             )?,
         ])

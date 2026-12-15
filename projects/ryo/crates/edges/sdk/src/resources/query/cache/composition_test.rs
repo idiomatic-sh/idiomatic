@@ -363,7 +363,7 @@ fn eval_unidentified_build() -> Result<Value, Failure> {
         Err(CacheError::Unidentified { reason }) if reason.as_ref() == "missing binary build id"
     );
     let linter = Linter::new(
-        LanguageRegistrations::default(),
+        LanguageRegistrations::instrumented(instrumentation::Off),
         WorkerPool::current_thread(InstrumentsOff),
         store,
     );
@@ -403,7 +403,7 @@ fn eval_empty_cache_directory() -> Result<Value, Failure> {
         Err(CacheError::Unidentified { reason }) if reason.as_ref().contains("must not be empty")
     );
     let linter = Linter::new(
-        LanguageRegistrations::default(),
+        LanguageRegistrations::instrumented(instrumentation::Off),
         WorkerPool::current_thread(InstrumentsOff),
         store,
     );

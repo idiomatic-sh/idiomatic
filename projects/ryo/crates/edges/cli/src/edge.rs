@@ -10,7 +10,7 @@ use std::fmt;
 /// What every command reads of where it runs: the directory the command line names as its root,
 /// the directories a walk skips, the selected render adapter, the machine's worker count,
 /// the registered language connections, and the injected instrumentation kit.
-pub(crate) struct Edge<I, R> {
+pub(crate) struct Edge<I, R, Words> {
     /// The project's directory: where the command reads, with no search in its ancestors.
     pub(crate) start: RootPath,
     /// The directories every walk of the project skips: those the linked languages never read.
@@ -20,18 +20,20 @@ pub(crate) struct Edge<I, R> {
     /// How many threads the machine can run at once, read once where the process starts.
     pub(crate) machine: WorkerCount,
     /// Paired language connections registered once at startup.
-    pub(crate) registered: Registered<I>,
+    pub(crate) registered: Registered<I, Words>,
     /// Injected instrumentation kit for the run.
     pub(crate) kit: I,
 }
 
-impl<I: instrumentation::Instruments, R: Render> Edge<I, R> {
+impl<I: instrumentation::Instruments, R: Render, Words: ryo_language::Dictionaries<Instruments = I>>
+    Edge<I, R, Words>
+{
     /// Builds the command edge using the registered language set's declared skips.
     #[must_use = "pass Edge to the dispatched resource command"]
     pub(crate) fn new(
         start: RootPath,
         machine: WorkerCount,
-        registered: Registered<I>,
+        registered: Registered<I, Words>,
         render: R,
     ) -> Self {
         let skipped: Vec<FilePath> = registered
@@ -50,7 +52,7 @@ impl<I: instrumentation::Instruments, R: Render> Edge<I, R> {
     }
 }
 
-impl<I, R> fmt::Debug for Edge<I, R> {
+impl<I, R, Words> fmt::Debug for Edge<I, R, Words> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(Edge))
             .field("start", &self.start)

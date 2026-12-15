@@ -7,7 +7,7 @@ The Ryo Rust SDK lets applications validate queries, collect findings and retrie
 ```rust
 use ryo::query::{LanguageRegistrations, QueryText, RyoQlQuery, ValidateRequest, Validator};
 
-let validator = Validator::new(LanguageRegistrations::default());
+let validator = Validator::new(LanguageRegistrations::instrumented(ryo::query::InstrumentsOff));
 let source = r#"let files = select path from "filesystem.file";
 emit files subject "path" key("path");"#;
 let request = ValidateRequest {

@@ -368,7 +368,11 @@ fn edge_of<I>(
     root: String,
     format: Format,
     kit: I,
-) -> Edge<I, impl crate::output::render::interface::Render>
+) -> Edge<
+    I,
+    impl crate::output::render::interface::Render,
+    impl ryo_language::Dictionaries<Instruments = I>,
+>
 where
     I: instrumentation::Instruments,
 {
