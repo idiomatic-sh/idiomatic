@@ -1,5 +1,5 @@
 description = "Only the owning component’s factory constructs a concrete collaborator. Consumers use contracts."
-why = "A crate-visible factory::new may bind a type declared and implemented in a sibling file when its opaque return names the same contract. Use super::module::Type directly or through an import. An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. A type parameter belongs to its declaring item and its associated items. Require an enum and its variant in the same lexical module, an explicit inline module, or a resolved Self type. Filenames alone do not establish a module link. Local imports can shadow a parameter in their enclosing block. The head of a trait bound names a contract. Check the types supplied to that contract separately. Treat unresolved associated selections as concrete dependencies. For declared methods, identify receiverless constructors returning Self or the owner directly or inside standard owning wrappers. Custom wrappers and aliases beyond direct imports require compiler evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. This syntax check cannot distinguish unrelated types with identical leaf names or resolve inferred types and macro expansions."
+why = "A crate-visible factory::new may bind a type declared and implemented in a sibling file when its opaque return names the same contract. Use super::module::Type directly or through an import. An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. A type parameter belongs to its declaring item and its associated items. An enum can prove its variant in the same lexical module, through an explicit inline module or a resolved Self type. For explicit imports through crate, super or super::super, require a unique chain of unconditional flat file modules from src/lib.rs to the consumer and to the exact enum. Package layouts with custom library roots or mod.rs need separate evidence. An imported enum proves its own type only at a resolved binding and its values only at exact declared variants. Keep constructor calls, suffix checks, alternate roots, redirects, re-exports and uncertain bindings visible. Local imports can shadow a parameter in their enclosing block. The head of a trait bound names a contract. Check the types supplied to that contract separately. Treat unresolved associated selections as concrete dependencies. For declared methods, identify receiverless constructors returning Self or the owner directly or inside standard owning wrappers. Custom wrappers and aliases beyond direct imports require compiler evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. Outside these proofs, identical leaf names can still match across crates. This syntax check does not resolve inferred types or macro expansions."
 
 query = '''
 param roles: set<string>;
@@ -257,7 +257,82 @@ let definitions = select id, name from "defines" where glob_any(kind, "{struct,e
 let recursive = axis(from=typed, relation="syntax-child", direction=ancestor, domain=definitions);
 let own-types = select l.id as id, r.name as leaf from recursive as l join definitions as r on l.related = r.id;
 let own = union(left=local, right=own-types);
-let findings = antijoin(left=production, right=own, left-on=["id","leaf"], right-on=["id","leaf"]);
+let violations = antijoin(left=production, right=own, left-on=["id","leaf"], right-on=["id","leaf"]);
+
+let rust-files = select id, file from nodes where kind = "source-file";
+let source-names = capture(from=rust-files, path="file", pattern="{*dir}/{name}.rs", captures=["dir","name"]);
+let flat-files = select id, file, dir, name from source-names where name != "mod" and name != "main" and name != "lib" and not glob_any(file,"**/src/bin/**");
+let nested-files = capture(from=rust-files, path="file", pattern="{*dir}/{name}/mod.rs", captures=["dir","name"]);
+let named-files = antijoin(left=flat-files, right=nested-files, left-on=["dir","name"], right-on=["dir","name"]);
+let library-files = select file from rust-files where glob_any(file,"**/src/lib.rs");
+let top-modules = select l.id as id, l.file as file, l.name as name from "defines" as l join root-items as r on l.id = r.id where l.kind = "namespace";
+let module-counts = group-count(from=top-modules, keys=["file","name"], count="n", distinct="id");
+let singleton-modules = select l.id as id, l.file as file, l.name as name from top-modules as l join module-counts as r on l.file = r.file and l.name = r.name where r.n = 1;
+let attributed = select declaration as id from "decorates" where glob_any(target,"{path,cfg,cfg_attr}");
+let plain-modules = antijoin(left=singleton-modules, right=attributed, left-on=["id"], right-on=["id"]);
+let inlined = select parent as id from children-of where kind = "item-list";
+let file-modules = antijoin(left=plain-modules, right=inlined, left-on=["id"], right-on=["id"]);
+let module-dirs = replace(from=file-modules, text="file", pattern="/lib[.]rs$|[.]rs$", replacement="", output="dir");
+let enabled-files = select l.file as file, l.dir as dir, l.name as name from named-files as l join enabled-scopes as r on l.id = r.id;
+let module-links = select l.file as src, r.file as dst from module-dirs as l join enabled-files as r on l.dir = r.dir and l.name = r.name;
+let module-routes = closure(edges=module-links, source="src", destination="dst");
+let linked-files = select l.dst as file from module-routes as l join library-files as r on l.src = r.file;
+let redirects = select declaration as id from "decorates" where target = "path" or (target = "cfg_attr" and glob_any(arguments,"*path*"));
+let redirected = antijoin(left=redirects, right=tests, left-on=["id"], right-on=["id"]);
+let redirected-files = select r.file as file from redirected as l join nodes as r on l.id = r.id where r.kind = "module";
+let alternate-roots = select file from rust-files where glob_any(file,"{**/src/main.rs,**/src/bin/**}");
+let uncertain-files = union(left=redirected-files, right=alternate-roots);
+let uncertain-packages = replace(from=uncertain-files, text="file", pattern="/src/.*$", replacement="", output="package");
+let linked-packages = replace(from=linked-files, text="file", pattern="/src/.*$", replacement="", output="package");
+let file-roots = antijoin(left=linked-packages, right=uncertain-packages, left-on=["package"], right-on=["package"]);
+let file-stems = replace(from=file-roots, text="file", pattern="^.*/src/|[.]rs$", replacement="", output="stem");
+let file-paths = replace(from=file-stems, text="stem", pattern="/", replacement="::", output="module");
+
+let written-imports = select occurrence as id, file, binding, target from "static-import";
+let import-counts = group-count(from=written-imports, keys=["file","binding"], count="n", distinct="id");
+let single-imports = select l.id as id, l.file as file, l.binding as binding, l.target as target from written-imports as l join import-counts as r on l.file = r.file and l.binding = r.binding where r.n = 1 and glob_any(l.target,"{crate,super}::*");
+let top-uses = select l.id as id from nodes as l join module-items as r on l.id = r.id where l.kind = "use";
+let unconditional-uses = antijoin(left=top-uses, right=gates, left-on=["id"], right-on=["id"]);
+let import-sites = axis(from=single-imports, relation="syntax-child", direction=nearest-ancestor, domain=unconditional-uses);
+let module-definitions = select l.id as id, l.name as name, r.scope as scope from local-types as l join module-items as r on l.id = r.id;
+let file-definitions = select l.id as id, l.name as name, r.file as file from module-definitions as l join rust-files as r on l.scope = r.id;
+let root-imports = select l.id as id, l.file as file, l.binding as binding, l.target as target from import-sites as l join root-items as r on l.related = r.id;
+let file-imports = antijoin(left=root-imports, right=file-definitions, left-on=["file","binding"], right-on=["file","name"]);
+let located-imports = select l.id as id, l.file as file, l.binding as binding, l.target as target, r.package as package, r.module as origin from file-imports as l join file-paths as r on l.file = r.file;
+let normalized-imports = replace(from=located-imports, text="target", pattern="^.*::", replacement="", output="leaf");
+let sibling-paths = replace(from=normalized-imports, text="origin", pattern="(^|::)[^:]+$", replacement="", output="parent");
+let cousin-paths = replace(from=sibling-paths, text="origin", pattern="(^|::)[^:]+::[^:]+$", replacement="", output="grandparent");
+let sibling-ends = replace(from=cousin-paths, text="target", pattern="^super::", replacement="", output="tail");
+let cousin-ends = replace(from=sibling-ends, text="tail", pattern="^super::", replacement="", output="rest");
+
+let ambiguous-definitions = select l.file as file, l.name as name from file-definitions as l join file-definitions as r on l.file = r.file and l.name = r.name where l.id != r.id;
+let root-enums = select l.id as declaration, l.name as name, r.file as file from enums as l join rust-files as r on l.scope = r.id;
+let file-enums = antijoin(left=root-enums, right=ambiguous-definitions, left-on=["file","name"], right-on=["file","name"]);
+let placed-enums = select l.declaration as declaration, l.name as name, l.file as file, r.package as package, r.module as module from file-enums as l join file-paths as r on l.file = r.file;
+let data-enums = antijoin(left=placed-enums, right=role-owners, left-on=["package","name"], right-on=["package","leaf"]);
+let imported-enums = select l.id as import, l.file as file, l.binding as binding, r.name as name, r.declaration as declaration from cousin-ends as l join data-enums as r on l.package = r.package and l.leaf = r.name where l.target = concat("crate::",r.module,"::",r.name) or (starts_with(l.target,"super::") and (concat(l.parent,"::",l.tail) = concat(r.module,"::",r.name) or (l.parent = "" and l.tail = concat(r.module,"::",r.name)))) or (starts_with(l.target,"super::super::") and glob_any(l.origin,"*::*") and (concat(l.grandparent,"::",l.rest) = concat(r.module,"::",r.name) or (l.grandparent = "" and l.rest = concat(r.module,"::",r.name))));
+
+let enum-lists = select l.declaration as declaration, l.file as file, l.binding as binding, l.name as name, r.child as list from imported-enums as l join "syntax-child" as r on l.declaration = r.parent;
+let enum-children = select l.file as file, l.binding as binding, l.name as name, r.child as id from enum-lists as l join "syntax-child" as r on l.list = r.parent;
+let imported-variants = select l.file as file, l.binding as binding, l.name as name, r.leaf as variant from enum-children as l join variants as r on l.id = r.id;
+let flagged-selections = select l.id as id, l.file as file, l.owner as owner, l.method as method from assoc as l join violations as r on l.id = r.id;
+let unshadowed = antijoin(left=flagged-selections, right=ambiguous, left-on=["id"], right-on=["id"]);
+let candidate-uses = select l.id as id, r.name as name, r.variant as variant from unshadowed as l join imported-variants as r on l.file = r.file and l.owner = r.binding and l.method = r.variant;
+let use-scopes = axis(from=candidate-uses, relation="syntax-child", direction=nearest-ancestor, domain=module-scopes);
+let exact-uses = select l.id as id, l.name as name, l.variant as variant from use-scopes as l join source-files as r on l.related = r.id;
+let variant-values = select id, variant as leaf from exact-uses;
+let enum-values = select id, name as leaf from exact-uses;
+let imported-values = union(left=variant-values, right=enum-values);
+let resolved-enums = select l.occurrence as ty, r.binding as binding, r.name as leaf from "resolves" as l join imported-enums as r on l.definition = r.import;
+let resolved-paths = select r.child as id, l.binding as binding, l.leaf as leaf from resolved-enums as l join "syntax-child" as r on l.ty = r.parent;
+let bound-types-only = select l.id as id, l.leaf as leaf from resolved-paths as l join written-types as r on l.id = r.id and l.binding = r.target;
+let type-scopes = axis(from=bound-types-only, relation="syntax-child", direction=nearest-ancestor, domain=module-scopes);
+let enum-type-paths = select l.id as id, l.leaf as leaf from type-scopes as l join source-files as r on l.related = r.id;
+let non-suffix = antijoin(left=enum-type-paths, right=named, left-on=["id"], right-on=["id"]);
+let hidden-types = axis(from=non-suffix, relation="syntax-child", direction=ancestor, domain=glob-scopes);
+let imported-types-only = antijoin(left=non-suffix, right=hidden-types, left-on=["id"], right-on=["id"]);
+let local-data = union(left=imported-values, right=imported-types-only);
+let findings = antijoin(left=violations, right=local-data, left-on=["id","leaf"], right-on=["id","leaf"]);
 emit findings subject "file" key("span");
 '''
 
@@ -1038,4 +1113,198 @@ then.findings = [
   { path = "crates/client/src/service.rs", line = 6 },
   { path = "crates/client/src/service.rs", line = 7 },
   { path = "crates/client/src/service.rs", line = 10 },
+]
+
+[[scenarios]]
+id = "imported-local-enums"
+scenario = "A library declares the module tree on both sides of a grouped import. Its own enum and exact variants are data, including through explicit aliases."
+given.files.'crates/provider/src/service.rs' = 'impl ReadPort for Stream {}'
+given.files.'crates/client/src/lib.rs' = 'mod group;'
+given.files.'crates/client/src/group.rs' = 'mod values; mod actions; mod service;'
+given.files.'crates/client/src/group/actions.rs' = 'mod worker;'
+given.files.'crates/client/src/group/values.rs' = '''
+pub enum Event { Stream(u32), Terminal }
+pub enum Stream { Open, Closed }
+'''
+given.files.'crates/client/src/group/actions/worker.rs' = '''
+use super::super::values::{Event, Stream as Data};
+fn issue(input: Data) -> Data {
+    let _ = Event::Stream(1);
+    Data::Open
+}
+'''
+given.files.'crates/client/src/group/service.rs' = '''
+use crate::group::values::Event as Choice;
+use super::values::Stream;
+struct Status { value: Stream }
+fn close() -> Stream {
+    let _ = Choice::Stream(2);
+    Stream::Closed
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "imported-enum-boundaries"
+scenario = "The local enum proves neither another type's selections nor other methods, lexical shadows, unresolved variants, nested modules, or an external role imported under an alias."
+given.files.'crates/provider/src/service.rs' = 'impl ReadPort for Stream {}'
+given.files.'crates/client/src/lib.rs' = 'mod values; mod service;'
+given.files.'crates/client/src/values.rs' = '''
+pub enum Event { Stream }
+pub enum Stream { Ready }
+pub enum Other { Unknown }
+'''
+given.files.'crates/client/src/service.rs' = '''
+use crate::values::{Event, Stream, Other};
+use outside::Stream as Provider;
+fn run() {
+    let _ = Stream::new();
+    let _ = Other::Stream;
+    let _ = other::Event::Stream;
+    let _ = Provider::new();
+    let _ = other::Stream::Ready;
+    { struct Event; let _ = Event::Stream; }
+    { use another::*; let _ = Stream::Ready; }
+    let _ = Event::Stream;
+}
+fn instantiate<Event: Provides>() { let _ = Event::Stream; }
+mod nested { fn run() { let _ = Event::Stream; } }
+'''
+then.findings = [
+  { path = "crates/client/src/service.rs", line = 4 },
+  { path = "crates/client/src/service.rs", line = 5 },
+  { path = "crates/client/src/service.rs", line = 6 },
+  { path = "crates/client/src/service.rs", line = 7 },
+  { path = "crates/client/src/service.rs", line = 8 },
+  { path = "crates/client/src/service.rs", line = 9 },
+  { path = "crates/client/src/service.rs", line = 10 },
+  { path = "crates/client/src/service.rs", line = 13 },
+  { path = "crates/client/src/service.rs", line = 14 },
+]
+
+[[scenarios]]
+id = "untrusted-enum-imports"
+scenario = "Every link must be unconditional and unique. Gates, duplicate import bindings, unknown module tails and concrete enum owners remain visible."
+given.files.'crates/provider/src/service.rs' = 'impl ReadPort for Stream {}'
+given.files.'crates/client/src/lib.rs' = '''
+mod service;
+mod data;
+#[cfg(test)] mod gated;
+#[cfg_attr(target_os = "linux", allow(dead_code))] mod changed;
+mod nested;
+'''
+given.files.'crates/client/src/data.rs' = '''
+pub enum Event { Stream }
+pub enum Conditional { #[cfg(test)] Stream }
+pub enum Device { Stream }
+impl DevicePort for Device {}
+'''
+given.files.'crates/client/src/gated.rs' = 'pub enum Event { Stream }'
+given.files.'crates/client/src/changed.rs' = 'pub enum Event { Stream }'
+given.files.'crates/client/src/nested.rs' = '#![cfg(test)] mod more;'
+given.files.'crates/client/src/nested/more.rs' = 'pub enum Event { Stream }'
+given.files.'crates/client/src/service.rs' = '''
+use crate::gated::Event as Guarded;
+use crate::changed::Event as Redirect;
+use crate::nested::more::Event as Nested;
+use crate::data::Event as Ambiguous;
+use external::Event as Ambiguous;
+#[cfg(test)] use crate::data::Event as Optional;
+use crate::data::other::Event as Missing;
+use crate::data::{Conditional, Device};
+fn run() {
+    let _ = Guarded::Stream;
+    let _ = Redirect::Stream;
+    let _ = Nested::Stream;
+    let _ = Ambiguous::Stream;
+    let _ = Optional::Stream;
+    let _ = Missing::Stream;
+    let _ = Conditional::Stream;
+    let _ = Device::Stream;
+}
+'''
+then.findings = [
+  { path = "crates/client/src/service.rs", line = 10 },
+  { path = "crates/client/src/service.rs", line = 11 },
+  { path = "crates/client/src/service.rs", line = 12 },
+  { path = "crates/client/src/service.rs", line = 13 },
+  { path = "crates/client/src/service.rs", line = 14 },
+  { path = "crates/client/src/service.rs", line = 15 },
+  { path = "crates/client/src/service.rs", line = 16 },
+  { path = "crates/client/src/service.rs", line = 17 },
+]
+
+[[scenarios]]
+id = "ambiguous-local-enums"
+scenario = "A module with two possible file layouts, repeated declarations, and a concrete role in the importing package cannot prove a passive local enum."
+given.files.'crates/provider/src/service.rs' = 'impl ReadPort for Stream {}'
+given.files.'crates/client/src/lib.rs' = 'mod types; mod fork; mod service;'
+given.files.'crates/client/src/types.rs' = '''
+pub enum Duplicate { Stream }
+pub struct Duplicate;
+pub enum Stream { Ready }
+impl RunPort for Stream {}
+'''
+given.files.'crates/client/src/fork.rs' = 'pub enum Event { Stream }'
+given.files.'crates/client/src/fork/mod.rs' = 'pub struct Event;'
+given.files.'crates/client/src/service.rs' = '''
+use super::types::{Stream, Duplicate};
+use super::fork::Event;
+fn read(input: Stream) {
+    let _ = Duplicate::Stream;
+    let _ = Event::Stream;
+    let _ = Stream::Ready;
+}
+'''
+then.findings = [
+  { path = "crates/client/src/service.rs", line = 3 },
+  { path = "crates/client/src/service.rs", line = 4 },
+  { path = "crates/client/src/service.rs", line = 5 },
+  { path = "crates/client/src/service.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "imports-must-bind-at-the-use"
+scenario = "The declaration that resolves in the surrounding module does not prove a nested module, a replacement import, or a wildcard shadow."
+given.files.'crates/provider/src/service.rs' = 'impl ReadPort for Stream {}'
+given.files.'crates/client/src/lib.rs' = 'mod types; mod service;'
+given.files.'crates/client/src/types.rs' = 'pub enum Stream { Ready }'
+given.files.'crates/client/src/service.rs' = '''
+use super::types::Stream;
+mod nested { fn read(input: Stream) {} }
+fn run() {
+    { use elsewhere::*; let _: Stream = input; }
+    { use elsewhere::*; let _ = Stream::Ready; }
+}
+fn unrelated(input: elsewhere::Stream) {}
+fn other() { let _ = Stream::create(); }
+'''
+then.findings = [
+  { path = "crates/client/src/service.rs", line = 2 },
+  { path = "crates/client/src/service.rs", line = 4 },
+  { path = "crates/client/src/service.rs", line = 5 },
+  { path = "crates/client/src/service.rs", line = 7 },
+  { path = "crates/client/src/service.rs", line = 8 },
+]
+
+[[scenarios]]
+id = "redirected-import-sites"
+scenario = "Do not infer a unique crate-relative owner when a file can be included under an alternate module or another crate root."
+given.files.'crates/provider/src/service.rs' = 'impl ReadPort for Stream {}'
+given.files.'crates/client/src/lib.rs' = 'mod data; mod service; #[path = "service.rs"] mod reused;'
+given.files.'crates/client/src/data.rs' = 'pub enum Event { Stream }'
+given.files.'crates/client/src/service.rs' = '''
+use crate::data::Event;
+fn read() { let _ = Event::Stream; }
+'''
+given.files.'crates/tool/src/lib.rs' = 'mod data; mod service;'
+given.files.'crates/tool/src/main.rs' = 'mod service;'
+given.files.'crates/tool/src/data.rs' = 'pub enum Event { Stream }'
+given.files.'crates/tool/src/service.rs' = '''
+use crate::data::Event;
+fn read() { let _ = Event::Stream; }
+'''
+then.findings = [
+  { path = "crates/client/src/service.rs", line = 2 },
+  { path = "crates/tool/src/service.rs", line = 2 },
 ]

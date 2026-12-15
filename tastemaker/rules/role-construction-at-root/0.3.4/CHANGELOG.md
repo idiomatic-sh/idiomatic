@@ -1,3 +1,7 @@
+## 0.3.4
+
+Distinguish explicitly imported local enum types and their declared variants from namesake roles in other crates. Require a unique library module path and preserve checks on constructors and ambiguous bindings.
+
 ## 0.3.3
 
 Keep scoped type parameters and verified same-file enum variants distinct from concrete roles with the same name. Require lexical evidence for local imports and leave cross-file enum paths unresolved.

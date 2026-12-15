@@ -1,3 +1,7 @@
+## 0.3.23
+
+Verify local enum ownership before attributing an unrelated variant to a concrete role.
+
 ## 0.3.22
 
 Resolve local Rust module imports before classifying calls to a client library. Keep external aliases and ambiguous imports visible.
