@@ -11,9 +11,9 @@ use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
 
 use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::CellWord;
-use ryo_table::table::types::ColumnNumber;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::RowCount;
 use ryo_table::table::types::RowNumber;

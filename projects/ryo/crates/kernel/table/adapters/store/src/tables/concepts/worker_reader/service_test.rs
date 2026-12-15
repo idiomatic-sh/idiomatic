@@ -6,9 +6,9 @@ use instrumentation::Off;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::CellWord;
-use ryo_table::table::types::ColumnNumber;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::Half;
 use ryo_table::table::types::RowCount;
@@ -402,7 +402,7 @@ fn check<C>(
     reader.matching(0.into(), 7_u64.into(), &mut found);
     assert_eq!(found, expected);
     assert_eq!(
-        reader.rows_of(0.into(), 7_u64.into()),
+        service.open(&table).rows_of(0.into(), 7_u64.into()),
         MatchedRows(&expected)
     );
     assert_eq!(

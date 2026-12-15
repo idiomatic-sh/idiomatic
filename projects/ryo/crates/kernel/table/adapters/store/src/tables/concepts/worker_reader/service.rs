@@ -24,9 +24,9 @@ use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 
 use ryo_table::stored_read::interface::StoredReadServicePort;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::CellWord;
-use ryo_table::table::types::ColumnNumber;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::KeyReach;
 use ryo_table::table::types::MatchedRows;

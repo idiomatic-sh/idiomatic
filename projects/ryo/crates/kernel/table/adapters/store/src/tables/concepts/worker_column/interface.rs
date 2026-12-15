@@ -1,9 +1,9 @@
 //! Operations for worker column.
 use super::types::{ColumnCache, ColumnCursor};
 
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::CellWord;
-use ryo_table::table::types::ColumnNumber;
 use ryo_table::table::types::RowNumber;
 use ryo_table::table::types::WordMap;
 

@@ -16,10 +16,10 @@ use crate::tables::types::StorePoint;
 use instrumentation::Instruments;
 use ryo_table::row_key::interface::RowKeyServicePort;
 
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::CellWord;
-use ryo_table::table::types::ColumnNumber;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::RowCount;
 use ryo_table::table::types::RowNumber;

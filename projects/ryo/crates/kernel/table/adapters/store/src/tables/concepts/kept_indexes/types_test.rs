@@ -2,7 +2,7 @@
 
 use super::types::KeptIndexes;
 use ryo_table::row_lookup::types::IndexKey;
-use ryo_table::table::types::ColumnNumber;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::Count;
 use std::cell::OnceCell;
 

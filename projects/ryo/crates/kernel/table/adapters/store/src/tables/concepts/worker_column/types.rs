@@ -2,8 +2,8 @@
 
 use crate::tables::concepts::packed_words::types::Words;
 use crate::tables::concepts::worker_room::types::PieceBlock;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellWord;
-use ryo_table::table::types::ColumnNumber;
 use ryo_table::table::types::RowCount;
 use ryo_table::table::types::RowNumber;
 use ryo_table::table::types::WordMap;

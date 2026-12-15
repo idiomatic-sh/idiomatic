@@ -3,7 +3,7 @@ use super::types::DistinctKeys;
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use crate::tables::concepts::worker_table::types::TableStorage;
 
-use ryo_table::table::types::ColumnNumber;
+use ryo_table::table::schema::ColumnNumber;
 
 /// Group rows by their cell values and retain first occurrences.
 pub(crate) trait DistinctServicePort<C: WorkerTableServicePort> {

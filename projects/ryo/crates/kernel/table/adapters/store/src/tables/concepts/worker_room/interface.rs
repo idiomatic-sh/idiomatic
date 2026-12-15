@@ -4,9 +4,9 @@ use crate::tables::concepts::packed_table::types::{PackedId, PackedTable};
 use crate::tables::concepts::packed_words::types::WordsId;
 use crate::tables::types::StorePoint;
 
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
-use ryo_table::table::types::ColumnNumber;
 use ryo_table::table::types::MatchedRows;
 use ryo_table::table::types::RowCount;
 use ryo_table::table::types::RowNumber;

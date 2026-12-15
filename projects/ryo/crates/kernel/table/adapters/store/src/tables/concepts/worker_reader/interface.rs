@@ -1,6 +1,6 @@
 //! Borrowed worker and provider reads.
 use crate::tables::concepts::worker_table::types::FilledInner;
-use ryo_table::table::types::{CellWord, ColumnNumber};
+use ryo_table::table::{schema::ColumnNumber, types::CellWord};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
 

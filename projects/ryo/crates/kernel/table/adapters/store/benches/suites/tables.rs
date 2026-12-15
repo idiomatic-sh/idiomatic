@@ -25,10 +25,10 @@ use ryo_table::tables::interface::TablesServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 use ryo_table::pack_tables::interface::PackTablesServicePort;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::CellWord;
-use ryo_table::table::types::ColumnNumber;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::PackedColumn;
 use ryo_table::table::types::RowCount;

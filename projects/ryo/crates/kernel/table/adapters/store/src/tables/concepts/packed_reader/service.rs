@@ -6,7 +6,10 @@ use crate::tables::constants::NULL_WORD;
 use crate::tables::types::StorePoint;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort;
-use ryo_table::table::types::{CellKind, CellWord, ColumnNumber, Count, RowCount, RowNumber};
+use ryo_table::table::{
+    schema::ColumnNumber,
+    types::{CellKind, CellWord, Count, RowCount, RowNumber},
+};
 
 /// Keeps the canonical shape and encoded column handles alive.
 pub(super) struct PackedReaderService {

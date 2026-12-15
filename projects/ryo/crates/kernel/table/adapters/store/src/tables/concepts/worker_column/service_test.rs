@@ -5,9 +5,9 @@ use crate::tables::constants::NULL_WORD;
 use crate::tables::types_test::test_node;
 use instrumentation::Off;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::CellWord;
-use ryo_table::table::types::ColumnNumber;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::RowNumber;
 

@@ -8,9 +8,9 @@ use crate::tables::constants::NULL_WORD;
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
 
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::CellWord;
-use ryo_table::table::types::ColumnNumber;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::PackedColumn;
 use ryo_table::table::types::RowCount;
@@ -27,6 +27,7 @@ use std::sync::Arc;
 fn empty_packed_and_piece_block_share_canonical_allocations() {
     let room = Rc::new(WorkerRoom::default());
     let rooms = crate::tables::concepts::worker_room::factory::new(Rc::clone(&room), Off);
+    assert_eq!(rooms.share_room().room_id, room.room_id);
     let decl = test_shape(&[("v", CellKind::Number)]);
     let e1 = rooms.empty_packed(&decl);
     let e2 = rooms.empty_packed(&decl);
@@ -220,6 +221,7 @@ fn piece_rows_of_matches_every_encoding() {
 
     let room = Rc::new(WorkerRoom::default());
     let rooms = crate::tables::concepts::worker_room::factory::new(Rc::clone(&room), Off);
+    assert_eq!(rooms.share_room().room_id, room.room_id);
     let block = rooms.piece_block(&packed);
     assert_eq!(
         rooms
@@ -234,10 +236,7 @@ use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
 #[test]
 fn room_scopes_stamps_and_per_piece_offsets() {
     let probe = crate::tables::types_test::SpanProbe::default();
-    let room = Rc::new(WorkerRoom::default());
-    let service = super::factory::new(Rc::clone(&room), probe.clone());
-    assert_eq!(service.share_room().room_id, room.room_id);
-    check(&service, &probe);
+    check(&super::factory::new(Rc::default(), probe.clone()), &probe);
 }
 fn check(
     service: &impl super::interface::WorkerRoomServicePort<Start = instrumentation::PointName>,

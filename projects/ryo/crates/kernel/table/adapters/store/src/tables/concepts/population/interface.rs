@@ -3,9 +3,9 @@ use super::types::{MaterializedTable, PieceSelection, Population};
 use crate::tables::concepts::packed_table::types::PackedTable;
 
 use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
-use ryo_table::table::types::ColumnNumber;
 use ryo_table::table::types::{KeyReach, PopulationEquality, RowNumber};
 
 /// Route lookups over a collection of packed files.

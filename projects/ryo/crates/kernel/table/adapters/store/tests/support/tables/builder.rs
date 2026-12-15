@@ -3,10 +3,10 @@ use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayError};
 
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::errors::TableError;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::CellWord;
-use ryo_table::table::types::ColumnNumber;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::PackedColumn;
 use ryo_table::table::types::RowCount;
