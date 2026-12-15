@@ -343,6 +343,35 @@ fn compute_node_profile(
     }
 }
 
+impl<K, I, Words, C: CatalogServicePort> PrepareService<K, I, Words, C> {
+    /// Only known file-local catalog rows, trees and clean producers qualify.
+    fn file_local_inputs(
+        &self,
+        scope: StepScope,
+        inputs: &[PlanInput<'_>],
+        graph: &PreparedProgram,
+    ) -> bool {
+        scope == StepScope::PerFile
+            && !inputs.is_empty()
+            && inputs.iter().all(|input| match input {
+                PlanInput::Tree(_) => true,
+                PlanInput::Catalog { relation, .. } => {
+                    self.catalog.scope_of(*relation) == RowScope::File
+                }
+                PlanInput::Node(id) => graph
+                    .as_ref()
+                    .nodes
+                    .get(demands::plan_index(*id).0)
+                    .is_some_and(|up| up.profile.file_domain == FileDomain::SingleFileClean),
+                PlanInput::Relation(_)
+                | PlanInput::Frontier(_)
+                | PlanInput::Hosted(_)
+                | PlanInput::Supplied(_)
+                | PlanInput::Observation(_) => false,
+            })
+    }
+}
+
 impl<K, I, Words, C> BindingServicePort for PrepareService<K, I, Words, C>
 where
     C: CatalogServicePort,
@@ -401,26 +430,7 @@ where
                     };
                     let summary =
                         self.describe(node.call, &source_shapes, &output, node.scope, symbols);
-                    let is_clean = node.scope == StepScope::PerFile
-                        && !node.inputs.0.is_empty()
-                        && node.inputs.0.iter().all(|input| match input {
-                            PlanInput::Tree(_) => true,
-                            PlanInput::Catalog { relation, .. } => {
-                                self.catalog.scope_of(*relation) == RowScope::File
-                            }
-                            PlanInput::Node(id) => graph
-                                .as_ref()
-                                .nodes
-                                .get(demands::plan_index(*id).0)
-                                .is_some_and(|up| {
-                                    up.profile.file_domain == FileDomain::SingleFileClean
-                                }),
-                            PlanInput::Relation(_)
-                            | PlanInput::Frontier(_)
-                            | PlanInput::Hosted(_)
-                            | PlanInput::Supplied(_)
-                            | PlanInput::Observation(_) => false,
-                        });
+                    let is_clean = self.file_local_inputs(node.scope, node.inputs.0, &graph);
                     let profile = compute_node_profile(
                         node.call,
                         node.inputs.0,

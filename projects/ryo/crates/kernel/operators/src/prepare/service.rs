@@ -405,8 +405,8 @@ impl<
     pub fn new(kernels: K, dictionaries: Words, catalog: C, instruments: I) -> Self {
         Self {
             kernels,
-            dictionaries,
             catalog,
+            dictionaries,
             instruments,
         }
     }

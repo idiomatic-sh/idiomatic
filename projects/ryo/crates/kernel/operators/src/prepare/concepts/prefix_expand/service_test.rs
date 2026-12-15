@@ -123,7 +123,7 @@ fn register_distinct_kind_filters() {
     let service = PrepareService::new(
         crate::test_worker::kernels(words.clone(), kit),
         words,
-        ryo_relations::factory::new(kit.clone()),
+        ryo_relations::factory::new(kit),
         kit,
     );
     check(&super::factory::new(
