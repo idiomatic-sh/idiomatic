@@ -2,7 +2,6 @@
 use divan::Bencher;
 use instrumentation::Off;
 use ryo_operators::{Compare as _, CompareService, Function, compare::service::holds};
-use ryo_symbols::intern::interface::InternServicePort as _;
 use std::hint::black_box;
 
 /// Construct a scalar comparison service with instrumentation off.
@@ -172,7 +171,6 @@ impl<I: Instruments> ReplayCase<I> for CompareReplay {
 use crate::{builder, fixtures::err, tables::TestTable};
 use ryo_operators as op;
 use ryo_replay::{ComponentKit, RecordingKit, Suite};
-use ryo_symbols::intern::interface::InternServicePort as _;
 use std::{marker::PhantomData, path::Path};
 
 /// Typed selection shared by the capture, oracle and production caller.
@@ -408,6 +406,7 @@ macro_rules! scalar_case {
         $suite.run::<PredicateReplay<$case>>($manifest)
     };
 }
+/// Declare scalar replays and register their workload directories.
 macro_rules! scalar_cases {
     ($($case:ident($variant:ident, $directory:ident, $action:ident)),+ $(,)?) => {
         $(struct $variant;

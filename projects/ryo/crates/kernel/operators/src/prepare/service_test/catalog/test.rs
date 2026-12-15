@@ -189,15 +189,12 @@ fn a_bad_admitted_select_preserves_its_own_step_and_authored_sources_without_any
     for (rule, node) in [(0, good_node), (1, bad_node), (2, child)] {
         service::emit(&mut logical, rule.into(), node, 0.into());
     }
-    let mut words = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
-    let plan = service::PrepareService::new(
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        ryo_symbols::factory::new(Off),
-        Off,
-    )
-    .prepare(&logical, &[], &mut words)
-    .unwrap();
+    let symbols = ryo_symbols::factory::new(Off);
+    let mut words = symbols.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let kernels = test_worker::kernels(symbols.clone(), Off);
+    let plan = service::PrepareService::new(kernels, symbols, Off)
+        .prepare(&logical, &[], &mut words)
+        .unwrap();
     original_rule_faults(&plan);
 }
 

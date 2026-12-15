@@ -2,7 +2,6 @@
 use crate::tables::{Store, TestTable};
 use instrumentation::Instruments;
 use ryo_operators::{self as ops, PlanInputs, Prepare as _, Resources, Run as _};
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellWord, Shape};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 
@@ -171,7 +170,6 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> ops::RenderRows
         requests: impl Iterator<Item = ops::RenderRequest<'a>>,
         mut each: impl FnMut(ops::RenderOutcome) -> Result<(), ops::OperatorFault>,
     ) -> Result<(), ops::OperatorFault> {
-        use ryo_symbols::intern::interface::InternServicePort as _;
         for request in requests {
             let text = self
                 .rendered

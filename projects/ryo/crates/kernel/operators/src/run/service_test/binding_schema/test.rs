@@ -6,7 +6,6 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _};
 const BINDINGS: &str = "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/binding_schema/test.rs";
 

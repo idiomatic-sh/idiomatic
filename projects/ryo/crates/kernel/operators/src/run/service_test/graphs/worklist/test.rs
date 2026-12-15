@@ -6,7 +6,6 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 use serde::Deserialize;
 const SOURCE: &str =
@@ -65,8 +64,7 @@ fn declaration(keyed: bool) -> OperatorCall {
 }
 fn execute(case: &Case, guarded: bool) -> Result<Vec<Vec<u64>>, OperatorFault> {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let mut dict = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let ids: Vec<_> = case
         .words
         .iter()

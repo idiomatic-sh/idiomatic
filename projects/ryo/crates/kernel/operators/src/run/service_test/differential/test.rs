@@ -26,9 +26,6 @@ use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::{
-    intern::interface::InternServicePort as _, lookup::interface::LookupServicePort as _,
-};
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 use std::cmp::Ordering;
@@ -1361,8 +1358,7 @@ fn run_real_plan(
 /// Build a fresh dictionary pre-interned with `VOCAB`.
 fn base_dictionary() -> (ryo_symbols::intern::types::Dictionary, Vec<u64>) {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let mut dict = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let ids = VOCAB
         .iter()
         .map(|text| {

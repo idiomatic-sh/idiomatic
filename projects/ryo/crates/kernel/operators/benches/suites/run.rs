@@ -1,6 +1,5 @@
 //! Construct a worker driver with its installed kernel and stop services.
 use instrumentation::Off;
-use ryo_symbols::intern::interface::InternServicePort as _;
 /// Construct the complete file worker driver.
 pub(crate) fn run_new(bencher: divan::Bencher<'_, '_>, size: u32) {
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
@@ -288,10 +287,9 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, T: WorkerCase>
         capture: &Capture,
         kit: (ryo_replay::RecordingKit, Words),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries) = kit;
         use fixtures::err;
         use op::OperatorCatalog as _;
-        use ryo_symbols::intern::interface::InternServicePort as _;
+        let (kit, dictionaries) = kit;
         if capture.operation_count(T::OPERATION)? != 1 {
             return Err(err("expected one historical worker invocation"));
         }
@@ -585,9 +583,9 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort>
         capture: &Capture,
         kit: (ryo_replay::RecordingKit, Words),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries) = kit;
         use ryo_table::{CellKind, Shape, ShapeColumn};
         use ryo_tree::TreeWrite as _;
+        let (kit, dictionaries) = kit;
         if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit,(ryo_replay::RecordingKit,Words)>>::OPERATION)? != 1 {
             return Err(fixtures::err("expected one native projection"));
         }
@@ -680,11 +678,10 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, const STOP: bool>
         capture: &Capture,
         kit: (ryo_replay::RecordingKit, Words),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries) = kit;
         use fixtures::err;
-        use ryo_symbols::intern::interface::InternServicePort as _;
         use ryo_table::{CellKind, Shape, ShapeColumn};
         use ryo_tree::TreeWrite as _;
+        let (kit, dictionaries) = kit;
         if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit,(ryo_replay::RecordingKit,Words)>>::OPERATION)? != 1 {
             return Err(err("expected one native kind scan"));
         }
@@ -807,8 +804,8 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, const RESTRICT: b
         capture: &Capture,
         kit: (ryo_replay::RecordingKit, Words),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries) = kit;
         use fixtures::{err, partition_work, validate_oracle};
+        let (kit, dictionaries) = kit;
         if capture.operation_count(<Self as ReplayCase<ryo_replay::RecordingKit,(ryo_replay::RecordingKit,Words)>>::OPERATION)? != 1 {
             return Err(err("expected a single partition probe"));
         }

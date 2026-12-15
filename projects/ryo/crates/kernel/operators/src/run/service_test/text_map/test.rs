@@ -5,7 +5,6 @@ use crate::test_worker::{self, Work};
 use crate::{NodeTable, OperatorCall, OperatorFault, OptionalColumn, PlanInput, Resources as _};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 const ORIGINAL: &str =
@@ -60,8 +59,7 @@ fn work(
     })
     .to_vec()
     .into();
-    let mut dict = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     for spelling in ORIGINAL_WORDS {
         let _id = fixture_words.intern(&mut dict, spelling.as_bytes().into());
     }

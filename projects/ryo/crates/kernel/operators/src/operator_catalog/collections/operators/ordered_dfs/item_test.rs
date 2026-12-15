@@ -7,10 +7,7 @@ use crate::operator_catalog::collections::operators::interface::OperatorsItem as
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::test_tables::{TestTable, TestWriter};
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::{
-    intern::interface::InternServicePort as _,
-    lookup::{interface::LookupServicePort as _, types::TextLookup},
-};
+use ryo_symbols::lookup::{interface::LookupServicePort as _, types::TextLookup};
 use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
 
 const DFS: &str = "crates/ryo/crates/derived/src/domain/dfs/service_test.rs";
@@ -129,8 +126,7 @@ fn domain_physical_plan_collections_kernels_ordered_walk_item_test_succeeds() {
         &Ok(false),
         &crate::test_dispatch::union_entered("operators.kernel.ordered-dfs"),
     );
-    let mut dict = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let made = fixture_words.intern(&mut dict, b"made".as_slice().into());
     // The original Name was resolved through its bytes, independently of the made symbol.
     let name_bytes = [b"ma".as_slice(), b"de".as_slice()].concat();

@@ -5,7 +5,6 @@ use crate::test_operations::workload;
 use crate::test_worker::execute;
 use crate::{NodeTable, OperatorName};
 use instrumentation::Off;
-use ryo_symbols::intern::interface::InternServicePort as _;
 
 #[test]
 fn runs_unary_kernels_end_to_end() {

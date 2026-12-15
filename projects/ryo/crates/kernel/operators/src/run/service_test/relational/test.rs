@@ -5,7 +5,6 @@ use crate::test_tables::TestTable;
 use crate::test_worker as builder;
 use crate::{NodeTable, OperatorCall, PlanInput};
 use instrumentation::Off;
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 #[derive(Clone, Copy)]
@@ -146,9 +145,9 @@ use crate::test_streams::relational;
 fn succeeds() -> Result<(), crate::OperatorFault> {
     use crate::test_streams::{equals, join, node, project, relation};
     use ryo_symbols::intern::interface::InternServicePort as _;
+
     let fixture_words = ryo_symbols::factory::new(Off);
-    let mut symbols = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut symbols = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let [r1, r2, alpha, beta] = ["r1", "r2", "a", "b"].map(|name| {
         u64::from(u32::from(
             fixture_words.intern(&mut symbols, name.as_bytes().into()),

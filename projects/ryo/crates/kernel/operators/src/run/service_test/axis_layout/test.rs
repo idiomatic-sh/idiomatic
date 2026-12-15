@@ -11,7 +11,6 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/axis_layout/test.rs";
@@ -68,8 +67,8 @@ fn prepared(
         })
         .to_vec(),
     );
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary =
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let field = u64::from(u32::from(
         fixture_words.intern(&mut dictionary, b"f".as_slice().into()),
     ));

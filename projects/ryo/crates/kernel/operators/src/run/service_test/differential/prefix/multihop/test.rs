@@ -37,11 +37,8 @@ use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::{
-    intern::{interface::InternServicePort as _, types::Dictionary},
-    lookup::{
-        interface::LookupServicePort as _,
-        types::{FrozenDictionary, TextBytes},
-    },
+    intern::types::Dictionary,
+    lookup::types::{FrozenDictionary, TextBytes},
 };
 use ryo_table::{CellKind, CellWord, ColumnName, ColumnNumber, Count, Offset, Shape, ShapeColumn};
 use ryo_tree::{EmbeddedMapping, EmbeddedText, FileTree, TreeWrite as _};
@@ -1144,7 +1141,7 @@ fn shield_a_multihop_prefix_differential_oracle_300_plans() {
     ];
 
     for case_idx in 0..300_usize {
-        let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+        let mut dict = fixture_words.layer(&FrozenDictionary::default());
         let (kv, fv) = (
             intern_vocab(&mut dict, &KINDS),
             intern_vocab(&mut dict, &FIELDS),
@@ -1180,10 +1177,7 @@ fn shield_a_multihop_prefix_differential_oracle_300_plans() {
             "case {case_idx} failed to compile any prefix matcher"
         );
         total_compiled += usize::from(compiled_matcher_count(&program));
-        let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-            &ryo_symbols::factory::new(Off),
-            dict,
-        );
+        let frozen = fixture_words.freeze(dict);
         let out = assert_multihop_parity(&MultiParityRun {
             program: &program,
             root,
@@ -1230,11 +1224,9 @@ fn build_two_ident_call_tree(second_end: u32) -> FileTree<Off> {
 #[test]
 fn multihop_root_self_parenting_and_no_field_exact_parity() {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let (kv, fv) = (
-        intern_vocab(&mut dict, &KINDS),
-        intern_vocab(&mut dict, &FIELDS),
-    );
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
+    let kv = intern_vocab(&mut dict, &KINDS);
+    let fv = intern_vocab(&mut dict, &FIELDS);
     let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
     let _empty_sym = fixture_words.intern(&mut dict, [].as_slice().into());
     let text_kinds = [TextCarriage::Omitted; 7];
@@ -1305,10 +1297,7 @@ fn multihop_root_self_parenting_and_no_field_exact_parity() {
     for root in [root_parent, no_field_node] {
         assert_prefix_bound(&program, root);
     }
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = fixture_words.freeze(dict);
 
     let root_rows = assert_multihop_parity(&MultiParityRun {
         program: &program,
@@ -1400,10 +1389,8 @@ fn build_call_eval_tree(extra_bad_end: Option<u32>) -> FileTree<Off> {
 #[test]
 fn multihop_invalid_span_on_non_anchored_register_and_mixed_extents_preserve_parity() {
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let (kv, fv) = (
-        intern_vocab(&mut dict, &KINDS),
-        intern_vocab(&mut dict, &FIELDS),
-    );
+    let kv = intern_vocab(&mut dict, &KINDS);
+    let fv = intern_vocab(&mut dict, &FIELDS);
     let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
     let source = b"eval".to_vec();
     let tree = build_call_eval_tree(Some(99));
@@ -1448,10 +1435,7 @@ fn multihop_invalid_span_on_non_anchored_register_and_mixed_extents_preserve_par
 
     let program = plan.prepare(&[joined], kind_words, &mut dict);
     assert_prefix_bound(&program, joined);
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     let outcome = run_own_parity(
         &program,
         joined,
@@ -1502,10 +1486,8 @@ fn multihop_invalid_span_on_non_anchored_register_and_mixed_extents_preserve_par
 #[test]
 fn multihop_probed_base_unification_seed_anchor_and_sibling_semijoin_parity() {
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let (kv, fv) = (
-        intern_vocab(&mut dict, &KINDS),
-        intern_vocab(&mut dict, &FIELDS),
-    );
+    let kv = intern_vocab(&mut dict, &KINDS);
+    let fv = intern_vocab(&mut dict, &FIELDS);
     let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
     let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
@@ -1572,10 +1554,7 @@ fn multihop_probed_base_unification_seed_anchor_and_sibling_semijoin_parity() {
             >= Count::from(2_usize),
         "expected both probed Base unification and sibling semijoin to compile"
     );
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     let tree = build_two_ident_call_tree(7);
     let run = |src: &[u8], tr: &FileTree<Off>| {
         run_own_parity(
@@ -1605,10 +1584,8 @@ fn multihop_probed_base_unification_seed_anchor_and_sibling_semijoin_parity() {
 #[test]
 fn multihop_unfiltered_direct_elements_text_partner_preserves_invalid_span() {
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let (kv, fv) = (
-        intern_vocab(&mut dict, &KINDS),
-        intern_vocab(&mut dict, &FIELDS),
-    );
+    let kv = intern_vocab(&mut dict, &KINDS);
+    let fv = intern_vocab(&mut dict, &FIELDS);
     let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
     let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
@@ -1662,10 +1639,7 @@ fn multihop_unfiltered_direct_elements_text_partner_preserves_invalid_span() {
             .is_some(),
         "expected unfiltered direct text partner root to be prefix-bound"
     );
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     let bad_outcome = run_own_parity(
         &program,
         with_text,
@@ -1716,10 +1690,8 @@ fn build_axis_oob_call_tree() -> FileTree<Off> {
 #[test]
 fn multihop_axis_domain_and_antijoin_rhs_under_later_filter_preserve_invalid_span() {
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let (kv, fv) = (
-        intern_vocab(&mut dict, &KINDS),
-        intern_vocab(&mut dict, &FIELDS),
-    );
+    let kv = intern_vocab(&mut dict, &KINDS);
+    let fv = intern_vocab(&mut dict, &FIELDS);
     let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
     let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
@@ -1788,10 +1760,7 @@ fn multihop_axis_domain_and_antijoin_rhs_under_later_filter_preserve_invalid_spa
             "expected filtered axis/antijoin root to be prefix-bound"
         );
     }
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     let tree = build_axis_oob_call_tree();
     let call_carries = [
         TextCarriage::Omitted,
@@ -1870,10 +1839,8 @@ fn assert_bound_and_call_oob_invalid_span(
 #[test]
 fn multihop_probed_kept_filter_preserves_rhs_invalid_span() {
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let (kv, fv) = (
-        intern_vocab(&mut dict, &KINDS),
-        intern_vocab(&mut dict, &FIELDS),
-    );
+    let kv = intern_vocab(&mut dict, &KINDS);
+    let fv = intern_vocab(&mut dict, &FIELDS);
     let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
     let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
@@ -1924,10 +1891,7 @@ fn multihop_probed_kept_filter_preserves_rhs_invalid_span() {
         vec![PlanInput::Node(idents), PlanInput::Node(call_parents)],
     );
     let program = plan.prepare(&[probed_kept_filter], kind_words, &mut dict);
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     assert_bound_and_call_oob_invalid_span(
         &program,
         probed_kept_filter,
@@ -1940,10 +1904,8 @@ fn multihop_probed_kept_filter_preserves_rhs_invalid_span() {
 #[test]
 fn multihop_probed_narrowing_unification_preserves_kept_invalid_span() {
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let (kv, fv) = (
-        intern_vocab(&mut dict, &KINDS),
-        intern_vocab(&mut dict, &FIELDS),
-    );
+    let kv = intern_vocab(&mut dict, &KINDS);
+    let fv = intern_vocab(&mut dict, &FIELDS);
     let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
     let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
@@ -1994,10 +1956,7 @@ fn multihop_probed_narrowing_unification_preserves_kept_invalid_span() {
         vec![PlanInput::Node(ident_or_call), PlanInput::Node(idents)],
     );
     let program = plan.prepare(&[probed_narrowed], kind_words, &mut dict);
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     assert_bound_and_call_oob_invalid_span(
         &program,
         probed_narrowed,
@@ -2010,10 +1969,8 @@ fn multihop_probed_narrowing_unification_preserves_kept_invalid_span() {
 #[test]
 fn multihop_probed_heavy_kept_light_probed_swapped_order_preserves_invalid_span() {
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let (kv, fv) = (
-        intern_vocab(&mut dict, &KINDS),
-        intern_vocab(&mut dict, &FIELDS),
-    );
+    let kv = intern_vocab(&mut dict, &KINDS);
+    let fv = intern_vocab(&mut dict, &FIELDS);
     let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
     let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
@@ -2073,10 +2030,7 @@ fn multihop_probed_heavy_kept_light_probed_swapped_order_preserves_invalid_span(
     );
     let program = plan.prepare(&[root], kind_words, &mut dict);
     assert_prefix_bound(&program, root);
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
 
     // Tree has `ident` and `block` as siblings (so `StopsService` does not short-circuit, yet
     // `heavy_axis` produces 0 rows) plus a `call` with OOB span (light probed faults first!).
@@ -2286,20 +2240,15 @@ fn wave_c3d_extend_and_union_parity() {
         ],
     );
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let (kv, fv) = (
-        intern_vocab(&mut dict, &KINDS),
-        intern_vocab(&mut dict, &FIELDS),
-    );
+    let kv = intern_vocab(&mut dict, &KINDS);
+    let fv = intern_vocab(&mut dict, &FIELDS);
     let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
     let program = plan.prepare(&[ext_calls, ext_union, anti_union], kind_words, &mut dict);
     assert_prefix_bound(&program, ext_calls);
     assert_prefix_bound(&program, union_node);
     assert_prefix_bound(&program, ext_union);
     assert_prefix_bound(&program, anti_union);
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     run_c3d_parity_trials(
         &program,
         &[ext_calls, ext_union, anti_union],
@@ -2367,19 +2316,14 @@ fn wave_c3d_child_count_group_count_parity() {
     let cnt_eq_1 = filter_cnt_eq(&mut plan, call_with_cnt, 1_i64);
     let cnt_eq_0 = filter_cnt_eq(&mut plan, call_with_cnt, 0_i64);
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let (kv, fv) = (
-        intern_vocab(&mut dict, &KINDS),
-        intern_vocab(&mut dict, &FIELDS),
-    );
+    let kv = intern_vocab(&mut dict, &KINDS);
+    let fv = intern_vocab(&mut dict, &FIELDS);
     let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
     let program = plan.prepare(&[call_with_cnt, cnt_eq_1, cnt_eq_0], kind_words, &mut dict);
     assert_prefix_bound(&program, call_with_cnt);
     assert_prefix_bound(&program, cnt_eq_1);
     assert_prefix_bound(&program, cnt_eq_0);
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     run_c3d_parity_trials(
         &program,
         &[call_with_cnt, cnt_eq_1, cnt_eq_0],
@@ -2469,18 +2413,13 @@ fn wave_c3d_six_reg_chain_and_source_matches_parity() {
         vec![PlanInput::Node(sm)],
     );
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let (kv, fv) = (
-        intern_vocab(&mut dict, &KINDS),
-        intern_vocab(&mut dict, &FIELDS),
-    );
+    let kv = intern_vocab(&mut dict, &KINDS);
+    let fv = intern_vocab(&mut dict, &FIELDS);
     let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
     let program = plan.prepare(&[cur, sm_distinct], kind_words, &mut dict);
     assert_prefix_bound(&program, cur);
     assert_prefix_bound(&program, sm_distinct);
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     run_c3d_parity_trials(
         &program,
         &[cur, sm_distinct],
@@ -2499,10 +2438,8 @@ fn wave_c3d_union_and_group_count_preserve_invalid_span_faults() {
     use crate::operator_catalog::types::UnionArguments;
 
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let (kv, fv) = (
-        intern_vocab(&mut dict, &KINDS),
-        intern_vocab(&mut dict, &FIELDS),
-    );
+    let kv = intern_vocab(&mut dict, &KINDS);
+    let fv = intern_vocab(&mut dict, &FIELDS);
     let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
     let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
@@ -2565,10 +2502,7 @@ fn wave_c3d_union_and_group_count_preserve_invalid_span_faults() {
         vec![PlanInput::Node(roots), PlanInput::Node(gc_fault)],
     );
     let program = plan.prepare(&[union_fault, block_gc_fault], kind_words, &mut dict);
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     assert_bound_and_call_oob_invalid_span(&program, union_fault, &frozen, kind_words, field_words);
     assert_bound_and_call_oob_invalid_span(
         &program,
@@ -2585,10 +2519,8 @@ fn wave_c3d_union_single_bag_branch_deduplicates() {
     use crate::operator_catalog::types::UnionArguments;
 
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let (kv, fv) = (
-        intern_vocab(&mut dict, &KINDS),
-        intern_vocab(&mut dict, &FIELDS),
-    );
+    let kv = intern_vocab(&mut dict, &KINDS);
+    let fv = intern_vocab(&mut dict, &FIELDS);
     let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
     let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
@@ -2615,10 +2547,7 @@ fn wave_c3d_union_single_bag_branch_deduplicates() {
     );
     let program = plan.prepare(&[union_node], kind_words, &mut dict);
     assert_prefix_bound(&program, union_node);
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     let tree = build_two_ident_call_tree(7);
     let instruments = instrumentation::recording::Recorder::default();
     let rows = assert_multihop_parity_with_instruments(
@@ -2682,10 +2611,8 @@ fn push_source_matches_step(
 #[test]
 fn wave_c3d_stacked_source_matches_different_regs_preserves_invalid_span() {
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let (kv, fv) = (
-        intern_vocab(&mut dict, &KINDS),
-        intern_vocab(&mut dict, &FIELDS),
-    );
+    let kv = intern_vocab(&mut dict, &KINDS);
+    let fv = intern_vocab(&mut dict, &FIELDS);
     let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
     let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
@@ -2752,10 +2679,7 @@ fn wave_c3d_stacked_source_matches_different_regs_preserves_invalid_span() {
     let sm2 = push_source_matches_step(&mut plan, sm1_out, "b_span", "never_matches");
     let sm2_out = push_proj(&mut plan, sm2, &["a_id"]);
     let program = plan.prepare(&[sm2_out], kind_words, &mut dict);
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     let mut tree = FileTreeFactory::new(Off).empty();
     let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));

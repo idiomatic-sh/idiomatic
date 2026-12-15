@@ -8,9 +8,6 @@ use crate::{
 };
 use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::{
-    intern::interface::InternServicePort as _, lookup::interface::LookupServicePort as _,
-};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 /// The first relation and a dependency on a prior node in the restored graph.
@@ -327,9 +324,10 @@ pub(crate) fn relational(
     input: &[(&str, &str)],
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     use ryo_symbols::intern::interface::InternServicePort as _;
+
     let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
-    let mut dictionary = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary =
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let mut identifier = |text: &str| {
         u64::from(u32::from(
             fixture_words.intern(&mut dictionary, text.as_bytes().into()),

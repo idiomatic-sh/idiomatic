@@ -6,7 +6,6 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 
 const SOURCE: &str =
@@ -28,8 +27,8 @@ fn match_spans(orders: &[u32], right_output: &str) -> Result<Vec<Vec<u64>>, Oper
             kind: CellKind::Span,
         },
     ]);
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary =
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let key = u64::from(u32::from(
         fixture_words.intern(&mut dictionary, b"k".as_slice().into()),
     ));

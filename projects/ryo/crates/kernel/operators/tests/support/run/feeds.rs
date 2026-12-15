@@ -6,7 +6,6 @@ use crate::test_worker::{self, Work};
 use crate::{OperatorCall as Call, PlanConstant, PlanInput};
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 type Steps = Vec<(Call, Vec<PlanInput<'static>>)>;
 fn name(value: &str) -> ColumnName {
@@ -246,8 +245,7 @@ pub(crate) fn prepared(
     recorder: Recorder,
 ) -> Work<Recorder, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
     let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
-    let mut dict = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let mut id = |word: &str| {
         u64::from(u32::from(
             fixture_words.intern(&mut dict, word.as_bytes().into()),

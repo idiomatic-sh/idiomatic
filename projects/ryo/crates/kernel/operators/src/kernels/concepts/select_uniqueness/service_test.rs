@@ -6,6 +6,7 @@ use crate::operator_catalog::collections::operators::select::types::Multiplicity
 use crate::test_operations::workload;
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::{CellKind, ColumnNumber, Shape, ShapeColumn};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 
@@ -154,12 +155,11 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once()
         PlanExpression, SelectArguments, SourceAlias,
     };
     use ryo_symbols::intern::interface::InternServicePort as _;
-    let fixture_words = ryo_symbols::factory::new(Off);
 
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let symbols = ryo_symbols::factory::new(Off);
+    let mut dictionary = symbols.layer(&FrozenDictionary::default());
     let path_word = u64::from(u32::from(
-        fixture_words.intern(&mut dictionary, b"xyz".as_slice().into()),
+        symbols.intern(&mut dictionary, "xyz".as_bytes().into()),
     ));
     let tree_shape = shape_of(&[("id", CellKind::Node), ("path", CellKind::Symbol)]);
     let cols = [ColumnNumber::from(0_u32), ColumnNumber::from(1_u32)];
@@ -385,8 +385,7 @@ fn build_group_min_pair_plan(
         },
     );
     preparing::emit(&mut logical, 0.into(), anti_id, 0.into());
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let prepare = PrepareService::new(kernels, ryo_symbols::factory::new(Off), Off);
     let plan = prepare.prepare(&logical, &[], &mut dictionary)?;

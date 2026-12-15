@@ -5,7 +5,6 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 /// Assert original input order as well as every added rank and step.
@@ -98,6 +97,7 @@ fn ranks_stably_by_signed_value_and_measures_change_in_position_order() -> Resul
 #[test]
 fn text_natural_and_folded_comparisons_retain_distinct_tie_rules() -> Result<(), OperatorFault> {
     use SortDirection::{Ascending, Descending};
+
     let fixture_words = ryo_symbols::factory::new(Off);
     for (mode, direction, expected) in [
         (OrderKind::Text, Ascending, [[2, 2], [0, 0], [3, 2], [1, 0]]),
@@ -117,8 +117,8 @@ fn text_natural_and_folded_comparisons_retain_distinct_tie_rules() -> Result<(),
             [[0, 2], [2, 2], [1, 0], [3, 2]],
         ),
     ] {
-        let mut dictionary = ryo_symbols::factory::new(Off)
-            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+        let mut dictionary =
+            fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
         let rows = ["a10", "A2", "a2", "a02"]
             .into_iter()
             .zip(0_u64..)

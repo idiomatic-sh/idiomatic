@@ -3,7 +3,6 @@
 mod recognition;
 use crate::test_tables::TestTable;
 use crate::{Comparator, TreeForm};
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 const TREE_PROBE: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/tree_probe/item_test.rs";
@@ -295,9 +294,10 @@ fn no_match_preserves_projection_and_grammar_refusals() {
 fn decoded_spelling_ids_include_unmatched_preceding_tree_rows() -> Result<(), crate::OperatorFault>
 {
     use ryo_symbols::intern::interface::InternServicePort as _;
+
     let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
-    let mut expected = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut expected =
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let _root = fixture_words.intern(&mut expected, b"".as_slice().into());
     let _discarded = fixture_words.intern(&mut expected, b"discarded".as_slice().into());
     let selected = u64::from(u32::from(
@@ -329,11 +329,10 @@ fn native_kind_bucket_scan_reads_only_matching_elements() {
     use crate::{PlanInput, TreeInput, test_worker as builder};
     use ryo_symbols::intern::interface::InternServicePort as _;
     use ryo_tree::TreeWrite as _;
-    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
 
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     let elem_shape = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
-    let mut dict = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let kind_words = ["root", "fn", "id", "call", "lit"]
         .iter()
         .map(|name| {
@@ -421,15 +420,14 @@ fn native_field_bucket_scan_reads_only_matching_edges() {
     use crate::{PlanInput, TreeInput, test_worker as builder};
     use ryo_symbols::intern::interface::InternServicePort as _;
     use ryo_tree::TreeWrite as _;
-    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
 
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     let edge_shape = shape(&[
         ("parent", CellKind::Node),
         ("child", CellKind::Node),
         ("field", CellKind::Symbol),
     ]);
-    let mut dict = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let field_words = ["", "body", "name"]
         .iter()
         .map(|name| {
@@ -509,10 +507,9 @@ fn native_keyed_projects_kind_and_field_under_multi_conjunct_predicate() {
     use crate::{PlanInput, TreeInput, test_worker as builder};
     use ryo_symbols::intern::interface::InternServicePort as _;
     use ryo_tree::TreeWrite as _;
-    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
 
-    let mut dict = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let kind_words = ["root", "fn", "id"]
         .iter()
         .map(|name| {
@@ -589,11 +586,10 @@ fn base_wrapped_tree_select_uses_bucket_without_materializing_base() {
     use crate::{PlanInput, TreeInput, test_worker as builder};
     use ryo_symbols::intern::interface::InternServicePort as _;
     use ryo_tree::TreeWrite as _;
-    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
 
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     let elem_shape = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
-    let mut dict = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let kind_words = ["root", "fn", "id", "call", "lit"]
         .iter()
         .map(|name| {
@@ -756,11 +752,10 @@ fn folded_28_leaf_or_over_base_tree_triggers_select_bucket() {
     use crate::{PlanInput, TreeInput, test_worker as builder};
     use ryo_symbols::intern::interface::InternServicePort as _;
     use ryo_tree::TreeWrite as _;
-    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
 
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     let elem_shape = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
-    let mut dict = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let mut kind_words = Vec::with_capacity(30);
     for idx in 0..30_usize {
         kind_words.push(u64::from(u32::from(

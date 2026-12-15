@@ -24,8 +24,7 @@ fn literals(names: &[&str], rows: &[&[&str]]) -> SharedRows {
 fn literal_width_before_intern() {
     let fixture_words = ryo_symbols::factory::new(Off);
     let arguments = literals(&["one", "two"], &[&["old", "again"], &["wrong"]]);
-    let mut symbols = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut symbols = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let result =
         crate::operator_catalog::collections::operators::interface::OperatorRecipe::bind_item(
             &test_worker::kernels(fixture_words.clone(), Off),

@@ -119,8 +119,7 @@ fn domain_source_matches_service_test_refuses() {
     let args = arguments();
     let mut resources = test_worker::Context {
         dictionaries: ryo_symbols::factory::new(Off),
-        dictionary: ryo_symbols::factory::new(Off)
-            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
+        dictionary: fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
         bytes: Vec::new(),
         rendered: std::collections::BTreeMap::new(),
     };

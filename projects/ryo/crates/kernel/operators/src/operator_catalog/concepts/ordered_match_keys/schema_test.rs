@@ -3,6 +3,7 @@ use super::schema::Key;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
 use crate::test_tables::{PortCall, TestTable};
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::{CellKind, CellWord, ColumnNumber, Shape, ShapeColumn};
 use std::hash::{BuildHasher as _, BuildHasherDefault};
 
@@ -78,8 +79,8 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
     let output_shape =
         crate::operator_catalog::concepts::columns::service::sided(&[&shape, &shape], &output)
             .expect("valid projection");
-    let dictionary = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let dictionary =
+        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let store = Store::<true>::default();
     for count in [1_u64, 64] {
         let make_table = |offset| {
@@ -141,22 +142,19 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
 
 #[test]
 fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
-    use crate::operator_catalog::collections::operators::ordered_match::types::Input;
-    use crate::operator_catalog::collections::operators::ordered_match::types::Pairing;
+    use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
     use crate::test_tables::{PORTS, Store, TestWriter};
     use crate::{OutputColumn, Side};
     use ryo_symbols::intern::interface::InternServicePort as _;
     use ryo_table::{TableWrite as _, Tables as _};
-    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
 
-    let mut dictionary = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
-    let alpha = u64::from(u32::from(
-        fixture_words.intern(&mut dictionary, b"alpha".as_slice().into()),
-    ));
-    let beta = u64::from(u32::from(
-        fixture_words.intern(&mut dictionary, b"beta".as_slice().into()),
-    ));
+    let symbols = ryo_symbols::factory::new(instrumentation::Off);
+    let cell = |words: &mut _, name: &str| {
+        u64::from(u32::from(symbols.intern(words, name.as_bytes().into())))
+    };
+    let mut dictionary = symbols.layer(&FrozenDictionary::default());
+    let alpha = cell(&mut dictionary, "alpha");
+    let beta = cell(&mut dictionary, "beta");
     let shape: Shape = [
         ("word", CellKind::Symbol),
         ("first", CellKind::Number),

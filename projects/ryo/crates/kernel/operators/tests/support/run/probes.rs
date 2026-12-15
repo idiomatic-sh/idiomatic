@@ -6,7 +6,6 @@ use crate::{
     Function, FunctionCall, OperatorCall, PlanExpression, PlanInput, SetArguments, StepInputs,
 };
 use instrumentation::Off;
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 type Steps = Vec<(OperatorCall, Vec<PlanInput<'static>>)>;
 pub(crate) fn paired(
@@ -65,6 +64,7 @@ pub(crate) fn wide_tree() -> Work<Off, impl ryo_symbols::intern::interface::Inte
     use ryo_symbols::intern::interface::InternServicePort as _;
     use ryo_table::{CellKind, Shape, ShapeColumn};
     use ryo_tree::TreeWrite as _;
+
     let fixture_words = ryo_symbols::factory::new(Off);
     let shape = |fields: &[(&str, CellKind)]| {
         Shape::from(
@@ -93,8 +93,7 @@ pub(crate) fn wide_tree() -> Work<Off, impl ryo_symbols::intern::interface::Inte
         ("field", CellKind::Symbol),
         ("file", CellKind::File),
     ]);
-    let mut dict = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let word = u64::from(u32::from(
         fixture_words.intern(&mut dict, b"word".as_slice().into()),
     ));
@@ -222,6 +221,7 @@ pub(crate) fn indexed_worker(
 ) -> Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
     use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
     use ryo_table::{CellKind, Shape, ShapeColumn};
+
     let fixture_words = ryo_symbols::factory::new(Off);
     let shape = Shape::from(
         [
@@ -239,7 +239,7 @@ pub(crate) fn indexed_worker(
         })
         .to_vec(),
     );
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
     for name in ["n1", "n2", "a"] {
         let _key = fixture_words.intern(&mut dict, name.as_bytes().into());
     }

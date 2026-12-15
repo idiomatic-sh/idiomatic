@@ -7,7 +7,6 @@ use crate::{
 use crate::{cases::check, test_probes, test_streams as streams, test_worker};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::intern::interface::InternServicePort as _;
 
 const OWNER: &str = "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test.rs";
 const KEYED: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/keyed_select/item_test.rs";
@@ -128,8 +127,7 @@ fn literal_lookup_and_scan() -> Result<(), OperatorFault> {
 
 fn stage_faults(total: usize, early: usize, late: usize) -> Result<[String; 3], OperatorFault> {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let mut symbols = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut symbols = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     for key in ["a", "(", "["] {
         let _word = fixture_words.intern(&mut symbols, key.as_bytes().into());
     }
@@ -195,8 +193,7 @@ fn whole_stage_faults() -> Result<(), OperatorFault> {
         (guard.clone(), vec![streams::relation()]),
         (guard, vec![streams::relation()]),
     ];
-    let mut dict = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     for word in ["[", "a", "n1"] {
         let _id = fixture_words.intern(&mut dict, word.as_bytes().into());
     }

@@ -78,14 +78,14 @@ fn same_column_glob_disjunction_retains_the_original_literals() {
 
 #[test]
 fn projection_and_exclusion_keep_only_proven_column_origins() {
-    let binder = crate::compare::concepts::binding::service::PureBinder::new(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    );
     use crate::{
         AntijoinArguments, ColumnOrigin, Gate, OperatorCatalog as _, OperatorCatalogService,
         ProjectArguments, UnionArguments,
     };
+    let binder = crate::compare::concepts::binding::service::PureBinder::new(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
     let shape = Shape::from(
         ["first", "second"]
             .map(|name| ShapeColumn {

@@ -1,6 +1,5 @@
 //! Shared worker fixture for comparator unit tests.
 use crate::{OperatorFault, RenderOutcome, RenderRequest, RenderRows, Resources};
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::{
     intern::types::Dictionary,
     lookup::types::{FrozenDictionary, TextBytes, TextId},

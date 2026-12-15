@@ -4,7 +4,6 @@ use instrumentation::Off;
 use ryo_operators::{
     self as ops, OperatorBindings as _, OperatorCatalog as _, OperatorSelection as _,
 };
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 /// Construct the operation catalog.
 pub(crate) fn catalog_new(bencher: divan::Bencher<'_, '_>, size: u32) {
@@ -386,11 +385,11 @@ impl PrefixInput {
         crate::tables::TestTable,
         crate::tables::TestTable,
     ) {
-        let fixture_words = ryo_symbols::factory::new(Off);
         use crate::tables::TestTable;
         use ryo_symbols::intern::interface::InternServicePort as _;
-        let mut dictionary = ryo_symbols::factory::new(Off)
-            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+        let fixture_words = ryo_symbols::factory::new(Off);
+        let mut dictionary =
+            fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
         let mut intern = |name: &String| {
             u64::from(u32::from(
                 fixture_words.intern(&mut dictionary, name.as_bytes().into()),

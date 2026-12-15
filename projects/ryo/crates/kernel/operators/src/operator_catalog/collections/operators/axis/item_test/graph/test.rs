@@ -5,7 +5,6 @@ use crate::{
     SelectedColumns, test_streams, test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 #[derive(Clone, Copy)]
@@ -146,6 +145,7 @@ fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>
     use ryo_symbols::intern::interface::InternServicePort as _;
     use ryo_table::{StoredRead as _, Tables as _};
     use ryo_tree::TreeWrite as _;
+
     let fixture_words = ryo_symbols::factory::new(Off);
     let elements = shape(&[
         ("id", CellKind::Node),
@@ -195,8 +195,7 @@ fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>
         }
         Traversal::Join => steps.push((&joined, join_inputs.as_slice())),
     }
-    let mut words = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut words = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let kinds = ["", "root", "token"].map(|spelling| {
         u64::from(u32::from(
             fixture_words.intern(&mut words, spelling.as_bytes().into()),

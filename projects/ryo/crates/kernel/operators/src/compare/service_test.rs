@@ -471,19 +471,19 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
     use super::schema::ScalarCell;
     use super::service::{clear_local, verdict};
     use super::types::{AnswerBank, PredicateOutcome};
-    let fixture_words = ryo_symbols::factory::new(Off);
 
     use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
     use ryo_table::{CellKind, CellWord};
 
+    let fixture_words = ryo_symbols::factory::new(Off);
     let compare = CompareService::new(crate::FunctionItems::all(), Off);
-    let mut base_builder = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut base_builder = fixture_words.layer(&FrozenDictionary::default());
     let base_glob = fixture_words.intern(&mut base_builder, b"crates/**/*.rs".as_slice().into());
     let frozen = fixture_words.freeze(base_builder);
 
     let mut words = DynamicTestWords {
         dictionaries: ryo_symbols::factory::new(Off),
-        dict: ryo_symbols::factory::new(Off).layer(&frozen),
+        dict: fixture_words.layer(&frozen),
         path: b"crates/kernel/lib.rs".to_vec(),
     };
     let mut bank = AnswerBank::default();
@@ -569,19 +569,19 @@ fn dynamic_regex_cache_reuses_valid_and_does_not_cache_invalid() {
     use super::schema::ScalarCell;
     use super::service::verdict;
     use super::types::{AnswerBank, PredicateOutcome};
-    let fixture_words = ryo_symbols::factory::new(Off);
 
     use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
     use ryo_table::CellKind;
 
+    let fixture_words = ryo_symbols::factory::new(Off);
     let compare = CompareService::new(crate::FunctionItems::all(), Off);
-    let mut base_builder = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut base_builder = fixture_words.layer(&FrozenDictionary::default());
     let base_regex = fixture_words.intern(&mut base_builder, b"^foo_[0-9]+$".as_slice().into());
     let frozen = fixture_words.freeze(base_builder);
 
     let mut words = DynamicTestWords {
         dictionaries: ryo_symbols::factory::new(Off),
-        dict: ryo_symbols::factory::new(Off).layer(&frozen),
+        dict: fixture_words.layer(&frozen),
         path: Vec::new(),
     };
     let mut bank = AnswerBank::default();

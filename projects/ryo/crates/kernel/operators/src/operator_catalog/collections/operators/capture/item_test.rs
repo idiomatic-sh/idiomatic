@@ -1,5 +1,4 @@
 //! Compare actual UTF-8 ranges and slash policy with the original capture cases.
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 #[test]
 fn domain_capture_service_test_succeeds() {
@@ -80,14 +79,15 @@ fn capture_resident_dictionary() {
     use crate::{test_tables::TestTable, test_worker};
     use ryo_symbols::intern::interface::InternServicePort as _;
     use ryo_table::{CellKind, Shape, ShapeColumn};
+
     let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     let shape: Shape = vec![ShapeColumn {
         name: "path".to_owned().into(),
         kind: CellKind::Symbol,
     }]
     .into();
-    let mut dictionary = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary =
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let resident = vec![b'r'; 1024 * 1024];
     let seed = fixture_words.reserve(&mut dictionary, resident.as_slice().into());
     let archived = include_str!(concat!(

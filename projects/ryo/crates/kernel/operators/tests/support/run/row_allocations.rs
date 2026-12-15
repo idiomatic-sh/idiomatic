@@ -66,7 +66,6 @@ pub(crate) fn rounds(
 
 pub(crate) fn keyed(size: usize, answering: bool) -> u64 {
     let fixture_words = ryo_symbols::factory::new(Off);
-
     let (schema, data, mut dictionary) = defines(size, false);
     let n1 = u64::from(u32::from(
         fixture_words.intern(&mut dictionary, b"n1".as_slice().into()),
@@ -156,6 +155,7 @@ fn defines(
     repeat: bool,
 ) -> (Shape, TestTable, ryo_symbols::intern::types::Dictionary) {
     use ryo_symbols::intern::interface::InternServicePort as _;
+
     let fixture_words = ryo_symbols::factory::new(Off);
     let schema = [
         ("node", CellKind::Node),
@@ -173,8 +173,8 @@ fn defines(
     .into_iter()
     .collect::<Vec<_>>()
     .into();
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary =
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let [kind, n0, n1, n2, n3, _] = ["kind", "n0", "n1", "n2", "n3", "absent"].map(|text| {
         u64::from(u32::from(
             fixture_words.intern(&mut dictionary, text.as_bytes().into()),

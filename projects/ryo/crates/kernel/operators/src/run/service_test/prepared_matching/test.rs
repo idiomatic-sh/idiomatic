@@ -9,7 +9,6 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 const ORIGIN: &str = "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/prepared_matching/test.rs";
@@ -53,8 +52,8 @@ fn run(
     files: usize,
 ) -> Result<Vec<Result<Vec<String>, String>>, OperatorFault> {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary =
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let ids = subject
         .iter()
         .map(|spelling| {

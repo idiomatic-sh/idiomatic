@@ -3,10 +3,7 @@ use crate::{builder, tables::TestTable};
 use instrumentation::{Instruments, Off};
 use ryo_operators::{self as op, NodeTable};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_symbols::{
-    intern::{interface::InternServicePort as _, types::Dictionary},
-    lookup::types::FrozenDictionary,
-};
+use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 
 /// Run one complete captured invocation and verify its independent row answer.
@@ -651,7 +648,6 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, I: Instruments>
         kit: (I, Words),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (kit, dictionaries) = kit;
-        use ryo_symbols::intern::interface::InternServicePort as _;
         if capture.operation_count(<Self as ReplayCase<I, (I, Words)>>::OPERATION)? != 1 {
             return Err(crate::fixtures::err(
                 "expected one original capture invocation",

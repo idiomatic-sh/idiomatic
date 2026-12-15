@@ -166,6 +166,7 @@ fn groups_hold_no_cell() {
 #[test]
 fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
     use ryo_symbols::intern::interface::InternServicePort as _;
+
     let fixture_words = ryo_symbols::factory::new(Off);
     let _guard = SESSION.lock().expect("completed previous allocation case");
     let schema: Shape = vec![ShapeColumn {
@@ -174,8 +175,8 @@ fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
     }]
     .into();
     let resident = vec![b'r'; 1024 * 1024];
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary =
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let _held = fixture_words.reserve(&mut dictionary, resident.as_slice().into());
     let values = ["django/é/γ.rs", "django/β/δ.rs", "django/é/γ.rs"].map(|spelling| {
         [u64::from(u32::from(
@@ -580,6 +581,7 @@ fn blind_select_operators() -> (ops::OperatorCall, ops::OperatorCall) {
 #[test]
 fn blind_key_dropping_select_scales_linearly_n_vs_4n() {
     use ryo_symbols::intern::interface::InternServicePort as _;
+
     let fixture_words = ryo_symbols::factory::new(Off);
     let _guard = SESSION.lock().expect("completed previous allocation case");
     let parent_schema = Shape::from(vec![
@@ -623,8 +625,8 @@ fn blind_key_dropping_select_scales_linearly_n_vs_4n() {
     ];
     let in_step3 = [ops::PlanInput::Node(2_u32.into())];
     let run_size = |count: usize| -> ScaleMetrics {
-        let mut dict = ryo_symbols::factory::new(Off)
-            .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+        let mut dict =
+            fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
         let kind_word = u64::from(u32::from(
             fixture_words.intern(&mut dict, b"stmt".as_slice().into()),
         ));

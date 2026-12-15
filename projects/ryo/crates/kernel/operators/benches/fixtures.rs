@@ -3,7 +3,6 @@ use crate::{builder, tables::TestTable};
 use instrumentation::Instruments;
 use ryo_operators::{self as op, NodeTable, ScalarBindings as _};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayError};
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 /// Inputs recorded at the original projection callback.

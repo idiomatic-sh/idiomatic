@@ -5,7 +5,6 @@ use crate::run::service_test::all_selected;
 use crate::test_tables::{self as tables, TestTable};
 use crate::test_worker as builder;
 use crate::{NodeRows, NodeTable, OperatorCall, PlanInput};
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 /// A projected text and a worker-local, prepared regex predicate.
@@ -40,10 +39,11 @@ fn matching_files(
     impl ryo_symbols::intern::interface::InternServicePort + use<>,
 > {
     use ryo_symbols::intern::interface::InternServicePort as _;
+
     let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     let select = matching_select(pattern);
-    let mut dictionary = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary =
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let first = u64::from(u32::from(
         fixture_words.intern(&mut dictionary, b"pine".as_slice().into()),
     ));
@@ -147,10 +147,10 @@ fn binds_once_per_worker_at_first_ask() {
 #[test]
 fn keyed_and_whole_reads_share_one_matcher_per_worker() {
     use ryo_symbols::intern::interface::InternServicePort as _;
+
     let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     let recorded = instrumentation::recording::Recorder::default();
-    let mut words = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut words = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let [ash, pine, oak] = [b"ash".as_slice(), b"pine".as_slice(), b"oak".as_slice()]
         .map(|text| u64::from(u32::from(fixture_words.intern(&mut words, text.into()))));
     let shape = Shape::from(vec![ShapeColumn {

@@ -41,11 +41,8 @@ use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::{
-    intern::{interface::InternServicePort as _, types::Dictionary},
-    lookup::{
-        interface::LookupServicePort as _,
-        types::{FrozenDictionary, TextBytes},
-    },
+    intern::types::Dictionary,
+    lookup::types::{FrozenDictionary, TextBytes},
 };
 use ryo_table::{CellKind, CellWord, ColumnName, ColumnNumber, Count, Offset, Shape, ShapeColumn};
 use ryo_tree::{EmbeddedMapping, EmbeddedText, FileTree, Presence, TreeWrite as _};
@@ -958,10 +955,7 @@ fn prepare_differential_case(
     let program = prep
         .prepare(&logical, prep_kinds, &mut prep_dict)
         .expect("prepare synthetic prefix plan");
-    let prep_frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        prep_dict,
-    );
+    let prep_frozen = ryo_symbols::factory::new(Off).freeze(prep_dict);
     (program, root_id, prep_frozen, antijoin_table)
 }
 
@@ -1045,16 +1039,13 @@ fn run_differential_case(
 fn shield_a_prefix_differential_oracle_300_plans() {
     let fixture_words = ryo_symbols::factory::new(Off);
     let mut rng = Rng(SEED);
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let kind_vocab = intern_kind_words(&mut dict);
     let kind_words = kind_vocab.vocabulary_words();
     for &sp in SPELLINGS {
         let _id = fixture_words.intern(&mut dict, sp.as_bytes().into());
     }
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = fixture_words.freeze(dict);
     let prep = PrepareService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
@@ -1233,10 +1224,7 @@ fn prefix_direct_reference_oracle_decoded_omitted_embedded_and_faults() {
     ];
     let (program, [node_omitted_hit, node_omitted_miss, node_decoded]) =
         prepare_direct_reference_program(&mut dict);
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     let run_query = |root, extent| {
         assert_prefix_parity(&ParityRun {
             program: &program,
@@ -1368,10 +1356,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     let _done = ryo_tree::tree_write::service::finished(&mut sink);
 
     let (program, first_node, second_node) = prepare_coloring_test_program(kind_words, &mut dict);
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     let runner = RunService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(crate::FunctionItems::all(), Off),
@@ -1466,7 +1451,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
 #[test]
 fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let root_word = CellWord::from(u64::from(u32::from(
         fixture_words.intern(&mut dict, b"root".as_slice().into()),
     )));
@@ -1529,10 +1514,7 @@ fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
     )
     .prepare(&logical, kind_words, &mut dict)
     .expect("prepare");
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = fixture_words.freeze(dict);
     let rows_out = assert_prefix_parity(&ParityRun {
         program: &program,
         root: sel_id,
@@ -1644,10 +1626,7 @@ fn prefix_chained_select_narrowing_preserves_invalid_span_fault() {
     )
     .prepare(&logical, kind_words, &mut dict)
     .expect("prepare");
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     let outcome = assert_prefix_parity(&ParityRun {
         program: &program,
         root: second_id,
@@ -1747,10 +1726,7 @@ fn prefix_negated_kind_and_false_or_preserve_invalid_span_fault() {
     )
     .prepare(&logical, kind_words, &mut dict)
     .expect("prepare");
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
+    let frozen = ryo_symbols::factory::new(Off).freeze(dict);
     for root in [not_ne_id, false_or_id, true_and_or_id] {
         let outcome = assert_prefix_parity(&ParityRun {
             program: &program,

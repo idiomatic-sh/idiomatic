@@ -8,7 +8,7 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::{
-    intern::{interface::InternServicePort as _, types::Dictionary},
+    intern::types::Dictionary,
     lookup::types::{TextBytes, TextId},
 };
 use ryo_table::{CellKind, CellWord, Shape, ShapeColumn};

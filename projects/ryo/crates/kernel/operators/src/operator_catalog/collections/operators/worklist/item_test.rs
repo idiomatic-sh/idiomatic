@@ -8,7 +8,7 @@ use crate::test_tables::{TestTable, TestWriter};
 use crate::{OperatorCall, OperatorFault, StepInputs};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
-use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::TextLookup};
+use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
 
 const QUEUED: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/queued_walk/item_test.rs";
@@ -149,8 +149,7 @@ fn domain_physical_plan_collections_kernels_queued_walk_item_test_succeeds() {
 #[test]
 fn canonical_text_state_joins_with_its_original_name() {
     let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
-    let mut dict = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let least = u64::from(u32::from(
         fixture_words.intern(&mut dict, b"least".as_slice().into()),
     ));

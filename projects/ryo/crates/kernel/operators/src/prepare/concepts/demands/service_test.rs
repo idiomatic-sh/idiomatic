@@ -59,16 +59,16 @@ fn test_select_fixture() -> (
 
 #[test]
 fn extracts_wildcard_free_equal_and_in_tests() {
-    let binder = crate::compare::concepts::binding::service::PureBinder::new(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    );
     use crate::compare::types::{
         Comparator, ExpressionColumn, ExpressionPair, Function, PlanConstant, PlanExpression,
         RowComparison, SourceAlias,
     };
     use crate::prepare::concepts::demands::interface::DemandSummary as _;
     use ryo_symbols::lookup::types::FrozenDictionary;
+    let binder = crate::compare::concepts::binding::service::PureBinder::new(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
 
     let (shape, select) = test_select_fixture();
     let col = |name: &str| {
@@ -142,16 +142,16 @@ fn extracts_wildcard_free_equal_and_in_tests() {
 
 #[test]
 fn skips_wildcard_literals_in_equal_and_in() {
-    let binder = crate::compare::concepts::binding::service::PureBinder::new(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    );
     use crate::compare::types::{
         Comparator, ExpressionColumn, ExpressionPair, PlanConstant, PlanExpression, RowComparison,
         SourceAlias,
     };
     use crate::prepare::concepts::demands::interface::DemandSummary as _;
     use ryo_symbols::lookup::types::FrozenDictionary;
+    let binder = crate::compare::concepts::binding::service::PureBinder::new(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
 
     let (shape, select) = test_select_fixture();
     let col = |name: &str| {

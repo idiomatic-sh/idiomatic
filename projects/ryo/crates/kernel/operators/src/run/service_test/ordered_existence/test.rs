@@ -8,7 +8,6 @@ use crate::{
     RowComparison,
 };
 use instrumentation::Off;
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/ordered_existence/item_test.rs";
@@ -67,6 +66,7 @@ fn evaluate(
     consumer: Consumer,
 ) -> Result<Observed, OperatorFault> {
     use ryo_symbols::intern::interface::InternServicePort as _;
+
     let fixture_words = ryo_symbols::factory::new(Off);
     let source = PlanInput::Relation(0.into());
     let join = join(
@@ -107,8 +107,8 @@ fn evaluate(
         steps.push((&shared, matched.as_slice()));
     }
     let shape = edges_shape();
-    let mut dictionary = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dictionary =
+        fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let field = u64::from(u32::from(
         fixture_words.intern(&mut dictionary, b"field".as_slice().into()),
     ));

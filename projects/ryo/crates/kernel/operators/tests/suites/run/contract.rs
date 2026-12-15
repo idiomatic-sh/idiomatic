@@ -576,6 +576,7 @@ where
     Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
 {
     use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
+
     let fixture_words = ryo_symbols::factory::new(Off);
     let condition = ops::PlanExpression::Call(ops::FunctionCall {
         function,
@@ -595,7 +596,7 @@ where
         name: "name".to_owned().into(),
         kind: CellKind::Symbol,
     }]);
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let word = u64::from(u32::from(
         fixture_words.intern(&mut dict, b"aZ".as_slice().into()),
     ));

@@ -67,8 +67,7 @@ fn file_end_releases_only_produced_outputs() {
     );
 }
 
-#[test]
-fn real_large_then_small() {
+fn retained_calls() -> [(OperatorCall, Vec<PlanInput<'static>>); 6] {
     let hosted = PlanInput::Hosted(0.into());
     let key_probe = |left| {
         (
@@ -76,7 +75,7 @@ fn real_large_then_small() {
             vec![left, hosted],
         )
     };
-    let calls = [
+    [
         (prefix("n"), vec![hosted]),
         (project(&["name"]), vec![hosted]),
         (project(&["name"]), vec![hosted]),
@@ -90,16 +89,21 @@ fn real_large_then_small() {
         ),
         key_probe(hosted),
         key_probe(node(0)),
-    ];
+    ]
+}
+#[test]
+fn real_large_then_small() {
+    let calls = retained_calls();
     let names = (0..10_000_usize)
         .map(|index| format!("n{index}"))
         .collect::<Vec<_>>();
     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
+    let big_names = names.iter().copied().map(|word| (word, 1));
     let mut big = file(
         ryo_symbols::factory::new(Off),
         &calls,
         &names,
-        names.iter().copied().map(|word| (word, 1)),
+        big_names,
         Off,
     )
     .unwrap();

@@ -4,7 +4,6 @@ use crate::test_streams::{
     all_selected, column, equals, extend, join, node, number, project, relation, relational,
 };
 use crate::{OperatorCall, OperatorFault, PlanInput};
-use ryo_symbols::intern::interface::InternServicePort as _;
 const ORIGIN: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/cross_kind/test.rs";
 const REPEATED: &[(&str, &str)] = &[("r1", "a"), ("r1", "b"), ("r1", "a")];
@@ -50,9 +49,9 @@ fn same() -> OperatorCall {
 #[test]
 fn succeeds() -> Result<(), OperatorFault> {
     use ryo_symbols::intern::interface::InternServicePort as _;
+
     let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
-    let mut symbols = ryo_symbols::factory::new(instrumentation::Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut symbols = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let [r1, r2, alpha, beta] = ["r1", "r2", "a", "b"].map(|word| {
         u64::from(u32::from(
             fixture_words.intern(&mut symbols, word.as_bytes().into()),

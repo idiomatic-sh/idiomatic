@@ -12,23 +12,20 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::{
-    intern::{interface::InternServicePort as _, types::Dictionary},
-    lookup::types::FrozenDictionary,
-};
+use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 const ORIGINAL: &str =
     "crates/ryo/crates/operators/src/domain/comparing/service_test/names_test.rs";
 
 /// Insert names in their file's order and retain the genuine symbol words.
 pub(in super::super) fn dictionary(names: &[&str]) -> (Dictionary, Vec<u64>) {
-    let fixture_words = ryo_symbols::factory::new(Off);
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let symbols = ryo_symbols::factory::new(Off);
+    let mut words = symbols.layer(&FrozenDictionary::default());
     let ids = names
         .iter()
         .map(|text| {
             u64::from(u32::from(
-                fixture_words.intern(&mut words, text.as_bytes().into()),
+                symbols.intern(&mut words, text.as_bytes().into()),
             ))
         })
         .collect();
@@ -172,23 +169,17 @@ fn decides_once_for_each_distinct_name() {
 }
 #[test]
 fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() {
-    let fixture_words = ryo_symbols::factory::new(Off);
-    let mut base_builder = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let base_skip = u64::from(u32::from(
-        fixture_words.intern(&mut base_builder, b"skip".as_slice().into()),
-    ));
-    let base_main = u64::from(u32::from(
-        fixture_words.intern(&mut base_builder, b"main".as_slice().into()),
-    ));
-    let frozen_base = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        base_builder,
-    );
+    let symbols = ryo_symbols::factory::new(Off);
+    let word_id = |words: &mut _, name: &str| {
+        u64::from(u32::from(symbols.intern(words, name.as_bytes().into())))
+    };
+    let mut base = symbols.layer(&FrozenDictionary::default());
+    let base_skip = word_id(&mut base, "skip");
+    let base_main = word_id(&mut base, "main");
+    let frozen_base = symbols.freeze(base);
 
-    let mut file_one = ryo_symbols::factory::new(Off).layer(&frozen_base);
-    let local_one = u64::from(u32::from(
-        fixture_words.intern(&mut file_one, b"other".as_slice().into()),
-    ));
+    let mut file_one = symbols.layer(&frozen_base);
+    let local_one = word_id(&mut file_one, "other");
     let text = String::from("text");
     let source = Shape::from(vec![ShapeColumn {
         name: text.clone().into(),
@@ -261,10 +252,8 @@ fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() 
     );
 
     // File 2 reuses the same base IDs (0 evaluations) and assigns a different spelling to the local ID.
-    let mut file_two = ryo_symbols::factory::new(Off).layer(&frozen_base);
-    let local_two = u64::from(u32::from(
-        fixture_words.intern(&mut file_two, b"stranger".as_slice().into()),
-    ));
+    let mut file_two = symbols.layer(&frozen_base);
+    let local_two = word_id(&mut file_two, "stranger");
     assert_eq!(local_two, local_one);
     *work.context.symbols() = file_two;
     work.input.tables = vec![TestTable::from_rows(&source, &[&[base_skip], &[base_main]])];

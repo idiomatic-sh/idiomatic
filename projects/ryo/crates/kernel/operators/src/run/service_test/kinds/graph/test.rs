@@ -7,7 +7,6 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 
 const ORIGIN: &str =
@@ -183,8 +182,7 @@ fn refuses() {
 }
 fn two_walks() -> Result<Vec<u64>, OperatorFault> {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let mut dict = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut dict = fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let [string, integer] = ["string", "integer"].map(|word| {
         u64::from(u32::from(
             fixture_words.intern(&mut dict, word.as_bytes().into()),
