@@ -630,14 +630,15 @@ fn expansion_separates_planned_rules_from_refused_ones() {
     let calls = lower_fixture::operator_calls(arguments.clone(), Off);
     let operators = OperatorCatalogService::new(OperatorItems::all(), Off);
     let conditions = select_conditions::factory::new(Off);
-    let fragments = fragment_statements::factory::new(Off, conditions.clone());
+    let scopes = state::factory::new(Off);
+    let fragments = fragment_statements::factory::new(Off, conditions.clone(), scopes.clone());
     let parts = ExpansionParts {
         relations: relations::factory::new(CatalogService, Off),
-        pack: pack::factory::new(Off),
+        pack: pack::factory::new(Off, scopes.clone()),
         fragments: fragments.clone(),
         joins: join::factory::new(Off, conditions.clone(), fragments),
         conditions,
-        scopes: state::factory::new(Off),
+        scopes,
     };
     check(&super::factory::new(
         parts, operators, arguments, calls, Off,

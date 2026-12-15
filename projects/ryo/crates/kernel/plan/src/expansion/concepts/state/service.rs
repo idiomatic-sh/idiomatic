@@ -1,7 +1,7 @@
 //! Scope helpers, view extractors, and hash-consed step appending for pack expansion.
 use super::interface::StateServicePort;
 use crate::expansion::concepts::state::types::{
-    FragmentAlias, ModuleRef, PackExpander, ProgramScope, RelationKeyRef, ShapeSlot, StepBinding,
+    FragmentAlias, ModuleRef, PackExpander, ProgramScope, StepBinding, StepLookup,
 };
 use crate::expansion::types::{ExpandedFailure, InternedStep, SharedSteps, StepHash};
 use crate::lower::types::{PackRule, PlanLoweringError, WrittenText};
@@ -10,136 +10,16 @@ use hashbrown::{DefaultHashBuilder, HashMap};
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCall, ParameterName, StepInputs, StepNumber};
 use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{ImportDeclaration, QueryView, WrittenProgram};
-use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_ryoql::{ImportDeclaration, WrittenProgram};
+use ryo_table::table::schema::Shape;
 use ryo_tree::tree_read::types::Presence;
 use std::hash::{BuildHasher as _, Hash as _, Hasher};
 
 /// Hash one [`OperatorCall`] with `hasher`.
-pub(crate) fn hash_call(hasher: &DefaultHashBuilder, call: &OperatorCall) -> StepHash {
+fn hash_call(hasher: &DefaultHashBuilder, call: &OperatorCall) -> StepHash {
     let mut state = hasher.build_hasher();
     call.hash(&mut state);
     StepHash(Hasher::finish(&state))
-}
-
-/// Build an import alias -> module id map from a document's imports.
-pub(crate) fn collect_imports(
-    imports: &[ImportDeclaration],
-) -> HashMap<FragmentAlias<'_>, ModuleRef<'_>> {
-    imports
-        .iter()
-        .map(|import| {
-            (
-                FragmentAlias(ryo_ql_syntax::written_name_text(&import.alias).into()),
-                ModuleRef(ryo_ql_syntax::written_literal_text(&import.module).into()),
-            )
-        })
-        .collect()
-}
-
-/// Look up a local step name in `scope`.
-pub(crate) fn lookup_step(
-    scope: &ProgramScope<'_>,
-    name: StepBinding<'_>,
-) -> Result<StepNumber, PlanLoweringError> {
-    scope
-        .steps
-        .get(&name)
-        .copied()
-        .ok_or_else(|| PlanLoweringError::UnknownStep(WrittenText::from(name.0.to_owned())))
-}
-
-/// Convert a zero-based [`ShapeSlot`] into a [`ColumnNumber`].
-pub(crate) fn col_num(slot: ShapeSlot) -> ColumnNumber {
-    ColumnNumber::from(u32::try_from(slot.0).unwrap_or(u32::MAX))
-}
-
-/// Convert a [`QueryView`] into an owned [`ParameterName`].
-pub(crate) fn parameter_name(view: QueryView<'_>) -> ParameterName {
-    let text: &str = view.into();
-    ParameterName::from(text.to_owned())
-}
-
-/// Convert a [`QueryView`] into a borrowed [`StepBinding`].
-pub(crate) fn step_binding(view: QueryView<'_>) -> StepBinding<'_> {
-    StepBinding(view.into())
-}
-
-/// Convert a [`QueryView`] into a borrowed [`RelationKeyRef`].
-pub(crate) fn relation_key_ref(view: QueryView<'_>) -> RelationKeyRef<'_> {
-    RelationKeyRef(view.into())
-}
-
-/// Return the already-interned step ordinal if `call` is present in `expander`.
-pub(crate) fn find_existing_step(
-    expander: &PackExpander<'_>,
-    hash: StepHash,
-    call: &OperatorCall,
-) -> Option<StepNumber> {
-    expander
-        .numbers
-        .find(hash.0, |candidate| {
-            expander
-                .steps
-                .as_ref()
-                .calls
-                .get(usize::from(candidate.step))
-                .is_some_and(|existing| existing == call)
-        })
-        .map(|entry| entry.step)
-}
-
-/// Collect borrowed input shapes for `step_inputs` from `expander`.
-pub(crate) fn input_shapes_for<'a>(
-    expander: &'a PackExpander<'_>,
-    step_inputs: &StepInputs,
-) -> Vec<&'a Shape> {
-    let inner = expander.steps.as_ref();
-    step_inputs
-        .0
-        .iter()
-        .map(|&src| {
-            inner
-                .shapes
-                .get(usize::from(src))
-                .unwrap_or(&inner.empty_shape)
-        })
-        .collect()
-}
-
-/// Record an already-admitted step into `expander` and its hash-cons table.
-pub(crate) fn record_admitted_step(
-    expander: &mut PackExpander<'_>,
-    hash: StepHash,
-    call: OperatorCall,
-    step_inputs: StepInputs,
-    admitted_shape: Shape,
-    base_use: Option<BaseUse>,
-) -> StepNumber {
-    let step_num = StepNumber::from(expander.steps.as_ref().calls.len());
-    let inner = expander.steps.as_mut();
-    inner.calls.push(call);
-    inner.shapes.push(admitted_shape);
-    inner.emitted.push(Presence::Absent);
-    inner.bases.push(base_use.into_iter().collect());
-    inner.readers.push(Vec::new());
-    for &src in &step_inputs.0 {
-        if let Some(consumers) = inner.readers.get_mut(usize::from(src))
-            && !consumers.contains(&step_num)
-        {
-            consumers.push(step_num);
-        }
-    }
-    inner.inputs.push(step_inputs.0);
-    let _entry = expander.numbers.insert_unique(
-        hash.0,
-        InternedStep {
-            hash,
-            step: step_num,
-        },
-        |entry| entry.hash.0,
-    );
-    step_num
 }
 
 /// Intern one call into [`SharedSteps`] after remapping its input step ordinals.
@@ -261,7 +141,7 @@ pub(crate) fn remap_call(
 }
 
 /// Construct the import and parameter bindings for each rule.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct StateService<I> {
     /// Shared with the expansion service.
     instruments: I,
@@ -274,6 +154,87 @@ impl<I: Instruments> StateService<I> {
 }
 
 impl<I: Instruments> StateServicePort for StateService<I> {
+    /// Build an import alias -> module id map from a document's imports.
+    fn import_scope<'p>(&self, imports: &'p [ImportDeclaration]) -> ProgramScope<'p> {
+        let imports = imports
+            .iter()
+            .map(|import| {
+                (
+                    FragmentAlias(ryo_ql_syntax::written_name_text(&import.alias).into()),
+                    ModuleRef(ryo_ql_syntax::written_literal_text(&import.module).into()),
+                )
+            })
+            .collect();
+        ProgramScope {
+            imports,
+            steps: HashMap::new(),
+            parameters: HashMap::new(),
+        }
+    }
+    /// Look up a local step name in `scope`.
+    fn lookup_step(
+        &self,
+        scope: &ProgramScope<'_>,
+        name: StepBinding<'_>,
+    ) -> Result<StepNumber, PlanLoweringError> {
+        scope
+            .steps
+            .get(&name)
+            .copied()
+            .ok_or_else(|| PlanLoweringError::UnknownStep(WrittenText::from(name.0.to_owned())))
+    }
+    /// Reuse an admitted call or retain its hash for insertion after admission.
+    fn inspect_step(&self, expander: &PackExpander<'_>, call: &OperatorCall) -> StepLookup {
+        let hash = hash_call(&expander.hasher, call);
+        expander
+            .numbers
+            .find(hash.0, |candidate| {
+                expander
+                    .steps
+                    .as_ref()
+                    .calls
+                    .get(usize::from(candidate.step))
+                    .is_some_and(|existing| existing == call)
+            })
+            .map_or(StepLookup::Vacant(hash), |entry| {
+                StepLookup::Admitted(entry.step)
+            })
+    }
+    /// Record an already-admitted step into `expander` and its hash-cons table.
+    fn record_admitted_step(
+        &self,
+        expander: &mut PackExpander<'_>,
+        hash: StepHash,
+        call: OperatorCall,
+        step_inputs: StepInputs,
+        admitted_shape: Shape,
+        base_use: Option<BaseUse>,
+    ) -> StepNumber {
+        let step_num = StepNumber::from(expander.steps.as_ref().calls.len());
+        let inner = expander.steps.as_mut();
+        inner.calls.push(call);
+        inner.shapes.push(admitted_shape);
+        inner.emitted.push(Presence::Absent);
+        inner.bases.push(base_use.into_iter().collect());
+        inner.readers.push(Vec::new());
+        for &src in &step_inputs.0 {
+            if let Some(consumers) = inner.readers.get_mut(usize::from(src))
+                && !consumers.contains(&step_num)
+            {
+                consumers.push(step_num);
+            }
+        }
+        inner.inputs.push(step_inputs.0);
+        let _entry = expander.numbers.insert_unique(
+            hash.0,
+            InternedStep {
+                hash,
+                step: step_num,
+            },
+            |entry| entry.hash.0,
+        );
+        step_num
+    }
     fn prepare_rule_scope<'p>(
         &self,
         rule: &PackRule,
@@ -281,14 +242,11 @@ impl<I: Instruments> StateServicePort for StateService<I> {
     ) -> Result<ProgramScope<'p>, ExpandedFailure> {
         let point = concat!(module_path!(), stringify!(::prepare_rule_scope)).into();
         self.instruments.measure(point, || {
-            let mut scope = ProgramScope {
-                imports: collect_imports(&program.imports),
-                steps: HashMap::new(),
-                parameters: HashMap::new(),
-            };
+            let mut scope = self.import_scope(&program.imports);
             let given_params = rule.context.parameters.get(&rule.rule);
             for decl in &program.parameters {
-                let param = parameter_name(ryo_ql_syntax::written_parameter_text(&decl.parameter));
+                let spelling: &str = ryo_ql_syntax::written_parameter_text(&decl.parameter).into();
+                let param = ParameterName::from(spelling.to_owned());
                 let value = given_params
                     .and_then(|map| map.get(&param))
                     .ok_or_else(|| {

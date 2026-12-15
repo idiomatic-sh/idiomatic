@@ -1,6 +1,5 @@
 //! Relation lowering: context table calls, declared/bound descriptions, and interning.
 use super::interface::RelationsServicePort;
-use crate::expansion::concepts::state::service as state;
 use crate::expansion::concepts::state::types::{
     ObservationVisibility, ObservedOutputKey, PackExpander, RelationDescriptor, RelationKeyRef,
     ResolvedRelation, ShapeSlot, StepBinding, UnboundStepKind,
@@ -22,7 +21,7 @@ use ryo_relations::catalog::interface::Catalog;
 use ryo_relations::catalog::types::{NameRef, Relation, RelationLookup};
 use ryo_relations::description::types::{HostedRelation, RelationName};
 use ryo_ryoql::check::service as check;
-use ryo_table::table::schema::Shape;
+use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 
 /// Intern a resolved relation descriptor into `expander.relations`.
@@ -169,7 +168,9 @@ impl<C: Catalog, I: Instruments> RelationsService<C, I> {
         for (col_idx, col) in host.columns.iter().enumerate() {
             let kind = self.catalog.host_cell_kind(col.kind);
             if kind == CellKind::File {
-                file_cols.push(state::col_num(ShapeSlot(col_idx)));
+                file_cols.push(ColumnNumber::from(
+                    u32::try_from(col_idx).unwrap_or(u32::MAX),
+                ));
             }
             columns.push(ShapeColumn {
                 name: ColumnName::from(col.name.as_ref().to_owned()),

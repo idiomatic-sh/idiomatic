@@ -241,15 +241,19 @@ where
     pub fn expansion(self) -> impl ExpansionServicePort {
         let (catalog, operators, arguments, calls, kit) = self.inputs;
         let conditions = expansion::select_conditions::factory::new(kit.clone());
-        let fragments =
-            expansion::fragment_statements::factory::new(kit.clone(), conditions.clone());
+        let scopes = expansion::state::factory::new(kit.clone());
+        let fragments = expansion::fragment_statements::factory::new(
+            kit.clone(),
+            conditions.clone(),
+            scopes.clone(),
+        );
         let parts = ExpansionParts {
             relations: expansion::relations::factory::new(catalog, kit.clone()),
-            pack: expansion::pack::factory::new(kit.clone()),
+            pack: expansion::pack::factory::new(kit.clone(), scopes.clone()),
             fragments: fragments.clone(),
             conditions: conditions.clone(),
             joins: expansion::join::factory::new(kit.clone(), conditions, fragments),
-            scopes: expansion::state::factory::new(kit.clone()),
+            scopes,
         };
         crate::expansion::factory::new(parts, operators, arguments, calls, kit)
     }

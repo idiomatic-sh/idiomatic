@@ -2,37 +2,20 @@
 use super::interface::StateServicePort;
 use super::types::{FragmentAlias, ModuleRef};
 use crate::cases::{TestEventLog, count_enters, count_leaves};
-use crate::expansion::concepts::state::service::{col_num, hash_call, lookup_step};
-use crate::expansion::concepts::state::types::{ProgramScope, ShapeSlot, StepBinding};
+use crate::expansion::concepts::pack;
+use crate::expansion::concepts::pack::interface::PackServicePort as _;
+use crate::expansion::concepts::state::types::{ProgramScope, StepBinding, StepLookup};
+use crate::expansion::interface::ExpandRequest;
 use crate::expansion::types::ExpandedFailure;
+use crate::expansion::types::StepHash;
 use crate::lower::types::PlanLoweringError;
 use crate::lower::types::WrittenText;
 use crate::lower_fixture;
-use hashbrown::DefaultHashBuilder;
 use instrumentation::Off;
-use ryo_operators::{OperatorCall, RelationInput, StepNumber};
+use ryo_operators::{OperatorCall, RelationInput, StepInputs, StepNumber};
 use ryo_ryoql::RuleProgram;
-use ryo_table::table::schema::ColumnNumber;
-
-#[test]
-fn state_helpers_hash_calls_and_resolve_scope_steps() {
-    let mut scope = ProgramScope::default();
-    let _prev = scope
-        .steps
-        .insert(StepBinding("nodes"), StepNumber::from(3_usize));
-    assert_eq!(
-        lookup_step(&scope, StepBinding("nodes")),
-        Ok(StepNumber::from(3_usize))
-    );
-    assert!(matches!(
-        lookup_step(&scope, StepBinding("missing")),
-        Err(PlanLoweringError::UnknownStep(_))
-    ));
-    assert_eq!(col_num(ShapeSlot(2)), ColumnNumber::from(2_u32));
-    let hasher = DefaultHashBuilder::default();
-    let call = OperatorCall::Base(RelationInput::from(0_u32));
-    assert_eq!(hash_call(&hasher, &call), hash_call(&hasher, &call));
-}
+use ryo_table::table::schema::Shape;
+use std::hash::BuildHasher as _;
 
 #[test]
 fn prepare_rule_scope_refuses_a_missing_parameter_before_executing_statements() {
@@ -59,7 +42,7 @@ fn prepare_rule_scope_refuses_a_missing_parameter_before_executing_statements() 
 fn rule_scopes_resolve_imports_and_require_parameters() {
     check(&super::factory::new(Off));
 }
-fn check(service: &impl StateServicePort) {
+fn check(service: &(impl StateServicePort + Clone)) {
     let pack = lower_fixture::single_pack(
         "imports",
         r#"import f from "frag"; let n = select id, file, span from "syntax-tree"; emit n subject file key(span);"#,
@@ -72,17 +55,61 @@ fn check(service: &impl StateServicePort) {
     let _previous = expected
         .imports
         .insert(FragmentAlias("f"), ModuleRef("frag"));
+    assert_eq!(service.import_scope(&parsed.as_ref().imports), expected);
     assert_eq!(
         service.prepare_rule_scope(rule, parsed.as_ref()),
         Ok(expected)
     );
+    let mut scope = ProgramScope::default();
+    let _step = scope
+        .steps
+        .insert(StepBinding("nodes"), StepNumber::from(3_usize));
+    assert_eq!(
+        service.lookup_step(&scope, StepBinding("nodes")),
+        Ok(StepNumber::from(3_usize))
+    );
+    let unknown = PlanLoweringError::UnknownStep(WrittenText::from(String::from("missing")));
+    assert_eq!(
+        service.lookup_step(&scope, StepBinding("missing")),
+        Err(unknown)
+    );
+
+    let request = ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    };
+    let mut graph = pack::factory::new(Off, service.clone()).begin_pack(&request, None);
+    let call = OperatorCall::Base(RelationInput::from(0_u32));
+    let hash = StepHash(graph.hasher.hash_one(&call));
+    assert_eq!(
+        service.inspect_step(&graph, &call),
+        StepLookup::Vacant(hash)
+    );
+    assert_eq!(
+        service.record_admitted_step(
+            &mut graph,
+            hash,
+            call.clone(),
+            StepInputs(Vec::new()),
+            Shape::from(Vec::new()),
+            None
+        ),
+        StepNumber::from(0_usize)
+    );
+    assert_eq!(
+        service.inspect_step(&graph, &call),
+        StepLookup::Admitted(StepNumber::from(0_usize))
+    );
+    assert_eq!(graph.steps.as_ref().calls, [call]);
     let missing = lower_fixture::single_pack(
         "requires",
         r#"param kind: string; let n = select id, file, span from "syntax-tree" where kind = $kind; emit n subject file key(span);"#,
     );
     let required = &missing.rules[0];
     let RuleProgram::Parsed(parameter_program) = &required.program else {
-        panic!("parameter_program parameter")
+        panic!("parsed rule with a required parameter")
     };
     let error = ExpandedFailure::Lowering(PlanLoweringError::NotGiven(WrittenText::from(
         String::from("kind"),

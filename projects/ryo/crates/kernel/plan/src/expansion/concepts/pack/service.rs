@@ -1,8 +1,8 @@
 //! Pack expansion: initialization, rollback, rule recording, and emit building.
 use super::interface::{ObserverAction, PackServicePort};
-use crate::expansion::concepts::state::service as state;
+use crate::expansion::concepts::state::interface::StateServicePort;
 use crate::expansion::concepts::state::types::{
-    ObservationVisibility, ObservedOutputKey, PackExpander, ProgramScope, RollbackMark, ShapeSlot,
+    ObservationVisibility, ObservedOutputKey, PackExpander, ProgramScope, RollbackMark, StepBinding,
 };
 use crate::expansion::interface::ExpandRequest;
 use crate::expansion::types::{
@@ -16,7 +16,7 @@ use ryo_relations::catalog::types::Relation;
 use ryo_ryoql::WrittenProgram;
 use ryo_ryoql::check::service as check;
 use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_table::table::schema::Shape;
+use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_tree::tree_read::types::Presence;
 use std::collections::HashMap;
 
@@ -51,19 +51,24 @@ fn rollback(expander: &mut PackExpander<'_>, mark: &RollbackMark) {
 
 /// Resolve written observations and the rule's emit after expanding its statements.
 #[derive(Debug)]
-pub(super) struct PackService<I> {
+pub(super) struct PackService<I, S> {
     /// Shared with the expansion service.
     instruments: I,
+    /// Resolves names in the same scope as rule statements.
+    scopes: S,
 }
 
-impl<I: Instruments> PackService<I> {
+impl<I: Instruments, S: StateServicePort> PackService<I, S> {
     /// Bind output resolution to the expansion service's instruments.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, scopes: S) -> Self {
+        Self {
+            instruments,
+            scopes,
+        }
     }
 }
 
-impl<I: Instruments> PackServicePort for PackService<I> {
+impl<I: Instruments, S: StateServicePort> PackServicePort for PackService<I, S> {
     /// Construct a fresh [`PackExpander`] for one expansion pass.
     fn begin_pack<'a>(
         &self,
@@ -153,9 +158,11 @@ impl<I: Instruments> PackServicePort for PackService<I> {
         let point = concat!(module_path!(), stringify!(::finish_written_program)).into();
         self.instruments.measure(point, || {
             for obs in &program.observations {
-                let step_name = state::step_binding(ryo_ql_syntax::step_spelling_text(&obs.step.0));
-                let step =
-                    state::lookup_step(scope, step_name).map_err(ExpandedFailure::Lowering)?;
+                let step_name = StepBinding(ryo_ql_syntax::step_spelling_text(&obs.step.0).into());
+                let step = self
+                    .scopes
+                    .lookup_step(scope, step_name)
+                    .map_err(ExpandedFailure::Lowering)?;
                 let _prev = expander.observed.insert(
                     ObservedOutputKey {
                         rule: rule.ordinal,
@@ -165,9 +172,11 @@ impl<I: Instruments> PackServicePort for PackService<I> {
                 );
             }
             let emit_name =
-                state::step_binding(ryo_ql_syntax::step_spelling_text(&program.emit.step.0));
-            let emit_step =
-                state::lookup_step(scope, emit_name).map_err(ExpandedFailure::Lowering)?;
+                StepBinding(ryo_ql_syntax::step_spelling_text(&program.emit.step.0).into());
+            let emit_step = self
+                .scopes
+                .lookup_step(scope, emit_name)
+                .map_err(ExpandedFailure::Lowering)?;
             let inner = expander.steps.as_ref();
             let emit_shape = inner
                 .shapes
@@ -179,8 +188,8 @@ impl<I: Instruments> PackServicePort for PackService<I> {
                 .iter()
                 .position(|col| col.name.as_ref() == subject_str)
                 .map_or_else(
-                    || state::col_num(ShapeSlot(usize::default())),
-                    |index| state::col_num(ShapeSlot(index)),
+                    || ColumnNumber::from(0_u32),
+                    |index| ColumnNumber::from(u32::try_from(index).unwrap_or(u32::MAX)),
                 );
             Ok(RuleEmit::Written(PlanEmit {
                 step: emit_step,

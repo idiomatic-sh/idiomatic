@@ -9,10 +9,10 @@ use crate::expansion::concepts::pack::interface::{ObserverAction, PackServicePor
 use crate::expansion::concepts::relations::interface::RelationsServicePort;
 use crate::expansion::concepts::select_conditions::interface::SelectConditionsServicePort;
 use crate::expansion::concepts::state::interface::StateServicePort;
-use crate::expansion::concepts::state::service as state;
 use crate::expansion::concepts::state::types::{
     FragmentAlias, FragmentInstance, ModuleId, ModuleRef, ObservationVisibility, PackExpander,
-    ProgramScope, RelationKeyRef, RelationLen, RollbackMark, StepBinding, StepLen, UnboundStepKind,
+    ProgramScope, RelationKeyRef, RelationLen, RollbackMark, StepBinding, StepLen, StepLookup,
+    UnboundStepKind,
 };
 use crate::expansion::interface::{ExpandRequest, ExpansionParts, ExpansionServicePort};
 use crate::expansion::types::{ExpandedFailure, ExpandedPack, Steps};
@@ -270,16 +270,20 @@ where
         origin: &Attribution,
         span: QuerySpan,
     ) -> Result<StepNumber, ExpandedFailure> {
-        let hash = state::hash_call(&expander.hasher, &call);
-        if let Some(existing) = state::find_existing_step(expander, hash, &call) {
-            return Ok(existing);
-        }
+        let hash = match self.parts.scopes.inspect_step(expander, &call) {
+            StepLookup::Admitted(step) => return Ok(step),
+            StepLookup::Vacant(hash) => hash,
+        };
         let step_inputs = self.operators.inputs(&call);
         let step_num = StepNumber::from(expander.steps.as_ref().calls.len());
         let admitted_shape = if let Some(explicit) = base_shape {
             explicit
         } else {
-            let input_shapes = state::input_shapes_for(expander, &step_inputs);
+            let input_shapes = step_inputs
+                .0
+                .iter()
+                .map(|&src| shape(&expander.steps, src))
+                .collect::<Vec<_>>();
             self.operators
                 .shape(&call, &input_shapes)
                 .map_err(|fault| ExpandedFailure::Admission {
@@ -289,7 +293,7 @@ where
                     fault,
                 })?
         };
-        Ok(state::record_admitted_step(
+        Ok(self.parts.scopes.record_admitted_step(
             expander,
             hash,
             call,
@@ -346,7 +350,7 @@ where
         origin: &Attribution,
         span: QuerySpan,
     ) -> Result<StepNumber, ExpandedFailure> {
-        if let Ok(step) = state::lookup_step(scope, name) {
+        if let Ok(step) = self.parts.scopes.lookup_step(scope, name) {
             return Ok(step);
         }
         let seen = match self
@@ -358,7 +362,11 @@ where
                 return self.lower_base(expander, context, RelationKeyRef(name.0), origin, span);
             }
             UnboundStepKind::Unknown => {
-                return state::lookup_step(scope, name).map_err(ExpandedFailure::Lowering);
+                return self
+                    .parts
+                    .scopes
+                    .lookup_step(scope, name)
+                    .map_err(ExpandedFailure::Lowering);
             }
             UnboundStepKind::RuleObservation(seen) => seen,
         };
@@ -401,7 +409,7 @@ where
             ArgumentValue::Text(relation) => self.lower_base(
                 expander,
                 context,
-                state::relation_key_ref(ryo_ql_syntax::written_literal_text(relation)),
+                RelationKeyRef(ryo_ql_syntax::written_literal_text(relation).into()),
                 origin,
                 span,
             ),
@@ -409,7 +417,7 @@ where
                 expander,
                 scope,
                 context,
-                state::step_binding(ryo_ql_syntax::word_text_text(word)),
+                StepBinding(ryo_ql_syntax::word_text_text(word).into()),
                 origin,
                 span,
             ),
@@ -417,7 +425,7 @@ where
                 expander,
                 scope,
                 context,
-                state::step_binding(ryo_ql_syntax::step_spelling_text(&name.0)),
+                StepBinding(ryo_ql_syntax::step_spelling_text(&name.0).into()),
                 origin,
                 span,
             ),
@@ -448,7 +456,7 @@ where
                 origin,
                 step.span,
             )?;
-            let name = state::step_binding(ryo_ql_syntax::step_spelling_text(&step.name.0));
+            let name = StepBinding(ryo_ql_syntax::step_spelling_text(&step.name.0).into());
             let _prev = scope.steps.insert(name, step_num);
         }
         Ok(())
@@ -520,7 +528,7 @@ where
             SourceReference::Relation(relation) => self.lower_base(
                 expander,
                 context,
-                state::relation_key_ref(ryo_ql_syntax::written_relation_text(relation)),
+                RelationKeyRef(ryo_ql_syntax::written_relation_text(relation).into()),
                 origin,
                 source.span,
             )?,
@@ -528,7 +536,7 @@ where
                 expander,
                 scope,
                 context,
-                state::step_binding(ryo_ql_syntax::step_spelling_text(&name.0)),
+                StepBinding(ryo_ql_syntax::step_spelling_text(&name.0).into()),
                 origin,
                 source.span,
             )?,
@@ -695,9 +703,12 @@ where
             invocation.origin,
         )?;
         let result_name =
-            state::step_binding(ryo_ql_syntax::step_spelling_text(&fragment.result.step.0));
-        let result_step =
-            state::lookup_step(&inner_scope, result_name).map_err(ExpandedFailure::Lowering)?;
+            StepBinding(ryo_ql_syntax::step_spelling_text(&fragment.result.step.0).into());
+        let result_step = self
+            .parts
+            .scopes
+            .lookup_step(&inner_scope, result_name)
+            .map_err(ExpandedFailure::Lowering)?;
         if shareable {
             let _prev = expander.instances.insert(instance, result_step);
         }

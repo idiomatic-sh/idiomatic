@@ -2,6 +2,7 @@
 use super::interface::ObserverAction;
 use super::interface::PackServicePort;
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
+use crate::expansion::concepts::state;
 use crate::expansion::concepts::state::types::{
     ObservationVisibility, RelationLen, RollbackMark, StepLen,
 };
@@ -34,7 +35,7 @@ fn expand_pack_inner_expands_rule_and_records_emitted_step() {
         declared: &[],
         bound_observations: &[],
     };
-    let empty = super::factory::new(Off).begin_pack(&request, None);
+    let empty = super::factory::new(Off, state::factory::new(Off)).begin_pack(&request, None);
     assert_eq!(calls(&empty.steps), []);
 
     let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
@@ -83,7 +84,7 @@ fn finish_written_program_reports_the_unresolved_emit_and_closes_the_measurement
 
 #[test]
 fn written_outputs_need_a_bound_step_and_resolve_its_subject() {
-    check(&super::factory::new(Off));
+    check(&super::factory::new(Off, state::factory::new(Off)));
 }
 fn check(service: &impl PackServicePort) {
     let pack = lower_fixture::single_pack("bound", ALPHA_ROOT_QUERY);
@@ -176,4 +177,23 @@ fn check(service: &impl PackServicePort) {
         ObserverAction::Retry
     );
     assert_eq!(calls(&graph.steps), []);
+}
+
+#[test]
+fn emit_subject_column_uses_its_zero_based_shape_slot() {
+    let pack = lower_fixture::single_pack(
+        "subject",
+        r#"let n = select id, span, file from "syntax-tree"; emit n subject file key(span);"#,
+    );
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let expanded = lower_fixture::expansion(CatalogService, catalog, Off).expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
+    let RuleEmit::Written(emit) = &expanded.rules[0].emit else {
+        panic!("written emit")
+    };
+    assert_eq!(emit.subject_column, ColumnNumber::from(2_u32));
 }

@@ -3,6 +3,7 @@ use super::interface::FragmentStatementsServicePort;
 use crate::arguments::types::ArgKeyRef;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::concepts::select_conditions;
+use crate::expansion::concepts::state;
 use crate::expansion::concepts::state::types::ModuleRef;
 use crate::expansion::concepts::state::types::{
     FragmentInstance, ModuleId, ProgramScope, StepBinding,
@@ -34,9 +35,13 @@ fn lowering_inlines_and_memoizes_imported_fragment_calls() {
                 let both = union(left=a, right=b);\n\
                 emit both subject \"file\" key(\"span\");";
     let fragments = lower_fixture::parse_modules(&[("frag", fragment)]);
-    let _found = super::factory::new(Off, select_conditions::factory::new(Off))
-        .lookup_fragment(fragments.as_ref(), ModuleRef("frag"))
-        .expect("frag present");
+    let _found = super::factory::new(
+        Off,
+        select_conditions::factory::new(Off),
+        state::factory::new(Off),
+    )
+    .lookup_fragment(fragments.as_ref(), ModuleRef("frag"))
+    .expect("frag present");
 
     let pack = PackPrograms {
         rules: vec![pack_rule(0, "r0", rule)],
@@ -68,6 +73,7 @@ fn fragment_scope_distinguishes_missing_and_unbound_arguments() {
     check(&super::factory::new(
         Off,
         select_conditions::factory::new(Off),
+        state::factory::new(Off),
     ));
 }
 fn check(service: &impl FragmentStatementsServicePort) {

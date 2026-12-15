@@ -2,6 +2,7 @@
 use super::interface::JoinServicePort;
 use crate::arguments::types::OperatorSpelling;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
+use crate::expansion::concepts::state;
 use crate::expansion::concepts::state::types::ProgramScope;
 use crate::expansion::concepts::{fragment_statements, select_conditions};
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
@@ -34,7 +35,11 @@ fn lower_join_call_lowers_two_relation_inputs_into_select() {
     let owner = super::factory::new(
         log.clone(),
         conditions.clone(),
-        fragment_statements::factory::new(log.clone(), conditions),
+        fragment_statements::factory::new(
+            log.clone(),
+            conditions,
+            state::factory::new(log.clone()),
+        ),
     );
     let point = "ryo_plan::expansion::concepts::join::service::lower_join_select";
     assert_eq!(count_enters(&log.events(), point), 0);
@@ -86,7 +91,11 @@ fn join_refuses_missing_keys_and_unequal_key_counts() {
     let owner = super::factory::new(
         log.clone(),
         conditions.clone(),
-        fragment_statements::factory::new(log.clone(), conditions),
+        fragment_statements::factory::new(
+            log.clone(),
+            conditions,
+            state::factory::new(log.clone()),
+        ),
     );
     let lower = |args: &[Argument]| {
         owner.lower_join_select(
@@ -114,7 +123,7 @@ fn unkeyed_join_keeps_the_requested_source_and_requires_key_lists() {
     check(&super::factory::new(
         Off,
         conditions.clone(),
-        fragment_statements::factory::new(Off, conditions),
+        fragment_statements::factory::new(Off, conditions, state::factory::new(Off)),
     ));
 }
 fn check(service: &impl JoinServicePort) {

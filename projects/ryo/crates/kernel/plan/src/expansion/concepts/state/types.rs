@@ -1,5 +1,5 @@
 //! Internal typed state, scope maps, and argument bags for pack expansion.
-use crate::expansion::types::{InternedStep, Steps};
+use crate::expansion::types::{InternedStep, StepHash, Steps};
 use crate::lower::types::{ContextObservation, DeclaredShape, PlanRelation, RelationSource};
 use crate::partition::types::BaseUse;
 use hashbrown::{DefaultHashBuilder, HashMap, HashTable};
@@ -76,6 +76,15 @@ pub(crate) struct ObservedOutputKey {
     pub rule: RuleOrdinal,
     /// Producer's declared observation name.
     pub output: ObservationName,
+}
+
+/// Lookup result for a step in the pack's hash-cons table.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum StepLookup {
+    /// Existing call with the same inputs and operation.
+    Admitted(StepNumber),
+    /// Candidate hash to reuse when the catalog admits a new step.
+    Vacant(StepHash),
 }
 
 /// Local scope of a root rule or inlined fragment during expansion.

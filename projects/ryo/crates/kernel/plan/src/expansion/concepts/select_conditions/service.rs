@@ -1,6 +1,5 @@
 //! Scalar expressions, filters, projections, and constant argument lowering.
 use super::interface::SelectConditionsServicePort;
-use crate::expansion::concepts::state::service as state;
 use crate::expansion::constants::POINT_LOWER_SELECT_CONDITION;
 use crate::expansion::constants::{MISSING_ALTERNATIVE, MISSING_NEGATED_CONDITION, TRUTH_WORDS};
 use crate::lower::types::{PlanLoweringError, WrittenText};
@@ -159,7 +158,9 @@ fn lower_operand(
         }
         WrittenOperand::Parameter(name) => {
             let value = lookup_param(
-                &state::parameter_name(ryo_ql_syntax::written_parameter_text(name)),
+                &ParameterName::from(
+                    <&str>::from(ryo_ql_syntax::written_parameter_text(name)).to_owned(),
+                ),
                 parameters,
             )?;
             Ok(constant_to_expr(value))
@@ -296,7 +297,9 @@ impl<I: Instruments> SelectConditionsServicePort for SelectConditionsService<I> 
                 Ok(PlanConstant::Text(LiteralText::from(text.to_owned())))
             }
             ArgumentValue::Parameter(name) => lookup_param(
-                &state::parameter_name(ryo_ql_syntax::written_parameter_text(name)),
+                &ParameterName::from(
+                    <&str>::from(ryo_ql_syntax::written_parameter_text(name)).to_owned(),
+                ),
                 parameters,
             ),
             ArgumentValue::List(items) => {

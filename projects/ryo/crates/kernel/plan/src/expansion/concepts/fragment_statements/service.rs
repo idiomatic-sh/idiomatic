@@ -2,14 +2,16 @@
 use super::interface::FragmentStatementsServicePort;
 use crate::arguments::types::ArgKeyRef;
 use crate::expansion::concepts::select_conditions::interface::SelectConditionsServicePort;
-use crate::expansion::concepts::state::service as state;
-use crate::expansion::concepts::state::types::{FragmentInstance, ModuleRef, ProgramScope};
+use crate::expansion::concepts::state::interface::StateServicePort;
+use crate::expansion::concepts::state::types::{
+    FragmentInstance, ModuleRef, ProgramScope, StepBinding,
+};
 use crate::expansion::constants::POINT_BUILD_FRAGMENT_SCOPE;
 use crate::expansion::types::ExpandedFailure;
 use crate::lower::types::{PlanLoweringError, WrittenText};
-use hashbrown::HashMap;
+
 use instrumentation::Instruments;
-use ryo_operators::PlanConstant;
+use ryo_operators::{ParameterName, PlanConstant};
 use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{Argument, ArgumentValue, FragmentProgram, QuerySourceId, QueryView};
 use std::collections::BTreeMap;
@@ -28,25 +30,30 @@ fn find_named_arg<'a>(
 
 /// Bind a fragment instance's imports, step inputs and parameter values.
 #[derive(Clone, Debug)]
-pub(super) struct FragmentStatementsService<I, C> {
+pub(super) struct FragmentStatementsService<I, C, S> {
     /// Shared with the expansion service.
     instruments: I,
     /// Resolve constants with the same parameter policy as selects.
     conditions: C,
+    /// Binds imports by the same policy as root rules.
+    scopes: S,
 }
 
-impl<I: Instruments, C: SelectConditionsServicePort> FragmentStatementsService<I, C> {
+impl<I: Instruments, C: SelectConditionsServicePort, S: StateServicePort>
+    FragmentStatementsService<I, C, S>
+{
     /// Bind scope construction to the selected instruments.
-    pub(super) const fn new(instruments: I, conditions: C) -> Self {
+    pub(super) const fn new(instruments: I, conditions: C, scopes: S) -> Self {
         Self {
             instruments,
             conditions,
+            scopes,
         }
     }
 }
 
-impl<I: Instruments, C: SelectConditionsServicePort> FragmentStatementsServicePort
-    for FragmentStatementsService<I, C>
+impl<I: Instruments, C: SelectConditionsServicePort, S: StateServicePort>
+    FragmentStatementsServicePort for FragmentStatementsService<I, C, S>
 {
     /// Find the last argument with `arg_name` or return a `NotGiven` lowering failure.
     fn require_named_arg<'a>(
@@ -111,24 +118,21 @@ impl<I: Instruments, C: SelectConditionsServicePort> FragmentStatementsServicePo
     ) -> ProgramScope<'p> {
         let point = POINT_BUILD_FRAGMENT_SCOPE.into();
         self.instruments.measure(point, || {
-            let mut inner_scope = ProgramScope {
-                imports: state::collect_imports(&fragment.imports),
-                steps: HashMap::new(),
-                parameters: HashMap::new(),
-            };
+            let mut inner_scope = self.scopes.import_scope(&fragment.imports);
             for (input, &step_num) in fragment.inputs.iter().zip(&instance.inputs) {
                 let _prev = inner_scope.steps.insert(
-                    state::step_binding(ryo_ql_syntax::written_name_text(&input.name)),
+                    StepBinding(ryo_ql_syntax::written_name_text(&input.name).into()),
                     step_num,
                 );
             }
             for (declared, value) in fragment.parameters.iter().zip(&instance.values) {
-                drop(inner_scope.parameters.insert(
-                    state::parameter_name(ryo_ql_syntax::written_parameter_text(
-                        &declared.parameter,
-                    )),
-                    value.clone(),
-                ));
+                let spelling: &str =
+                    ryo_ql_syntax::written_parameter_text(&declared.parameter).into();
+                drop(
+                    inner_scope
+                        .parameters
+                        .insert(ParameterName::from(spelling.to_owned()), value.clone()),
+                );
             }
             inner_scope
         })

@@ -4,6 +4,7 @@ use crate::cases::ALPHA_ROOT_QUERY;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::concepts::pack;
 use crate::expansion::concepts::pack::interface::PackServicePort as _;
+use crate::expansion::concepts::state;
 use crate::expansion::concepts::state::types::{
     ObservationVisibility, ObservedOutputKey, StepBinding, UnboundStepKind,
 };
@@ -111,7 +112,7 @@ fn check(service: &impl RelationsServicePort) {
         declared: &[declared],
         bound_observations: &[],
     };
-    let mut graph = pack::factory::new(Off).begin_pack(&request, None);
+    let mut graph = pack::factory::new(Off, state::factory::new(Off)).begin_pack(&request, None);
     let expected = ResolvedRelation {
         input: RelationInput::from(0_u32),
         base_use: BaseUse::Declared(RelationName::from(String::from("declared"))),
