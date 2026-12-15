@@ -385,3 +385,7 @@ pub(super) enum SlotReplacement {
     /// Slot already held a `Materialized` or `Empty` value for the same node (e.g. worklist re-seed).
     Overwritten,
 }
+
+/// Only the run component can authorize a direct frame loan.
+#[derive(Clone, Copy, Debug)]
+pub struct FrameKey(pub(super) ());

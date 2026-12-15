@@ -1,5 +1,5 @@
 //! Worker data loans and kernel invocation.
-use super::schema::{FrameKey, FrameOwner, RunOwner};
+use super::types::FrameKey;
 use super::types::PrefixPassInput;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::interface::PrefixServicePort;
@@ -295,4 +295,18 @@ impl<S: WorkerTablesServicePort, T: FrameOwner<S>> FrameAccess<S> for T {
     {
         self.execution(FrameKey(()))
     }
+}
+
+/// Sealed access to the worker's internal storage. Public clients use the frame operations.
+pub trait FrameOwner<S: WorkerTablesServicePort> {
+    /// Read an active frame while retaining ownership.
+    fn inspect(&self, key: FrameKey) -> &FileBuffers<S>;
+    /// Mutate the active frame, never replacing its table port independently.
+    fn borrow_frame(&mut self, key: FrameKey) -> &mut FileBuffers<S>;
+}
+
+/// Disjoint driver and frame loans used by kernel execution.
+pub trait RunOwner<S: WorkerTablesServicePort> {
+    /// Lend the driver and the frame for a single operation.
+    fn execution(&mut self, key: FrameKey) -> (&impl RunDriverServicePort<S>, &mut FileBuffers<S>);
 }

@@ -3,7 +3,8 @@ use super::interface::{
     FrameAccess, FrameAccountingServicePort, PlanInputs, Resources, RunDriverServicePort,
     RunServicePort, WorkerFrameServicePort,
 };
-use super::schema::{FrameKey, FrameOwner, RunOwner};
+use super::interface::{FrameOwner, RunOwner};
+use super::types::FrameKey;
 use super::types::Materialization::{Counted, Unseen};
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
 use super::types::{NativeExtent, PrefixPassInput};
@@ -950,8 +951,8 @@ where
         inputs: &mut impl PlanInputs<S>,
         resources: &mut impl Resources,
     ) -> Result<(), OperatorFault> {
-        self.driver
-            .run(program, node, &mut self.frame, inputs, resources)
+        let (driver, frame) = self.split_frame();
+        driver.run(program, node, frame, inputs, resources)
     }
     fn as_of_excluding(
         &mut self,

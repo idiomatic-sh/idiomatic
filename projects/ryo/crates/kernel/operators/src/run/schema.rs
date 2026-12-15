@@ -1,5 +1,4 @@
 //! Data contracts and trait implementations for worker table handles and buffers.
-use super::interface::RunDriverServicePort;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::{FileBuffers, NodeRows, TableHandle};
 use crate::steps::types::{PlanNodeId, RelationInput};
@@ -65,21 +64,4 @@ pub(crate) enum ResolvedInput<'p, 't, S: Tables + 't> {
     Fact(FactSource<'p>),
     /// The input requires evaluating an upstream node first.
     Node(PlanNodeId),
-}
-
-/// Only the run component can authorize a direct frame loan.
-pub struct FrameKey(pub(super) ());
-
-/// Sealed access to the worker's internal storage. Public clients use the frame operations.
-pub trait FrameOwner<S: Tables> {
-    /// Read an active frame while retaining ownership.
-    fn inspect(&self, key: FrameKey) -> &FileBuffers<S>;
-    /// Mutate the active frame, never replacing its table port independently.
-    fn borrow_frame(&mut self, key: FrameKey) -> &mut FileBuffers<S>;
-}
-
-/// Disjoint driver and frame loans used by kernel execution.
-pub trait RunOwner<S: Tables> {
-    /// Lend the driver and the frame for a single operation.
-    fn execution(&mut self, key: FrameKey) -> (&impl RunDriverServicePort<S>, &mut FileBuffers<S>);
 }
