@@ -11,6 +11,9 @@ use ryo_language::BoundWalkServicePort as _;
 /// Bind this provider's selected relation readers before constructing fills.
 pub(crate) fn build_readers<I>(
     instruments: I,
+{% for relation in captures.relation | default([]) %}
+    {{ relation }}_dependencies: compile_error!("TM: supply the selected {{ relation }} inputs or omit this parameter"),
+{% endfor %}
 ) -> impl crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort<I>
 where
     I: ryo_language::Instruments,
@@ -21,7 +24,7 @@ where
 {% for relation in captures.relation %}
         {{ relation }}: relations::{{ relation }}::factory::new(
             instruments.clone(),
-            compile_error!("TM: bind the selected {{ relation }} dependencies or omit this argument"),
+            {{ relation }}_dependencies,
         ),
 {% endfor %}
     }

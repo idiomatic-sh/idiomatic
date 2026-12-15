@@ -2063,13 +2063,14 @@ use ryo_language::BoundWalkServicePort as _;
 /// Bind this provider's selected relation readers before constructing fills.
 pub(crate) fn build_readers<I>(
     instruments: I,
+    syntax_tree_dependencies: impl ryo_language::Cells,
 ) -> impl crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort<I>
 where
     I: ryo_language::Instruments,
 {
     use crate::domain::relations::collections::relations;
     crate::inbound::use_cases::walk::readers::fills::interface::Readers {
-        syntax_tree: relations::syntax_tree::factory::new(instruments.clone(), ()),
+        syntax_tree: relations::syntax_tree::factory::new(instruments.clone(), syntax_tree_dependencies),
         function: relations::function::factory::new(instruments),
     }
 }
@@ -10477,13 +10478,14 @@ use ryo_language::BoundWalkServicePort as _;
 /// Bind this provider's selected relation readers before constructing fills.
 pub(crate) fn build_readers<I>(
     instruments: I,
+    syntax_tree_dependencies: impl ryo_language::Cells,
 ) -> impl crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort<I>
 where
     I: ryo_language::Instruments,
 {
     use crate::domain::relations::collections::relations;
     crate::inbound::use_cases::walk::readers::fills::interface::Readers {
-        syntax_tree: relations::syntax_tree::factory::new(instruments.clone(), ()),
+        syntax_tree: relations::syntax_tree::factory::new(instruments.clone(), syntax_tree_dependencies),
         function: relations::function::factory::new(instruments),
     }
 }

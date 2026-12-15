@@ -6,7 +6,18 @@ let nodes = select id, kind from "syntax-tree" where text = "";
 let edges = select e.parent as parent, n.id as id, n.kind as kind from "syntax-child" as e join nodes as n on e.child = n.id;
 let top = select e.id as id from files as f join edges as e on f.id = e.parent where e.kind = "fn";
 let builders = select f.id as id, f.file as file, f.span as span from "function" as f join top as t on f.id = t.id where f.name = "build_walk";
-let readers = select f.file as file from "function" as f join top as t on f.id = t.id where f.name = "build_readers";
+let reader-functions = select f.file as file, f.id as id from "function" as f join top as t on f.id = t.id where f.name = "build_readers";
+let reader-bodies = select f.file as file, e.id as id from reader-functions as f join edges as e on f.id = e.parent where e.kind = "block-expr";
+let reader-statements = select b.file as file, e.id as id from reader-bodies as b join edges as e on b.id = e.parent where e.kind = "stmt-list";
+let records = select b.file as file, e.id as id from reader-statements as b join edges as e on b.id = e.parent where e.kind = "record-expr";
+let record-paths = select b.file as file, e.id as id from records as b join edges as e on b.id = e.parent where e.kind = "path";
+let constructed = select p.file as file from record-paths as p join "reference" as r on p.id = r.occurrence where r.target = "crate::inbound::use_cases::walk::readers::fills::interface::Readers";
+let reader-descendants = axis(from=reader-bodies, relation="syntax-child", direction=descendant, domain=nodes);
+let inside-readers = select b.file as file, i.related as id from reader-bodies as b join reader-descendants as i on b.id = i.id;
+let returns = select i.file as file from inside-readers as i join nodes as n on i.id = n.id where n.kind = "return-expr";
+let duplicates = select i.file as file from inside-readers as i join "reference" as r on i.id = r.occurrence where glob_any(r.target, "{crate::domain::language::factory::new,crate::domain::syntax::factory::new,crate::inbound::use_cases::walk::readers::fills::factory::new,crate::outbound::syntax::adapters::*::factory::new}");
+let replaced = union(left=returns, right=duplicates);
+let readers = antijoin(left=constructed, right=replaced, left-on=["file"], right-on=["file"]);
 let local-builders = select b.id as owner from builders as b join readers as r on b.file = r.file;
 let signatures = select b.id as owner, e.id as id from builders as b join edges as e on b.id = e.parent where e.kind = "param-list";
 let slots = select s.owner as owner, e.id as id from signatures as s join edges as e on s.id = e.parent where e.kind = "param";
@@ -14,7 +25,9 @@ let patterns = select s.owner as owner, e.id as id from slots as s join edges as
 let identifiers = select p.owner as owner, e.id as id from patterns as p join edges as e on p.id = e.parent where e.kind = "name";
 let bindings = select i.owner as owner, e.child as id from identifiers as i join "syntax-child" as e on i.id = e.parent;
 let selected = select b.owner as owner, t.text as name from bindings as b join "syntax-tree" as t on b.id = t.id where t.kind = "ident" and glob_any(t.text, "{instruments,dependencies}");
-let inputs = group-count(from=selected, keys=["owner"], count="total", distinct="name");
+let declared = group-count(from=slots, keys=["owner"], count="total", distinct="id");
+let recognized-names = group-count(from=selected, keys=["owner"], count="total", distinct="name");
+let inputs = select r.owner as owner, r.total as total from recognized-names as r join declared as d on r.owner = d.owner where d.total = 2;
 let bodies = select b.id as owner, e.id as id from builders as b join edges as e on b.id = e.parent where e.kind = "block-expr";
 let descendants = axis(from=bodies, relation="syntax-child", direction=descendant, domain=nodes);
 let nested = select b.owner as owner, i.related as id from bodies as b join descendants as i on b.id = i.id;
@@ -47,7 +60,9 @@ let factories = select c.owner as owner, c.call as call from constructors-used a
 let parameters = select f.owner as owner, e.id as id from factories as f join edges as e on f.call = e.parent where e.kind = "arg-list";
 let offers = select f.owner as owner, e.id as id from parameters as f join edges as e on f.id = e.parent where e.kind = "tuple-expr";
 let pairs = select o.owner as owner, e.id as id, e.kind as kind from offers as o join edges as e on o.id = e.parent;
-let selectors = select p.owner as owner, e.id as id from pairs as p join edges as e on p.id = e.parent where p.kind = "path-expr" and e.kind = "path";
+let tuple-sizes = group-count(from=pairs, keys=["owner"], count="total", distinct="id");
+let selector-paths = select p.owner as owner, e.id as id from pairs as p join edges as e on p.id = e.parent where p.kind = "path-expr" and e.kind = "path";
+let selectors = select s.owner as owner, s.id as id from selector-paths as s join tuple-sizes as t on s.owner = t.owner where t.total = 2;
 let sources = select s.owner as owner from selectors as s join "reference" as r on s.id = r.occurrence where r.target = "dependencies";
 let elements = select p.owner as owner, e.id as id, e.kind as kind from pairs as p join edges as e on p.id = e.parent where p.kind = "tuple-expr";
 let sizes = group-count(from=elements, keys=["owner"], count="total", distinct="id");
@@ -89,7 +104,7 @@ emit failures subject "file" key("span");
 [diagnostic]
 primary = "span"
 message = "Bind the walk constructor directly to the caller's instruments and worker dependencies."
-help = "Construct D::Bound once from the caller input and the four required factories and build_readers. Additional inputs must be distinct private domain factories. Use selected.parts() and instruments.clone() in the worker closure."
+help = "Construct D::Bound once from the caller input and the four required factories and build_readers. Return the local Readers record directly. Additional inputs must be distinct domain factory paths. Use selected.parts() and instruments.clone() in the worker closure."
 
 [given]
 include = ["src/factory.rs"]
@@ -111,7 +126,7 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
-fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 
 [[scenarios]]
@@ -135,7 +150,7 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
         crate::inbound::use_cases::walk::factory::new(kit, parts)
     }
 }
-fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -156,7 +171,7 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
     ));
     move || local::factory::new(instruments.clone(), selected.parts())
 }
-fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -177,7 +192,7 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), defaults.parts())
 }
-fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -204,7 +219,7 @@ fn build_walk(instruments: I, ignored: D) -> Worker {
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
-fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -225,7 +240,7 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
     ));
     move || substitute(instruments.clone(), selected.parts(), crate::inbound::use_cases::walk::factory::new)
 }
-fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -246,7 +261,7 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
-fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -267,7 +282,7 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
-fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -288,7 +303,7 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
-fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -308,7 +323,7 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
-fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -331,7 +346,7 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
-fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 
 [[scenarios]]
@@ -353,7 +368,7 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
-fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -375,7 +390,7 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
-fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -397,7 +412,7 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
-fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -419,7 +434,7 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
-fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -441,7 +456,7 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
-fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -463,7 +478,7 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
-fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -485,5 +500,131 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
 use external::build_readers;
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "reader-substitution"
+scenario = "The reader builder must assemble the local reader set directly."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::factory::replace(kit) }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "reader-rebuild"
+scenario = "Do not reconstruct the selected syntax service in the reader builder."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: crate::domain::syntax::factory::new(kit) } }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "early-return"
+scenario = "An unreachable reader set cannot certify a substituted return."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { return replace(kit); crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "shadow"
+scenario = "A local use cannot shadow the reader builder."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    use alternate::build_readers; let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "third-input"
+scenario = "Only the selected dependencies and instruments enter the worker builder."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D, build_readers: Hook) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "third-slot"
+scenario = "Do not append another selector to the outer tuple."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies, replace,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
