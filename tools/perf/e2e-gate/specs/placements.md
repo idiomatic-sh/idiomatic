@@ -99,7 +99,7 @@ The lock resolves **537 zero-minimum placements and 56 conditional placements**.
 | [relation-member@0.1.6](../../../../projects/ryo/tastemaker/specs/relation-member/0.1.6/spec.toml) | 1 | 0 | Discover each relation item and require its evidence. |
 | [sdk-crate@0.4.28](../../../../projects/ryo/tastemaker/specs/sdk-crate/0.4.28/spec.toml) | 1 | 0 | Composition of the owning crate and its shared checks |
 | [workflow-crate@0.4.36](../../../../projects/ryo/tastemaker/specs/workflow-crate/0.4.36/spec.toml) | 5 | 0 | Composition of the owning crate and its shared checks |
-| [workspace@0.3.35](../../../../projects/ryo/tastemaker/specs/workspace/0.3.35/spec.toml) | 1 | 0 | Composition of the owning crate and its shared checks |
+| [workspace@0.3.36](../../../../projects/ryo/tastemaker/specs/workspace/0.3.36/spec.toml) | 1 | 0 | Composition of the owning crate and its shared checks |
 
 ## Outstanding verification
 
