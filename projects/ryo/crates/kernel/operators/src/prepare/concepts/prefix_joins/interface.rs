@@ -2,7 +2,6 @@
 use super::schema::PairSelectCtx;
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixCompiler};
 use crate::prepare::concepts::prefix_patterns::schema::ResolvedInputChain;
-use ryo_symbols::Lookup;
 
 /// Bind an inner join or probed semijoin to a syntax pattern.
 pub(crate) trait PairCompilation {
@@ -11,14 +10,14 @@ pub(crate) trait PairCompilation {
         &self,
         ctx: &PairSelectCtx<'_>,
         sources: [ResolvedInputChain; 2],
-        symbols: &impl Lookup,
+        symbols: &ryo_symbols::intern::types::Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState>;
     /// Decline when the join needs a general table evaluation.
     fn compile_select_pair(
         &self,
         ctx: &PairSelectCtx<'_>,
-        symbols: &impl Lookup,
+        symbols: &ryo_symbols::intern::types::Dictionary,
         compiler: &mut PrefixCompiler,
     ) -> Option<ChainState>;
 }

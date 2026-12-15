@@ -6,8 +6,8 @@ use super::types::{CssFile, CssScratch, Decodings, Syntax, TextIndex, TextRange}
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
-    ByteSpan, Dictionary, FileId, Intern as _, NameText, NodeId, Offset, Position, Symbol,
-    TextBytes, TreeRead as _,
+    ByteSpan, Dictionary, FileId, NameText, NodeId, Offset, Position, Symbol, TextBytes,
+    TreeRead as _,
 };
 
 /// Read walked files using the worker's node codec and measuring kit.
@@ -19,18 +19,26 @@ pub(super) struct FileViewService<I, State> {
     state: State,
 }
 
-impl<I: ryo_language::Instruments, C> FileViewService<I, ViewPorts<C>> {
+impl<D: ryo_language::Dictionaries<Instruments = I>, I: ryo_language::Instruments, C>
+    FileViewService<I, ViewPorts<C, D>>
+{
     /// Keep the selected dependencies across files.
-    pub(super) const fn new(instruments: I, node_id: C) -> Self {
+    pub(super) const fn new(instruments: I, dictionaries: D, node_id: C) -> Self {
         Self {
             instruments,
-            state: ViewPorts { node_id },
+            state: ViewPorts {
+                dictionaries,
+                node_id,
+            },
         }
     }
 }
 
-impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId + Send + Sync + 'static>
-    FileViewServicePort<I> for FileViewService<I, ViewPorts<C>>
+impl<
+    D: ryo_language::Dictionaries<Instruments = I>,
+    I: ryo_language::Instruments,
+    C: Fn(FileId, Position) -> NodeId + Send + Sync + 'static,
+> FileViewServicePort<I> for FileViewService<I, ViewPorts<C, D>>
 {
     type Reader<'worker, 'f>
         = FileViewService<&'worker I, &'f mut CssScratch>
@@ -77,9 +85,13 @@ impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId + Send + Sy
         (self.state.node_id)(syntax.file, at)
     }
 
-    fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol {
+    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
         let raw: &str = text.into();
-        Symbol::from(u32::from(words.intern(TextBytes::from(raw.as_bytes()))))
+        Symbol::from(u32::from(
+            self.state
+                .dictionaries
+                .intern(words, TextBytes::from(raw.as_bytes())),
+        ))
     }
 
     fn record(&self, decodings: &mut Decodings, start: Offset, end: Offset, text: NameText<'_>) {
@@ -96,15 +108,15 @@ impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId + Send + Sy
     }
 }
 
-impl<'worker, 'f, I, C>
+impl<'worker, 'f, I, D, C>
     From<(
-        &'worker FileViewService<I, ViewPorts<C>>,
+        &'worker FileViewService<I, ViewPorts<C, D>>,
         &'f mut CssScratch,
     )> for FileViewService<&'worker I, &'f mut CssScratch>
 {
     fn from(
         (worker, scratch): (
-            &'worker FileViewService<I, ViewPorts<C>>,
+            &'worker FileViewService<I, ViewPorts<C, D>>,
             &'f mut CssScratch,
         ),
     ) -> Self {

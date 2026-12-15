@@ -15,9 +15,10 @@ use crate::operator_catalog::collections::operators::select::types::{Multiplicit
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix_anchors::interface::PrefixDispatch;
+use crate::prepare::concepts::prefix_expand::interface::PrefixExpansion;
 use crate::prepare::concepts::prefix_expand::interface::UnionRegistration;
 use crate::prepare::concepts::prefix_expand::service::{
-    compile_antijoin_union, compile_unary_step, compile_union, compile_union_select_with,
+    compile_antijoin_union, compile_union, compile_union_select_with,
 };
 use crate::prepare::concepts::prefix_fields::service::{field_always, field_is_always};
 use crate::prepare::concepts::prefix_joins::{interface::PairCompilation, schema::PairSelectCtx};
@@ -33,7 +34,6 @@ use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
 use crate::steps::types::RelationInput;
-use ryo_symbols::Lookup;
 use ryo_table::{CellWord, ColumnNumber, Shape};
 use ryo_tree::Presence;
 
@@ -144,7 +144,7 @@ pub(crate) fn tree_source_chain(
 fn compile_single_node_select(
     prev: &ChainState,
     selection: &Selection,
-    symbols: &impl Lookup,
+    symbols: &ryo_symbols::intern::types::Dictionary,
     compiler: &mut PrefixCompiler,
 ) -> Option<ChainState> {
     use crate::compare::types::Scalar;
@@ -249,7 +249,7 @@ fn compile_select_bound(
     bound: &BoundNode,
     selection: &Selection,
     chains: &[Option<ChainState>],
-    symbols: &impl Lookup,
+    symbols: &ryo_symbols::intern::types::Dictionary,
     compiler: &mut PrefixCompiler,
 ) -> Option<ChainState> {
     match (bound.producers.first(), bound.sources.first()) {
@@ -322,7 +322,7 @@ fn compile_base_step(bound: &BoundNode) -> Option<ChainState> {
 fn compile_select_chain(
     prev: &ChainState,
     selection: &Selection,
-    symbols: &impl Lookup,
+    symbols: &ryo_symbols::intern::types::Dictionary,
     compiler: &mut PrefixCompiler,
 ) -> Option<ChainState> {
     if is_pure_single_node(prev) == Presence::Present
@@ -343,7 +343,7 @@ fn compile_select_step(
     owner: &impl PairCompilation,
     context: &PairSelectCtx<'_>,
     unions: &[Option<Vec<ChainState>>],
-    symbols: &impl Lookup,
+    symbols: &ryo_symbols::intern::types::Dictionary,
     compiler: &mut PrefixCompiler,
 ) -> Option<StepResult> {
     let bound = context.bound;
@@ -394,12 +394,12 @@ fn compile_select_step(
 
 /// Attempt to advance a prefix [`ChainState`] or fused `Union` across `bound`.
 fn compile_bound_step(
-    owner: &impl PairCompilation,
+    owner: &(impl PairCompilation + PrefixExpansion),
     graph: &BoundGraph,
     bound: &BoundNode,
     chains: &[Option<ChainState>],
     unions: &[Option<Vec<ChainState>>],
-    symbols: &impl Lookup,
+    symbols: &ryo_symbols::intern::types::Dictionary,
     compiler: &mut PrefixCompiler,
 ) -> Option<StepResult> {
     if bound.lifetime != StepScope::PerFile || bound.fault.is_some() {
@@ -453,7 +453,7 @@ fn compile_bound_step(
         | OperatorCall::GroupCount(_)
             if let [Producer::Node(src_id)] = bound.producers.as_slice() =>
         {
-            compile_unary_step(bound, *src_id, chains, unions, symbols, compiler)
+            owner.compile_unary_step(bound, *src_id, chains, unions, symbols, compiler)
         }
         OperatorCall::Union(_) if clean => {
             compile_union(bound, chains, unions).map(StepResult::Union)
@@ -644,10 +644,16 @@ fn register_chain_matcher(
 
 /// Compile all eligible per-file single-node, multi-hop, and union syntax prefix DAGs in `graph`.
 fn build_program(
-    owner: &(impl PrefixDispatch + UnionRegistration + KindBinding + PairCompilation),
+    owner: &(
+         impl PrefixDispatch
+         + UnionRegistration
+         + KindBinding
+         + PairCompilation
+         + crate::compare::concepts::binding::interface::LiteralBinding
+     ),
     graph: &BoundGraph,
     kind_words: &[CellWord],
-    symbols: &impl Lookup,
+    symbols: &ryo_symbols::intern::types::Dictionary,
 ) -> SyntaxPrefixProgram {
     let has_tree_elements = graph.nodes.iter().any(|bound| {
         bound.sources.iter().any(|src| {
@@ -668,7 +674,15 @@ fn build_program(
     let mut unions: Vec<Option<Vec<ChainState>>> = vec![None; count];
     let mut node_to_binding: Vec<Option<PrefixNodeBinding>> = vec![None; count];
     let mut node_to_matcher: Vec<Option<PrefixMatcherId>> = vec![None; count];
-    let mut compiler = PrefixCompiler::default();
+    use ryo_symbols::lookup::{interface::LookupServicePort as _, types::TextLookup};
+    let empty_word = match owner.literals().find(symbols, [].as_slice().into()) {
+        TextLookup::Found(id) => Some(LiteralWord(u64::from(u32::from(id)))),
+        TextLookup::Missing => None,
+    };
+    let mut compiler = PrefixCompiler {
+        empty_word,
+        ..PrefixCompiler::default()
+    };
 
     for (idx, bound) in graph.nodes.iter().enumerate() {
         let Some(step) = compile_bound_step(
@@ -739,14 +753,16 @@ fn build_program(
     )
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::PrefixCompilation for Owner
+impl<
+    Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments
+        + crate::compare::concepts::binding::interface::LiteralBinding,
+> super::interface::PrefixCompilation for Owner
 {
     fn compile_program(
         &self,
         graph: &BoundGraph,
         kind_words: &[CellWord],
-        symbols: &impl Lookup,
+        symbols: &ryo_symbols::intern::types::Dictionary,
     ) -> SyntaxPrefixProgram {
         use instrumentation::Instruments as _;
         let kit = self.operation_observer();

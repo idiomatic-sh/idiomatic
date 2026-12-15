@@ -38,7 +38,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 use crate::operator_catalog::concepts::columns::service::{
                     all_columns, ordinal, row_numbers,
                 };
-                use ryo_symbols::{Intern as _, Lookup as _};
+
                 use ryo_table::ColumnRead as _;
                 let output_columns = all_columns(input)?;
                 let id = ordinal(shape, &arguments.text)?;
@@ -53,8 +53,11 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     }
                     let bytes = match kind {
                         CellKind::File => resources.path(cell),
-                        CellKind::Symbol => resources.symbols().text(
-                            crate::operator_catalog::concepts::columns::service::low_ordinal(cell),
+                        CellKind::Symbol => ryo_symbols::lookup::types::TextBytes::from(
+                            &resources.symbols()
+                                [crate::operator_catalog::concepts::columns::service::low_ordinal(
+                                    cell,
+                                )],
                         ),
                         CellKind::Node | CellKind::Span | CellKind::Number | CellKind::Flag => {
                             continue;
@@ -62,7 +65,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     };
                     text.clear();
                     text.extend_from_slice(bytes.into());
-                    let symbols = resources.symbols();
+
                     let mut chars = std::str::from_utf8(&text)
                         .map_err(|_cause| OperatorFault::SourceNotText)?
                         .chars()
@@ -79,7 +82,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                         });
                         if next_word {
                             let word_id =
-                                u64::from(u32::from(symbols.intern(word.as_bytes().into()))).into();
+                                u64::from(u32::from(resources.intern_word(word.as_bytes().into())))
+                                    .into();
                             crate::operator_catalog::concepts::columns::service::with_field(
                                 writer,
                                 input,

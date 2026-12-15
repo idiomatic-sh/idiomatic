@@ -56,7 +56,7 @@ pub(crate) trait FileViewServicePort<I: ryo_language::Instruments>:
     fn node_cell(&self, syntax: &MarkdownSyntax<'_, I>, at: Position) -> NodeId;
 
     /// Interns `text` into the per-file dictionary as a row's symbol cell.
-    fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol;
+    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol;
 
     /// Records decoded text for the token over `start..end`.
     fn record(&self, decodings: &mut Decodings, start: Offset, end: Offset, text: NameText<'_>);

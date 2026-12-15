@@ -16,8 +16,7 @@ use ryo_plan::{
     lower::types::RuleEmit,
     partition::types::{RuleCut, RuleSlice},
 };
-use ryo_symbols::Lookup as _;
-use ryo_symbols::intern::service::{restore_frozen, snapshot_frozen};
+
 use ryo_table::Count;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -51,17 +50,28 @@ fn snap_catalogs(catalogs: &[CompactCatalog]) -> Vec<CompactCatalogSnapshot> {
 
 /// Extracts program catalogs and their shared prepared plans for persistence.
 #[derive(Debug, Clone)]
-pub struct ProgramSnapshotService<P, I> {
+pub struct ProgramSnapshotService<P, I, D> {
     /// Conversion for shared plans.
     plans: P,
+    /// Serialize and validate frozen dictionary layers.
+    dictionaries: D,
     /// Recorder selected by the root.
     instruments: I,
 }
-impl<P: PreparedSnapshots, I: instrumentation::Instruments> ProgramSnapshotService<P, I> {
+impl<
+    P: PreparedSnapshots,
+    I: instrumentation::Instruments,
+    D: ryo_symbols::intern::interface::InternServicePort,
+> ProgramSnapshotService<P, I, D>
+{
     /// Install the plan format shared by both cache directions.
     #[must_use = "keep this service to transform program snapshots"]
-    pub const fn new(plans: P, instruments: I) -> Self {
-        Self { plans, instruments }
+    pub const fn new(plans: P, dictionaries: D, instruments: I) -> Self {
+        Self {
+            plans,
+            dictionaries,
+            instruments,
+        }
     }
     /// Snapshot an optional [`SharedLoadedPlan`], registering its shared plan as pool entry 0.
     fn snap_shared_build(
@@ -98,8 +108,11 @@ impl<P: PreparedSnapshots, I: instrumentation::Instruments> ProgramSnapshotServi
         })
     }
 }
-impl<P: PreparedSnapshots, I: instrumentation::Instruments> super::interface::ProgramSnapshots
-    for ProgramSnapshotService<P, I>
+impl<
+    P: PreparedSnapshots,
+    I: instrumentation::Instruments,
+    D: ryo_symbols::intern::interface::InternServicePort,
+> super::interface::ProgramSnapshots for ProgramSnapshotService<P, I, D>
 {
     type Instruments = I;
     /// Extract a plain-data [`ProgramsSnapshot`] from a refusal-free [`Programs`].
@@ -166,7 +179,7 @@ impl<P: PreparedSnapshots, I: instrumentation::Instruments> super::interface::Pr
                     .collect();
 
                 Ok(ProgramsSnapshot {
-                    symbols: snapshot_frozen(&state.symbols),
+                    symbols: self.dictionaries.snapshot_frozen(&state.symbols),
                     absent: state.absent,
                     plans,
                     catalogs,
@@ -213,9 +226,11 @@ impl<P: PreparedSnapshots, I: instrumentation::Instruments> super::interface::Pr
         self.instruments.measure_result(
             concat!(module_path!(), stringify!(::restore_programs)).into(),
             || {
-                let symbols = restore_frozen(snapshot.symbols)
+                let symbols = self
+                    .dictionaries
+                    .restore_frozen(snapshot.symbols)
                     .map_err(ProgramsRestoreFault::InvalidSymbols)?;
-                let sym_count = u64::from(symbols.count());
+                let sym_count = u64::from(ryo_symbols::lookup::types::TextCount::from(&symbols));
                 let absent_raw = u64::from(u32::from(snapshot.absent));
                 if (sym_count == 0_u64 && absent_raw != 0_u64)
                     || (sym_count > 0_u64 && absent_raw >= sym_count)

@@ -8,50 +8,8 @@ use crate::compare::types::{
     ExpressionColumn, LiteralText, PlanConstant, PlanExpression, Scalar, SourceAlias,
 };
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_symbols::Intern;
-use ryo_table::{CellKind, Shape};
 
-/// Resolve a qualified column, or preserve an unqualified literal name.
-pub(crate) fn column<'a>(
-    column: &ExpressionColumn,
-    shapes: &[&Shape],
-    aliases: impl Iterator<Item = &'a SourceAlias> + Clone,
-    symbols: &mut impl Intern,
-) -> Result<Scalar, OperatorFault> {
-    let mut matched = None;
-    for (source_index, (alias, shape)) in aliases.zip(shapes).enumerate() {
-        if matches!(column.alias, SourceAlias::Unwritten)
-            || *alias == column.alias
-            || (shapes.len() == 1 && matches!(alias, SourceAlias::Unwritten))
-        {
-            matched = Some(*shape);
-            if let Ok(id) =
-                ryo_table::table::service::column_number(shape, column.column.as_ref().into())
-            {
-                let index = usize::try_from(u32::from(id))
-                    .map_err(|_overflow| OperatorFault::MissingInput)?;
-                let kind = ryo_table::table::service::columns(shape)
-                    .get(index)
-                    .ok_or(OperatorFault::MissingInput)?
-                    .kind;
-                return Ok(Scalar::Column(source_index.into(), id, kind));
-            }
-        }
-    }
-    if matches!(column.alias, SourceAlias::Unwritten) {
-        Ok(literal(symbols, column.column.as_ref().as_bytes().into()))
-    } else {
-        Err(match matched {
-            Some(shape) => OperatorFault::NoColumnNamed(Box::new(
-                crate::operator_catalog::errors::NoColumnNamedFault {
-                    name: column.column.clone(),
-                    shape: shape.clone(),
-                },
-            )),
-            None => OperatorFault::MissingInput,
-        })
-    }
-}
+use ryo_table::{CellKind, Shape};
 
 /// Extract literal glob patterns from a `glob_any` argument list.
 pub(crate) fn glob_patterns(items: &[PlanExpression]) -> Result<Vec<LiteralText>, OperatorFault> {
@@ -72,14 +30,6 @@ pub(crate) fn glob_patterns(items: &[PlanExpression]) -> Result<Vec<LiteralText>
             | PlanExpression::Or(_) => Err(OperatorFault::WrongBinding),
         })
         .collect()
-}
-
-/// Intern a literal once during binding.
-pub(crate) fn literal(symbols: &mut impl Intern, text: ryo_symbols::TextBytes<'_>) -> Scalar {
-    Scalar::Value(
-        CellKind::Symbol,
-        u64::from(u32::from(symbols.intern(text))).into(),
-    )
 }
 
 /// Compile a membership predicate into a `SymbolSet` bitset when all items are homogeneous literals.
@@ -263,166 +213,6 @@ fn resume_compiled(
     }
 }
 
-/// Descend a function call expression, hoisting constant predicate right-hand operands to `Test`.
-fn descend_call<'a>(
-    binder: &mut super::schema::SelectBinder<'a>,
-    expression: &'a crate::compare::types::FunctionCall,
-    shapes: &[&Shape],
-    symbols: &mut impl Intern,
-) -> Result<Option<Result<Scalar, super::schema::SelectBindStep>>, OperatorFault> {
-    use super::schema::{BindFrame, SelectBindStep};
-    use crate::compare::collections::functions::interface::FunctionKind;
-    use crate::compare::types::{Function, PlanNumber};
-    let aliases = binder.arguments.sources.iter().map(|source| &source.alias);
-    if expression.function == Function::GlobAny
-        && let [left, PlanExpression::List(items)] = &*expression.arguments
-    {
-        let patterns = glob_patterns(items)?;
-        binder.frames.push(BindFrame::AwaitGlobs { target: left });
-        return Ok(Some(Err(SelectBindStep::NeedGlobs(patterns))));
-    }
-    if matches!(
-        FunctionKind::from(expression.function),
-        FunctionKind::Predicate
-    ) && let [left, right] = &*expression.arguments
-    {
-        match right {
-            PlanExpression::Literal(PlanConstant::Text(text)) => {
-                binder.frames.push(BindFrame::AwaitLiteral {
-                    function: expression.function,
-                    target: left,
-                    arguments: &expression.arguments,
-                });
-                return Ok(Some(Err(SelectBindStep::NeedLiteral(
-                    expression.function,
-                    text.clone(),
-                ))));
-            }
-            PlanExpression::Number(PlanNumber::Whole(number))
-            | PlanExpression::Literal(PlanConstant::Number(PlanNumber::Whole(number))) => {
-                if expression.function == Function::FloatTextGreaterOrEqual {
-                    return Ok(Some(Ok(Scalar::Value(CellKind::Flag, 0.into()))));
-                }
-                binder.frames.push(BindFrame::AwaitLiteral {
-                    function: expression.function,
-                    target: left,
-                    arguments: &expression.arguments,
-                });
-                return Ok(Some(Err(SelectBindStep::NeedLiteral(
-                    expression.function,
-                    i64::from(*number).to_string().into(),
-                ))));
-            }
-            PlanExpression::Column(reference)
-                if matches!(reference.alias, SourceAlias::Unwritten)
-                    && matches!(
-                        column(reference, shapes, aliases, symbols),
-                        Ok(Scalar::Value(CellKind::Symbol, _))
-                    ) =>
-            {
-                binder.frames.push(BindFrame::AwaitLiteral {
-                    function: expression.function,
-                    target: left,
-                    arguments: &expression.arguments,
-                });
-                return Ok(Some(Err(SelectBindStep::NeedLiteral(
-                    expression.function,
-                    reference.column.as_ref().to_owned().into(),
-                ))));
-            }
-            PlanExpression::And(_)
-            | PlanExpression::Call(_)
-            | PlanExpression::Column(_)
-            | PlanExpression::Compare(_)
-            | PlanExpression::In(_)
-            | PlanExpression::List(_)
-            | PlanExpression::Literal(_)
-            | PlanExpression::Not(_)
-            | PlanExpression::NotIn(_)
-            | PlanExpression::Number(_)
-            | PlanExpression::Or(_) => {}
-        }
-    }
-    if let Some((first, rest)) = expression.arguments.split_first() {
-        binder.frames.push(BindFrame::CallArgs {
-            function: expression.function,
-            remaining: rest,
-            bound: Vec::with_capacity(expression.arguments.len()),
-        });
-        binder.pending = Some(first);
-        Ok(None)
-    } else {
-        Ok(Some(Ok(Scalar::Call(expression.function, Vec::new()))))
-    }
-}
-
-/// Descend one `PlanExpression` node, returning either a ready leaf `Scalar`, a `Compare` request,
-/// or `None` after pushing a frame and setting `binder.pending`.
-fn descend_expression<'a>(
-    binder: &mut super::schema::SelectBinder<'a>,
-    expr: &'a PlanExpression,
-    shapes: &[&Shape],
-    symbols: &mut impl Intern,
-) -> Result<Option<Result<Scalar, super::schema::SelectBindStep>>, OperatorFault> {
-    use super::schema::BindFrame;
-    use crate::compare::types::{Membership, PlanNumber};
-    let aliases = binder.arguments.sources.iter().map(|source| &source.alias);
-    match expr {
-        PlanExpression::Column(reference) => {
-            Ok(Some(Ok(column(reference, shapes, aliases, symbols)?)))
-        }
-        PlanExpression::Literal(PlanConstant::Text(text)) => {
-            Ok(Some(Ok(literal(symbols, text.as_ref().as_bytes().into()))))
-        }
-        PlanExpression::Number(PlanNumber::Whole(number))
-        | PlanExpression::Literal(PlanConstant::Number(PlanNumber::Whole(number))) => Ok(Some(Ok(
-            Scalar::Value(CellKind::Number, i64::from(*number).cast_unsigned().into()),
-        ))),
-        PlanExpression::Compare(cmp) => {
-            binder.frames.push(BindFrame::CompareLeft {
-                comparator: cmp.comparator,
-                right: &cmp.right,
-            });
-            binder.pending = Some(&cmp.left);
-            Ok(None)
-        }
-        PlanExpression::And(pair) => {
-            binder.frames.push(BindFrame::AndLeft(&pair.right));
-            binder.pending = Some(&pair.left);
-            Ok(None)
-        }
-        PlanExpression::Or(pair) => {
-            binder.frames.push(BindFrame::OrLeft(&pair.right));
-            binder.pending = Some(&pair.left);
-            Ok(None)
-        }
-        PlanExpression::Not(operand) => {
-            binder.frames.push(BindFrame::Not);
-            binder.pending = Some(operand);
-            Ok(None)
-        }
-        PlanExpression::In(pair) | PlanExpression::NotIn(pair) => {
-            let PlanExpression::List(items) = pair.right.as_ref() else {
-                return Err(OperatorFault::WrongBinding);
-            };
-            let membership = if matches!(expr, PlanExpression::NotIn(_)) {
-                Membership::Outside
-            } else {
-                Membership::Inside
-            };
-            binder
-                .frames
-                .push(BindFrame::MemberLeft { items, membership });
-            binder.pending = Some(&pair.left);
-            Ok(None)
-        }
-        PlanExpression::Call(expression) => descend_call(binder, expression, shapes, symbols),
-        PlanExpression::List(_)
-        | PlanExpression::Literal(_)
-        | PlanExpression::Number(PlanNumber::Fraction(_)) => Err(OperatorFault::WrongBinding),
-    }
-}
-
 /// Fold a completed `Scalar` into pending continuation frames until either the expression completes
 /// or another sub-expression is queued in `binder.pending`.
 fn reduce_scalar(
@@ -575,22 +365,25 @@ fn reduce_list_frame<'a>(
     }
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    crate::compare::concepts::select_binding::interface::SelectBinding for Owner
+impl<
+    Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments
+        + crate::compare::concepts::binding::interface::LiteralBinding,
+> crate::compare::concepts::select_binding::interface::SelectBinding for Owner
 {
     fn bind_select_step(
         &self,
         binder: &mut super::schema::SelectBinder<'_>,
         compiled: Option<Result<crate::compare::types::BoundComparison, OperatorFault>>,
         shapes: &[&Shape],
-        symbols: &mut impl Intern,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<super::schema::SelectBindStep, OperatorFault> {
         use super::schema::SelectBindStep;
         use instrumentation::Instruments as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::bind_select_step)).into();
         let start = kit.enter(point);
-        let result = step_select_inner(binder, compiled, shapes, symbols)
+        let result = self
+            .step_select_inner(binder, compiled, shapes, symbols)
             .map_err(|later| binder.admission.take().map_or(later, |first| *first));
         let outcome = match &result {
             Ok(SelectBindStep::Done(_)) => stringify!(Done),
@@ -907,71 +700,36 @@ fn finish_stage_expr(
     }
 }
 
-/// Inner worker for `step_select` before mapping deferred admission faults.
-fn step_select_inner(
-    binder: &mut super::schema::SelectBinder<'_>,
-    compiled: Option<Result<crate::compare::types::BoundComparison, OperatorFault>>,
-    shapes: &[&Shape],
-    symbols: &mut impl Intern,
-) -> Result<super::schema::SelectBindStep, OperatorFault> {
-    use super::schema::{BoundSelect, SelectBindStep, SelectStage};
-    let mut ready = if let Some(res) = compiled {
-        resume_compiled(binder, res)?
-    } else {
-        None
-    };
-    loop {
-        if let Some(value) = ready.take() {
-            if let Some(done_expr) = reduce_scalar(binder, value)?
-                && let Some(finished) = finish_stage_expr(binder, done_expr)?
-            {
-                return Ok(SelectBindStep::Done(finished));
-            }
-            continue;
-        }
-        if let Some(expr) = binder.pending.take() {
-            match descend_expression(binder, expr, shapes, symbols)? {
-                Some(Ok(leaf)) => ready = Some(leaf),
-                Some(Err(need)) => return Ok(need),
-                None => {}
-            }
-            continue;
-        }
-        match std::mem::replace(&mut binder.stage, SelectStage::Condition) {
-            SelectStage::Finish { condition, columns } => {
-                return Ok(SelectBindStep::Done(BoundSelect {
-                    condition,
-                    columns,
-                    admission: binder.admission.take(),
-                }));
-            }
-            SelectStage::Condition | SelectStage::Values { .. } => {
-                return Err(OperatorFault::WrongBinding);
-            }
-        }
-    }
-}
-
 impl<R: crate::run::concepts::resources::interface::Resources> super::interface::ScalarWords for R {
     type Instruments = R::Instruments;
-    fn path(&self, file: ryo_table::CellWord) -> ryo_symbols::TextBytes<'_> {
+    fn path(&self, file: ryo_table::CellWord) -> ryo_symbols::lookup::types::TextBytes<'_> {
         crate::run::concepts::resources::interface::Resources::path(self, file)
     }
-    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary<Self::Instruments> {
+    fn intern_word(
+        &mut self,
+        text: ryo_symbols::lookup::types::TextBytes<'_>,
+    ) -> ryo_symbols::lookup::types::TextId {
+        crate::run::concepts::resources::interface::Resources::intern_word(self, text)
+    }
+    fn symbols(&mut self) -> &mut ryo_symbols::intern::types::Dictionary {
         crate::run::concepts::resources::interface::Resources::symbols(self)
     }
 }
 
 /// Test-owned pure binding with explicitly chosen scalar instruments.
 #[cfg(test)]
-pub(crate) struct PureBinder<I> {
+pub(crate) struct PureBinder<I, Words> {
+    dictionaries: Words,
     functions: ScalarFunctions<I>,
 }
 #[cfg(test)]
-impl<I: instrumentation::Instruments> PureBinder<I> {
+impl<I: instrumentation::Instruments, Words: ryo_symbols::intern::interface::InternServicePort>
+    PureBinder<I, Words>
+{
     /// Construct a pure test binder with its selected kit.
-    pub(crate) fn new(instruments: I) -> Self {
+    pub(crate) fn new(dictionaries: Words, instruments: I) -> Self {
         Self {
+            dictionaries,
             functions: ScalarFunctions::new(crate::FunctionItems::all(), instruments),
         }
     }
@@ -981,7 +739,7 @@ impl<I: instrumentation::Instruments> PureBinder<I> {
         expression: &crate::compare::types::FunctionCall,
         shapes: &[&Shape],
         aliases: &(impl Iterator<Item = &'a SourceAlias> + Clone),
-        symbols: &mut impl Intern,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
         admission: &mut Option<Box<OperatorFault>>,
     ) -> Result<Scalar, OperatorFault> {
         use crate::compare::concepts::glob_matching::interface::GlobBinding as _;
@@ -1073,7 +831,7 @@ impl<I: instrumentation::Instruments> PureBinder<I> {
         expr: &PlanExpression,
         shapes: &[&Shape],
         aliases: impl Iterator<Item = &'a SourceAlias> + Clone,
-        symbols: &mut impl Intern,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
         admission: &mut Option<Box<OperatorFault>>,
     ) -> Result<Scalar, OperatorFault> {
         self.bind_pure_raw(expr, shapes, aliases, symbols, admission)
@@ -1085,16 +843,16 @@ impl<I: instrumentation::Instruments> PureBinder<I> {
         expr: &PlanExpression,
         shapes: &[&Shape],
         aliases: impl Iterator<Item = &'a SourceAlias> + Clone,
-        symbols: &mut impl Intern,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
         admission: &mut Option<Box<OperatorFault>>,
     ) -> Result<Scalar, OperatorFault> {
         use crate::compare::types::{Membership, PlanNumber};
         Ok(match expr {
             PlanExpression::Column(reference) => {
-                return column(reference, shapes, aliases, symbols);
+                return self.column(reference, shapes, aliases, symbols);
             }
             PlanExpression::Literal(PlanConstant::Text(text)) => {
-                literal(symbols, text.as_ref().as_bytes().into())
+                self.literal(symbols, text.as_ref().as_bytes().into())
             }
             PlanExpression::Number(PlanNumber::Whole(number))
             | PlanExpression::Literal(PlanConstant::Number(PlanNumber::Whole(number))) => {
@@ -1172,5 +930,278 @@ impl<I: instrumentation::Instruments> PureBinder<I> {
                 return Err(OperatorFault::WrongBinding);
             }
         })
+    }
+}
+
+use super::interface::ScalarLiterals;
+impl<Owner: crate::compare::concepts::binding::interface::LiteralBinding> ScalarLiterals for Owner {
+    fn column<'a>(
+        &self,
+        column: &ExpressionColumn,
+        shapes: &[&Shape],
+        aliases: impl Iterator<Item = &'a SourceAlias> + Clone,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
+    ) -> Result<Scalar, OperatorFault> {
+        let mut matched = None;
+        for (source_index, (alias, shape)) in aliases.zip(shapes).enumerate() {
+            if matches!(column.alias, SourceAlias::Unwritten)
+                || *alias == column.alias
+                || (shapes.len() == 1 && matches!(alias, SourceAlias::Unwritten))
+            {
+                matched = Some(*shape);
+                if let Ok(id) =
+                    ryo_table::table::service::column_number(shape, column.column.as_ref().into())
+                {
+                    let index = usize::try_from(u32::from(id))
+                        .map_err(|_overflow| OperatorFault::MissingInput)?;
+                    let kind = ryo_table::table::service::columns(shape)
+                        .get(index)
+                        .ok_or(OperatorFault::MissingInput)?
+                        .kind;
+                    return Ok(Scalar::Column(source_index.into(), id, kind));
+                }
+            }
+        }
+        if matches!(column.alias, SourceAlias::Unwritten) {
+            Ok(self.literal(symbols, column.column.as_ref().as_bytes().into()))
+        } else {
+            Err(match matched {
+                Some(shape) => OperatorFault::NoColumnNamed(Box::new(
+                    crate::operator_catalog::errors::NoColumnNamedFault {
+                        name: column.column.clone(),
+                        shape: shape.clone(),
+                    },
+                )),
+                None => OperatorFault::MissingInput,
+            })
+        }
+    }
+    fn literal(
+        &self,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        text: ryo_symbols::lookup::types::TextBytes<'_>,
+    ) -> Scalar {
+        Scalar::Value(
+            CellKind::Symbol,
+            u64::from(u32::from(self.literals().intern(symbols, text))).into(),
+        )
+    }
+    fn descend_call<'a>(
+        &self,
+        binder: &mut super::schema::SelectBinder<'a>,
+        expression: &'a crate::compare::types::FunctionCall,
+        shapes: &[&Shape],
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
+    ) -> Result<Option<Result<Scalar, super::schema::SelectBindStep>>, OperatorFault> {
+        use super::schema::{BindFrame, SelectBindStep};
+        use crate::compare::collections::functions::interface::FunctionKind;
+        use crate::compare::types::{Function, PlanNumber};
+        let aliases = binder.arguments.sources.iter().map(|source| &source.alias);
+        if expression.function == Function::GlobAny
+            && let [left, PlanExpression::List(items)] = &*expression.arguments
+        {
+            let patterns = glob_patterns(items)?;
+            binder.frames.push(BindFrame::AwaitGlobs { target: left });
+            return Ok(Some(Err(SelectBindStep::NeedGlobs(patterns))));
+        }
+        if matches!(
+            FunctionKind::from(expression.function),
+            FunctionKind::Predicate
+        ) && let [left, right] = &*expression.arguments
+        {
+            match right {
+                PlanExpression::Literal(PlanConstant::Text(text)) => {
+                    binder.frames.push(BindFrame::AwaitLiteral {
+                        function: expression.function,
+                        target: left,
+                        arguments: &expression.arguments,
+                    });
+                    return Ok(Some(Err(SelectBindStep::NeedLiteral(
+                        expression.function,
+                        text.clone(),
+                    ))));
+                }
+                PlanExpression::Number(PlanNumber::Whole(number))
+                | PlanExpression::Literal(PlanConstant::Number(PlanNumber::Whole(number))) => {
+                    if expression.function == Function::FloatTextGreaterOrEqual {
+                        return Ok(Some(Ok(Scalar::Value(CellKind::Flag, 0.into()))));
+                    }
+                    binder.frames.push(BindFrame::AwaitLiteral {
+                        function: expression.function,
+                        target: left,
+                        arguments: &expression.arguments,
+                    });
+                    return Ok(Some(Err(SelectBindStep::NeedLiteral(
+                        expression.function,
+                        i64::from(*number).to_string().into(),
+                    ))));
+                }
+                PlanExpression::Column(reference)
+                    if matches!(reference.alias, SourceAlias::Unwritten)
+                        && matches!(
+                            self.column(reference, shapes, aliases, symbols),
+                            Ok(Scalar::Value(CellKind::Symbol, _))
+                        ) =>
+                {
+                    binder.frames.push(BindFrame::AwaitLiteral {
+                        function: expression.function,
+                        target: left,
+                        arguments: &expression.arguments,
+                    });
+                    return Ok(Some(Err(SelectBindStep::NeedLiteral(
+                        expression.function,
+                        reference.column.as_ref().to_owned().into(),
+                    ))));
+                }
+                PlanExpression::And(_)
+                | PlanExpression::Call(_)
+                | PlanExpression::Column(_)
+                | PlanExpression::Compare(_)
+                | PlanExpression::In(_)
+                | PlanExpression::List(_)
+                | PlanExpression::Literal(_)
+                | PlanExpression::Not(_)
+                | PlanExpression::NotIn(_)
+                | PlanExpression::Number(_)
+                | PlanExpression::Or(_) => {}
+            }
+        }
+        if let Some((first, rest)) = expression.arguments.split_first() {
+            binder.frames.push(BindFrame::CallArgs {
+                function: expression.function,
+                remaining: rest,
+                bound: Vec::with_capacity(expression.arguments.len()),
+            });
+            binder.pending = Some(first);
+            Ok(None)
+        } else {
+            Ok(Some(Ok(Scalar::Call(expression.function, Vec::new()))))
+        }
+    }
+    fn descend_expression<'a>(
+        &self,
+        binder: &mut super::schema::SelectBinder<'a>,
+        expr: &'a PlanExpression,
+        shapes: &[&Shape],
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
+    ) -> Result<Option<Result<Scalar, super::schema::SelectBindStep>>, OperatorFault> {
+        use super::schema::BindFrame;
+        use crate::compare::types::{Membership, PlanNumber};
+        let aliases = binder.arguments.sources.iter().map(|source| &source.alias);
+        match expr {
+            PlanExpression::Column(reference) => {
+                Ok(Some(Ok(self.column(reference, shapes, aliases, symbols)?)))
+            }
+            PlanExpression::Literal(PlanConstant::Text(text)) => Ok(Some(Ok(
+                self.literal(symbols, text.as_ref().as_bytes().into())
+            ))),
+            PlanExpression::Number(PlanNumber::Whole(number))
+            | PlanExpression::Literal(PlanConstant::Number(PlanNumber::Whole(number))) => {
+                Ok(Some(Ok(Scalar::Value(
+                    CellKind::Number,
+                    i64::from(*number).cast_unsigned().into(),
+                ))))
+            }
+            PlanExpression::Compare(cmp) => {
+                binder.frames.push(BindFrame::CompareLeft {
+                    comparator: cmp.comparator,
+                    right: &cmp.right,
+                });
+                binder.pending = Some(&cmp.left);
+                Ok(None)
+            }
+            PlanExpression::And(pair) => {
+                binder.frames.push(BindFrame::AndLeft(&pair.right));
+                binder.pending = Some(&pair.left);
+                Ok(None)
+            }
+            PlanExpression::Or(pair) => {
+                binder.frames.push(BindFrame::OrLeft(&pair.right));
+                binder.pending = Some(&pair.left);
+                Ok(None)
+            }
+            PlanExpression::Not(operand) => {
+                binder.frames.push(BindFrame::Not);
+                binder.pending = Some(operand);
+                Ok(None)
+            }
+            PlanExpression::In(pair) | PlanExpression::NotIn(pair) => {
+                let PlanExpression::List(items) = pair.right.as_ref() else {
+                    return Err(OperatorFault::WrongBinding);
+                };
+                let membership = if matches!(expr, PlanExpression::NotIn(_)) {
+                    Membership::Outside
+                } else {
+                    Membership::Inside
+                };
+                binder
+                    .frames
+                    .push(BindFrame::MemberLeft { items, membership });
+                binder.pending = Some(&pair.left);
+                Ok(None)
+            }
+            PlanExpression::Call(expression) => {
+                self.descend_call(binder, expression, shapes, symbols)
+            }
+            PlanExpression::List(_)
+            | PlanExpression::Literal(_)
+            | PlanExpression::Number(PlanNumber::Fraction(_)) => Err(OperatorFault::WrongBinding),
+        }
+    }
+    fn step_select_inner(
+        &self,
+        binder: &mut super::schema::SelectBinder<'_>,
+        compiled: Option<Result<crate::compare::types::BoundComparison, OperatorFault>>,
+        shapes: &[&Shape],
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
+    ) -> Result<super::schema::SelectBindStep, OperatorFault> {
+        use super::schema::{BoundSelect, SelectBindStep, SelectStage};
+        let mut ready = if let Some(res) = compiled {
+            resume_compiled(binder, res)?
+        } else {
+            None
+        };
+        loop {
+            if let Some(value) = ready.take() {
+                if let Some(done_expr) = reduce_scalar(binder, value)?
+                    && let Some(finished) = finish_stage_expr(binder, done_expr)?
+                {
+                    return Ok(SelectBindStep::Done(finished));
+                }
+                continue;
+            }
+            if let Some(expr) = binder.pending.take() {
+                match self.descend_expression(binder, expr, shapes, symbols)? {
+                    Some(Ok(leaf)) => ready = Some(leaf),
+                    Some(Err(need)) => return Ok(need),
+                    None => {}
+                }
+                continue;
+            }
+            match std::mem::replace(&mut binder.stage, SelectStage::Condition) {
+                SelectStage::Finish { condition, columns } => {
+                    return Ok(SelectBindStep::Done(BoundSelect {
+                        condition,
+                        columns,
+                        admission: binder.admission.take(),
+                    }));
+                }
+                SelectStage::Condition | SelectStage::Values { .. } => {
+                    return Err(OperatorFault::WrongBinding);
+                }
+            }
+        }
+    }
+}
+
+use ryo_symbols::intern::interface::InternServicePort as _;
+
+#[cfg(test)]
+impl<I, Words: ryo_symbols::intern::interface::InternServicePort>
+    crate::compare::concepts::binding::interface::LiteralBinding for PureBinder<I, Words>
+{
+    type Words = Words;
+    fn literals(&self) -> &Words {
+        &self.dictionaries
     }
 }

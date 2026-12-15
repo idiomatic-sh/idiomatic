@@ -47,9 +47,9 @@ impl<I: Instruments, C: Fn(FileId, Position) -> NodeId> FileViewServicePort<I>
 
     fn words<'w>(
         &self,
-        dictionary: &'w mut Dictionary<I>,
+        dictionary: &'w mut Dictionary,
         scratch: &'w mut GoFillScratch,
-    ) -> WalkWords<'w, I> {
+    ) -> WalkWords<'w> {
         WalkWords {
             dictionary: RefCell::new(dictionary),
             dotted: RefCell::new(&mut scratch.dotted),

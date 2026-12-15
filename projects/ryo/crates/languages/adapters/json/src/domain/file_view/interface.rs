@@ -44,7 +44,7 @@ pub(crate) trait FileViewServicePort<I: ryo_language::Instruments>:
     fn node_cell(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> NodeId;
 
     /// Interns `text` into the per-file dictionary `words` and returns its `Symbol`.
-    fn word(&self, words: &mut Dictionary<I>, text: ElementText<'_>) -> Symbol;
+    fn word(&self, words: &mut Dictionary, text: ElementText<'_>) -> Symbol;
 
     /// Records decoded string `text` for the token spanning `start..end`.
     fn record(

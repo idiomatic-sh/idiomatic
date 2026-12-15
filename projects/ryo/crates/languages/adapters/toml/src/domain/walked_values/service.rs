@@ -39,7 +39,7 @@ where
     fn entry_rows(
         &self,
         document: ModelledFile<'_, I>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<EntryRow>,
     ) {
         let start = self
@@ -78,7 +78,7 @@ where
     fn sequence_element_rows(
         &self,
         document: ModelledFile<'_, I>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<SequenceElementRow>,
     ) {
         let start = self
@@ -112,7 +112,7 @@ where
     fn string_literal_rows(
         &self,
         syntax: TomlSyntax<'_, I>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<StringLiteralRow>,
     ) {
         let start = self
@@ -147,22 +147,12 @@ where
         }
         self.instruments.leave(start, &[]);
     }
-    fn key_name(
-        &self,
-        syntax: &TomlSyntax<'_, I>,
-        words: &mut Dictionary<I>,
-        at: Position,
-    ) -> Symbol {
+    fn key_name(&self, syntax: &TomlSyntax<'_, I>, words: &mut Dictionary, at: Position) -> Symbol {
         self.view
             .word(words, NameText::from(self.view.key_text(syntax, at).0))
     }
 
-    fn spanned(
-        &self,
-        syntax: &TomlSyntax<'_, I>,
-        words: &mut Dictionary<I>,
-        at: Position,
-    ) -> Symbol {
+    fn spanned(&self, syntax: &TomlSyntax<'_, I>, words: &mut Dictionary, at: Position) -> Symbol {
         self.view
             .word(words, NameText::from(self.view.written(syntax, at).0))
     }
@@ -170,7 +160,7 @@ where
     fn decoded_name(
         &self,
         syntax: &TomlSyntax<'_, I>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         at: Position,
     ) -> Option<Symbol> {
         self.view
@@ -181,7 +171,7 @@ where
     fn said(
         &self,
         syntax: &TomlSyntax<'_, I>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         at: Option<Position>,
     ) -> Symbol {
         at.filter(|each| value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::String))
@@ -212,7 +202,7 @@ where
     fn decoded_as(
         &self,
         syntax: &TomlSyntax<'_, I>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         at: Option<Position>,
         wanted: ValueKind,
     ) -> Symbol {

@@ -90,7 +90,7 @@ macro_rules! fills {
             fn fill(
                 &self,
                 $file: &mut Self::File<'_>,
-                $words: &mut $crate::Dictionary<Self::Instruments>,
+                $words: &mut $crate::Dictionary,
                 $rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
             ) {
                 let instruments: &$kit = &self.instruments;
@@ -152,7 +152,7 @@ macro_rules! fills {
         fn fill_key(
             &$this,
             file: &mut Self::File<'_>,
-            words: &mut $crate::Dictionary<Self::Instruments>,
+            words: &mut $crate::Dictionary,
             column: $crate::Column,
             key: $crate::CellWord,
             rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
@@ -232,7 +232,7 @@ macro_rules! filler_method {
         fn $module(
             &self,
             file: &mut Self::File<'_>,
-            words: &mut $crate::Dictionary<Self::Instruments>,
+            words: &mut $crate::Dictionary,
             demand: &$crate::Demand,
             rows: &mut impl $crate::Rows<$crate::$row>,
         ) -> $crate::Fill;
@@ -254,7 +254,7 @@ macro_rules! no_fillers {
         fn $module(
             &self,
             _file: &mut Self::File<'_>,
-            _words: &mut $crate::Dictionary<Self::Instruments>,
+            _words: &mut $crate::Dictionary,
             _demand: &$crate::Demand,
             _rows: &mut impl $crate::Rows<$crate::$row>,
         ) -> $crate::Fill {
@@ -280,7 +280,7 @@ macro_rules! no_filler {
         fn $module(
             &self,
             _file: &mut Self::File<'_>,
-            _words: &mut $crate::Dictionary<Self::Instruments>,
+            _words: &mut $crate::Dictionary,
             _demand: &$crate::Demand,
             _rows: &mut impl $crate::Rows<$crate::$row>,
         ) -> $crate::Fill {

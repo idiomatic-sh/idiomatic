@@ -14,13 +14,7 @@ pub(crate) trait SyntaxReadingServicePort: Clone + Send + Sync + 'static {
     type Instruments: ryo_language::Instruments;
 
     /// Builds a `WordSink` borrowing `words` and clearing `built` while retaining its capacity.
-    fn word_sink<'w, K>(
-        &self,
-        words: &'w mut Dictionary<K>,
-        built: &'w mut WordBuffer,
-    ) -> WordSink<'w, K>
-    where
-        K: ryo_language::Instruments;
+    fn word_sink<'w>(&self, words: &'w mut Dictionary, built: &'w mut WordBuffer) -> WordSink<'w>;
 
     /// The kind of the element at `at`, as the number the table holds.
     fn kind_bits(
@@ -121,7 +115,7 @@ pub(crate) trait SyntaxReadingServicePort: Clone + Send + Sync + 'static {
     fn spelling(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut WordSink<'_, impl ryo_language::Instruments>,
+        words: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol;
 
@@ -129,7 +123,7 @@ pub(crate) trait SyntaxReadingServicePort: Clone + Send + Sync + 'static {
     fn kind_symbol(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut WordSink<'_, impl ryo_language::Instruments>,
+        words: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol;
 
@@ -141,24 +135,16 @@ pub(crate) trait SyntaxReadingServicePort: Clone + Send + Sync + 'static {
     ) -> ParameterKind;
 
     /// The cell of a text derived from the file.
-    fn derived(
-        &self,
-        words: &mut WordSink<'_, impl ryo_language::Instruments>,
-        text: NameText<'_>,
-    ) -> Symbol;
+    fn derived(&self, words: &mut WordSink<'_>, text: NameText<'_>) -> Symbol;
 
     /// The text of a cell `words` interned, when it has one.
-    fn text_of<'a>(
-        &self,
-        words: &'a WordSink<'_, impl ryo_language::Instruments>,
-        symbol: Symbol,
-    ) -> Option<NameText<'a>>;
+    fn text_of<'a>(&self, words: &'a WordSink<'_>, symbol: Symbol) -> Option<NameText<'a>>;
 
     /// Emit the file's numeric literal rows in their original order.
     fn numeric_literal_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
     );
 }

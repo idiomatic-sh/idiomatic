@@ -26,7 +26,6 @@ item!(ProjectItem, Project, ProjectArguments, bind_recipe);
 fn bind_recipe(
     arguments: &ProjectArguments,
     inputs: &[&Shape],
-    _symbols: &mut impl ryo_symbols::Intern,
 ) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault> {
     Ok({
         let [input] = inputs else {

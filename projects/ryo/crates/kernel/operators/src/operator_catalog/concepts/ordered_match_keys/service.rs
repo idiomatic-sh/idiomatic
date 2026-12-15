@@ -4,21 +4,18 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
     OrderedKey, Part, SignedWord, Spelling,
 };
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_symbols::{Dictionary, Lookup as _};
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::{CellKind, CellWord, ColumnRead, RowNumber};
 use std::cmp::Ordering;
 
 /// Borrow the semantic value of an already validated cell.
-pub(crate) fn part(
-    dictionary: &Dictionary<impl instrumentation::Instruments>,
-    kind: CellKind,
-    word: CellWord,
-) -> Part<'_> {
+pub(crate) fn part(dictionary: &Dictionary, kind: CellKind, word: CellWord) -> Part<'_> {
     match kind {
         CellKind::Symbol => Part::Text(Spelling(
-            dictionary
-                .text(crate::operator_catalog::concepts::columns::service::low_ordinal(word))
-                .into(),
+            ryo_symbols::lookup::types::TextBytes::from(
+                &dictionary[crate::operator_catalog::concepts::columns::service::low_ordinal(word)],
+            )
+            .into(),
         )),
         CellKind::Number => Part::Number(SignedWord(u64::from(word).cast_signed())),
         CellKind::File | CellKind::Node | CellKind::Span | CellKind::Flag => Part::Word(word),
@@ -26,17 +23,19 @@ pub(crate) fn part(
 }
 
 /// Every input symbol must be valid, even when no other key requires comparison.
-pub(crate) fn checked_semantic_key<'a, Cursor, I>(
+pub(crate) fn checked_semantic_key<'a, Cursor>(
     key: Key<'a, Cursor>,
-    symbols: &'a Dictionary<I>,
+    symbols: &'a Dictionary,
     kinds: &'a [CellKind],
-) -> Result<SemanticKey<'a, Cursor, I>, OperatorFault>
+) -> Result<SemanticKey<'a, Cursor>, OperatorFault>
 where
-    I: instrumentation::Instruments,
     Cursor: ColumnRead,
 {
     for (&column, &kind) in key.columns.iter().zip(kinds) {
-        if kind == CellKind::Symbol && u64::from(column.at(key.row)) >= u64::from(symbols.count()) {
+        if kind == CellKind::Symbol
+            && u64::from(column.at(key.row))
+                >= u64::from(ryo_symbols::lookup::types::TextCount::from(&*symbols))
+        {
             return Err(OperatorFault::ShapeMismatch);
         }
     }
@@ -47,7 +46,7 @@ where
     })
 }
 
-impl<Cursor: ColumnRead, I: instrumentation::Instruments> Ord for SemanticKey<'_, Cursor, I> {
+impl<Cursor: ColumnRead> Ord for SemanticKey<'_, Cursor> {
     fn cmp(&self, other: &Self) -> Ordering {
         let left = self
             .key
@@ -65,21 +64,19 @@ impl<Cursor: ColumnRead, I: instrumentation::Instruments> Ord for SemanticKey<'_
     }
 }
 
-impl<Cursor: ColumnRead, I: instrumentation::Instruments> PartialOrd
-    for SemanticKey<'_, Cursor, I>
-{
+impl<Cursor: ColumnRead> PartialOrd for SemanticKey<'_, Cursor> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl<Cursor: ColumnRead, I: instrumentation::Instruments> PartialEq for SemanticKey<'_, Cursor, I> {
+impl<Cursor: ColumnRead> PartialEq for SemanticKey<'_, Cursor> {
     fn eq(&self, other: &Self) -> bool {
         self.cmp(other).is_eq()
     }
 }
 
-impl<Cursor: ColumnRead, I: instrumentation::Instruments> Eq for SemanticKey<'_, Cursor, I> {}
+impl<Cursor: ColumnRead> Eq for SemanticKey<'_, Cursor> {}
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
     super::interface::OrderedMerge for Owner

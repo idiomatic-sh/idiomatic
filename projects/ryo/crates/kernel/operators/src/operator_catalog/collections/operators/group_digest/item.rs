@@ -50,7 +50,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 use crate::operator_catalog::concepts::columns::service::{
                     cursors, ordinal, ordinals, row_numbers,
                 };
-                use ryo_symbols::Lookup as _;
+
                 use ryo_table::ColumnRead as _;
                 use std::hash::Hasher as _;
                 let columns = ordinals(shape, &arguments.keys)?;
@@ -64,13 +64,13 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     let value = u64::from(word);
                     let mut hash = rustc_hash::FxHasher::default();
                     match kind {
-                        CellKind::Symbol => hash.write(<&[u8]>::from(
-                            resources.symbols().text(
-                                u32::try_from(value)
+                        CellKind::Symbol => {
+                            hash.write(<&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
+                                &resources.symbols()[u32::try_from(value)
                                     .map_err(|_cause| OperatorFault::ShapeMismatch)?
-                                    .into(),
-                            ),
-                        )),
+                                    .into()],
+                            )))
+                        }
                         CellKind::File => hash.write(<&[u8]>::from(resources.path(word))),
                         CellKind::Flag => hash.write_u8(u8::from(value == 1)),
                         CellKind::Number => hash.write_i64(value.cast_signed()),

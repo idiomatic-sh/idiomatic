@@ -48,7 +48,7 @@ where
         method AssignsItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            _words: &mut Dictionary<I>,
+            _words: &mut Dictionary,
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
             /// One row of the relation.

@@ -1,4 +1,4 @@
-//! Merging prepared bindings, step-phase classification, crossing key interning, and entry publishing.
+//! Merging prepared bindings, step-phase classification, and entry publishing.
 
 use super::types::{
     BindingSlot, EngineSupply, FingerprintHasher, GivenOverlap, MergedBuild, SeedMatch,
@@ -8,8 +8,8 @@ use crate::bind::concepts::classification::types::{
     BindStepReach, FilledCandidate, PreparedAttempt,
 };
 use crate::bind::types::{
-    BindEntry, BoundCrossing, BoundEmit, BoundKey, BoundRule, FilledRead, RuleReads,
-    SliceCacheOutcome, SlicePlanFingerprint, TreeNeed, WeakSlicePlan,
+    BindEntry, BoundEmit, BoundRule, FilledRead, RuleReads, SliceCacheOutcome,
+    SlicePlanFingerprint, TreeNeed, WeakSlicePlan,
 };
 use crate::load::service::{compact_step_call, planned_rule};
 use crate::load::types::{
@@ -27,7 +27,7 @@ use ryo_plan::{
     partition::types::{RuleCut, RuleSlice},
 };
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::{FrozenDictionary, Intern, Lookup, TextId};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::{ColumnNumber, Count, NameText};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -100,27 +100,6 @@ pub(crate) fn step_phase(
     match scope {
         StepScope::PerFile => StepPhase::File,
         StepScope::CrossFile => StepPhase::Closed,
-    }
-}
-
-/// Intern every crossing key of a split cut into the lent owner dictionary.
-pub(crate) fn intern_crossings(cut: &RuleCut, words: &mut impl Intern) -> Box<[BoundCrossing]> {
-    match cut {
-        RuleCut::FileLocal | RuleCut::ProjectOnly => Box::new([]),
-        RuleCut::Split(split) => split
-            .crossing
-            .iter()
-            .map(|crossing| BoundCrossing {
-                keys: crossing
-                    .keys
-                    .iter()
-                    .map(|key| BoundKey {
-                        column: key.column,
-                        word: words.intern(ryo_plan::partition::service::bytes(&key.text)),
-                    })
-                    .collect(),
-            })
-            .collect(),
     }
 }
 
@@ -428,11 +407,11 @@ pub(crate) fn slice_plan_fingerprint(
     let mut hasher = FingerprintHasher::initial();
     let state = programs.as_ref();
     u32::from(state.absent).hash(&mut hasher);
-    let sym_count = u64::from(state.symbols.count());
+    let sym_count = u64::from(ryo_symbols::lookup::types::TextCount::from(&state.symbols));
     sym_count.hash(&mut hasher);
     for raw in 0_u64..sym_count {
         if let Ok(slot) = u32::try_from(raw) {
-            let bytes: &[u8] = state.symbols.text(TextId::from(slot)).into();
+            let bytes: &[u8] = &state.symbols[TextId::from(slot)];
             bytes.hash(&mut hasher);
         }
     }
@@ -595,12 +574,15 @@ pub(crate) fn record_slice_cache(
 }
 
 /// Checks in O(1) without mutating `words` whether `words` was seeded from `seed`.
-pub(crate) fn words_match_seed(seed: &FrozenDictionary, words: &impl Lookup) -> SeedMatch {
-    let seed_count = u64::from(seed.count());
+pub(crate) fn words_match_seed(
+    seed: &FrozenDictionary,
+    words: &ryo_symbols::intern::types::Dictionary,
+) -> SeedMatch {
+    let seed_count = u64::from(ryo_symbols::lookup::types::TextCount::from(seed));
     if seed_count == 0_u64 {
         return SeedMatch::Matches;
     }
-    if u64::from(words.count()) < seed_count {
+    if u64::from(ryo_symbols::lookup::types::TextCount::from(words)) < seed_count {
         return SeedMatch::Differs;
     }
     let Ok(last) = u32::try_from(seed_count - 1_u64) else {
@@ -608,7 +590,7 @@ pub(crate) fn words_match_seed(seed: &FrozenDictionary, words: &impl Lookup) -> 
     };
     for raw in [0_u32, last] {
         let id = TextId::from(raw);
-        if seed.text(id) != words.text(id) {
+        if seed[id] != words[id] {
             return SeedMatch::Differs;
         }
     }
@@ -736,7 +718,7 @@ pub(crate) fn build_slice_workers(
 pub(crate) fn try_reuse_shared_plan(
     programs: &Programs,
     merge_rules: &[WorkerRule],
-    words: &impl Lookup,
+    words: &ryo_symbols::intern::types::Dictionary,
 ) -> Option<MergedBuild> {
     if merge_rules.is_empty() {
         return None;

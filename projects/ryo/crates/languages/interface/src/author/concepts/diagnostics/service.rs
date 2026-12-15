@@ -13,7 +13,7 @@ use ryo_relations::{
     cells::types::FileId, row_writer::interface::Rows, row_writer::types::ReportText,
     terms::types::Symbol,
 };
-use ryo_symbols::{Dictionary, Intern as _, TextBytes};
+use ryo_symbols::{intern::types::Dictionary, lookup::types::TextBytes};
 use ryo_table::ByteSpan;
 use ryo_table::{Count, NameText, Offset};
 use ryo_tree::{ChildOrdinal, FileTree, TreeText as _};
@@ -158,26 +158,40 @@ pub(crate) fn impact_name(impact: TreeImpact) -> NameText<'static> {
 }
 
 /// Writes diagnostic batches with the observing kit bound by the relation filler.
-#[derive(Debug)]
-pub struct DiagnosticRowsService<'i, I: Instruments> {
+#[derive(Clone, Debug)]
+pub struct DiagnosticRowsService<I: Instruments, D> {
     /// Observes this worker's nonempty batches.
-    instruments: &'i I,
+    instruments: I,
+    /// Resolve diagnostic spellings in the caller's worker layer.
+    dictionaries: D,
 }
 
-impl<'i, I: Instruments> DiagnosticRowsService<'i, I> {
+impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort>
+    DiagnosticRowsService<I, D>
+{
+    /// Intern one diagnostic spelling in the caller's file dictionary.
+    fn intern_symbol(&self, words: &mut Dictionary, text: TextBytes<'_>) -> Symbol {
+        Symbol::from(u32::from(self.dictionaries.intern(words, text)))
+    }
+
     /// Bind the source worker's kit for this relation request.
     #[must_use = "use the bound service to write diagnostic rows"]
-    pub fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+    pub fn new(instruments: I, dictionaries: D) -> Self {
+        Self {
+            instruments,
+            dictionaries,
+        }
     }
 }
 
-impl<I: Instruments> DiagnosticRows for DiagnosticRowsService<'_, I> {
+impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort> DiagnosticRows
+    for DiagnosticRowsService<I, D>
+{
     fn write_diagnostics(
         &self,
         tree: &FileTree<impl Instruments>,
         file: FileId,
-        words: &mut Dictionary<impl Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<SyntaxErrorRow>,
     ) {
         let count = usize::from(tree.syntax_error_count());
@@ -187,7 +201,36 @@ impl<I: Instruments> DiagnosticRows for DiagnosticRowsService<'_, I> {
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::DiagnosticRows));
-        write_rows(tree, file, words, rows);
+        for (number, diagnostic) in tree.diagnostics().enumerate() {
+            let ordinal = ChildOrdinal::from(u32::try_from(number).unwrap_or(u32::MAX));
+            rows.write(SyntaxErrorRow {
+                id: CellsService.diagnostic_id(file, ordinal),
+                message: self.intern_symbol(
+                    words,
+                    TextBytes::from(<&str>::from(diagnostic.message).as_bytes()),
+                ),
+                phase: self.intern_symbol(
+                    words,
+                    TextBytes::from(<&str>::from(phase_name(diagnostic.metadata.phase)).as_bytes()),
+                ),
+                impact: self.intern_symbol(
+                    words,
+                    TextBytes::from(
+                        <&str>::from(impact_name(diagnostic.metadata.impact)).as_bytes(),
+                    ),
+                ),
+                code: self.intern_symbol(
+                    words,
+                    TextBytes::from(<&str>::from(diagnostic.metadata.code).as_bytes()),
+                ),
+                file,
+                span: ByteSpan {
+                    start: diagnostic.start,
+                    end: diagnostic.end,
+                },
+            });
+        }
+
         self.instruments.leave(
             start,
             &[MeasurementCount {
@@ -195,46 +238,5 @@ impl<I: Instruments> DiagnosticRows for DiagnosticRowsService<'_, I> {
                 value: CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX)),
             }],
         );
-    }
-}
-
-/// Intern one diagnostic spelling in the caller's file dictionary.
-fn intern_symbol(words: &mut Dictionary<impl Instruments>, text: TextBytes<'_>) -> Symbol {
-    Symbol::from(u32::from(words.intern(text)))
-}
-
-/// Shared row projection for the connection API and the worker-bound relation filler.
-pub(crate) fn write_rows(
-    tree: &FileTree<impl Instruments>,
-    file: FileId,
-    words: &mut Dictionary<impl Instruments>,
-    rows: &mut impl Rows<SyntaxErrorRow>,
-) {
-    for (number, diagnostic) in tree.diagnostics().enumerate() {
-        let ordinal = ChildOrdinal::from(u32::try_from(number).unwrap_or(u32::MAX));
-        rows.write(SyntaxErrorRow {
-            id: CellsService.diagnostic_id(file, ordinal),
-            message: intern_symbol(
-                words,
-                TextBytes::from(<&str>::from(diagnostic.message).as_bytes()),
-            ),
-            phase: intern_symbol(
-                words,
-                TextBytes::from(<&str>::from(phase_name(diagnostic.metadata.phase)).as_bytes()),
-            ),
-            impact: intern_symbol(
-                words,
-                TextBytes::from(<&str>::from(impact_name(diagnostic.metadata.impact)).as_bytes()),
-            ),
-            code: intern_symbol(
-                words,
-                TextBytes::from(<&str>::from(diagnostic.metadata.code).as_bytes()),
-            ),
-            file,
-            span: ByteSpan {
-                start: diagnostic.start,
-                end: diagnostic.end,
-            },
-        });
     }
 }

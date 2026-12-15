@@ -157,7 +157,7 @@ where
     fn visibility_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::VisibilityRow>,
     ) {
         let start = self
@@ -233,7 +233,7 @@ where
     fn written(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         visible: &Visible,
     ) -> Symbol {
         let begun = self.assembly.begin_name(symbols);

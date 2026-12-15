@@ -40,6 +40,6 @@ pub trait LanguageRegistration<I: Instruments>: Sized {
     where
         Self: 'a,
         W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-        D: ryo_symbols::Dictionaries<Instruments = I>,
+        D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
         P: ProjectEngine + 'static;
 }

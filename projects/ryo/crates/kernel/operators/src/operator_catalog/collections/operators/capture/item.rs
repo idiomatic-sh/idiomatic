@@ -6,7 +6,7 @@ use crate::operator_catalog::concepts::observation::interface::OperationInstrume
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::types::RunPhase;
 use instrumentation::Instruments as _;
-use ryo_symbols::Lookup as _;
+
 use ryo_table::{CellWord, ColumnRead as _};
 
 use crate::operator_catalog::types::CaptureArguments;
@@ -147,7 +147,7 @@ fn match_groups(
     text: PathFragment<'_>,
     captures: &[Option<SlotOrdinal>],
     slots: &mut Vec<SlotRange>,
-    symbols: &mut impl ryo_symbols::Intern,
+    resources: &mut impl Resources,
 ) -> CapturedGroups {
     let mut ids = Vec::new();
     let mut count = 0;
@@ -165,7 +165,7 @@ fn match_groups(
                     .and_then(|slot| spans.get(slot.0))
                     .and_then(|range| text.0.as_bytes().get(range.0.clone()))
                     .unwrap_or(super::constants::EMPTY_CAPTURE.as_bytes());
-                ids.push(symbols.intern(bytes.into()));
+                ids.push(resources.intern_word(bytes.into()));
             }
         },
     );
@@ -228,10 +228,17 @@ impl<Owner: OperationInstruments> CaptureKernel for Owner {
                                 continue;
                             }
                             let symbols = resources.symbols();
-                            if u64::from(identifier) >= u64::from(symbols.count()) {
+                            if u64::from(identifier)
+                                >= u64::from(ryo_symbols::lookup::types::TextCount::from(&*symbols))
+                            {
                                 return Err(OperatorFault::UnboundCaptureText);
                             }
-                            spelling.extend_from_slice(symbols.text(identifier.into()).into());
+                            spelling.extend_from_slice(
+                                ryo_symbols::lookup::types::TextBytes::from(
+                                    &symbols[identifier.into()],
+                                )
+                                .into(),
+                            );
                         }
                         let Ok(text) = std::str::from_utf8(&spelling) else {
                             continue;
@@ -242,7 +249,7 @@ impl<Owner: OperationInstruments> CaptureKernel for Owner {
                             PathFragment(text),
                             &captures,
                             &mut slots,
-                            resources.symbols(),
+                            resources,
                         );
                         if !project {
                             if recent.len() == 2

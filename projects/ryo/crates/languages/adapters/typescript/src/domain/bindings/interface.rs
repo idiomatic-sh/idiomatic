@@ -46,7 +46,7 @@ pub(crate) trait BindingsServicePort: Clone + Send + Sync + 'static {
     fn context(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Option<Symbol>;
 
@@ -54,7 +54,7 @@ pub(crate) trait BindingsServicePort: Clone + Send + Sync + 'static {
     fn state(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         index: &BindingIndex,
         at: Position,
     ) -> Symbol;
@@ -67,9 +67,5 @@ pub(crate) trait BindingsServicePort: Clone + Send + Sync + 'static {
     ) -> Position;
 
     /// Certainty word symbol (`unique` or `alternative`) for `candidates`.
-    fn certainty(
-        &self,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
-        candidates: &[BoundName],
-    ) -> Symbol;
+    fn certainty(&self, symbols: &mut WordSink<'_>, candidates: &[BoundName]) -> Symbol;
 }

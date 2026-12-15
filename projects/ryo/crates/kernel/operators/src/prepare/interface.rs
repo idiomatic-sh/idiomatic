@@ -43,7 +43,7 @@ pub trait Prepare: Sync {
         &self,
         program: &crate::prepare::types::LogicalProgram<'_>,
         kind_words: &[ryo_table::CellWord],
-        symbols: &mut impl ryo_symbols::Intern,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<
         crate::prepare::types::PreparedProgram,
         crate::operator_catalog::errors::OperatorFault,

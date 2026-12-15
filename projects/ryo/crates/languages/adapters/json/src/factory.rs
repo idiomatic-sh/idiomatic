@@ -24,6 +24,7 @@ where
 /// Bind the selected inputs once and construct a walk for each reader.
 fn build_walk<I, L>(
     instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     language: impl Fn(I) -> L + Send + Sync + 'static,
 ) -> impl ryo_language::WalkFactoryServicePort<
     Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
@@ -32,12 +33,19 @@ where
     I: Instruments,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 {
-    move || build_worker(instruments.clone(), language(instruments.clone()))
+    move || {
+        build_worker(
+            instruments.clone(),
+            dictionaries.clone(),
+            language(instruments.clone()),
+        )
+    }
 }
 
 /// Bind every reader to the worker's measuring kit.
 pub(crate) fn build_readers<I>(
     instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     view: impl FileViewServicePort<I>,
     decoded: impl ryo_language::Decoded + Clone + Send + Sync + 'static,
 ) -> impl fills::interface::RelationReadersServicePort<I>
@@ -69,13 +77,17 @@ where
             view.clone(),
         ),
         string_literal: relations::string_literal::factory::new(instruments.clone(), view, values),
-        syntax_error: relations::syntax_error::factory::new(instruments),
+        syntax_error: relations::syntax_error::factory::new(
+            instruments.clone(),
+            ryo_language::DiagnosticRowsService::new(instruments, dictionaries),
+        ),
     }
 }
 
 /// Builds the concrete JSON walk wired with its parser and measuring kit.
 pub(crate) fn build_worker<I>(
     instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I, Scratch = JsonScratch>
 where
@@ -83,9 +95,14 @@ where
 {
     let grammar =
         crate::domain::syntax::factory::new(instruments.clone(), ryo_language::CellsService);
-    let views = crate::domain::file_view::factory::new(instruments.clone(), grammar.clone());
+    let views = crate::domain::file_view::factory::new(
+        instruments.clone(),
+        dictionaries.clone(),
+        grammar.clone(),
+    );
     let readers = build_readers(
         instruments.clone(),
+        dictionaries.clone(),
         views.clone(),
         ryo_language::DecodedService,
     );
@@ -128,7 +145,11 @@ where
     C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(instruments.clone(), crate::domain::language::factory::new);
+    let walk = build_walk(
+        instruments.clone(),
+        dictionaries.clone(),
+        crate::domain::language::factory::new,
+    );
     let project = build_project(instruments.clone(), dependencies);
     ryo_language::link!(
         crate::domain::language::constants::NAME,

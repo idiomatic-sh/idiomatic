@@ -30,7 +30,7 @@ impl<I: ryo_language::Instruments> FillItem for MappingItem<I> {
         method MappingItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            _words: &mut ryo_language::Dictionary<I>,
+            _words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<ryo_language::MappingRow>,
         ) {
             /// One row of the relation.

@@ -13,8 +13,8 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::{Kind, Level};
 use ryo_language::{
-    ByteSpan, Count, Dictionary, Intern as _, NameText, NodeId, Offset, Position, SourcePath,
-    Symbol, TargetReach, TextBytes, TreeRead as _, WrittenTarget,
+    ByteSpan, Count, Dictionary, NameText, NodeId, Offset, Position, SourcePath, Symbol,
+    TargetReach, TextBytes, TreeRead as _, WrittenTarget,
 };
 
 /// File view operations for the current worker.
@@ -27,25 +27,31 @@ pub(super) struct FileViewService<I, State> {
 }
 
 impl<
+    D: ryo_language::Dictionaries<Instruments = I>,
     I: ryo_language::Instruments,
     C: Fn(ryo_language::FileId, Position) -> NodeId + Clone + Send + Sync + 'static,
     T: ryo_language::Targets + Clone + Send + Sync + 'static,
-> FileViewService<I, ViewPorts<C, T>>
+> FileViewService<I, ViewPorts<C, T, D>>
 {
     /// Retain the selected inputs across files.
-    pub(super) const fn new(instruments: I, node_id: C, targets: T) -> Self {
+    pub(super) const fn new(instruments: I, dictionaries: D, node_id: C, targets: T) -> Self {
         Self {
             instruments,
-            state: ViewPorts { node_id, targets },
+            state: ViewPorts {
+                dictionaries,
+                node_id,
+                targets,
+            },
         }
     }
 }
 
 impl<
+    D: ryo_language::Dictionaries<Instruments = I>,
     I: ryo_language::Instruments,
     C: Fn(ryo_language::FileId, Position) -> NodeId + Clone + Send + Sync + 'static,
     T: ryo_language::Targets + Clone + Send + Sync + 'static,
-> FileViewServicePort<I> for FileViewService<I, ViewPorts<C, T>>
+> FileViewServicePort<I> for FileViewService<I, ViewPorts<C, T, D>>
 {
     type Reader<'worker, 'f>
         = FileViewService<&'worker I, &'f mut MarkdownScratch>
@@ -122,8 +128,11 @@ impl<
         (self.state.node_id)(syntax.file, at)
     }
 
-    fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol {
-        let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
+    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
+        let id = self
+            .state
+            .dictionaries
+            .intern(words, TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
     }
 
@@ -213,15 +222,15 @@ impl<
     }
 }
 
-impl<'worker, 'f, I, C, T>
+impl<'worker, 'f, I, D, C, T>
     From<(
-        &'worker FileViewService<I, ViewPorts<C, T>>,
+        &'worker FileViewService<I, ViewPorts<C, T, D>>,
         &'f mut MarkdownScratch,
     )> for FileViewService<&'worker I, &'f mut MarkdownScratch>
 {
     fn from(
         (worker, scratch): (
-            &'worker FileViewService<I, ViewPorts<C, T>>,
+            &'worker FileViewService<I, ViewPorts<C, T, D>>,
             &'f mut MarkdownScratch,
         ),
     ) -> Self {

@@ -43,7 +43,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         &self,
         arguments: &ExtendArguments,
         count: ryo_table::RowCount,
-        symbols: &mut impl ryo_symbols::Intern,
+        resources: &mut impl crate::run::concepts::resources::interface::Resources,
         writer: &mut impl ryo_table::TableWrite,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
@@ -55,7 +55,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                         PlanConstant::Text(text) => text.as_ref().parse::<bool>().map_or_else(
                             |_not_flag| {
                                 u64::from(u32::from(
-                                    symbols.intern(text.as_ref().as_bytes().into()),
+                                    resources.intern_word(text.as_ref().as_bytes().into()),
                                 ))
                             },
                             u64::from,

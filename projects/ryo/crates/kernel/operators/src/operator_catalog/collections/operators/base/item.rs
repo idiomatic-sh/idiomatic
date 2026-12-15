@@ -7,7 +7,6 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::steps::types::RelationInput;
 
-use ryo_symbols::Intern;
 use ryo_table::Shape;
 
 /// Operations on an authored base relation.
@@ -30,8 +29,13 @@ impl OperatorsItem for BaseItem<'_> {
     fn shape(&self, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         Ok(first(inputs)?.clone())
     }
-    fn prepare(&self, _: &[&Shape], _: &mut impl Intern) -> Result<BoundOperation, OperatorFault> {
-        Ok(BoundOperation::Read)
+    fn prepare(
+        &self,
+        _: &[&Shape],
+    ) -> Result<crate::operator_catalog::types::SelectedRecipe, OperatorFault> {
+        Ok(crate::operator_catalog::types::SelectedRecipe::Ready(
+            crate::kernels::concepts::select::service::wrap_step(self.name(), BoundOperation::Read),
+        ))
     }
 }
 

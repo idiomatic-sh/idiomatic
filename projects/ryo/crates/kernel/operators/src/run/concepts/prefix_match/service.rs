@@ -12,7 +12,7 @@ use crate::prepare::concepts::prefix_fields::service::field_is_always;
 use crate::run::concepts::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixEpoch};
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
-use ryo_symbols::TextBytes;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::{CellWord, Count, Position};
 use ryo_tree::{FieldCode, Presence, TokenText, TreeRead};
 

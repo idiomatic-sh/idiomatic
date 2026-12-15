@@ -17,5 +17,5 @@ pub(super) struct CapturedGroups {
     /// Number of matches, including patterns with no requested groups.
     pub matches: ryo_table::Count,
     /// Matching groups are dictionary identities rather than retained table cells.
-    pub ids: Vec<ryo_symbols::TextId>,
+    pub ids: Vec<ryo_symbols::lookup::types::TextId>,
 }

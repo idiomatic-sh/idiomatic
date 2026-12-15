@@ -57,7 +57,7 @@ where
     fn static_import_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::StaticImportRow>,
     ) {
         let start = self
@@ -121,7 +121,7 @@ where
     fn import_name(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
         if matches!(
@@ -143,7 +143,7 @@ where
     fn import_source(
         &self,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Option<Symbol> {
         if self.syntax.kind(tree, at) == Kind::Node(Node::CallExpression) {
