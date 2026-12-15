@@ -25,7 +25,7 @@ use crate::{
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::types::Function, compare::types::FunctionItems,
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorItems,
-    worker::interface::ScalarFamily,
+    worker::types::ScalarFamily,
 };
 use PredicateOutcome::{Fails, Holds};
 use instrumentation::Off;

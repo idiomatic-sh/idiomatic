@@ -48,7 +48,7 @@ use ryo_operators::run::types::NativeExtent;
 use ryo_operators::run::types::NodeTable;
 use ryo_operators::run_driver::interface::RunDriverServicePort;
 use ryo_operators::steps::types::PlanNodeId;
-use ryo_operators::worker::interface::ScalarFamily;
+use ryo_operators::worker::types::ScalarFamily;
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,

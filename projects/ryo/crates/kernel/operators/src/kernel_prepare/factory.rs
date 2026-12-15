@@ -7,7 +7,7 @@ use crate::kernels::interface::KernelsServicePort;
 use crate::operator_catalog::types::OperatorName;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run_driver::interface::RunDriverServicePort;
-use crate::worker::interface::ScalarFamily;
+use crate::worker::types::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 

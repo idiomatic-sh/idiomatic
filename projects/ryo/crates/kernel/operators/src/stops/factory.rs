@@ -3,7 +3,7 @@ use super::interface::StopsServicePort;
 use super::service::StopsService;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::prefix::interface::PrefixServicePort;
-use crate::worker::interface::ScalarFamily;
+use crate::worker::types::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 

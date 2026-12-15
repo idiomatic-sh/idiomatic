@@ -41,7 +41,7 @@ use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker;
-use crate::worker::interface::ScalarFamily;
+use crate::worker::types::ScalarFamily;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
@@ -97,6 +97,8 @@ pub(crate) fn unary() -> (Shape, OperatorCall, OperatorCall) {
 #[derive(Clone)]
 enum ProjectOverride {
     Refuse,
+    RefuseAfterWriting,
+    RefuseAfterBorrowing,
     Publish,
 }
 impl OperatorShapeServicePort<OperatorCall> for ProjectOverride {
@@ -145,6 +147,20 @@ impl<'a> ActiveKernelServicePort<'a, Store> for ProjectOverride {
         assert_eq!(step.as_ref().name, OperatorName::Project);
         match self {
             Self::Refuse => OperatorFault::WrongBinding.into(),
+            Self::RefuseAfterWriting | Self::RefuseAfterBorrowing => {
+                let (shape, _, _) = unary();
+                let output = TestTable::from_rows(&shape, &[&[61]]);
+                let handle = if matches!(self, Self::RefuseAfterWriting) {
+                    TableHandle::Owned(output)
+                } else {
+                    TableHandle::Lent(output)
+                };
+                KernelOutcome {
+                    answer: Err(OperatorFault::WrongBinding),
+                    output: NodeTable::Materialized(handle),
+                    rows_in: 1_u64.into(),
+                }
+            }
             Self::Publish => {
                 let (shape, _, _) = unary();
                 let output = TestTable::from_rows(&shape, &[&[61], &[67]]);
@@ -253,6 +269,42 @@ fn swapped_kernel_answers_its_operator() {
         panic!("ordinary union lost")
     };
     assert_eq!(result.rows_as_words(), [vec![41], vec![43]]);
+}
+
+#[test]
+fn refused_kernel_returns_only_its_owned_output_to_the_pool() {
+    for (replacement, pooled) in [
+        (ProjectOverride::RefuseAfterBorrowing, 0),
+        (ProjectOverride::RefuseAfterWriting, 1),
+    ] {
+        let mut work = crate::test_operations::workload(OperatorName::Project, 3, Off).unwrap();
+        let selected = crate::kernel_prepare::factory::new::<Store, _, _>(
+            worker(ryo_symbols::factory::new(Off), Off),
+            OperatorName::Project,
+            replacement,
+            Off,
+        );
+        let mut driver = crate::run::factory::new(
+            crate::run_driver::factory::new(
+                selected,
+                crate::stops::factory::new(
+                    FunctionItems,
+                    crate::builder::prefix(Off, &work.input.tree),
+                    Off,
+                ),
+                crate::run::concepts::evaluate::factory::new(Off),
+                Off,
+            ),
+            Store::<false>::default(),
+            Off,
+        );
+        assert_eq!(
+            driver.run(&work.plan, work.node, &mut work.input, &mut work.context),
+            Err(OperatorFault::WrongBinding)
+        );
+        assert!(matches!(driver.table(work.node), NodeTable::Absent));
+        assert_eq!(driver.as_ref().pooled_tables(), pooled);
+    }
 }
 
 #[test]

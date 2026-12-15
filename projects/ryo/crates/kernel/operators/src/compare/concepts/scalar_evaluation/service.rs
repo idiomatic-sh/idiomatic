@@ -21,7 +21,7 @@ use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::scalar_match::interface::ScalarMatchServicePort;
-use crate::worker::interface::ScalarFamily;
+use crate::worker::types::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;

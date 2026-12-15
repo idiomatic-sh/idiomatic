@@ -60,6 +60,8 @@ pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> 
         resources: &mut impl FileResourcesServicePort,
     ) -> Result<(), OperatorFault>;
     /// Evaluate the as-of selection while excluding the caller’s named keys.
+    /// The filtered table remains visible to downstream nodes in the current frame.
+    /// Use a restricted frame when the same worker also needs the unfiltered answer.
     ///
     /// # Errors
     /// Returns the evaluation fault when the scoped as-of input or kernel fails.

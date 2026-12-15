@@ -10,7 +10,7 @@ use crate::operator_catalog::collections::operators::interface::{
     OperatorBindings, OperatorSelection,
 };
 use crate::operator_catalog::types::OperatorCall;
-use crate::worker::interface::ScalarFamily;
+use crate::worker::types::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;

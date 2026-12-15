@@ -39,7 +39,7 @@ use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::types::Publication;
 use crate::run_driver::interface::RunDriverServicePort;
-use crate::worker::interface::ScalarFamily;
+use crate::worker::types::ScalarFamily;
 use instrumentation::MeasurementCount;
 
 use crate::file_resources::interface::FileResourcesServicePort;

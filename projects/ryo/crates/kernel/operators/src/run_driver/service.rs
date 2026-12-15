@@ -312,7 +312,12 @@ macro_rules! evaluate_demanded {
                     rows_out_count(rows_out)[0],
                 ],
             );
-            result.answer?;
+            if let Err(fault) = result.answer {
+                if let NodeTable::Materialized(TableHandle::Owned(table)) = result.output {
+                    $buffers.store.release(table);
+                }
+                return Err(fault);
+            }
             if matches!(result.output, NodeTable::Absent) {
                 return Err(OperatorFault::NotRun);
             }

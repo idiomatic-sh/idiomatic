@@ -10,7 +10,7 @@ use ryo_operators::{
     operator_catalog::types::{OperatorCall, ProjectArguments},
     prepare::types::PlanInput,
     run::types::NodeTable,
-    worker::interface::ScalarFamily,
+    worker::types::ScalarFamily,
 };
 use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
 

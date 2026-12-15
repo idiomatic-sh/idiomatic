@@ -34,7 +34,7 @@ use crate::stops::concepts::sets::interface::SetsServicePort as _;
 use crate::stops::concepts::sets::service as sets;
 use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
-use crate::worker::interface::ScalarFamily;
+use crate::worker::types::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
 use ryo_table::stored_read::interface::StoredReadServicePort;

@@ -13,7 +13,7 @@ use crate::prepare::types::PreparedNode;
 use crate::prepare::types::PreparedProgram;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
-use crate::worker::interface::ScalarFamily;
+use crate::worker::types::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;

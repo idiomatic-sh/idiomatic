@@ -4,7 +4,7 @@ use super::service::RunDriverService;
 use crate::kernels::interface::KernelsServicePort;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::stops::interface::StopsServicePort;
-use crate::worker::interface::ScalarFamily;
+use crate::worker::types::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
