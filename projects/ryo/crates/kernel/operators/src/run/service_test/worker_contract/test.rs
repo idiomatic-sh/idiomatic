@@ -36,15 +36,22 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
                 Proceed(crate::builder::prefix(Off, &other.input.tree)),
                 Off,
             );
-            driver.run(
-                &other.plan,
-                other.node,
-                &mut other.worker,
-                &mut other.input,
-                &mut other.context,
-            )?;
-            let alternate = published(crate::run::service::table(&other.worker, other.node))?;
-            assert_eq!(alternate, expected, "{name:?} receiving {count} rows");
+            // The bound lookup and policy survive a file boundary. Row buffers must reset.
+            for pass in 0_u8..2 {
+                driver.run(
+                    &other.plan,
+                    other.node,
+                    &mut other.worker,
+                    &mut other.input,
+                    &mut other.context,
+                )?;
+                let alternate = published(crate::run::service::table(&other.worker, other.node))?;
+                assert_eq!(
+                    alternate, expected,
+                    "{name:?} receiving {count} rows on pass {pass}"
+                );
+                crate::run::service::ended(&mut other.worker);
+            }
         }
     }
     assert_eq!(checked.len(), 34);

@@ -43,4 +43,16 @@ assert_eq!(
     ryo_operators::compare::service::holds(&test, b"lib.rs".as_slice().into()),
     PredicateOutcome::Holds
 );
+
+use ryo_operators::prefix::interface::{PrefixBindingsServicePort as _, PrefixServicePort as _};
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
+use ryo_tree::tree_read::types::Presence;
+
+let kit = instrumentation::Off;
+let tables = ryo_table::factory::new(kit, ryo_table::row_lookup::types::IndexSpare::default());
+let trees = ryo_tree::factory::new(kit, tables.row_lookup());
+let prefix = ryo_operators::factory::new(kit).prefix(trees.lookup().clone());
+let empty = ryo_operators::PreparedProgram::default();
+assert_eq!(prefix.has_matchers(&empty), Presence::Absent);
 ```
