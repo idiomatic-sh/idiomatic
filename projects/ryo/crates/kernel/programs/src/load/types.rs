@@ -241,7 +241,7 @@ pub struct LoadEntry {
 
 /// Shared immutable load plans, refusals, host declarations, admission, coverage, and seed words.
 ///
-/// Only [`crate::load::service::programs`] or [`crate::load::interface::LoadServicePort::load`] can construct `Programs`.
+/// Only [`crate::programs`] or [`crate::load::interface::LoadServicePort::load`] can construct `Programs`.
 ///
 /// ```compile_fail,E0423
 /// use ryo_programs::Programs;

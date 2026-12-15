@@ -1031,10 +1031,20 @@ fn check(service: &impl LoadServicePort) {
     assert_eq!(service.load(request), ExpectedLoad::MissingEmit(ordinal));
 }
 #[test]
-fn missing_emit_oracle_rejects_a_different_rule_and_an_empty_report() {
+fn missing_emit_oracle_checks_the_ordinal_and_the_refusal_in_both_reports() {
     use crate::cases::ExpectedLoad;
     let subject = load_svc(MockLower::empty(), MockPrepare::default());
-    let loaded = load_pack(&subject, &["missing"], &[RuleOrdinal::from(17_u32)], &[]);
+    let rule = RuleOrdinal::from(17_u32);
+    let mut loaded = load_pack(&subject, &["missing"], &[rule], &[]);
+    assert_eq!(loaded, ExpectedLoad::MissingEmit(rule));
     assert_ne!(loaded, ExpectedLoad::MissingEmit(RuleOrdinal::from(18_u32)));
     assert_ne!(loaded, ExpectedLoad::Empty);
+
+    // The public refusal and the program's private refusal map must agree.
+    loaded.refused[0].refusal = super::types::RuleRefusal::NoEngineSchema;
+    assert_ne!(loaded, ExpectedLoad::MissingEmit(rule));
+    loaded.refused[0].refusal = super::types::RuleRefusal::Plan(PlanError::MissingEmit);
+    let empty = load_pack(&subject, &[], &[], &[]);
+    loaded.programs = empty.programs;
+    assert_ne!(loaded, ExpectedLoad::MissingEmit(rule));
 }
