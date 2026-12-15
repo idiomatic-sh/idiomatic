@@ -23,8 +23,8 @@ fn measure_catalog() {
         observed += 1;
     });
     assert_eq!(observed, 2, "the heap probe must run both operations");
-    let catalog = ryo_relations::factory::new(Off);
-    let reader = ryo_relations::factory::new(Off);
+    let catalog = crate::composition::catalog(Off);
+    let reader = crate::composition::catalog(Off);
     for &relation in catalog.all() {
         let first = std::hint::black_box(catalog.columns(relation));
         assert!(std::ptr::eq(first, catalog.columns(relation)));

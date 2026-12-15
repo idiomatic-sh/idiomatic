@@ -81,7 +81,7 @@ impl<I: Instruments, W: CatalogServicePort + 'static> ReplayCase<I, W> for FormR
 
 /// Price one `CatalogServicePort::scope_of` per logical input.
 pub(crate) fn form_scope_of(bencher: Bencher<'_, '_>, size: u32) {
-    let worker = ryo_relations::factory::new(Off);
+    let worker = crate::composition::catalog(Off);
     let inputs = worker.all();
     let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
@@ -93,7 +93,7 @@ pub(crate) fn form_scope_of(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CatalogServicePort::key_columns` per logical input.
 pub(crate) fn form_key_columns(bencher: Bencher<'_, '_>, size: u32) {
-    let worker = ryo_relations::factory::new(Off);
+    let worker = crate::composition::catalog(Off);
     let inputs = worker.all();
     let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
@@ -105,7 +105,7 @@ pub(crate) fn form_key_columns(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CatalogServicePort::fact_form` per logical input.
 pub(crate) fn form_fact_form(bencher: Bencher<'_, '_>, size: u32) {
-    let worker = ryo_relations::factory::new(Off);
+    let worker = crate::composition::catalog(Off);
     let inputs = worker.all();
     let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
@@ -117,7 +117,7 @@ pub(crate) fn form_fact_form(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CatalogServicePort::tree_reading` per logical input.
 pub(crate) fn form_tree_reading(bencher: Bencher<'_, '_>, size: u32) {
-    let worker = ryo_relations::factory::new(Off);
+    let worker = crate::composition::catalog(Off);
     let inputs = worker.all();
     let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
@@ -129,7 +129,7 @@ pub(crate) fn form_tree_reading(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CatalogServicePort::is_key` per logical input.
 pub(crate) fn form_is_key(bencher: Bencher<'_, '_>, size: u32) {
-    let worker = ryo_relations::factory::new(Off);
+    let worker = crate::composition::catalog(Off);
     let inputs = catalog::all_columns();
     let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
@@ -141,7 +141,7 @@ pub(crate) fn form_is_key(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CatalogServicePort::effective_extent` per logical input.
 pub(crate) fn form_effective_extent(bencher: Bencher<'_, '_>, size: u32) {
-    let worker = ryo_relations::factory::new(Off);
+    let worker = crate::composition::catalog(Off);
     let inputs = [
         (Own, Included),
         (Own, Excluded),
@@ -158,7 +158,7 @@ pub(crate) fn form_effective_extent(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CatalogServicePort::covers_own_tree_for` per logical input.
 pub(crate) fn form_covers_own_tree_for(bencher: Bencher<'_, '_>, size: u32) {
-    let worker = ryo_relations::factory::new(Off);
+    let worker = crate::composition::catalog(Off);
     let inputs = worker
         .all()
         .iter()

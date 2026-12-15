@@ -8,7 +8,7 @@ use std::hint;
 
 /// Measure the public reader with a fresh heap profiler.
 fn measure_description() {
-    let catalog = ryo_relations::factory::new(Off);
+    let catalog = crate::composition::catalog(Off);
     let description = catalog.description();
     let fields = [ParameterColumn::Name, ParameterColumn::Kind]
         .map(|column| catalog.field(Column::Parameter(column)));

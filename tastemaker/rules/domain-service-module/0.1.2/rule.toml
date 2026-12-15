@@ -1,0 +1,125 @@
+description = "Require a factory and a private service. Only domain adapters import their top-level service contracts."
+why = "A sibling service cannot lend its contract or constructor to another component. Data-only concepts need no constructor."
+query = '''
+let syntax = select id, file, kind, span from "syntax-tree" where text = "";
+let nodes = replace(from=syntax, text="file", pattern="^", replacement="", output="path");
+let roots = select id, file, path, span from nodes where kind = "source-file";
+
+let services = select file, span from roots where ends_with(file, "/service.rs");
+let shells = replace(from=services, text="file", pattern="/service[.]rs$", replacement=".rs", output="shell");
+let required = replace(from=shells, text="file", pattern="/service[.]rs$", replacement="/interface.rs", output="contract");
+let placed-shells = select path from "tastemaker.placed" where package = "idiomatic.arch" and spec = "domain-adapter" and template = "concept-module";
+let adapter-shells = replace(from=placed-shells, text="path", pattern="^", replacement="", output="shell");
+let adapters = select l.file as file, l.span as span, l.shell as shell, l.contract as contract from required as l join adapter-shells as r on l.shell = r.shell;
+let local = antijoin(left=required, right=adapters, left-on=["file"], right-on=["file"]);
+let missing = antijoin(left=local, right=roots, left-on=["contract"], right-on=["path"]);
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let direct = select l.path as file, r.id as id from roots as l join children as r on l.id = r.parent where r.kind = "module";
+let bodies = select parent as id from children where kind = "item-list";
+let external = antijoin(left=direct, right=bodies, left-on=["id"], right-on=["id"]);
+let gates = select declaration as id from "decorates" where glob_any(target, "{cfg,cfg_attr,path}");
+let production = antijoin(left=external, right=gates, left-on=["id"], right-on=["id"]);
+let modules = select l.file as file, l.id as id, r.name as name from production as l join "defines" as r on l.id = r.id;
+let roots-called = select file, target from "static-call" where glob_any(file,"{src/factory.rs,**/src/factory.rs}") and matches(target,"^crate::[a-zA-Z_][a-zA-Z0-9_]*::factory::new$");
+let entry-names = replace(from=roots-called,text="target",pattern="^crate::|::factory::new$",replacement="",output="name");
+let entry-owners = replace(from=entry-names,text="file",pattern="factory[.]rs$",replacement="",output="prefix");
+let owner-files = replace(from=required,text="shell",pattern="[^/]+[.]rs$",replacement="",output="prefix");
+let entries = select l.shell as shell from owner-files as l join entry-owners as r on l.prefix = r.prefix where l.shell = concat(r.prefix,r.name,".rs");
+let delegated = extend(from=entries,values={"access":"pub(crate)"});
+let selected = antijoin(left=required,right=entries,left-on=["shell"],right-on=["shell"]);
+let siblings = select shell from selected;
+let injected = extend(from=siblings,values={"access":"pub"});
+let roles = union(left=delegated,right=injected);
+let paths = replace(from=roles,text="shell",pattern="[.]rs$",replacement="/factory.rs",output="constructor");
+let factory-modules = select l.file as file, r.text as access from modules as l join "visibility" as r on l.id = r.declaration where l.name = "factory";
+let reachable = select l.shell as shell, l.constructor as constructor, l.access as access from paths as l join factory-modules as r on l.shell = r.file and l.access = r.access;
+let top-fns = select r.id as id from roots as l join children as r on l.id = r.parent where r.kind = "fn";
+let live-fns = antijoin(left=top-fns,right=gates,left-on=["id"],right-on=["id"]);
+let names = select r.file as file,r.id as id from live-fns as l join "function" as r on l.id = r.id where r.name = "new";
+let ctor-files = select l.file as file, r.text as access from names as l join "visibility" as r on l.id = r.declaration;
+let constructors = replace(from=ctor-files,text="file",pattern="^",replacement="",output="path");
+let factories = select l.shell as file from reachable as l join constructors as r on l.constructor = r.path and l.access = r.access;
+let implementations = select file, id from modules where name = "service";
+let visible = select parent as id from children where kind = "visibility";
+let private = antijoin(left=implementations, right=visible, left-on=["id"], right-on=["id"]);
+let unfactored = antijoin(left=required, right=factories, left-on=["shell"], right-on=["file"]);
+let exposed = antijoin(left=required, right=private, left-on=["shell"], right-on=["file"]);
+
+let interfaces = select file from modules where name = "interface";
+let undeclared = antijoin(left=local, right=interfaces, left-on=["shell"], right-on=["file"]);
+let duplicate = select l.file as file, l.span as span, l.shell as shell, l.contract as contract from adapters as l join interfaces as r on l.shell = r.file;
+let absent = union(left=missing, right=undeclared);
+let incomplete = union(left=absent, right=duplicate);
+let invalid = union(left=incomplete, right=unfactored);
+let failures = union(left=invalid, right=exposed);
+emit failures subject file key(file, span);
+'''
+[diagnostic]
+primary = "span"
+message = "The service must have a private implementation, factory and correctly owned contract."
+help = "Keep mod service private. Make factory and new public for a dependency, and pub(crate) for the component reached by the crate entry. Declare the local interface except on a top-level adapter, which imports the consumer contract."
+
+[given]
+include = ["**/*.rs"]
+files.'src/factory.rs' = 'pub fn new(kit: Kit) -> impl GridServicePort { crate::grid::factory::new(kit) }'
+files.'src/grid/factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl GridServicePort { GridService::new(kit) }'
+files.'src/grid.rs' = 'pub mod interface; pub(crate) mod factory; mod service;'
+files.'src/grid/interface.rs' = 'pub trait GridServicePort { fn count(&self) -> usize; }'
+files.'src/grid/service.rs' = 'struct GridService;'
+
+[[scenarios]]
+id = "data"
+scenario = "A service and a data-only sibling can coexist."
+given.files.'src/grid/concepts/tint.rs' = 'mod types;'
+
+[[scenarios]]
+id = "missing-contract"
+scenario = "Each nested sibling owns its interface file."
+given.files.'src/grid/concepts/scale.rs' = 'pub(crate) mod interface; pub(crate) mod factory; mod service;'
+given.files.'src/grid/concepts/scale/service.rs' = 'struct ScaleService;'
+then.findings = [{ path = "src/grid/concepts/scale/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "invalid-declarations"
+scenario = "Keep each implementation private and make the factory and interface available in production."
+given.files.'src/grid.rs' = '#[cfg(test)] pub(crate) mod factory; mod service; pub mod interface;'
+given.files.'src/grid/concepts/heat.rs' = 'pub(crate) mod factory; pub(crate) mod service; mod interface;'
+given.files.'src/grid/concepts/heat/interface.rs' = 'pub trait HeatServicePort {}'
+given.files.'src/grid/concepts/heat/service.rs' = 'struct HeatService;'
+given.files.'src/grid/concepts/glow.rs' = 'pub(crate) mod factory; mod service;'
+given.files.'src/grid/concepts/glow/interface.rs' = 'pub trait GlowServicePort {}'
+given.files.'src/grid/concepts/glow/service.rs' = 'struct GlowService;'
+then.findings = [
+  { path = "src/grid/service.rs", line = 1 },
+  { path = "src/grid/concepts/heat/service.rs", line = 1 },
+  { path = "src/grid/concepts/glow/service.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "dependency"
+scenario = "The caller can construct a second concept independently."
+given.files.'src/scale.rs' = 'pub mod interface; pub mod factory; mod service;'
+given.files.'src/scale/interface.rs' = 'pub trait ScaleServicePort {}'
+given.files.'src/scale/service.rs' = 'struct ScaleService;'
+given.files.'src/scale/factory.rs' = 'pub fn new(kit: Kit) -> impl ScaleServicePort { ScaleService::new(kit) }'
+
+[[scenarios]]
+id = "lost-choice"
+scenario = "Prevent a second public entry and prevent a dependency from hiding its constructor."
+given.files.'src/grid.rs' = 'pub mod interface; pub mod factory; mod service;'
+given.files.'src/grid/factory.rs' = 'pub fn new(kit: Kit) -> impl GridServicePort { GridService::new(kit) }'
+given.files.'src/scale.rs' = 'pub mod interface; pub mod factory; mod service;'
+given.files.'src/scale/interface.rs' = 'pub trait ScaleServicePort {}'
+given.files.'src/scale/service.rs' = 'struct ScaleService;'
+given.files.'src/scale/factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl ScaleServicePort { ScaleService::new(kit) } impl Dummy { pub fn new() {} }'
+then.findings = [{ path = "src/grid/service.rs", line = 1 }, { path = "src/scale/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "hidden-module"
+scenario = "Neither a hidden module nor a test-only entry can expose a dependency."
+given.files.'src/scale.rs' = 'pub mod interface; pub(crate) mod factory; mod service;'
+given.files.'src/scale/interface.rs' = 'pub trait ScaleServicePort {}'
+given.files.'src/scale/service.rs' = 'struct ScaleService;'
+given.files.'src/scale/factory.rs' = 'pub fn new(kit: Kit) -> impl ScaleServicePort { ScaleService::new(kit) }'
+given.files.'src/grid/factory.rs' = '#[cfg(test)] pub(crate) fn new(kit: Kit) -> impl GridServicePort { GridService::new(kit) }'
+then.findings = [{ path = "src/grid/service.rs", line = 1 }, { path = "src/scale/service.rs", line = 1 }]

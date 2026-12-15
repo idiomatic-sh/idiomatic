@@ -3,8 +3,8 @@ use ryo_table::table::types::NameText;
 use ryo_tree::tree_read::types::ChildOrdinal;
 
 /// Projection of a closed vocabulary requested by a query.
-#[derive(strum::IntoStaticStr)]
-pub(crate) enum VocabularyPoint {
+#[derive(Clone, Copy, Debug, strum::IntoStaticStr)]
+pub enum VocabularyPoint {
     /// Dispatch and collect a complete, ordered set of words.
     #[strum(serialize = "relations.terms.words")]
     Words,
@@ -29,13 +29,16 @@ pub(crate) enum VocabularyPoint {
 }
 
 /// Static spellings and wire order of a closed vocabulary.
-pub(crate) trait VocabulariesItem: Clone + Send + Sync {
+pub trait VocabulariesItem: Clone + Send + Sync {
     /// The vocabulary's public wire value.
     type Word;
     /// Measurement identified by this vocabulary’s own wire declaration.
     const POINT: VocabularyPoint;
     /// Look up a single ordinal without collecting the block.
-    fn spelling_at(&self, number: ChildOrdinal) -> Option<NameText<'static>>;
+    ///
+    /// # Errors
+    /// Return the original ordinal when it has no spelling in this vocabulary.
+    fn spelling_at(&self, number: ChildOrdinal) -> Result<NameText<'static>, ChildOrdinal>;
     /// Collect every declared spelling in wire order.
     fn ordered_words(&self) -> Vec<NameText<'static>>;
 }
@@ -83,10 +86,8 @@ macro_rules! vocabulary_ordinals {
                 super::super::interface::VocabularyPoint::$block;
 
             #[inline]
-            fn spelling_at(&self, number: ChildOrdinal) -> Option<NameText<'static>> {
-                crate::terms::types::$kind::try_from(number)
-                    .ok()
-                    .map(NameText::from)
+            fn spelling_at(&self, number: ChildOrdinal) -> Result<NameText<'static>, ChildOrdinal> {
+                crate::terms::types::$kind::try_from(number).map(NameText::from)
             }
 
             fn ordered_words(&self) -> Vec<NameText<'static>> {

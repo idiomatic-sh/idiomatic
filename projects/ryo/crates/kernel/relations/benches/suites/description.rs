@@ -77,8 +77,8 @@ impl<I: Instruments, W: DescriptionServicePort + 'static> ReplayCase<I, W> for D
 
 /// Price one `DescriptionServicePort::class_of` per logical input.
 pub(crate) fn description_class_of(bencher: Bencher<'_, '_>, size: u32) {
-    let description_reader = ryo_relations::factory::new(Off).description();
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let description_reader = crate::composition::catalog(Off).description();
+    let catalog_reader = crate::composition::catalog(Off);
     let inputs = catalog_reader.all();
     let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
@@ -90,8 +90,8 @@ pub(crate) fn description_class_of(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `DescriptionServicePort::folder_of` per logical input.
 pub(crate) fn description_folder_of(bencher: Bencher<'_, '_>, size: u32) {
-    let description_reader = ryo_relations::factory::new(Off).description();
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let description_reader = crate::composition::catalog(Off).description();
+    let catalog_reader = crate::composition::catalog(Off);
     let inputs = catalog_reader.all();
     let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
@@ -103,8 +103,8 @@ pub(crate) fn description_folder_of(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `DescriptionServicePort::needs_notes` per logical input.
 pub(crate) fn description_needs_notes(bencher: Bencher<'_, '_>, size: u32) {
-    let description_reader = ryo_relations::factory::new(Off).description();
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let description_reader = crate::composition::catalog(Off).description();
+    let catalog_reader = crate::composition::catalog(Off);
     let inputs = catalog_reader.all();
     let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
@@ -116,8 +116,8 @@ pub(crate) fn description_needs_notes(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `DescriptionServicePort::promise_of` per logical input.
 pub(crate) fn description_promise_of(bencher: Bencher<'_, '_>, size: u32) {
-    let description_reader = ryo_relations::factory::new(Off).description();
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let description_reader = crate::composition::catalog(Off).description();
+    let catalog_reader = crate::composition::catalog(Off);
     let inputs = catalog_reader.all();
     let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
@@ -129,8 +129,8 @@ pub(crate) fn description_promise_of(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `DescriptionServicePort::provenance_of` per logical input.
 pub(crate) fn description_provenance_of(bencher: Bencher<'_, '_>, size: u32) {
-    let description_reader = ryo_relations::factory::new(Off).description();
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let description_reader = crate::composition::catalog(Off).description();
+    let catalog_reader = crate::composition::catalog(Off);
     let inputs = catalog_reader.all();
     let workload = catalog::scheduled(inputs, size);
     bencher.bench_local(|| {
@@ -142,7 +142,7 @@ pub(crate) fn description_provenance_of(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `DescriptionServicePort::vocabulary_of` per logical input.
 pub(crate) fn description_vocabulary_of(bencher: Bencher<'_, '_>, size: u32) {
-    let description_reader = ryo_relations::factory::new(Off).description();
+    let description_reader = crate::composition::catalog(Off).description();
     let inputs = catalog::all_columns();
     let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {

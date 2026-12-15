@@ -4,8 +4,6 @@ use super::service::DescriptionService;
 use instrumentation::Instruments;
 
 /// Construct the measured description reader.
-pub(crate) fn new(
-    instruments: impl Instruments,
-) -> impl DescriptionServicePort + Clone + Send + Sync {
+pub fn new(instruments: impl Instruments) -> impl DescriptionServicePort + Clone + Send + Sync {
     DescriptionService::new(instruments)
 }

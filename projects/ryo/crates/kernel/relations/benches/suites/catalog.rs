@@ -47,7 +47,7 @@ pub(crate) fn verdict(checks: &mut OracleChecks, name: &str, matched: bool) {
 }
 /// Resolve measured input names against the public catalog.
 pub(crate) fn relations(capture: &Capture) -> Result<Vec<Relation>, ReplayError> {
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let catalog_reader = crate::composition::catalog(Off);
     lines(capture, "requests.capture")?
         .map(|name| match catalog_reader.relation_named(name.into()) {
             RelationLookup::Found(relation) => Ok(relation),
@@ -123,7 +123,7 @@ impl<I: Instruments, W: CatalogServicePort + 'static> ReplayCase<I, W> for Catal
     where
         Self::Prepared: 'a,
     {
-        let catalog_reader = ryo_relations::factory::new(Off);
+        let catalog_reader = crate::composition::catalog(Off);
         let equal = actual.iter().zip(expected).all(|(row, names)| {
             row.iter()
                 .map(|&column| <&str>::from(catalog_reader.column_name(column)))
@@ -139,7 +139,7 @@ impl<I: Instruments, W: CatalogServicePort + 'static> ReplayCase<I, W> for Catal
 
 /// Enumerate every column in catalog declaration order.
 pub(crate) fn all_columns() -> Vec<Column> {
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let catalog_reader = crate::composition::catalog(Off);
     catalog_reader
         .all()
         .iter()
@@ -149,7 +149,7 @@ pub(crate) fn all_columns() -> Vec<Column> {
 }
 /// Price one `CatalogServicePort::name` per logical input.
 pub(crate) fn catalog_name(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let catalog_reader = crate::composition::catalog(Off);
     let inputs = catalog_reader.all();
     let workload = scheduled(inputs, size);
     bencher.bench_local(|| {
@@ -161,7 +161,7 @@ pub(crate) fn catalog_name(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CatalogServicePort::columns` per logical input.
 pub(crate) fn catalog_columns(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let catalog_reader = crate::composition::catalog(Off);
     let inputs = catalog_reader.all();
     let workload = scheduled(inputs, size);
     bencher.bench_local(|| {
@@ -173,7 +173,7 @@ pub(crate) fn catalog_columns(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CatalogServicePort::kinds` per logical input.
 pub(crate) fn catalog_kinds(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let catalog_reader = crate::composition::catalog(Off);
     let inputs = catalog_reader.all();
     let workload = scheduled(inputs, size);
     bencher.bench_local(|| {
@@ -185,7 +185,7 @@ pub(crate) fn catalog_kinds(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CatalogServicePort::number_of` per logical input.
 pub(crate) fn catalog_number_of(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let catalog_reader = crate::composition::catalog(Off);
     let inputs = catalog_reader.all();
     let workload = scheduled(inputs, size);
     bencher.bench_local(|| {
@@ -197,7 +197,7 @@ pub(crate) fn catalog_number_of(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CatalogServicePort::all` per logical input.
 pub(crate) fn catalog_all(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let catalog_reader = crate::composition::catalog(Off);
     let inputs = [()];
     let workload = scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
@@ -209,7 +209,7 @@ pub(crate) fn catalog_all(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CatalogServicePort::column_name` per logical input.
 pub(crate) fn catalog_column_name(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let catalog_reader = crate::composition::catalog(Off);
     let inputs = all_columns();
     let workload = scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
@@ -221,7 +221,7 @@ pub(crate) fn catalog_column_name(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CatalogServicePort::relation_of` per logical input.
 pub(crate) fn catalog_relation_of(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let catalog_reader = crate::composition::catalog(Off);
     let inputs = all_columns();
     let workload = scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
@@ -233,7 +233,7 @@ pub(crate) fn catalog_relation_of(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CatalogServicePort::kind` per logical input.
 pub(crate) fn catalog_kind(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let catalog_reader = crate::composition::catalog(Off);
     let inputs = all_columns();
     let workload = scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
@@ -245,7 +245,7 @@ pub(crate) fn catalog_kind(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CatalogServicePort::relation_named` per logical input.
 pub(crate) fn catalog_relation_named(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let catalog_reader = crate::composition::catalog(Off);
     let inputs = catalog_reader
         .all()
         .iter()
@@ -262,7 +262,7 @@ pub(crate) fn catalog_relation_named(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CatalogServicePort::column_named` per logical input.
 pub(crate) fn catalog_column_named(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog_reader = &ryo_relations::factory::new(Off);
+    let catalog_reader = &crate::composition::catalog(Off);
     let inputs = catalog_reader
         .all()
         .iter()
@@ -284,7 +284,7 @@ pub(crate) fn catalog_column_named(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CatalogServicePort::host_cell_kind` per logical input.
 pub(crate) fn catalog_host_cell_kind(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog_reader = ryo_relations::factory::new(Off);
+    let catalog_reader = crate::composition::catalog(Off);
     let inputs = [HostKind::File, HostKind::Number, HostKind::Text];
     let workload = scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {

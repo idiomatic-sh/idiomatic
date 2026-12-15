@@ -22,24 +22,25 @@ macro_rules! flow_block {
         /// use ryo_relations::{
         ///     cells::interface::RelationsItem,
         ///     catalog::schema::FlowBlock,
-        ///     factory, catalog::interface::CatalogServicePort,
+        ///     catalog::interface::CatalogServicePort,
         ///     catalog::types::{OptionalCapability, RelationPromise},
         ///     description::interface::DescriptionServicePort,
         /// };
         ///
-        /// let catalog = factory::new(instrumentation::Off);
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+        /// let catalog = composition::catalog(instrumentation::Off);
         /// let description = catalog.description();
         /// assert_eq!(description.promise_of(FlowBlock::RELATION), RelationPromise::Optional(OptionalCapability::FlowBlock));
         /// ```
         ///
         /// ```
         /// use ryo_relations::{
-        ///     factory,
         ///     catalog::interface::CatalogServicePort,
         ///     catalog::types::{Relation, RelationLookup},
         /// };
         ///
-        /// let catalog = factory::new(instrumentation::Off);
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+        /// let catalog = composition::catalog(instrumentation::Off);
         /// assert_eq!(catalog.relation_named("flow-block".into()), RelationLookup::Found(Relation::FlowBlock));
         /// ```
         ///
@@ -47,12 +48,12 @@ macro_rules! flow_block {
         /// use ryo_relations::{
         ///     cells::interface::RelationsItem,
         ///     catalog::schema::FlowBlockColumn,
-        ///     factory,
         ///     catalog::interface::CatalogServicePort,
         ///     catalog::types::Column,
         /// };
         ///
-        /// let catalog = factory::new(instrumentation::Off);
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+        /// let catalog = composition::catalog(instrumentation::Off);
         /// assert_eq!(catalog.column_name(Column::FlowBlock(FlowBlockColumn::ImplicitReturn)), "implicit-return".into());
         /// ```
         #[derive(Clone, Copy, Debug)]

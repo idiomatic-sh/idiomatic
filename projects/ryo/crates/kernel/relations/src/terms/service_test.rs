@@ -15,7 +15,7 @@ use std::path::Path;
 
 #[test]
 fn a_declaration_word_reads_as_its_text() {
-    let terms = crate::factory::new(Off).terms();
+    let terms = crate::catalog::service_test::catalog(Off).terms();
     let symbol = terms.term_symbol(DeclarationKind::EnumMember);
     assert_eq!(terms.is_term(symbol), Wordness::Term);
     assert_eq!(
@@ -26,7 +26,7 @@ fn a_declaration_word_reads_as_its_text() {
 
 #[test]
 fn a_parameter_word_reads_as_its_text() {
-    let terms = crate::factory::new(Off).terms();
+    let terms = crate::catalog::service_test::catalog(Off).terms();
     let symbol = terms.term_symbol(ParameterKind::PositionalOrKeyword);
     assert_eq!(terms.is_term(symbol), Wordness::Term);
     assert_eq!(
@@ -37,7 +37,7 @@ fn a_parameter_word_reads_as_its_text() {
 
 #[test]
 fn a_value_word_reads_as_its_text() {
-    let terms = crate::factory::new(Off).terms();
+    let terms = crate::catalog::service_test::catalog(Off).terms();
     let symbol = terms.term_symbol(ValueKind::SequenceOfMappings);
     assert_eq!(terms.is_term(symbol), Wordness::Term);
     assert_eq!(
@@ -48,7 +48,7 @@ fn a_value_word_reads_as_its_text() {
 
 #[test]
 fn the_null_word_reads_as_its_text() {
-    let terms = crate::factory::new(Off).terms();
+    let terms = crate::catalog::service_test::catalog(Off).terms();
     let symbol = terms.term_symbol(ValueKind::Null);
     assert_eq!(terms.is_term(symbol), Wordness::Term);
     assert_eq!(
@@ -59,7 +59,7 @@ fn the_null_word_reads_as_its_text() {
 
 #[test]
 fn a_mapping_word_reads_as_its_text() {
-    let terms = crate::factory::new(Off).terms();
+    let terms = crate::catalog::service_test::catalog(Off).terms();
     let symbol = terms.term_symbol(MappingKind::SequenceMember);
     assert_eq!(terms.is_term(symbol), Wordness::Term);
     assert_eq!(
@@ -70,7 +70,7 @@ fn a_mapping_word_reads_as_its_text() {
 
 #[test]
 fn a_dependency_word_reads_as_its_text() {
-    let terms = crate::factory::new(Off).terms();
+    let terms = crate::catalog::service_test::catalog(Off).terms();
     let symbol = terms.term_symbol(DependencyKind::Dev);
     assert_eq!(terms.is_term(symbol), Wordness::Term);
     assert_eq!(
@@ -81,13 +81,13 @@ fn a_dependency_word_reads_as_its_text() {
 
 #[test]
 fn a_name_a_file_wrote_is_no_word() {
-    let terms = crate::factory::new(Off).terms();
+    let terms = crate::catalog::service_test::catalog(Off).terms();
     assert_eq!(terms.symbol_meaning(7_u32.into()), SymbolMeaning::Name);
 }
 
 #[test]
 fn a_number_past_the_last_word_is_no_word() {
-    let terms = crate::factory::new(Off).terms();
+    let terms = crate::catalog::service_test::catalog(Off).terms();
     assert_eq!(
         terms.symbol_meaning(0xffff_00ff_u32.into()),
         SymbolMeaning::Unassigned
@@ -96,7 +96,7 @@ fn a_number_past_the_last_word_is_no_word() {
 
 #[test]
 fn symbol_meaning_names_every_corner() {
-    let terms = crate::factory::new(Off).terms();
+    let terms = crate::catalog::service_test::catalog(Off).terms();
     assert_eq!(terms.symbol_meaning(7_u32.into()), SymbolMeaning::Name);
     assert_eq!(
         terms.symbol_meaning(0xffff_0000_u32.into()),
@@ -114,7 +114,7 @@ fn symbol_meaning_names_every_corner() {
 
 #[test]
 fn every_reason_has_a_name_of_its_own() {
-    let terms = crate::factory::new(Off).terms();
+    let terms = crate::catalog::service_test::catalog(Off).terms();
     let cases = [
         (AbsenceCause::NoSuchConstruct, "no-such-construct"),
         (AbsenceCause::NotCode, "not-code"),
@@ -130,7 +130,7 @@ fn every_reason_has_a_name_of_its_own() {
 
 #[test]
 fn declared_terms_and_reserved_reasons_retain_their_wire_spellings() {
-    let terms = crate::factory::new(Off).terms();
+    let terms = crate::catalog::service_test::catalog(Off).terms();
     let symbol = Symbol::from(0xffff_0000_u32);
     assert_eq!(
         terms.declared_terms().next(),
@@ -151,9 +151,9 @@ fn declared_terms_and_reserved_reasons_retain_their_wire_spellings() {
 
 #[test]
 fn recorded_and_unrecorded_vocabularies_agree_at_every_wire_ordinal() {
-    let terms = crate::factory::new(Off).terms();
+    let terms = crate::catalog::service_test::catalog(Off).terms();
     let kit = Recorder::default();
-    let reader = crate::factory::new(kit.clone()).terms();
+    let reader = crate::catalog::service_test::catalog(kit.clone()).terms();
     let input = include_str!("../../tests/fixtures/terms/closed-vocabularies/expected.capture");
     let blocks = [
         WordBlock::Declaration,
@@ -272,7 +272,7 @@ fn each_projection_records_its_own_member_and_point() {
     .zip(expected.lines())
     {
         let recorder = Recorder::default();
-        let reader = crate::factory::new(AttributedWords {
+        let reader = crate::catalog::service_test::catalog(AttributedWords {
             point,
             member,
             recorder: recorder.clone(),
@@ -346,7 +346,7 @@ fn check(service: &impl TermsServicePort) {
 #[test]
 fn individual_symbol_reads_do_not_collect_or_measure_whole_vocabularies() {
     let kit = Recorder::default();
-    let reader = crate::factory::new(kit.clone()).terms();
+    let reader = crate::catalog::service_test::catalog(kit.clone()).terms();
     let function = TermsSymbol::from(0xffff_0000);
     assert_eq!(reader.is_term(function), Wordness::Term);
     assert_eq!(

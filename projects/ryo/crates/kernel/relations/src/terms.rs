@@ -2,9 +2,9 @@
 
 #[macro_use]
 mod schema;
-pub(crate) mod collections;
+pub mod collections;
 mod constants;
-pub(crate) mod factory;
+pub mod factory;
 pub mod interface;
 mod service;
 pub mod types;

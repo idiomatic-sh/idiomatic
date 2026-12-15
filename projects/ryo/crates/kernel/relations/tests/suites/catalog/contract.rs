@@ -16,7 +16,7 @@ use strum::IntoEnumIterator;
 
 #[test]
 fn captured_catalog_columns_match() -> Result<(), ReplayError> {
-    let catalog = ryo_relations::factory::new(Off);
+    let catalog = crate::composition::catalog(Off);
     let description = catalog.description();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/catalog/django");
     let capture = Capture::load(&Capture::manifest(&root))?;
@@ -95,7 +95,7 @@ fn all_declared_words_round_trip_through_their_original_blocks() {
         T: Term + IntoEnumIterator,
         &'static str: From<T>,
     {
-        let terms = ryo_relations::factory::new(Off).terms();
+        let terms = crate::composition::catalog(Off).terms();
         let mut spellings = terms.words_of(T::BLOCK).into_iter();
         for (offset, word) in T::iter().enumerate() {
             let ordinal = u32::try_from(offset).expect("a closed vocabulary fits its wire block");
@@ -117,7 +117,7 @@ fn all_declared_words_round_trip_through_their_original_blocks() {
     }
     // Build 139 produced these IDs and spellings using its own six enumerations and wire table.
     let original = include_str!("../../fixtures/catalog/django/declared-terms.capture");
-    let terms = ryo_relations::factory::new(Off).terms();
+    let terms = crate::composition::catalog(Off).terms();
     let mut listing = terms.declared_terms();
     for entry in original.lines() {
         let (wire, name) = entry.split_once('\t').expect("wire ID and spelling");
@@ -150,7 +150,7 @@ fn all_declared_words_round_trip_through_their_original_blocks() {
 /// The ordinary contract target checks the same answers and repeated borrows.
 #[test]
 fn columns_answer_a_static_slice() {
-    let catalog = ryo_relations::factory::new(Off);
+    let catalog = crate::composition::catalog(Off);
     let mut observed = 0_usize;
     crate::catalog::catalog_workloads(|workload| {
         workload();

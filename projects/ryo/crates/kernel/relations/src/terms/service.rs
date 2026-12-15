@@ -131,7 +131,7 @@ where
             4 => self.dependencies.spelling_at(ordinal),
             5 => return SymbolMeaning::Unknown(number.into()),
             6 => self.origins.spelling_at(ordinal),
-            _ => None,
+            _ => return SymbolMeaning::Unassigned,
         };
         text.map_or(SymbolMeaning::Unassigned, SymbolMeaning::Word)
     }

@@ -24,6 +24,7 @@ use crate::row_writer::types::{Missing, PartialReport, ReportScope};
 use crate::terms::collections::vocabularies;
 use crate::terms::interface::TermsServicePort as _;
 use crate::terms::types::{Vocabulary, WordBlock};
+use instrumentation::Instruments;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::ColumnNumber;
@@ -31,7 +32,7 @@ use ryo_table::table::types::ByteSpan;
 use ryo_table::table::types::{CellKind, ColumnName, NameText};
 
 fn count(predicate: impl Fn(Relation) -> bool) -> usize {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     catalog
         .all()
         .iter()
@@ -39,7 +40,7 @@ fn count(predicate: impl Fn(Relation) -> bool) -> usize {
         .count()
 }
 fn key(relation: &str, column: &str) -> ColumnKeyness {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     let RelationLookup::Found(relation) = catalog.relation_named(relation.into()) else {
         panic!("missing relation")
     };
@@ -51,7 +52,7 @@ fn key(relation: &str, column: &str) -> ColumnKeyness {
 
 #[test]
 fn the_list_names_as_many_relations_as_the_catalog_has() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     macro_rules! count { ($( $group:ident { $( $item:ident $module:ident $row:ident $col:ident ; )* } )*) => {
     assert_eq!([$($(stringify!($item)),*,)*].len(), catalog.all().len());
 }; }
@@ -60,7 +61,7 @@ fn the_list_names_as_many_relations_as_the_catalog_has() {
 
 #[test]
 fn every_relation_is_found_by_its_name() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     assert_eq!(catalog.all().len(), 82);
     for (index, &relation) in catalog.all().iter().enumerate() {
         assert_eq!(usize::from(catalog.number_of(relation)), index);
@@ -73,7 +74,7 @@ fn every_relation_is_found_by_its_name() {
 
 #[test]
 fn a_name_no_relation_has_finds_nothing() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     let names = [
         "nothing",
         "",
@@ -99,13 +100,13 @@ fn a_name_no_relation_has_finds_nothing() {
 
 #[test]
 fn function_has_four_columns() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     assert_eq!(catalog.columns(Relation::Function).len(), 4);
 }
 
 #[test]
 fn a_column_is_found_by_name_in_its_relation() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     let result = catalog.column_named(Relation::Function, "name".into());
     let ColumnLookup::Found(col) = result else {
         panic!("missing name column")
@@ -125,7 +126,7 @@ fn a_key_column_says_which_row_it_is() {
 
 #[test]
 fn the_engine_gives_the_files_and_the_manifests_are_the_projects() {
-    let description = crate::factory::new(Off).description();
+    let description = catalog(Off).description();
     assert_eq!(
         description.provenance_of(Relation::FilesystemFile),
         Provenance::Engine
@@ -142,13 +143,13 @@ fn the_engine_gives_the_files_and_the_manifests_are_the_projects() {
 
 #[test]
 fn the_catalog_lists_the_function_relation() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     assert!(catalog.all().contains(&Relation::Function));
 }
 
 #[test]
 fn catalog_fake_contract() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     let ColumnLookup::Found(column) = catalog.column_named(Relation::Function, "file".into())
     else {
         panic!("missing file")
@@ -162,7 +163,7 @@ fn catalog_fake_contract() {
 
 #[test]
 fn every_catalog_relation_declares_its_scope() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     assert_eq!(
         count(|relation| catalog.scope_of(relation) == RowScope::Project),
         8
@@ -171,7 +172,7 @@ fn every_catalog_relation_declares_its_scope() {
 
 #[test]
 fn every_catalog_relation_declares_whether_it_needs_notes() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     let description = catalog.description();
     let original = [
         Relation::AnalyzedSource,
@@ -189,7 +190,7 @@ fn every_catalog_relation_declares_whether_it_needs_notes() {
 
 #[test]
 fn node_table_relations() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     assert_eq!(
         count(|relation| matches!(catalog.fact_form(relation), FactForm::NodeTable(_))),
         4
@@ -215,7 +216,7 @@ fn every_typed_column_has_the_same_dispatch_ordinal() {
             assert_eq!(I::KINDS[index], kind);
         }
     }
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     macro_rules! check_columns {
         ($( $group:ident { $( $item:ident $module:ident $row:ident $col:ident ; )* } )*) => {
             $($(check::<crate::catalog::schema::$item>(&catalog, crate::catalog::types::Column::$item);)*)*
@@ -254,7 +255,7 @@ fn node_table_relations_map_every_column_once() {
 
 #[test]
 fn every_relation_declares_what_its_form_requires() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     for &relation in catalog.all() {
         match catalog.fact_form(relation) {
             FactForm::NodeTable(_) => assert_eq!(catalog.key_columns(relation), []),
@@ -277,7 +278,7 @@ fn every_relation_declares_what_its_form_requires() {
 
 #[test]
 fn relations_that_promise_a_fill_by_key() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     assert_eq!(
         count(|relation| !catalog.key_columns(relation).is_empty()),
         17
@@ -286,7 +287,7 @@ fn relations_that_promise_a_fill_by_key() {
 
 #[test]
 fn declared_key_columns() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     assert_eq!(
         catalog
             .all()
@@ -299,7 +300,7 @@ fn declared_key_columns() {
 
 #[test]
 fn key_columns_that_are_not_their_relations_own_once() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     for &relation in catalog.all() {
         let keys = catalog.key_columns(relation);
         for key in keys {
@@ -312,7 +313,7 @@ fn key_columns_that_are_not_their_relations_own_once() {
 
 #[test]
 fn a_keys_only_column_is_plain() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     for (relation, name) in [(Relation::Scope, "child"), (Relation::TokenLink, "source")] {
         let ColumnLookup::Found(column) = catalog.column_named(relation, name.into()) else {
             panic!("missing key")
@@ -324,7 +325,7 @@ fn a_keys_only_column_is_plain() {
 
 #[test]
 fn every_form_names_its_one_extra_fact() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     assert_eq!(
         count(|relation| matches!(catalog.fact_form(relation), FactForm::NodeTable(_))),
         4
@@ -337,7 +338,7 @@ fn every_form_names_its_one_extra_fact() {
 
 #[test]
 fn tree_reading_names_the_six_relations_the_engine_reads_from_the_tree() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     for &relation in catalog.all() {
         let expected = if [Relation::SyntaxTree, Relation::SemanticSyntax].contains(&relation) {
             TreeReading::Nodes
@@ -357,7 +358,7 @@ fn tree_reading_names_the_six_relations_the_engine_reads_from_the_tree() {
 
 #[test]
 fn relations_of_one_row_for_a_file() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     assert_eq!(
         count(|relation| matches!(
             catalog.fact_form(relation),
@@ -372,7 +373,7 @@ fn relations_of_one_row_for_a_file() {
 
 #[test]
 fn relations_of_rows_for_each_element() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     assert_eq!(
         count(|relation| matches!(
             catalog.fact_form(relation),
@@ -387,7 +388,7 @@ fn relations_of_rows_for_each_element() {
 
 #[test]
 fn relations_of_a_row_for_a_pair() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     assert_eq!(
         count(|relation| matches!(
             catalog.fact_form(relation),
@@ -402,7 +403,7 @@ fn relations_of_a_row_for_a_pair() {
 
 #[test]
 fn node_table_relations_of_the_own_tree() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     assert_eq!(
         count(|relation| catalog.fact_form(relation) == FactForm::NodeTable(NodeExtent::Own)),
         2
@@ -411,7 +412,7 @@ fn node_table_relations_of_the_own_tree() {
 
 #[test]
 fn node_table_relations_of_the_embedded_segments_too() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     assert_eq!(
         count(|relation| catalog.fact_form(relation) == FactForm::NodeTable(NodeExtent::Embedded)),
         2
@@ -420,7 +421,7 @@ fn node_table_relations_of_the_embedded_segments_too() {
 
 #[test]
 fn is_key_equals_the_twelve_columns_it_replaces() {
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     let expected = [
         ("syntax-tree", "id"),
         ("source-location", "id"),
@@ -478,7 +479,7 @@ fn new_catalog_relations_expose_expected_metadata_and_columns() {
         columns: &'static [&'static str],
     }
 
-    let catalog = crate::factory::new(Off);
+    let catalog = catalog(Off);
     let description = catalog.description();
     let cases = [
         ExpectedRelation {
@@ -560,7 +561,7 @@ fn new_catalog_relations_expose_expected_metadata_and_columns() {
 #[test]
 fn bound_sources_keep_scope_tree_strategy_and_misses_distinct() {
     let kit = Recorder::default();
-    let sources = crate::factory::new(kit.clone());
+    let sources = catalog(kit.clone());
     assert_eq!(
         sources.resolve("syntax-child".into()),
         SourceLookup::Found(RelationShape {
@@ -596,8 +597,8 @@ fn bound_sources_keep_scope_tree_strategy_and_misses_distinct() {
 fn each_bound_reader_uses_the_selected_query_recorder() {
     let selected = Recorder::default();
     let separate = Recorder::default();
-    let readers = crate::factory::new(selected.clone());
-    let other = crate::factory::new(separate.clone());
+    let readers = catalog(selected.clone());
+    let other = catalog(separate.clone());
     let catalog = &readers;
     assert_eq!(
         catalog.resolve("package-dependency".into()),
@@ -754,4 +755,22 @@ fn check(service: &impl CatalogServicePort) {
     assert_eq!(service.terms().words_of(block), declarations);
     assert_eq!(service.description().describe([kind].into_iter()), expected);
     assert_eq!(service.terms().owner_of(block), owner);
+}
+
+/// Assemble the catalog in the unit test caller.
+pub(crate) fn catalog(instruments: impl Instruments) -> impl CatalogServicePort + Send + Sync {
+    let writer = crate::row_writer::factory::new(instruments.clone());
+    let description = crate::description::factory::new(instruments.clone());
+    let terms = crate::terms::factory::new(
+        instruments.clone(),
+        vocabularies::declaration_kind::factory::new(instruments.clone()),
+        vocabularies::parameter_kind::factory::new(instruments.clone()),
+        vocabularies::value_kind::factory::new(instruments.clone()),
+        vocabularies::mapping_kind::factory::new(instruments.clone()),
+        vocabularies::dependency_kind::factory::new(instruments.clone()),
+        vocabularies::dependency_origin::factory::new(instruments.clone()),
+    );
+    let cells = crate::cells::factory::new(instruments.clone());
+    let form = crate::form::factory::new(cells.clone(), writer.clone(), instruments.clone());
+    crate::factory::new(description, terms, cells, writer, form, instruments)
 }

@@ -1,6 +1,6 @@
 # Collection items
 
-A collection defines one contract for several implementations. The edge chooses the fee schedule. The crate factory passes it to that member’s `factory::new`. The caller can then use the item through the collection contract. Adding another member requires its files and module declaration. The workspace manifest has no per-item list.
+A collection defines one contract for several implementations. The edge selects the member, gives its factory a fee schedule, and passes the returned item to the consumer through the collection contract. Adding another member requires its files and module declaration. The workspace manifest has no per-item list.
 
 ## Layout
 
@@ -51,7 +51,7 @@ pub mod factory;
 pub mod pricing;
 
 // src/pricing.rs
-pub(crate) mod collections;
+pub mod collections;
 pub(crate) mod factory;
 pub mod interface;
 mod service;
@@ -73,14 +73,14 @@ pub trait PricingServicePort {
 }
 
 // src/pricing/collections.rs
-pub(crate) mod fees;
+pub mod fees;
 
 // src/pricing/collections/fees.rs
-pub(crate) mod flat;
-pub(crate) mod interface;
+pub mod flat;
+pub mod interface;
 
 // src/pricing/collections/fees/interface.rs
-pub(crate) trait FeesItem {
+pub trait FeesItem {
     type Request;
     type Output;
 
@@ -88,7 +88,7 @@ pub(crate) trait FeesItem {
 }
 
 // src/pricing/collections/fees/flat.rs
-pub(crate) mod factory;
+pub mod factory;
 mod item;
 
 #[cfg(test)]
@@ -126,24 +126,23 @@ use super::super::interface::FeesItem;
 use crate::pricing::types::{Fee, Tier};
 use super::item::FlatItem;
 
-pub(crate) fn new(
+pub fn new(
     schedule: impl Fn(Tier) -> Fee,
 ) -> impl FeesItem<Request = Tier, Output = Fee> {
     FlatItem::new(schedule)
 }
 ```
 
-The edge supplies the schedule and instruments to the public crate constructor. Only the crate and its pricing service need to know the collection contract. The service measures each call using the same instrumentation dependency as the [domain example](domain.md).
+The edge supplies the selected member and instruments to the public crate constructor. The service measures each call using the same instrumentation dependency as the [domain example](domain.md).
 
 ```rust
 // src/factory.rs
-use crate::pricing::{self, interface::PricingServicePort, types::{Fee, Tier}};
+use crate::pricing::{collections::fees::interface::FeesItem, interface::PricingServicePort, types::{Fee, Tier}};
 
-pub fn new(schedule: impl Fn(Tier) -> Fee, kit: impl instrumentation::Instruments)
+pub fn new(fees: impl FeesItem<Request = Tier, Output = Fee>, kit: impl instrumentation::Instruments)
     -> impl PricingServicePort
 {
-    let fees = pricing::collections::fees::flat::factory::new(schedule);
-    pricing::factory::new(fees, kit)
+    crate::pricing::factory::new(fees, kit)
 }
 
 // src/pricing/factory.rs
@@ -205,7 +204,7 @@ fn honors_the_supplied_schedule() {
 }
 ```
 
-An external caller that imports this crate as `billing` needs only the public types and service contract.
+An external caller that imports this crate as `billing` chooses the member without naming its implementation.
 
 ```rust
 // caller.rs
@@ -216,7 +215,8 @@ fn main() {
         Tier::Member => Fee::Waived,
         Tier::Guest => Fee::Standard,
     };
-    let service = billing::factory::new(schedule, instrumentation::Off);
+    let fees = billing::pricing::collections::fees::flat::factory::new(schedule);
+    let service = billing::factory::new(fees, instrumentation::Off);
     assert_eq!(service.pricing(Tier::Guest), Fee::Standard);
 }
 ```
@@ -242,7 +242,7 @@ fn uses_the_injected_schedule() {
 
 ## Scope and verification
 
-The Rust 2024 example compiled with warnings denied against the instrumentation library. Both unit tests and the separately compiled external caller passed.
+Verify the Rust example from a separate caller. Swap the fee item and assert that the same pricing service observes each result.
 
 - The general `collection` role places `item` on every member directory. Each item owns a private implementation, a crate-visible factory and a test.
 - The `domain-collection` role also supports declarations that supply only associated constants or types. They have no runtime dependency to inject. An operation on the contract or a function in the member requires a factory. TM treats macro calls in either file as executable because it cannot inspect their expansion.

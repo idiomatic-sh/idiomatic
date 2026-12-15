@@ -18,7 +18,7 @@ use std::sync::Mutex;
 
 #[test]
 fn embedded_coverage_depends_on_language_expansions() {
-    let catalog = crate::factory::new(Off);
+    let catalog = crate::catalog::service_test::catalog(Off);
     assert_eq!(
         catalog.effective_extent(NodeExtent::Embedded, Expansions::Excluded),
         NodeExtent::Own
@@ -40,7 +40,7 @@ fn embedded_coverage_depends_on_language_expansions() {
 /// Each item's declared form determines its two effective coverage answers.
 #[test]
 fn own_tree_coverage_matches_every_declared_form_and_expansion() {
-    let catalog = crate::factory::new(Off);
+    let catalog = crate::catalog::service_test::catalog(Off);
     for &relation in catalog.all() {
         for expansions in [Expansions::Included, Expansions::Excluded] {
             let expected = match catalog.fact_form(relation) {
@@ -133,7 +133,7 @@ fn typed_batches_preserve_partial_scope_and_row_order() {
 #[test]
 fn projection_charges_only_pulled_entries_and_closes_before_the_consumer_runs() {
     let kit = Recorder::default();
-    let worker = crate::factory::new(kit.clone()).form();
+    let worker = crate::catalog::service_test::catalog(kit.clone()).form();
     let mut output = worker.project_rows(batch());
     let initial = kit
         .snapshot()
@@ -159,7 +159,7 @@ fn projection_charges_only_pulled_entries_and_closes_before_the_consumer_runs() 
 #[test]
 fn stopping_a_drain_preserves_unread_input_and_closes_the_span() {
     let kit = Recorder::default();
-    let form = crate::factory::new(kit.clone()).form();
+    let form = crate::catalog::service_test::catalog(kit.clone()).form();
     let mut entries = batch().into_iter();
     let wanted = expected();
     assert_eq!(form.project_rows(&mut entries).next(), Some(wanted[0]));

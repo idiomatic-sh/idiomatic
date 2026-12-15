@@ -1,0 +1,70 @@
+description = "The module beside a nested domain subconcept."
+why = "Expose only this subconcept's present contract roles. Service implementations stay private behind its factory."
+content = '''
+//! The `{{ subconcept }}` subconcept.
+{%- if scaffold | default(false) %}
+{%- if present.constants | default(false) %}
+pub(crate) mod constants;
+{%- endif %}
+{%- if present.errors | default(false) %}
+pub(crate) mod errors;
+{%- endif %}
+{%- if present.interface | default(false) or present.service | default(false) %}
+pub mod interface;
+{%- endif %}
+{%- if present.schema | default(false) %}
+pub(crate) mod schema;
+{%- endif %}
+{%- if present.service | default(false) %}
+pub mod factory;
+mod service;
+{%- endif %}
+{%- if present.types | default(false) %}
+pub(crate) mod types;
+{%- endif %}
+{%- if present["constants-test"] | default(false) %}
+#[cfg(test)]
+mod constants_test;
+{%- endif %}
+{%- if present["errors-test"] | default(false) %}
+#[cfg(test)]
+mod errors_test;
+{%- endif %}
+{%- if present["interface-test"] | default(false) %}
+#[cfg(test)]
+mod interface_test;
+{%- endif %}
+{%- if present["schema-test"] | default(false) %}
+#[cfg(test)]
+mod schema_test;
+{%- endif %}
+{%- if present["service-test"] | default(false) %}
+#[cfg(test)]
+mod service_test;
+{%- endif %}
+{%- if present["types-test"] | default(false) %}
+#[cfg(test)]
+mod types_test;
+{%- endif %}
+{%- endif %}
+'''
+
+[params]
+subconcept = { type = "identifier", description = "The nested concept named by the module file." }
+
+[given]
+file = 'concepts/prism.rs'
+params = { subconcept = 'prism' }
+
+[[scenarios]]
+id = "authored-subconcept"
+scenario = "Authored visibility and role selection stay with the subconcept."
+given.files.'concepts/prism.rs' = '''
+//! A data-only subconcept.
+pub(crate) mod types;
+'''
+
+[[scenarios]]
+id = "missing-subconcept"
+scenario = "The module beside a placed subconcept is required."
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]

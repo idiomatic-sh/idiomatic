@@ -1,0 +1,59 @@
+## 0.3.11
+
+Let the final caller select domain collaborators and verify direct constructor forwarding.
+
+## 0.3.10
+
+Recognize private associated operations borrowing their worker through a local From conversion. Require a matching field, signatures, type arguments and lifetime. Continue checking other dependencies and direct construction.
+
+## 0.3.9
+
+Resolve local enum variants and private roles by their owning package. Keep public, unresolved and shadowed collaborator construction subject to the factory boundary.
+
+## 0.3.8
+
+Recognize associated results declared and returned in the same module, visible at most to its parent. Reject dependencies in parameters, generic bounds, where clauses, associated constants and receiverless results on the same resolved owner.
+
+## 0.3.7
+
+Attribute concrete selections in macro arguments to the calling scope. Resolve imported implementations and preserve calls on injected values.
+
+## 0.3.6
+
+Resolve unambiguous local records before attributing construction to an unrelated provider. Retain checks on external paths, imports, shadowing and actual role implementations.
+
+## 0.3.5
+
+Recognize a local operation in a lifetime-bearing associated type, its matching owner in the reverse implementation and the same owner in a forwarded visitor bound. Resolve both roles to declarations in one module and check the argument positions and owner specialization. Continue reporting concrete roles in other signatures, calls and aliases. Include associated type bindings in signature checks.
+
+## 0.3.4
+
+Distinguish explicitly imported local enum types and their declared variants from namesake roles in other crates. Require a unique library module path and preserve checks on constructors and ambiguous bindings.
+
+## 0.3.3
+
+Keep scoped type parameters and verified same-file enum variants distinct from concrete roles with the same name. Require lexical evidence for local imports and leave cross-file enum paths unresolved.
+
+## 0.3.2
+
+Distinguish trait bounds from same-named concrete roles while checking their arguments and associated type bindings.
+
+## 0.3.1
+
+Enforce one factory per injectable component, static dispatch and caller-selected dependencies.
+
+# role-construction-at-root 0.3.0
+
+Recognize constructors by their return type across aliases and owning wrappers. Check unresolved selections without maintaining a constructor name list.
+
+## 0.2.0
+
+Check receiverless factories in trait implementations too. Identify mandatory test predicates structurally through nested conjunctions and single-branch alternatives.
+
+Detect conversion calls, explicit local types, casts, generic arguments and qualified selections. Recognize receiverless constructors returning `Arc<Self>`, `Box<Self>` or `Rc<Self>`. Exclude test-only declarations and calls guarded by `all(not(miri), test)`.
+
+Check consumer signatures, fields, type aliases and generic defaults for concrete dependencies. Discover arbitrary role names in adapter and use case modules.
+
+## 0.1.0
+
+Discover concrete collaborator types from role implementations across the workspace and check their construction outside composition roots.

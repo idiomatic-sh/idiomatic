@@ -2,6 +2,8 @@
 
 The `store` crate records the last successful ledger balance in memory. It imports the contract, request, report, and error from [the engine domain](domain.md#filled-example). The caller supplies the ledger implementation, a storage slot and the instrumentation kit. The returned handle exposes only `engine::ledger::interface::LedgerServicePort`.
 
+The root factory forwards inputs unchanged to one private entry factory. The caller constructs any independently selected helper through its contract and its own public `factory::new`. Keep the adapter implementation private.
+
 ## Scaffold a service
 
 Register `idiomatic.arch/domain-adapter` at the existing `store` crate. Its Ryo integration is `idiomatic.ryo/domain-adapter-crate`. Add dependencies on `engine` and `instrumentation`. The contract already has an owner, so omit the local interface scaffold.

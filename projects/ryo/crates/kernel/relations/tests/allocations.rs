@@ -7,6 +7,10 @@ use std::io::Result;
 /// Count heap activity throughout the dedicated test executable.
 #[global_allocator]
 static ALLOCATOR: Alloc = Alloc;
+/// Assemble the production graph for this external caller.
+#[path = "support/composition/builder.rs"]
+mod composition;
+
 #[path = "support/catalog/builder.rs"]
 mod catalog;
 #[path = "support/project/builder.rs"]

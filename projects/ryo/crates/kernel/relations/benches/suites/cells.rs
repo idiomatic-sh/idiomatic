@@ -71,7 +71,7 @@ impl<I: Instruments, W: CellsServicePort + 'static> ReplayCase<I, W> for CellsRe
 
 /// Price one `CellsServicePort::to_bits` per logical input.
 pub(crate) fn cells_to_bits(bencher: Bencher<'_, '_>, size: u32) {
-    let cells_reader = ryo_relations::factory::new(Off).cells();
+    let cells_reader = crate::composition::catalog(Off).cells();
     let inputs = [
         Value::File(7_u32.into()),
         Value::Flag(Flag::Raised),
@@ -95,7 +95,7 @@ pub(crate) fn cells_to_bits(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CellsServicePort::decode` per logical input.
 pub(crate) fn cells_from_bits(bencher: Bencher<'_, '_>, size: u32) {
-    let cells_reader = ryo_relations::factory::new(Off).cells();
+    let cells_reader = crate::composition::catalog(Off).cells();
     let inputs = [
         CellKind::File,
         CellKind::Flag,
@@ -116,7 +116,7 @@ pub(crate) fn cells_from_bits(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CellsServicePort::node_id` per logical input.
 pub(crate) fn cells_node_id(bencher: Bencher<'_, '_>, size: u32) {
-    let cells_reader = ryo_relations::factory::new(Off).cells();
+    let cells_reader = crate::composition::catalog(Off).cells();
     let inputs = [0_u32, 19];
     let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
@@ -128,7 +128,7 @@ pub(crate) fn cells_node_id(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CellsServicePort::diagnostic_id` per logical input.
 pub(crate) fn cells_diagnostic_id(bencher: Bencher<'_, '_>, size: u32) {
-    let cells_reader = ryo_relations::factory::new(Off).cells();
+    let cells_reader = crate::composition::catalog(Off).cells();
     let inputs = [0_u32, 19];
     let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
@@ -141,7 +141,7 @@ pub(crate) fn cells_diagnostic_id(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CellsServicePort::node_file` per logical input.
 pub(crate) fn cells_node_file(bencher: Bencher<'_, '_>, size: u32) {
-    let cells_reader = ryo_relations::factory::new(Off).cells();
+    let cells_reader = crate::composition::catalog(Off).cells();
     let inputs = [0_u64.into(), 0x0001_0000_0003_u64.into()];
     let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
@@ -153,7 +153,7 @@ pub(crate) fn cells_node_file(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CellsServicePort::node_position` per logical input.
 pub(crate) fn cells_node_position(bencher: Bencher<'_, '_>, size: u32) {
-    let cells_reader = ryo_relations::factory::new(Off).cells();
+    let cells_reader = crate::composition::catalog(Off).cells();
     let inputs = [0_u64.into(), 0x0001_0000_0003_u64.into()];
     let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
@@ -165,7 +165,7 @@ pub(crate) fn cells_node_position(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `CellsServicePort::location` per logical input.
 pub(crate) fn cells_location(bencher: Bencher<'_, '_>, size: u32) {
-    let cells_reader = ryo_relations::factory::new(Off).cells();
+    let cells_reader = crate::composition::catalog(Off).cells();
     let inputs = [
         ByteSpan::NO_SPAN,
         ByteSpan {

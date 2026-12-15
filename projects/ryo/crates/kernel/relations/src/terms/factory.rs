@@ -8,7 +8,7 @@ use super::types::{
 use instrumentation::Instruments;
 
 /// Construct the measured terms reader.
-pub(crate) fn new(
+pub fn new(
     instruments: impl Instruments,
     declarations: impl VocabulariesItem<Word = DeclarationKind>,
     parameters: impl VocabulariesItem<Word = ParameterKind>,

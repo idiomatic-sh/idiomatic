@@ -1,7 +1,0 @@
-## 0.1.1
-
-Wire each discovered edge operation through its own factory and typed contract.
-
-## 0.1.0
-
-Expose a single crate-private constructor returning the owned contract.

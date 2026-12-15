@@ -5,6 +5,6 @@ use crate::terms::types::ValueKind as Word;
 use instrumentation::Instruments;
 
 /// Bind the worker's recorder to this vocabulary.
-pub(crate) fn new(instruments: impl Instruments) -> impl VocabulariesItem<Word = Word> {
+pub fn new(instruments: impl Instruments) -> impl VocabulariesItem<Word = Word> {
     ValueKind(instruments)
 }

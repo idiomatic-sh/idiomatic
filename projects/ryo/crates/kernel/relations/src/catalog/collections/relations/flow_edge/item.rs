@@ -22,24 +22,25 @@ macro_rules! flow_edge {
         /// use ryo_relations::{
         ///     cells::interface::RelationsItem,
         ///     catalog::schema::FlowEdge,
-        ///     factory, catalog::interface::CatalogServicePort,
+        ///     catalog::interface::CatalogServicePort,
         ///     catalog::types::{OptionalCapability, RelationPromise},
         ///     description::interface::DescriptionServicePort,
         /// };
         ///
-        /// let catalog = factory::new(instrumentation::Off);
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+        /// let catalog = composition::catalog(instrumentation::Off);
         /// let description = catalog.description();
         /// assert_eq!(description.promise_of(FlowEdge::RELATION), RelationPromise::Optional(OptionalCapability::FlowEdge));
         /// ```
         ///
         /// ```
         /// use ryo_relations::{
-        ///     factory,
         ///     catalog::interface::CatalogServicePort,
         ///     catalog::types::{Relation, RelationLookup},
         /// };
         ///
-        /// let catalog = factory::new(instrumentation::Off);
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+        /// let catalog = composition::catalog(instrumentation::Off);
         /// assert_eq!(catalog.relation_named("flow-edge".into()), RelationLookup::Found(Relation::FlowEdge));
         /// ```
         ///
@@ -47,12 +48,12 @@ macro_rules! flow_edge {
         /// use ryo_relations::{
         ///     cells::interface::RelationsItem,
         ///     catalog::schema::FlowEdgeColumn,
-        ///     factory,
         ///     catalog::interface::CatalogServicePort,
         ///     catalog::types::Column,
         /// };
         ///
-        /// let catalog = factory::new(instrumentation::Off);
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+        /// let catalog = composition::catalog(instrumentation::Off);
         /// assert_eq!(catalog.column_name(Column::FlowEdge(FlowEdgeColumn::EdgeKind)), "edge-kind".into());
         /// ```
         #[derive(Clone, Copy, Debug)]

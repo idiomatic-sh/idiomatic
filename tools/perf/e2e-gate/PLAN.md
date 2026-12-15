@@ -55,6 +55,13 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Relations #1121](https://github.com/idiomatic-sh/idiomatic/pull/1121) · public dependency injection** · 2026-12-15
+
+- A focused scan had passed while the root selected five collaborators and six vocabulary items. The new shared forwarding rule rejects the original code. In a factory-only inventory it produced 59 diagnostics on 11 of 12 domain and adapter roots. Several were extra helpers. The split is Plan 20, Engine 14, Operators 11, Programs 4, language interface 3, Store 2, and one each in Table, Tree, Symbols, Relations and RyoQL. Column Pool passed this check. Prior clean crates need fresh verification under the current specs.
+- The external test selects a different writer and verifies the result directly and through the real projection. The final caller selects service and item instances. Only the primary component keeps its constructor private to the crate. No changes to other crates in this correction.
+- Local proofs passed strict Clippy, 163 unit tests, 6 allocation cases, 1 compile-fail suite, 9 contracts, 3 external fit tests and 30 doctests. The audit passed 268 checks. The isolated Relations scan reported zero findings and suppressions. All 402 TM definitions passed, with 374 prior proofs retained in the final rerun. The fresh scaffold delegated to one internal entry and exposed the executable member factory.
+- Opus identified that checking only the direct writer missed the projection. Both outputs now have independent assertions. Full workspace TM and CI remain separate gates. Downstream consumers of the old one-argument API migrate in their own stacked PRs.
+
 **[Relations #1121](https://github.com/idiomatic-sh/idiomatic/pull/1121)** · 2026-12-15
 
 - At `839844120` the focused scan reported zero findings and zero suppressions for relations. The parent workspace baseline contained 116 in this crate. The earlier full scan at `f5e116d28` reported 6,926 findings and 28 suppressions. It removed 131 earlier findings and added 102, including old callers. Two findings in relations remained in that snapshot. The projected-stream proof has since passed, and operators now calls its private sparse set block `SymbolSetBlock` to avoid the public vocabulary name `WordBlock`. Confirm that workspace result on the operators branch.

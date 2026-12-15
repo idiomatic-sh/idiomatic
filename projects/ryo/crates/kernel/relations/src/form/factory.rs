@@ -6,7 +6,7 @@ use crate::row_writer::interface::RowWriterServicePort;
 use instrumentation::Instruments;
 
 /// Bind the selected services to a single recorder.
-pub(crate) fn new(
+pub fn new(
     encoder: impl CellsServicePort + Clone + Send + Sync,
     reports: impl RowWriterServicePort + Clone + Send + Sync,
     instruments: impl Instruments,

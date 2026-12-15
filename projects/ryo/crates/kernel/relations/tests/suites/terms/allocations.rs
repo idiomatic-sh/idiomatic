@@ -8,7 +8,7 @@ use std::hint;
 
 /// Measure the public reader with a fresh heap profiler.
 fn measure_terms() {
-    let terms = ryo_relations::factory::new(Off).terms();
+    let terms = crate::composition::catalog(Off).terms();
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     let symbol = hint::black_box(terms.term_symbol(hint::black_box(ParameterKind::Receiver)));

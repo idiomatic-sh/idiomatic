@@ -8,9 +8,16 @@ use ryo_relations::catalog::{
 };
 use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::{FileId, Integer};
-use ryo_relations::row_writer::types::{Missing, ReportText, RowKind};
+use ryo_relations::form::interface::FormServicePort as _;
+use ryo_relations::form::schema::{EncodedEntry, TypedEntry};
+use ryo_relations::row_writer::interface::RowWriterServicePort;
+use ryo_relations::row_writer::types::{Missing, PartialReport, ReportScope, ReportText, RowKind};
 use ryo_relations::rows::interface::{RowWriter, RowsServicePort};
 use ryo_table::table::types::CellWord;
+
+/// Assemble the production graph for this external caller.
+#[path = "support/composition/builder.rs"]
+mod composition;
 
 #[derive(Default)]
 struct FileSink {
@@ -64,7 +71,7 @@ fn a_project_writer_accepts_a_typed_row_and_file_scoped_partial() {
 
 #[test]
 fn catalog_metadata_and_row_encoding_agree_in_external_column_order() {
-    let catalog = ryo_relations::factory::new(Off);
+    let catalog = composition::catalog(Off);
     let relation = Relation::SyntaxChild;
     let columns = catalog.columns(relation);
     let names: Vec<_> = columns
@@ -81,4 +88,62 @@ fn catalog_metadata_and_row_encoding_agree_in_external_column_order() {
     });
     let expected = [31, 41, (-3_i64).cast_unsigned(), 17, 23].map(CellWord::from);
     assert_eq!(words, expected);
+}
+
+#[derive(Clone)]
+struct ProjectWriter;
+
+impl RowWriterServicePort for ProjectWriter {
+    fn deliver<'a>(
+        &self,
+        _: ReportScope,
+        report: ReportText<'a>,
+        missing: Missing,
+    ) -> PartialReport<'a> {
+        PartialReport::Project(report, missing)
+    }
+}
+
+#[test]
+fn an_external_caller_selects_the_writer_without_changing_the_catalog() {
+    let normal = composition::catalog(Off);
+    let selected = composition::with_writer(ProjectWriter, Off);
+    let file = FileId::from(7);
+    let scope = ReportScope::File(file);
+    let text = ReportText::from("partial");
+    let missing = Missing::Kind("function".into());
+    assert_eq!(
+        normal.row_writer().deliver(scope, text, missing),
+        PartialReport::File(file, text, missing)
+    );
+    assert_eq!(
+        selected.row_writer().deliver(scope, text, missing),
+        PartialReport::Project(text, missing)
+    );
+    let batch = || {
+        [TypedEntry::Partial {
+            relation: Relation::SyntaxChild,
+            scope,
+            report: text,
+            missing,
+        }]
+    };
+    assert!(
+        normal
+            .form()
+            .project_rows(batch())
+            .eq([EncodedEntry::Partial(
+                Relation::SyntaxChild,
+                PartialReport::File(file, text, missing),
+            )])
+    );
+    assert!(
+        selected
+            .form()
+            .project_rows(batch())
+            .eq([EncodedEntry::Partial(
+                Relation::SyntaxChild,
+                PartialReport::Project(text, missing),
+            )])
+    );
 }

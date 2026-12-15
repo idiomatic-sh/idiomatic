@@ -9,7 +9,7 @@ use ryo_table::table::types::{CellKind, ColumnName};
 
 #[test]
 fn requested_order_and_duplicate_fields_are_preserved() {
-    let catalog = ryo_relations::factory::new(Off);
+    let catalog = crate::composition::catalog(Off);
     let fields = [
         ParameterColumn::Kind,
         ParameterColumn::Name,

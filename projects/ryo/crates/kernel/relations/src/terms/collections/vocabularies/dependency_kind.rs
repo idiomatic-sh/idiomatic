@@ -1,5 +1,5 @@
 //! One closed vocabulary.
-pub(crate) mod factory;
+pub mod factory;
 mod item;
 
 #[cfg(test)]

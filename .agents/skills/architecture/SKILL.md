@@ -20,7 +20,7 @@ Start in the workspace that owns the change. Read its `tastemaker.toml` and run 
 
 **Let related implementations evolve independently.** Use TM to repeat the required structure. Similar factories can stay local. Share Rust code only when it represents one concept with a common owner and a reason to change together. Before extracting it, name the invariant every consumer must preserve.
 
-**The final caller chooses the graph.** Depend on the consumer's contract (DIP). Supply the chosen instance through `factory::new` (DI). Every crate exports one `pub mod factory;`. Each injectable component has a crate-private factory and a private implementation. A factory binds its direct inputs. Only the composition root chooses which implementations, settings and instruments to inject.
+**The final caller chooses the graph.** Depend on the consumer's contract (DIP). Supply the chosen instance through `factory::new` (DI). The domain or domain-adapter entry forwards every argument unchanged to one crate-private component factory. Expose each independently selected dependency through its contract and its own `factory::new`, including nested services and executable items. Keep concrete implementations private. Only the composition root chooses which implementations, settings and instruments to inject.
 
 **Keep Rust imports at the top.** Put `use` declarations before the first item. Import types and traits directly, alias collisions, and call free functions through their parent module (`factory::new`). Apply the same convention to scaffolds and generated source.
 

@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 
 #[test]
 fn a_column_has_its_vocabulary_and_its_keyness() {
-    let catalog = crate::factory::new(Off);
+    let catalog = crate::catalog::service_test::catalog(Off);
     let description = super::factory::new(Off);
     assert_eq!(
         description.vocabulary_of(Column::Defines(DefinesColumn::Kind)),
@@ -39,7 +39,7 @@ fn a_column_has_its_vocabulary_and_its_keyness() {
 
 #[test]
 fn optional_capability_identities_round_trip_without_weakening_baseline() {
-    let catalog = crate::factory::new(Off);
+    let catalog = crate::catalog::service_test::catalog(Off);
     let description = super::factory::new(Off);
     let mut capabilities = BTreeSet::new();
     for &relation in catalog.all() {
@@ -57,7 +57,7 @@ fn optional_capability_identities_round_trip_without_weakening_baseline() {
 
 #[test]
 fn host_columns_and_language_vocabularies_keep_the_declared_spellings() {
-    let catalog = crate::factory::new(Off);
+    let catalog = crate::catalog::service_test::catalog(Off);
     let relation = HostedRelation {
         name: String::from("events").into(),
         columns: vec![HostedColumn {
@@ -89,7 +89,7 @@ fn host_columns_and_language_vocabularies_keep_the_declared_spellings() {
 #[test]
 fn bound_description_preserves_order_types_and_both_dependency_blocks() {
     let kit = Recorder::default();
-    let catalog = crate::factory::new(kit.clone());
+    let catalog = crate::catalog::service_test::catalog(kit.clone());
     let reader = catalog.description();
     let columns = reader.describe(
         catalog

@@ -29,7 +29,7 @@ fn dependency() -> SourceDependencyRow {
 
 /// The external wire format stores the start offset in the high half.
 pub(crate) fn encode_dependency(kit: impl Instruments) {
-    let words = ryo_relations::factory::new(kit)
+    let words = crate::composition::catalog(kit)
         .cells()
         .encode_row::<SourceDependency>(dependency());
     assert_eq!(
@@ -41,7 +41,7 @@ pub(crate) fn encode_dependency(kit: impl Instruments) {
 
 /// The fixture emits one row and one partial, then supplies an exhausted iterator.
 pub(crate) fn project_dependency(kit: impl Instruments) {
-    let worker = ryo_relations::factory::new(kit).form();
+    let worker = crate::composition::catalog(kit).form();
     let mut input = [
         TypedEntry::SourceDependency(dependency()),
         TypedEntry::Partial {
@@ -79,7 +79,7 @@ pub(crate) fn project_dependency(kit: impl Instruments) {
 
 /// Report delivery must preserve file scope, original text and missing rows.
 pub(crate) fn deliver_partial(kit: impl Instruments) {
-    let partial = ryo_relations::factory::new(kit).row_writer().deliver(
+    let partial = crate::composition::catalog(kit).row_writer().deliver(
         hint::black_box(ReportScope::File(12_u32.into())),
         "truncated".into(),
         Missing::Any,

@@ -28,7 +28,7 @@ engine/src/
     └── service_test.rs     compiled under cfg(test)
 ```
 
-The commands add the concept module, interface, component factory, service and test. Add the public types and error below. Each crate has one public constructor, `factory::new`. Add further concepts to the same crate without adding another constructor or manifest entry.
+The commands add the concept module, interface, component factory, service and test. Add the public types and error below. The crate entry `factory::new` delegates once to the private factory of the returned component. Each independently selected dependency exposes its own contract and constructor to the caller. TM discovers them without per-component registration. The initial scaffold prints the entry. When adding a sibling for independent injection, use `pub mod factory;` and `pub fn new` on that sibling. TM derives the entry from the call in `src/factory.rs` and checks both visibilities.
 
 Import the service port by name in `service.rs`. Use the imported name in the trait implementation, as in `impl<I: Instruments> LedgerServicePort for LedgerService<I>`. TM compares the written path. The component and its constructor are both `pub(super)` so only the parent module and its children can use them.
 
@@ -287,12 +287,12 @@ The test passed all three comparisons. The external caller ran successfully with
 
 ## Nested services
 
-For a debit policy owned by Ledger, add `pub(crate) mod concepts;` in `ledger.rs` and `pub(crate) mod policy;` in `ledger/concepts.rs`. The policy has the same boundary as Ledger.
+For a debit policy owned by Ledger, add `pub mod concepts;` in `ledger.rs` and `pub mod policy;` in `ledger/concepts.rs`. The policy has the same boundary as Ledger.
 
 ```rust
 // src/ledger/concepts/policy.rs
-pub(crate) mod factory;
-pub(crate) mod interface;
+pub mod factory;
+pub mod interface;
 mod service;
 #[cfg(test)]
 mod service_test;
@@ -303,20 +303,28 @@ mod service_test;
 use super::{interface::PolicyServicePort, service::PolicyService};
 use crate::ledger::types::Debit;
 
-pub(crate) fn new(amount: Debit, kit: impl instrumentation::Instruments) -> impl PolicyServicePort {
+pub fn new(amount: Debit, kit: impl instrumentation::Instruments) -> impl PolicyServicePort {
     PolicyService::new(amount, kit)
 }
 ```
 
-The policy contract exposes `fn amount(&self) -> &Debit`. The crate factory supplies the selected policy and the caller’s kit to the ledger component. The policy receives a clone of that kit.
+The caller selects a policy through its contract. The ledger does not know how the policy was configured. Substituting an implementation changes just the caller.
+
+```rust
+// External caller
+use engine::ledger::{concepts::policy, types::Debit};
+use instrumentation::Off;
+
+let selected = policy::factory::new(Debit(3), Off);
+let ledger = engine::factory::new(selected, Off);
+```
 
 ```rust
 // src/factory.rs
-use crate::ledger::{concepts::policy, factory, interface::LedgerServicePort, types::Debit};
+use crate::ledger::{concepts::policy::interface::PolicyServicePort, interface::LedgerServicePort};
 
-pub fn new(amount: Debit, kit: impl instrumentation::Instruments) -> impl LedgerServicePort {
-    let policy = policy::factory::new(amount, kit.clone());
-    factory::new(policy, kit)
+pub fn new(policy: impl PolicyServicePort, kit: impl instrumentation::Instruments) -> impl LedgerServicePort {
+    crate::ledger::factory::new(policy, kit)
 }
 
 // src/ledger/factory.rs

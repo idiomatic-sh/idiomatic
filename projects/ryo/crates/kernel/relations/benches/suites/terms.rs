@@ -82,7 +82,7 @@ impl<I: Instruments, W: TermsServicePort + 'static> ReplayCase<I, W> for TermsRe
 
 /// Price one `TermsServicePort::words_of` per logical input.
 pub(crate) fn terms_words_of(bencher: Bencher<'_, '_>, size: u32) {
-    let reader = ryo_relations::factory::new(Off).terms();
+    let reader = crate::composition::catalog(Off).terms();
     let inputs = [
         WordBlock::Declaration,
         WordBlock::Parameter,
@@ -102,7 +102,7 @@ pub(crate) fn terms_words_of(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `TermsServicePort::owner_of` per logical input.
 pub(crate) fn terms_owner_of(bencher: Bencher<'_, '_>, size: u32) {
-    let reader = ryo_relations::factory::new(Off).terms();
+    let reader = crate::composition::catalog(Off).terms();
     let inputs = [
         WordBlock::Declaration,
         WordBlock::Parameter,
@@ -122,7 +122,7 @@ pub(crate) fn terms_owner_of(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Every declared word and the ordinary, unknown and unassigned classifications.
 fn meaning_inputs() -> Vec<Symbol> {
-    let terms_reader = ryo_relations::factory::new(Off).terms();
+    let terms_reader = crate::composition::catalog(Off).terms();
     terms_reader
         .declared_terms()
         .map(|term| term.symbol)
@@ -131,7 +131,7 @@ fn meaning_inputs() -> Vec<Symbol> {
 }
 /// Price one `TermsServicePort::symbol_meaning` per logical input.
 pub(crate) fn terms_symbol_meaning(bencher: Bencher<'_, '_>, size: u32) {
-    let terms_reader = ryo_relations::factory::new(Off).terms();
+    let terms_reader = crate::composition::catalog(Off).terms();
     let inputs = meaning_inputs();
     let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
@@ -143,7 +143,7 @@ pub(crate) fn terms_symbol_meaning(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `TermsServicePort::is_term` per logical input.
 pub(crate) fn terms_is_term(bencher: Bencher<'_, '_>, size: u32) {
-    let terms_reader = ryo_relations::factory::new(Off).terms();
+    let terms_reader = crate::composition::catalog(Off).terms();
     let inputs = meaning_inputs();
     let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
@@ -155,7 +155,7 @@ pub(crate) fn terms_is_term(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `TermsServicePort::unknown_symbol` per logical input.
 pub(crate) fn terms_unknown_symbol(bencher: Bencher<'_, '_>, size: u32) {
-    let terms_reader = ryo_relations::factory::new(Off).terms();
+    let terms_reader = crate::composition::catalog(Off).terms();
     let inputs = (u8::MIN..=u8::MAX).map(Into::into).collect::<Vec<_>>();
     let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
@@ -176,7 +176,7 @@ pub(crate) fn terms_term_symbol(bencher: Bencher<'_, '_>, size: u32) {
         Parameter(ParameterKind),
         Value(ValueKind),
     }
-    let terms_reader = ryo_relations::factory::new(Off).terms();
+    let terms_reader = crate::composition::catalog(Off).terms();
     let inputs = DeclarationKind::iter()
         .map(ClosedTerm::Declaration)
         .chain(DependencyKind::iter().map(ClosedTerm::Dependency))
@@ -203,7 +203,7 @@ pub(crate) fn terms_term_symbol(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `TermsServicePort::reason_name` per logical input.
 pub(crate) fn terms_reason_name(bencher: Bencher<'_, '_>, size: u32) {
-    let terms_reader = ryo_relations::factory::new(Off).terms();
+    let terms_reader = crate::composition::catalog(Off).terms();
     let inputs = [
         AbsenceCause::NoSuchConstruct,
         AbsenceCause::NotCode,
@@ -222,7 +222,7 @@ pub(crate) fn terms_reason_name(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Price one `TermsServicePort::declared_terms` per logical input.
 pub(crate) fn terms_declared_terms(bencher: Bencher<'_, '_>, size: u32) {
-    let terms_reader = ryo_relations::factory::new(Off).terms();
+    let terms_reader = crate::composition::catalog(Off).terms();
     let inputs = [()];
     let workload = catalog::scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {

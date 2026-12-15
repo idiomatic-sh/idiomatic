@@ -15,6 +15,10 @@ use suites::terms::{
     DeclarationReplay, DependencyReplay, DispatchReplay, MappingReplay, OriginReplay,
     ParameterReplay, TermsReplay, ValueReplay,
 };
+/// Assemble the production graph for this external caller.
+#[path = "../tests/support/composition/builder.rs"]
+mod composition;
+
 mod suites;
 
 /// All measured method IDs expected from the Divan run.
@@ -111,45 +115,41 @@ bench!(terms, terms_declared_terms);
 fn replay() -> Result<(), ReplayError> {
     let mut suite = Suite::from_env(io::stdout())?;
     let subject_dir = suites::catalog::subject_dir();
-    suite.run_corpus_matrix_with::<CatalogReplay, _>(&subject_dir, |kit| {
-        ryo_relations::factory::new(kit)
-    })?;
+    suite.run_corpus_matrix_with::<CatalogReplay, _>(&subject_dir, composition::catalog)?;
     suite.run_corpus_matrix_with::<CellsReplay, _>(&subject_dir, |kit| {
-        ryo_relations::factory::new(kit).cells()
+        composition::catalog(kit).cells()
     })?;
     suite.run_corpus_matrix_with::<DescriptionReplay, _>(&subject_dir, |kit| {
-        ryo_relations::factory::new(kit).description()
+        composition::catalog(kit).description()
     })?;
-    suite.run_corpus_matrix_with::<FormReplay, _>(&subject_dir, |kit| {
-        ryo_relations::factory::new(kit)
-    })?;
+    suite.run_corpus_matrix_with::<FormReplay, _>(&subject_dir, composition::catalog)?;
     suite.run_corpus_matrix_with::<RowWriterReplay, _>(&subject_dir, |kit| {
-        ryo_relations::factory::new(kit).cells()
+        composition::catalog(kit).cells()
     })?;
     suite.run_corpus_matrix_with::<TermsReplay, _>(&subject_dir, |kit| {
-        ryo_relations::factory::new(kit).terms()
+        composition::catalog(kit).terms()
     })?;
     let project = Capture::manifest(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project/typed-dependency"),
     );
     suite.run_with::<EncodeReplay, _>(&project, |kit| {
-        ryo_relations::factory::new(kit.at_point(EncodeReplay::POINT)).cells()
+        composition::catalog(kit.at_point(EncodeReplay::POINT)).cells()
     })?;
     suite.run_with::<ProjectReplay, _>(&project, |kit| {
-        ryo_relations::factory::new(kit.at_batch_point(ProjectReplay::POINT)).form()
+        composition::catalog(kit.at_batch_point(ProjectReplay::POINT)).form()
     })?;
     suite.run_with::<PartialReplay, _>(&project, |kit| {
-        let catalog = ryo_relations::factory::new(kit.at_point(PartialReplay::POINT));
+        let catalog = composition::catalog(kit.at_point(PartialReplay::POINT));
         (catalog.row_writer(), catalog.cells())
     })?;
     let schemas = Capture::manifest(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/schemas/bind"),
     );
     suite.run_with::<ResolveReplay, _>(&schemas, |kit| {
-        ryo_relations::factory::new(kit.at_point(ResolveReplay::POINT))
+        composition::catalog(kit.at_point(ResolveReplay::POINT))
     })?;
     suite.run_with::<ColumnsReplay, _>(&schemas, |kit| {
-        let catalog = ryo_relations::factory::new(kit.at_point(ColumnsReplay::POINT));
+        let catalog = composition::catalog(kit.at_point(ColumnsReplay::POINT));
         let reader = catalog.description();
         (catalog, reader)
     })?;
@@ -157,25 +157,25 @@ fn replay() -> Result<(), ReplayError> {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/terms/closed-vocabularies"),
     );
     suite.run_with::<DispatchReplay, _>(&vocabulary, |kit| {
-        ryo_relations::factory::new(kit.at_point(DispatchReplay::POINT)).terms()
+        composition::catalog(kit.at_point(DispatchReplay::POINT)).terms()
     })?;
     suite.run_with::<DeclarationReplay, _>(&vocabulary, |kit| {
-        ryo_relations::factory::new(kit.at_point(DeclarationReplay::POINT)).terms()
+        composition::catalog(kit.at_point(DeclarationReplay::POINT)).terms()
     })?;
     suite.run_with::<ParameterReplay, _>(&vocabulary, |kit| {
-        ryo_relations::factory::new(kit.at_point(ParameterReplay::POINT)).terms()
+        composition::catalog(kit.at_point(ParameterReplay::POINT)).terms()
     })?;
     suite.run_with::<ValueReplay, _>(&vocabulary, |kit| {
-        ryo_relations::factory::new(kit.at_point(ValueReplay::POINT)).terms()
+        composition::catalog(kit.at_point(ValueReplay::POINT)).terms()
     })?;
     suite.run_with::<MappingReplay, _>(&vocabulary, |kit| {
-        ryo_relations::factory::new(kit.at_point(MappingReplay::POINT)).terms()
+        composition::catalog(kit.at_point(MappingReplay::POINT)).terms()
     })?;
     suite.run_with::<DependencyReplay, _>(&vocabulary, |kit| {
-        ryo_relations::factory::new(kit.at_point(DependencyReplay::POINT)).terms()
+        composition::catalog(kit.at_point(DependencyReplay::POINT)).terms()
     })?;
     suite.run_with::<OriginReplay, _>(&vocabulary, |kit| {
-        ryo_relations::factory::new(kit.at_point(OriginReplay::POINT)).terms()
+        composition::catalog(kit.at_point(OriginReplay::POINT)).terms()
     })?;
     suite.finish()
 }

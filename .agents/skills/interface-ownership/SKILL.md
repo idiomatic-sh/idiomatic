@@ -16,15 +16,15 @@ Apply the dependency inversion principle (DIP) at every behavior boundary. Call 
 
 ## Minimize the public surface
 
-Expose the inbound trait, its request, report and typed failures, plus narrow construction. Flat domains expose immediate concept contracts. A domain adapter supplies an implementation through its consumer's contract. Keep nested services, storage and outbound types private, including through aliases, generic arguments, re-exports and error variants.
+Expose the inbound trait, its request, report and typed failures, plus narrow construction. Flat domains expose immediate concept contracts. A domain adapter supplies an implementation through its consumer's contract. Keep nested service implementations, storage and outbound types private, including through aliases, generic arguments, re-exports and error variants.
 
 Borrow call data or move buffers. Prefer producing the public result directly. Translate failures once and preserve categories, spans and source context. Check compiled API reachability and a real external caller. Compare allocation and timing at both the public entry and the inner replay.
 
 ## Wire at the edge
 
 1. **Dependency inversion (DIP).** The consumer specifies the capability it needs. Its domain owns the shared trait and vocabulary. The provider depends on that contract and implements it. The domain must build without the adapter. A second trait with the same methods is a different contract.
-2. **Dependency injection (DI).** The final caller selects implementations, typed settings, lifetimes and instruments. It passes instances to the crate’s sole public `factory::new`. If the caller chooses a service, accept that service through its contract. Choosing the service’s client alone leaves the service fixed.
-3. **Construction.** Each injectable component exposes `pub(crate) fn new` in `factory.rs`, returns its contract and keeps its implementation module private. The factory binds direct collaborators once. No fallback, global lookup, mode switch, alternate constructor or new recorder. A grouping directory has no factory.
+2. **Dependency injection (DI).** The final caller selects implementations, typed settings, lifetimes and instruments. It passes instances to the crate’s `factory::new`. If the caller chooses a service, accept that service through its contract. Choosing the service’s client alone leaves the service fixed.
+3. **Construction.** For domain and domain-adapter crates, forward every argument unchanged to `crate::<entry>::factory::new`. That private entry uses `pub(crate)`. Give each selectable dependency a reachable contract and `pub fn new` in its own factory. Keep implementations private. The factory binds direct collaborators once. No fallback, global lookup, mode switch, alternate constructor or new recorder. A grouping directory has no factory.
 4. **Execution.** Store dependencies on the owner. Bind readers, writers, visitors and factories when building a worker or session. Bind reusable state at construction, even when a session only borrows it. Reserve types ending in `Scratch` or `WorkerState` and bindings named `scratch`, `*_scratch`, `worker_state` or `*_worker_state` for that role. Use these names consistently so TM can distinguish reusable state from plain buffers. Per-call inputs and output buffers can be borrowed. Operations take only runtime data. Never hide a dependency in a request.
 
 In the [external caller example](../../../tools/perf/e2e-gate/specs/composition.md), the edge chooses both the archive and the weighing service.

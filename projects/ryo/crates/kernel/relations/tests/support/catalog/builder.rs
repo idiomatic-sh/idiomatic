@@ -7,10 +7,10 @@ use std::hint;
 /// Check the borrowed column slices and name lookups in separate measurement intervals.
 pub(crate) fn catalog_workloads(mut observe: impl FnMut(fn())) {
     observe(|| {
-        columns(&ryo_relations::factory::new(Off));
+        columns(&crate::composition::catalog(Off));
     });
     observe(|| {
-        names(&ryo_relations::factory::new(Off));
+        names(&crate::composition::catalog(Off));
     });
 }
 
