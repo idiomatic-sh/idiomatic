@@ -3,6 +3,7 @@
 //! and one shared `SchedulerOutboundPort` with zero SDK dependency.
 
 use core::marker::PhantomData;
+use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use ryo_query::inbound::use_cases::rows::types::RowsEnv;
@@ -14,8 +15,8 @@ use std::sync::Arc;
 use instrumentation::Instruments;
 use ryo_engine::{
     ClausesService, CrossFileEnv, CrossFileParts, CrossFileService, ExactService, PriceService,
-    ProjectPopulation, RuleBudget, ScanEnv, ScanParts, ScanService, ScreenEnv, ScreenParts,
-    ScreenService, ScreeningPassEnv, ScreeningPassService, WitnessRunService,
+    ProjectPopulation, ScanEnv, ScanParts, ScanService, ScreenEnv, ScreenParts, ScreenService,
+    ScreeningPassEnv, ScreeningPassService, WitnessRunService,
 };
 use ryo_language::{LanguageConnection, LanguagePortService, RootPath, SymbolTableService};
 use ryo_operators::{
@@ -331,7 +332,7 @@ where
     Words: ryo_language::Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
     Stores: TablesServicePort + Clone + Send + 'static,
-    B: RuleBudget,
+    B: RuleBudgetServicePort,
     Sp: ryo_engine::CrossFileSpread<Stores::Store>,
     Co: CorpusOutboundPort,
 {
@@ -415,7 +416,7 @@ where
     Trees: TreesServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
-    B: RuleBudget,
+    B: RuleBudgetServicePort,
     S: SchedulerOutboundPort,
     Sp: ryo_engine::CrossFileSpread<Stores::Store>,
     Co: CorpusOutboundPort,

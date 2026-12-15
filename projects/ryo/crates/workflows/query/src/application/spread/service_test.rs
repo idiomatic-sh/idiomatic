@@ -8,11 +8,12 @@ use crate::outbound::scheduler::interface::SchedulerOutboundPort;
 use crate::outbound::scheduler::types::{WorkerCount, WorkersAsked};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::{
     AbsentWord, BindingLayout, BindingPlace, BudgetCheck, ClosedPopulations, ClosedRule,
     CrossFile as _, CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRequest, CrossFileRun,
     CrossFileService, FileBytes, Handovers, MissingContribution, ProjectAuthority, ProjectInputs,
-    ProjectRoot, RequestFile, RequestPlace, RowKeeping, RuleBudget, ScanBinding, UnboundedBudget,
+    ProjectRoot, RequestFile, RequestPlace, RowKeeping, ScanBinding,
 };
 use ryo_language::FileTrees;
 use ryo_language::{
@@ -147,7 +148,7 @@ impl FailOnNthRuleBudget {
     }
 }
 
-impl RuleBudget for FailOnNthRuleBudget {
+impl RuleBudgetServicePort for FailOnNthRuleBudget {
     fn check(&self, _rule: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
         let seen = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         if seen >= self.fail_at {
@@ -157,14 +158,14 @@ impl RuleBudget for FailOnNthRuleBudget {
     }
 }
 
-/// Test `CrossFileEnv` wired to the scheduler-backed spread and configurable `RuleBudget`.
+/// Test `CrossFileEnv` wired to the scheduler-backed spread and configurable `RuleBudgetServicePort`.
 struct SpreadTestEnv<S, B, D, Trees>(core::marker::PhantomData<(S, B, D, Trees)>);
 
 impl<S, B, Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Off>> CrossFileEnv
     for SpreadTestEnv<S, B, D, Trees>
 where
     S: ryo_engine::CrossFileSpread<MinimalStore> + 'static,
-    B: RuleBudget + 'static,
+    B: RuleBudgetServicePort + 'static,
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
         ryo_engine::ProjectPopulationService<
@@ -209,7 +210,7 @@ fn build_service_with_budget<S, B>(
 >
 where
     S: ryo_engine::CrossFileSpread<MinimalStore> + 'static,
-    B: RuleBudget + 'static,
+    B: RuleBudgetServicePort + 'static,
 {
     let run = RunService::new(
         KernelsService::new(
@@ -246,14 +247,14 @@ where
     })
 }
 
-/// Builds a `CrossFileService` with `UnboundedBudget`.
+/// Builds a `CrossFileService` with an unbounded budget.
 fn build_service<S>(
     scheduler: S,
     recorder: Recorder,
 ) -> CrossFileService<
     SpreadTestEnv<
         impl ryo_engine::CrossFileSpread<MinimalStore>,
-        UnboundedBudget<Off>,
+        impl RuleBudgetServicePort,
         impl ryo_language::Dictionaries<Instruments = Off>,
         impl FileTrees,
     >,
@@ -263,7 +264,7 @@ where
 {
     build_service_with_budget(
         crate::factory::new((scheduler, recorder)).spread(),
-        UnboundedBudget::new(Off),
+        ryo_engine::factory::new(Off),
     )
 }
 
@@ -477,7 +478,7 @@ fn run_two_groups<S, B>(
 ) -> Result<ryo_engine::CrossFileAnswers<MinimalStore>, CrossFileError>
 where
     S: ryo_engine::CrossFileSpread<MinimalStore> + 'static,
-    B: RuleBudget + 'static,
+    B: RuleBudgetServicePort + 'static,
 {
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;

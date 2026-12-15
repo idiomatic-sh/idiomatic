@@ -1,7 +1,6 @@
-//! Tests for `UnboundedBudget` and budget outcome instrumentation.
+//! Tests for the unbounded budget and budget outcome instrumentation.
 
-use super::interface::RuleBudget as _;
-use super::service::UnboundedBudget;
+use crate::cross_file::interface::RuleBudgetServicePort;
 use crate::cross_file::types::{BudgetCheck, CrossFileOutcome, CrossFilePoint};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_operators::RuleOrdinal;
@@ -15,7 +14,7 @@ struct RecordingKit {
 }
 
 impl Instruments for RecordingKit {
-    type Start = ();
+    type Start = PointName;
 
     fn enter(&self, point: PointName) -> Self::Start {
         let mut guard = self
@@ -23,14 +22,15 @@ impl Instruments for RecordingKit {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.push(("enter", point, None));
+        point
     }
 
-    fn leave(&self, (): Self::Start, _counts: &[MeasurementCount]) {
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
         let mut guard = self
             .events
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.push(("leave", CrossFilePoint::BudgetCheck.into(), None));
+        guard.push(("leave", start, None));
     }
 
     fn outcome(&self, point: PointName, outcome: OutcomeName) {
@@ -45,21 +45,15 @@ impl Instruments for RecordingKit {
 #[test]
 fn unbounded_budget_fits_every_rule_and_records_fits_outcome() {
     let kit = RecordingKit::default();
-    let budget = UnboundedBudget::new(kit.clone());
-    assert_eq!(
-        budget.check(RuleOrdinal::from(0_u32)),
-        Ok(BudgetCheck::Fits)
-    );
-    assert_eq!(
-        budget.check(RuleOrdinal::from(7_u32)),
-        Ok(BudgetCheck::Fits)
-    );
+    let budget = super::factory::new(kit.clone());
+    check(&budget);
 
     let events = kit
         .events
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     assert_eq!(events.len(), 6_usize);
+    assert_eq!(&events[..3], &events[3..]);
     assert_eq!(
         events[0],
         ("enter", CrossFilePoint::BudgetCheck.into(), None)
@@ -88,9 +82,20 @@ fn unbounded_budget_fits_every_rule_and_records_fits_outcome() {
 
 #[test]
 fn unbounded_budget_works_with_instruments_off() {
-    let budget = UnboundedBudget::new(Off);
+    let budget = crate::factory::new(Off);
     assert_eq!(
         budget.check(RuleOrdinal::from(42_u32)),
+        Ok(BudgetCheck::Fits)
+    );
+}
+
+fn check(service: &impl RuleBudgetServicePort) {
+    assert_eq!(
+        service.check(RuleOrdinal::from(0_u32)),
+        Ok(BudgetCheck::Fits)
+    );
+    assert_eq!(
+        service.check(RuleOrdinal::from(7_u32)),
         Ok(BudgetCheck::Fits)
     );
 }

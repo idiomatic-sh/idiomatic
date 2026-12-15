@@ -1,8 +1,6 @@
 //! Integration unit tests for `CrossFileService` across `project_population`, `receive`, and
 //! `cross_file`.
 
-use super::concepts::budget::interface::RuleBudget;
-use super::concepts::budget::service::UnboundedBudget;
 use super::concepts::carry::types::Handover;
 use super::concepts::missing::interface::MissingContribution;
 use super::concepts::population::types::ClosedPopulations;
@@ -11,6 +9,7 @@ use super::concepts::spread::service::SerialSpread;
 use super::concepts::spread::types::{CrossFileJobs, JobAnswers};
 use super::errors::CrossFileError;
 use super::interface::CrossFile as _;
+use super::interface::RuleBudgetServicePort;
 use super::service::{CrossFileEnv, CrossFileParts, CrossFileService};
 use super::types::{
     BudgetCheck, ClosedRule, CrossFileRequest, CrossFileRun, Handovers, ProjectAuthority,
@@ -148,7 +147,7 @@ impl CrossFileSpread<TestStore> for TwoShardSpread {
 }
 
 struct RefusingBudget;
-impl RuleBudget for RefusingBudget {
+impl RuleBudgetServicePort for RefusingBudget {
     fn check(&self, rule: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
         if rule == RuleOrdinal::from(0_u32) {
             Ok(BudgetCheck::Exceeds)
@@ -214,7 +213,7 @@ impl<
 > CrossFileEnv for TestEnv<Sp, B, D, T>
 where
     Sp: CrossFileSpread<TestStore>,
-    B: RuleBudget,
+    B: RuleBudgetServicePort,
 {
     type Populations = crate::ProjectPopulationFactory<
         RecordingBuilder<
@@ -315,7 +314,7 @@ fn make_service<Sp, B>(
 >
 where
     Sp: CrossFileSpread<TestStore>,
-    B: RuleBudget,
+    B: RuleBudgetServicePort,
 {
     CrossFileService::new(CrossFileParts {
         populations: crate::ProjectPopulationFactory::default(),
@@ -441,7 +440,7 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
     let populations = std::sync::Arc::new(std::sync::atomic::AtomicUsize::default());
     let svc = make_service(
         SerialSpread::new(Off),
-        UnboundedBudget::new(Off),
+        crate::factory::new(Off),
         std::sync::Arc::clone(&populations),
     );
     let progs = make_programs(2_u32);
@@ -595,11 +594,12 @@ impl LanguagePort for CountingLang {
     }
 }
 
-struct CountingEnv<D, T>(std::marker::PhantomData<fn() -> (D, T)>);
+struct CountingEnv<D, T, B>(std::marker::PhantomData<(D, T, B)>);
 impl<
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     T: ryo_tree::trees::interface::TreesServicePort,
-> CrossFileEnv for CountingEnv<D, T>
+    B: RuleBudgetServicePort,
+> CrossFileEnv for CountingEnv<D, T, B>
 {
     type Populations = crate::ProjectPopulationFactory<
         crate::ProjectPopulationService<
@@ -628,7 +628,7 @@ impl<
     type Run = TestRunService<D>;
     type Locate = T::Locate;
     type Spread = SerialSpread<Off>;
-    type Budget = UnboundedBudget<Off>;
+    type Budget = B;
     type Missing = TestMissing;
     type Instruments = Off;
     type Dictionaries = D;
@@ -709,12 +709,13 @@ fn make_counting_service(
         CountingEnv<
             impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
             impl ryo_tree::trees::interface::TreesServicePort,
+            impl RuleBudgetServicePort,
         >,
     >,
     std::sync::Arc<std::sync::atomic::AtomicUsize>,
 ) {
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0_usize));
-    let svc = CrossFileService::<CountingEnv<_, _>>::new(CrossFileParts {
+    let svc = CrossFileService::<CountingEnv<_, _, _>>::new(CrossFileParts {
         populations: crate::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(Off),
         trees: crate::scan::service_test::fake_store::trees(Off),
@@ -734,7 +735,7 @@ fn make_counting_service(
         ),
         locate: crate::scan::service_test::fake_store::trees(Off).locate(),
         spread: SerialSpread::new(Off),
-        budget: UnboundedBudget::new(Off),
+        budget: crate::factory::new(Off),
         missing: TestMissing,
         projector: ryo_relations::form::service::FormService::new(
             ryo_relations::cells::service::RowEncoder::new(Off),

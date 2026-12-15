@@ -4,9 +4,9 @@ use crate::fake_store::Store;
 use crate::scan_builder::DemoHost;
 use crate::subject::{
     CrossFileEnv, CrossFileParts, CrossFileService, CrossFileSpread, MissingContribution,
-    RuleBudget,
 };
 use instrumentation::{Instruments, Off};
+use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_language::{
     ByteSlice, DependencyFingerprint, EntryObservation, FilePath, LanguageConnection,
     LanguageError, LanguagePort, LinkedNames, ManifestReading, ObservedEntryState, ProjectAnswer,
@@ -206,7 +206,7 @@ impl<
 > CrossFileEnv for DemoCrossFileEnv<Sp, B, I, D, O, T>
 where
     Sp: CrossFileSpread<ProjectStore>,
-    B: RuleBudget,
+    B: RuleBudgetServicePort,
     I: Instruments + Clone,
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
@@ -261,7 +261,7 @@ pub(crate) fn cross_file_service<Sp, B, I>(
 >
 where
     Sp: CrossFileSpread<ProjectStore>,
-    B: RuleBudget,
+    B: RuleBudgetServicePort,
     I: Instruments + Clone,
 {
     let trees = crate::fake_store::trees(instruments.clone());

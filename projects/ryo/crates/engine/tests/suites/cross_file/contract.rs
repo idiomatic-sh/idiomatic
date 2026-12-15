@@ -12,7 +12,7 @@ use crate::subject::{
     AnswerWord, BindingPlace, ClosedPopulations, ClosedRule, CrossFile as _, CrossFileAnswers,
     CrossFileError, CrossFileRequest, CrossFileRun, FileBytes, FileRefusal, Handovers,
     ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot, RequestFile, RequestPlace,
-    RowKeeping, RuleAnswer, SerialSpread, UnboundedBudget,
+    RowKeeping, RuleAnswer, SerialSpread,
 };
 use crate::walk_fixture::DemoFileProject;
 use instrumentation::Off;
@@ -102,7 +102,7 @@ fn one_recorder_observes_the_scan_tree_dictionary_and_handover() {
     let service = cross_file_service(
         DemoLanguagePort::healthy(),
         SerialSpread::new(log.clone()),
-        UnboundedBudget::new(log.clone()),
+        ryo_engine::factory::new(log.clone()),
         log.clone(),
     );
     let programs = build_split_programs();
@@ -128,7 +128,7 @@ fn cross_file_scan_handover_worker_transfer_deterministic_order_and_points() {
     let svc = cross_file_service(
         DemoLanguagePort::healthy(),
         SerialSpread::new(log.clone()),
-        UnboundedBudget::new(log.clone()),
+        ryo_engine::factory::new(log.clone()),
         log.clone(),
     );
     let programs = build_split_programs();
@@ -243,7 +243,7 @@ fn check_receipt_budget_and_sharding(
     let bad_svc = cross_file_service(
         bad_port,
         SerialSpread::new(Off),
-        UnboundedBudget::new(Off),
+        ryo_engine::factory::new(Off),
         Off,
     );
     let mut bad_retained = ClosedPopulations::new();
@@ -334,7 +334,7 @@ fn cross_file_closed_populations_receipt_budget_sharding_and_repeat_memo() {
     let svc = cross_file_service(
         port.clone(),
         SerialSpread::new(log.clone()),
-        UnboundedBudget::new(log.clone()),
+        ryo_engine::factory::new(log.clone()),
         log.clone(),
     );
     let programs = build_project_pair_programs();
@@ -477,7 +477,7 @@ fn cross_file_seventy_distinct_populations_in_one_call_succeed_and_promote_lru()
     let svc = cross_file_service(
         port.clone(),
         SerialSpread::new(Off),
-        UnboundedBudget::new(Off),
+        ryo_engine::factory::new(Off),
         Off,
     );
     let rule = project_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "path", 0_u32, &[]);
@@ -620,7 +620,12 @@ where
 #[test]
 fn cross_file_empty_handovers_decodes_project_symbol_text_without_null_collision() {
     let port = DemoLanguagePort::healthy();
-    let svc = cross_file_service(port, SerialSpread::new(Off), UnboundedBudget::new(Off), Off);
+    let svc = cross_file_service(
+        port,
+        SerialSpread::new(Off),
+        ryo_engine::factory::new(Off),
+        Off,
+    );
     let rule = project_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "file", 0_u32, &[]);
     let programs = build_programs(
         &[catalog_plan_relation(Relation::ModuleIdentity)],

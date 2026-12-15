@@ -144,7 +144,7 @@ impl<Inputs> QueryFactoryServicePort<Inputs> for Query<Inputs> {
         rows::factory::new(pipeline, memory, headings, projector, instruments)
     }
 
-    fn budget<M, I>(self) -> impl ryo_engine::RuleBudget
+    fn budget<M, I>(self) -> impl ryo_engine::cross_file::interface::RuleBudgetServicePort
     where
         M: MemoryOutboundPort,
         I: Instruments,

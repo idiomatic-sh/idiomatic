@@ -3,7 +3,6 @@
 
 use super::service::EvaluateService;
 use super::types::{MemoAdmissionGate, PublishRequest};
-use crate::cross_file::concepts::budget::interface::RuleBudget;
 use crate::cross_file::concepts::framing::types::{RequestIndex, ShardData, WorkEntry};
 use crate::cross_file::concepts::joined::types::{
     BlockKey, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier, ShardPaths,
@@ -16,6 +15,7 @@ use crate::cross_file::concepts::population::types::ProjectPopulationSlot;
 use crate::cross_file::concepts::readiness::types::LocateCache;
 use crate::cross_file::concepts::repeats::types::EvaluatedMemo;
 use crate::cross_file::errors::CrossFileError;
+use crate::cross_file::interface::RuleBudgetServicePort;
 use crate::cross_file::types::{
     BudgetCheck, CrossFileRequest, CrossFileRun, ProjectAuthority, ProjectInputs, ProjectRoot,
     ShardCount, ShardOrdinal,
@@ -124,7 +124,7 @@ impl crate::cross_file::concepts::source_read::interface::CrossFileSource for St
 }
 
 struct ConstBudget(Result<BudgetCheck, ToolMessage>);
-impl RuleBudget for ConstBudget {
+impl RuleBudgetServicePort for ConstBudget {
     fn check(&self, _: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
         self.0.clone()
     }
@@ -340,7 +340,7 @@ struct ObserveReleaseBudget<'a> {
     snapshots: Arc<Mutex<Vec<(RuleOrdinal, Count, Count)>>>,
 }
 
-impl RuleBudget for ObserveReleaseBudget<'_> {
+impl RuleBudgetServicePort for ObserveReleaseBudget<'_> {
     fn check(&self, rule: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
         let mut guard = self.snapshots.lock().expect("lock snapshots");
         guard.push((

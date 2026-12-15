@@ -6,7 +6,8 @@ use crate::outbound::memory::errors::MemoryError;
 use crate::outbound::memory::fixtures::fake::MemoryFake;
 use crate::outbound::memory::types::{MemoryBytes, MemoryFailure};
 use instrumentation::recording::Recorder;
-use ryo_engine::{BudgetCheck, RuleBudget as _};
+use ryo_engine::BudgetCheck;
+use ryo_engine::cross_file::interface::RuleBudgetServicePort as _;
 use ryo_operators::RuleOrdinal;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 

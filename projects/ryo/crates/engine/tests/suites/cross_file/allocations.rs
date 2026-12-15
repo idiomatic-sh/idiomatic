@@ -16,7 +16,7 @@ use crate::subject::{
     FileLanguage, FileRead, Handover, Handovers, JobRules, ProjectAuthority, ProjectInputs,
     ProjectNotes, ProjectRoot, RequestFile, RequestPlace, RowKeeping, Scan as _, ScanFile,
     ScanInputs, ScanLanguage, ScanLoad, ScanTarget, ScanWorkers as _, ScreenRequirements,
-    SelectionNumber, SerialSpread, SyntaxGate, UnboundedBudget, WorkerState as _,
+    SelectionNumber, SerialSpread, SyntaxGate, WorkerState as _,
 };
 use crate::walk_fixture::{DemoFileProject, demo_connection};
 use crate::{blocks, isolated, live_bytes};
@@ -106,7 +106,7 @@ fn cross_file_repeat_memo_and_closed_population_hit_allocate_fewer_blocks_than_u
     let svc = cross_file_service(
         port.clone(),
         SerialSpread::new(Off),
-        UnboundedBudget::new(Off),
+        ryo_engine::factory::new(Off),
         Off,
     );
     let rule0 = project_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "path", 0_u32, &[]);
@@ -406,7 +406,7 @@ fn cross_file_carried_population_allocations_do_not_scale_with_row_count_across_
     let svc = cross_file_service(
         DemoLanguagePort::healthy(),
         SerialSpread::new(Off),
-        UnboundedBudget::new(Off),
+        ryo_engine::factory::new(Off),
         Off,
     );
     let path = SourcePath::from("src/carry.ext");
@@ -504,7 +504,7 @@ fn measure_project_relation_hit_blocks(
             ..DemoLanguagePort::healthy()
         },
         SerialSpread::new(Off),
-        UnboundedBudget::new(Off),
+        ryo_engine::factory::new(Off),
         Off,
     );
     let root = RootPath::from(root_name.to_owned());

@@ -2,7 +2,8 @@
 
 use crate::outbound::corpus::memory::{expected_lines, load_corpus, matches_rows};
 use instrumentation::Instruments;
-use ryo_engine::{BudgetCheck, RuleBudget as _};
+use ryo_engine::BudgetCheck;
+use ryo_engine::cross_file::interface::RuleBudgetServicePort as _;
 use ryo_operators::RuleOrdinal;
 use ryo_query::factory;
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
@@ -33,7 +34,7 @@ pub(crate) struct BudgetState<I> {
     kit: I,
 }
 
-/// Replay case for `RuleBudget::check`.
+/// Replay case for `RuleBudgetServicePort::check`.
 pub(crate) struct BudgetReplay<I>(PhantomData<I>);
 
 impl<I> ReplayCase<I> for BudgetReplay<I>

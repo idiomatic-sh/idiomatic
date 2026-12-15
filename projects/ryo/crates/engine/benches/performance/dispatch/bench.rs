@@ -3,8 +3,10 @@
 use crate::Workers;
 use crate::corpus::Branch;
 use crate::corpus::check_ops;
+use crate::suites::cross_file::{CrossFileWorkers, cross_file_workers};
 use crate::suites::{cross_file, scan, screen};
 use instrumentation::Off;
+use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
@@ -16,6 +18,22 @@ use ryo_tree::trees::interface::TreesServicePort;
 /// Reuse the batch's full semantic oracle, charging only the selected production dispatch.
 /// The recorder rejects a second call or a mismatched source, even when row counts agree.
 macro_rules! single_dispatch {
+    ($case:ident, cross_file::CrossFileReplay$(<$requests:literal>)?, $point:literal) => {
+        single_dispatch!(
+            $case, cross_file::CrossFileReplay$(<$requests>)?, concat!("engine.", $point), $point
+        );
+    };
+    ($case:ident, cross_file::CrossFileReplay$(<$requests:literal>)?, $op:expr, $point:literal) => {
+        single_dispatch!(@impl
+            $case, cross_file::CrossFileReplay$(<$requests>)?, $op, $point,
+            <cross_file::CrossFileReplay$(<$requests>)? as ReplayCase<ComponentKit, CrossFileWorkers<ComponentKit,D,O,T,A,B>>>::prepare,
+            CrossFileWorkers<ComponentKit,D,O,T,A,B>, CrossFileWorkers<
+                ComponentKit, impl Words<Instruments = ComponentKit>,
+                impl Words<Instruments = Off>,impl TreesServicePort,impl TableServicePort+'static,
+                impl RuleBudgetServicePort,
+            >, cross_file_workers, B: RuleBudgetServicePort
+        );
+    };
     ($case:ident, $batch:path, $point:literal) => {
         single_dispatch!(
             $case,
@@ -32,7 +50,7 @@ macro_rules! single_dispatch {
                 impl Words<Instruments = Off>,impl TreesServicePort,impl TableServicePort+'static,
             >, crate::workers);
     };
-    (@impl $case:ident, $batch:path, $op:expr, $point:literal, $prepare:expr, $input:ty, $return:ty, $bind:expr $(,$binder:ident)?) => {
+    (@impl $case:ident, $batch:path, $op:expr, $point:literal, $prepare:expr, $input:ty, $return:ty, $bind:expr $(,$binder:ident:$port:path)?) => {
         #[doc = concat!("One production dispatch of ", $point, ".")]
         pub(crate) struct $case;
         impl $case {
@@ -42,7 +60,7 @@ macro_rules! single_dispatch {
                 ($bind)(kit.at_point($point))
             }
         }
-        impl<D: Words<Instruments = ComponentKit>, O: Words<Instruments = Off>,T:TreesServicePort,A:TableServicePort+'static $(,$binder:ryo_programs::Bind+'static)?>
+        impl<D: Words<Instruments = ComponentKit>, O: Words<Instruments = Off>,T:TreesServicePort,A:TableServicePort+'static $(,$binder:$port +'static)?>
             ReplayCase<RecordingKit, $input> for $case
         {
             const OPERATION: OperationId = OperationId::new($op);
@@ -88,7 +106,7 @@ macro_rules! scan_dispatch {
                 ComponentKit,
                 impl Words<Instruments = ComponentKit>,
                 impl Words<Instruments = Off>,impl TreesServicePort,impl TableServicePort+'static,
-            >, impl ryo_programs::Bind+'static), |kit| scan::bind_scan(crate::workers(kit)), B);
+            >, impl ryo_programs::Bind+'static), |kit| scan::bind_scan(crate::workers(kit)), B:ryo_programs::Bind);
     };
 }
 single_dispatch!(ScreenPlan, screen::ScreenReplay, "screen.prepare_screens");
@@ -214,11 +232,6 @@ scan_dispatch!(
     scan::folded_case
 );
 single_dispatch!(
-    BudgetCheck,
-    cross_file::CrossFileReplay<1>,
-    "cross_file.budget.check"
-);
-single_dispatch!(
     NumberFiles,
     cross_file::CrossFileReplay<1>,
     "cross_file.joined.number"
@@ -232,21 +245,13 @@ single_dispatch!(
     AdmitEvaluation,
     cross_file::CrossFileReplay<2>,
     "engine.cross_file.admit_evaluation",
-    "ryo_engine::cross_file::concepts::repeats::service::admit_evaluation",
-    <cross_file::CrossFileReplay<2> as ReplayCase<
-        ComponentKit,
-        Workers<ComponentKit, D, O, T, A>,
-    >>::prepare
+    "ryo_engine::cross_file::concepts::repeats::service::admit_evaluation"
 );
 single_dispatch!(
     ProjectTable,
     cross_file::CrossFileReplay<2>,
     "engine.cross_file.materialize",
-    "ryo_engine::cross_file::concepts::joined::service::materialize_project_table",
-    <cross_file::CrossFileReplay<2> as ReplayCase<
-        ComponentKit,
-        Workers<ComponentKit, D, O, T, A>,
-    >>::prepare
+    "ryo_engine::cross_file::concepts::joined::service::materialize_project_table"
 );
 single_dispatch!(
     BindClauses,

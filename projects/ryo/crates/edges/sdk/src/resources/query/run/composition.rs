@@ -29,13 +29,14 @@ use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, Off as InstrumentsOff, PointName,
     count_literal, point_literal,
 };
+use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::{
     ClausesService, ClosedPopulations, CrossFile, CrossFileAnswers, CrossFileEnv, CrossFileError,
     CrossFileParts, CrossFileRun, CrossFileService, ExactService, Handover, Handovers,
-    MissingContribution, PriceService, ProjectInputs, ProjectPopulation, RuleBudget, ScanEnv,
-    ScanParts, ScanService, Screen, ScreenEnv, ScreenFile, ScreenParts, ScreenRequirements,
-    ScreenScratch, ScreenService, ScreenTarget, ScreeningPassEnv, ScreeningPassService, Screens,
-    UnboundedBudget, Verdict, WitnessRunService,
+    MissingContribution, PriceService, ProjectInputs, ProjectPopulation, ScanEnv, ScanParts,
+    ScanService, Screen, ScreenEnv, ScreenFile, ScreenParts, ScreenRequirements, ScreenScratch,
+    ScreenService, ScreenTarget, ScreeningPassEnv, ScreeningPassService, Screens, Verdict,
+    WitnessRunService,
 };
 use ryo_language::{
     Dictionary, FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError,
@@ -454,7 +455,7 @@ where
     Words: ryo_language::Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
     Stores: TablesServicePort + Clone + Send + 'static,
-    B: RuleBudget,
+    B: RuleBudgetServicePort,
     CS: ryo_engine::CrossFileSpread<Stores::Store>,
     M: MissingContribution,
 {
@@ -734,7 +735,7 @@ where
     Trees: TreesServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
-    B: RuleBudget,
+    B: RuleBudgetServicePort,
     S: SchedulerOutboundPort,
     CS: ryo_engine::CrossFileSpread<Stores::Store>,
     Co: CorpusOutboundPort,
@@ -812,7 +813,7 @@ where
     Trees: TreesServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
-    B: RuleBudget,
+    B: RuleBudgetServicePort,
     S: SchedulerOutboundPort,
     CS: ryo_engine::CrossFileSpread<Stores::Store>,
     Co: CorpusOutboundPort,
@@ -882,7 +883,7 @@ pub(crate) struct ComposedParts<
     Trees: TreesServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
-    B: RuleBudget,
+    B: RuleBudgetServicePort,
     S: SchedulerOutboundPort,
     CS: ryo_engine::CrossFileSpread<Stores::Store>,
     M: MissingContribution,
@@ -924,7 +925,7 @@ where
     Trees: TreesServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
-    B: RuleBudget,
+    B: RuleBudgetServicePort,
     S: SchedulerOutboundPort + Clone,
     CS: ryo_engine::CrossFileSpread<Stores::Store>,
     M: MissingContribution,
@@ -992,7 +993,7 @@ pub(crate) struct QueryRunParts<
     table: Table,
     /// Root-accurate missing-contribution resolver for cross-file collection.
     missing: M,
-    /// Cross-file rule budget guard (`UnboundedBudget` for `Linter`, a resident-memory cap for `Runner`).
+    /// Cross-file rule budget guard (unbounded for `Linter`, a resident-memory cap for `Runner`).
     budget: B,
     /// File-scan worker scheduler.
     scheduler: S,
@@ -1022,7 +1023,7 @@ where
     Trees: TreesServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
-    B: RuleBudget,
+    B: RuleBudgetServicePort,
     S: SchedulerOutboundPort,
     CS: ryo_engine::CrossFileSpread<Stores::Store>,
     M: MissingContribution,
@@ -1367,7 +1368,7 @@ impl<K: Instruments> RunComposer<K> {
             table,
             stores,
             missing,
-            budget: UnboundedBudget::new(self.kit.clone()),
+            budget: ryo_engine::factory::new(self.kit.clone()),
             scheduler,
             spread: ryo_query::factory::new((closed_scheduler, self.kit.clone())).spread(),
             ports: shared_ports,

@@ -1,6 +1,6 @@
 //! Default unbounded rule budget adapter always answering `BudgetCheck::Fits`.
 
-use super::interface::RuleBudget;
+use crate::cross_file::interface::RuleBudgetServicePort;
 use crate::cross_file::types::{BudgetCheck, CrossFileOutcome, CrossFilePoint};
 use instrumentation::Instruments;
 use ryo_language::ToolMessage;
@@ -8,23 +8,23 @@ use ryo_operators::RuleOrdinal;
 
 /// Rule budget that always permits every cross-file rule to run while recording the budget point.
 #[derive(Clone, Debug)]
-pub struct UnboundedBudget<I> {
+pub(super) struct RuleBudgetService<I> {
     /// Measuring adapter recording `cross_file.budget.check` and `fits`.
     instruments: I,
 }
 
-impl<I> UnboundedBudget<I>
+impl<I> RuleBudgetService<I>
 where
     I: Instruments,
 {
     /// Builds the budget that always answers `Ok(BudgetCheck::Fits)`.
-    #[must_use = "Pass UnboundedBudget into CrossFileService::new when no memory cap is configured."]
-    pub const fn new(kit: I) -> Self {
+    #[must_use = "Supply this budget when no memory cap is configured."]
+    pub(super) const fn new(kit: I) -> Self {
         Self { instruments: kit }
     }
 }
 
-impl<I> RuleBudget for UnboundedBudget<I>
+impl<I> RuleBudgetServicePort for RuleBudgetService<I>
 where
     I: Instruments,
 {

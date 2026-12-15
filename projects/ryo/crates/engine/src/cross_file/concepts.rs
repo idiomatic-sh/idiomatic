@@ -1,6 +1,5 @@
 //! Sub-concepts composing the cross-file phase.
 
-pub mod budget;
 pub mod carry;
 pub mod evaluate;
 pub mod framing;

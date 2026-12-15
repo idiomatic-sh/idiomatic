@@ -12,7 +12,8 @@ To supply a pipeline directly, use `factory::new((pipeline, kit)).query()` or `f
 
 ```rust
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
-use ryo_engine::{BudgetCheck, RuleBudget as _};
+use ryo_engine::cross_file::interface::RuleBudgetServicePort as _;
+use ryo_engine::BudgetCheck;
 use ryo_language::FilePath;
 use ryo_operators::RuleOrdinal;
 use ryo_query::outbound::memory::factory::sysinfo;

@@ -4,10 +4,10 @@ use super::concepts::carry::types::Handover;
 use super::concepts::population::types::{ClosedPopulations, ProjectPopulation};
 use super::concepts::source_read::interface::CrossFileSource;
 use super::errors::CrossFileError;
-use super::types::{CrossFileAnswers, CrossFileRun, Handovers, ProjectInputs};
+use super::types::{BudgetCheck, CrossFileAnswers, CrossFileRun, Handovers, ProjectInputs};
 use crate::scan::concepts::file_relations::interface::HostTables;
 use instrumentation::Instruments;
-use ryo_language::{FileProject, SymbolTable};
+use ryo_language::{FileProject, SymbolTable, ToolMessage};
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
 use ryo_table::{
@@ -84,4 +84,15 @@ pub trait CrossFile: Send + Sync {
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
         O: FileProject + CrossFileSource;
+}
+
+/// The per-rule budget asked before each cross-file rule so pressure refuses a rule rather than
+/// aborting the whole call.
+pub trait RuleBudgetServicePort: Send + Sync {
+    /// Answers whether `rule` fits the budget now; asked once per cross-file rule.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ToolMessage`] when reading the underlying budget measurement fails.
+    fn check(&self, rule: RuleOrdinal) -> Result<BudgetCheck, ToolMessage>;
 }

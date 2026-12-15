@@ -6,6 +6,7 @@ use crate::outbound::corpus::memory::{
     materialize_corpus,
 };
 use instrumentation::Instruments;
+use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_language::RootPath;
 use ryo_query::RunRequest;
 use ryo_query::domain::decode::types::RowLimit;
@@ -50,12 +51,13 @@ type RowsEnvMarker<L, C, G, K, R, F, S, M, H, I> =
     PhantomData<(fn() -> (L, C, G, K, R), fn() -> (F, S, M, H, I))>;
 
 /// Concrete `RowsEnv` over replay doubles and real adapters.
-struct ReplayRowsEnv<Trees, D, L, C, G, K, R, F, S, M, H, I>(
+struct ReplayRowsEnv<B, Trees, D, L, C, G, K, R, F, S, M, H, I>(
     RowsEnvMarker<L, C, G, K, R, F, S, M, H, I>,
-    PhantomData<fn() -> (Trees, D)>,
+    PhantomData<(B, Trees, D)>,
 );
 
 impl<
+    B: RuleBudgetServicePort + 'static,
     Trees: ryo_language::FileTrees,
     D: ryo_language::Dictionaries<Instruments = I>,
     L,
@@ -68,7 +70,7 @@ impl<
     M,
     H,
     I,
-> RowsEnv for ReplayRowsEnv<Trees, D, L, C, G, K, R, F, S, M, H, I>
+> RowsEnv for ReplayRowsEnv<B, Trees, D, L, C, G, K, R, F, S, M, H, I>
 where
     L: LoadOutboundPort + 'static,
     C: CorpusOutboundPort + 'static,
@@ -82,7 +84,7 @@ where
     I: Instruments,
 {
     type Scan = ReplayScan<Trees, I, D>;
-    type CrossFile = ReplayCrossFile<Trees, I, D>;
+    type CrossFile = ReplayCrossFile<B, Trees, I, D>;
     type Language = ryo_language::LanguagePortService<I>;
     type Load = L;
     type Corpus = C;
@@ -108,9 +110,10 @@ where
     let root_str = root.to_string_lossy().into_owned();
     let conn = CheckSessionLineConnection::new();
     ryo_query::factory::new((
-        RowsPorts::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
+        RowsPorts::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: ReplayScan::default(),
             cross_file: ReplayCrossFile::new(
+                ryo_engine::factory::new(kit.clone()),
                 kit.clone(),
                 ryo_symbols::factory::new(kit.clone()),
                 ryo_language::testing::trees::factory::new(kit.clone()),
@@ -288,9 +291,10 @@ pub(crate) fn rows_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<
     let root_str = dir.path().to_string_lossy().into_owned();
     let conn = CheckSessionLineConnection::new();
     let uc = ryo_query::factory::new((
-        RowsPorts::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
+        RowsPorts::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: ReplayScan::default(),
             cross_file: ReplayCrossFile::new(
+                ryo_engine::factory::new(InnerOff),
                 InnerOff,
                 ryo_symbols::factory::new(InnerOff),
                 ryo_language::testing::trees::factory::new(InnerOff),

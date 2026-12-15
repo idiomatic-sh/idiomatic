@@ -7,11 +7,12 @@ use crate::screen_fixture::{available_offer, demo_fields, demo_kinds, screen_lan
 use crate::subject::{
     AbsentWord, BindingPlace, BudgetCheck, CrossFileError, CrossFileJobs, CrossFileSpread,
     EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes, FileLanguage,
-    FileRead, Handover, JobAnswers, JobRules, ProjectNotes, RequestPlace, RowKeeping, RuleBudget,
-    Scan as _, ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanTarget, ScanWorkers as _,
-    ScreenRequirements, SelectionNumber, ShardCount, ShardOrdinal, SyntaxGate, WorkerState as _,
+    FileRead, Handover, JobAnswers, JobRules, ProjectNotes, RequestPlace, RowKeeping, Scan as _,
+    ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanTarget, ScanWorkers as _, ScreenRequirements,
+    SelectionNumber, ShardCount, ShardOrdinal, SyntaxGate, WorkerState as _,
 };
 use crate::walk_fixture::{DemoFileProject, demo_connection};
+use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 
 use ryo_language::{
     LanguageNaming, LanguageNumber, ProjectSearchScope, RootPath, SourcePath, ToolMessage,
@@ -43,14 +44,14 @@ impl CrossFileSpread<CrossFileStore> for TwoShardSpread {
     }
 }
 
-/// `RuleBudget` double refusing `exceed_rule` with `BudgetCheck::Exceeds` or returning a read error.
+/// `RuleBudgetServicePort` double refusing `exceed_rule` with `BudgetCheck::Exceeds` or returning a read error.
 #[derive(Clone)]
 pub(crate) struct SelectiveBudget {
     pub exceed_rule: Option<RuleOrdinal>,
     pub read_error: Option<ToolMessage>,
 }
 
-impl RuleBudget for SelectiveBudget {
+impl RuleBudgetServicePort for SelectiveBudget {
     fn check(&self, rule: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
         if let Some(msg) = &self.read_error {
             return Err(msg.clone());

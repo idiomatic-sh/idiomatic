@@ -2,6 +2,8 @@
 
 #[path = "cross_file/allocations_suite.rs"]
 mod cross_file;
+#[path = "rule_budget/allocations_suite.rs"]
+mod rule_budget;
 #[path = "scan/allocations_suite.rs"]
 mod scan;
 #[path = "screen/allocations_suite.rs"]

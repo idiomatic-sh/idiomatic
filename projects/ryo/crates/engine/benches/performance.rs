@@ -21,6 +21,8 @@ mod suites;
 #[path = "performance/walk/bench.rs"]
 mod walk;
 
+use crate::suites::cross_file::{CrossFileReplay, cross_file_workers};
+use crate::suites::rule_budget::RuleBudgetReplay;
 use divan::Bencher;
 use ryo_replay::{ReplayError, Suite};
 use std::io::{self, Write as _};
@@ -86,7 +88,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<screen::ScreenReplay, _>(&dir, workers)?;
     suite
         .run_corpus_matrix_with::<scan::ScanReplay, _>(&dir, |kit| scan::bind_scan(workers(kit)))?;
-    suite.run_corpus_matrix_with::<cross_file::CrossFileReplay, _>(&dir, workers)?;
+    suite.run_corpus_matrix_with::<CrossFileReplay, _>(&dir, cross_file_workers)?;
     suite.run_corpus_matrix_with::<dispatch::ScreenPlan, _>(&dir, dispatch::ScreenPlan::bind)?;
     suite.run_corpus_matrix_with::<dispatch::BindClauses, _>(&dir, dispatch::BindClauses::bind)?;
     suite.run_corpus_matrix_with::<dispatch::CompactWitness, _>(
@@ -138,7 +140,7 @@ fn replay() -> Result<(), ReplayError> {
         .run_corpus_matrix_with::<dispatch::ProjectFiles, _>(&dir, dispatch::ProjectFiles::bind)?;
     suite.run_corpus_matrix_with::<dispatch::LastReaders, _>(&dir, dispatch::LastReaders::bind)?;
     suite.run_corpus_matrix_with::<dispatch::SpreadJobs, _>(&dir, dispatch::SpreadJobs::bind)?;
-    suite.run_corpus_matrix_with::<dispatch::BudgetCheck, _>(&dir, dispatch::BudgetCheck::bind)?;
+    suite.run_corpus_matrix_with::<RuleBudgetReplay, _>(&dir, RuleBudgetReplay::bind)?;
     suite.run_corpus_matrix_with::<dispatch::NumberFiles, _>(&dir, dispatch::NumberFiles::bind)?;
     suite.run_corpus_matrix_with::<dispatch::LocateCandidates, _>(
         &dir,

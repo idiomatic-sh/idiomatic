@@ -7,11 +7,12 @@ use crate::domain::admit::types::{AdmittedRuleSpec, QueryApplicability};
 use crate::domain::route::service_test::fake_store::Store as FakeStore;
 use crate::domain::route::types::{ByteLength, FileIndex, RequestHosts, ShardBudget};
 use instrumentation::Off;
+use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::{
     BindingPlace, ClausesService, CrossFileEnv, CrossFileParts, CrossFileService, ExactService,
     MissingContribution, PriceService, ProjectPopulation, ScanEnv, ScanParts, ScanService,
     ScreenEnv, ScreenParts, ScreenService, ScreeningPassEnv, ScreeningPassService, SerialSpread,
-    UnboundedBudget, WholeFileOpeners, WitnessRunService,
+    WholeFileOpeners, WitnessRunService,
 };
 use ryo_language::FileTrees;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
@@ -841,10 +842,13 @@ impl<Trees: FileTrees, Tab: TableServicePort, D: ryo_language::Dictionaries<Inst
     type Instruments = Off;
 }
 
-pub(crate) struct FullCfEnv<D, Trees>(std::marker::PhantomData<fn() -> (D, Trees)>);
+pub(crate) struct FullCfEnv<B, D, Trees>(std::marker::PhantomData<(B, D, Trees)>);
 
-impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>
-    CrossFileEnv for FullCfEnv<D, Trees>
+impl<
+    B: RuleBudgetServicePort + 'static,
+    Trees: FileTrees,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+> CrossFileEnv for FullCfEnv<B, D, Trees>
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
         ryo_engine::ProjectPopulationService<
@@ -873,7 +877,7 @@ impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Inst
     type Run = FullRun<D>;
     type Locate = Trees::Locate;
     type Spread = SerialSpread<Off>;
-    type Budget = UnboundedBudget<Off>;
+    type Budget = B;
     type Missing = NoopMissing;
     type Dictionaries = D;
     type Trees = Trees;
@@ -994,7 +998,7 @@ where
 
 pub(crate) fn build_cross_file_service<D>(
     dictionaries: D,
-) -> CrossFileService<FullCfEnv<D, impl FileTrees>>
+) -> CrossFileService<FullCfEnv<impl RuleBudgetServicePort, D, impl FileTrees>>
 where
     D: ryo_language::Dictionaries<Instruments = Off>,
 {
@@ -1021,7 +1025,7 @@ where
         ),
         locate: trees.locate(),
         spread: SerialSpread::new(Off),
-        budget: UnboundedBudget::new(Off),
+        budget: ryo_engine::factory::new(Off),
         missing: NoopMissing,
         projector: ryo_relations::form::service::FormService::new(
             ryo_relations::cells::service::RowEncoder::new(Off),

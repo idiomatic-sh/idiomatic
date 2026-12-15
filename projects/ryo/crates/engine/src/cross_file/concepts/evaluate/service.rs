@@ -5,7 +5,6 @@ use super::types::{
     LocatedEmit, MemoAdmissionGate, PartialPresence, PublishRequest, ReadyEntryInput, RepeatSeeded,
     SharedOperators,
 };
-use crate::cross_file::concepts::budget::interface::RuleBudget;
 use crate::cross_file::concepts::framing::service::FramingService;
 use crate::cross_file::concepts::framing::types::{
     FrameEntryInput, FramedEval, GroupMemos, ShardData, ShardScratch, ShardTableCache, WorkEntry,
@@ -28,6 +27,7 @@ use crate::cross_file::concepts::source_read::interface::CrossFileSource;
 use crate::cross_file::concepts::spread::types::JobAnswers;
 use crate::cross_file::constants::{MSG_MISSING_POPULATION_PREFIX, PROJECT_RELATION_LABEL};
 use crate::cross_file::errors::CrossFileError;
+use crate::cross_file::interface::RuleBudgetServicePort;
 use crate::cross_file::types::{
     BudgetCheck, CrossFileAnswer, CrossFileCount, CrossFilePoint, ShardCount, ShardOrdinal,
 };
@@ -167,7 +167,7 @@ where
     Op: OperatorCatalog,
     R: Run<F::Store>,
     L: Locate + Clone,
-    B: RuleBudget,
+    B: RuleBudgetServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     T: ryo_tree::trees::interface::TreesServicePort,
     I: Instruments + Clone,

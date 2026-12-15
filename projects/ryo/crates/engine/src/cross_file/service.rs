@@ -1,6 +1,5 @@
 //! Concrete `CrossFileService<E>` implementation and its `CrossFileEnv` collaborator environment.
 
-use super::concepts::budget::interface::RuleBudget;
 use super::concepts::carry::service::CarryService;
 use super::concepts::carry::types::Handover;
 use super::concepts::evaluate::service::EvaluateService;
@@ -26,6 +25,7 @@ use super::concepts::spread::interface::CrossFileSpread;
 use super::concepts::spread::types::CrossFileJobs;
 use super::errors::CrossFileError;
 use super::interface::CrossFile;
+use super::interface::RuleBudgetServicePort;
 use super::types::{
     CrossFileAnswers, CrossFileCount, CrossFilePoint, CrossFileRun, Handovers, ProjectAuthority,
     ProjectInputs, RequestDependencies, RequestUnread,
@@ -86,8 +86,8 @@ pub trait CrossFileEnv: Send + Sync {
     type Locate: Locate + Clone + Send + Sync;
     /// Shard spreading policy (`SerialSpread` or a scheduler-backed implementation).
     type Spread: CrossFileSpread<<Self::Stores as StoreFactory>::Store>;
-    /// Per-rule budget guard (`UnboundedBudget` or resident-memory guard).
-    type Budget: RuleBudget;
+    /// Per-rule budget guard (unbounded or resident-memory guard).
+    type Budget: RuleBudgetServicePort;
     /// Late open error lookup for inventory slots missing a contribution.
     type Missing: MissingContribution;
     /// Measuring adapter for `cross_file.*` points and outcomes.

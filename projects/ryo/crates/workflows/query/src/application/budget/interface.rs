@@ -1,10 +1,12 @@
 //! Evaluate process memory pressure while retaining typed probe errors.
 
 use crate::outbound::memory::errors::MemoryError;
-use ryo_engine::{BudgetCheck, RuleBudget};
+use ryo_engine::BudgetCheck;
 
 /// The query budget supplies the engine's per-rule check over a process-wide limit.
-pub(crate) trait BudgetServicePort: RuleBudget {
+pub(crate) trait BudgetServicePort:
+    ryo_engine::cross_file::interface::RuleBudgetServicePort
+{
     /// Compare the current resident bytes to the captured limit.
     ///
     /// # Errors

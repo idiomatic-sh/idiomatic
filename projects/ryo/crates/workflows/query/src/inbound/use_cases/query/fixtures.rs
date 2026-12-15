@@ -25,6 +25,7 @@ use crate::outbound::refusal::fixtures::fake::RefusalFake;
 use crate::outbound::scheduler::fixtures::fake::SchedulerFake;
 use crate::outbound::scheduler::types::WorkerCount;
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
+use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_symbols::intern::interface::InternServicePort as _;
 
 use instrumentation::recording::Recorder;
@@ -122,6 +123,10 @@ impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> Fa
     }
 }
 
+/// Relation projector shared by scan and cross-file workers.
+type FixtureProjector<I> =
+    ryo_relations::FormService<ryo_relations::RowEncoder<I>, ryo_relations::RowWriterService<I>, I>;
+
 impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> ScanWorkers
     for FakeScan<Trees, D>
 {
@@ -129,13 +134,8 @@ impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> Sc
     type Locate = Trees::Locate;
     type Store = FakeStore;
     type Host = RequestHosts;
-    type Project = ProjectPopulation<
-        FakeStore,
-        Recorder,
-        SymbolTableService,
-        <FakeCrossFile<Trees, D> as CrossFile>::Projector,
-        D,
-    >;
+    type Project =
+        ProjectPopulation<FakeStore, Recorder, SymbolTableService, FixtureProjector<Recorder>, D>;
     type Shared<'p>
         = ()
     where
@@ -219,19 +219,23 @@ impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> Sc
 
 /// Self-contained fake [`CrossFile`] emitting scripted cross-file answers when called.
 pub(crate) struct FakeCrossFile<
+    B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
     D: ryo_language::Dictionaries<Instruments = Recorder>,
 > {
-    backend: ryo_engine::CrossFileService<FakeCrossFileEnv<Trees, D>>,
+    backend: ryo_engine::CrossFileService<FakeCrossFileEnv<B, Trees, D>>,
     /// Total cross-file calls observed.
     pub(crate) calls: Arc<AtomicUsize>,
     /// Optional row value emitted for each cross-file rule.
     pub(crate) emit_word: Option<CellWord>,
 }
 
-struct FakeCrossFileEnv<Trees, D>(std::marker::PhantomData<fn() -> (Trees, D)>);
-impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>>
-    ryo_engine::CrossFileEnv for FakeCrossFileEnv<Trees, D>
+struct FakeCrossFileEnv<B, Trees, D>(std::marker::PhantomData<(B, Trees, D)>);
+impl<
+    B: RuleBudgetServicePort + 'static,
+    Trees: FileTrees,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>,
+> ryo_engine::CrossFileEnv for FakeCrossFileEnv<B, Trees, D>
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
         ryo_engine::ProjectPopulationService<
@@ -254,7 +258,7 @@ impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Inst
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<Recorder>;
     type Symbols = SymbolTableService;
-    type Projector = <FakeCrossFile<Trees, D> as CrossFile>::Projector;
+    type Projector = FixtureProjector<Recorder>;
     type Run = RunService<
         KernelsService<CompareService<Recorder>, Recorder, D>,
         StopsService<Recorder>,
@@ -262,17 +266,20 @@ impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Inst
     >;
     type Locate = Trees::Locate;
     type Spread = ryo_engine::SerialSpread<Recorder>;
-    type Budget = ryo_engine::UnboundedBudget<Recorder>;
+    type Budget = B;
     type Missing = DummyMissing;
     type Instruments = Recorder;
 }
 
-impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>>
-    FakeCrossFile<Trees, D>
+impl<
+    B: RuleBudgetServicePort + 'static,
+    Trees: FileTrees,
+    D: ryo_language::Dictionaries<Instruments = Recorder>,
+> FakeCrossFile<B, Trees, D>
 {
-    pub(crate) fn new(rec: Recorder, dictionaries: D, trees: Trees) -> Self {
+    pub(crate) fn new(budget: B, rec: Recorder, dictionaries: D, trees: Trees) -> Self {
         let backend = ryo_engine::CrossFileService::new(ryo_engine::CrossFileParts::<
-            FakeCrossFileEnv<_, _>,
+            FakeCrossFileEnv<_, _, _>,
         > {
             populations: ryo_engine::ProjectPopulationFactory::default(),
             language: FakeLanguage,
@@ -296,7 +303,7 @@ impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>>
             ),
             locate: trees.locate(),
             spread: ryo_engine::SerialSpread::new(rec.clone()),
-            budget: ryo_engine::UnboundedBudget::new(rec.clone()),
+            budget,
             missing: DummyMissing,
             projector: ryo_relations::form::service::FormService::new(
                 ryo_relations::cells::service::RowEncoder::new(rec.clone()),
@@ -315,8 +322,11 @@ impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>>
     }
 }
 
-impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> CrossFile
-    for FakeCrossFile<Trees, D>
+impl<
+    B: RuleBudgetServicePort + 'static,
+    Trees: FileTrees,
+    D: ryo_language::Dictionaries<Instruments = Recorder>,
+> CrossFile for FakeCrossFile<B, Trees, D>
 {
     type Stores = FakeStore;
     type Dictionaries = D;
@@ -324,11 +334,7 @@ impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> Cr
     type Host = RequestHosts;
     type Instruments = Recorder;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
+    type Projector = FixtureProjector<Self::Instruments>;
 
     fn project_population<O>(
         &self,
@@ -694,12 +700,15 @@ impl LoadOutboundPort for CountingKernelLoad {
 }
 
 /// Static test environment for `QueryUseCase`.
-pub(crate) struct TestQueryEnv<Trees, D>(core::marker::PhantomData<fn() -> (Trees, D)>);
+pub(crate) struct TestQueryEnv<B, Trees, D>(core::marker::PhantomData<(B, Trees, D)>);
 
-impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> PipelineEnv
-    for TestQueryEnv<Trees, D>
+impl<
+    B: RuleBudgetServicePort + 'static,
+    Trees: FileTrees,
+    D: ryo_language::Dictionaries<Instruments = Recorder>,
+> PipelineEnv for TestQueryEnv<B, Trees, D>
 {
-    type CrossFile = FakeCrossFile<Trees, D>;
+    type CrossFile = FakeCrossFile<B, Trees, D>;
     type Scan = FakeScan<Trees, D>;
     type Language = FakeLanguage;
     type Load = CountingKernelLoad;
@@ -783,9 +792,10 @@ pub(crate) fn build_use_case(
     let load = CountingKernelLoad::new();
     let loads = Arc::clone(&load.calls);
     let rec = Recorder::default();
-    let use_case = crate::factory::new(PipelineParts::<TestQueryEnv<_, _>> {
+    let use_case = crate::factory::new(PipelineParts::<TestQueryEnv<_, _, _>> {
         scan,
         cross_file: FakeCrossFile::new(
+            ryo_engine::factory::new(rec.clone()),
             rec.clone(),
             ryo_symbols::factory::new(rec.clone()),
             ryo_language::testing::trees::factory::new(rec.clone()),

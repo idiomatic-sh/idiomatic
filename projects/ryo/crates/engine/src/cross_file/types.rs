@@ -252,7 +252,7 @@ pub enum ProjectReach {
     WholeProject,
 }
 
-/// Budget verdict returned by `RuleBudget::check` for one cross-file rule.
+/// Budget verdict returned by `RuleBudgetServicePort::check` for one cross-file rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum BudgetCheck {
     /// The rule runs.

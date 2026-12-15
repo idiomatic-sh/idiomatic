@@ -68,7 +68,7 @@ pub trait QueryFactoryServicePort<Inputs>: Sized {
     /// use ryo_query::application::budget::service::BudgetService;
     /// ```
     #[must_use = "Supply this budget to the cross-file engine."]
-    fn budget<M, I>(self) -> impl ryo_engine::RuleBudget
+    fn budget<M, I>(self) -> impl ryo_engine::cross_file::interface::RuleBudgetServicePort
     where
         M: MemoryOutboundPort,
         I: Instruments,

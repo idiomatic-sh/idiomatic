@@ -4,11 +4,12 @@ use crate::application::pipeline::ReplayMissing;
 use crate::fake_store::Store as ReplayStore;
 use crate::outbound::corpus::memory::{InnerOff, expected_lines, load_corpus, matches_rows};
 use instrumentation::Instruments;
+use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::{
     AbsentWord, BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFile as _,
     CrossFileEnv, CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileService, FileBytes,
     Handovers, ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile, RequestPlace, RowKeeping,
-    ScanBinding, UnboundedBudget,
+    ScanBinding,
 };
 use ryo_language::FileTrees;
 use ryo_language::{
@@ -254,10 +255,14 @@ impl ryo_engine::CrossFileSource for ReplayEmptyProject {
 }
 
 /// `CrossFileEnv` wiring the scheduler-backed spread.
-struct ReplaySpreadEnv<S, D, Trees>(PhantomData<(S, D, Trees)>);
+struct ReplaySpreadEnv<B, S, D, Trees>(PhantomData<(B, S, D, Trees)>);
 
-impl<S, Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = InnerOff>> CrossFileEnv
-    for ReplaySpreadEnv<S, D, Trees>
+impl<
+    B: RuleBudgetServicePort + 'static,
+    S,
+    Trees: FileTrees,
+    D: ryo_language::Dictionaries<Instruments = InnerOff>,
+> CrossFileEnv for ReplaySpreadEnv<B, S, D, Trees>
 where
     S: ryo_engine::CrossFileSpread<ReplayStore> + 'static,
 {
@@ -294,7 +299,7 @@ where
     >;
     type Locate = Trees::Locate;
     type Spread = S;
-    type Budget = UnboundedBudget<InnerOff>;
+    type Budget = B;
     type Missing = ReplayMissing;
     type Instruments = InnerOff;
 }
@@ -417,7 +422,7 @@ where
         // the component clock. The workflow points test covers the shared recorder path.
         let sched = rayon_scheduler(WorkersAsked::from(2_u32), state.kit.clone());
         let trees = ryo_language::testing::trees::factory::new(InnerOff);
-        let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_, _, _>> {
+        let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_, _, _, _>> {
             language: ryo_language::LanguagePortService::new(
                 ryo_language::Languages::default(),
                 InnerOff,
@@ -437,7 +442,7 @@ where
             ),
             locate: trees.locate(),
             spread: ryo_query::factory::new((sched, state.kit.clone())).spread(),
-            budget: UnboundedBudget::new(InnerOff),
+            budget: ryo_engine::factory::new(InnerOff),
             missing: ReplayMissing,
             projector: ryo_relations::form::service::FormService::new(
                 ryo_relations::cells::service::RowEncoder::new(InnerOff),

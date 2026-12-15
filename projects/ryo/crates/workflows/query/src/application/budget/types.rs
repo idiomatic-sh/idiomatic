@@ -6,7 +6,7 @@ use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
 /// Measuring points recorded by [`super::service::BudgetService`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum BudgetPoint {
-    /// One `RuleBudget::check` probe.
+    /// One `RuleBudgetServicePort::check` probe.
     Check,
 }
 

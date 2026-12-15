@@ -30,6 +30,7 @@ use crate::outbound::refusal::fixtures::fake::RefusalFake;
 use crate::outbound::scheduler::fixtures::fake::SchedulerFake;
 use crate::outbound::scheduler::types::WorkerCount;
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
+use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_symbols::intern::interface::InternServicePort as _;
 
 use instrumentation::recording::Recorder;
@@ -110,6 +111,10 @@ struct RowsFakeScan<Trees, D> {
     rows_per_file: usize,
 }
 
+/// Relation projector shared by scan and cross-file workers.
+type FixtureProjector<I> =
+    ryo_relations::FormService<ryo_relations::RowEncoder<I>, ryo_relations::RowWriterService<I>, I>;
+
 impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>>
     ScanWorkers for RowsFakeScan<Trees, D>
 {
@@ -121,7 +126,7 @@ impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Inst
         RowsFakeStore,
         Recorder,
         SymbolTableService,
-        <RowsFakeCrossFile<Trees, D> as CrossFile>::Projector,
+        FixtureProjector<Recorder>,
         D,
     >;
     type Shared<'p>
@@ -189,9 +194,10 @@ impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Inst
 
 /// Minimal fake `CrossFile` for `rows` tests.
 struct RowsFakeCrossFile<
+    B: RuleBudgetServicePort + 'static,
     Trees: FileTrees,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>,
->(ryo_engine::CrossFileService<RowsFakeCrossFileEnv<Trees, D>>);
+>(ryo_engine::CrossFileService<RowsFakeCrossFileEnv<B, Trees, D>>);
 
 /// Minimal missing-contribution adapter.
 #[derive(Clone, Debug, Default)]
@@ -207,9 +213,12 @@ impl ryo_engine::MissingContribution for RowsDummyMissing {
     }
 }
 
-struct RowsFakeCrossFileEnv<Trees, D>(std::marker::PhantomData<fn() -> (Trees, D)>);
-impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>>
-    ryo_engine::CrossFileEnv for RowsFakeCrossFileEnv<Trees, D>
+struct RowsFakeCrossFileEnv<B, Trees, D>(std::marker::PhantomData<(B, Trees, D)>);
+impl<
+    B: RuleBudgetServicePort + 'static,
+    Trees: FileTrees,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>,
+> ryo_engine::CrossFileEnv for RowsFakeCrossFileEnv<B, Trees, D>
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
         ryo_engine::ProjectPopulationService<
@@ -232,7 +241,7 @@ impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Inst
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<Recorder>;
     type Symbols = SymbolTableService;
-    type Projector = <RowsFakeCrossFile<Trees, D> as CrossFile>::Projector;
+    type Projector = FixtureProjector<Recorder>;
     type Run = RunService<
         KernelsService<CompareService<Recorder>, Recorder, D>,
         StopsService<Recorder>,
@@ -240,17 +249,20 @@ impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Inst
     >;
     type Locate = Trees::Locate;
     type Spread = ryo_engine::SerialSpread<Recorder>;
-    type Budget = ryo_engine::UnboundedBudget<Recorder>;
+    type Budget = B;
     type Missing = RowsDummyMissing;
     type Instruments = Recorder;
 }
 
-impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>>
-    RowsFakeCrossFile<Trees, D>
+impl<
+    B: RuleBudgetServicePort + 'static,
+    Trees: FileTrees,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>,
+> RowsFakeCrossFile<B, Trees, D>
 {
-    fn new(rec: Recorder, dictionaries: D, trees: Trees) -> Self {
+    fn new(budget: B, rec: Recorder, dictionaries: D, trees: Trees) -> Self {
         Self(ryo_engine::CrossFileService::new(
-            ryo_engine::CrossFileParts::<RowsFakeCrossFileEnv<_, _>> {
+            ryo_engine::CrossFileParts::<RowsFakeCrossFileEnv<_, _, _>> {
                 populations: ryo_engine::ProjectPopulationFactory::default(),
                 language: RowsFakeLanguage,
                 stores: RowsFakeStore,
@@ -276,7 +288,7 @@ impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Inst
                 ),
                 locate: trees.locate(),
                 spread: ryo_engine::SerialSpread::new(rec.clone()),
-                budget: ryo_engine::UnboundedBudget::new(rec.clone()),
+                budget,
                 missing: RowsDummyMissing,
                 projector: ryo_relations::form::service::FormService::new(
                     ryo_relations::cells::service::RowEncoder::new(rec.clone()),
@@ -291,8 +303,11 @@ impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Inst
     }
 }
 
-impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>>
-    CrossFile for RowsFakeCrossFile<Trees, D>
+impl<
+    B: RuleBudgetServicePort + 'static,
+    Trees: FileTrees,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>,
+> CrossFile for RowsFakeCrossFile<B, Trees, D>
 {
     type Stores = RowsFakeStore;
     type Dictionaries = D;
@@ -300,11 +315,7 @@ impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Inst
     type Host = RequestHosts;
     type Instruments = Recorder;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
+    type Projector = FixtureProjector<Self::Instruments>;
 
     fn project_population<O>(
         &self,
@@ -645,12 +656,15 @@ impl QueryHeadingsOutboundPort for SequenceHeadings {
 }
 
 /// Static test environment for `RowsUseCase`.
-struct TestRowsEnv<Trees, D>(core::marker::PhantomData<fn() -> (Trees, D)>);
+struct TestRowsEnv<B, Trees, D>(core::marker::PhantomData<(B, Trees, D)>);
 
-impl<Trees: FileTrees, D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>>
-    RowsEnv for TestRowsEnv<Trees, D>
+impl<
+    B: RuleBudgetServicePort + 'static,
+    Trees: FileTrees,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Recorder>,
+> RowsEnv for TestRowsEnv<B, Trees, D>
 {
-    type CrossFile = RowsFakeCrossFile<Trees, D>;
+    type CrossFile = RowsFakeCrossFile<B, Trees, D>;
     type Scan = RowsFakeScan<Trees, D>;
     type Language = RowsFakeLanguage;
     type Load = RowsKernelLoad;
@@ -691,12 +705,13 @@ fn build_rows_with_cache(
         })
         .collect();
     crate::factory::new((
-        RowsPorts::<TestRowsEnv<_, _>> {
+        RowsPorts::<TestRowsEnv<_, _, _>> {
             scan: RowsFakeScan {
                 dictionaries: core::marker::PhantomData,
                 rows_per_file,
             },
             cross_file: RowsFakeCrossFile::new(
+                ryo_engine::factory::new(recorder.clone()),
                 recorder.clone(),
                 ryo_symbols::factory::new(recorder.clone()),
                 ryo_language::testing::trees::factory::new(recorder.clone()),
@@ -1188,12 +1203,13 @@ impl QueryHeadingsOutboundPort for RegressionHeadings {
     }
 }
 
-struct FullRowsEnv<CrossTrees, ScanTrees, Tab, D, Ca, Co, L, P, R, Sc, Sr> {
-    dictionaries: core::marker::PhantomData<(D, CrossTrees, ScanTrees, Tab)>,
+struct FullRowsEnv<B, CrossTrees, ScanTrees, Tab, D, Ca, Co, L, P, R, Sc, Sr> {
+    dictionaries: core::marker::PhantomData<(B, D, CrossTrees, ScanTrees, Tab)>,
     _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
 }
 
 impl<
+    B: RuleBudgetServicePort + 'static,
     CrossTrees: FileTrees,
     ScanTrees: FileTrees,
     Tab: ryo_table::table::interface::TableServicePort,
@@ -1205,7 +1221,7 @@ impl<
     R,
     Sc,
     Sr,
-> RowsEnv for FullRowsEnv<CrossTrees, ScanTrees, Tab, D, Ca, Co, L, P, R, Sc, Sr>
+> RowsEnv for FullRowsEnv<B, CrossTrees, ScanTrees, Tab, D, Ca, Co, L, P, R, Sc, Sr>
 where
     Ca: crate::outbound::cache::interface::CacheOutboundPort,
     Co: crate::outbound::corpus::interface::CorpusOutboundPort,
@@ -1216,7 +1232,7 @@ where
     Sr: crate::outbound::session_report::interface::SessionReportOutboundPort,
 {
     type CrossFile = ryo_engine::CrossFileService<
-        crate::domain::route::concepts::engine_plan::service_test::FullCfEnv<D, CrossTrees>,
+        crate::domain::route::concepts::engine_plan::service_test::FullCfEnv<B, D, CrossTrees>,
     >;
     type Scan = ryo_engine::ScanService<
         crate::domain::route::concepts::engine_plan::service_test::FullScanEnv<D, ScanTrees, Tab>,
@@ -1256,7 +1272,7 @@ fn project_only_filesystem_file_query_returns_exact_paths_through_rows_use_case(
     .expect("project-only query parses");
 
     let uc = crate::factory::new((
-        RowsPorts::<FullRowsEnv<_, _, _, _, _, _, _, _, _, _, _>> {
+        RowsPorts::<FullRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
             cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
                 instrumentation::Off,
@@ -1331,7 +1347,7 @@ fn mixed_claimed_and_unclaimed_repo_runs_language_filled_query_through_rows_use_
     .expect("function query parses");
 
     let uc = crate::factory::new((
-        RowsPorts::<FullRowsEnv<_, _, _, _, _, _, _, _, _, _, _>> {
+        RowsPorts::<FullRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
             scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
             cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
                 instrumentation::Off,
