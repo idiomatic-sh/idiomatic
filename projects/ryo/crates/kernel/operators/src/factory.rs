@@ -9,8 +9,6 @@ use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::Scalar;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernels::concepts::axis::interface::AxisServicePort;
-use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::band::interface::BandServicePort;
 use crate::kernels::concepts::band::schema::PairContext;
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
@@ -32,7 +30,6 @@ use crate::operator_catalog::concepts::columns::interface::{
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::snapshot::interface::SnapshotServicePort;
 use crate::worker::interface::WorkerServicePort;
@@ -164,33 +161,6 @@ impl<Owner: ObservationServicePort> BandBindingServicePort for Owner {
             ctx,
             eval,
             emit,
-        )
-    }
-}
-
-impl<Owner: ObservationServicePort> AxisBindingServicePort for Owner {
-    fn axis<'scan, 'src, 'extra, S, P, W>(
-        &'scan self,
-        input: &'scan S::Reader<'src>,
-        domain: Option<&'scan S::Reader<'extra>>,
-        edges: Option<S::Reader<'extra>>,
-        inputs: &'scan P,
-        writer: &'scan mut W,
-    ) -> impl AxisServicePort<'scan> + 'scan
-    where
-        'src: 'scan,
-        'extra: 'scan,
-        S: Tables + 'src + 'extra,
-        P: PlanInputsServicePort<S>,
-        W: RowWriteServicePort,
-    {
-        crate::kernels::concepts::axis::factory::new::<_, S, _, _>(
-            self.operation_observer(),
-            input,
-            domain,
-            edges,
-            inputs,
-            writer,
         )
     }
 }

@@ -1,7 +1,7 @@
 pub(crate) mod antijoin_kernel;
 pub(crate) mod as_of_kernel;
-pub(crate) mod axis;
-pub(crate) mod axis_binding;
+pub mod axis;
+pub mod axis_binding;
 pub(crate) mod axis_kernel;
 pub(crate) mod band;
 pub(crate) mod band_binding;

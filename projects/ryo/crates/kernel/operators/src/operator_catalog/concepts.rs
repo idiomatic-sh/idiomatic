@@ -1,7 +1,7 @@
 pub(crate) mod candidate_cursor;
 pub(crate) mod candidate_inputs;
 pub(crate) mod column_access;
-pub(crate) mod columns;
+pub mod columns;
 /// Recorder ownership for measured operations.
 pub mod observation;
 pub(crate) mod ordered_match_groups;

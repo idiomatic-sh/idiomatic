@@ -86,7 +86,8 @@ pub(crate) fn execution(kit: impl Instruments) -> impl ExecutionPoliciesServiceP
         ops::run::concepts::evaluate::factory::new(kit.clone()),
         ops::run::concepts::inputs::factory::new(kit.clone(), tables),
         ops::run::concepts::native_keyed::factory::new(kit.clone()),
-        ops::kernels::concepts::select_order::factory::new(kit),
+        ops::kernels::concepts::select_order::factory::new(kit.clone()),
+        ops::kernels::concepts::axis::factory::new(kit),
     )
 }
 

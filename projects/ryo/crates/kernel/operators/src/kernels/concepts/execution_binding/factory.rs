@@ -1,6 +1,7 @@
 //! Construct a kernel execution with the selected worker and its recorder.
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
+use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
@@ -30,6 +31,7 @@ where
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
+        + AxisBindingServicePort
         + UnaryBindingServicePort
         + PairedBindingServicePort
         + SelectionBindingServicePort,

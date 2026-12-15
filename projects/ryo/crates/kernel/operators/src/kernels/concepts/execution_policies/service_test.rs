@@ -1,12 +1,19 @@
-//! Verify policy selection through the normal single-source dispatch path.
+//! Verify selected policies through actual kernel dispatch.
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::axis::interface::AxisServicePort;
+use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
+use crate::kernels::concepts::axis_binding::schema::AxisRows;
 use crate::kernels::types::BoundCondition;
 use crate::kernels::types::Evaluation;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::AxisArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::concepts::native_keyed::schema::BucketedScan;
 use crate::steps::types::SourceOrdinal;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
+use ryo_table::table::schema::Shape;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
@@ -54,8 +61,87 @@ fn injected_native_probe_can_short_circuit_a_nonempty_select() {
     assert!(matches!(replacement, NodeTable::Empty));
 }
 
+#[derive(Clone)]
+struct RejectAxis {
+    kit: Off,
+    calls: Arc<AtomicUsize>,
+}
+
+impl AxisBindingServicePort for RejectAxis {
+    fn axis<'scan, 'src, 'extra, S, P, W>(
+        &'scan self,
+        _input: &'scan S::Reader<'src>,
+        _domain: AxisRows<&'scan S::Reader<'extra>>,
+        _edges: AxisRows<S::Reader<'extra>>,
+        _inputs: &'scan P,
+        _writer: &'scan mut W,
+    ) -> impl AxisServicePort<'scan> + 'scan
+    where
+        'src: 'scan,
+        'extra: 'scan,
+        S: Tables + 'src + 'extra,
+        P: PlanInputsServicePort<S>,
+        W: RowWriteServicePort,
+    {
+        self
+    }
+}
+
+impl<'scan> AxisServicePort<'scan> for &'scan RejectAxis {
+    type Kit = Off;
+    fn observer(&self) -> &'scan Off {
+        &self.kit
+    }
+    fn walk(
+        self,
+        _program: &PreparedProgram,
+        _node: &BoundNode,
+        _args: &AxisArguments,
+    ) -> Result<(), OperatorFault> {
+        assert_eq!(self.calls.fetch_add(1, Ordering::Relaxed), 0);
+        Err(OperatorFault::WrongBinding)
+    }
+    fn run_filled(self, _args: &AxisArguments, _shapes: &[Shape]) -> Result<(), OperatorFault> {
+        panic!("axis dispatch skipped the selected walk")
+    }
+}
+
+#[test]
+fn the_selected_hierarchy_controls_axis_dispatch() {
+    let normal = execute(
+        OperatorName::Axis,
+        crate::run::concepts::native_keyed::factory::new(Off),
+        crate::kernels::concepts::axis::factory::new(Off),
+    );
+    assert!(matches!(normal, Ok(NodeTable::Materialized(_))));
+    let calls = Arc::new(AtomicUsize::default());
+    let rejected = execute(
+        OperatorName::Axis,
+        crate::run::concepts::native_keyed::factory::new(Off),
+        RejectAxis {
+            kit: Off,
+            calls: Arc::clone(&calls),
+        },
+    );
+    assert!(matches!(rejected, Err(OperatorFault::WrongBinding)));
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
 fn select_using(native: impl NativeKeyedServicePort + Clone + Send + Sync) -> NodeTable<TestTable> {
-    let mut work = test_operations::workload(OperatorName::Select, 3, Off).unwrap();
+    execute(
+        OperatorName::Select,
+        native,
+        crate::kernels::concepts::axis::factory::new(Off),
+    )
+    .unwrap()
+}
+
+fn execute(
+    kind: OperatorName,
+    native: impl NativeKeyedServicePort + Clone + Send + Sync,
+    hierarchy: impl AxisBindingServicePort + Clone + Send + Sync,
+) -> Result<NodeTable<TestTable>, OperatorFault> {
+    let mut work = test_operations::workload(kind, 4, Off)?;
     let policies = super::factory::new(
         crate::run::concepts::evaluate::factory::new(Off),
         crate::run::concepts::inputs::factory::new(
@@ -64,6 +150,7 @@ fn select_using(native: impl NativeKeyedServicePort + Clone + Send + Sync) -> No
         ),
         native,
         crate::kernels::concepts::select_order::factory::new(Off),
+        hierarchy,
     );
     let kernels = crate::kernels::factory::new(
         &builder::operator_catalog(Off),
@@ -89,10 +176,8 @@ fn select_using(native: impl NativeKeyedServicePort + Clone + Send + Sync) -> No
         Store::<false>::default(),
         Off,
     );
-    driver
-        .run(&work.plan, work.node, &mut work.input, &mut work.context)
-        .unwrap();
-    let result = driver.table(work.node);
+    let answer = driver.run(&work.plan, work.node, &mut work.input, &mut work.context);
+    let result = answer.map(|()| driver.table(work.node));
     driver.ended();
     result
 }

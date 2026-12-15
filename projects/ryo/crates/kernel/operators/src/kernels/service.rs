@@ -21,6 +21,9 @@ use crate::compare::types::PredicateOutcome;
 use crate::compare::types::Scalar;
 use crate::compare::types::{BoundComparison, Function};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
+use crate::kernels::concepts::axis::interface::AxisServicePort;
+use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
+use crate::kernels::concepts::axis_binding::schema::AxisRows;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
@@ -78,6 +81,7 @@ use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
@@ -373,11 +377,36 @@ impl<
 }
 
 impl<C, I, Words, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
+    AxisBindingServicePort for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
+{
+    fn axis<'scan, 'src, 'extra, S, P, W>(
+        &'scan self,
+        input: &'scan S::Reader<'src>,
+        domain: AxisRows<&'scan S::Reader<'extra>>,
+        edges: AxisRows<S::Reader<'extra>>,
+        inputs: &'scan P,
+        writer: &'scan mut W,
+    ) -> impl AxisServicePort<'scan> + 'scan
+    where
+        'src: 'scan,
+        'extra: 'scan,
+        S: Tables + 'src + 'extra,
+        P: PlanInputsServicePort<S>,
+        W: RowWriteServicePort,
+    {
+        self.policies
+            .hierarchy()
+            .axis::<S, _, _>(input, domain, edges, inputs, writer)
+    }
+}
+
+impl<C, I, Words, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
     ExecutionBindingServicePort
     for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
 where
     Self: ObservationServicePort
         + KernelPrepareServicePort
+        + AxisBindingServicePort
         + UnaryBindingServicePort
         + PairedBindingServicePort
         + SelectionBindingServicePort,
@@ -1843,6 +1872,7 @@ where
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
+        + AxisBindingServicePort
         + UnaryBindingServicePort
         + PairedBindingServicePort
         + SelectionBindingServicePort,
@@ -2451,6 +2481,7 @@ where
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
+        + AxisBindingServicePort
         + UnaryBindingServicePort
         + PairedBindingServicePort
         + SelectionBindingServicePort,

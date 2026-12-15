@@ -1,5 +1,6 @@
 //! A single execution retains exclusive access to the worker up to publication or rollback.
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::types::Evaluation;
@@ -22,6 +23,7 @@ pub(crate) trait KernelExecutionServicePort<'scope, 'frame> {
     type File: FileResourcesServicePort + 'frame;
     /// Selected implementations available to the physical operators.
     type Worker: ObservationServicePort
+        + AxisBindingServicePort
         + UnaryBindingServicePort
         + PairedBindingServicePort
         + 'scope;

@@ -53,7 +53,7 @@ pub(crate) trait ColumnsServicePort<'scan, const N: usize> {
 }
 
 /// Write rows or gathered/appended batches without taking ownership of column cell vectors.
-pub(crate) trait RowWriteServicePort {
+pub trait RowWriteServicePort {
     /// Append one row of cells.
     fn row(&mut self, cells: &[CellWord]);
 

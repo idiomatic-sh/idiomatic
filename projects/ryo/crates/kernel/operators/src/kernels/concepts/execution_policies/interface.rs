@@ -1,10 +1,11 @@
 //! Worker policies borrowed by each live execution.
+use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 
-/// A worker uses the same four collaborators throughout recursive evaluation.
+/// A worker uses the same collaborators throughout recursive evaluation.
 pub trait ExecutionPoliciesServicePort: Clone + Send + Sync {
     /// Install completed node values.
     type Evaluator: EvaluateServicePort;
@@ -22,4 +23,8 @@ pub trait ExecutionPoliciesServicePort: Clone + Send + Sync {
     type Order: SelectOrderServicePort;
     /// Choose the evaluation order of paired inputs.
     fn order(&self) -> &Self::Order;
+    /// Selected hierarchy implementation for this worker.
+    type Axis: AxisBindingServicePort;
+    /// Borrow the same hierarchy implementation across runs.
+    fn hierarchy(&self) -> &Self::Axis;
 }

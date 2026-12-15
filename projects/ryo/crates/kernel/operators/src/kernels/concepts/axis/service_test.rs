@@ -51,8 +51,8 @@ fn run_filled_reports_malformed_inputs_and_tree_only_directions() {
         let result = kernels
             .axis::<Store, _, _>(
                 &tables[0].reader(),
-                Some(&tables[2].reader()),
-                Some(tables[1].reader()),
+                Some(&tables[2].reader()).into(),
+                Some(tables[1].reader()).into(),
                 &work.input,
                 &mut out,
             )
@@ -139,36 +139,34 @@ fn direct_and_dispatched_walks_agree_on_materialized_edges() {
     let mut missing = TestWriter::new(&node.shape);
     let mut filled = TestWriter::new(&node.shape);
     let mut malformed = TestWriter::new(&node.shape);
+    let selected = super::factory::new(kit.clone());
+    let invalid = super::factory::new(rejected.clone());
     check(
-        super::factory::new(
-            &kit,
+        selected.axis::<Store, _, _>(
             &input,
-            Some(&domain),
-            Some(tables[1].reader()),
+            Some(&domain).into(),
+            Some(tables[1].reader()).into(),
             &work.input,
             &mut walk,
         ),
-        super::factory::new(
-            &rejected,
+        invalid.axis::<Store, _, _>(
             &input,
-            Some(&domain),
-            None,
+            Some(&domain).into(),
+            None.into(),
             &work.input,
             &mut missing,
         ),
-        super::factory::new(
-            &kit,
+        selected.axis::<Store, _, _>(
             &input,
-            Some(&domain),
-            Some(tables[1].reader()),
+            Some(&domain).into(),
+            Some(tables[1].reader()).into(),
             &work.input,
             &mut filled,
         ),
-        super::factory::new(
-            &kit,
+        selected.axis::<Store, _, _>(
             &input,
-            Some(&domain),
-            Some(tables[1].reader()),
+            Some(&domain).into(),
+            Some(tables[1].reader()).into(),
             &work.input,
             &mut malformed,
         ),
@@ -202,8 +200,8 @@ fn direct_and_dispatched_walks_agree_on_materialized_edges() {
     kernels
         .axis::<Store, _, _>(
             &input,
-            Some(&domain),
-            Some(tables[1].reader()),
+            Some(&domain).into(),
+            Some(tables[1].reader()).into(),
             &work.input,
             &mut dispatched,
         )

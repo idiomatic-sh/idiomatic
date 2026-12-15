@@ -321,7 +321,13 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                     .store
                     .lazy_writer(&run.buffers.scratch, run.node, 0.into())?;
             let outcome = worker
-                .axis::<S, _, _>(source, domain.as_ref(), edge_rows, run.inputs, &mut out)
+                .axis::<S, _, _>(
+                    source,
+                    domain.as_ref().into(),
+                    edge_rows.into(),
+                    run.inputs,
+                    &mut out,
+                )
                 .run_axis(run.program, node, args);
             worker.finish_lazy(out, outcome)?
         };
