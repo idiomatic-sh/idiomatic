@@ -5,9 +5,18 @@ content = '''
 {% if scaffold | default(false) %}
 compile_error!("TM: import Case, CaseName, Expect, Word and run for the case table");
 
-type Input = compile_error!("TM: supply the case input type with operation, settings, output and arguments");
-type Value = compile_error!("TM: supply the expected value type");
-type Failure = compile_error!("TM: supply the composition failure type");
+use super::interface::{Output, Outcome, Settings, {{ part | pascal }}Arguments, {{ part | pascal }}CommandServicePort};
+
+struct Fixture<W> {
+    operation: W,
+    settings: Settings,
+    output: Output,
+    arguments: {{ part | pascal }}Arguments,
+}
+
+type Input = Fixture<compile_error!("TM: supply a replaceable {{ part | pascal }}UseCase")>;
+type Value = Outcome;
+type Failure = std::convert::Infallible;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
@@ -26,7 +35,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(input: Input) -> Result<Value, Failure> {
     let command = super::composition::build(input.operation, input.settings, input.output);
-    compile_error!("TM: run the command with input.arguments and return its observed answer")
+    Ok(command.run(input.arguments))
 }
 
 #[test]
