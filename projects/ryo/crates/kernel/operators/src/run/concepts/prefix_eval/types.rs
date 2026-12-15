@@ -1,6 +1,10 @@
 //! Scratch records used while seeding active matchers.
 use crate::compare::types::LiteralWord;
+use crate::prepare::concepts::prefix::types::{
+    PrefixDispatchOffset, PrefixMatcherId, SyntaxPrefixProgram,
+};
 use crate::run::types::NativeExtent;
+use crate::run::types::PrefixPassInput;
 use crate::run::types::TextCarriage;
 use crate::steps::types::RelationInput;
 use ryo_table::table::types::{Count, Position};
@@ -27,7 +31,7 @@ pub(super) struct SeededCounts {
 }
 
 /// Per-kind position slices and vocabulary metadata passed to `eval_kind_bucket`.
-pub(super) struct KindBucketSlice<'a> {
+pub(crate) struct KindBucketSlice<'a> {
     /// Interned dictionary word for the active kind.
     pub(super) kind_word: LiteralWord,
     /// Whether elements of this kind carry source text.
@@ -38,4 +42,37 @@ pub(super) struct KindBucketSlice<'a> {
     pub(super) own_ids: &'a [Position],
     /// All positions of this kind (host + embedded).
     pub(super) ids: &'a [Position],
+}
+
+/// Which matchers participate in a slice pass (`All` on own elements, `WholeOnly` on embedded tail).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ExtentScope {
+    /// Both `Own` and `Whole` matchers inspect elements in this slice.
+    All,
+    /// Only `Whole` matchers inspect embedded elements past `own_end`.
+    WholeOnly,
+}
+
+/// Borrowed view over a resolved kind-dispatch CSR table.
+pub(super) struct KindDispatchView<'a> {
+    /// CSR offsets indexed by `u16 KindBits`.
+    pub(super) offsets: &'a [PrefixDispatchOffset],
+    /// Flat CSR matcher entries.
+    pub(super) entries: &'a [PrefixMatcherId],
+}
+
+/// Immutable per-kind context shared across matchers during one fused slice scan.
+pub(super) struct KindSlice<'a> {
+    /// Syntax prefix program supplying matchers and predicates.
+    pub(super) program: &'a SyntaxPrefixProgram,
+    /// Source and vocabulary for this pass.
+    pub(super) input: &'a PrefixPassInput<'a>,
+    /// Dictionary word for the active kind.
+    pub(super) kind_word: LiteralWord,
+    /// Whether elements of the active kind carry text.
+    pub(super) carriage: TextCarriage,
+    /// Whether any active matcher on this kind inspects element text or base text.
+    pub(super) any_needs_text: Presence,
+    /// Whether any active matcher on this kind inspects raw source spans.
+    pub(super) any_needs_span: Presence,
 }
