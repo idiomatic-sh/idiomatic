@@ -1510,8 +1510,8 @@ let chain-contracts = select c.member as member,c.source as source,c.target as t
 let chain-contract-packages = select c.member as member,c.source as source,c.target as target,c.path as path,c.service as service,c.port as port,s.crate as package from chain-contracts as c join sources as s on c.path=s.path;
 let cursor-contracts = select d.path as path,d.port as port,d.member as member,d.name as name,d.definition as definition,d.target as target from direct-reader-members as d join primary-impls as p on d.path=p.path and d.port=p.port and d.service=p.service where p.target=concat("super::interface::",p.port);
 let cursor-choices = group-count(from=cursor-contracts,keys=["path","port","member","target"],count="n",distinct="definition");
-let cursor-unique = select c.path as path,c.port as port,c.member as member,c.name as name,c.target as target from cursor-contracts as c join cursor-choices as n on c.path=n.path and c.port=n.port and c.member=n.member and c.target=n.target where n.n=1;
-let cursor-assignments = select m.package as package,m.module as module,m.path as path,m.port as port,m.member as member,m.target as target,u.name as name from provider-modules as m join cursor-unique as u on m.path=u.path and m.port=u.port and m.member=u.member and m.target=u.target;
+let cursor-unique = select c.path as path,c.port as port,c.member as member,c.name as name,c.target as target,c.definition as definition from cursor-contracts as c join cursor-choices as n on c.path=n.path and c.port=n.port and c.member=n.member and c.target=n.target where n.n=1;
+let cursor-assignments = select m.package as package,m.module as module,m.path as path,m.port as port,m.member as member,m.target as target,u.name as name,u.definition as definition from provider-modules as m join cursor-unique as u on m.path=u.path and m.port=u.port and m.member=u.member and m.target=u.target;
 let chain-bounds = select c.member as member,c.path as path,c.service as service,c.port as port,c.package as package,m.target as target,m.name as lens,m.path as owner from chain-contract-packages as c join cursor-assignments as m on c.package=m.package and c.source=m.member where c.target=concat("crate::",m.module,"::interface::",m.port);
 let chain-steps = select o.id as id,c.package as package,c.member as member,c.target as target,c.lens as lens,c.owner as owner from chain-bounds as c join operations as o on c.path=o.path and c.service=o.service and c.port=o.port;
 let chain-results = select c.id as id,c.package as package,c.target as target,c.lens as lens,c.owner as owner from chain-steps as c join handle-productions as h on c.id=h.id where h.spelling=concat("Self::",c.member);
@@ -1580,12 +1580,16 @@ let stream-payloads = select d.path as path,d.port as port,d.member as member,t.
 let stream-associated = select d.path as path,d.port as port,d.member as member,d.item as item from stream-payloads as d join stream-bindings as b on d.arg=b.arg;
 let stream-elements = select d.path as path,d.port as port,d.member as member,m.definition as definition from stream-associated as d join declared-reader-members as m on d.path=m.path and d.port=m.port where d.item=concat("Self::",m.member);
 let stream-receivers = select c.id as id,c.file as file,c.method as method,m.path as path,m.definition as definition from stream-boundaries as c join stream-elements as m on c.path=m.path and c.port=m.port where c.spelling=concat("Self::",m.member);
-let stream-unique = antijoin(left=stream-receivers,right=ambiguous-inspections,left-on=["definition","method"],right-on=["definition","method"]);
-let stream-implementations = select c.id as id,c.file as file,c.method as method,m.path as path,m.service as service,m.port as port,m.target as target from stream-unique as c join reader-impl-ports as m on c.path=m.path and c.definition=m.definition;
-let stream-values = select c.id as id,c.file as file,c.target as target from stream-implementations as c join complete-values as v on c.path=v.path and c.service=v.service and c.port=v.port and c.method=v.method;
-let stream-proof = select v.id as id,v.file as file from stream-values as v join imports as i on v.file=i.file and v.target=i.target;
+let forwarded-members = select c.id as id,c.file as file,c.method as method,p.package as package,p.target as target,p.source as source from assigned-products as c join forwarding-members as p on c.impl=p.impl where c.spelling=concat("Self::",p.member);
+let forwarded-handles = select c.id as id,c.file as file,c.method as method,m.path as path,m.definition as definition from forwarded-members as c join cursor-assignments as m on c.package=m.package and c.source=m.member where c.target=concat("crate::",m.module,"::interface::",m.port);
+let completed-handles = antijoin(left=forwarded-handles,right=unfinished-operations,left-on=["id"],right-on=["id"]);
+let observed-members = union(left=stream-receivers,right=completed-handles);
+let resolved-handles = antijoin(left=observed-members,right=ambiguous-inspections,left-on=["definition","method"],right-on=["definition","method"]);
+let assigned-implementations = select c.id as id,c.file as file,c.method as method,m.path as path,m.service as service,m.port as port,m.target as target from resolved-handles as c join reader-impl-ports as m on c.path=m.path and c.definition=m.definition;
+let resolved-handle-values = select c.id as id,c.file as file,c.target as target from assigned-implementations as c join complete-values as v on c.path=v.path and c.service=v.service and c.port=v.port and c.method=v.method;
+let resolved-handle-proof = select v.id as id,v.file as file from resolved-handle-values as v join imports as i on v.file=i.file and v.target=i.target;
 let nested-proof = union(left=chain-proof,right=product-proof);
-let projection-proof = union(left=nested-proof,right=stream-proof);
+let projection-proof = union(left=nested-proof,right=resolved-handle-proof);
 let linked-proof = union(left=linked-pairs,right=projection-proof);
 let single-proof = union(left=previous-single-proof,right=linked-proof);
 let proven = union(left=single-proof,right=paired-proof);
@@ -10285,5 +10289,237 @@ fn check(service: &impl super::interface::ReadServicePort) {
     let expected = vec![5];
     let _ = service.all().map(|item| item.amount()).collect::<Vec<_>>(); assert_eq!(expected, vec![5]);
 }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "exact-forwarded-handle-checked"
+scenario = "Read an imported operation on the selected provider’s resolved concrete member."
+given.files.'src/access/interface.rs' = '''
+trait AccessServicePort { type Writer: domain::publish::interface::PublishServicePort; }
+'''
+given.files.'src/access/service.rs' = '''
+struct Writer(u32);
+impl super::interface::AccessServicePort for Writer { type Writer = Writer; }
+impl domain::publish::interface::PublishServicePort for Writer {}
+impl domain::issue::interface::IssueServicePort for Writer { fn take(&mut self) -> u32 { self.0 } }
+'''
+given.files.'src/access/service_test.rs' = '''
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::issue::interface::IssueServicePort) { assert_eq!(service.take(), 6); }
+'''
+given.files.'src/read/service.rs' = '''
+impl<P> domain::read::interface::ReadServicePort for ReadService<P> where P: crate::access::interface::AccessServicePort {
+    type Output = P::Writer;
+    fn open(&mut self) -> Self::Output { self.provider.open() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::issue::interface::IssueServicePort as _;
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::read::interface::ReadServicePort) { assert_eq!(service.open().take(), 6); }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "exact-forwarded-handle-other-member"
+scenario = "The owner must assign the exact forwarded member."
+given.files.'src/access/interface.rs' = '''
+trait AccessServicePort { type Writer: domain::publish::interface::PublishServicePort; }
+'''
+given.files.'src/access/service.rs' = '''
+struct Writer(u32);
+impl super::interface::AccessServicePort for Writer { type Writer = Writer; }
+impl domain::publish::interface::PublishServicePort for Writer {}
+impl domain::issue::interface::IssueServicePort for Writer { fn take(&mut self) -> u32 { self.0 } }
+'''
+given.files.'src/access/service_test.rs' = '''
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::issue::interface::IssueServicePort) { assert_eq!(service.take(), 6); }
+'''
+given.files.'src/read/service.rs' = '''
+impl<P> domain::read::interface::ReadServicePort for ReadService<P> where P: crate::access::interface::AccessServicePort {
+    type Output = P::Other;
+    fn open(&mut self) -> Self::Output { self.provider.open() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::issue::interface::IssueServicePort as _;
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::read::interface::ReadServicePort) { assert_eq!(service.open().take(), 6); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "exact-forwarded-handle-unrelated"
+scenario = "The inspected operation must belong to the declared implementation."
+given.files.'src/access/interface.rs' = '''
+trait AccessServicePort { type Writer: domain::publish::interface::PublishServicePort; }
+'''
+given.files.'src/access/service.rs' = '''
+struct Writer(u32);
+impl super::interface::AccessServicePort for Writer { type Writer = Other; }
+impl domain::publish::interface::PublishServicePort for Writer {}
+impl domain::issue::interface::IssueServicePort for Writer { fn take(&mut self) -> u32 { self.0 } }
+'''
+given.files.'src/access/service_test.rs' = '''
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::issue::interface::IssueServicePort) { assert_eq!(service.take(), 6); }
+'''
+given.files.'src/read/service.rs' = '''
+impl<P> domain::read::interface::ReadServicePort for ReadService<P> where P: crate::access::interface::AccessServicePort {
+    type Output = P::Writer;
+    fn open(&mut self) -> Self::Output { self.provider.open() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::issue::interface::IssueServicePort as _;
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::read::interface::ReadServicePort) { assert_eq!(service.open().take(), 6); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "exact-forwarded-handle-import"
+scenario = "An import with the same leaf name cannot establish the called method."
+given.files.'src/access/interface.rs' = '''
+trait AccessServicePort { type Writer: domain::publish::interface::PublishServicePort; }
+'''
+given.files.'src/access/service.rs' = '''
+struct Writer(u32);
+impl super::interface::AccessServicePort for Writer { type Writer = Writer; }
+impl domain::publish::interface::PublishServicePort for Writer {}
+impl domain::issue::interface::IssueServicePort for Writer { fn take(&mut self) -> u32 { self.0 } }
+'''
+given.files.'src/access/service_test.rs' = '''
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::issue::interface::IssueServicePort) { assert_eq!(service.take(), 6); }
+'''
+given.files.'src/read/service.rs' = '''
+impl<P> domain::read::interface::ReadServicePort for ReadService<P> where P: crate::access::interface::AccessServicePort {
+    type Output = P::Writer;
+    fn open(&mut self) -> Self::Output { self.provider.open() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use other::issue::interface::IssueServicePort as _;
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::read::interface::ReadServicePort) { assert_eq!(service.open().take(), 6); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "exact-forwarded-handle-missing"
+scenario = "A missing destination cannot prove the operation."
+given.files.'src/access/interface.rs' = '''
+trait AccessServicePort { type Writer: domain::publish::interface::PublishServicePort; }
+'''
+given.files.'src/access/service.rs' = '''
+struct Writer(u32);
+impl super::interface::AccessServicePort for Writer { type Writer = Writer; }
+impl domain::publish::interface::PublishServicePort for Writer {}
+impl domain::issue::interface::IssueServicePort for Writer { fn take(&mut self) -> u32 { self.0 } }
+'''
+given.files.'src/access/service_test.rs' = '''
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::issue::interface::IssueServicePort) { assert_eq!(service.take(), 6); }
+'''
+given.files.'src/read/service.rs' = '''
+impl<P> domain::read::interface::ReadServicePort for ReadService<P> where P: crate::access::interface::AccessServicePort {
+    type Output = P::Writer;
+    fn open(&mut self) -> Self::Output { self.provider.open() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::issue::interface::IssueServicePort as _;
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::read::interface::ReadServicePort) { let _ = service.open().take(); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "exact-forwarded-handle-circular"
+scenario = "Expected output cannot come from the supplied implementation."
+given.files.'src/access/interface.rs' = '''
+trait AccessServicePort { type Writer: domain::publish::interface::PublishServicePort; }
+'''
+given.files.'src/access/service.rs' = '''
+struct Writer(u32);
+impl super::interface::AccessServicePort for Writer { type Writer = Writer; }
+impl domain::publish::interface::PublishServicePort for Writer {}
+impl domain::issue::interface::IssueServicePort for Writer { fn take(&mut self) -> u32 { self.0 } }
+'''
+given.files.'src/access/service_test.rs' = '''
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::issue::interface::IssueServicePort) { assert_eq!(service.take(), 6); }
+'''
+given.files.'src/read/service.rs' = '''
+impl<P> domain::read::interface::ReadServicePort for ReadService<P> where P: crate::access::interface::AccessServicePort {
+    type Output = P::Writer;
+    fn open(&mut self) -> Self::Output { self.provider.open() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::issue::interface::IssueServicePort as _;
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::read::interface::ReadServicePort) { assert_eq!(service.open().take(), service.open().take()); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "exact-forwarded-handle-stub"
+scenario = "Do not count a placeholder method emitted by the provider."
+given.files.'src/access/interface.rs' = '''
+trait AccessServicePort { type Writer: domain::publish::interface::PublishServicePort; }
+'''
+given.files.'src/access/service.rs' = '''
+struct Writer(u32);
+impl super::interface::AccessServicePort for Writer { type Writer = Writer; }
+impl domain::publish::interface::PublishServicePort for Writer {}
+impl domain::issue::interface::IssueServicePort for Writer { fn take(&mut self) -> u32 { todo!() } }
+'''
+given.files.'src/access/service_test.rs' = '''
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::issue::interface::IssueServicePort) { assert_eq!(service.take(), 6); }
+'''
+given.files.'src/read/service.rs' = '''
+impl<P> domain::read::interface::ReadServicePort for ReadService<P> where P: crate::access::interface::AccessServicePort {
+    type Output = P::Writer;
+    fn open(&mut self) -> Self::Output { self.provider.open() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::issue::interface::IssueServicePort as _;
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::read::interface::ReadServicePort) { assert_eq!(service.open().take(), 6); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "exact-forwarded-handle-other-contract"
+scenario = "Same-named providers in different modules are not interchangeable."
+given.files.'src/access/interface.rs' = '''
+trait AccessServicePort { type Writer: domain::publish::interface::PublishServicePort; }
+'''
+given.files.'src/access/service.rs' = '''
+struct Writer(u32);
+impl super::interface::AccessServicePort for Writer { type Writer = Writer; }
+impl domain::publish::interface::PublishServicePort for Writer {}
+impl domain::issue::interface::IssueServicePort for Writer { fn take(&mut self) -> u32 { self.0 } }
+'''
+given.files.'src/access/service_test.rs' = '''
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::issue::interface::IssueServicePort) { assert_eq!(service.take(), 6); }
+'''
+given.files.'src/read/service.rs' = '''
+impl<P> domain::read::interface::ReadServicePort for ReadService<P> where P: crate::shadow::interface::AccessServicePort {
+    type Output = P::Writer;
+    fn open(&mut self) -> Self::Output { self.provider.open() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::issue::interface::IssueServicePort as _;
+#[test] fn run() { check(&mut super::factory::new(kit)); }
+fn check(service: &mut impl domain::read::interface::ReadServicePort) { assert_eq!(service.open().take(), 6); }
 '''
 then.findings = [{ path = "src/read/service.rs" }]
