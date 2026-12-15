@@ -415,7 +415,7 @@ let dependencies = ryo_language::ProjectDependencies {
     files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit.clone())),
     context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit.clone())),
 };
-let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
+let dictionaries = ryo_symbols::factory::new(kit.clone());
 let connection = ryo_python::factory::new(
     kit, dependencies, dictionaries, &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     Settings::new(PythonTargetVersion::Py37),
@@ -445,7 +445,7 @@ The ordinary policy creates a connection with the checked walk’s instruments. 
 pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
     let kit = QuietKit;
     let dependencies = compile_error!("TM: bind the worker dependencies to the test kit");
-    let dictionaries = ryo_language::DictionaryFactory::new(kit);
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
     crate::factory::new(kit, dependencies, dictionaries, &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService))
 }
 ```
@@ -548,10 +548,12 @@ The operation drops before scratch resets on both success and failure. Adding a 
 
 Go and Rust write directly to the bound tree. Rust refuses a second read on that writer. TypeScript binds a host-selected dialect to the current reader so a later file cannot inherit it through scratch. A native script takes its dialect from the path. Python additionally lends its parsed module to the visitor. Its reader publishes the tree once and closes the parser measurement when the reader drops. No syntax tree copy crosses that boundary.
 
+The CLI and SDK select the dictionary service in their composition roots. Production providers accept that service through the language contract. Provider fixtures enable the language crate’s `testing` feature in development dependencies to bind the same service without a runtime dependency on the symbols crate.
+
 For typed registration, supply the edge’s own `LanguageRegistration` implementation. It receives the validated `NumberedWalk` and project engine before conversion to a connection. The two calls below illustrate independent choices of inputs.
 
 ```rust
-let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
+let dictionaries = ryo_symbols::factory::new(kit.clone());
 let direct = ryo_grove::factory::new(
     kit, direct_dependencies, dictionaries, &mut OrdinaryRegistration(ryo_language::SymbolTableService),
 )?;
