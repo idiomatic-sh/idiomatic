@@ -536,5 +536,5 @@ impl AsRef<str> for RegexReason {
 }
 
 /// The standard scalar selection preserves every authored function.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct FunctionItems;
