@@ -27,6 +27,12 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Standard hash protocol on 9c94d3c76.** TM classified the accumulator Rust supplies to a hash implementation as an injected collaborator. The shared Rust rule now resolves the implemented trait, method and accumulator bound. The focused test failed before the correction and passed afterward. Custom implementations, unrelated methods and additional collaborators still fail. The change propagates through the Rust and workspace specs.
+
+The integrated scan removed precisely nine findings across table interface (5), RyoQL (2), operators (1) and relations (1). All nine locations were standard hash methods. No new findings or changed suppressions. All 395 definitions passed. The table below reflects this scan. Production code is unchanged.
+
+[The consumer pin update](https://github.com/idiomatic-sh/idiomatic/pull/1020) is published. The symbols, table and store migrations remain local. Publish each verified migration with the required consumer updates. Keep the store’s independent pool behind its own adapter contract so callers can choose the pool without naming its implementation.
+
 **Release verification on 3020ad6da.** [Ryo 0.2.3](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-ryo-v0.2.3) and [TM 0.1.8](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.8) shipped. Both installed Linux ARM64 archives matched the release checksums and GitHub digests. All nine TM manifests now require 0.1.8. The [feedback log](TASTEMAKER.md) has six verified tool fixes and 68 verified asset fixes. Requested improvements remain separate.
 
 | Check | Verified result |
@@ -36,7 +42,7 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 | Local Ryo baseline | 9,986 findings and 30 suppressions across 24 crates. No changes by path, rule, message or multiplicity from #1017. The new checker is verified. Ryo still fails the architecture gate. |
 | Focused checks | Repeating all 24 isolated scans on 0.1.8 again lost 417 entries and added 1,676. Only symbols and the table interface matched exactly. Their combined scan also matched all 210 target findings. Disconnecting a test, restoring it, removing its file and restoring it again gave identical warm and fresh results. Only use a reduced workspace after comparing its results with the full scan. |
 | Remote Ryo checks | [#1016](https://github.com/idiomatic-sh/idiomatic/actions/runs/49456484508/job/152242813164), [#1017](https://github.com/idiomatic-sh/idiomatic/actions/runs/49457081805/job/152244837910) and [#1018](https://github.com/idiomatic-sh/idiomatic/actions/runs/49465589647/job/152273222416) failed TM and public API checks. Timing flagged 6, 29 and 17 measurements respectively across 1,596 captures in each run. Keep these distinct from the green tool release checks. |
-| Next | Migrate symbols and the table interface independently. Coordinate the store adapter with the table interface. Keep performance tuning paused. Remote CI on this pin update is pending. |
+| Next | Migrate symbols and the table interface independently. Coordinate the store adapter with the table interface. Keep performance tuning paused. Track remote results on [#1020](https://github.com/idiomatic-sh/idiomatic/pull/1020). |
 
 **Provisional local checks on c8167cef2 with TM 0.1.7.** For each of the 24 crates, copy its files, workspace metadata, member manifests, locks, definitions and proof fixtures to a disposable Git repository. Compare only that crate's findings and suppressions to the full report by path, rule, message and multiplicity. Across the 24 separate scans, 417 entries disappeared and 1,676 appeared when other crate sources were absent. Among the 22 mismatches, TypeScript lost two and gained two while keeping the same total of 328.
 
@@ -78,12 +84,12 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Adapters | `kernel/table/adapters/store` | 373 | 0 |
 | Edges | `edges/sdk` | 599 | 3 |
 | Edges | `edges/cli` | 352 | 2 |
-| Kernel | `kernel/operators` | 1,956 | 5 |
+| Kernel | `kernel/operators` | 1,955 | 5 |
 | Kernel | `kernel/plan` | 590 | 0 |
-| Kernel | `kernel/ryoql` | 315 | 0 |
+| Kernel | `kernel/ryoql` | 313 | 0 |
 | Kernel | `kernel/programs` | 167 | 0 |
-| Kernel | `kernel/relations` | 165 | 0 |
-| Kernel | `kernel/table/interface` | 129 | 0 |
+| Kernel | `kernel/relations` | 164 | 0 |
+| Kernel | `kernel/table/interface` | 124 | 0 |
 | Kernel | `kernel/tree` | 110 | 0 |
 | Kernel | `kernel/symbols` | 81 | 0 |
 | Providers | `languages/adapters/python` | 1,044 | 0 |
@@ -97,7 +103,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/json` | 19 | 0 |
 | Workflows | `workflows/query` | 524 | 1 |
 | Workflows | `workflows/validate` | 36 | 0 |
-| **Total** | **24 crates with remaining work** | **9,986** | **30** |
+| **Total** | **24 crates with remaining work** | **9,977** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 

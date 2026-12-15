@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 68 | 0 |
+| [Asset bugs](#asset-bugs) | 69 | 0 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [x] **Standard hash accumulators were treated as injected services** · The Rust rule now distinguishes the standard hash trait and its per-call hasher from similarly named methods or bounds. Tested renamed imports, absolute paths, local traits and generic owners. A full scan removed eight findings in `hash` and one in `hash_slice` across four crates. No other findings or suppressions changed.
 - [x] **An isolated port accepted a fake test using a different port’s checker** · Verified locally. The reusable port now selects the fake and test by placement and applies the existing contract rule. Real examples from all 11 workflow ports passed. Replacing the checker or the entire test failed in 22 controls. In a generated workflow with two ports, changing just the checker owner produced one diagnostic on the affected fake.
 - [x] **An unrelated type could replace the provider factory test** · Verified locally. The template requires the success test. The owning language spec applies the case table and runner checks. Removing either rule breaks the native missing-table scenario. Eight existing root test files passed in isolation. Python still needs the shared runner and cases.
 - [x] **The provider test support tree could lose its relation registry and expectation types** · Verified locally. The support root must register its generated modules. Removing Reading, the relation fixture or its registry fails. A generated unit and integration pair read the same filled expectation and rejected an edited span.
