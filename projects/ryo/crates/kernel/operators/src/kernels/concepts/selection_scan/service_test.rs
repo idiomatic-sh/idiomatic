@@ -58,16 +58,24 @@ fn projects_the_bound_source_in_encounter_order() {
     check(service, spec);
     assert_eq!(writer.finish().rows_as_words(), [[8], [2], [8]]);
     let empty = TestTable::from_rows(&shape, &[]);
-    let readers = [empty.reader()];
-    let mut writer = TestWriter::new(&shape);
-    let scratch = SelectScratch {
+    let empty_readers = [empty.reader()];
+    let mut empty_writer = TestWriter::new(&shape);
+    let empty_scratch = SelectScratch {
         seen: &mut state.projected,
         answers: &mut state.answers,
     };
-    let service = worker.selection(&readers, &mut work.context, &mut writer, scratch);
-    assert_eq!(service.empty_input(), Some(0.into()));
-    assert_eq!(service.select_rows(spec), Ok(()));
-    assert!(writer.finish().rows_as_words().is_empty());
+    let empty_scan = worker.selection(
+        &empty_readers,
+        &mut work.context,
+        &mut empty_writer,
+        empty_scratch,
+    );
+    assert_eq!(empty_scan.empty_input(), Some(0.into()));
+    assert_eq!(empty_scan.select_rows(spec), Ok(()));
+    assert_eq!(
+        empty_writer.finish().rows_as_words(),
+        Vec::<Vec<u64>>::new()
+    );
     let snapshot = kit.snapshot().expect("scan closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::selection_scan::service::scan"];
     assert_eq!(point.calls, 1);
