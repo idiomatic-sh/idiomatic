@@ -1,5 +1,5 @@
 description = "A public function's parameters and return type name no `Arc`, `Mutex` or `RwLock`, at any depth of a generic, except an opaque shared-path transfer constructor (`service.rs` transferring `::std::sync::Arc<::std::path::Path>` directly into an opaque private-field wrapper in sibling `types.rs` with no `Deref` exposure)."
-why = "How a value is shared across threads is the owner's decision, and a signature that says `Arc<Mutex<State>>` makes it every caller's: they must hold an `Arc`, lock a `Mutex`, and can no longer be changed to another way of sharing without breaking each of them. The public surface speaks in the values and ports the domain names; the owner of a value wraps it where it is built. Found from the parameter list and the return type of every function declared `pub` (not `pub(crate)`) and of every function of a `pub` trait: a type whose last path segment is `Arc`, `Mutex` or `RwLock`, directly or as an argument of a generic. Allowed: an `Arc<dyn Port>` (how a use case receives ports), and a direct transfer constructor in `service.rs` that wraps `::std::sync::Arc<::std::path::Path>` into a sibling `types.rs` opaque private-field wrapper without exposing `Arc` via `Deref`."
+why = "How a value is shared across threads is the owner's decision, and a signature that says `Arc<Mutex<State>>` makes it every caller's: they must hold an `Arc`, lock a `Mutex`, and can no longer be changed to another way of sharing without breaking each of them. The public surface speaks in the values and ports the domain names; the owner of a value wraps it where it is built. Found from the parameter list and the return type of every function declared `pub` (not `pub(crate)`) and of every function of a `pub` trait: a type whose last path segment is `Arc`, `Mutex` or `RwLock`, directly or as an argument of a generic. Allowed: an `Arc<dyn Port>` (how a use case receives ports), and a direct transfer constructor in `service.rs` that wraps `::std::sync::Arc<::std::path::Path>` into a sibling `types.rs` opaque private-field wrapper without exposing `Arc` via `Deref`. Direct names require unconditional, top-level imports of the standard pointer and path in both files and unaliased imports of the sibling wrapper and storage in the constructor."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -52,6 +52,15 @@ let roots = select * from tree-nodes where kind = "source-file";
 let top = select r.child as id from roots as l join "syntax-child" as r on l.id = r.parent;
 let top-items = select l.id as id, l.file as file, l.span as span, l.kind as kind from tree-nodes as l join top as r on l.id = r.id;
 
+let header-uses = select id, file, span from top-items where kind="use" and glob_any(file,"{**/service.rs,service.rs,**/types.rs,types.rs}");
+let pointer-imports = source-matches(from=header-uses, span="span", pattern="\A\s*use\s+::std::sync::Arc\s*;\s*\z", output="pointer");
+let path-imports = source-matches(from=header-uses, span="span", pattern="\A\s*use\s+::std::path::Path\s*;\s*\z", output="path");
+let paths-in-scope = select p.file as file from pointer-imports as p join path-imports as h on p.file=h.file;
+let sibling-uses = source-matches(from=header-uses, span="span", pattern="\A\s*use\s+super::types::", output="sibling");
+let imported-types = select occurrence as id,binding,target from "static-import";
+let sibling-leaves = axis(from=sibling-uses,relation="syntax-child",direction=descendant,domain=imported-types);
+let siblings = select s.file as file,i.binding as name from sibling-leaves as s join imported-types as i on s.related=i.id where i.target=concat("super::types::",i.binding);
+
 let service-fns-raw = select id, file, span from "syntax-tree" where kind = "fn" and text = "" and glob_any(file, "{**/service.rs,service.rs}");
 let service-fns-top = select l.id as id, l.file as file, l.span as span from service-fns-raw as l join top as r on l.id = r.id;
 let signatures-m1 = source-matches(from=service-fns-raw, span="span", pattern="(?:\A|\n)\s*pub\s+fn\s+(?P<name>[A-Za-z_][A-Za-z_0-9]*)\s*\(\s*(?P<input>[A-Za-z_][A-Za-z_0-9]*)\s*:\s*::std::sync::Arc\s*<\s*::std::path::Path\s*>\s*\)\s*->\s*super::types::(?P<output>[A-Za-z_][A-Za-z_0-9]*)\s*\{\s*super::types::(?P<ret>[A-Za-z_][A-Za-z_0-9]*)::from\(\s*super::types::(?P<carrier>[A-Za-z_][A-Za-z_0-9]*)\(\s*(?P<moved>[A-Za-z_][A-Za-z_0-9]*)\s*\)\s*\)\s*\}\s*\z", output="sig_s1", capture="input", capture-output="sig_c1", capture-text-output="input");
@@ -60,8 +69,20 @@ let signatures-m3 = source-matches(from=signatures-m2, span="span", pattern="(?:
 let signatures-m4 = source-matches(from=signatures-m3, span="span", pattern="(?:\A|\n)\s*pub\s+fn\s+(?P<name>[A-Za-z_][A-Za-z_0-9]*)\s*\(\s*(?P<input>[A-Za-z_][A-Za-z_0-9]*)\s*:\s*::std::sync::Arc\s*<\s*::std::path::Path\s*>\s*\)\s*->\s*super::types::(?P<output>[A-Za-z_][A-Za-z_0-9]*)\s*\{\s*super::types::(?P<ret>[A-Za-z_][A-Za-z_0-9]*)::from\(\s*super::types::(?P<carrier>[A-Za-z_][A-Za-z_0-9]*)\(\s*(?P<moved>[A-Za-z_][A-Za-z_0-9]*)\s*\)\s*\)\s*\}\s*\z", output="sig_s4", capture="carrier", capture-output="sig_c4", capture-text-output="carrier");
 let signatures-raw = source-matches(from=signatures-m4, span="span", pattern="(?:\A|\n)\s*pub\s+fn\s+(?P<name>[A-Za-z_][A-Za-z_0-9]*)\s*\(\s*(?P<input>[A-Za-z_][A-Za-z_0-9]*)\s*:\s*::std::sync::Arc\s*<\s*::std::path::Path\s*>\s*\)\s*->\s*super::types::(?P<output>[A-Za-z_][A-Za-z_0-9]*)\s*\{\s*super::types::(?P<ret>[A-Za-z_][A-Za-z_0-9]*)::from\(\s*super::types::(?P<carrier>[A-Za-z_][A-Za-z_0-9]*)\(\s*(?P<moved>[A-Za-z_][A-Za-z_0-9]*)\s*\)\s*\)\s*\}\s*\z", output="signature_span", capture="moved", capture-output="sig_c5", capture-text-output="moved");
 let signatures-top = select l.id as id, l.file as file, l.output as output, l.ret as ret, l.carrier as carrier, l.moved as moved, l.input as input from signatures-raw as l join service-fns-top as r on l.id = r.id;
+let named-m1 = source-matches(from=service-fns-top, span="span", pattern="(?:\A|\n)\s*pub\s+fn\s+(?P<name>[A-Za-z_][A-Za-z_0-9]*)\s*\(\s*(?P<input>[A-Za-z_][A-Za-z_0-9]*)\s*:\s*Arc\s*<\s*Path\s*>\s*\)\s*->\s*(?P<output>[A-Za-z_][A-Za-z_0-9]*)\s*\{\s*(?P<ret>[A-Za-z_][A-Za-z_0-9]*)::from\(\s*(?P<carrier>[A-Za-z_][A-Za-z_0-9]*)\(\s*(?P<moved>[A-Za-z_][A-Za-z_0-9]*)\s*\)\s*\)\s*\}\s*\z", output="sig_s1", capture="input", capture-output="sig_c1", capture-text-output="input");
+let named-m2 = source-matches(from=named-m1, span="span", pattern="(?:\A|\n)\s*pub\s+fn\s+(?P<name>[A-Za-z_][A-Za-z_0-9]*)\s*\(\s*(?P<input>[A-Za-z_][A-Za-z_0-9]*)\s*:\s*Arc\s*<\s*Path\s*>\s*\)\s*->\s*(?P<output>[A-Za-z_][A-Za-z_0-9]*)\s*\{\s*(?P<ret>[A-Za-z_][A-Za-z_0-9]*)::from\(\s*(?P<carrier>[A-Za-z_][A-Za-z_0-9]*)\(\s*(?P<moved>[A-Za-z_][A-Za-z_0-9]*)\s*\)\s*\)\s*\}\s*\z", output="sig_s2", capture="output", capture-output="sig_c2", capture-text-output="output");
+let named-m3 = source-matches(from=named-m2, span="span", pattern="(?:\A|\n)\s*pub\s+fn\s+(?P<name>[A-Za-z_][A-Za-z_0-9]*)\s*\(\s*(?P<input>[A-Za-z_][A-Za-z_0-9]*)\s*:\s*Arc\s*<\s*Path\s*>\s*\)\s*->\s*(?P<output>[A-Za-z_][A-Za-z_0-9]*)\s*\{\s*(?P<ret>[A-Za-z_][A-Za-z_0-9]*)::from\(\s*(?P<carrier>[A-Za-z_][A-Za-z_0-9]*)\(\s*(?P<moved>[A-Za-z_][A-Za-z_0-9]*)\s*\)\s*\)\s*\}\s*\z", output="sig_s3", capture="ret", capture-output="sig_c3", capture-text-output="ret");
+let named-m4 = source-matches(from=named-m3, span="span", pattern="(?:\A|\n)\s*pub\s+fn\s+(?P<name>[A-Za-z_][A-Za-z_0-9]*)\s*\(\s*(?P<input>[A-Za-z_][A-Za-z_0-9]*)\s*:\s*Arc\s*<\s*Path\s*>\s*\)\s*->\s*(?P<output>[A-Za-z_][A-Za-z_0-9]*)\s*\{\s*(?P<ret>[A-Za-z_][A-Za-z_0-9]*)::from\(\s*(?P<carrier>[A-Za-z_][A-Za-z_0-9]*)\(\s*(?P<moved>[A-Za-z_][A-Za-z_0-9]*)\s*\)\s*\)\s*\}\s*\z", output="sig_s4", capture="carrier", capture-output="sig_c4", capture-text-output="carrier");
+let named-raw = source-matches(from=named-m4, span="span", pattern="(?:\A|\n)\s*pub\s+fn\s+(?P<name>[A-Za-z_][A-Za-z_0-9]*)\s*\(\s*(?P<input>[A-Za-z_][A-Za-z_0-9]*)\s*:\s*Arc\s*<\s*Path\s*>\s*\)\s*->\s*(?P<output>[A-Za-z_][A-Za-z_0-9]*)\s*\{\s*(?P<ret>[A-Za-z_][A-Za-z_0-9]*)::from\(\s*(?P<carrier>[A-Za-z_][A-Za-z_0-9]*)\(\s*(?P<moved>[A-Za-z_][A-Za-z_0-9]*)\s*\)\s*\)\s*\}\s*\z", output="signature_span", capture="moved", capture-output="sig_c5", capture-text-output="moved");
+let named-top = select l.id as id, l.file as file, l.output as output, l.ret as ret, l.carrier as carrier, l.moved as moved, l.input as input from named-raw as l join service-fns-top as r on l.id = r.id;
+let named-output = select n.id as id,n.file as file,n.output as output,n.carrier as carrier from named-top as n join siblings as w on n.file=w.file and n.output=w.name where n.output=n.ret and n.input=n.moved;
+let named-storage = select n.id as id,n.file as file,n.output as output,n.carrier as carrier from named-output as n join siblings as c on n.file=c.file and n.carrier=c.name;
+let named-paths = select n.id as id,n.file as file,n.output as output,n.carrier as carrier from named-storage as n join paths-in-scope as p on n.file=p.file;
+let named-dirs = capture(from=named-paths,path="file",pattern="{*dir}/service.rs",captures=["dir"]);
+let named-transfers = select id,dir,output as wrapper,carrier as storage from named-dirs;
 let signatures-dirs = capture(from=signatures-top, path="file", pattern="{*dir}/service.rs", captures=["dir"]);
-let transfers = select id, dir, output as wrapper, carrier as storage from signatures-dirs where output = ret and moved = input;
+let absolute-transfers = select id, dir, output as wrapper, carrier as storage from signatures-dirs where output = ret and moved = input;
+let transfers = union(left=absolute-transfers,right=named-transfers);
 let transfer-dirs = project(from=transfers, columns=["dir"]);
 
 let type-structs-raw = select id, file, span from "syntax-tree" where kind = "struct" and text = "" and glob_any(file, "{**/types.rs,types.rs}");
@@ -69,8 +90,11 @@ let type-structs-top = select l.id as id, l.file as file, l.span as span from ty
 let wrappers-m1 = source-matches(from=type-structs-raw, span="span", pattern="(?:\A|\n)\s*pub\s+struct\s+(?P<w>[A-Za-z_][A-Za-z_0-9]*)\s*\(\s*(?P<s>[A-Za-z_][A-Za-z_0-9]*)\s*\)\s*;\s*\z", output="wrap_s1", capture="w", capture-output="wrap_c1", capture-text-output="wrapper");
 let wrappers-raw = source-matches(from=wrappers-m1, span="span", pattern="(?:\A|\n)\s*pub\s+struct\s+(?P<w>[A-Za-z_][A-Za-z_0-9]*)\s*\(\s*(?P<s>[A-Za-z_][A-Za-z_0-9]*)\s*\)\s*;\s*\z", output="wrapper_span", capture="s", capture-output="wrap_c2", capture-text-output="storage");
 let carriers-raw = source-matches(from=type-structs-raw, span="span", pattern="(?:\A|\n)\s*pub\(super\)\s+struct\s+(?P<s>[A-Za-z_][A-Za-z_0-9]*)\s*\(\s*pub\s+::std::sync::Arc\s*<\s*::std::path::Path\s*>\s*\)\s*;\s*\z", output="storage_span", capture="s", capture-output="car_c1", capture-text-output="storage");
+let imported-carriers = source-matches(from=type-structs-top, span="span", pattern="(?:\A|\n)\s*pub\(super\)\s+struct\s+(?P<s>[A-Za-z_][A-Za-z_0-9]*)\s*\(\s*pub\s+Arc\s*<\s*Path\s*>\s*\)\s*;\s*\z", output="storage_span", capture="s", capture-output="car_c1", capture-text-output="storage");
 let wrappers-top = select l.id as id, l.file as file, l.wrapper as wrapper, l.storage as storage from wrappers-raw as l join type-structs-top as r on l.id = r.id;
-let carriers-top = select l.id as id, l.file as file, l.storage as storage from carriers-raw as l join type-structs-top as r on l.id = r.id;
+let direct-carriers = select c.id as id,c.file as file,c.storage as storage from imported-carriers as c join paths-in-scope as p on c.file=p.file;
+let explicit-carriers = select l.id as id, l.file as file, l.storage as storage from carriers-raw as l join type-structs-top as r on l.id = r.id;
+let carriers-top = union(left=explicit-carriers,right=direct-carriers);
 let wrappers-dirs = capture(from=wrappers-top, path="file", pattern="{*dir}/types.rs", captures=["dir"]);
 let carriers-dirs = capture(from=carriers-top, path="file", pattern="{*dir}/types.rs", captures=["dir"]);
 let sealed = select l.dir as dir, l.wrapper as wrapper, l.storage as storage from wrappers-dirs as l join carriers-dirs as r on l.dir = r.dir and l.storage = r.storage;
@@ -93,7 +117,27 @@ let owner-impls = select l.id as id, l.file as file, l.span as span, l.dir as di
 let owner-references = axis(from=owner-impls, relation="syntax-child", direction=descendant, domain=path-types);
 let reference-nodes = select l.id as source, l.related as id from owner-references as l;
 let names-by-impl = axis(from=reference-nodes, relation="syntax-child", direction=descendant, domain=idents);
-let reference-names = select l.source as site, r.text as name from names-by-impl as l join idents as r on l.related = r.id;
+let reference-words = select l.source as site, r.text as name from names-by-impl as l join idents as r on l.related = r.id;
+let owner-files = select file from owner-impls;
+let renamed-inputs = select f.file as file,i.occurrence as id,i.binding as binding,i.target as target from owner-files as f join "static-import" as i on f.file=i.file where i.binding!="_" and starts_with(i.target,"super::types::");
+let canonical-inputs = replace(from=renamed-inputs,text="target",pattern="^.*::",replacement="",output="name");
+let declared-aliases = select n.id as id,n.file as file,d.name as binding from top-items as n join "defines" as d on n.id=d.id where n.kind="type-alias";
+let alias-declarations = select a.id as id,a.file as file,a.binding as binding from declared-aliases as a join owner-files as f on a.file=f.file;
+let alias-paths = axis(from=alias-declarations,relation="syntax-child",direction=descendant,domain=path-types);
+let alias-names = select a.related as id,a.id as declaration,a.file as file,a.binding as binding from alias-paths as a;
+let alias-identifiers = axis(from=alias-names,relation="syntax-child",direction=descendant,domain=idents);
+let aliases = select a.declaration as id,a.file as file,a.binding as binding,i.text as name from alias-identifiers as a join idents as i on a.related=i.id;
+let import-bindings = select id,file,binding,name from canonical-inputs where name!=binding;
+let alias-bindings = union(left=aliases,right=import-bindings);
+let alias-links = select l.id as src,r.id as dst from alias-bindings as l join alias-bindings as r on l.file=r.file and l.name=r.binding;
+let alias-chain = closure(edges=alias-links,source="src",destination="dst");
+let indirect-names = select c.src as id,b.name as name from alias-chain as c join alias-bindings as b on c.dst=b.id;
+let direct-names = select id,name from alias-bindings;
+let alias-targets = union(left=direct-names,right=indirect-names);
+let used-names = select i.id as site,i.file as file,r.name as name from owner-impls as i join reference-words as r on i.id=r.site;
+let used-aliases = select u.site as site,a.id as id from used-names as u join alias-bindings as a on u.file=a.file and u.name=a.binding;
+let aliased-words = select i.site as site,b.name as name from used-aliases as i join alias-targets as b on i.id=b.id;
+let reference-names = union(left=reference-words,right=aliased-words);
 let impl-sealed = select l.id as site, l.dir as dir, r.wrapper as wrapper, r.storage as storage from owner-impls as l join sealed as r on l.dir = r.dir;
 let touching = select l.site as id, l.dir as dir, l.wrapper as wrapper, l.storage as storage from impl-sealed as l join reference-names as r on l.site = r.site and l.wrapper = r.name;
 let rep-impls = union(left=wraps-direct, right=borrows-direct);
@@ -304,3 +348,325 @@ impl From<Store> for Saved { fn from(v: Store) -> Self { Self(v) } }
 impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
 '''
 then.findings = [{ path = "src/holder/service.rs", line = 1 }]
+
+[[scenarios]]
+id = 'imported-path'
+scenario = 'Check direct names with verified imports and an opaque representation.'
+given.files.'src/lib.rs' = 'pub mod holder;'
+given.files.'src/holder.rs' = 'pub mod service; mod types;'
+given.files.'src/holder/service.rs' = '''
+use super::types::{Saved, Store};
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub fn retain(path: Arc<Path>) -> Saved { Saved::from(Store(path)) }
+'''
+given.files.'src/holder/types.rs' = '''
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub struct Saved(Store);
+pub(super) struct Store(pub Arc<Path>);
+impl From<Store> for Saved { fn from(value: Store) -> Self { Self(value) } }
+impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
+'''
+then.findings = []
+
+[[scenarios]]
+id = 'imported-pointer-impostor'
+scenario = 'The pointer must be the standard Arc.'
+given.files.'src/lib.rs' = 'pub mod holder;'
+given.files.'src/holder.rs' = 'pub mod service; mod types;'
+given.files.'src/holder/service.rs' = '''
+use super::types::{Saved, Store};
+use ::std::path::Path;
+use foreign::Arc;
+pub fn retain(path: Arc<Path>) -> Saved { Saved::from(Store(path)) }
+'''
+given.files.'src/holder/types.rs' = '''
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub struct Saved(Store);
+pub(super) struct Store(pub Arc<Path>);
+impl From<Store> for Saved { fn from(value: Store) -> Self { Self(value) } }
+impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
+'''
+then.findings = [{ path = "src/holder/service.rs", line = 4 }]
+
+[[scenarios]]
+id = 'imported-other-path'
+scenario = 'The storage cannot substitute a namesake path.'
+given.files.'src/lib.rs' = 'pub mod holder;'
+given.files.'src/holder.rs' = 'pub mod service; mod types;'
+given.files.'src/holder/service.rs' = '''
+use super::types::{Saved, Store};
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub fn retain(path: Arc<Path>) -> Saved { Saved::from(Store(path)) }
+'''
+given.files.'src/holder/types.rs' = '''
+use foreign::Path;
+use ::std::sync::Arc;
+pub struct Saved(Store);
+pub(super) struct Store(pub Arc<Path>);
+impl From<Store> for Saved { fn from(value: Store) -> Self { Self(value) } }
+impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
+'''
+then.findings = [{ path = "src/holder/service.rs", line = 4 }]
+
+[[scenarios]]
+id = 'imported-guarded'
+scenario = 'A conditional pointer import does not prove the binding.'
+given.files.'src/lib.rs' = 'pub mod holder;'
+given.files.'src/holder.rs' = 'pub mod service; mod types;'
+given.files.'src/holder/service.rs' = '''
+use super::types::{Saved, Store};
+use ::std::path::Path;
+#[cfg(test)] use ::std::sync::Arc;
+pub fn retain(path: Arc<Path>) -> Saved { Saved::from(Store(path)) }
+'''
+given.files.'src/holder/types.rs' = '''
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub struct Saved(Store);
+pub(super) struct Store(pub Arc<Path>);
+impl From<Store> for Saved { fn from(value: Store) -> Self { Self(value) } }
+impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
+'''
+then.findings = [{ path = "src/holder/service.rs", line = 4 }]
+
+[[scenarios]]
+id = 'imported-nested'
+scenario = 'An import in another module is not visible at the boundary.'
+given.files.'src/lib.rs' = 'pub mod holder;'
+given.files.'src/holder.rs' = 'pub mod service; mod types;'
+given.files.'src/holder/service.rs' = '''
+use super::types::{Saved, Store};
+use ::std::path::Path;
+mod nested { use ::std::sync::Arc; }
+pub fn retain(path: Arc<Path>) -> Saved { Saved::from(Store(path)) }
+'''
+given.files.'src/holder/types.rs' = '''
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub struct Saved(Store);
+pub(super) struct Store(pub Arc<Path>);
+impl From<Store> for Saved { fn from(value: Store) -> Self { Self(value) } }
+impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
+'''
+then.findings = [{ path = "src/holder/service.rs", line = 4 }]
+
+[[scenarios]]
+id = 'imported-unbound'
+scenario = 'Import the storage as well as the returned wrapper.'
+given.files.'src/lib.rs' = 'pub mod holder;'
+given.files.'src/holder.rs' = 'pub mod service; mod types;'
+given.files.'src/holder/service.rs' = '''
+use super::types::Saved;
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub fn retain(path: Arc<Path>) -> Saved { Saved::from(Store(path)) }
+'''
+given.files.'src/holder/types.rs' = '''
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub struct Saved(Store);
+pub(super) struct Store(pub Arc<Path>);
+impl From<Store> for Saved { fn from(value: Store) -> Self { Self(value) } }
+impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
+'''
+then.findings = [{ path = "src/holder/service.rs", line = 4 }]
+
+[[scenarios]]
+id = 'imported-renamed'
+scenario = 'A different storage imported under the expected name cannot qualify.'
+given.files.'src/lib.rs' = 'pub mod holder;'
+given.files.'src/holder.rs' = 'pub mod service; mod types;'
+given.files.'src/holder/service.rs' = '''
+use super::types::{Saved, Other as Store};
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub fn retain(path: Arc<Path>) -> Saved { Saved::from(Store(path)) }
+'''
+given.files.'src/holder/types.rs' = '''
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub struct Saved(Store);
+pub(super) struct Store(pub Arc<Path>);
+impl From<Store> for Saved { fn from(value: Store) -> Self { Self(value) } }
+impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
+'''
+then.findings = [{ path = "src/holder/service.rs", line = 4 }]
+
+[[scenarios]]
+id = 'imported-foreign-owner'
+scenario = 'Reject an unrelated module with matching type names.'
+given.files.'src/lib.rs' = 'pub mod holder;'
+given.files.'src/holder.rs' = 'pub mod service; mod types;'
+given.files.'src/holder/service.rs' = '''
+use super::other::{Saved, Store};
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub fn retain(path: Arc<Path>) -> Saved { Saved::from(Store(path)) }
+'''
+given.files.'src/holder/types.rs' = '''
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub struct Saved(Store);
+pub(super) struct Store(pub Arc<Path>);
+impl From<Store> for Saved { fn from(value: Store) -> Self { Self(value) } }
+impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
+'''
+then.findings = [{ path = "src/holder/service.rs", line = 4 }]
+
+[[scenarios]]
+id = 'imported-changed-path'
+scenario = 'The constructor must move exactly its input.'
+given.files.'src/lib.rs' = 'pub mod holder;'
+given.files.'src/holder.rs' = 'pub mod service; mod types;'
+given.files.'src/holder/service.rs' = '''
+use super::types::{Saved, Store};
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub fn retain(path: Arc<Path>) -> Saved { Saved::from(Store(path.clone())) }
+'''
+given.files.'src/holder/types.rs' = '''
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub struct Saved(Store);
+pub(super) struct Store(pub Arc<Path>);
+impl From<Store> for Saved { fn from(value: Store) -> Self { Self(value) } }
+impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
+'''
+then.findings = [{ path = "src/holder/service.rs", line = 4 }]
+
+[[scenarios]]
+id = 'imported-copied'
+scenario = 'Require a direct From implementation in the defining module.'
+given.files.'src/lib.rs' = 'pub mod holder;'
+given.files.'src/holder.rs' = 'pub mod service; mod types;'
+given.files.'src/holder/service.rs' = '''
+use super::types::{Saved, Store};
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub fn retain(path: Arc<Path>) -> Saved { Saved::from(Store(path)) }
+'''
+given.files.'src/holder/types.rs' = '''
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub struct Saved(Store);
+pub(super) struct Store(pub Arc<Path>);
+impl From<Store> for Saved { fn from(value: Store) -> Self { Self(copy(value)) } }
+impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
+'''
+then.findings = [{ path = "src/holder/service.rs", line = 4 }]
+
+[[scenarios]]
+id = 'imported-public-storage'
+scenario = 'Do not expose the path through a public representation.'
+given.files.'src/lib.rs' = 'pub mod holder;'
+given.files.'src/holder.rs' = 'pub mod service; mod types;'
+given.files.'src/holder/service.rs' = '''
+use super::types::{Saved, Store};
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub fn retain(path: Arc<Path>) -> Saved { Saved::from(Store(path)) }
+'''
+given.files.'src/holder/types.rs' = '''
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub struct Saved(Store);
+pub struct Store(pub Arc<Path>);
+impl From<Store> for Saved { fn from(value: Store) -> Self { Self(value) } }
+impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
+'''
+then.findings = [{ path = "src/holder/service.rs", line = 4 }]
+
+[[scenarios]]
+id = 'imported-unsealed'
+scenario = 'A second implementation in the service cannot reveal the shared pointer.'
+given.files.'src/lib.rs' = 'pub mod holder;'
+given.files.'src/holder.rs' = 'pub mod service; mod types;'
+given.files.'src/holder/service.rs' = '''
+use super::types::{Saved, Store};
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub fn retain(path: Arc<Path>) -> Saved { Saved::from(Store(path)) }
+impl std::ops::Deref for Saved { type Target = Arc<Path>; fn deref(&self) -> &Self::Target { &self.as_ref().0 } }
+'''
+given.files.'src/holder/types.rs' = '''
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub struct Saved(Store);
+pub(super) struct Store(pub Arc<Path>);
+impl From<Store> for Saved { fn from(value: Store) -> Self { Self(value) } }
+impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
+'''
+then.findings = [{ path = "src/holder/service.rs", line = 4 }]
+
+[[scenarios]]
+id = 'imported-conversion'
+scenario = 'A conversion that recovers the pointer is not opaque.'
+given.files.'src/lib.rs' = 'pub mod holder;'
+given.files.'src/holder.rs' = 'pub mod service; mod types;'
+given.files.'src/holder/service.rs' = '''
+use super::types::{Saved, Store};
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub fn retain(path: Arc<Path>) -> Saved { Saved::from(Store(path)) }
+'''
+given.files.'src/holder/types.rs' = '''
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub struct Saved(Store);
+pub(super) struct Store(pub Arc<Path>);
+impl From<Store> for Saved { fn from(value: Store) -> Self { Self(value) } }
+impl From<Saved> for Arc<Path> { fn from(value: Saved) -> Self { value.0.0 } }
+impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
+'''
+then.findings = [{ path = "src/holder/service.rs", line = 4 }]
+
+[[scenarios]]
+id = 'imported-renamed-deref'
+scenario = 'A second name for the returned type cannot hide a Deref implementation.'
+given.files.'src/lib.rs' = 'pub mod holder;'
+given.files.'src/holder.rs' = 'pub mod service; mod types;'
+given.files.'src/holder/service.rs' = '''
+use super::types::{Saved, Store};
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub fn retain(path: Arc<Path>) -> Saved { Saved::from(Store(path)) }
+use super::types::Saved as Exposed;
+impl std::ops::Deref for Exposed { type Target = Arc<Path>; fn deref(&self) -> &Self::Target { &self.as_ref().0 } }
+'''
+given.files.'src/holder/types.rs' = '''
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub struct Saved(Store);
+pub(super) struct Store(pub Arc<Path>);
+impl From<Store> for Saved { fn from(value: Store) -> Self { Self(value) } }
+impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
+'''
+then.findings = [{ path = "src/holder/service.rs", line = 4 }]
+
+[[scenarios]]
+id = 'imported-alias-deref'
+scenario = 'A second name for the returned type cannot hide a Deref implementation.'
+given.files.'src/lib.rs' = 'pub mod holder;'
+given.files.'src/holder.rs' = 'pub mod service; mod types;'
+given.files.'src/holder/service.rs' = '''
+use super::types::{Saved, Store};
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub fn retain(path: Arc<Path>) -> Saved { Saved::from(Store(path)) }
+type Hidden = Saved;
+type Exposed = Hidden;
+impl std::ops::Deref for Exposed { type Target = Arc<Path>; fn deref(&self) -> &Self::Target { &self.as_ref().0 } }
+'''
+given.files.'src/holder/types.rs' = '''
+use ::std::path::Path;
+use ::std::sync::Arc;
+pub struct Saved(Store);
+pub(super) struct Store(pub Arc<Path>);
+impl From<Store> for Saved { fn from(value: Store) -> Self { Self(value) } }
+impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
+'''
+then.findings = [{ path = "src/holder/service.rs", line = 4 }]
