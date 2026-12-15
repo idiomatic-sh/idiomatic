@@ -1,6 +1,6 @@
 ## 0.1.18
 
-Recognize direct reads with one explicit type argument in a shared checker. Require the checked receiver and an independent expected value.
+Recognize direct reads with one explicit type argument in a shared checker. Check complete iterator collections through a declared sibling service port. Require the checked receiver and an independent expected value.
 
 ## 0.1.17
 

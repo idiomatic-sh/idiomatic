@@ -1833,6 +1833,16 @@ let selector-matches = select o.id as id,d.target as target from operations as o
 let selector-sizes = group-count(from=selected-ports,keys=["id"],count="n",distinct="target");
 let unique-selectors = select s.id as id,s.package as package,s.target as target from selected-ports as s join selector-sizes as c on s.id=c.id where c.n=1;
 let exact-selectors = select s.id as id,s.package as package,s.target as target from unique-selectors as s join selector-matches as c on s.id=c.id and s.target=c.target;
+let iterator-declarations = select c.path as path,c.port as port,c.method as method from contract-names as c join iterators as i on c.id=i.id;
+let iterator-operations = select v.id as id,v.path as path,v.port as port,v.method as method from complete-values as v join iterators as i on v.id=i.id;
+let declared-iterators = select v.id as id,v.method as method from iterator-operations as v join iterator-declarations as c on v.path=c.path and v.port=c.port and v.method=c.method;
+let standard-iterators = antijoin(left=declared-iterators,right=shadow-streams,left-on=["id"],right-on=["id"]);
+let contract-iterators = select o.package as package,o.prefix as prefix,o.port as port,i.method as method from operation-owners as o join standard-iterators as i on o.id=i.id;
+let selected-iterators = select s.id as id,t.method as method from exact-selectors as s join contract-iterators as t on s.package=t.package where s.target=concat("crate::",t.prefix,"::interface::",t.port);
+let stream-probes = select p.id as id,p.file as file,p.site as site from independent-streams as p join selected-iterators as s on p.id=s.id and p.method=s.method;
+let unshadowed-probes = antijoin(left=stream-probes,right=shadow-files,left-on=["file"],right-on=["file"]);
+let complete-probes = select p.id as id,p.file as file,p.site as site from unshadowed-probes as p join complete-values as v on p.id=v.id;
+let selector-stream-proof = select p.id as id,p.file as file from complete-probes as p join stream-tokens as t on p.site=t.site where t.pos=17 and not glob_any(t.kind,"{r-paren,comma}");
 let selected-results = select s.id as id,t.method as method,t.terminal as terminal from exact-selectors as s join contract-results as t on s.package=t.package where s.target=concat("crate::",t.prefix,"::interface::",t.port);
 let selector-observations = select p.file as file,p.site as site,p.id as id,r.terminal as terminal from fresh-map-probes as p join selected-results as r on p.id=r.id and p.method=r.method;
 let selector-fields = select o.file as file,o.site as site,o.id as id,o.terminal as terminal,f.field as field from selector-observations as o join field-mappers as f on o.site=f.site;
@@ -1873,7 +1883,8 @@ let successful-payloads = select p.id as id,p.terminal as terminal,p.file as fil
 let refused-payloads = select p.id as id,p.terminal as terminal,p.file as file,p.field as field,i.subject as subject from payload-refusals as p join invocations as i on p.site=i.site;
 let payload-proof = select p.id as id,p.file as file from successful-payloads as p join refused-payloads as r on p.id=r.id and p.terminal=r.terminal and p.file=r.file and p.field=r.field where p.id=p.terminal and p.subject=r.subject or p.id!=p.terminal and p.subject!=r.subject;
 
-let original-proofs = union(left=single-proof,right=paired-proof);
+let selection-proofs = union(left=single-proof,right=selector-stream-proof);
+let original-proofs = union(left=selection-proofs,right=paired-proof);
 
 let success-groups = select p.site as site,p.id as id from published-terms as p join published-counts as c on p.site=c.site where p.outcome="Ok" and c.n=1 and p.kind="token-tree";
 let unit-terms = select g.site as site,e.child as child from success-groups as g join "syntax-child" as e on g.id=e.parent;
@@ -1908,7 +1919,7 @@ proofs = { type = "list<table>", description = "Alternative test locations presc
 [diagnostic]
 primary = "path"
 message = "The shared checker does not prove {service} implements {port}::{operation}."
-help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test] or, for a single borrowed subject, bind the same factory result once with let service = super::factory::new(...) and call check(&service). In fn check(service: &impl {port}), compare service.method(...) or service.method::<Type>(...) directly with independent expected values using assert_eq!. Call a returned function directly and compare its result. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(). For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For a borrowing associated reader, name the worker type W in check(worker: &W) with a where bound on the local worker port. Initialize the buffer locally with its default constructor. Compare W::Reader::from((worker, &mut buffer)).method(input) or a direct field with an independent expectation. For an issued writer, finish an untouched control and assert a declared conversion of its output. Immediately repeat with identical named inputs and one mutable command. Compare both projections against distinct immutable bindings constructed from integer literals. For an issued fallible writer, compare the same two payload fields through map before and after a single command on a fresh handle. Assert the matching error type on a separate publication. For Result, check Ok and Err. If the operation consumes self, pass separate direct factory products of that port to check and assert each outcome on its own product. To compare a converted success value, map the first payload with |value| View::from(&value) in both assertions. Compare an issued reader’s cursor observation directly or surround one write through the reader with contrasting assertions on the same output. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
+help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test] or, for a single borrowed subject, bind the same factory result once with let service = super::factory::new(...) and call check(&service). In fn check(service: &impl {port}), compare service.method(...) or service.method::<Type>(...) directly with independent expected values using assert_eq!. Call a returned function directly and compare its result. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(), including when reading through a selected sibling port. For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For a borrowing associated reader, name the worker type W in check(worker: &W) with a where bound on the local worker port. Initialize the buffer locally with its default constructor. Compare W::Reader::from((worker, &mut buffer)).method(input) or a direct field with an independent expectation. For an issued writer, finish an untouched control and assert a declared conversion of its output. Immediately repeat with identical named inputs and one mutable command. Compare both projections against distinct immutable bindings constructed from integer literals. For an issued fallible writer, compare the same two payload fields through map before and after a single command on a fresh handle. Assert the matching error type on a separate publication. For Result, check Ok and Err. If the operation consumes self, pass separate direct factory products of that port to check and assert each outcome on its own product. To compare a converted success value, map the first payload with |value| View::from(&value) in both assertions. Compare an issued reader’s cursor observation directly or surround one write through the reader with contrasting assertions on the same output. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
 
 [given]
 files.'src/reader/service.rs' = '''
@@ -14796,6 +14807,252 @@ given.files.'src/read/service_test.rs' = '''
 fn check(service: &impl ReadServicePort) {
     assert_eq!(service.width::<u8>(), service.width::<u8>());
     assert_eq!(service.width::<u32>(), service.width::<u32>());
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "selector-full-stream"
+scenario = "A borrowed selector exposes the complete stream of its declared sibling port."
+given.files.'src/read/interface.rs' = '''
+use crate::reader::interface::ReaderServicePort;
+pub trait InputsServicePort {
+    fn reader(&self) -> impl ReaderServicePort + Clone + Send + Sync + use<Self>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use super::interface::InputsServicePort;
+use crate::reader::interface::ReaderServicePort;
+impl InputsServicePort for InputsService {
+    fn reader(&self) -> impl ReaderServicePort + Clone + Send + Sync + use<> { Reader }
+}
+'''
+given.files.'src/reader/interface.rs' = '''
+pub trait ReaderServicePort {
+    fn read(&self, batch: impl IntoIterator<Item = u8>) -> impl Iterator<Item = u8>;
+}
+'''
+given.files.'src/reader/service.rs' = '''
+use super::interface::ReaderServicePort;
+impl ReaderServicePort for Reader {
+    fn read(&self, batch: impl IntoIterator<Item = u8>) -> impl Iterator<Item = u8> { batch.into_iter() }
+}
+'''
+given.files.'src/reader/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReaderServicePort) {
+    assert_eq!(reader.read([2, 3]).collect::<Vec<_>>(), [2, 3]);
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(&super::factory::new(kit)); }
+fn check(input: &impl InputsServicePort) {
+    assert_eq!(input.reader().read([5]).collect::<Vec<_>>(), [5]);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "selector-count"
+scenario = "Counting the selected stream cannot verify its contents."
+given.files.'src/read/interface.rs' = '''
+use crate::reader::interface::ReaderServicePort;
+pub trait InputsServicePort {
+    fn reader(&self) -> impl ReaderServicePort + Clone + Send + Sync + use<Self>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use super::interface::InputsServicePort;
+use crate::reader::interface::ReaderServicePort;
+impl InputsServicePort for InputsService {
+    fn reader(&self) -> impl ReaderServicePort + Clone + Send + Sync + use<> { Reader }
+}
+'''
+given.files.'src/reader/interface.rs' = '''
+pub trait ReaderServicePort {
+    fn read(&self, batch: impl IntoIterator<Item = u8>) -> impl Iterator<Item = u8>;
+}
+'''
+given.files.'src/reader/service.rs' = '''
+use super::interface::ReaderServicePort;
+impl ReaderServicePort for Reader {
+    fn read(&self, batch: impl IntoIterator<Item = u8>) -> impl Iterator<Item = u8> { batch.into_iter() }
+}
+'''
+given.files.'src/reader/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReaderServicePort) {
+    assert_eq!(reader.read([2, 3]).collect::<Vec<_>>(), [2, 3]);
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(&super::factory::new(kit)); }
+fn check(input: &impl InputsServicePort) {
+    assert_eq!(input.reader().read([5]).count(), 1);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "selector-prefix"
+scenario = "A collected prefix cannot verify the complete stream."
+given.files.'src/read/interface.rs' = '''
+use crate::reader::interface::ReaderServicePort;
+pub trait InputsServicePort {
+    fn reader(&self) -> impl ReaderServicePort + Clone + Send + Sync + use<Self>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use super::interface::InputsServicePort;
+use crate::reader::interface::ReaderServicePort;
+impl InputsServicePort for InputsService {
+    fn reader(&self) -> impl ReaderServicePort + Clone + Send + Sync + use<> { Reader }
+}
+'''
+given.files.'src/reader/interface.rs' = '''
+pub trait ReaderServicePort {
+    fn read(&self, batch: impl IntoIterator<Item = u8>) -> impl Iterator<Item = u8>;
+}
+'''
+given.files.'src/reader/service.rs' = '''
+use super::interface::ReaderServicePort;
+impl ReaderServicePort for Reader {
+    fn read(&self, batch: impl IntoIterator<Item = u8>) -> impl Iterator<Item = u8> { batch.into_iter() }
+}
+'''
+given.files.'src/reader/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReaderServicePort) {
+    assert_eq!(reader.read([2, 3]).collect::<Vec<_>>(), [2, 3]);
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(&super::factory::new(kit)); }
+fn check(input: &impl InputsServicePort) {
+    assert_eq!(input.reader().read([5]).take(1).collect::<Vec<_>>(), [5]);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "selector-other-subject"
+scenario = "The selected stream must come from the factory product."
+given.files.'src/read/interface.rs' = '''
+use crate::reader::interface::ReaderServicePort;
+pub trait InputsServicePort {
+    fn reader(&self) -> impl ReaderServicePort + Clone + Send + Sync + use<Self>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use super::interface::InputsServicePort;
+use crate::reader::interface::ReaderServicePort;
+impl InputsServicePort for InputsService {
+    fn reader(&self) -> impl ReaderServicePort + Clone + Send + Sync + use<> { Reader }
+}
+'''
+given.files.'src/reader/interface.rs' = '''
+pub trait ReaderServicePort {
+    fn read(&self, batch: impl IntoIterator<Item = u8>) -> impl Iterator<Item = u8>;
+}
+'''
+given.files.'src/reader/service.rs' = '''
+use super::interface::ReaderServicePort;
+impl ReaderServicePort for Reader {
+    fn read(&self, batch: impl IntoIterator<Item = u8>) -> impl Iterator<Item = u8> { batch.into_iter() }
+}
+'''
+given.files.'src/reader/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReaderServicePort) {
+    assert_eq!(reader.read([2, 3]).collect::<Vec<_>>(), [2, 3]);
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(&super::factory::new(kit)); }
+fn check(input: &impl InputsServicePort) {
+    assert_eq!(InputsService.reader().read([5]).collect::<Vec<_>>(), [5]);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "selector-derived"
+scenario = "The selected stream cannot provide its own expected contents."
+given.files.'src/read/interface.rs' = '''
+use crate::reader::interface::ReaderServicePort;
+pub trait InputsServicePort {
+    fn reader(&self) -> impl ReaderServicePort + Clone + Send + Sync + use<Self>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use super::interface::InputsServicePort;
+use crate::reader::interface::ReaderServicePort;
+impl InputsServicePort for InputsService {
+    fn reader(&self) -> impl ReaderServicePort + Clone + Send + Sync + use<> { Reader }
+}
+'''
+given.files.'src/reader/interface.rs' = '''
+pub trait ReaderServicePort {
+    fn read(&self, batch: impl IntoIterator<Item = u8>) -> impl Iterator<Item = u8>;
+}
+'''
+given.files.'src/reader/service.rs' = '''
+use super::interface::ReaderServicePort;
+impl ReaderServicePort for Reader {
+    fn read(&self, batch: impl IntoIterator<Item = u8>) -> impl Iterator<Item = u8> { batch.into_iter() }
+}
+'''
+given.files.'src/reader/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReaderServicePort) {
+    assert_eq!(reader.read([2, 3]).collect::<Vec<_>>(), [2, 3]);
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(&super::factory::new(kit)); }
+fn check(input: &impl InputsServicePort) {
+    assert_eq!(input.reader().read([5]).collect::<Vec<_>>(), input.reader().read([5]).collect::<Vec<_>>());
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "selector-other-port"
+scenario = "An iterator of a different port cannot attest to the declared sibling."
+given.files.'src/read/interface.rs' = '''
+use crate::other::interface::ReaderServicePort;
+pub trait InputsServicePort {
+    fn reader(&self) -> impl ReaderServicePort + Clone + Send + Sync + use<Self>;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use super::interface::InputsServicePort;
+use crate::other::interface::ReaderServicePort;
+impl InputsServicePort for InputsService {
+    fn reader(&self) -> impl ReaderServicePort + Clone + Send + Sync + use<> { Reader }
+}
+'''
+given.files.'src/reader/interface.rs' = '''
+pub trait ReaderServicePort {
+    fn read(&self, batch: impl IntoIterator<Item = u8>) -> impl Iterator<Item = u8>;
+}
+'''
+given.files.'src/reader/service.rs' = '''
+use super::interface::ReaderServicePort;
+impl ReaderServicePort for Reader {
+    fn read(&self, batch: impl IntoIterator<Item = u8>) -> impl Iterator<Item = u8> { batch.into_iter() }
+}
+'''
+given.files.'src/reader/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReaderServicePort) {
+    assert_eq!(reader.read([2, 3]).collect::<Vec<_>>(), [2, 3]);
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(&super::factory::new(kit)); }
+fn check(input: &impl InputsServicePort) {
+    assert_eq!(input.reader().read([5]).collect::<Vec<_>>(), [5]);
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }]
