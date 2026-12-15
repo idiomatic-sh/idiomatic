@@ -27,6 +27,9 @@ fn pair_shape() -> Shape {
 fn open_store() -> impl ryo_table::worker_tables::interface::WorkerTablesServicePort<
     Packed = crate::tables::concepts::packed_table::types::PackedTable,
     Prepared = crate::tables::concepts::prepared_shape::types::PreparedShape,
+    Table = crate::tables::concepts::worker_table::interface::WorkerTable<
+        impl crate::tables::concepts::worker_table::interface::WorkerTableServicePort,
+    >,
 > {
     let stores = crate::tables::types_test::stores(crate::tables::types_test::pool::new(Off), Off);
     stores.worker(WorkerShare(Count::from(1)))
@@ -337,20 +340,25 @@ fn worker_publishes_and_receives_the_same_ordered_rows() {
     use crate::tables::{concepts, types_test};
     use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
     use std::rc::Rc;
-    let pool = types_test::pool::new(Off);
+    let probe = SpanProbe::default();
+    let pool = types_test::pool::new(probe.clone());
     let share = pool.share(WorkerShare(1.into()));
     let room = Rc::default();
-    let context = types_test::context(pool.for_share(&share), Rc::clone(&room));
-    let rooms = Rc::new(concepts::worker_room::factory::new(room, Off));
+    let context = types_test::context_with_instruments(
+        pool.for_share(&share),
+        Rc::clone(&room),
+        probe.clone(),
+    );
+    let rooms = Rc::new(concepts::worker_room::factory::new(room, probe.clone()));
     let operations = super::interface::Operations {
         distinct: concepts::distinct::factory::new(
             Rc::clone(&context),
             types_test::table().row_key(),
-            Off,
+            probe.clone(),
         ),
         shapes: concepts::prepared_shape::factory::new(Off),
-        readers: concepts::worker_reader::factory::new(Off),
-        writers: concepts::worker_writer::factory::new(Rc::clone(&context), Off),
+        readers: concepts::worker_reader::factory::new(probe.clone()),
+        writers: concepts::worker_writer::factory::new(Rc::clone(&context), probe.clone()),
         answers: concepts::answer_rows::factory::new(
             |shape, room_count| {
                 concepts::answer_writer::factory::new(
@@ -372,9 +380,10 @@ fn worker_publishes_and_receives_the_same_ordered_rows() {
         ),
         translator: types_test::table(),
     };
-    check(&mut super::factory::new(
-        context, Off, operations, transport, share,
-    ));
+    check(
+        &mut super::factory::new(context, Clone::clone(&probe), operations, transport, share),
+        &probe,
+    );
 }
 
 use super::super::packed_table::types::HomeFile;
@@ -384,37 +393,9 @@ use ryo_table::table::types::{
     WordRenumbering,
 };
 
-/// Consume an adopted provider column and preserve the exact failure diagnostic.
-fn validated<F>(mut filler: F, key: CellWord) -> F::Validated
-where
-    F: ryo_table::fill_writer::interface::FillWriterServicePort,
-{
-    filler.column(vec![key]);
-    match filler.filled() {
-        Ok(slot) => slot,
-        Err(error) => panic!("validated fill: {error:?}"),
-    }
-}
-
-/// Check publication through the reader returned by the answer writer.
-fn verify_location<W>(mut writer: W)
-where
-    W: ryo_table::answer_write::interface::AnswerWriteServicePort<
-            Table: ryo_table::stored_read::interface::StoredReadServicePort,
-        >,
-{
-    writer.answer(
-        Box::new([9_u64.into()]),
-        AnswerLocation {
-            line: 7.into(),
-            column: 3.into(),
-        },
-    );
-    assert_eq!(
-        writer.finish().cell(0.into(), 1.into()),
-        CellWord::from(7_u64)
-    );
-}
+use crate::tables::types_test::{SpanProbe, row_span};
+use instrumentation::point_literal;
+use ryo_table::answer_write::interface::AnswerWriteServicePort as _;
 
 fn check<C>(
     service: &mut (
@@ -425,6 +406,7 @@ fn check<C>(
         Table = super::super::worker_table::interface::WorkerTable<C>,
     >
          ),
+    probe: &SpanProbe,
 ) where
     C: super::super::worker_table::interface::WorkerTableServicePort,
 {
@@ -448,14 +430,6 @@ fn check<C>(
     assert_eq!(
         RowCount::from(&service.distinct(table.clone())),
         RowCount::from(2)
-    );
-    let dedup = service.distinct(table.clone());
-    assert_eq!(
-        (
-            service.same_rows(&dedup, &table),
-            service.read(&dedup).cell(0.into(), column)
-        ),
-        (PopulationEquality::Different, symbol)
     );
     assert_eq!(service.reach(&table, column), KeyReach::EveryPiece);
     let storage = &table.inner.as_ref().expect("source").storage;
@@ -512,7 +486,9 @@ fn check<C>(
     prefix.row(&[key]);
     let same = PopulationEquality::Same;
     assert_eq!(service.same_rows(&prefix.finish(), &retained_table), same);
-    let slot = validated(service.write_filled(&prepared), symbol);
+    let mut filler = service.write_filled(&prepared);
+    filler.column(vec![symbol]);
+    let slot = filler.filled().expect("validated fill");
     assert_eq!(service.raw(&slot).cell(0.into(), column), symbol);
     let dictionary = crate::tables::types_test::table();
     let map = dictionary.word_map(words, dictionary.reserved_words(91.into()));
@@ -523,9 +499,70 @@ fn check<C>(
     assert_eq!(RowCount::from(&service.bound(&slot)), RowCount::from(1));
     let translated = service.bound(&slot);
     assert_eq!(service.same_rows(&translated, &retained_table), same);
-    verify_location(service.write_answers(&prepared, 1.into()));
+    let mut answers = service.write_answers(&prepared, 1.into());
+    answers.answer(Box::new([key]), answer_location());
+    let published = answers.finish();
+    assert_eq!(published.cell(0.into(), 1.into()), CellWord::from(7_u64));
+    let released = Some(row_span(point_literal(b"store.tables.release"), 1, 0));
+    assert_ne!(probe.last(), released);
+    service.release(retained_table);
+    assert_eq!(probe.last(), released);
+}
+
+fn answer_location() -> AnswerLocation {
+    AnswerLocation {
+        line: 7.into(),
+        column: 3.into(),
+    }
+}
+
+/// Observe the table itself separately from the recorded release span.
+#[test]
+fn release_drops_only_the_supplied_owner_and_returns_the_final_buffer() {
+    let mut service = open_store();
+    let shape = test_shape(&[("symbol", CellKind::Symbol)]);
+    let prepared = service.prepare(&shape);
+    let key = CellWord::from(9_u64);
+    let mut retained = service.write_retained(&prepared, 1.into());
+    retained.row(&[key]);
+    let retained_table = retained.finish();
     let ownership = std::rc::Rc::downgrade(retained_table.inner.as_ref().expect("retained"));
+    let shared = retained_table.clone();
+    assert_eq!(ownership.strong_count(), 2);
+    service.release(shared);
+    assert_eq!(ownership.strong_count(), 1);
+    assert_eq!(service.read(&retained_table).cell(0.into(), 0.into()), key);
     assert_ne!(ownership.strong_count(), 0);
     service.release(retained_table);
     assert_eq!(ownership.strong_count(), 0);
+    let mut writer = service.write_filled(&prepared);
+    assert_eq!(writer.take().capacity(), 1);
+}
+
+/// Distinct keys are visited in sorted order, but deduplication retains first appearances.
+#[test]
+fn distinct_preserves_first_occurrence_order() {
+    let mut service = open_store();
+    let shape = test_shape(&[("symbol", CellKind::Symbol)]);
+    let prepared = service.prepare(&shape);
+    let origin = CellWord::from(1_u64);
+    let symbol = CellWord::from(2_u64);
+    let column = ColumnNumber::from(0);
+    let mut writer = service.write(&prepared, 3.into());
+    TableWriteServicePort::column(&mut writer, vec![symbol, origin, symbol]);
+    let table = writer.finish();
+    assert_eq!(
+        service.each_key(&table, column).collect::<Vec<_>>(),
+        vec![origin, symbol]
+    );
+    let dedup = service.distinct(table.clone());
+    assert_eq!(
+        service.same_rows(&dedup, &table),
+        PopulationEquality::Different
+    );
+    let reader = service.read(&dedup);
+    assert_eq!(reader.rows(), RowCount::from(2));
+    assert_eq!(reader.cell(0.into(), column), symbol);
+    assert_eq!(reader.cell(1.into(), column), origin);
+    assert_eq!(service.read(&table).rows(), RowCount::from(3));
 }

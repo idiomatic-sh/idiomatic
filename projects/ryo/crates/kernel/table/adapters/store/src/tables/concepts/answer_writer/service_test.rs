@@ -26,7 +26,9 @@ fn check(
     let decl = test_shape(&[("id", CellKind::Number)]);
     let words: Box<[CellWord]> = Box::from([CellWord::from(9_u64)]);
     let ptr = words.as_ptr();
-    assert_ne!(writer.pending().len(), 1);
+    let one = 1_usize;
+    assert_eq!(writer.pending().len(), 0);
+    assert_ne!(writer.pending().len(), one);
     writer.answer(
         words,
         AnswerLocation {
@@ -34,9 +36,14 @@ fn check(
             column: Half::from(4_u32),
         },
     );
-    assert_eq!(writer.pending().len(), 1);
+    assert_eq!(writer.pending().len(), one);
+    assert_eq!(writer.pending()[0].words.as_ref(), &[CellWord::from(9_u64)]);
+    assert_eq!(writer.pending()[0].location.line, Half::from(3_u32));
+    assert_eq!(writer.pending()[0].location.column, Half::from(4_u32));
     let built = writer.finish();
     assert_eq!(built.shape(), &decl);
     assert_eq!(built.entries().len(), 1);
+    assert_eq!(built.entries()[0].location.line, Half::from(3_u32));
+    assert_eq!(built.entries()[0].location.column, Half::from(4_u32));
     assert_eq!(built.entries()[0].words.as_ptr(), ptr);
 }

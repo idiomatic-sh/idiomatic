@@ -41,7 +41,7 @@ fn worker_owns_each_backing_and_recycles_fill_buffers() {
     check(
         &Rc::new(super::factory::new(
             pool,
-            probe.clone(),
+            Clone::clone(&probe),
             rooms,
             indexes,
             columns,
@@ -51,22 +51,21 @@ fn worker_owns_each_backing_and_recycles_fill_buffers() {
     );
 }
 
+use super::super::kept_indexes::interface::KeptIndexesServicePort as _;
+use super::super::population::interface::PopulationServicePort as _;
+use super::super::worker_column::{interface::WorkerColumnServicePort as _, types::ColumnCache};
+use super::super::worker_room::interface::WorkerRoomServicePort as _;
+use super::types::{FilledInner, TableStorage};
+use instrumentation::{Instruments as _, point_literal};
+use ryo_table::column_pool::{interface::ColumnPoolServicePort as _, types::PoolColumns};
+use ryo_table::table::types::Count;
+
 fn check(
     service: &Rc<
         impl super::interface::WorkerTableServicePort<Kit = crate::tables::types_test::SpanProbe>,
     >,
     probe: &crate::tables::types_test::SpanProbe,
 ) {
-    use super::super::kept_indexes::interface::KeptIndexesServicePort as _;
-    use super::super::population::interface::PopulationServicePort as _;
-    use super::super::worker_column::{
-        interface::WorkerColumnServicePort as _, types::ColumnCache,
-    };
-    use super::super::worker_room::interface::WorkerRoomServicePort as _;
-    use super::types::{FilledInner, TableStorage};
-    use instrumentation::{Instruments as _, point_literal};
-    use ryo_table::column_pool::{interface::ColumnPoolServicePort as _, types::PoolColumns};
-    use ryo_table::table::types::Count;
     let shape = test_shape(&[("n", CellKind::Number)]);
     assert_eq!(
         service.take_fill_columns(2.into()),
@@ -75,11 +74,20 @@ fn check(
     assert_eq!(service.pool().list(1.into()), PoolColumns(Vec::new()));
     let cells = Vec::with_capacity(17);
     let expected = cells.capacity();
+    let returned = Some(crate::tables::types_test::row_span(
+        point_literal(b"store.pool.give"),
+        1,
+        17,
+    ));
+    assert_ne!(probe.last(), returned);
     service.return_fill_columns(vec![cells]);
+    assert_eq!(probe.last(), returned);
     assert_eq!(service.take_fill_columns(1.into())[0].capacity(), expected);
     let point = point_literal(b"store.table.owned");
+    let measured = Some((point, Vec::new()));
+    assert_ne!(probe.last(), measured);
     service.instruments().measure(point, || ());
-    assert_eq!(probe.last(), Some((point, Vec::new())));
+    assert_eq!(probe.last(), measured);
     assert_eq!(service.rooms().intern_shape(&shape), shape);
     assert_eq!(service.indexes().new_kept(1.into()).slots.len(), 1);
     let cache = ColumnCache::from(Count::from(1));

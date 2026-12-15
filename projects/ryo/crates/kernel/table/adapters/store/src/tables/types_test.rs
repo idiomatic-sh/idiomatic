@@ -50,15 +50,26 @@ pub(crate) fn context(
     pool: impl ryo_table::column_pool::interface::ColumnPoolServicePort,
     room: Rc<worker_room::types::WorkerRoom>,
 ) -> Rc<impl worker_table::interface::WorkerTableServicePort<Kit = Off>> {
-    let rooms = Rc::new(worker_room::factory::new(room, Off));
+    context_with_instruments(pool, room, Off)
+}
+/// Supply the same recording kit to the worker and its row lifecycle observer.
+pub(crate) fn context_with_instruments<I>(
+    pool: impl ryo_table::column_pool::interface::ColumnPoolServicePort,
+    room: Rc<worker_room::types::WorkerRoom>,
+    kit: I,
+) -> Rc<impl worker_table::interface::WorkerTableServicePort<Kit = I>>
+where
+    I: Instruments,
+{
+    let rooms = Rc::new(worker_room::factory::new(room, kit.clone()));
     let indexes = Rc::new(indexes());
-    let populations = population::factory::new(Rc::clone(&rooms), Rc::clone(&indexes), Off);
+    let populations = population::factory::new(Rc::clone(&rooms), Rc::clone(&indexes), kit.clone());
     Rc::new(worker_table::factory::new(
         pool,
-        Off,
+        kit.clone(),
         rooms,
         indexes,
-        worker_column::factory::new(Off),
+        worker_column::factory::new(kit),
         populations,
     ))
 }
@@ -118,4 +129,22 @@ impl Instruments for SpanProbe {
         *self.0.lock().expect("span capture") = Some((start, counts.to_vec()));
     }
     fn outcome(&self, _: PointName, _: OutcomeName) {}
+}
+
+/// Expected row transition in a worker or pool span.
+pub(crate) fn row_span(point: PointName, input: u64, output: u64) -> RecordedSpan {
+    use instrumentation::count_literal;
+    (
+        point,
+        vec![
+            MeasurementCount {
+                name: count_literal(b"rows_in"),
+                value: input.into(),
+            },
+            MeasurementCount {
+                name: count_literal(b"rows_out"),
+                value: output.into(),
+            },
+        ],
+    )
 }

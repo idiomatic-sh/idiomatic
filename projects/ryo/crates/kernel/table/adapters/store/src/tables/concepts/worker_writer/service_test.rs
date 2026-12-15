@@ -1,5 +1,6 @@
 //! Unit tests for `FillWriter` spare reclamation across failed and successful fills.
 
+use super::super::worker_reader::interface::WorkerReaderServicePort as _;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
@@ -145,57 +146,85 @@ fn each_open_mode_preserves_the_supplied_cells() {
 }
 fn check<C>(service: &impl super::interface::WorkerWriterServicePort<C>)
 where
-    C: super::super::worker_table::interface::WorkerTableServicePort,
+    C: super::super::worker_table::interface::WorkerTableServicePort<Kit = Off>,
 {
     use super::super::prepared_shape::interface::PreparedShapeServicePort as _;
     use super::super::worker_table::types::TableStorage;
     let shape = test_shape(&[("key", CellKind::Number)]);
     let prepared = super::super::prepared_shape::factory::new(Off).open(&shape);
-    let mut pooled = service.open_pooled(&prepared, 3.into());
-    pooled.row(&[1_u64.into()]);
-    pooled.gather([[CellWord::from(7_u64)].into_iter()].into_iter(), 1.into());
-    pooled.append([[CellWord::from(3_u64)].into_iter()].into_iter(), 1.into());
-    let table = pooled.finish();
-    let TableStorage::Owned(owned) = &table.inner.as_ref().expect("pooled table").storage else {
-        panic!("pooled writer must keep owned columns")
-    };
-    assert_eq!(owned.rows, RowCount::from(3));
+    let reader = super::super::worker_reader::factory::new::<C, _>(Off);
+    let empty = RowCount::from(0);
+    let first = RowNumber::from(0);
+    let column = ColumnNumber::from(0);
+    let single_word = CellWord::from(13_u64);
+    let gathered_words = [CellWord::from(7_u64), CellWord::from(5_u64)];
+    let tail = CellWord::from(3_u64);
+    let one = RowCount::from(1);
+    let two = RowCount::from(2);
+
+    // Use separate writers so each publication depends on one command only.
     assert_eq!(
-        owned.columns,
-        vec![vec![
-            CellWord::from(1_u64),
-            CellWord::from(7_u64),
-            CellWord::from(3_u64)
-        ]]
+        RowCount::from(&service.open_pooled(&prepared, two).finish()),
+        empty
+    );
+    let mut single = service.open_pooled(&prepared, two);
+    single.row(&[single_word]);
+    let single_table = single.finish();
+    assert_eq!(RowCount::from(&single_table), one);
+    assert_eq!(reader.open(&single_table).cell(first, column), single_word);
+
+    let mut selected = service.open_pooled(&prepared, two);
+    selected.gather([gathered_words.into_iter()].into_iter(), two);
+    let gathered = selected.finish();
+    assert_eq!(RowCount::from(&gathered), two);
+    let view = reader.open(&gathered);
+    assert_eq!(view.cell(first, column), gathered_words[0]);
+    assert_eq!(view.cell(1.into(), column), gathered_words[1]);
+
+    let mut appended = service.open_pooled(&prepared, two);
+    appended.append([[tail].into_iter()].into_iter(), one);
+    let appended_table = appended.finish();
+    assert_eq!(RowCount::from(&appended_table), one);
+    assert_eq!(reader.open(&appended_table).cell(first, column), tail);
+
+    assert_eq!(
+        RowCount::from(&service.open_prefix(&prepared, 0.into(), one).finish()),
+        empty
     );
     let mut prefix = service.open_prefix(&prepared, 0.into(), 1.into());
     TableWriteServicePort::column(&mut prefix, vec![5_u64.into()]);
     let prefix_table = prefix.finish();
+    assert_eq!(RowCount::from(&prefix_table), one);
     let TableStorage::Owned(copied) = &prefix_table.inner.as_ref().expect("prefix table").storage
     else {
         panic!("prefix writer must keep owned columns")
     };
     assert_eq!(copied.columns, vec![vec![CellWord::from(5_u64)]]);
-    let mut retained = service.open_retained(&prepared, 2.into());
-    let mut cells = retained.take();
+    assert_eq!(
+        RowCount::from(&service.open_retained(&prepared, two).finish()),
+        empty
+    );
+    let mut cells = service.open_retained(&prepared, two).take();
     assert_eq!(cells, Vec::<CellWord>::new());
+    assert_eq!(cells.capacity(), 2);
     cells.push(4_u64.into());
+    let mut retained = service.open_retained(&prepared, two);
     TableFillServicePort::column(&mut retained, cells);
     let retained_table = retained.finish();
-    let TableStorage::Owned(retained_data) = &retained_table
-        .inner
-        .as_ref()
-        .expect("retained table")
-        .storage
-    else {
+    assert_eq!(RowCount::from(&retained_table), one);
+    let retained_inner = retained_table.inner.as_ref().expect("retained table");
+    let TableStorage::Owned(retained_data) = &retained_inner.storage else {
         panic!("retained columns")
     };
     assert_eq!(retained_data.columns, vec![vec![CellWord::from(4_u64)]]);
     assert_eq!(retained_data.retained_cells, Count::from(2));
-    let mut filler = service.open_filler(&prepared);
-    let mut input = filler.take();
+    // A fresh provider writer must recover the buffer from an abandoned write.
+    drop(service.open_pooled(&prepared, 17.into()));
+    let mut input = service.open_filler(&prepared).take();
     assert_eq!(input, Vec::<CellWord>::new());
+    assert!(input.capacity() >= 17);
     input.push(8_u64.into());
+    let mut filler = service.open_filler(&prepared);
     filler.column(input);
     assert_eq!(
         filler
@@ -219,5 +248,35 @@ where
             filled: 2.into(),
             shape: 1.into()
         })
+    );
+}
+
+#[test]
+fn mixed_commands_append_to_the_same_batch_in_order() {
+    use super::super::prepared_shape::interface::PreparedShapeServicePort as _;
+    use super::super::worker_table::types::TableStorage;
+    let context = crate::tables::types_test::context(
+        crate::tables::types_test::pool::new(Off),
+        Rc::default(),
+    );
+    let service = super::factory::new(context, Off);
+    let shape = test_shape(&[("key", CellKind::Number)]);
+    let prepared = super::super::prepared_shape::factory::new(Off).open(&shape);
+    let mut pooled = service.open_pooled(&prepared, 3.into());
+    pooled.row(&[1_u64.into()]);
+    pooled.gather([[CellWord::from(7_u64)].into_iter()].into_iter(), 1.into());
+    pooled.append([[CellWord::from(3_u64)].into_iter()].into_iter(), 1.into());
+    let table = pooled.finish();
+    let TableStorage::Owned(owned) = &table.inner.as_ref().expect("pooled table").storage else {
+        panic!("pooled writer must keep owned columns")
+    };
+    assert_eq!(owned.rows, RowCount::from(3));
+    assert_eq!(
+        owned.columns,
+        vec![vec![
+            CellWord::from(1_u64),
+            CellWord::from(7_u64),
+            CellWord::from(3_u64)
+        ]]
     );
 }
