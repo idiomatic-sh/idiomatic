@@ -25,7 +25,9 @@ use oxc_ast_visit::Visit;
 use oxc_parser::Parser;
 use oxc_semantic::{Scoping, SemanticBuilderReturn};
 use oxc_span::Span;
-use ryo_language::{ByteSpan, FileColumns, NameText, Offset, Position, Trees as _, TreesService};
+use ryo_language::{
+    ByteSpan, FileColumns, LosslessTreesService, NameText, Offset, Position, Trees as _,
+};
 
 /// Maps an Oxc `IdentifierReference` or `BindingIdentifier` start offset onto its exact `FileColumns`
 /// position, disambiguating shorthand properties/specifiers (`{ x }`, `import { x }`, `export { x }`).
@@ -232,7 +234,7 @@ pub(in super::super) fn collect_semantics(
     sorted_idents: &mut Vec<IdentPlace>,
     out: &mut SemanticFacts,
 ) {
-    let readable = TreesService.readable_text(script.text).0;
+    let readable = LosslessTreesService.readable_text(script.text).0;
     let source_str = <&str>::from(readable);
     let source_type = source_type_of(script.dialect);
     let parsed = Parser::new(allocator, source_str, source_type)

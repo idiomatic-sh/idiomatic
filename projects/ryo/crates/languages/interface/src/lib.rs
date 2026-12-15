@@ -56,7 +56,7 @@ pub use author::concepts::targets::interface::Targets;
 pub use author::concepts::targets::service::TargetsService;
 pub use author::concepts::targets::types::{ResolvedTarget, TargetReach, WrittenTarget};
 pub use author::concepts::trees::interface::Trees;
-pub use author::concepts::trees::service::{SourceTextService, TreesService};
+pub use author::concepts::trees::service::{LosslessTreesService, SourceTextService};
 pub use author::concepts::trees::types::{Lossless, ReadableText};
 pub use author::errors::FixedNamesError;
 pub use author::types::{

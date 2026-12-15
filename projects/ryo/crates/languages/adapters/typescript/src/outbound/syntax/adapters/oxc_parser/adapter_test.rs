@@ -99,8 +99,8 @@ fn subject(ask: Input) -> Value {
     let adapter = super::factory::new(
         crate::fixtures::contract::QuietKit,
         crate::factory::numbered_fields(crate::fixtures::contract::QuietKit),
-        ryo_language::TreesService,
-        ryo_language::TreesService,
+        ryo_language::LosslessTreesService,
+        ryo_language::LosslessTreesService,
     );
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
@@ -391,8 +391,8 @@ fn succeeds() {
     let adapter = super::factory::new(
         crate::fixtures::contract::QuietKit,
         crate::factory::numbered_fields(crate::fixtures::contract::QuietKit),
-        ryo_language::TreesService,
-        ryo_language::TreesService,
+        ryo_language::LosslessTreesService,
+        ryo_language::LosslessTreesService,
     );
     check(&adapter);
     let log = OxcPassLog::default();
@@ -400,7 +400,7 @@ fn succeeds() {
         crate::fixtures::contract::QuietKit,
         crate::factory::numbered_fields(crate::fixtures::contract::QuietKit),
         ryo_language::SourceTextService::owned(log.clone()),
-        ryo_language::TreesService,
+        ryo_language::LosslessTreesService,
     );
     let sample = "const café = 1;";
     assert_eq!(
@@ -419,7 +419,7 @@ fn flow_uses_its_own_source_reader() {
     let adapter = super::factory::new(
         QuietKit,
         crate::factory::numbered_fields(QuietKit),
-        ryo_language::TreesService,
+        ryo_language::LosslessTreesService,
         ryo_language::SourceTextService::owned(log.clone()),
     );
     let mut tree =
@@ -460,6 +460,6 @@ fn recording_adapter(log: &OxcPassLog) -> impl ScriptParserServicePort<OxcPassLo
         log.clone(),
         crate::factory::numbered_fields(log.clone()),
         reader,
-        ryo_language::TreesService,
+        ryo_language::LosslessTreesService,
     )
 }

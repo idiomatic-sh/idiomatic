@@ -68,7 +68,7 @@ pub(crate) fn parser_with(
 /// The file tree the adapter reads `bytes` into.
 pub(crate) fn tree_of(bytes: &[u8]) -> impl ryo_language::TreeRead {
     crate::outbound::syntax::fixtures::contract::tree_of(
-        &parser_with(ryo_language::TreesService),
+        &parser_with(ryo_language::LosslessTreesService),
         bytes,
     )
 }

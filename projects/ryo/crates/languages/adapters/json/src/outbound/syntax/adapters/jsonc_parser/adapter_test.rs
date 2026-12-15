@@ -370,7 +370,11 @@ fn check_source_reader() {
             .clone(),
         ),
     );
-    let plain = super::factory::new(parser.clone(), view.clone(), ryo_language::TreesService);
+    let plain = super::factory::new(
+        parser.clone(),
+        view.clone(),
+        ryo_language::LosslessTreesService,
+    );
     let expected = super::fixtures::unicode_member();
     assert_eq!(
         elements_of(parser.clone(), &plain, source, Dialect::Strict),
@@ -496,7 +500,7 @@ fn check_recording_view() {
                 .clone(),
         ),
     );
-    let plain = super::factory::new(kit, view.clone(), ryo_language::TreesService);
+    let plain = super::factory::new(kit, view.clone(), ryo_language::LosslessTreesService);
     let expected = super::fixtures::escaped_value();
     assert_eq!(elements_of(kit, &plain, source, Dialect::Strict), expected);
     let records = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -506,7 +510,7 @@ fn check_recording_view() {
             inner: view,
             records: std::sync::Arc::clone(&records),
         },
-        ryo_language::TreesService,
+        ryo_language::LosslessTreesService,
     );
     assert_eq!(
         elements_of(kit, &observed, source, Dialect::Strict),

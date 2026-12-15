@@ -12,7 +12,7 @@ use super::concepts::shapes::service::ShapesService;
 use super::concepts::symbol_table::service::SymbolTableService;
 use super::concepts::symbol_table::types::SymbolText;
 use super::concepts::targets::service::TargetsService;
-use super::concepts::trees::service::TreesService;
+use super::concepts::trees::service::LosslessTreesService;
 use super::types::{
     ByteSlice, Bytes, CheckedNames, EntryObservation, FixedWord, ManifestName, NameNote,
     ObservedEntries, Why,
@@ -261,11 +261,11 @@ impl AuthorService {
         TargetsService
     }
 
-    /// Returns the stateless `TreesService`.
+    /// Returns the stateless `LosslessTreesService`.
     #[inline]
     #[must_use = "discarding the service drops the Trees handle"]
-    pub const fn trees() -> TreesService {
-        TreesService
+    pub const fn trees() -> LosslessTreesService {
+        LosslessTreesService
     }
 }
 

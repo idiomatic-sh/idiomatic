@@ -443,7 +443,7 @@ fn check_source_reader() {
 #[test]
 fn succeeds() {
     check_source_reader();
-    check(&parser_with(ryo_language::TreesService));
+    check(&parser_with(ryo_language::LosslessTreesService));
     run(CASES, Word::Succeeds, subject);
 
     // The syntax tree must preserve the exact quoted bytes. Project facts decode
