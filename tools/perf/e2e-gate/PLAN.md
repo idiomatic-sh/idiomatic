@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Store publication.** [#1053](https://github.com/idiomatic-sh/idiomatic/pull/1053) published the reader checks. The store’s scoped contract findings fell from 18 to 16 with no added findings. An untouched reserved writer now has a capacity check. A populated writer has independent checks for pending rows and the final schema, values and locations. Its consumer still requires readable production output. A test publisher can inspect the actual values supplied by the writer.
+
+**Local verification.** All 89 store tests and docs passed with strict all-target Clippy and formatting. Mutations caught a missing reservation, dropped values and an unreadable production result. All 328 rule scenarios and 395 definitions passed. Opus prompted stricter pairing on checker and observation identity. The [combined snapshot](https://github.com/idiomatic-sh/idiomatic/commit/189388f3e) predates this final tightening. The scoped store check was repeated on the revised rule. Keep the snapshot and final head distinct.
+
 **Borrowing a private reader.** [#1052](https://github.com/idiomatic-sh/idiomatic/pull/1052) published the query fixture moves. In a focused check across nine provider syntax directories, 34 construction findings fell to two. TypeScript still selects a reader separately and Rust still selects an owner in its factory. CSS is missing a reader declaration. Those remain migration work.
 
 **Proof.** All 395 definitions passed. The 107 reader-rule scenarios cover private fields, lifetimes, visibility, specializations and conversions. A fresh scaffold rejected a removed conversion. Opus flagged imported names. We reproduced false approvals for a glob import and a foreign type renamed to Option. Both now fail. Ambiguous module globs intentionally require an explicit import. Verify against the integrated workspace before updating the total.
