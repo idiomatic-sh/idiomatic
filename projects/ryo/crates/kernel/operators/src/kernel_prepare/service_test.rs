@@ -13,13 +13,25 @@ use std::cell::OnceCell;
 fn replacement_handles_both_binding_and_dispatch() {
     let primary = Recorder::default();
     let selected = Recorder::default();
+    let router = Recorder::default();
     let first = crate::test_worker::kernels(ryo_symbols::factory::new(Off), primary.clone());
     let second = crate::test_worker::kernels(ryo_symbols::factory::new(Off), selected.clone());
     check(&super::factory::new::<Store, _, _>(
         first,
         OperatorName::Project,
         second,
+        router.clone(),
     ));
+    let routed = router.snapshot().expect("routing completed");
+    let visits = &routed.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        visits["ryo_operators::kernel_prepare::service::prepare"].calls,
+        2
+    );
+    assert_eq!(
+        visits["ryo_operators::kernel_prepare::service::kernel"].calls,
+        1
+    );
     assert!(primary.snapshot().expect("idle worker").threads.is_empty());
     let snapshot = selected.snapshot().expect("all operations finished");
     let points = &snapshot.threads[&std::thread::current().id()].points;

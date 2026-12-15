@@ -12,6 +12,7 @@ use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::{PlanInputs, RunServicePort};
 use crate::steps::types::PlanNodeId;
+use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
@@ -19,44 +20,50 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Bind one operator to a replacement without changing the other kernels.
 #[derive(Clone, Debug)]
-pub(super) struct KernelPrepareService<K, X> {
+pub(super) struct KernelPrepareService<K, X, I> {
     /// Handles all operators except the selected name.
     primary: K,
     /// Identity shared by preparation and execution.
     name: OperatorName,
     /// Handles the selected operation.
     replacement: X,
+    /// Record the selected branch on the composing worker.
+    kit: I,
 }
 
-impl<K, X> KernelPrepareService<K, X> {
+impl<K, X, I: Instruments> KernelPrepareService<K, X, I> {
     /// Keep both implementations and the same routing decision for the worker's lifetime.
-    pub(super) const fn new(primary: K, name: OperatorName, replacement: X) -> Self {
+    pub(super) const fn new(primary: K, name: OperatorName, replacement: X, kit: I) -> Self {
         Self {
             primary,
             name,
             replacement,
+            kit,
         }
     }
 }
 
-impl<K: KernelPrepareServicePort, X: KernelPrepareServicePort> OperatorShape<Call>
-    for KernelPrepareService<K, X>
+impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort> OperatorShape<Call>
+    for KernelPrepareService<K, X, I>
 {
     fn shape_of(&self, call: &Call, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
-        if operator_catalog::identity(call) == self.name {
-            self.replacement.shape_of(call, inputs)
-        } else {
-            self.primary.shape_of(call, inputs)
-        }
+        self.kit
+            .measure_result(concat!(module_path!(), "::shape_of").into(), || {
+                if operator_catalog::identity(call) == self.name {
+                    self.replacement.shape_of(call, inputs)
+                } else {
+                    self.primary.shape_of(call, inputs)
+                }
+            })
     }
 }
-impl<K: ScalarFamily, X: ScalarFamily<Selection = K::Selection>> ScalarFamily
-    for KernelPrepareService<K, X>
+impl<I: Instruments, K: ScalarFamily, X: ScalarFamily<Selection = K::Selection>> ScalarFamily
+    for KernelPrepareService<K, X, I>
 {
     type Selection = K::Selection;
 }
-impl<K: KernelPrepareServicePort, X: KernelPrepareServicePort> KernelPrepareServicePort
-    for KernelPrepareService<K, X>
+impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>
+    KernelPrepareServicePort for KernelPrepareService<K, X, I>
 {
     fn prepare(
         &self,
@@ -66,18 +73,21 @@ impl<K: KernelPrepareServicePort, X: KernelPrepareServicePort> KernelPrepareServ
         kind_words: &[CellWord],
         symbols: &mut Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
-        if operator_catalog::identity(prepare::call(program, node)) == self.name {
-            self.replacement
-                .prepare(program, node, inputs, kind_words, symbols)
-        } else {
-            self.primary
-                .prepare(program, node, inputs, kind_words, symbols)
-        }
+        self.kit
+            .measure_result(concat!(module_path!(), "::prepare").into(), || {
+                if operator_catalog::identity(prepare::call(program, node)) == self.name {
+                    self.replacement
+                        .prepare(program, node, inputs, kind_words, symbols)
+                } else {
+                    self.primary
+                        .prepare(program, node, inputs, kind_words, symbols)
+                }
+            })
     }
 }
 
-impl<Store: Tables, K: KernelsServicePort<Store>, X: KernelsServicePort<Store>>
-    KernelsServicePort<Store> for KernelPrepareService<K, X>
+impl<I: Instruments, Store: Tables, K: KernelsServicePort<Store>, X: KernelsServicePort<Store>>
+    KernelsServicePort<Store> for KernelPrepareService<K, X, I>
 {
     fn kernel<D, P, R>(
         &self,
@@ -89,10 +99,13 @@ impl<Store: Tables, K: KernelsServicePort<Store>, X: KernelsServicePort<Store>>
         P: PlanInputs<Store>,
         R: Resources,
     {
-        if step.as_ref().name == self.name {
-            self.replacement.kernel(step, run)
-        } else {
-            self.primary.kernel(step, run)
-        }
+        self.kit
+            .measure_result(concat!(module_path!(), "::kernel").into(), || {
+                if step.as_ref().name == self.name {
+                    self.replacement.kernel(step, run)
+                } else {
+                    self.primary.kernel(step, run)
+                }
+            })
     }
 }

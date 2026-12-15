@@ -146,6 +146,7 @@ fn swapped_shape_routes_only_the_selected_operator() {
         primary,
         OperatorName::Project,
         RefusingProject,
+        Off,
     );
     assert!(matches!(
         swapped.shape_of(&project, &[]),
@@ -187,11 +188,13 @@ fn swapped_kernel_answers_its_operator() {
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         OperatorName::Project,
         RefusingProject,
+        Off,
     );
     let swapped = crate::kernel_prepare::factory::new::<Store, _, _>(
         swapped,
         OperatorName::Rows,
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        Off,
     );
     let plan = PrepareService::new(
         swapped.clone(),
