@@ -4,7 +4,9 @@
 # ///
 """Exercise the import checker using real Rust producers and external consumers."""
 
+import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -423,6 +425,127 @@ class ConsumerTests(unittest.TestCase):
         self.assertEqual(
             consumer.accessible(self.root, self.lib, [], paths), set(paths)
         )
+
+    def test_cargo_feature_routes_are_probed_and_scored_in_their_own_build(self):
+        package = self.root / "crates/example"
+        src = package / "src"
+        src.mkdir(parents=True)
+        (self.root / "Cargo.toml").write_text(
+            '[workspace]\nmembers = ["crates/example"]\nresolver = "3"\n'
+        )
+        (self.root / "tastemaker.toml").write_text(
+            '[[specs]]\nspec = "idiomatic.ryo/domain-adapter-crate"\n'
+            'include = ["crates/example"]\n'
+        )
+        (package / "Cargo.toml").write_text(
+            '[package]\nname = "example"\nversion = "0.1.0"\nedition = "2024"\n'
+            "[features]\ninspect = []\n"
+        )
+        (src / "lib.rs").write_text(
+            'pub mod factory;\n#[cfg(any(test, feature = "inspect"))]\npub mod tools;'
+        )
+        (src / "factory.rs").write_text('#[cfg(feature = "inspect")]\n' + FACTORY)
+        (src / "tools.rs").write_text("pub mod records { pub struct Leak; }")
+        subprocess.run(
+            ["cargo", "generate-lockfile", "--offline"], cwd=self.root, check=True
+        )
+
+        def probe(*options):
+            return subprocess.run(
+                [sys.executable, consumer.__file__, self.root, *options],
+                text=True,
+                capture_output=True,
+                check=False,
+                env=dict(os.environ, CARGO_TARGET_DIR=str(self.root / "target")),
+            )
+
+        default = probe()
+        self.assertEqual(default.returncode, 1, default.stderr)
+        self.assertEqual(
+            default.stdout.splitlines(),
+            ["example\tmissing public factory::new in src/factory.rs"],
+            default.stderr,
+        )
+        enabled = probe("--all-features")
+        self.assertEqual(enabled.returncode, 1, enabled.stderr)
+        self.assertIn("example\ttools::records::Leak", enabled.stdout.splitlines())
+        self.assertNotIn("missing public factory", enabled.stdout)
+
+    def test_configured_out_ancestor_does_not_excuse_a_bad_descendant(self):
+        code = """
+            pub struct Available;
+            #[cfg(all(feature = "inspect", target_os = "definitely_absent"))]
+            pub mod unavailable {}
+            #[cfg(any(
+                test,
+                feature = "inspect"
+            ))]
+            pub mod tools {
+                pub mod records {
+                    pub struct Entry;
+                    pub(crate) struct Hidden;
+                }
+            }
+        """
+        self.compile(code)
+        enabled = self.root / "libenabled.rmeta"
+        subprocess.run(
+            [
+                "rustc",
+                "--edition=2024",
+                "--crate-type=lib",
+                "--emit=metadata",
+                "--crate-name=example",
+                "--cfg",
+                'feature="inspect"',
+                "lib.rs",
+                "-o",
+                enabled,
+            ],
+            cwd=self.root,
+            capture_output=True,
+            check=True,
+        )
+
+        def probe(*paths):
+            return consumer.accessible(
+                self.root, self.lib, [], paths, enable=lambda: (enabled, [])
+            )
+
+        self.assertEqual(
+            probe("Available", "tools", "tools::records::Entry"), {"Available"}
+        )
+        with self.assertRaisesRegex(RuntimeError, "unresolved import"):
+            probe("tools::records::Enrty")
+        with self.assertRaisesRegex(RuntimeError, "not public with features enabled"):
+            probe("tools::records::Hidden")
+        with self.assertRaisesRegex(RuntimeError, "unresolved import"):
+            probe("unavailable")
+        with self.assertRaisesRegex(RuntimeError, "unresolved import"):
+            consumer.accessible(self.root, self.lib, [], ["tools"])
+
+    def test_only_feature_diagnostics_can_trigger_an_enabled_build(self):
+        self.compile("""
+            #[cfg(target_os = "definitely_absent")]
+            pub mod platform {}
+            pub mod tools {}
+        """)
+        for path in (
+            "misspelled",
+            "platform",
+            "tools::missing",
+            "missing::nested::Item",
+        ):
+            with self.subTest(path=path), self.assertRaises(RuntimeError):
+                consumer.accessible(
+                    self.root,
+                    self.lib,
+                    [],
+                    [path],
+                    enable=lambda: self.fail(
+                        "unrelated import error triggered a retry"
+                    ),
+                )
 
     def test_private_control_and_unrelated_failure(self):
         self.compile("pub(crate) mod implementation { pub struct Worker; }")
