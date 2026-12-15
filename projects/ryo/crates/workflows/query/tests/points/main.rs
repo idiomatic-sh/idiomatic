@@ -305,8 +305,39 @@ fn unknown_query_mode_cannot_measure_a_different_graph() {
             |_| panic!("unexpected single query"),
             |_| panic!("unexpected query pair"),
         );
-        assert!(result.is_err());
+        let Err(error) = result else {
+            panic!("unexpected query scenario");
+        };
+        assert_eq!(
+            error.to_string(),
+            format!("unknown query replay mode {mode:?}")
+        );
     }
+}
+
+#[test]
+fn query_modes_bind_the_expected_recording_graphs() {
+    use query_fixture::QueryScenario;
+    let prepare = |mode| {
+        QueryScenario::prepare(mode, std::convert::identity, |label| [label; 2])
+            .expect("known query mode")
+    };
+    assert!(matches!(
+        prepare("warm_cache"),
+        QueryScenario::WarmCache(["replay-warm", "replay-warm"])
+    ));
+    assert!(matches!(
+        prepare("edit_invalidation"),
+        QueryScenario::EditInvalidation(["replay-edit", "replay-edit"])
+    ));
+    assert!(matches!(
+        prepare("refusal"),
+        QueryScenario::Refusal("replay-refusal")
+    ));
+    assert!(matches!(
+        prepare("cross_file_globs"),
+        QueryScenario::CrossFileGlobs("replay-cross")
+    ));
 }
 
 #[path = "../support/tables/fake.rs"]
