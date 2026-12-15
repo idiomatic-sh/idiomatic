@@ -519,10 +519,11 @@ impl EntryInput {
         request.manifests.reverse();
         request.repeat_first_manifest()?;
         let kit = kit.at_point(operation.into());
+        let dictionaries = ryo_symbols::factory::new(kit.clone());
         let connection = ryo_language::link!(
-            "entries",walk: crate::connection_fake::ConnFactory(kit.clone()),
+            "entries",walk: crate::connection_fake::ConnFactory(kit.clone(),dictionaries),
             project:BenchProject{manifests:fixture.manifests},
-            dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+            dictionaries: dictionaries.clone(),
             instruments:kit.clone(),
             register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         )
@@ -573,10 +574,11 @@ impl ReplayCase<RecordingKit> for DeliveryReplay {
             state: ObservedEntryState::File,
         }]);
         let kit = kit.at_point("language.project.delivery");
+        let dictionaries = ryo_symbols::factory::new(kit.clone());
         let connection = ryo_language::link!(
-            "delivery",walk: crate::connection_fake::ConnFactory(kit.clone()),
+            "delivery",walk: crate::connection_fake::ConnFactory(kit.clone(),dictionaries),
             project:crate::connection_fake::ConnProject,
-            dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+            dictionaries: dictionaries.clone(),
             instruments:kit.clone(),
             register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         )
