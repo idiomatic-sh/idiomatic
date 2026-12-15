@@ -200,7 +200,7 @@ fn join_preserves_the_order_and_left_association_of_three_key_pairs() {
     let service = super::factory::new(
         Off,
         conditions.clone(),
-        fragment_statements::factory::new(Off, conditions),
+        fragment_statements::factory::new(Off, conditions, state::factory::new(Off)),
     );
     let OperatorCall::Select(select) = service
         .lower_join_select(
