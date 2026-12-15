@@ -12,6 +12,15 @@ use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
 use ryo_table::{PackTables, Tables};
 
+/// Per-file population bound to the services selected for one cross-file coordinator.
+type PopulationFor<C> = ProjectPopulation<
+    <<C as CrossFile>::Store as PackTables>::Packed,
+    <C as CrossFile>::Instruments,
+    <C as CrossFile>::Symbols,
+    <C as CrossFile>::Projector,
+    <C as CrossFile>::Dictionaries,
+>;
+
 /// Owns the cross-file phase of a call: pre-scan per-file project population, shard handover
 /// suffix finalization, and coordinator cross-file evaluation.
 pub trait CrossFile: Send + Sync {
@@ -34,13 +43,7 @@ pub trait CrossFile: Send + Sync {
         programs: &Programs,
         selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<
-        <Self::Store as PackTables>::Packed,
-        Self::Instruments,
-        Self::Symbols,
-        Self::Projector,
-        Self::Dictionaries,
-    >
+    ) -> PopulationFor<Self>
     where
         O: FileProject;
 

@@ -67,6 +67,7 @@ impl<O, W> fmt::Debug for FileTablesRequest<'_, O, W> {
 }
 
 /// Source identities borrowed for the duration of one `CrossFileSink::carry` call.
+#[derive(Clone, Copy)]
 pub struct CarrySource<'a> {
     /// Run-wide paths for decoding source file numbers.
     pub paths: &'a [SourcePath<'a>],
@@ -80,12 +81,6 @@ pub struct CarrySource<'a> {
     pub language: FileLanguage,
 }
 
-impl Copy for CarrySource<'_> {}
-impl Clone for CarrySource<'_> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
 impl fmt::Debug for CarrySource<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(CarrySource))

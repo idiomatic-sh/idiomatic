@@ -891,13 +891,12 @@ where {
         rel_name: RelationName,
         filler: S::Filler,
         ctx: &NamedReadContext<'_>,
-        reserved: &ReservedWords,
-        words: &mut FillWordState<'_>,
-        buffers: &mut FileBuffers<S>,
+        state: &mut NamedReadBuffers<'_, S>,
     ) -> Result<S::Table, FileRefusal>
     where
         S: Tables,
     {
+        let buffers = &mut *state.buffers;
         let validated =
             ryo_operators::run::service::filled(buffers, filler).map_err(|table_err| {
                 FileRefusal::Fill {
@@ -916,8 +915,12 @@ where {
                 (nonempty, fault)
             };
             if col.kind == CellKind::Symbol && nonempty && !words_bound {
-                let map =
-                    self.snapshot(words.word_cache, words.file_dict, words.run_dict, reserved);
+                let map = self.snapshot(
+                    state.named_cache,
+                    state.named_words,
+                    state.run_words,
+                    state.reserved,
+                );
                 ryo_operators::run::service::bind_words(buffers, &validated, || map);
                 words_bound = true;
             }
@@ -1000,20 +1003,7 @@ where {
                     ),
                 });
             }
-            let mut word_state = FillWordState {
-                file_dict: state.named_words,
-                run_dict: state.run_words,
-                word_cache: state.named_cache,
-            };
-            match self.finish_named_schema(
-                schema,
-                rel_name.clone(),
-                filler,
-                ctx,
-                state.reserved,
-                &mut word_state,
-                state.buffers,
-            ) {
+            match self.finish_named_schema(schema, rel_name.clone(), filler, ctx, state) {
                 Ok(table) => {
                     out.tables.push(NamedEntry {
                         relation: rel_name,
