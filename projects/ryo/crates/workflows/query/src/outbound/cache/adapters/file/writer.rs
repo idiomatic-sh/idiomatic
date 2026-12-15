@@ -11,8 +11,11 @@ use crate::outbound::cache::types::{
 };
 use object::{File as ObjectFile, Object as _};
 use std::fs;
-use std::fs::{File, OpenOptions, Permissions};
+#[cfg(unix)]
+use std::fs::Permissions;
+use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write as _};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use tempfile::Builder;

@@ -7,8 +7,11 @@ use super::types::{EncodedPack, PackFileName, PackFrameBytes, PackGroupKey};
 use crate::outbound::load::types::{PackBuild, PackBuildIdentity, PackCacheDirectory};
 use object::{File as ObjectFile, Object as _};
 use std::fs;
-use std::fs::{File, Permissions};
+use std::fs::File;
+#[cfg(unix)]
+use std::fs::Permissions;
 use std::io::{Error, ErrorKind, Read as _, Result as IoResult, Write as _};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use tempfile::Builder;

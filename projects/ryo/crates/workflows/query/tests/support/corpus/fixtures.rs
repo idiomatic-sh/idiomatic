@@ -7,6 +7,7 @@ use ryo_query::outbound::corpus::types::{
 };
 use ryo_replay::{Counterexample, OracleChecks, ReplayError};
 use std::fs::Metadata;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 

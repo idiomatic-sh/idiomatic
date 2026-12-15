@@ -16,12 +16,19 @@ use crate::outbound::corpus::types::{
 };
 use instrumentation::recording::Recorder;
 use ryo_language::{FilePath, ObservedEntryState, RootPath};
+#[cfg(unix)]
 use std::ffi::OsString;
 use std::fs;
+#[cfg(unix)]
 use std::fs::Permissions;
+#[cfg(unix)]
 use std::os::unix::ffi::OsStringExt as _;
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::Command;
 use tempfile::TempDir;
 

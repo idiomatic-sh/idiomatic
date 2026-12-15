@@ -13,12 +13,14 @@ use crate::outbound::corpus::constants::{
 };
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::interface::CorpusOutboundPort;
+#[cfg(unix)]
+use crate::outbound::corpus::types::PermissionBits;
 use crate::outbound::corpus::types::{
     CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
     CorpusOutcome, CorpusPoint, DeviceNumber, DiskMode, EntryIndex, FileExecutable, FileIdentity,
     FileOrigin, FileSize, FileStat, FileVersion, InodeNumber, Nanoseconds, ObservationStatus,
-    OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes, PermissionBits, ReadFailure, ReadOutcome,
-    RootState, SkippedDirectories, Stamp, StampedEntry, StatOutcome,
+    OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes, ReadFailure, ReadOutcome, RootState,
+    SkippedDirectories, Stamp, StampedEntry, StatOutcome,
 };
 use ignore::{DirEntry, Error, WalkBuilder, WalkState};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
@@ -27,6 +29,7 @@ use ryo_language::{FilePath, ObservedEntryState, RootPath};
 use std::borrow::Borrow;
 use std::fs::{File, Metadata};
 use std::io::{Error as IoError, ErrorKind, Read};
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Component, MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::mpsc::Sender;

@@ -15,6 +15,7 @@ use crate::outbound::cache::types::{
 use instrumentation::PointName;
 use instrumentation::recording::Recorder;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::sync::Arc;
