@@ -101,7 +101,7 @@ pub fn query_module_source_try_new(
     text: QueryView<'_>,
 ) -> Result<QueryModuleSource, QueryBundleError> {
     Ok(QueryModuleSource {
-        id: super::schema::CheckedSourceId::try_from(id)?.into(),
+        id: QuerySourceId::from(*super::schema::CheckedSourceId::try_from(id)?.as_ref()),
         text: crate::query_tokens::types::SourceBytes(<&str>::from(text).into()),
     })
 }

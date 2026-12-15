@@ -31,8 +31,5 @@ fn checked_module_ids_reject_unicode_whitespace_and_preserve_authored_bytes() {
     }
     let input = "  règles  ";
     let checked = CheckedSourceId::try_from(QueryView::from(input)).expect("nonblank id");
-    assert_eq!(
-        super::types::QuerySourceId::from(checked).to_string(),
-        input
-    );
+    assert_eq!(<&str>::from(*checked.as_ref()), input);
 }
