@@ -275,7 +275,12 @@ fn growth(samples: u32) -> io::Result<()> {
     let table = divan_report(&std::env::current_exe()?, samples)?;
     let mut output = io::stdout().lock();
     output.write_all(table.as_bytes())?;
-    ryo_replay::report::write(SUBJECTS, &table, u32::from(BASE_INPUTS), &mut output)
+    ryo_replay::report::write(SUBJECTS, &table, u32::from(BASE_INPUTS), &mut output)?;
+    drop(output);
+    ryo_replay::benches::worker::variant_benches()
+        .sample_count(samples)
+        .run_benches();
+    Ok(())
 }
 
 fn main() -> io::Result<()> {
@@ -285,7 +290,7 @@ fn main() -> io::Result<()> {
         .collect();
     match args.as_slice() {
         [flag, count] if flag == "--divan-samples" => {
-            divan::Divan::default()
+            ryo_replay::benches::worker::paired_benches()
                 .sample_count(count.parse::<u32>().map_err(io::Error::other)?)
                 .run_benches();
         }
