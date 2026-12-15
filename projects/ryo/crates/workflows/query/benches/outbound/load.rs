@@ -23,7 +23,7 @@ use ryo_programs::{
 use ryo_programs::{ProgramsSnapshotFault, RuleRefusal, program_cut};
 use ryo_query::outbound::load::factory::programs as programs_load;
 use ryo_query::outbound::load::factory::programs_with_blake3_cache;
-use ryo_query::outbound::load::interface::LoadOutboundPort as _;
+use ryo_query::outbound::load::interface::LoadOutboundPort;
 use ryo_query::outbound::load::types::{
     LoadGroup, LoadGroups, LoadPack, LoadRule, PackBuild, PackBuildIdentity, PackCacheDirectory,
     PackCacheLocation, PackCachePolicy,
@@ -417,19 +417,15 @@ impl<L: LoadServicePort> LoadServicePort for Counted<L> {
 }
 
 /// Materialized request and cache location.
-struct Request<I, P> {
-    /// The caller selects the worker before the load clock starts.
-    plans: P,
+struct Request<A> {
+    /// Load adapter selected before the clock starts.
+    adapter: A,
     /// Temporary cache kept alive until verification completes.
     root: TempDir,
     /// Captured query.
     text: RuleText,
-    /// Location passed to the ordinary cache factory.
-    directory: PackCacheDirectory,
     /// Number of compilations.
     calls: Arc<AtomicUsize>,
-    /// Root recorder or selected production point.
-    kit: I,
 }
 
 /// Independent reference retained across the measured load.
@@ -449,7 +445,7 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Expected {
 
 impl Expected {
     /// Verify the persisted effect even when a load returns the correct in-memory program.
-    fn persisted<I, P>(&self, start: Start, request: &Request<I, P>) -> Result<(), ReplayError> {
+    fn persisted<A>(&self, start: Start, request: &Request<A>) -> Result<(), ReplayError> {
         let expected_calls = match start {
             Start::Cold => 1,
             Start::Warm => 0,
@@ -560,29 +556,10 @@ fn check_program(groups: &[LoadedRules]) -> Result<(), ReplayError> {
 }
 
 /// Run a single load from the materialized request.
-fn load<I, P>(state: &Request<I, P>) -> Result<Vec<LoadedRules>, ReplayError>
+fn load<A>(state: &Request<A>) -> Result<Vec<LoadedRules>, ReplayError>
 where
-    I: Instruments,
-    P: ryo_operators::SnapshotServicePort + Clone + Send + Sync,
+    A: LoadOutboundPort,
 {
-    let adapter = programs_with_blake3_cache(
-        Counted {
-            loader: real_loader(),
-            calls: Arc::clone(&state.calls),
-        },
-        ryo_relations::CatalogService,
-        ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
-            plan_codec: state.plans.clone(),
-            dictionaries: ryo_symbols::factory::new(state.kit.clone()),
-            instruments: state.kit.clone(),
-        })
-        .snapshots(),
-        PackCachePolicy::Enabled(PackCacheLocation {
-            directory: state.directory.clone(),
-            build: PackBuild::Explicit(PackBuildIdentity::from("build-v1")),
-        }),
-        state.kit.clone(),
-    );
     let catalog = query_module_catalog_try_new(Vec::new())
         .map_err(|err| ReplayError::new(format!("{err:?}")))?;
     let id = RuleId::try_from(WrittenText::from("rule_a".to_owned()))
@@ -621,27 +598,25 @@ where
         hosted: &[],
         languages: &languages,
     }];
-    Ok(adapter.load(LoadGroups { groups: &groups }))
+    Ok(state.adapter.load(LoadGroups { groups: &groups }))
 }
 
 /// Reuse one historical pack across separately timed owners.
 struct PackReplay<T, P>(PhantomData<(T, P)>);
-impl<T, P> ReplayCase<RecordingKit, (T::Kit, P)> for PackReplay<T, P>
+impl<T, A, F> ReplayCase<RecordingKit, F> for PackReplay<T, A>
 where
     T: Target,
-    P: ryo_operators::SnapshotServicePort + Clone + Send + Sync + 'static,
+    F: FnOnce(PackCacheDirectory, Arc<AtomicUsize>) -> A,
+    A: LoadOutboundPort + 'static,
 {
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = Request<T::Kit, P>;
+    type Prepared = Request<A>;
     type Expected = Expected;
-    type Output<'a> = (
-        Result<Vec<LoadedRules>, ReplayError>,
-        &'a Request<T::Kit, P>,
-    );
+    type Output<'a> = (Result<Vec<LoadedRules>, ReplayError>, &'a Request<A>);
 
     fn prepare(
         capture: &Capture,
-        (kit, plans): (T::Kit, P),
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let line = |name: &str| {
             std::str::from_utf8(capture.file(name)?)
@@ -660,14 +635,18 @@ where
             std::fs::create_dir_all(&packs)?;
             std::fs::write(packs.join(&filename), &frame)?;
         }
+        let calls = Arc::new(AtomicUsize::new(0));
+        let build = kit;
+        let adapter = build(
+            PackCacheDirectory::from(root.path().to_path_buf()),
+            Arc::clone(&calls),
+        );
         Ok(Preparation {
             prepared: Request {
-                text,
-                directory: PackCacheDirectory::from(root.path().to_path_buf()),
+                adapter,
                 root,
-                calls: Arc::new(AtomicUsize::new(0)),
-                kit,
-                plans,
+                text,
+                calls,
             },
             expected: Expected { filename, frame },
         })
@@ -705,7 +684,26 @@ where
     suite.run_with::<PackReplay<T, _>, _>(persisted, |root| {
         let kit = T::kit(root);
         let plans = crate::fixtures::plan_snapshots(kit.clone());
-        (kit, plans)
+        move |directory, calls| {
+            programs_with_blake3_cache(
+                Counted {
+                    loader: real_loader(),
+                    calls,
+                },
+                ryo_relations::CatalogService,
+                ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+                    plan_codec: plans,
+                    dictionaries: ryo_symbols::factory::new(kit.clone()),
+                    instruments: kit.clone(),
+                })
+                .snapshots(),
+                PackCachePolicy::Enabled(PackCacheLocation {
+                    directory,
+                    build: PackBuild::Explicit(PackBuildIdentity::from("build-v1")),
+                }),
+                kit.clone(),
+            )
+        }
     })
 }
 

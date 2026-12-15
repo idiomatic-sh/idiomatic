@@ -912,20 +912,26 @@ where
     type Instruments = K;
 }
 
+/// Shared operator and screening services for one SDK query.
+struct ScanKernels<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>, Prefix> {
+    /// Shared screening service.
+    screen: SharedScreen<ScreenService<SdkScreenEnv<K, Words>>>,
+    /// Operator catalog shared with the query runners.
+    operators: OperatorCatalogService<K>,
+    /// Operator graph execution.
+    run: SdkRun<K, Words, Prefix>,
+}
+
 /// Kernel services built once per composition and shared via `Arc` into scan, cross-file, loader,
 /// validator, and headings collaborators without duplicate construction.
 struct KernelServices<L, Prefix, K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>>
 {
     /// Shared syntax parser service.
     syntax: SharedSyntax<RyoQlSyntaxService<SdkSyntaxEnv<K>>>,
-    /// Shared screening service.
-    screen: SharedScreen<ScreenService<SdkScreenEnv<K, Words>>>,
-    /// Operator catalog service.
-    operators: OperatorCatalogService<K>,
+    /// Reusable scan and cross-file collaborators.
+    scan: ScanKernels<K, Words, Prefix>,
     /// Kernel preparation service.
     prepare: SdkPrepare<K, Words>,
-    /// Operator graph runner service.
-    run: SdkRun<K, Words, Prefix>,
     /// Shared plan lowering and typing service.
     lower: SharedLower<L>,
     /// Shared front RyoQL check service.
@@ -1083,7 +1089,7 @@ struct QueryPorts<Inputs, Outputs> {
 pub(crate) struct QueryRunParts<
     K,
     Words,
-    L: LowerServicePort + 'static,
+    Binder: BindServicePort + 'static,
     Trees,
     Prefix,
     Table,
@@ -1103,8 +1109,10 @@ pub(crate) struct QueryRunParts<
 {
     /// Factories selected when registering the providers.
     workers: WorkerFactories<Trees, Words>,
-    /// Pre-built kernel services reused across scan, cross-file, load, and validate.
-    kernels: KernelServices<L, Prefix, K, Words>,
+    /// Rule binder selected at the SDK composition root.
+    bind: Binder,
+    /// Same worker services for file scans and cross-file execution.
+    scan: ScanKernels<K, Words, Prefix>,
     /// Shared store factory.
     stores: Stores,
     /// Table operations shared by screening and file scans.
@@ -1129,24 +1137,11 @@ pub(crate) struct QueryRunParts<
 type SdkClosedScheduler<S, K> = ClosedSpreadScheduler<S, SequentialScheduler<K>>;
 
 /// Wire the scan and cross-file services from the ports chosen by the SDK.
-pub(crate) fn compose<K, Words, L, Trees, Prefix, Table, Stores, B, S, CS, M, Ports>(
-    parts: QueryRunParts<K, Words, L, Trees, Prefix, Table, Stores, B, S, CS, M, Ports>,
-) -> ComposedParts<
-    K,
-    Words,
-    impl BindServicePort + 'static,
-    Trees,
-    Prefix,
-    Table,
-    Stores,
-    B,
-    S,
-    CS,
-    M,
-    Ports,
->
+pub(crate) fn compose<K, Words, Binder, Trees, Prefix, Table, Stores, B, S, CS, M, Ports>(
+    parts: QueryRunParts<K, Words, Binder, Trees, Prefix, Table, Stores, B, S, CS, M, Ports>,
+) -> ComposedParts<K, Words, Binder, Trees, Prefix, Table, Stores, B, S, CS, M, Ports>
 where
-    L: LowerServicePort + 'static,
+    Binder: BindServicePort + 'static,
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
@@ -1159,17 +1154,8 @@ where
     M: MissingContribution,
 {
     let kit = parts.kit;
-    let kernels = parts.kernels;
-
-    let bind = ryo_programs::factory::new(ryo_programs::selection::types::BindParts {
-        lower: kernels.lower,
-        prepare: kernels.prepare,
-        catalog: CatalogService,
-        dictionaries: parts.workers.dictionaries.clone(),
-        instruments: kit.clone(),
-    })
-    .binder();
-    let screen = kernels.screen;
+    let bind = parts.bind;
+    let screen = parts.scan.screen;
     let pass = ScreeningPassService::<SdkPassEnv<K, Words, Trees, Table>>::new(
         screen.clone(),
         SymbolTableService,
@@ -1184,14 +1170,14 @@ where
         SdkScanEnv<K, Words, _, Trees, Prefix, Table, Stores>,
     >::new(ScanParts {
         pass,
-        run: kernels.run.clone(),
+        run: parts.scan.run.clone(),
         stores: parts.stores.clone(),
         bind,
         prepare_screens: screen,
         locate: locate.clone(),
         catalog: CatalogService,
         terms: TermsService,
-        operators: kernels.operators.clone(),
+        operators: parts.scan.operators.clone(),
         symbols: SymbolTableService,
         openers,
         table: parts.table,
@@ -1207,9 +1193,9 @@ where
         stores: parts.stores,
         catalog: CatalogService,
         description: DescriptionService,
-        operators: kernels.operators,
+        operators: parts.scan.operators,
         symbols: SymbolTableService,
-        run: kernels.run,
+        run: parts.scan.run,
         locate,
         spread: parts.spread,
         budget: parts.budget,
@@ -1386,10 +1372,12 @@ impl<K: Instruments> RunComposer<K> {
         )));
         KernelServices {
             syntax,
-            screen,
-            operators,
+            scan: ScanKernels {
+                screen,
+                operators,
+                run,
+            },
             prepare,
-            run,
             lower,
             check,
         }
@@ -1499,9 +1487,18 @@ impl<K: Instruments> RunComposer<K> {
             self.build_shared_ports(&kernels, &language, shared_cache.pack_cache(), &workers);
 
         let closed_scheduler = self.select_closed_scheduler(closed_workers, &scheduler);
+        let bind = ryo_programs::factory::new(ryo_programs::selection::types::BindParts {
+            lower: kernels.lower,
+            prepare: kernels.prepare,
+            catalog: CatalogService,
+            dictionaries: workers.dictionaries.clone(),
+            instruments: self.kit.clone(),
+        })
+        .binder();
         let parts = compose(QueryRunParts {
             workers,
-            kernels,
+            bind,
+            scan: kernels.scan,
             table,
             stores,
             missing,
@@ -1593,7 +1590,7 @@ impl<K: Instruments> RunComposer<K> {
             instruments: self.kit.clone(),
         })
         .binder();
-        let screen = kernels.screen;
+        let screen = kernels.scan.screen;
         let pass = ScreeningPassService::<SdkPassEnv<K, Words, Trees, _>>::new(
             screen.clone(),
             SymbolTableService,
@@ -1608,14 +1605,14 @@ impl<K: Instruments> RunComposer<K> {
             SdkScanEnv<K, Words, _, Trees, _, _, _>,
         >::new(ScanParts {
             pass,
-            run: kernels.run.clone(),
+            run: kernels.scan.run.clone(),
             stores: stores.clone(),
             bind,
             prepare_screens: screen,
             locate: locate.clone(),
             catalog: CatalogService,
             terms: TermsService,
-            operators: kernels.operators.clone(),
+            operators: kernels.scan.operators.clone(),
             symbols: SymbolTableService,
             openers,
             table,
@@ -1639,8 +1636,8 @@ impl<K: Instruments> RunComposer<K> {
                 scheduler,
                 closed_scheduler,
                 stores,
-                operators: kernels.operators,
-                run: kernels.run,
+                operators: kernels.scan.operators,
+                run: kernels.scan.run,
                 locate,
                 disk_factory,
                 missing,

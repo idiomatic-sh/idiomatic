@@ -111,16 +111,8 @@ where
     #[cfg(test)]
     /// Build the graph for the selected binary payload format.
     pub(super) fn program_codec(self) -> impl ProgramCodec<Instruments = I> {
-        use ryo_programs::selection::interface::SelectionServicePort as _;
-        let kit = self.kit.clone();
-        self.codec_with(
-            ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
-                plan_codec: crate::outbound::load::fixtures::fake::plan_snapshots(kit.clone()),
-                dictionaries: ryo_symbols::factory::new(kit.clone()),
-                instruments: kit,
-            })
-            .snapshots(),
-        )
+        let snapshots = crate::outbound::load::fixtures::fake::snapshots_for(self.kit.clone());
+        self.codec_with(snapshots)
     }
     /// Use the same plan format as the frame restorer.
     fn codec_with<X>(self, snapshots: X) -> impl ProgramCodec<Instruments = I>

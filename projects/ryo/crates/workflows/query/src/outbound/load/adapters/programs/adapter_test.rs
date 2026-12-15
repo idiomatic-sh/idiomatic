@@ -16,7 +16,7 @@ use crate::outbound::cache::fixtures::fake::NoopInstruments;
 use crate::outbound::load::factory::PackFormat;
 use crate::outbound::load::factory::{programs as programs_factory, programs_with_blake3_cache};
 use crate::outbound::load::fixtures::contract::check;
-use crate::outbound::load::fixtures::fake::empty_loaded_rules;
+use crate::outbound::load::fixtures::fake::{empty_loaded_rules, snapshots_for};
 use crate::outbound::load::fixtures::queries;
 use crate::outbound::load::interface::LoadOutboundPort as _;
 use crate::outbound::load::types::{
@@ -1308,21 +1308,6 @@ fn rechecksummed_payload_truncations_and_mutations_never_panic() {
         calls.load(Ordering::SeqCst) > before_flips,
         "mutated payload offsets should trigger fail-closed recompilation"
     );
-}
-
-/// Select a matched reader and writer for this test cache.
-fn snapshots_for<I>(
-    kit: I,
-) -> impl ryo_programs::snapshot::interface::SnapshotServicePort<Instruments = I> + Send + Sync + Clone
-where
-    I: instrumentation::Instruments,
-{
-    ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
-        plan_codec: crate::outbound::load::fixtures::fake::plan_snapshots(kit.clone()),
-        dictionaries: ryo_symbols::factory::new(kit.clone()),
-        instruments: kit,
-    })
-    .snapshots()
 }
 
 #[test]

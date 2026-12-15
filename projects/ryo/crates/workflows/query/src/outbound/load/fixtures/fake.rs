@@ -95,3 +95,19 @@ pub(crate) fn plan_snapshots(
     let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
     ryo_operators::factory::new(kit, trees.lookup().clone()).snapshots()
 }
+
+/// Select a matched reader and writer for this test cache.
+pub(crate) fn snapshots_for<I>(
+    kit: I,
+) -> impl ryo_programs::snapshot::interface::SnapshotServicePort<Instruments = I> + Send + Sync + Clone
+where
+    I: instrumentation::Instruments,
+{
+    use ryo_programs::selection::interface::SelectionServicePort as _;
+    ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+        plan_codec: plan_snapshots(kit.clone()),
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
+        instruments: kit,
+    })
+    .snapshots()
+}
