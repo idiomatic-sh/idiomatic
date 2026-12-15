@@ -294,9 +294,12 @@ impl<I: Instruments, Words: ryo_language::Dictionaries<Instruments = I>> ScreenE
     type Instruments = I;
 }
 
+/// Track the selected worker types without storing or owning them.
+type WorkerTypes<T> = PhantomData<fn() -> T>;
+
 /// Static [`ScreeningPassEnv`] binding shared screen, symbol table, and kit `I`.
 #[derive(Debug)]
-pub(crate) struct CliPassEnv<I, Words, Trees, Table>(PhantomData<fn() -> (I, Words, Trees, Table)>);
+pub(crate) struct CliPassEnv<I, Words, Trees, Table>(WorkerTypes<(I, Words, Trees, Table)>);
 
 impl<
     I: Instruments,
@@ -316,7 +319,7 @@ impl<
 /// Static [`ScanEnv`] binding all scan collaborators, stores, and openers.
 #[derive(Debug)]
 pub(crate) struct CliScanEnv<I, Words, Trees, Table, Stores>(
-    PhantomData<fn() -> (I, Words, Trees, Table, Stores)>,
+    WorkerTypes<(I, Words, Trees, Table, Stores)>,
 );
 
 impl<
@@ -350,7 +353,7 @@ impl<
 /// missing-contribution corpus `Co`.
 struct CliCrossFileEnv<I, Words, Trees, Stores, B, Sp, Co> {
     /// Measuring kit marker.
-    kit: PhantomData<fn() -> (I, Words, Trees, Stores)>,
+    kit: WorkerTypes<(I, Words, Trees, Stores)>,
     /// Per-rule resident budget marker.
     budget: PhantomData<fn() -> B>,
     /// Cross-file spread marker.
@@ -403,7 +406,7 @@ where
 /// Static [`RowsEnv`] binding every composed collaborator for `query run`.
 struct CliRowsEnv<I, Words, Trees, Table, Stores, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem> {
     /// Measuring kit marker.
-    kit: PhantomData<fn() -> (I, Words, Trees, Table, Stores)>,
+    kit: WorkerTypes<(I, Words, Trees, Table, Stores)>,
     /// Rule budget marker.
     budget: PhantomData<fn() -> B>,
     /// Shared scheduler marker.
@@ -707,6 +710,14 @@ where
     }
 }
 
+/// Use the same corpus for ordinary reads and missing cross-file contributions.
+fn open_corpus<I>(root: RootPath, skipped: SkippedDirectories, kit: I) -> impl CorpusOutboundPort
+where
+    I: Instruments,
+{
+    ryo_query::outbound::corpus::factory::ignore(root, Vec::new(), skipped, kit)
+}
+
 /// Builds the complete `RowsPorts` bundle from `settings`, `registered`, `pool`, and `kit`.
 ///
 /// Exposed crate-privately so composition tests can verify the injected `Arc<S>` scheduler handle
@@ -804,14 +815,7 @@ where
             missing: CliMissingContribution {
                 skipped: settings.skipped.clone(),
                 kit: kit.clone(),
-                open_corpus: |root: RootPath, skipped: SkippedDirectories, instruments: I| {
-                    ryo_query::outbound::corpus::factory::ignore(
-                        root,
-                        Vec::new(),
-                        skipped,
-                        instruments,
-                    )
-                },
+                open_corpus,
             },
             projector: ryo_relations::form::service::FormService::new(
                 ryo_relations::cells::service::RowEncoder::new(kit.clone()),
@@ -829,9 +833,8 @@ where
             cross_file,
             language,
             load,
-            corpus: ryo_query::outbound::corpus::factory::ignore(
+            corpus: open_corpus(
                 settings.start.clone(),
-                Vec::new(),
                 settings.skipped.clone(),
                 kit.clone(),
             ),

@@ -743,7 +743,7 @@ where
     Rf: RefusalOutboundPort,
 {
     type CrossFile = SharedCrossFile<SdkCrossFileService<K, Words, Trees, Stores, B, CS, M>>;
-    type Scan = SharedScan<ScanService<SdkScanEnv<K, Words, Trees, Table, Stores>>>;
+    type Scan = SdkScan<K, Words, Trees, Table, Stores>;
     type Language = SharedLanguage<LanguagePortService<K>>;
     type Load = SharedLoad<Ld>;
     type Corpus = Co;
@@ -805,7 +805,7 @@ where
     Mem: MemoryOutboundPort,
 {
     type CrossFile = SharedCrossFile<SdkCrossFileService<K, Words, Trees, Stores, B, CS, M>>;
-    type Scan = SharedScan<ScanService<SdkScanEnv<K, Words, Trees, Table, Stores>>>;
+    type Scan = SdkScan<K, Words, Trees, Table, Stores>;
     type Language = SharedLanguage<LanguagePortService<K>>;
     type Load = SharedLoad<Ld>;
     type Corpus = Co;
@@ -838,8 +838,12 @@ struct KernelServices<K: Instruments, Words: ryo_language::Dictionaries<Instrume
     check: SharedCheck<CheckService<SdkCheckEnv<K>>>,
 }
 
+/// A shareable scan with the selected worker services.
+type SdkScan<K, Words, Trees, Table, Stores> =
+    SharedScan<ScanService<SdkScanEnv<K, Words, Trees, Table, Stores>>>;
+
 /// All constructed collaborators wired together once by [`compose`].
-pub(crate) struct ComposedParts<K, Words, Trees, Table, Stores, B, S, CS, M, Ld, Pg, C, R, Rf>
+pub(crate) struct ComposedParts<K, Words, Trees, Table, Stores, B, S, CS, M, Ports, C, R>
 where
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
@@ -852,29 +856,25 @@ where
     M: MissingContribution,
 {
     /// Constructed per-file scan engine.
-    scan: SharedScan<ScanService<SdkScanEnv<K, Words, Trees, Table, Stores>>>,
+    scan: SdkScan<K, Words, Trees, Table, Stores>,
     /// Constructed cross-file engine.
     cross_file: SharedCrossFile<SdkCrossFileService<K, Words, Trees, Stores, B, CS, M>>,
     /// Linked languages port shared across query and cross-file execution.
     language: SharedLanguage<LanguagePortService<K>>,
-    /// Rule-group loader port.
-    load: SharedLoad<Ld>,
-    /// Path glob matcher port.
-    path_globs: SharedPathGlobs<Pg>,
+    /// Shared program loading, refusal and path matching.
+    ports: Ports,
     /// Cross-run findings cache port.
     cache: C,
     /// Session report sink port.
     session_report: SharedSessionReport<R>,
-    /// Refused-query attribution port.
-    refusal: SharedRefusal<Rf>,
     /// Worker scheduler port.
     scheduler: S,
     /// Measuring kit.
     kit: K,
 }
 
-impl<K, Words, Trees, Table, Stores, B, S, CS, M, Ld, Pg, C, R, Rf> Clone
-    for ComposedParts<K, Words, Trees, Table, Stores, B, S, CS, M, Ld, Pg, C, R, Rf>
+impl<K, Words, Trees, Table, Stores, B, S, CS, M, Ld, Pg, C, R, Rf>
+    ComposedParts<K, Words, Trees, Table, Stores, B, S, CS, M, SharedRunPorts<Ld, Rf, Pg>, C, R>
 where
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
@@ -885,26 +885,41 @@ where
     S: SchedulerOutboundPort + Clone,
     CS: ryo_engine::CrossFileSpread<Stores::Store>,
     M: MissingContribution,
-    C: Clone,
+    Ld: LoadOutboundPort,
+    Pg: PathGlobsOutboundPort,
+    C: CacheOutboundPort + Clone,
+    R: SessionReportOutboundPort,
+    Rf: RefusalOutboundPort,
 {
-    fn clone(&self) -> Self {
-        Self {
+    /// Builds a `QueryUseCase` from already-composed shared parts and a concrete `corpus`.
+    fn instantiate_query_use_case<Co>(
+        &self,
+        corpus: Co,
+    ) -> impl QueryUseCase + use<K, Words, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
+    where
+        Co: CorpusOutboundPort,
+    {
+        ryo_query::factory::new(PipelineParts::<
+            SdkQueryEnv<K, Words, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf>,
+        > {
             scan: self.scan.clone(),
             cross_file: self.cross_file.clone(),
             language: self.language.clone(),
-            load: self.load.clone(),
-            path_globs: self.path_globs.clone(),
+            load: self.ports.load.clone(),
+            corpus,
+            path_globs: self.ports.path_globs.clone(),
             cache: self.cache.clone(),
             session_report: self.session_report.clone(),
-            refusal: self.refusal.clone(),
+            refusal: self.ports.refusal.clone(),
             scheduler: self.scheduler.clone(),
-            kit: self.kit.clone(),
-        }
+            instruments: self.kit.clone(),
+        })
+        .bind_findings()
     }
 }
 
 /// Supplied collaborators handed into the single [`compose`] function.
-pub(crate) struct QueryRunParts<K, Words, Trees, Table, Stores, B, S, CS, M, Ld, Pg, C, R, Rf>
+pub(crate) struct QueryRunParts<K, Words, Trees, Table, Stores, B, S, CS, M, Ports, C, R>
 where
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
@@ -928,12 +943,8 @@ where
     scheduler: S,
     /// Cross-file spread bound to the selected closed-worker pool.
     spread: CS,
-    /// Constructed rule-group loader port.
-    load: SharedLoad<Ld>,
-    /// Constructed path glob matcher port.
-    path_globs: SharedPathGlobs<Pg>,
-    /// Constructed refused-query attribution port.
-    refusal: SharedRefusal<Rf>,
+    /// Shared program loading, refusal and path matching.
+    ports: Ports,
     /// Shared linked-languages port.
     language: SharedLanguage<LanguagePortService<K>>,
     /// Findings cache port.
@@ -948,9 +959,9 @@ where
 type SdkClosedScheduler<S, K> = ClosedSpreadScheduler<S, SequentialScheduler<K>>;
 
 /// Wire the scan and cross-file services from the ports chosen by the SDK.
-pub(crate) fn compose<K, Words, Trees, Table, Stores, B, S, CS, M, Ld, Pg, C, R, Rf>(
-    parts: QueryRunParts<K, Words, Trees, Table, Stores, B, S, CS, M, Ld, Pg, C, R, Rf>,
-) -> ComposedParts<K, Words, Trees, Table, Stores, B, S, CS, M, Ld, Pg, C, R, Rf>
+pub(crate) fn compose<K, Words, Trees, Table, Stores, B, S, CS, M, Ports, C, R>(
+    parts: QueryRunParts<K, Words, Trees, Table, Stores, B, S, CS, M, Ports, C, R>,
+) -> ComposedParts<K, Words, Trees, Table, Stores, B, S, CS, M, Ports, C, R>
 where
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
@@ -1030,11 +1041,9 @@ where
         scan,
         cross_file,
         language: parts.language,
-        load: parts.load,
-        path_globs: parts.path_globs,
+        ports: parts.ports,
         cache: parts.cache,
         session_report: SharedSessionReport(Arc::new(parts.session_report)),
-        refusal: parts.refusal,
         scheduler: parts.scheduler,
         kit,
     }
@@ -1253,46 +1262,6 @@ impl<K: Instruments> RunComposer<K> {
         }
     }
 
-    /// Builds a `QueryUseCase` from already-composed shared parts and a concrete `corpus`.
-    fn instantiate_query_use_case<Words, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf>(
-        &self,
-        parts: &ComposedParts<K, Words, Trees, Table, Stores, B, S, CS, M, Ld, Pg, C, R, Rf>,
-        corpus: Co,
-    ) -> impl QueryUseCase + use<K, Words, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
-    where
-        Words: ryo_language::Dictionaries<Instruments = K>,
-        Trees: TreesServicePort,
-        Table: TableServicePort + 'static,
-        Stores: TablesServicePort + Clone + Send + 'static,
-        B: RuleBudget,
-        S: SchedulerOutboundPort + Clone,
-        CS: ryo_engine::CrossFileSpread<Stores::Store>,
-        Co: CorpusOutboundPort,
-        M: MissingContribution,
-        Ld: LoadOutboundPort,
-        Pg: PathGlobsOutboundPort,
-        C: CacheOutboundPort + Clone,
-        R: SessionReportOutboundPort,
-        Rf: RefusalOutboundPort,
-    {
-        ryo_query::factory::new(PipelineParts::<
-            SdkQueryEnv<K, Words, Trees, Table, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf>,
-        > {
-            scan: parts.scan.clone(),
-            cross_file: parts.cross_file.clone(),
-            language: parts.language.clone(),
-            load: parts.load.clone(),
-            corpus,
-            path_globs: parts.path_globs.clone(),
-            cache: parts.cache.clone(),
-            session_report: parts.session_report.clone(),
-            refusal: parts.refusal.clone(),
-            scheduler: parts.scheduler.clone(),
-            instruments: self.kit.clone(),
-        })
-        .bind_findings()
-    }
-
     /// Builds a full production [`Linter`] once, emitting `sdk.linter.new` around composition.
     fn build_linter<C, R, S>(
         self,
@@ -1331,11 +1300,8 @@ impl<K: Instruments> RunComposer<K> {
         let stores = build_stores(self.kit.clone(), table.clone());
         let kernels = self.build_kernel_services(&workers.dictionaries);
         let language = SharedLanguage(Arc::new(LanguagePortService::new(linked, self.kit.clone())));
-        let SharedRunPorts {
-            load,
-            refusal,
-            path_globs,
-        } = self.build_shared_ports(&kernels, &language, shared_cache.pack_cache(), &workers);
+        let shared_ports =
+            self.build_shared_ports(&kernels, &language, shared_cache.pack_cache(), &workers);
 
         let closed_scheduler = self.select_closed_scheduler(closed_workers, &scheduler);
         let parts = compose(QueryRunParts {
@@ -1347,9 +1313,7 @@ impl<K: Instruments> RunComposer<K> {
             budget: UnboundedBudget::new(self.kit.clone()),
             scheduler,
             spread: ryo_query::factory::new((closed_scheduler, self.kit.clone())).spread(),
-            load,
-            path_globs,
-            refusal,
+            ports: shared_ports,
             language,
             cache: shared_cache.clone(),
             session_report: report,
@@ -1361,16 +1325,13 @@ impl<K: Instruments> RunComposer<K> {
             GivenProjectInventory::default(),
             self.kit.clone(),
         );
-        let given_use_case = self.instantiate_query_use_case(&parts, given_corpus);
+        let given_use_case = parts.instantiate_query_use_case(given_corpus);
         let kit = self.kit;
-        let root_kit = kit.clone();
-        let connections = self.connections;
         let rooted = RootedQuery::new(
             given_use_case,
             move |root: RootPath| {
                 let corpus = RoundDiskCorpus::new(root, disk_factory.clone());
-                let root_composer = RunComposer::new(connections, root_kit.clone());
-                let use_case = root_composer.instantiate_query_use_case(&parts, corpus.clone());
+                let use_case = parts.instantiate_query_use_case(corpus.clone());
                 RootEntry { use_case, corpus }
             },
             shared_cache,
@@ -1382,13 +1343,14 @@ impl<K: Instruments> RunComposer<K> {
 
     /// Builds a composed [`Runner`] over an injected [`MemoryOutboundPort`] so services are wired once and
     /// `memory.budget()` is probed exactly once per [`Runner::run`] invocation.
-    fn build_runner_with_memory<S, M, Words, Trees: TreesServicePort>(
+    fn build_runner_with_memory<S, M, Words, Trees>(
         self,
         languages: LanguageRegistrations<K, Words, Trees>,
         pool: WorkerPool<S>,
         memory_port: M,
     ) -> Runner<impl RunEntryServicePort>
     where
+        Trees: TreesServicePort,
         Words: ryo_language::Dictionaries<Instruments = K>,
         S: SchedulerOutboundPort + 'static,
         M: MemoryOutboundPort + 'static,
@@ -1506,7 +1468,7 @@ where
     F: MissingContribution,
 {
     /// Shared per-file scan engine.
-    scan: SharedScan<ScanService<SdkScanEnv<K, Words, Trees, Table, Stores>>>,
+    scan: SdkScan<K, Words, Trees, Table, Stores>,
     /// Shared linked languages port.
     language: SharedLanguage<LanguagePortService<K>>,
     /// Shared rule-group loader port.
