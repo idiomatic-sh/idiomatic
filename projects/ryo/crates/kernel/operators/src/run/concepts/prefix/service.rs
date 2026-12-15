@@ -9,8 +9,10 @@ use crate::prepare::concepts::prefix::types::{PrefixFingerprint, PrefixMatcherId
 use crate::prepare::types::{Gate, PreparedProgram, Producer};
 use crate::run::concepts::prefix::interface::PrefixExecution;
 use crate::run::concepts::prefix_eval::{self, interface::ActivePass as _};
+use crate::run::concepts::prefix_match::service::PrefixPass;
 use crate::run::concepts::prefix_materialize::interface::PrefixTables as _;
 use crate::run::concepts::prefix_pattern_eval::interface::PatternEvaluation as _;
+use crate::run::concepts::prefix_union::interface::PendingUnion as _;
 use crate::run::concepts::prefix_union::interface::PrefixUnion as _;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
@@ -227,7 +229,7 @@ pub struct PrefixService<I, T> {
     /// Recorder selected by the worker's composition root.
     instruments: I,
     /// Selected syntax lookup.
-    pub(crate) reader: T,
+    reader: T,
 }
 
 impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
@@ -264,7 +266,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
         if program.as_ref().prefix.matchers.is_empty() {
             return;
         }
-        self.run_active_pass(
+        PrefixPass::new(&self.instruments, &self.reader).run_active_pass(
             &program.as_ref().prefix,
             input,
             resolve_extent,
@@ -424,7 +426,7 @@ impl<Owner: OperationInstruments> PrefixExecution for Owner {
                 let budget = Some(Count::from(
                     crate::run::concepts::prefix_pattern_eval::service::LAZY_STOP_ANCHOR_LIMIT,
                 ));
-                let scan = PendingScan::new(self.operation_observer(), inputs.tree_reader());
+                let scan = PrefixPass::new(self.operation_observer(), inputs.tree_reader());
                 match &matcher.plan {
                     crate::prepare::concepts::prefix::types::MatcherPlan::Union(_) => {
                         scan.eval_pending_union(
@@ -497,6 +499,7 @@ impl<Owner: OperationInstruments> PrefixExecution for Owner {
             return Ok(None);
         };
         let kit = self.operation_observer();
+        let scan = PrefixPass::new(kit, inputs.tree_reader());
         let point = concat!(module_path!(), stringify!(::try_materialize)).into();
         let start = kit.enter(point);
         let answer = (|| {
@@ -545,9 +548,9 @@ impl<Owner: OperationInstruments> PrefixExecution for Owner {
                     extent,
                     file,
                 };
-                return self.materialize_union(&ctx, buffers, inputs, resources);
+                return scan.materialize_union(&ctx, buffers, inputs, resources);
             }
-            self.materialize_prefix(program, node, buffers, inputs, resources)
+            scan.materialize_prefix(program, node, buffers, inputs, resources)
         })();
         let outcome = match &answer {
             Ok(None) => stringify!(Fallback),
@@ -561,36 +564,3 @@ impl<Owner: OperationInstruments> PrefixExecution for Owner {
         answer
     }
 }
-
-/// Lookup and borrowed data bound for one pass.
-pub(crate) struct Scan<'a, T> {
-    /// Reader owned by the syntax scan.
-    pub(crate) reader: &'a T,
-    /// File-local input.
-    pub(crate) file: &'a PrefixPassInput<'a>,
-}
-
-/// Lazily selected evaluator borrowing the operator's existing recorder and reader.
-pub(crate) struct PendingScan<'a, I, T> {
-    /// Recorder for the active request.
-    instruments: &'a I,
-    /// Reader selected by the file owner.
-    pub(crate) reader: &'a T,
-}
-impl<'a, I, T> PendingScan<'a, I, T> {
-    /// Bind this already configured worker for deferred matching.
-    pub(crate) const fn new(instruments: &'a I, reader: &'a T) -> Self {
-        Self {
-            instruments,
-            reader,
-        }
-    }
-}
-impl<I: instrumentation::Instruments, T> OperationInstruments for PendingScan<'_, I, T> {
-    type Kit = I;
-    fn operation_observer(&self) -> &I {
-        self.instruments
-    }
-}
-
-use crate::run::concepts::prefix_union::interface::PendingUnion as _;

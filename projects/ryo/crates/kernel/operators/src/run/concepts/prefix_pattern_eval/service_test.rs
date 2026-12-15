@@ -12,9 +12,11 @@ use crate::prepare::concepts::prefix_fields::service::field_always;
 use crate::run::concepts::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
 };
+use crate::run::concepts::prefix_match::service::PrefixPass;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use ryo_table::table::types::{CellWord, Count, Offset, Position};
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::{tree_events::interface::TreeEventsServicePort as _, tree_read::types::Presence};
 
 fn build_parent_child_pattern() -> TreePattern {
@@ -128,7 +130,7 @@ fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
         TextCarriage::Carries,
     ];
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::run::concepts::prefix::service::PendingScan::new(&kit, tree.lookup());
+    let owner = PrefixPass::new(&kit, tree.lookup());
     let input = PrefixPassInput {
         tree: tree.as_ref(),
         source: OpenFileBytes::from(source.as_slice()),
@@ -163,7 +165,8 @@ fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
 fn select_rarest_anchor_breaks_ties_and_declines_missing_registers() {
     use crate::run::concepts::prefix_match::interface::AnchorSelection as _;
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::StopsService::new(crate::FunctionItems::all(), kit.clone());
+    let tree = crate::builder::empty_tree();
+    let owner = PrefixPass::new(&kit, tree.lookup());
     let mut pattern = build_parent_child_pattern();
     let choose = |candidate: &TreePattern| {
         owner
@@ -184,5 +187,3 @@ fn select_rarest_anchor_breaks_ties_and_declines_missing_registers() {
         3
     );
 }
-
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;

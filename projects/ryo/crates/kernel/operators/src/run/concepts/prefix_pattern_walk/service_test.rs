@@ -1,15 +1,16 @@
 //! Unit proofs for `run::concepts::prefix_pattern_walk::service` CSR traversal and span validation.
 #![cfg(test)]
 
-use super::service::{
-    PatternEvalCtx, WalkOutcome, eval_guards, slice_for_extent, validate_all_spans,
-};
+use super::interface::PatternDispatch as _;
+use super::types::{PatternEvalCtx, WalkOutcome};
 use crate::compare::types::Comparator;
 use crate::prepare::concepts::prefix::types::{PatternChildOrdinal, PatternGuard, PrefixReg};
 use crate::run::concepts::prefix::types::{PrefixEpoch, PrefixScratch};
+use crate::run::concepts::prefix_match::service::slice_for_extent;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use ryo_table::table::types::{CellWord, Count, Offset, Position};
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::{tree_events::interface::TreeEventsServicePort as _, tree_read::types::Presence};
 
 #[test]
@@ -46,21 +47,21 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
         field_words: &[],
         text_kinds: &text_kinds,
     };
-    let input = crate::run::concepts::prefix::service::Scan {
-        reader: tree.lookup(),
-        file: &input,
-    };
-    let guard_ctx = PatternEvalCtx {
-        predicates: &[],
-        input: &input,
-        is_own: Presence::Present,
-        limit: Position::from(3_u32),
-        has_embedded: Presence::Absent,
-        file_epoch: PrefixEpoch(1),
-    };
+    let guard_ctx = super::service::PatternWalker::new(
+        &instrumentation::Off,
+        tree.lookup(),
+        PatternEvalCtx {
+            predicates: &[],
+            input: &input,
+            is_own: Presence::Present,
+            limit: Position::from(3_u32),
+            has_embedded: Presence::Absent,
+            file_epoch: PrefixEpoch(1),
+        },
+    );
     assert_eq!(
-        eval_guards(&guard_ctx, &guards, &[], &regs),
-        crate::run::concepts::prefix_match::service::EvalOutcome::Match
+        guard_ctx.eval_guards(&guards, &[], &regs),
+        crate::run::concepts::prefix_match::types::EvalOutcome::Match
     );
     assert_eq!(
         slice_for_extent(
@@ -71,35 +72,57 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
         ),
         &[Position::from(1_u32)]
     );
-    let ctx = PatternEvalCtx {
-        predicates: &[],
-        input: &input,
-        is_own: Presence::Present,
-        limit: Position::from(3_u32),
-        has_embedded: Presence::Absent,
-        file_epoch: PrefixEpoch(1),
-    };
+    let ctx = super::service::PatternWalker::new(
+        &instrumentation::Off,
+        tree.lookup(),
+        PatternEvalCtx {
+            predicates: &[],
+            input: &input,
+            is_own: Presence::Present,
+            limit: Position::from(3_u32),
+            has_embedded: Presence::Absent,
+            file_epoch: PrefixEpoch(1),
+        },
+    );
     let mut scratch = PrefixScratch {
         file_epoch: PrefixEpoch(1),
         ..PrefixScratch::default()
     };
     assert_eq!(
-        validate_all_spans(&ctx, &mut scratch),
+        ctx.validate_all_spans(&mut scratch.span_epochs),
         WalkOutcome::Fallback
     );
-    assert_eq!(scratch.all_spans_invalid_own, PrefixEpoch(1));
+    assert_eq!(scratch.span_epochs.all_spans_invalid_own, PrefixEpoch(1));
 }
 
 #[test]
 fn resolve_pattern_dispatch_rebuilds_on_changed_words_and_borrows_exact_matches() {
-    use super::interface::PatternDispatch as _;
     use crate::compare::types::LiteralWord;
     use crate::prepare::concepts::prefix::types::{
         PatternKindDispatch, PrefixDispatchOffset, SyntaxPrefixProgram,
     };
     use crate::run::concepts::prefix::types::PrefixKindDispatch;
     let kit = instrumentation::recording::Recorder::default();
-    let service = crate::StopsService::new(crate::FunctionItems::all(), kit.clone());
+    let tree = crate::builder::empty_tree();
+    let input = PrefixPassInput {
+        tree: tree.as_ref(),
+        source: OpenFileBytes::from([].as_slice()),
+        kind_words: &[],
+        field_words: &[],
+        text_kinds: &[],
+    };
+    let service = super::service::PatternWalker::new(
+        &kit,
+        tree.lookup(),
+        PatternEvalCtx {
+            predicates: &[],
+            input: &input,
+            is_own: Presence::Present,
+            limit: 0.into(),
+            has_embedded: Presence::Absent,
+            file_epoch: PrefixEpoch(1),
+        },
+    );
     let program = SyntaxPrefixProgram {
         kind_words_snapshot: Box::from([LiteralWord(12)]),
         pattern_dispatch: PatternKindDispatch {
@@ -134,4 +157,115 @@ fn resolve_pattern_dispatch_rebuilds_on_changed_words_and_borrows_exact_matches(
     assert_eq!(points[point].calls, 4);
 }
 
-use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+#[test]
+fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
+    use crate::operands::types::ExistsMark;
+    use crate::prepare::concepts::prefix::types::{AxisPatternDir, NodeCheck, PrefixCondition};
+    use crate::prepare::concepts::prefix_fields::service::field_always;
+    use std::ops::ControlFlow::Continue;
+    let mut tree = crate::builder::empty_tree();
+    write_siblings(&mut tree);
+    let words = [
+        CellWord::from(10_u64),
+        CellWord::from(11_u64),
+        CellWord::from(12_u64),
+    ];
+    let input = PrefixPassInput {
+        tree: tree.as_ref(),
+        source: OpenFileBytes::from(b"ab".as_slice()),
+        kind_words: &words,
+        field_words: &[],
+        text_kinds: &[],
+    };
+    let walker = super::service::PatternWalker::new(
+        &instrumentation::Off,
+        tree.lookup(),
+        PatternEvalCtx {
+            predicates: &[],
+            input: &input,
+            is_own: Presence::Present,
+            limit: Position::from(5_u32),
+            has_embedded: Presence::Absent,
+            file_epoch: PrefixEpoch(1),
+        },
+    );
+    let domain = NodeCheck {
+        required_kinds: Box::from([]),
+        condition: PrefixCondition::Always,
+        field: field_always(),
+        must_have_parent: Presence::Absent,
+        reads_base_text: Presence::Absent,
+        needs_text: Presence::Absent,
+        needs_span: Presence::Absent,
+        seed: None,
+    };
+    // Node rows precede token rows in the finished tree.
+    let [root, left, right, first, last] = [0_u32, 1, 2, 3, 4].map(Position::from);
+    let mut stack = vec![left];
+    assert_eq!(
+        walker
+            .axis(
+                root,
+                AxisPatternDir::Descendant,
+                &domain,
+                ExistsMark::Unmarked,
+                &mut stack
+            )
+            .collect::<Vec<_>>(),
+        [left, right, last, first].map(Continue)
+    );
+    assert_eq!(stack, [left]);
+    assert_eq!(
+        walker
+            .axis(
+                root,
+                AxisPatternDir::Descendant,
+                &domain,
+                ExistsMark::Marked,
+                &mut stack
+            )
+            .collect::<Vec<_>>(),
+        [Continue(left)]
+    );
+    assert_eq!(
+        walker
+            .axis(
+                last,
+                AxisPatternDir::NearestAncestor,
+                &domain,
+                ExistsMark::Unmarked,
+                &mut stack
+            )
+            .collect::<Vec<_>>(),
+        [Continue(right)]
+    );
+    {
+        let mut partially_read = walker.axis(
+            root,
+            AxisPatternDir::Descendant,
+            &domain,
+            ExistsMark::Unmarked,
+            &mut stack,
+        );
+        assert_eq!(partially_read.nth(1), Some(Continue(right)));
+    }
+    assert_eq!(stack, [left]);
+}
+
+/// Write two sibling nodes with one token each.
+fn write_siblings(tree: &mut impl ryo_tree::tree_read::interface::TreeReadServicePort) {
+    let sink = tree.writer(Count::from(5_usize));
+    sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
+    for start in [0_u32, 1] {
+        sink.enter_node(1_u16.into(), 0_u16.into(), Offset::from(start));
+        sink.token(
+            2_u16.into(),
+            0_u16.into(),
+            Offset::from(start),
+            Offset::from(start + 1),
+        );
+        sink.leave_node(Offset::from(start + 1));
+    }
+    sink.leave_node(Offset::from(2));
+    let _done = sink.finished();
+}

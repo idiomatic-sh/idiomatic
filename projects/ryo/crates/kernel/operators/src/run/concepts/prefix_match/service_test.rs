@@ -1,11 +1,14 @@
 //! Unit proofs for `run::concepts::prefix_match::service` span/text resolution and condition eval.
 #![cfg(test)]
 
-use super::service::{EvalOutcome, SpanBytes, eval_condition, resolve_span, resolve_text};
+use super::service::{SpanBytes, eval_condition, resolve_span};
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, PrefixAtom, PrefixCondition, PrefixPatternBytes, PrefixPredicateId,
 };
+use crate::run::concepts::prefix_match::interface::AnchorSelection as _;
+use crate::run::concepts::prefix_match::service::PrefixPass;
+use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::TextCarriage;
 use ryo_tree::{
@@ -22,23 +25,23 @@ fn resolve_text_respects_carriage_and_decoded_override() {
     sink.leave_node(3.into());
     let read = sink.finished();
 
-    let omitted = resolve_text(
-        read.as_ref(),
-        read.lookup(),
-        OpenFileBytes::from(b"raw".as_slice()),
-        1.into(),
-        TextCarriage::Omitted,
-    )
-    .expect("omitted");
+    let omitted = PrefixPass::new(&instrumentation::Off, read.lookup())
+        .resolve_text(
+            read.as_ref(),
+            OpenFileBytes::from(b"raw".as_slice()),
+            1.into(),
+            TextCarriage::Omitted,
+        )
+        .expect("omitted");
     assert_eq!(<&[u8]>::from(omitted), b"");
-    let decoded = resolve_text(
-        read.as_ref(),
-        read.lookup(),
-        OpenFileBytes::from(b"raw".as_slice()),
-        1.into(),
-        TextCarriage::Carries,
-    )
-    .expect("decoded");
+    let decoded = PrefixPass::new(&instrumentation::Off, read.lookup())
+        .resolve_text(
+            read.as_ref(),
+            OpenFileBytes::from(b"raw".as_slice()),
+            1.into(),
+            TextCarriage::Carries,
+        )
+        .expect("decoded");
     assert_eq!(<&[u8]>::from(decoded), b"dec");
 }
 
