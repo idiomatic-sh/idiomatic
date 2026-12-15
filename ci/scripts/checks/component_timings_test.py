@@ -510,3 +510,14 @@ def test_baseline_receives_its_own_manifest_in_its_own_format(tmp_path, legacy):
     assert verify("probe", contracts, "") == (
         Counter([DIGEST]) if legacy else contracts
     )
+
+
+def test_selecting_batch_clocks_retains_comparable_production_points():
+    before = replace(CAPTURE, point_calls=(("item", 3),))
+    after = replace(before, contract=replace(COMPONENT, batch_clock="item"))
+    assert timings.matched_scopes(
+        ({FIXTURE: before}, {FIXTURE: after}), {FIXTURE: FIXTURE}
+    ) == {(FIXTURE, "point.item")}
+    assert timings.matched_scopes(
+        ({FIXTURE: after}, {FIXTURE: after}), {FIXTURE: FIXTURE}
+    ) == {(FIXTURE, "operation"), (FIXTURE, "point.item")}

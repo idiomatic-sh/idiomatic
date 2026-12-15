@@ -616,7 +616,7 @@ fn unselected_outer_work_cannot_supply_a_required_batch_clock() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed-point");
     let capture = Capture::load(&Capture::manifest(&directory)).expect("captured reader");
     let kit = RecordingKit::default();
-    for _ in 0..2 {
+    for _ in 0_usize..2_usize {
         kit.measure("component.read".into(), || ());
     }
     let error = kit

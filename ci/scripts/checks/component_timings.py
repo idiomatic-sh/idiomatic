@@ -120,13 +120,17 @@ def matched_scopes(fixtures, pairs):
     scopes = set()
     for source, name in sorted(pairs.items()):
         before, after = fixtures[0][source], fixtures[1][name]
-        if before.single_point == after.single_point:
+        same_boundary = (
+            before.single_point == after.single_point
+            and before.contract.batch_clock == after.contract.batch_clock
+        )
+        if same_boundary:
             scopes.add((name, "operation"))
         for point, _ in set(before.point_calls) & set(after.point_calls):
             scopes.add((name, f"point.{point}"))
         for point, calls in sorted(set(before.point_calls) ^ set(after.point_calls)):
             print(f"UNPRICED {name} point.{point} calls={calls}: timed work changed")
-        if before.single_point != after.single_point:
+        if not same_boundary:
             print(f"UNPRICED {name} operation: timing boundary changed")
     return scopes
 
