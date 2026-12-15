@@ -1,3 +1,7 @@
+## 0.3.37
+
+Use the table service ports when checking cell ownership across Ryo.
+
 ## 0.3.36
 
 Track the RyoQL syntax concept at its new owner path for grammar and dependency checks.

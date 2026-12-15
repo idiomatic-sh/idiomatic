@@ -1,3 +1,7 @@
+## 0.1.5
+
+Resolve table projections and registered test stores against the canonical reader, writer, worker and factory contracts. Reject a same-named factory from another package.
+
 ## 0.1.4
 
 - Replace RyoQL `in [...]` list membership with `glob_any` for published tm 0.1.4 compatibility.
