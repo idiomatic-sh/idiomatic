@@ -101,14 +101,14 @@ mod scheduler;
 mod session_report;
 
 use application::budget::{BudgetCheckReplay, BudgetReadErrorReplay, BudgetReplay};
-use application::pipeline::{PipelineReplay, ScopeReplay};
+use application::pipeline::{PipelineReplay, ScopeReplay, bind_pipeline, bind_scope};
 use application::spread::SpreadReplay;
 use domain::admit::AdmitReplay;
 use domain::answer_codec::AnswerCodecReplay;
 use domain::decode::DecodeReplay;
 use domain::route::RouteReplay;
-use inbound::use_cases::query::{BASE_INPUTS, QueryReplay, query_growth};
-use inbound::use_cases::rows::{RowsPhaseReplay, RowsReplay, rows_growth};
+use inbound::use_cases::query::{BASE_INPUTS, QueryReplay, bind_query, query_growth};
+use inbound::use_cases::rows::{RowsReplay, bind_rows, rows_growth};
 use outbound::cache::discard::DiscardReplay;
 use outbound::cache::file::FileReplay;
 use outbound::cache::memory::MemoryCacheReplay;
@@ -138,20 +138,26 @@ macro_rules! domain_replay {
     ($case:ident, $batch:ident, $op:literal) => {
         #[doc = concat!("One production call of ", $op, ".")]
         struct $case;
-        impl ReplayCase<RecordingKit> for $case {
+        impl<Bind> ReplayCase<RecordingKit, (RecordingKit, Bind)> for $case
+        where
+            $batch: ReplayCase<RecordingKit, (ComponentKit, Bind), Expected = Vec<String>>,
+        {
             const OPERATION: OperationId = OperationId::new($op);
-            type Prepared = <$batch<ComponentKit> as ReplayCase<ComponentKit>>::Prepared;
+            type Prepared = <$batch as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::Prepared;
             type Expected = Vec<String>;
-            type Output<'a> = Result<Vec<String>, ReplayError>;
+            type Output<'a>
+                = <$batch as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::Output<'a>
+            where
+                Self::Prepared: 'a;
 
             fn prepare(
                 capture: &Capture,
-                kit: RecordingKit,
+                (kit, bind): (RecordingKit, Bind),
             ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-                $batch::prepare(capture, kit.at_point($op))
+                $batch::prepare(capture, (kit.at_point($op), bind))
             }
             fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-                $batch::run(state)
+                <$batch as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::run(state)
             }
             fn verify<'a>(
                 expected: &Self::Expected,
@@ -160,7 +166,9 @@ macro_rules! domain_replay {
             ) where
                 Self::Prepared: 'a,
             {
-                $batch::<ComponentKit>::verify(expected, actual, checks);
+                <$batch as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::verify(
+                    expected, actual, checks,
+                );
             }
         }
     };
@@ -181,6 +189,8 @@ domain_replay!(
     PipelineReplay,
     "query.decode_slot_answers"
 );
+domain_replay!(RowsRequestReplay, RowsReplay, "query.rows.request");
+domain_replay!(RowsReportReplay, RowsReplay, "query.rows.report");
 domain_replay!(RowProjectorReplay, RowsReplay, "query.project_rows");
 
 /// Public operations measured in Divan growth benchmarks.
@@ -204,24 +214,32 @@ fn rows(bencher: divan::Bencher<'_, '_>, size: u16) {
 fn replay() -> Result<(), ReplayError> {
     let dir = subject_dir();
     let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
-    suite.run_corpus_matrix::<QueryReplay<RecordingKit>>(&dir)?;
-    suite.run_corpus_matrix::<RowsReplay<RecordingKit>>(&dir)?;
-    suite.run_corpus_matrix::<RowsPhaseReplay<false>>(&dir)?;
-    suite.run_corpus_matrix::<RowsPhaseReplay<true>>(&dir)?;
+    let rows_component = |kit| (kit, bind_rows::<ComponentKit>);
+    let pipeline_component = |kit| (kit, bind_pipeline::<ComponentKit>);
+    suite.run_corpus_matrix_with::<QueryReplay, _>(&dir, |kit| (kit, bind_query))?;
+    suite.run_corpus_matrix_with::<RowsReplay, _>(&dir, |kit| (kit, bind_rows::<RecordingKit>))?;
+    suite.run_corpus_matrix_with::<RowsRequestReplay, _>(&dir, rows_component)?;
+    suite.run_corpus_matrix_with::<RowsReportReplay, _>(&dir, rows_component)?;
     suite.run_corpus_matrix::<BudgetReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<BudgetCheckReplay<false>>(&dir)?;
     suite.run_corpus_matrix::<BudgetCheckReplay<true>>(&dir)?;
     suite.run::<BudgetReadErrorReplay>(Capture::manifest(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/budget/read_error"),
     ))?;
-    suite.run_corpus_matrix::<AdmissionGroupsReplay>(&dir)?;
-    suite.run_corpus_matrix::<OverlayMergerReplay>(&dir)?;
-    suite.run_corpus_matrix::<ShardPlannerReplay>(&dir)?;
-    suite.run_corpus_matrix::<SlotDecoderReplay>(&dir)?;
-    suite.run_corpus_matrix::<RowProjectorReplay>(&dir)?;
-    suite.run_corpus_matrix::<ScopeReplay<true>>(&dir)?;
-    suite.run_corpus_matrix::<ScopeReplay<false>>(&dir)?;
-    suite.run_corpus_matrix::<PipelineReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix_with::<AdmissionGroupsReplay, _>(&dir, pipeline_component)?;
+    suite.run_corpus_matrix_with::<OverlayMergerReplay, _>(&dir, pipeline_component)?;
+    suite.run_corpus_matrix_with::<ShardPlannerReplay, _>(&dir, pipeline_component)?;
+    suite.run_corpus_matrix_with::<SlotDecoderReplay, _>(&dir, pipeline_component)?;
+    suite.run_corpus_matrix_with::<RowProjectorReplay, _>(&dir, rows_component)?;
+    suite.run_corpus_matrix_with::<ScopeReplay<true>, _>(&dir, |kit| {
+        (kit, bind_scope::<ComponentKit>)
+    })?;
+    suite.run_corpus_matrix_with::<ScopeReplay<false>, _>(&dir, |kit| {
+        (kit, bind_scope::<ComponentKit>)
+    })?;
+    suite.run_corpus_matrix_with::<PipelineReplay, _>(&dir, |kit| {
+        (kit, bind_pipeline::<RecordingKit>)
+    })?;
     suite.run_corpus_matrix::<SpreadReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<AdmitReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<AnswerCodecReplay<RecordingKit>>(&dir)?;
