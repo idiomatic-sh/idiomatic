@@ -1,7 +1,9 @@
 //! Original query spelling examples through the destination implementation.
 #[test]
 fn domain_functions_service_test_succeeds() {
-    let single_word = super::item::make(crate::compare::types::ScalarText("todos"));
+    let item = super::factory::new(instrumentation::recording::Recorder::default());
+    let mut buffer = crate::compare::types::MadeText(b"left over".to_vec());
+    let single_word = crate::cases::render_spelling(&item, &["todos"], &mut buffer);
     for source in [
         "crates/ryo/crates/operators/src/domain/functions/service_test.rs",
         "crates/ryo/crates/values/src/domain/functions/service_test.rs",
@@ -10,10 +12,10 @@ fn domain_functions_service_test_succeeds() {
             source,
             "pascal_capitalises_one_word",
             &"Todos",
-            &single_word.as_ref(),
+            &single_word,
         );
     }
-    let snake_case = super::item::make(crate::compare::types::ScalarText("todo_lists"));
+    let snake_case = crate::cases::render_spelling(&item, &["todo_lists"], &mut buffer);
     for source in [
         "crates/ryo/crates/operators/src/domain/functions/service_test.rs",
         "crates/ryo/crates/values/src/domain/functions/service_test.rs",
@@ -22,10 +24,10 @@ fn domain_functions_service_test_succeeds() {
             source,
             "pascal_joins_the_words_of_snake_case",
             &"TodoLists",
-            &snake_case.as_ref(),
+            &snake_case,
         );
     }
-    let pascal_case = super::item::make(crate::compare::types::ScalarText("TodoLists"));
+    let pascal_case = crate::cases::render_spelling(&item, &["TodoLists"], &mut buffer);
     for source in [
         "crates/ryo/crates/operators/src/domain/functions/service_test.rs",
         "crates/ryo/crates/values/src/domain/functions/service_test.rs",
@@ -34,20 +36,15 @@ fn domain_functions_service_test_succeeds() {
             source,
             "pascal_keeps_pascal_case",
             &"TodoLists",
-            &pascal_case.as_ref(),
+            &pascal_case,
         );
     }
-    let empty = super::item::make(crate::compare::types::ScalarText(""));
+    let empty = crate::cases::render_spelling(&item, &[""], &mut buffer);
     for source in [
         "crates/ryo/crates/operators/src/domain/functions/service_test.rs",
         "crates/ryo/crates/values/src/domain/functions/service_test.rs",
     ] {
-        crate::cases::check(
-            source,
-            "a_case_of_empty_text_is_empty",
-            &"",
-            &empty.as_ref(),
-        );
+        crate::cases::check(source, "a_case_of_empty_text_is_empty", &"", &empty);
     }
 }
 

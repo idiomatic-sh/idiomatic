@@ -1,9 +1,7 @@
 //! Snake text construction for query expressions.
 use heck::ToSnakeCase as _;
 /// Transform one spelling using the same Unicode-aware case rules as the source evaluator.
-pub(super) fn make(
-    value: crate::compare::types::ScalarText<'_>,
-) -> crate::compare::types::LiteralText {
+fn make(value: crate::compare::types::ScalarText<'_>) -> crate::compare::types::LiteralText {
     value.0.to_snake_case().into()
 }
 

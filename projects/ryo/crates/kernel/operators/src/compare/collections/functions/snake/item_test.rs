@@ -1,7 +1,9 @@
 //! Original query spelling examples through the destination implementation.
 #[test]
 fn domain_functions_service_test_succeeds() {
-    let from_pascal = super::item::make(crate::compare::types::ScalarText("TodoLists"));
+    let item = super::factory::new(instrumentation::recording::Recorder::default());
+    let mut buffer = crate::compare::types::MadeText(b"left over".to_vec());
+    let from_pascal = crate::cases::render_spelling(&item, &["TodoLists"], &mut buffer);
     for source in [
         "crates/ryo/crates/operators/src/domain/functions/service_test.rs",
         "crates/ryo/crates/values/src/domain/functions/service_test.rs",
@@ -10,10 +12,10 @@ fn domain_functions_service_test_succeeds() {
             source,
             "snake_splits_pascal_case",
             &"todo_lists",
-            &from_pascal.as_ref(),
+            &from_pascal,
         );
     }
-    let from_kebab = super::item::make(crate::compare::types::ScalarText("todo-lists"));
+    let from_kebab = crate::cases::render_spelling(&item, &["todo-lists"], &mut buffer);
     for source in [
         "crates/ryo/crates/operators/src/domain/functions/service_test.rs",
         "crates/ryo/crates/values/src/domain/functions/service_test.rs",
@@ -22,7 +24,7 @@ fn domain_functions_service_test_succeeds() {
             source,
             "snake_splits_kebab_case",
             &"todo_lists",
-            &from_kebab.as_ref(),
+            &from_kebab,
         );
     }
 }
