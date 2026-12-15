@@ -228,3 +228,31 @@ impl PartialEq<Assembled> for WordSink<'_> {
         self.built.0 == other.0
     }
 }
+
+#[test]
+fn fixture_uses_the_selected_storage_instruments_for_every_spelling() {
+    let probe = ryo_replay::PointProbe::new("symbols.intern");
+    let words = probe
+        .verify_once(|| crate::fixtures::contracts::dictionary(probe.worker(), &["key"]))
+        .expect("one recorded fixture insertion");
+    assert_eq!(&words[TextId::from(0)], b"key");
+}
+
+#[test]
+fn completed_name_is_interned_by_the_configured_dictionary() {
+    let probe = ryo_replay::PointProbe::new("symbols.intern");
+    let service = super::factory::new(
+        probe.storage(),
+        ryo_language::testing::dictionaries::factory::new(probe.worker()),
+    );
+    let mut names = crate::fixtures::contracts::dictionary(probe.storage(), &["x", "y"]);
+    let mut buffer = WordBuffer::default();
+    let mut sink = WordSink {
+        words: &mut names,
+        built: &mut buffer,
+    };
+    let id = probe
+        .verify_once(|| service.selection(&mut sink, Symbol::from(0), Symbol::from(1)))
+        .expect("one intern on the configured dictionary");
+    assert_eq!(&sink.words[TextId::from(u32::from(id))], b"x.y");
+}
