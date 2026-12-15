@@ -1,4 +1,7 @@
 //! Run verified captures through production Ryo operations.
+mod allocations;
+#[cfg(test)]
+mod allocations_test;
 mod arguments;
 mod artifacts;
 mod audit;
@@ -29,6 +32,7 @@ mod suite;
 #[cfg(test)]
 mod suite_test;
 
+pub use allocations::run_allocations;
 pub use arguments::{list_conformance, selected_from_args};
 pub use artifacts::CorpusManifest;
 pub use audit::Counterexample;
