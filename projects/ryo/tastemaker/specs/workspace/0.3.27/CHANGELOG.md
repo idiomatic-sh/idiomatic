@@ -1,3 +1,7 @@
+## 0.3.27
+
+Distinguish a resolved local data enum from a same-named foreign collaborator. Keep gated, unresolved and collaborator-bearing arguments subject to the injection check.
+
 ## 0.3.26
 
 Resolve unambiguous local records before attributing construction to an unrelated provider. Retain checks on external paths, imports, shadowing and actual role implementations.

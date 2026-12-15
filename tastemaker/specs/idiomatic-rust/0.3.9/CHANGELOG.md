@@ -1,3 +1,7 @@
+# idiomatic-rust 0.3.9
+
+Distinguish a resolved local data enum from a same-named foreign collaborator. Keep gated, unresolved and collaborator-bearing arguments subject to the injection check.
+
 # idiomatic-rust 0.3.8
 
 Verify paired worker and scratch borrows in reader construction. Keep worker state off public operation parameters.

@@ -1,5 +1,5 @@
 description = "No non-constructor function takes an injected collaborator trait through a direct or wrapped parameter, a generic bound or a where clause, nor smuggles `&self` collaborators into free functions via closures."
-why = "Capability and service collaborators — traits bound on stored associated types of `*Env` traits (referenced in non-`PhantomData` fields of production structs via a matching `*Env`-bounded type parameter or `<_ as SomeEnv>::Assoc` anchor), `*Env` traits themselves, traits bound on generic type parameters stored directly (through transparent wrappers `&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `Option`, `Box`, `Arc`, `Rc`, `Vec`, `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`) or transitively through same-package wrapper structs in service structs (`**/service.rs`, `**/use_case.rs`), and same-package facade/mirror traits implemented by collaborator-holding structs across `src/**/*.rs` — belong on a constructed service struct (`Service::new(...)`) and are read from `&self`, rather than drilled through free-function parameters, facade traits, or `self`-capturing closures passed to free helper functions. Per-call data/storage handle traits (even when declared in their own `interface.rs`, implemented cross-package by an adapter holding collaborators, named as an unstored `*Env` associated type whose name collides with a non-`*Env` trait's associated type such as `<E::Scan as ScanWorkers>::Project`, carried only in `PhantomData<T>`, or threaded only inside external/cross-package nominal containers such as `FileBuffers<S>` or `BTreeMap<K, GroupWorkerState<S>>`) remain allowed as parameters. For bare and `self::` parameter names, require an unconditional data struct declaration directly in the same module as the function, trait or implementation. The check conservatively keeps imported names, nested functions in blocks, enums and aliases unresolved. An explicit `crate::` or sibling path to a local data struct also identifies a data parameter. For all of these paths exclude structs gated by `cfg` or a nested `cfg` predicate inside `cfg_attr`. Conditional derives alone leave the declaration available. Parameter types are inspected structurally through transparent wrappers (`&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `impl Trait`, `dyn Trait`, `Option`, `Box`, `Arc`, `Rc`) rather than arbitrary descendants, so per-call nominal containers parameterized by impl type parameters (such as `&mut Scratch<E::Store, L, I>`) and `<T as Trait>::Assoc` qualified-path projections pass. Method `where` bounds constraining only `self`'s own enclosing `impl` type parameter (such as `where R: Run<S>` on `&self`) pass, while bounds on direct parameter types are checked. For a helper's own type parameter, inspect both parameter types and bounds declared inline or in a where clause. Skip a bound only when these uses exist and all are associated type equalities or type arguments in proven data positions. Treat unrecognised field and return wrappers as potentially exposing their type arguments. Match type arguments by position, ignoring lifetimes. Treat a stored type argument as exposed through same-package structs, variants and aliases, including transitive wrapper storage. Resolve nominal holders and supertraits in their own package, by dependency binding or via an explicit public library reexport. For a known trait argument, require a method input use, no return or callback exposing that slot, and no unproved generic supertrait. A cross-package worker in types.rs keeps a stored type argument private only when neither public fields nor production methods expose that slot. Follow public fields and production accessors transitively, including associated implementation aliases, inherited trait returns and callback inputs declared inline or through generic bounds. Track projected slots on Self separately from projections on other type parameters. Returning a constrained reader gives access to the selected type only if that reader exposes it. Direct and transparent arguments still trigger the bound even beside a data argument. Receiverless constructors are recognised structurally by return type (`Self`, `Result<Self, _>`, `Option<Self>`, or the enclosing `impl`'s own nominal type and its `Result`/`Option` wrappers) without a name prefix or blanket `impl Trait` return exemption. Every method with a receiver, including one that consumes its owner, is an operation. Receiverless generic constructors that move a collaborator type parameter `X` by value (not `&X`/`&mut X`) into a nominal wrapper return type mentioning `X` as a type argument (e.g. `Swapped<Base, X>`, `Service<X>`, `Result<Service<X>, E>`) are allowed for that moved parameter. On trait declarations and implementations, check method and inherited bounds only for direct parameters, including transparent wrappers and stored environment projections. Generic arguments nested in nominal request types do not count as direct parameters. Crate-root composition entry points (`src/lib.rs`, `src/main.rs`), factories, compositions, tests, benches, and fixtures are excluded."
+why = "A resolved same-module enum can carry runtime data. Require unconditional declarations, with no behavior bounds and only known data payloads. For a generic enum, require each actual type argument at this parameter to be proven data too. Imported scalar records must resolve to their own dependency, directly or through its public library export. Unknown payloads, gated types and aliases still require review. Capability and service collaborators — traits bound on stored associated types of `*Env` traits (referenced in non-`PhantomData` fields of production structs via a matching `*Env`-bounded type parameter or `<_ as SomeEnv>::Assoc` anchor), `*Env` traits themselves, traits bound on generic type parameters stored directly (through transparent wrappers `&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `Option`, `Box`, `Arc`, `Rc`, `Vec`, `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`) or transitively through same-package wrapper structs in service structs (`**/service.rs`, `**/use_case.rs`), and same-package facade/mirror traits implemented by collaborator-holding structs across `src/**/*.rs` — belong on a constructed service struct (`Service::new(...)`) and are read from `&self`, rather than drilled through free-function parameters, facade traits, or `self`-capturing closures passed to free helper functions. Per-call data/storage handle traits (even when declared in their own `interface.rs`, implemented cross-package by an adapter holding collaborators, named as an unstored `*Env` associated type whose name collides with a non-`*Env` trait's associated type such as `<E::Scan as ScanWorkers>::Project`, carried only in `PhantomData<T>`, or threaded only inside external/cross-package nominal containers such as `FileBuffers<S>` or `BTreeMap<K, GroupWorkerState<S>>`) remain allowed as parameters. For bare and `self::` parameter names, require an unconditional data struct declaration directly in the same module as the function, trait or implementation. The check conservatively keeps imported names, nested functions in blocks, unproven enum payloads and aliases unresolved. An explicit `crate::` or sibling path to a local data struct also identifies a data parameter. For all of these paths exclude structs gated by `cfg` or a nested `cfg` predicate inside `cfg_attr`. Conditional derives alone leave the declaration available. Parameter types are inspected structurally through transparent wrappers (`&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `impl Trait`, `dyn Trait`, `Option`, `Box`, `Arc`, `Rc`) rather than arbitrary descendants, so per-call nominal containers parameterized by impl type parameters (such as `&mut Scratch<E::Store, L, I>`) and `<T as Trait>::Assoc` qualified-path projections pass. Method `where` bounds constraining only `self`'s own enclosing `impl` type parameter (such as `where R: Run<S>` on `&self`) pass, while bounds on direct parameter types are checked. For a helper's own type parameter, inspect both parameter types and bounds declared inline or in a where clause. Skip a bound only when these uses exist and all are associated type equalities or type arguments in proven data positions. Treat unrecognised field and return wrappers as potentially exposing their type arguments. Match type arguments by position, ignoring lifetimes. Treat a stored type argument as exposed through same-package structs, variants and aliases, including transitive wrapper storage. Resolve nominal holders and supertraits in their own package, by dependency binding or via an explicit public library reexport. For a known trait argument, require a method input use, no return or callback exposing that slot, and no unproved generic supertrait. A cross-package worker in types.rs keeps a stored type argument private only when neither public fields nor production methods expose that slot. Follow public fields and production accessors transitively, including associated implementation aliases, inherited trait returns and callback inputs declared inline or through generic bounds. Track projected slots on Self separately from projections on other type parameters. Returning a constrained reader gives access to the selected type only if that reader exposes it. Direct and transparent arguments still trigger the bound even beside a data argument. Receiverless constructors are recognised structurally by return type (`Self`, `Result<Self, _>`, `Option<Self>`, or the enclosing `impl`'s own nominal type and its `Result`/`Option` wrappers) without a name prefix or blanket `impl Trait` return exemption. Every method with a receiver, including one that consumes its owner, is an operation. Receiverless generic constructors that move a collaborator type parameter `X` by value (not `&X`/`&mut X`) into a nominal wrapper return type mentioning `X` as a type argument (e.g. `Swapped<Base, X>`, `Service<X>`, `Result<Service<X>, E>`) are allowed for that moved parameter. On trait declarations and implementations, check method and inherited bounds only for direct parameters, including transparent wrappers and stored environment projections. Generic arguments nested in nominal request types do not count as direct parameters. Crate-root composition entry points (`src/lib.rs`, `src/main.rs`), factories, compositions, tests, benches, and fixtures are excluded."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -429,7 +429,7 @@ let candidate-paths = select l."fn" as "fn", l."ptype" as "ptype", l."file" as "
 let conditional-items = select declaration from "decorates" where target = "cfg" or (target = "cfg_attr" and matches(arguments, "\bcfg\s*(\(|//|/\*)"));
 let unconditional-structs = antijoin(left=prod-structs, right=conditional-items, left-on=["sid"], right-on=["declaration"]);
 let data-structs = antijoin(left=unconditional-structs, right=collab-structs, left-on=["sname"], right-on=["sname"]);
-let struct-files = select l."sname" as "name", l."file" as "file", r."package" as "package" from data-structs as l join prod-struct-pkgs as r on l."sid" = r."sid";
+let struct-files = select l."sid" as "sid", l."sname" as "name", l."file" as "file", r."package" as "package" from data-structs as l join prod-struct-pkgs as r on l."sid" = r."sid";
 let struct-modules = replace(from=struct-files, text="file", pattern="^.*[/]src/|[.]rs$", replacement="", output="module");
 let struct-paths = replace(from=struct-modules, text="module", pattern="/", replacement="::", output="module_path");
 let crate-params = select l."ptype" as "ptype", l."name" as "name", l."target" as "target", r."package" as "package" from candidate-paths as l join "file-package" as r on l."file" = r."path" where starts_with(l."target", "crate::");
@@ -453,9 +453,6 @@ let module-scopes = select id from tree-nodes where glob_any(kind, "{source-file
 let module-declarations = select l."name" as "name", l."scope" as "scope" from struct-parents as l join module-scopes as r on l."scope" = r."id";
 let module-data = select l."ptype" as "ptype" from parameter-parents as l join module-declarations as r on l."scope" = r."scope" and l."name" = r."name";
 let local-data = union(left=qualified-data, right=module-data);
-let candidate-collaborators = antijoin(left=candidate-params, right=local-data, left-on=["ptype"], right-on=["ptype"]);
-let plist-ptype-matched = project(from=candidate-collaborators, columns=["file", "span", "fn_name", "trait_name"]);
-let plist-direct-matched = union(left=plist-trait-obj-matched, right=plist-ptype-matched);
 let param-direct-raw = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."leaf_name" as "leaf_name", r."target" as "raw_target" from param-direct-ptypes as l join ptype-refs as r on l."ptype" = r."ptype";
 let param-bare-raw = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."raw_target" as "param_name" from param-direct-raw as l where not glob_any(l."raw_target", "*::*");
 let param-qual-raw = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."raw_target" as "raw_target" from param-direct-raw as l where glob_any(l."raw_target", "*::*");
@@ -595,6 +592,72 @@ let exported-uses = select l."id" as "id", l."package" as "package" from root-us
 let export-children = axis(from=exported-uses, relation="syntax-child", direction=descendant, domain=import_leaves);
 let export-ids = select l."package" as "package", r."related" as "leaf" from exported-uses as l join export-children as r on l."id" = r."id";
 let exported-paths = select l."package" as "package", r."binding" as "name", r."target" as "target" from export-ids as l join import_leaves as r on l."leaf" = r."id";
+let enum-candidates = select l.ptype as ptype, l.name as name, r.definition as id from module-params as l join "resolves" as r on l.ptype = r.occurrence;
+let enum-uses = select l.ptype as ptype, l.id as id from enum-candidates as l join "defines" as r on l.id = r.id and l.name = r.name where r.kind = "enum";
+let plain-enums = antijoin(left=enum-uses, right=conditional-items, left-on=["id"], right-on=["declaration"]);
+let enum-ids = select id from plain-enums;
+let capability-impls = select l.impl_id as impl from trait-impl-traits as l join collaborators as r on l.trait_name = r.trait_name;
+let capability-targets = select l.ptype as ptype,l.sname as name from trait-impl-targets as l join capability-impls as r on l.impl_id = r.impl;
+let bindings = select l.ptype as ptype,r.definition as id from capability-targets as l join "resolves" as r on l.ptype = r.occurrence;
+let confirmed = select l.ptype as ptype,l.id as id from bindings as l join "defines" as r on l.id = r.id where glob_any(r.kind,"{enum,struct}");
+let unresolved-impls = antijoin(left=capability-targets, right=confirmed, left-on=["ptype"], right-on=["ptype"]);
+let possible-targets = select r.id as id from unresolved-impls as l join enum-candidates as r on l.name = r.name;
+let known-targets = select id from confirmed;
+let capability-types = union(left=known-targets, right=possible-targets);
+let uncertain-kinds = select id from tree-nodes where glob_any(kind, "{type-bound-list,macro-type,fn-ptr-type,impl-trait-type,dyn-trait-type}");
+let uncertain-payload = axis(from=enum-ids, relation="syntax-child", direction=descendant, domain=uncertain-kinds);
+let enum-fields = select l.id as id, r.ptype as ptype, r.name as name from enum-ids as l join extra-refs as r on l.id = r.sid;
+let ordinary-fields = antijoin(left=enum-fields, right=variant-uses, left-on=["ptype"], right-on=["ptype"]);
+let primitive-types = select ptype from ptype-ref-res where glob_any(target,"{bool,char,u8,u16,u32,u64,u128,usize,i8,i16,i32,i64,i128,isize,f32,f64}");
+let enum-lists = select e.id as id, e.ptype as site, s.child as list from plain-enums as e join seg-ref-edges as s on e.ptype = s.ptype;
+let enum-args = select l.id as id, l.site as site, a.child as arg from enum-lists as l join alist-targs as a on l.list = a.parent;
+let actual-types = select a.id as id, a.site as site, e.child as ptype from enum-args as a join "syntax-child" as e on a.arg = e.parent;
+let actual-fields = select a.id as id, a.ptype as ptype, r.target as name from actual-types as a join ptype-refs as r on a.ptype = r.ptype;
+let all-fields = union(left=ordinary-fields, right=actual-fields);
+let payloads = antijoin(left=all-fields, right=primitive-types, left-on=["ptype"], right-on=["ptype"]);
+let source-items = select r.child as id from tree-nodes as l join "syntax-child" as r on l.id = r.parent where l.kind = "source-file";
+let stable-items = antijoin(left=source-items, right=conditional-items, left-on=["id"], right-on=["declaration"]);
+let import-items = select l.id as id from stable-items as l join tree-nodes as r on l.id = r.id where r.kind = "use";
+let import-refs = axis(from=import-items,relation="syntax-child",direction=descendant,domain=import_leaves);
+let direct-imports = select l.related as id,r.target as target from import-refs as l join import_leaves as r on l.related = r.id;
+let payload-bindings = select l.id as id,l.ptype as ptype,r.definition as binding from payloads as l join "resolves" as r on l.ptype = r.occurrence;
+let payload-paths = select l.id as id,l.ptype as ptype,r.target as target from payload-bindings as l join direct-imports as r on l.binding = r.id;
+let payload-sources = select l.ptype as ptype,l.target as target,r.package as package from payload-paths as l join extra-struct-pkgs as r on l.id = r.sid;
+let payload-roots = replace(from=payload-sources, text="target", pattern="::.*$", replacement="", output="binding");
+let payload-imports = select l.ptype as ptype,l.target as target,r.target as package from payload-roots as l join dependency-imports as r on l.package = r.source and l.binding = r.binding;
+let payload-targets = replace(from=payload-imports, text="target", pattern="^[^:]+::", replacement="", output="path");
+let scalar-fields = select l.sid as sid,l.ty as ty from prod-field-top-types as l join primitive-types as r on l.ty = r.ptype;
+let other-fields = antijoin(left=prod-field-top-types, right=scalar-fields, left-on=["ty"], right-on=["ty"]);
+let scalars = antijoin(left=scalar-fields, right=other-fields, left-on=["sid"], right-on=["sid"]);
+let scalar-files = select l.sid as sid from scalars as l join stable-items as r on l.sid = r.id;
+let nominal-data = select l.package as package,l.module_path as module,l.name as name from struct-paths as l join scalar-files as r on l.sid = r.sid;
+let stable-exports = select l.package as package,l.leaf as leaf from export-ids as l join direct-imports as r on l.leaf = r.id;
+let public-paths = select l.package as package,r.binding as name,r.target as target from stable-exports as l join import_leaves as r on l.leaf = r.id;
+let exported-data = select l.package as package,l.name as path from public-paths as l join nominal-data as r on l.package = r.package where l.target = concat(r.module,"::",r.name);
+let direct-fields = select l.ptype as ptype from payload-targets as l join nominal-data as r on l.package = r.package where l.path = concat(r.module,"::",r.name);
+let exported-fields = select l.ptype as ptype from payload-targets as l join exported-data as r on l.package = r.package and l.path = r.path;
+let imported-data = union(left=direct-fields,right=exported-fields);
+let local-scalars = select l.sid as id from scalar-files as l join data-structs as r on l.sid = r.sid;
+let passive-scalars = antijoin(left=local-scalars, right=capability-types, left-on=["id"], right-on=["id"]);
+let bound-data = select l.ptype as ptype from payload-bindings as l join passive-scalars as r on l.binding = r.id;
+let scalar-data = union(left=bound-data, right=imported-data);
+let proven-types = union(left=primitive-types, right=scalar-data);
+let unknown-fields = antijoin(left=ordinary-fields, right=proven-types, left-on=["ptype"], right-on=["ptype"]);
+let known-fields = antijoin(left=plain-enums, right=unknown-fields, left-on=["id"], right-on=["id"]);
+let plain-values = antijoin(left=known-fields, right=uncertain-payload, left-on=["id"], right-on=["id"]);
+let data-enums = antijoin(left=plain-values, right=capability-types, left-on=["id"], right-on=["id"]);
+let required-types = group-count(from=extra-tp-named, keys=["sid"], count="arity", distinct="tp");
+let proven-args = select a.site as site, a.ptype as ptype from actual-types as a join proven-types as t on a.ptype = t.ptype;
+let actual-counts = group-count(from=proven-args, keys=["site"], count="arity", distinct="ptype");
+let nongeneric = antijoin(left=data-enums, right=required-types, left-on=["id"], right-on=["sid"]);
+let generic-sites = select e.ptype as ptype, t.arity as arity from data-enums as e join required-types as t on e.id = t.sid;
+let proven-sites = select l.ptype as ptype from generic-sites as l join actual-counts as r on l.ptype = r.site and l.arity = r.arity;
+let direct-sites = select ptype from nongeneric;
+let enum-values = union(left=direct-sites, right=proven-sites);
+let resolved-data = union(left=local-data, right=enum-values);
+let candidate-collaborators = antijoin(left=candidate-params, right=resolved-data, left-on=["ptype"], right-on=["ptype"]);
+let plist-ptype-matched = project(from=candidate-collaborators, columns=["file", "span", "fn_name", "trait_name"]);
+let plist-direct-matched = union(left=plist-trait-obj-matched, right=plist-ptype-matched);
 let export-roots = replace(from=exported-paths, text="target", pattern="::.*$", replacement="", output="binding");
 let export-names = replace(from=export-roots, text="target", pattern="^.*::", replacement="", output="sname");
 let exporter-deps = select l."package" as "package", l."name" as "name", l."sname" as "sname", r."target" as "source" from export-names as l join dependency-imports as r on l."package" = r."source" and l."binding" = r."binding";
@@ -2672,7 +2735,7 @@ then.findings = [
 
 [[scenarios]]
 id = 'same-module-data-and-foreign-collaborators'
-scenario = 'Direct local records resolve in the containing module, including methods and wrapped arguments. Foreign paths, local collaborator holders, injected bounds and names declared only in another scope remain subject to the check.'
+scenario = 'Direct local records and data enums resolve in the containing module, including methods and wrapped arguments. Foreign paths, local collaborator holders, injected bounds and names declared only in another scope remain subject to the check.'
 given.files.'Cargo.toml' = '''
 [workspace]
 members = ["provider", "consumer"]
@@ -2774,6 +2837,27 @@ enum Record { A }
 fn local_enum(_: &Record) {}
 type Meter = u32;
 fn alias(_: &Meter) {}
+mod conditional {
+    #[cfg(feature = "local")] enum Record { Row }
+    fn unresolved(_: &Record) {}
+}
+mod contains_dependency {
+    enum Record { Stored(Box<dyn provider::Meter>) }
+    fn receive(_: &Record) {}
+}
+mod unresolved {
+    enum Record { Stored(Unknown) }
+    fn receive(_: &Record) {}
+}
+mod bound {
+    enum Record<M: provider::Meter> { Stored(M) }
+    fn receive<M>(_: &Record<M>) {}
+}
+mod selected {
+    enum Record { Local }
+    impl provider::Meter for Record {}
+    fn receive(_: &Record) {}
+}
 '''
 given.files.'consumer/src/derived.rs' = '''
 #[cfg_attr(feature = "cfg", derive(Debug))]
@@ -2821,8 +2905,12 @@ then.findings = [
   { path = 'consumer/src/conditional.rs', line = 3 },
   { path = 'consumer/src/shadows.rs', line = 4 },
   { path = 'consumer/src/shadows.rs', line = 8 },
-  { path = 'consumer/src/other_types.rs', line = 2 },
   { path = 'consumer/src/other_types.rs', line = 4 },
+  { path = 'consumer/src/other_types.rs', line = 7 },
+  { path = 'consumer/src/other_types.rs', line = 11 },
+  { path = 'consumer/src/other_types.rs', line = 15 },
+  { path = 'consumer/src/other_types.rs', line = 19 },
+  { path = 'consumer/src/other_types.rs', line = 24 },
   { path = 'consumer/src/child.rs', line = 3 },
   { path = 'consumer/src/model/service.rs', line = 1 },
   { path = 'consumer/src/model/service.rs', line = 2 },
@@ -2874,4 +2962,143 @@ impl Transform {
 then.findings = [
   { path = 'src/transform.rs', line = 4 },
   { path = 'src/transform.rs', line = 5 },
+]
+
+[[scenarios]]
+id = "data-enum-in-another-package"
+scenario = "A local enum carries borrowed call data and scalar identifiers. A matching collaborator name from another package cannot change it."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["producer", "consumer", "measurements"]
+resolver = "3"
+'''
+given.files.'producer/Cargo.toml' = '''
+[package]
+name = "producer"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'producer/src/service.rs' = '''
+pub trait Extent { fn size(&self) -> usize; }
+struct Reader<E: Extent> { extent: E }
+'''
+given.files.'measurements/Cargo.toml' = '''
+[package]
+name = "measurements"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'measurements/src/lib.rs' = 'pub mod types; pub use types::Key;'
+given.files.'measurements/src/types.rs' = '''
+pub struct Key(u32);
+pub struct Count(u64);
+pub struct Reader<M> { meter: M }
+pub struct Handle(Reader<Key>);
+mod details { pub struct Handle(u64); }
+#[cfg(test)] pub struct Local(u64);
+'''
+
+given.files.'consumer/Cargo.toml' = '''
+[package]
+name = "consumer"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+measurements = { path = "../measurements" }
+producer = { path = "../producer" }
+'''
+given.files.'consumer/src/service.rs' = '''
+use measurements::{types::Count, Key};
+use producer::Extent as External;
+enum Extent<'a, R> { Raw(&'a R, Key), Rows { count: Count } }
+fn read<R>(extent: &Extent<'_, R>) {}
+fn outside(extent: &impl External) {}
+fn wrapped<T: External>(extent: &Extent<'_, T>) {}
+fn condition<T>(extent: &Extent<'_, T>) where T: External {}
+fn ordinary(extent: &Extent<'_, u32>) {}
+trait Read { fn get(&self) -> u32; }
+fn check<T>(extent: &Extent<'_, T>) where T: Read {}
+fn known(extent: &Extent<'_, Key>) {}
+'''
+given.files.'consumer/src/ordinary.rs' = '''
+struct Key<M>(M);
+enum Extent<M> { Payload(Key<M>) }
+fn receive<M>(_: &Extent<M>) {}
+'''
+given.files.'consumer/src/nested.rs' = '''
+mod details { use measurements::Key; }
+struct Key<M>(M);
+enum Extent<M> { Payload(Key<M>) }
+fn receive<M>(_: &Extent<M>) {}
+'''
+given.files.'consumer/src/imported.rs' = '''
+use measurements::types::Handle;
+enum Extent { Payload(Handle) }
+fn receive(_: &Extent) {}
+'''
+given.files.'consumer/src/gated.rs' = '''
+use measurements::types::Local;
+enum Extent { Payload(Local) }
+fn receive(_: &Extent) {}
+'''
+then.findings = [
+  { path = "consumer/src/service.rs", line = 4 },
+  { path = "consumer/src/service.rs", line = 5 },
+  { path = "consumer/src/service.rs", line = 6 },
+  { path = "consumer/src/service.rs", line = 7 },
+  { path = "consumer/src/service.rs", line = 10 },
+  { path = "consumer/src/ordinary.rs", line = 3 },
+  { path = "consumer/src/nested.rs", line = 4 },
+  { path = "consumer/src/imported.rs", line = 3 },
+  { path = "consumer/src/gated.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "imported-implementation"
+scenario = "A foreign collaborator implementation and a gated module cannot make an enum argument passive."
+given.files.'src/service.rs' = '''
+pub trait Slot {}
+pub trait Meter {}
+struct Reader<S: Slot, M: Meter> { slot: S, meter: M }
+impl Meter for other::Slot {}
+use other::Meter as Imported;
+impl Slot for Imported {}
+'''
+given.files.'src/other.rs' = '''
+pub enum Slot { One }
+fn read(_: &Slot) {}
+pub enum Meter { Primary }
+fn measure(_: &Meter) {}
+'''
+given.files.'src/nested.rs' = '''
+use crate::service::*;
+#[cfg(test)] mod test { pub enum Slot { One } }
+fn read(_: &Slot) {}
+'''
+then.findings = [
+  { path = "src/other.rs", line = 2 },
+  { path = "src/other.rs", line = 4 },
+  { path = "src/nested.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "mixed-enum-arguments"
+scenario = "One scalar slot does not prove a second slot carries data. A where-bound reader or omitted default still needs evidence."
+given.files.'src/service.rs' = '''
+trait Input {}
+struct Processor<I: Input> { input: I }
+'''
+given.files.'src/traversal.rs' = '''
+trait Reader { fn next(&self) -> usize; }
+struct Handle;
+enum Input<'a, T, U = Handle> { Borrowed(&'a T), Owned { source: U } }
+fn inspect(input: &Input<'_, u32, u64>) {}
+fn missing(input: &Input<'_, u32>) {}
+fn read<U>(input: &Input<'_, u32, U>) where U: Reader {}
+fn borrowed<T>(input: &Input<'_, T, u64>) where T: Reader {}
+'''
+then.findings = [
+  { path = "src/traversal.rs", line = 5 },
+  { path = "src/traversal.rs", line = 6 },
+  { path = "src/traversal.rs", line = 7 },
 ]

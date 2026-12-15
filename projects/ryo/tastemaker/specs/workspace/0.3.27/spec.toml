@@ -29,7 +29,7 @@ specs = [
   { spec = "idiomatic.ryo/compile-fail-suite@0.1.0", include = ["crates/languages/interface"], params = { min-fail = 8, min-pass = 1 }, description = "Keep the language interface compile-time guarantees and a valid caller." },
   { spec = "idiomatic.ryo/compile-fail-suite@0.1.0", include = ["crates/kernel/relations"], params = { min-fail = 1, min-pass = 0 }, description = "Require the rejected relation construction case." },
   { spec = "idiomatic.arch/rust-product@0.2.1", include = ["."], params = { product = "ryo", version = "0.2.0", cli = "crates/edges/cli" }, description = "Shared Rust product root files (Cargo.toml, Cargo.lock, clippy, deny, mutants, nextest, release-plz, tastemaker.lock, README, asymptote)." },
-  { spec = "idiomatic.arch/idiomatic-rust@0.3.8", include = ["."], params = { domain-packages = ["crates/kernel/*/Cargo.toml", "crates/kernel/*/interface/Cargo.toml", "crates/engine/Cargo.toml", "crates/languages/interface/Cargo.toml"], vocabulary-constructors = ["point_literal", "count_literal", "outcome_literal"], vocabulary-targets = ["PointName", "CountName", "OutcomeName"], dependency-types = ["Instruments", "*Settings", "?*OutboundPort", "?*ServicePort", "?*UseCase", "?*UseCaseImpl", "?*Service", "?*Adapter", "?*Factory", "?*Item", "?*Writer", "?*Reader"], dependency-names = ["kit", "instruments", "settings"], entry-root = "crates/edges/sdk/src/resources", concrete-collaborators = ["idiomatic_instrumentation::Off", "instrumentation::Off"], apart = "crates/languages/adapters", cli = "crates/edges/cli", libraries = ["blake3::*", "sysinfo::*", "rayon::*", "postcard::*"] }, description = "Workspace-wide idiomatic Rust architectural, boundary, and quality rules." },
+  { spec = "idiomatic.arch/idiomatic-rust@0.3.9", include = ["."], params = { domain-packages = ["crates/kernel/*/Cargo.toml", "crates/kernel/*/interface/Cargo.toml", "crates/engine/Cargo.toml", "crates/languages/interface/Cargo.toml"], vocabulary-constructors = ["point_literal", "count_literal", "outcome_literal"], vocabulary-targets = ["PointName", "CountName", "OutcomeName"], dependency-types = ["Instruments", "*Settings", "?*OutboundPort", "?*ServicePort", "?*UseCase", "?*UseCaseImpl", "?*Service", "?*Adapter", "?*Factory", "?*Item", "?*Writer", "?*Reader"], dependency-names = ["kit", "instruments", "settings"], entry-root = "crates/edges/sdk/src/resources", concrete-collaborators = ["idiomatic_instrumentation::Off", "instrumentation::Off"], apart = "crates/languages/adapters", cli = "crates/edges/cli", libraries = ["blake3::*", "sysinfo::*", "rayon::*", "postcard::*"] }, description = "Workspace-wide idiomatic Rust architectural, boundary, and quality rules." },
   { spec = "idiomatic.arch/idiomatic-project@0.4.1", include = ["."], params = { allowed-test-targets = ["allocation", "allocations", "bdd", "check", "command_line", "command_tree", "compile_fail", "conformance", "contracts", "fit", "growth", "numbered", "points", "readme", "routes", "smoke"], replay-corpora = [{ corpus = "dagster" }, { corpus = "django" }, { corpus = "ruff" }, { corpus = "vscode" }], cli = "crates/edges/cli" }, description = "Workspace-wide project hygiene, file length, Cargo workspace, test-only feature, and test layout rules." },
 ]
 templates = [
@@ -934,3 +934,35 @@ pub fn record() { let _ = BoundRecorder::new(1); }
 '''
 then.only = ["idiomatic.arch/role-construction-at-root"]
 then.findings = [{ rule = "idiomatic.arch/role-construction-at-root", path = "crates/kernel/table/interface/src/table/types.rs", line = 4 }]
+
+[[scenarios]]
+id = "same-named-enum-and-collaborator"
+scenario = "A runtime enum can share the name of an injected capability from another package. The capability still cannot enter an operation."
+given.files.'crates/engine/src/service.rs' = '''
+pub trait Source { fn len(&self) -> usize; }
+pub struct Reader<S: Source> { source: S }
+'''
+given.files.'crates/kernel/table/interface/src/table/service.rs' = '''
+pub enum Source<'a, T> { Input(&'a T), Empty }
+fn available<T>(input: &Source<'_, T>) -> bool { matches!(input, Source::Input(_)) }
+fn length(input: &impl engine::Source) -> usize { input.len() }
+fn empty(input: &Source<'_, u32>) -> bool { matches!(input, Source::Empty) }
+trait Reader { fn len(&self) -> usize; }
+fn measure<T>(input: &Source<'_, T>) -> usize where T: Reader {
+    match input { Source::Input(reader) => reader.len(), Source::Empty => 0 }
+}
+struct Length { bytes: u32 }
+fn units(input: &Source<'_, Length>) -> bool { matches!(input, Source::Empty) }
+trait Measure { fn len(&self) -> usize; }
+struct Cursor { index: u32 }
+impl Measure for Cursor { fn len(&self) -> usize { self.index as usize } }
+struct Query<R: Measure> { reader: R }
+fn hidden(input: &Source<'_, Cursor>) -> bool { matches!(input, Source::Empty) }
+'''
+then.only = ["idiomatic.arch/no-collaborator-params"]
+then.findings = [
+  { rule = "idiomatic.arch/no-collaborator-params", path = "crates/kernel/table/interface/src/table/service.rs", line = 2 },
+  { rule = "idiomatic.arch/no-collaborator-params", path = "crates/kernel/table/interface/src/table/service.rs", line = 3 },
+  { rule = "idiomatic.arch/no-collaborator-params", path = "crates/kernel/table/interface/src/table/service.rs", line = 6 },
+  { rule = "idiomatic.arch/no-collaborator-params", path = "crates/kernel/table/interface/src/table/service.rs", line = 15 },
+]

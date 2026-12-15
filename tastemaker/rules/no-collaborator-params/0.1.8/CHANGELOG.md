@@ -1,5 +1,9 @@
 # no-collaborator-params
 
+## 0.1.8
+
+Distinguish a resolved local data enum from a same-named foreign collaborator. Keep gated, unresolved and collaborator-bearing arguments subject to the injection check.
+
 ## 0.1.7
 
 Reserve constructor injection for receiverless functions. Check consuming and typed receivers even when they return their own type or a wrapper containing the collaborator.

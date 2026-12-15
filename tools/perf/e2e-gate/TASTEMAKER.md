@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 4 | 2 in Ryo |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 53 | 4 |
+| [Asset bugs](#asset-bugs) | 54 | 3 |
 | [Asset updates](#asset-updates) | 1 | 8 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -41,7 +41,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 - [x] **[13. Distinguish same-named implementations across crates](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L86)** · Verified locally. The construction rule distinguishes a locally declared data record from another crate's service. A local role, a gated or shadowed name and a foreign implementation still fail. A renamed public re-export is caught at the exporting crate. Item 19 covers capability parameters separately.
 - [ ] **[18. Identify expected values that share a method name](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L91)** · Reproduced in a native rule scenario. A local expected value named `read` fails while `expected_read` passes the same comparison.
-- [ ] **[19. Resolve role names within the owning package](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L92)** · Reproduced in a native rule scenario. The collision in 13 survives the earlier partial fix. Require proof of the owning package and preserve genuine re-exports.
+- [x] **[19. Resolve role names within the owning package](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L92)** · Verified locally. TM resolves a data enum and checks every supplied type argument. A local scalar record and an imported scalar record pass. A reader with the same field shape, a mixed payload, an unresolved type, an omitted default and an active implementation still fail.
 - [ ] **[24. Distinguish matching adapter dependencies from duplicate records](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L97)** · Reproduced in a native rule scenario. Two adapters of one port with identical injected inputs are reported as duplicate records.
 - [ ] **[25. Attribute dependency selection inside macros](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L98)** · Reproduced in a native rule scenario. A direct concrete constructor fails the rule. The same call inside a macro passes.
 - [x] **The standalone application service accepted a test file with only an unrelated type.** Verified locally. The [service test template](../../../tastemaker/templates/service-test/0.1.4/template.toml) now requires the same checker it generates. The enclosing workflow separately rejects a checker that no test runs. A comment or unrelated type failed in each of the four roles. The other roles can still declare groups of tests.
