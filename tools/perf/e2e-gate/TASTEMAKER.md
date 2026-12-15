@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 72 | 0 |
+| [Asset bugs](#asset-bugs) | 74 | 0 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,8 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [x] **Mutable scratch alongside a checked output** · The single-output guard for a consuming selector also rejected 54 existing command proofs on services with mutable scratch. Keep that guard for selector interference. For an ordinary command require the adjacent independent before and after comparison on the changed output.
+- [x] **Bound service handles** · Verify a handle acquired from the same service, borrowed into a method returning Self, and observed through a separately tested reader. Require adjacent contrasting assertions with the same inputs and expectation. Reject other receivers, mismatched handles, service-derived values, changed inputs and unused producers.
 - [x] **Replay runner missing artifacts** · A new replay-runner scaffold skipped six required guide and fixture files because the shared template rendered empty. The nonempty drafting prompt restores the files. A generated 48-file runner now passes the placement check. Real fixture digests and expected outputs remain runtime obligations.
 - [x] **Mixed service contract evidence** · A generic check can prove a command changed an output and then test a consuming selector against an independent answer. Explicit record labels no longer count as reads of same-named locals. New scenarios cover aliasing, shorthand fields, intervening writes, extra mutable outputs and uncalled tests.
 - [x] **The domain test diagnostic supplied an invalid scaffold argument** · The diagnostic told authors to set `subject`, which the installed CLI rejected. It now supplies the `concept` capture. Running the exact command inside a domain and an adapter created both suites and preserved subsequent edits.
