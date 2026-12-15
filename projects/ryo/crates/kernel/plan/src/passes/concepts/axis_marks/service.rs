@@ -12,7 +12,6 @@ use crate::passes::concepts::reachability::service::{multiplicity_view, row_beha
 use crate::passes::concepts::reachability::types::{MultiplicityView, RowBehavior, Worked};
 use crate::passes::constants::RELATED_COLUMN;
 use instrumentation::Instruments;
-use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
     Comparator, Direction, ExistsMark, OperatorCall, PlanConstant, PlanExpression, ProbeMark,
@@ -140,7 +139,7 @@ fn find_narrow_axis_domain(
     let alias_matches = |written: &SourceAlias, expected: &SourceAlias| {
         *written != SourceAlias::Unwritten && written == expected
     };
-    let joined_on_id = conjuncts(expression(cond)).into_iter().any(|conj| {
+    let joined_on_id = conjuncts(cond.as_ref()).into_iter().any(|conj| {
         let PlanExpression::Compare(RowComparison {
             comparator: Comparator::Equal,
             left,
@@ -409,7 +408,7 @@ fn selects_column(
     };
     let in_condition = match &select.condition {
         RowCondition::Every => Mention::Absent,
-        RowCondition::Tested(condition) => any_column(expression(condition), &reads),
+        RowCondition::Tested(condition) => any_column(condition.as_ref(), &reads),
     };
     match &select.columns {
         SelectedColumns::All => {

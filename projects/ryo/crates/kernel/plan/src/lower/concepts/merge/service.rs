@@ -25,7 +25,6 @@ use crate::lower::types::{BindingSlice, Plan, PlannedRule, RuleEmit, WorkerRule}
 use crate::partition::types::{RuleCut, RuleSlice};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::compare::service::expression;
 use ryo_operators::{
     InputNumber, OperatorCall, OperatorCatalog, PlanNodeId, RowCondition, RuleOrdinal, StepNumber,
     StepScope,
@@ -415,7 +414,7 @@ where
         let RowCondition::Tested(cond) = &select.condition else {
             return None;
         };
-        let orig = expression(cond);
+        let orig = cond.as_ref();
         let canon = self.normalization.canonicalize_expr(orig);
         if canon == *orig {
             return None;

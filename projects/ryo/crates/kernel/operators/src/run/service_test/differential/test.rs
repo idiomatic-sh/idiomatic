@@ -321,8 +321,7 @@ fn eval_cond(
     match cond {
         RowCondition::Every => true,
         RowCondition::Tested(shared) => {
-            eval_expr(crate::compare::service::expression(shared), sources, dict)
-                == (CellKind::Flag, 1_u64)
+            eval_expr(shared.as_ref(), sources, dict) == (CellKind::Flag, 1_u64)
         }
     }
 }

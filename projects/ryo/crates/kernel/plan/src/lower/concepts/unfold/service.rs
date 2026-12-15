@@ -6,7 +6,6 @@ use crate::lower::interface::ProjectionColumnsServicePort;
 use crate::lower::types::PlanRelation;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
     CountMark, OperatorCall, PlanExpression, ProbeMark, RowCondition, SelectItem, SelectedColumns,
@@ -202,7 +201,7 @@ impl<'i, I: Instruments, N: ProjectionColumnsServicePort> BaseProjections<'i, I,
                     RowCondition::Every => RowCondition::Every,
                     RowCondition::Tested(cond) => RowCondition::Tested(
                         self.normalization
-                            .rewrite_expr_columns(expression(cond), &proj.col_map)
+                            .rewrite_expr_columns(cond.as_ref(), &proj.col_map)
                             .into(),
                     ),
                 };

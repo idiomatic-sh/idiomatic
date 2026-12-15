@@ -298,7 +298,7 @@ impl<
                 RowCondition::Every => wire.write_tag(encoded, WireTag(0_u8)),
                 RowCondition::Tested(expr) => {
                     wire.write_tag(encoded, WireTag(1_u8));
-                    operators.enc_expr(encoded, ryo_operators::compare::service::expression(expr));
+                    operators.enc_expr(encoded, expr.as_ref());
                 }
             }
             match &args.probe {

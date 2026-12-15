@@ -12,7 +12,6 @@ use crate::passes::concepts::expressions::types::{
 use crate::passes::constants::LEGACY_COL_TAG;
 use hashbrown::HashSet;
 use instrumentation::Instruments;
-use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
     AliasName, Comparator, CountMark, CountedRows, Direction, ExpressionColumn, ExpressionPair,
@@ -378,7 +377,7 @@ impl<I: Instruments> FilterExpressions<I> {
                                 }
                                 RowCondition::Tested(existing) => RowCondition::Tested(
                                     PlanExpression::And(ExpressionPair {
-                                        left: Box::new(expression(&existing).clone()),
+                                        left: Box::new(existing.as_ref().clone()),
                                         right: Box::new(patch.condition.clone()),
                                     })
                                     .into(),
@@ -473,11 +472,11 @@ fn necessary_pushdown(join: &SelectArguments, filter: &SelectArguments) -> Optio
         return None;
     };
     if let RowCondition::Tested(keys) = &join.condition
-        && expression_totality(expression(keys)) != PushdownTotality::Total
+        && expression_totality(keys.as_ref()) != PushdownTotality::Total
     {
         return None;
     }
-    let filter_expr = expression(test);
+    let filter_expr = test.as_ref();
     if expression_totality(filter_expr) != PushdownTotality::Total {
         return None;
     }

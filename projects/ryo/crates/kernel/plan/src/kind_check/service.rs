@@ -6,7 +6,7 @@ use crate::kind_check::types::{AskedKind, KindTest, KindVerdict};
 use crate::lower::constants::PlanPoint;
 use crate::lower::types::{PlanRelation, RelationSource, UnknownKind};
 use instrumentation::Instruments;
-use ryo_operators::compare::service::{expression, holds};
+use ryo_operators::compare::service::holds;
 use ryo_operators::{
     Comparator, CompareServicePort, Function, OperatorCall, PlanConstant, PlanExpression,
     PredicateOutcome, RowCondition, SelectArguments, SourceAlias,
@@ -115,7 +115,7 @@ where
                 continue;
             }
             if let RowCondition::Tested(condition) = &select.condition {
-                walk_expression(expression(condition), select, &kinded, &mut found);
+                walk_expression(condition.as_ref(), select, &kinded, &mut found);
             }
         }
         found

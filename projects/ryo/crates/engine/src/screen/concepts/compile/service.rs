@@ -1466,7 +1466,7 @@ where
     ) -> SelectConditionResult {
         let single_cond = match (&cx.select.condition, &cx.select.probe) {
             (RowCondition::Tested(cond), ProbeMark::Unmarked) => {
-                let expr = ryo_operators::compare::service::expression(cond);
+                let expr = cond.as_ref();
                 (!matches!(expr, PlanExpression::And(_))).then_some(SelectConjunct {
                     expr,
                     from_condition: Presence::Present,
@@ -1479,11 +1479,7 @@ where
             std::slice::from_ref(single)
         } else {
             if let RowCondition::Tested(cond) = &cx.select.condition {
-                flatten_tagged_conjuncts(
-                    ryo_operators::compare::service::expression(cond),
-                    Presence::Present,
-                    &mut owned_conjuncts,
-                );
+                flatten_tagged_conjuncts(cond.as_ref(), Presence::Present, &mut owned_conjuncts);
             }
             if let ProbeMark::Filtered(extra) = &cx.select.probe {
                 flatten_tagged_conjuncts(extra.as_ref(), Presence::Absent, &mut owned_conjuncts);

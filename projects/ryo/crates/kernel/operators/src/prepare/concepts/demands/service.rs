@@ -211,7 +211,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
             self.tests(
                 select,
                 inputs,
-                crate::compare::service::expression(expression),
+                expression.as_ref(),
                 symbols,
                 &mut predicates,
             );
@@ -688,7 +688,7 @@ fn failure(
             RowFailure::OnRows(all(inputs))
         }
         Call::Select(args)
-            if matches!(&args.condition, RowCondition::Tested(test) if pattern_binding(crate::compare::service::expression(test)) == PatternBinding::PerRow)
+            if matches!(&args.condition, RowCondition::Tested(test) if pattern_binding(test.as_ref()) == PatternBinding::PerRow)
                 || matches!(&args.columns, SelectedColumns::Items(items) if crate::operator_catalog::service::items(items).iter().any(|item| pattern_binding(&item.value) == PatternBinding::PerRow)) =>
         {
             RowFailure::OnRows(all(inputs))

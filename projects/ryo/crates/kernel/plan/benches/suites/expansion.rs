@@ -533,7 +533,6 @@ impl ReplayCase<RecordingKit> for JoinSelectsReplay {
     where
         Self::Prepared: 'a,
     {
-        use ryo_operators::compare::service::expression;
         use ryo_operators::operator_catalog::service::items;
         use ryo_operators::{
             Comparator, PlanExpression, RowCondition, SelectedColumns, SourceAlias,
@@ -549,7 +548,7 @@ impl ReplayCase<RecordingKit> for JoinSelectsReplay {
             && let (SourceAlias::Written(lhs), SourceAlias::Written(rhs)) =
                 (&left.alias, &right.alias)
             && let RowCondition::Tested(condition) = &join.condition
-            && let PlanExpression::Compare(key) = expression(condition)
+            && let PlanExpression::Compare(key) = condition.as_ref()
             && key.comparator == Comparator::Equal
             && let (PlanExpression::Column(first), PlanExpression::Column(second)) =
                 (key.left.as_ref(), key.right.as_ref())

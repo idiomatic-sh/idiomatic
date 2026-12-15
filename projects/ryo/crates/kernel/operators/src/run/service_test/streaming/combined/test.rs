@@ -155,7 +155,7 @@ fn large_file_then_small_file() {
     });
     rhs_join.condition = RowCondition::Tested(
         PlanExpression::And(ExpressionPair {
-            left: Box::new(crate::compare::service::expression(&pair).clone()),
+            left: Box::new(pair.as_ref().clone()),
             right: Box::new(suffix),
         })
         .into(),

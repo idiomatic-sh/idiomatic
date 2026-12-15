@@ -172,7 +172,7 @@ fn assert_stored_alias(service: &impl MergeServicePort, plan: &mut Plan) {
     let RowCondition::Tested(predicate) = &first.condition else {
         panic!("expected predicate");
     };
-    let term = ryo_operators::compare::service::expression(predicate);
+    let term = predicate.as_ref();
     redundant.condition = RowCondition::Tested(
         PlanExpression::And(ExpressionPair {
             left: Box::new(term.clone()),

@@ -10,7 +10,6 @@ use crate::passes::concepts::reachability::types::{
 };
 use hashbrown::HashSet;
 use instrumentation::Instruments;
-use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
     CountedRows, OperatorCall, RowCondition, SelectArguments, SelectedColumns, SourceOrdinal,
@@ -290,7 +289,7 @@ pub(crate) fn kept_source(select: &SelectArguments, policy: JoinTestPolicy) -> O
         let both = match &select.condition {
             RowCondition::Every => false,
             RowCondition::Tested(condition) => {
-                conjuncts(expression(condition)).into_iter().any(|test| {
+                conjuncts(condition.as_ref()).into_iter().any(|test| {
                     let reads = aliases_read(test);
                     aliases.iter().all(|alias| reads.contains(alias))
                 })

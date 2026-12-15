@@ -130,10 +130,10 @@ impl<'a> From<&'a crate::operator_catalog::types::SelectArguments>
         match (&arguments.condition, pushed) {
             (RowCondition::Tested(expr), Some(extra)) => {
                 binder.frames.push(BindFrame::AndLeft(extra));
-                binder.pending = Some(crate::compare::service::expression(expr));
+                binder.pending = Some(expr.as_ref());
             }
             (RowCondition::Tested(expr), None) => {
-                binder.pending = Some(crate::compare::service::expression(expr));
+                binder.pending = Some(expr.as_ref());
             }
             (RowCondition::Every, Some(extra)) => {
                 binder.pending = Some(extra);

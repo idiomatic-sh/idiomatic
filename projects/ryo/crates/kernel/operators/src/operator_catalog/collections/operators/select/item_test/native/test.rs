@@ -70,7 +70,7 @@ fn equal_keys(left: &str, right: &str) -> PlanExpression {
     let RowCondition::Tested(test) = select.condition else {
         panic!("expected equality")
     };
-    crate::compare::service::expression(&test).clone()
+    test.as_ref().clone()
 }
 #[test]
 fn span_join_succeeds() -> Result<(), OperatorFault> {

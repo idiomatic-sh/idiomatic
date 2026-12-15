@@ -223,9 +223,9 @@ impl From<ExpressionTree> for SharedExpression {
 /// Private backing for a shareable expression.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ExpressionTree(pub std::sync::Arc<PlanExpression>);
-impl AsRef<ExpressionTree> for SharedExpression {
-    fn as_ref(&self) -> &ExpressionTree {
-        &self.0
+impl AsRef<PlanExpression> for SharedExpression {
+    fn as_ref(&self) -> &PlanExpression {
+        self.0.0.as_ref()
     }
 }
 /// The alias a select gives a source, which its columns are read under: written after `as`, or none.

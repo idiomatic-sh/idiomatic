@@ -188,7 +188,7 @@ fn single_source_canonicalization_preserves_unwritten_literal_fallback() {
         panic!("expected tested condition");
     };
     assert_eq!(
-        *ryo_operators::compare::service::expression(cond),
+        *cond.as_ref(),
         eq_text(canon_zero.clone(), "target", "foo"),
         "real condition columns normalize to $0"
     );

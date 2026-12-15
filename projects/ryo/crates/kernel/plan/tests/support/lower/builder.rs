@@ -127,7 +127,6 @@ pub(crate) fn verify_scan(
     steps: &[ryo_operators::OperatorCall],
     checks: &mut OracleChecks,
 ) {
-    use ryo_operators::compare::service::expression;
     use ryo_operators::operator_catalog::service::items;
     use ryo_operators::{
         Comparator, OperatorCall, PlanConstant, PlanExpression, RowCondition, SelectedColumns,
@@ -139,7 +138,7 @@ pub(crate) fn verify_scan(
         && let SourceAlias::Written(alias) = &source.alias
         && let SelectedColumns::Items(selected) = &scan.columns
         && let RowCondition::Tested(cond) = &scan.condition
-        && let PlanExpression::Compare(test) = expression(cond)
+        && let PlanExpression::Compare(test) = cond.as_ref()
         && test.comparator == Comparator::Equal
         && let PlanExpression::Column(col) = test.left.as_ref()
         && col.alias == source.alias
@@ -171,7 +170,6 @@ pub(crate) fn verify_scan(
 
 /// Equal select payloads must share the same interned storage.
 pub(crate) fn verify_shared(expected: &[String], actual: &Plan, checks: &mut OracleChecks) {
-    use ryo_operators::compare::service::expression;
     use ryo_operators::operator_catalog::service::items;
     use ryo_operators::{OperatorCall, RowCondition, SelectedColumns};
     let mut found = Vec::new();
@@ -182,7 +180,7 @@ pub(crate) fn verify_shared(expected: &[String], actual: &Plan, checks: &mut Ora
             (&unfolded.condition, &direct.condition)
         && let (SelectedColumns::Items(unfolded_columns), SelectedColumns::Items(direct_columns)) =
             (&unfolded.columns, &direct.columns)
-        && std::ptr::eq(expression(unfolded_test), expression(direct_test))
+        && std::ptr::eq(unfolded_test.as_ref(), direct_test.as_ref())
         && std::ptr::eq(items(unfolded_columns), items(direct_columns))
     {
         let names = items(unfolded_columns)

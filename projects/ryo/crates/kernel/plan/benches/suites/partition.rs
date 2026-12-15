@@ -522,7 +522,6 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for FilterReplay
     where
         Self::Prepared: 'a,
     {
-        use ryo_operators::compare::service::expression;
         use ryo_operators::{Comparator, OperatorCall, PlanExpression, RowCondition};
         let mut found = Vec::new();
         if let [rule] = actual.rules.as_slice()
@@ -532,7 +531,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for FilterReplay
             && let Some(OperatorCall::Select(filter)) = rule.steps.get(usize::from(crossing.step))
             && let [input] = filter.sources.as_slice()
             && let RowCondition::Tested(term) = &filter.condition
-            && let PlanExpression::Compare(test) = expression(term)
+            && let PlanExpression::Compare(test) = term.as_ref()
             && test.comparator == Comparator::Equal
             && test.left == test.right
             && let PlanExpression::Column(column) = test.left.as_ref()

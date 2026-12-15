@@ -15,7 +15,6 @@ use crate::lower::types::{Plan, PlannedRule, RuleEmit, WorkerRule};
 use crate::partition::types::RuleCut;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
     AliasName, CountMark, CountedRows, ExpressionColumn, OperatorCall, PlanExpression, ProbeMark,
@@ -471,7 +470,7 @@ impl<'i, I: Instruments, N: ScanConditionServicePort> ScanWidening<'i, I, N> {
                 continue;
             }
             let orig_alias = &src.alias;
-            let cond_expr = expression(cond);
+            let cond_expr = cond.as_ref();
             let shape_cols = resolved.shape.as_ref();
             if self
                 .normalization

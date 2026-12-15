@@ -71,7 +71,7 @@ fn filtered_join() -> Call {
     });
     args.condition = crate::RowCondition::Tested(
         crate::PlanExpression::And(crate::ExpressionPair {
-            left: Box::new(crate::compare::service::expression(&pair).clone()),
+            left: Box::new(pair.as_ref().clone()),
             right: Box::new(predicate),
         })
         .into(),

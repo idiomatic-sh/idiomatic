@@ -1,6 +1,6 @@
 //! Round trips retain the original source text and structurally share expression storage.
 use super::types::{AliasName, PlanExpression, PlanNumber, RegexReason, SharedExpression};
-use std::sync::Arc;
+
 #[test]
 fn alias_retains_its_non_ascii_bytes_and_expression_clones_share_the_backing() {
     let original = String::from("δ");
@@ -10,8 +10,8 @@ fn alias_retains_its_non_ascii_bytes_and_expression_clones_share_the_backing() {
     let expr = PlanExpression::Number(PlanNumber::Whole(7.into()));
     let shared = SharedExpression::from(expr.clone());
     let second = shared.clone();
-    assert_eq!(super::service::expression(&second), &expr);
-    assert!(Arc::ptr_eq(&shared.as_ref().0, &second.as_ref().0));
+    assert_eq!(second.as_ref(), &expr);
+    assert!(std::ptr::eq(shared.as_ref(), second.as_ref()));
 }
 
 #[test]

@@ -191,7 +191,7 @@ pub(crate) fn filtered_pair() -> OperatorCall {
     });
     pair.condition = RowCondition::Tested(
         PlanExpression::And(ExpressionPair {
-            left: Box::new(crate::compare::service::expression(&equal).clone()),
+            left: Box::new(equal.as_ref().clone()),
             right: Box::new(PlanExpression::Call(FunctionCall {
                 function: Function::EndsWith,
                 arguments: vec![right, literal("1")],

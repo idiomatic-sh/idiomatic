@@ -18,7 +18,6 @@ use crate::partition::concepts::pushdown::types::{
 use crate::partition::constants::PUSHED_SOURCE_ALIAS;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
     AliasName, CountMark, ExpressionColumn, ExpressionPair, Function, FunctionCall, OperatorCall,
@@ -490,7 +489,7 @@ fn select_is_pushdown_total(steps: &Steps, select: &SelectArguments) -> CutPushd
     let cond_ok = match &select.condition {
         RowCondition::Every => true,
         RowCondition::Tested(cond) => {
-            expr_is_pushdown_total(steps, select, expression(cond)) == CutPushdownTotality::Total
+            expr_is_pushdown_total(steps, select, cond.as_ref()) == CutPushdownTotality::Total
         }
     };
     let probe_ok = match &select.probe {

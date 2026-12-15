@@ -16,7 +16,6 @@ use crate::partition::concepts::origin::types::AxisOrientation;
 use crate::partition::constants::ID_COLUMN;
 use crate::partition::types::NodeDemand;
 use instrumentation::Instruments;
-use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
     Direction, Function, OperatorCall, PlanConstant, PlanExpression, RowCondition, RuleOrdinal,
@@ -306,7 +305,7 @@ pub(crate) fn collect_ancestor_domains(
 fn select_is_total(select: &SelectArguments) -> DemandTotality {
     let cond_ok = match &select.condition {
         RowCondition::Every => true,
-        RowCondition::Tested(cond) => expr_is_total(expression(cond)) == DemandTotality::Total,
+        RowCondition::Tested(cond) => expr_is_total(cond.as_ref()) == DemandTotality::Total,
     };
     let items_ok = match &select.columns {
         SelectedColumns::All => true,

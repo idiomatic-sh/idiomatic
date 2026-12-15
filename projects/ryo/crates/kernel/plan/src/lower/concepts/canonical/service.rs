@@ -7,7 +7,6 @@ use crate::lower::interface::{
 };
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
-use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
     AliasName, Comparator, ConstantEntry, ExpressionColumn, ExpressionPair, FunctionCall,
@@ -612,9 +611,7 @@ fn all_select_columns(select: &SelectArguments, scope: &ColumnScope<'_>) -> Pres
     };
     let cond_ok = match &select.condition {
         RowCondition::Every => true,
-        RowCondition::Tested(cond) => {
-            all_expr_columns(expression(cond), scope) == Presence::Present
-        }
+        RowCondition::Tested(cond) => all_expr_columns(cond.as_ref(), scope) == Presence::Present,
     };
     let probe_ok = match &select.probe {
         ProbeMark::Unmarked | ProbeMark::Probed(_) => true,
@@ -640,7 +637,7 @@ fn rewrite_select_body(select: &mut SelectArguments, rewrite: &ColumnRewrite<'_>
         select.columns = SelectedColumns::Items(items.into());
     }
     if let RowCondition::Tested(cond) = &select.condition {
-        let rewritten = map_expr_columns(expression(cond), rewrite);
+        let rewritten = map_expr_columns(cond.as_ref(), rewrite);
         select.condition = RowCondition::Tested(canonicalize_expr(&rewritten).into());
     }
     if let ProbeMark::Filtered(expr) = &select.probe {
@@ -691,7 +688,7 @@ fn canonicalize_select_in_place(select: &mut SelectArguments, mode: UnwrittenMod
     }
 
     if let RowCondition::Tested(cond) = &select.condition {
-        let orig = expression(cond);
+        let orig = cond.as_ref();
         let canon = canonicalize_expr(orig);
         if canon != *orig {
             select.condition = RowCondition::Tested(canon.into());

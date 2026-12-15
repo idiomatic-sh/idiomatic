@@ -8,7 +8,6 @@ use crate::partition::concepts::columns::types::{
 };
 use crate::partition::types::{CrossingKey, KeyBytes};
 use instrumentation::Instruments;
-use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
     Comparator, ExpressionColumn, OperatorCall, PlanConstant, PlanExpression, RowCondition,
@@ -70,7 +69,7 @@ pub(crate) fn flattened_condition(condition: &RowCondition) -> Vec<&PlanExpressi
         return Vec::new();
     };
     let mut terms = Vec::new();
-    let mut stack = vec![expression(cond)];
+    let mut stack = vec![cond.as_ref()];
     while let Some(node) = stack.pop() {
         if let PlanExpression::And(pair) = node {
             stack.push(&pair.right);

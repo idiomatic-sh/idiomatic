@@ -10,7 +10,6 @@ use crate::partition::concepts::columns::service::{
 use crate::partition::constants::{CHILD_COLUMN, PARENT_COLUMN};
 use crate::partition::types::{CrossingKey, KeyBytes};
 use instrumentation::Instruments;
-use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
     ColumnSet, OperatorCall, PlanExpression, RowCondition, RuleOrdinal, SelectArguments,
@@ -190,7 +189,7 @@ fn mark_select_source_columns(
         }
         let target = Count::from(alias);
         if let RowCondition::Tested(cond) = &select.condition {
-            mark_expr_columns(steps, select, expression(cond), target, used);
+            mark_expr_columns(steps, select, cond.as_ref(), target, used);
         }
         match &select.columns {
             SelectedColumns::All => used.fill(ColumnUsage::Used),

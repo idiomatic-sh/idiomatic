@@ -17,12 +17,6 @@ impl From<PlanExpression> for SharedExpression {
     }
 }
 
-/// Read the expression used by every clone of this logical operand.
-#[must_use = "the expression supplies the shared operand to bind"]
-pub fn expression(expression: &SharedExpression) -> &PlanExpression {
-    &expression.as_ref().0
-}
-
 use super::collections::functions::{
     self,
     interface::{
