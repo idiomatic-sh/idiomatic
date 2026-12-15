@@ -1,15 +1,17 @@
-//! Construct the statement checker behind its contract.
+//! Bind the selected catalog, vocabularies and statement sessions.
 
-use super::concepts::calls::interface::CallsServicePort;
-use super::concepts::checks::interface::ChecksServicePort;
-use super::concepts::select::interface::SelectServicePort;
-use crate::typing_sessions::interface::StatementTypingServicePort;
+use super::interface::TypingServicePort;
+use crate::typing_sessions::interface::TypingSessionsServicePort;
+use ryo_relations::catalog::interface::ResolveCatalog;
+use ryo_relations::description::interface::DescribeColumns;
+use ryo_relations::terms::interface::Terms;
 
-/// Bind the checks for the statement kinds and final output.
+/// Build the checker with caller-selected query preparation and session dependencies.
 pub(crate) fn new(
-    selects: impl SelectServicePort,
-    calls: impl CallsServicePort,
-    checks: impl ChecksServicePort,
-) -> impl StatementTypingServicePort {
-    super::service::StatementTypingService::new(selects, calls, checks)
+    catalog: impl ResolveCatalog + Send + Sync,
+    description: impl DescribeColumns + Send + Sync,
+    terms: impl Terms + Send + Sync,
+    sessions: impl TypingSessionsServicePort,
+) -> impl TypingServicePort {
+    super::service::TypingService::new(catalog, description, terms, sessions)
 }

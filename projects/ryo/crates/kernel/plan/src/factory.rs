@@ -17,7 +17,7 @@ use crate::typing::concepts::select::interface::SelectServicePort;
 use crate::typing::concepts::{
     calls, checks, conditions, graph, grouping, patterns, reshape, resolve, select,
 };
-use crate::typing::service::TypingService;
+
 use crate::typing_sessions::interface::{StatementTypingServicePort, TypingSessionsServicePort};
 use instrumentation::Instruments;
 use ryo_relations::catalog::interface::ResolveCatalog;
@@ -48,7 +48,7 @@ where
     #[must_use = "The typing service must be used to validate a query."]
     pub fn typing(self) -> impl TypingServicePort {
         let (catalog, description, terms, sessions) = self.inputs;
-        TypingService::new(catalog, description, terms, sessions)
+        typing::factory::new(catalog, description, terms, sessions)
     }
 }
 
@@ -102,7 +102,7 @@ impl<I: Instruments> Planner<I> {
 
 /// Bind a statement graph borrowing the recorder selected for this session.
 pub(crate) fn statements(instruments: &impl Instruments) -> impl StatementTypingServicePort {
-    typing::factory::new(
+    typing::concepts::statement_typing::factory::new(
         select(instruments),
         calls(instruments),
         checks::factory::new(instruments),

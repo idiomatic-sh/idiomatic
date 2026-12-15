@@ -247,24 +247,24 @@ emit walk subject \"file\" key(\"pos\");";
 fn typing_service_accepts_a_query_with_select_and_call() {
     use instrumentation::Off;
     use ryo_relations::{CatalogService, DescriptionService, TermsService};
-    let service = crate::factory::new((
+    check(&super::factory::new(
         CatalogService,
         DescriptionService,
         TermsService,
         crate::factory::new(Off).sessions(),
-    ))
-    .typing();
+    ));
+}
+
+fn check(service: &impl super::interface::TypingServicePort) {
+    use crate::lower::types::WrittenText;
+    use crate::typing::errors::TypingError;
+    use crate::typing::types::{LocatedFault, TypedQuery};
+    use ryo_operators::StepCount;
     let checked = check_query(
         "let n = select id, file, span from \"syntax-tree\";\nlet kept = project(from=n, columns=[\"span\",\"file\"]);\nemit kept subject file key(span);",
     );
-    check_projection(&service, &checked);
-}
-
-fn check_projection(service: &impl super::interface::TypingServicePort, checked: &CheckedQuery) {
-    use crate::typing::types::TypedQuery;
-    use ryo_operators::StepCount;
     assert_eq!(
-        service.check(checked),
+        service.check(&checked),
         Ok(TypedQuery {
             steps: StepCount::from(2_u64),
             headings: ["span", "file"]
@@ -280,6 +280,18 @@ fn check_projection(service: &impl super::interface::TypingServicePort, checked:
                 .map(|name| ColumnName::from(name.to_owned()))
                 .to_vec(),
         })
+    );
+    let mut invalid = checked;
+    invalid.linked.emit.subject = ColumnName::from("absent".to_owned());
+    assert_eq!(
+        service.check(&invalid),
+        Err(Box::new(LocatedFault {
+            origin: invalid.linked.emit_origin.clone(),
+            error: TypingError::UnknownColumn {
+                name: WrittenText::from("absent".to_owned()),
+                span: invalid.linked.emit.span
+            },
+        }))
     );
 }
 
@@ -349,63 +361,4 @@ pub(super) fn missing_input(state: &TypingState<'_>) -> crate::typing::errors::T
         name: crate::lower::types::WrittenText::from("n".to_owned()),
         span: state.span,
     }
-}
-
-#[test]
-fn statement_typing_contract() {
-    use instrumentation::Off;
-    check(&super::factory::new(
-        crate::factory::select(&Off),
-        crate::factory::calls(&Off),
-        super::concepts::checks::factory::new(&Off),
-    ));
-}
-
-fn check(service: &impl crate::typing_sessions::interface::StatementTypingServicePort) {
-    use crate::typing::types::{PreparedTyping, TypingRefusal};
-    use crate::{
-        lower::types::WrittenText,
-        typing::errors::TypingError,
-        typing::types::{LocatedFault, TypedQuery},
-    };
-    use ryo_operators::StepCount;
-    let query = check_query(crate::cases::ALPHA_ROOT_QUERY);
-    let state = crate::cases::typing_state(&query);
-    let prepared = PreparedTyping {
-        query: &query,
-        catalog_steps: state.catalog_steps,
-        closed_words: state.closed_words,
-        hosted: state.steps,
-    };
-    assert_eq!(
-        service.run_typing(prepared),
-        Ok(TypedQuery {
-            steps: StepCount::from(1_u64),
-            headings: ["id", "file", "span"]
-                .map(|name| ColumnName::from(name.to_owned()))
-                .to_vec()
-        })
-    );
-    let mut invalid = query.clone();
-    invalid.linked.emit.subject = ColumnName::from("absent".to_owned());
-    let invalid_state = crate::cases::typing_state(&invalid);
-    let invalid_prepared = PreparedTyping {
-        query: &invalid,
-        catalog_steps: invalid_state.catalog_steps,
-        closed_words: invalid_state.closed_words,
-        hosted: invalid_state.steps,
-    };
-    assert_eq!(
-        service.run_typing(invalid_prepared),
-        Err(TypingRefusal {
-            steps: StepCount::from(1_u64),
-            fault: Box::new(LocatedFault {
-                origin: invalid.linked.emit_origin.clone(),
-                error: TypingError::UnknownColumn {
-                    name: WrittenText::from("absent".to_owned()),
-                    span: invalid.linked.emit.span
-                }
-            })
-        })
-    );
 }

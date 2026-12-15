@@ -9,7 +9,7 @@ mod errors_test;
 pub(crate) mod factory;
 /// Typing interface.
 pub mod interface;
-pub(crate) mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
 /// Typing result and fault types.
