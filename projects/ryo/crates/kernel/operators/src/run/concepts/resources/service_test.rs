@@ -1,6 +1,6 @@
 //! Verify capture path wrapping, native byte borrowing, and bijective 1-column distinct hashing.
 use super::service::{ODD_K_64, bytes, capture_path, first};
-use crate::run::concepts::row_groups::interface::DistinctProjection as _;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use ryo_table::{
     column_read::interface::ColumnReadServicePort as ColumnRead,

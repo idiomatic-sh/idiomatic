@@ -2,7 +2,7 @@
 #![cfg(test)]
 use crate::cases::check;
 use crate::run::concepts::resources::service::membership;
-use crate::run::concepts::row_groups::interface::DistinctProjection as _;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::test_dispatch::{hosted_rowset, numeric_shape};
 use crate::test_streams::{all_selected, column, number, project, select};

@@ -5,16 +5,17 @@ use super::types::{MatcherEvalStatus, PrefixEpoch, PrefixKindDispatch, PrefixScr
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::demands::service::plan_index;
-use crate::prepare::concepts::prefix::types::{PrefixFingerprint, PrefixMatcherId};
+use crate::prepare::concepts::prefix::types::{
+    MatcherPlan, PrefixFingerprint, PrefixMatcherId, PrefixMaterializeMode,
+};
 use crate::prepare::types::{Gate, PreparedProgram, Producer};
-use crate::run::concepts::prefix::interface::PrefixExecution;
-use crate::run::concepts::prefix_eval::{self, interface::ActivePass as _};
-use crate::run::concepts::prefix_match::service::PrefixPass;
-use crate::run::concepts::prefix_materialize::interface::PrefixTables as _;
-use crate::run::concepts::prefix_pattern_eval::interface::PatternEvaluation as _;
-use crate::run::concepts::prefix_union::interface::PendingUnion as _;
-use crate::run::concepts::prefix_union::interface::PrefixUnion as _;
+use crate::run::concepts::prefix::interface::PrefixServicePort;
+use crate::run::concepts::prefix_eval::{self, interface::PrefixEvalServicePort as _};
+use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort as _;
+use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort as _;
+use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort as _;
 use crate::run::concepts::resources::interface::Resources;
+use crate::run::concepts::{prefix_match, prefix_materialize, prefix_pattern_eval, prefix_union};
 use crate::run::interface::PlanInputs;
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable, PrefixPassInput, TableHandle};
 use crate::steps::types::{PlanNodeId, RelationInput};
@@ -134,8 +135,8 @@ fn collect_matcher_deps(
         return;
     };
     match &matcher.plan {
-        crate::prepare::concepts::prefix::types::MatcherPlan::SingleNode { .. } => {}
-        crate::prepare::concepts::prefix::types::MatcherPlan::TreePattern(pattern) => {
+        MatcherPlan::SingleNode { .. } => {}
+        MatcherPlan::TreePattern(pattern) => {
             for node in &pattern.nodes {
                 if let Some(seed_mid) = node.seed
                     && !found.contains(&seed_mid)
@@ -144,7 +145,7 @@ fn collect_matcher_deps(
                 }
             }
         }
-        crate::prepare::concepts::prefix::types::MatcherPlan::Union(branches) => {
+        MatcherPlan::Union(branches) => {
             for branch in branches {
                 collect_matcher_deps(prefix, branch.matcher, found);
             }
@@ -266,7 +267,10 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
         if program.as_ref().prefix.matchers.is_empty() {
             return;
         }
-        PrefixPass::new(&self.instruments, &self.reader).run_active_pass(
+        let pass = prefix_match::factory::new(&self.instruments, &self.reader);
+        let patterns = prefix_pattern_eval::factory::new(&pass);
+        let scan = prefix_eval::factory::new(&pass, &patterns);
+        scan.run_active_pass(
             &program.as_ref().prefix,
             input,
             resolve_extent,
@@ -372,7 +376,7 @@ pub(crate) fn clear_request(scratch: &mut PrefixScratch) {
     scratch.dispatch_cache = PrefixKindDispatch::default();
 }
 
-impl<Owner: ObservationServicePort> PrefixExecution for Owner {
+impl<Owner: ObservationServicePort> PrefixServicePort for Owner {
     /// O(1) stop check returning `Presence::Present` iff `node` is proved empty by `PrefixScratch`.
     /// For deferred `Pending*` tree patterns with tiny anchors (`<= LAZY_STOP_ANCHOR_LIMIT`), evaluates
     /// lazily on demand and caches the result so dead rules short-circuit inside `StopsService`.
@@ -395,11 +399,11 @@ impl<Owner: ObservationServicePort> PrefixExecution for Owner {
         let Some(matcher) = prefix.matchers.get(idx) else {
             return Presence::Absent;
         };
-        let Some(extent) = crate::run::concepts::prefix_union::service::resolve_matcher_extent(
-            prefix,
-            matcher,
-            &mut |rel| inputs.native_extent(rel),
-        ) else {
+        let Some(extent) =
+            prefix_union::service::resolve_matcher_extent(prefix, matcher, &mut |rel| {
+                inputs.native_extent(rel)
+            })
+        else {
             return Presence::Absent;
         };
         let status = buffers
@@ -424,22 +428,25 @@ impl<Owner: ObservationServicePort> PrefixExecution for Owner {
                     text_kinds: inputs.text_kinds(),
                 };
                 let budget = Some(Count::from(
-                    crate::run::concepts::prefix_pattern_eval::service::LAZY_STOP_ANCHOR_LIMIT,
+                    prefix_pattern_eval::service::LAZY_STOP_ANCHOR_LIMIT,
                 ));
-                let scan = PrefixPass::new(self.operation_observer(), inputs.tree_reader());
+                let pass =
+                    prefix_match::factory::new(self.operation_observer(), inputs.tree_reader());
+                let patterns = prefix_pattern_eval::factory::new(&pass);
+                let tables = prefix_materialize::factory::new(&pass, &patterns);
                 match &matcher.plan {
-                    crate::prepare::concepts::prefix::types::MatcherPlan::Union(_) => {
-                        scan.eval_pending_union(
-                            prefix,
-                            mid,
-                            &pass_in,
-                            budget,
-                            buffers.scratch.prefix_mut(),
-                        );
+                    MatcherPlan::Union(_) => {
+                        prefix_union::factory::new(self.operation_observer(), &patterns, &tables)
+                            .eval_pending_union(
+                                prefix,
+                                mid,
+                                &pass_in,
+                                budget,
+                                buffers.scratch.prefix_mut(),
+                            );
                     }
-                    crate::prepare::concepts::prefix::types::MatcherPlan::TreePattern(_)
-                    | crate::prepare::concepts::prefix::types::MatcherPlan::SingleNode { .. } => {
-                        scan.eval_pending_matcher(
+                    MatcherPlan::TreePattern(_) | MatcherPlan::SingleNode { .. } => {
+                        patterns.eval_pending_matcher(
                             prefix,
                             mid,
                             &pass_in,
@@ -499,7 +506,9 @@ impl<Owner: ObservationServicePort> PrefixExecution for Owner {
             return Ok(None);
         };
         let kit = self.operation_observer();
-        let scan = PrefixPass::new(kit, inputs.tree_reader());
+        let pass = prefix_match::factory::new(kit, inputs.tree_reader());
+        let patterns = prefix_pattern_eval::factory::new(&pass);
+        let tables = prefix_materialize::factory::new(&pass, &patterns);
         let point = concat!(module_path!(), stringify!(::try_materialize)).into();
         let start = kit.enter(point);
         let answer = (|| {
@@ -518,14 +527,14 @@ impl<Owner: ObservationServicePort> PrefixExecution for Owner {
             {
                 return Ok(None);
             }
-            let Some(extent) = crate::run::concepts::prefix_union::service::resolve_matcher_extent(
-                prefix,
-                matcher,
-                &mut |rel| inputs.native_extent(rel),
-            ) else {
+            let Some(extent) =
+                prefix_union::service::resolve_matcher_extent(prefix, matcher, &mut |rel| {
+                    inputs.native_extent(rel)
+                })
+            else {
                 return Ok(None);
             };
-            let columns = crate::run::concepts::prefix_materialize::types::HitColumns {
+            let columns = prefix_materialize::types::HitColumns {
                 tree: inputs.tree(),
                 kind_words: inputs.kind_words(),
                 text_kinds: inputs.text_kinds(),
@@ -534,9 +543,7 @@ impl<Owner: ObservationServicePort> PrefixExecution for Owner {
                     | crate::run::types::FieldWords::File(words) => words,
                 },
             };
-            if let crate::prepare::concepts::prefix::types::MatcherPlan::Union(branches) =
-                &matcher.plan
-            {
+            if let MatcherPlan::Union(branches) = &matcher.plan {
                 if matches!(
                     (entry.status, extent),
                     (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
@@ -545,27 +552,27 @@ impl<Owner: ObservationServicePort> PrefixExecution for Owner {
                     return Ok(Some(NodeTable::Empty));
                 }
                 if entry.status == MatcherEvalStatus::Fallback
-                    || binding.mode
-                        != crate::prepare::concepts::prefix::types::PrefixMaterializeMode::Direct
+                    || binding.mode != PrefixMaterializeMode::Direct
                 {
                     return Ok(None);
                 }
-                let ctx = crate::run::concepts::prefix_union::types::UnionMaterialize {
+                let ctx = prefix_union::types::UnionMaterialize {
                     program,
                     node,
                     branches,
                     extent,
                     file,
                 };
-                return scan.materialize_union(&ctx, buffers, &columns, resources);
+                return prefix_union::factory::new(kit, &patterns, &tables)
+                    .materialize_union(&ctx, buffers, &columns, resources);
             }
-            let source = crate::run::concepts::prefix_materialize::types::MatchSource {
+            let source = prefix_materialize::types::MatchSource {
                 file,
                 extent,
                 columns,
                 initial: entry,
             };
-            scan.materialize_prefix(program, node, buffers, source, resources)
+            tables.materialize_prefix(program, node, buffers, source, resources)
         })();
         let outcome = match &answer {
             Ok(None) => stringify!(Fallback),

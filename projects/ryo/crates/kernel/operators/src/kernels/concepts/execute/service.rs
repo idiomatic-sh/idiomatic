@@ -18,7 +18,7 @@ use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{BoundNode, PreparedProgram, Producer};
 use crate::run::concepts::inputs::service::{lent_relation, stored};
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::writers::interface::LazyOutput as _;
+use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::concepts::writers::service::{lazy_writer, lazy_writer_from};
 use crate::run::interface::PlanInputs;
 use crate::run::service::{publish, publish_optional};

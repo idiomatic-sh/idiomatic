@@ -1,7 +1,7 @@
 //! Unit proofs for `run::concepts::prefix_pattern_walk::service` CSR traversal and span validation.
 #![cfg(test)]
 
-use super::interface::PatternDispatch as _;
+use super::interface::PrefixPatternWalkServicePort as _;
 use super::types::{PatternEvalCtx, WalkOutcome};
 use crate::compare::types::Comparator;
 use crate::prepare::concepts::prefix::types::{PatternChildOrdinal, PatternGuard, PrefixReg};
@@ -46,9 +46,10 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
         field_words: &[],
         text_kinds: &text_kinds,
     };
-    let guard_ctx = super::service::PatternWalker::new(
-        &instrumentation::Off,
-        tree.lookup(),
+    let pass =
+        crate::run::concepts::prefix_match::factory::new(&instrumentation::Off, tree.lookup());
+    let guard_ctx = super::factory::new(
+        &pass,
         PatternEvalCtx {
             predicates: &[],
             input: &input,
@@ -62,9 +63,8 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
         guard_ctx.eval_guards(&guards, &[], &regs),
         crate::run::concepts::prefix_match::types::EvalOutcome::Match
     );
-    let restricted = super::service::PatternWalker::new(
-        &instrumentation::Off,
-        tree.lookup(),
+    let restricted = super::factory::new(
+        &pass,
         PatternEvalCtx {
             limit: Position::from(2_u32),
             has_embedded: Presence::Present,
@@ -76,9 +76,8 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
         &[Position::from(1_u32)]
     );
     assert_eq!(guard_ctx.visible_positions(&regs[..2]), &regs[..2]);
-    let ctx = super::service::PatternWalker::new(
-        &instrumentation::Off,
-        tree.lookup(),
+    let ctx = super::factory::new(
+        &pass,
         PatternEvalCtx {
             predicates: &[],
             input: &input,
@@ -115,9 +114,9 @@ fn resolve_pattern_dispatch_rebuilds_on_changed_words_and_borrows_exact_matches(
         field_words: &[],
         text_kinds: &[],
     };
-    let service = super::service::PatternWalker::new(
-        &kit,
-        tree.lookup(),
+    let pass = crate::run::concepts::prefix_match::factory::new(&kit, tree.lookup());
+    let service = super::factory::new(
+        &pass,
         PatternEvalCtx {
             predicates: &[],
             input: &input,
@@ -181,9 +180,10 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
         field_words: &[],
         text_kinds: &[],
     };
-    let walker = super::service::PatternWalker::new(
-        &instrumentation::Off,
-        tree.lookup(),
+    let pass =
+        crate::run::concepts::prefix_match::factory::new(&instrumentation::Off, tree.lookup());
+    let walker = super::factory::new(
+        &pass,
         PatternEvalCtx {
             predicates: &[],
             input: &input,
@@ -315,9 +315,10 @@ fn embedded_root_is_visible_only_to_the_whole_tree_child_axis() {
         seed: None,
     };
     let children = |is_own, limit| {
-        let walker = super::service::PatternWalker::new(
-            &instrumentation::Off,
-            tree.lookup(),
+        let pass =
+            crate::run::concepts::prefix_match::factory::new(&instrumentation::Off, tree.lookup());
+        let walker = super::factory::new(
+            &pass,
             PatternEvalCtx {
                 predicates: &[],
                 input: &input,

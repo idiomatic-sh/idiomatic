@@ -2,7 +2,7 @@
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::{BoundSource, Demand, PreparedProgram, Producer, TreeForm};
-use crate::run::concepts::native_tables::interface::NativeProjection as _;
+use crate::run::concepts::native_tables::interface::NativeTablesServicePort as _;
 use crate::run::concepts::native_tables::schema::Projection;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
@@ -227,7 +227,7 @@ where
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::InputResolution for Owner
+    super::interface::InputsServicePort for Owner
 {
     fn resolve_input<'p, 't, D, S, P, R>(
         &self,

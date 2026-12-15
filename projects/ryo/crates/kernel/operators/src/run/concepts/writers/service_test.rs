@@ -66,7 +66,7 @@ fn deduplicates_prepared_shapes_across_many_plan_nodes_and_sources() {
 
 #[test]
 fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
-    use super::interface::LazyOutput as _;
+    use super::interface::WritersServicePort as _;
     use super::service::{lazy_writer_from, open_lazy};
     use crate::OperatorFault;
     use crate::test_tables::{PORTS, PortCall};

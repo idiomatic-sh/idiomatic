@@ -206,7 +206,7 @@ where
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::LazyOutput for Owner
+    super::interface::WritersServicePort for Owner
 {
     fn finish_lazy<S>(
         &self,

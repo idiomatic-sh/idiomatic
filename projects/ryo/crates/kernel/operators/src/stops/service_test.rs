@@ -1,5 +1,5 @@
 //! Compare file-decided stops with the actual prepared worker execution.
-use crate::run::concepts::evaluate::interface::OutputInstallation as _;
+use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::test_tables::TestTable;
 use crate::test_worker::{self as worker, Work};
 use crate::{

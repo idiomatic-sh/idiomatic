@@ -1,10 +1,9 @@
 //! Direct `FileTree` CSR walkers for children, siblings, axes, guards, and existential probes.
 
-use super::interface::PatternDispatch as _;
+use super::interface::PrefixPatternWalkServicePort as _;
 use super::types::{AxisRequest, PatternEvalCtx, ProbeOutcome, WalkOutcome};
 use crate::compare::types::LiteralWord;
 use crate::operands::types::ExistsMark;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
     AxisPatternDir, CheckPolarity, ChildCountSpec, ExistentialCheck, NodeCheck,
@@ -18,15 +17,16 @@ use crate::prepare::concepts::prefix_fields::service::field_is_always;
 use crate::run::concepts::prefix::types::{
     MatcherFileState, PrefixEpoch, PrefixKindDispatch, SpanEpochs,
 };
-use crate::run::concepts::prefix_match::interface::AnchorSelection as _;
-use crate::run::concepts::prefix_match::service::PrefixPass;
+use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::service::{
     eval_field_condition, eval_ordinal_cmp, inspect_seed,
 };
 use crate::run::concepts::prefix_match::types::SeedStatus;
 use crate::run::concepts::prefix_match::types::{EvalOutcome, GuardEvalCtx};
 use crate::run::types::TextCarriage;
+use instrumentation::Instruments as _;
 use ryo_table::table::types::{CellWord, Count, Position};
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::Element;
 use ryo_tree::tree_read::types::FileSummary;
 use ryo_tree::tree_read::types::{FieldCode, KindBits, Presence};
@@ -72,27 +72,14 @@ fn words_match(stored: &[LiteralWord], runtime: &[CellWord]) -> Presence {
     }
 }
 
-/// Applies the configured syntax lookup to a file's pattern and extent.
-pub(crate) struct PatternWalker<'a, I, T> {
-    /// Measured syntax operations for this file.
-    pass: PrefixPass<'a, I, T>,
-    /// Borrowed pattern, visibility and source data.
-    frame: PatternEvalCtx<'a>,
+/// Traverses the syntax axes within one extent.
+pub(super) struct PrefixPatternWalkService<'a, M> {
+    /// Syntax operations for this file.
+    pub(super) pass: &'a M,
+    /// Extent and file data of the current evaluation.
+    pub(super) frame: PatternEvalCtx<'a>,
 }
-impl<
-    'a,
-    I: instrumentation::Instruments,
-    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-> PatternWalker<'a, I, T>
-{
-    /// Bind the file to this worker's syntax operations.
-    pub(crate) const fn new(instruments: &'a I, reader: &'a T, frame: PatternEvalCtx<'a>) -> Self {
-        Self {
-            pass: PrefixPass::new(instruments, reader),
-            frame,
-        }
-    }
-
+impl<M: PrefixMatchServicePort> PrefixPatternWalkService<'_, M> {
     /// Validate spans for one `KindBits` bucket, caching per `(kind, is_own)` in `epochs`.
     fn validate_kind_spans(&self, kind: KindBits, epochs: &mut SpanEpochs) -> WalkOutcome {
         let kind_code = usize::from(u16::from(kind));
@@ -333,8 +320,8 @@ impl<
     }
 }
 
-impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    super::interface::PatternDispatch for PatternWalker<'_, I, T>
+impl<M: PrefixMatchServicePort> super::interface::PrefixPatternWalkServicePort
+    for PrefixPatternWalkService<'_, M>
 {
     fn resolve_pattern_dispatch<'a>(
         &self,
@@ -581,9 +568,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
         desc_stack: &'a mut Vec<Position>,
     ) -> impl Iterator<Item = ControlFlow<WalkOutcome, Position>> + 'a {
         AxisTraversal::new(
-            self.pass.operation_observer(),
-            self.pass.reader(),
-            self.frame,
+            self,
             AxisRequest {
                 start,
                 direction,
@@ -591,24 +576,19 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
                 exists,
             },
             desc_stack,
-            PatternWalker::visible_children,
+            PrefixPatternWalkService::visible_children,
         )
     }
     fn children(&self, parent: Position) -> impl Iterator<Item = Position> + '_ {
         self.visible_children(parent)
     }
 }
-impl<
-    'tree,
-    I: instrumentation::Instruments,
-    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-> PatternWalker<'tree, I, T>
-{
+impl<'tree, M: PrefixMatchServicePort> PrefixPatternWalkService<'tree, M> {
     /// Child iterators borrow only the immutable file and lookup.
     fn visible_children(
         &self,
         parent: Position,
-    ) -> impl Iterator<Item = Position> + 'tree + use<'tree, I, T> {
+    ) -> impl Iterator<Item = Position> + 'tree + use<'tree, M> {
         let limit = self.frame.limit;
         let tree = self.frame.input.tree;
         let expanded =
@@ -654,24 +634,21 @@ struct AxisTraversal<'a, W, C, F> {
 }
 impl<
     'a,
-    I: instrumentation::Instruments,
-    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    'tree,
+    M: PrefixMatchServicePort,
     C,
-    F: Fn(&PatternWalker<'a, I, T>, Position) -> C,
-> AxisTraversal<'a, PatternWalker<'a, I, T>, C, F>
+    F: Fn(&PrefixPatternWalkService<'tree, M>, Position) -> C,
+> AxisTraversal<'a, &'a PrefixPatternWalkService<'tree, M>, C, F>
 {
     /// Bind one lazy traversal to the selected lookup, recorder and file.
     pub(super) fn new(
-        instruments: &'a I,
-        reader: &'a T,
-        frame: PatternEvalCtx<'a>,
+        walker: &'a PrefixPatternWalkService<'tree, M>,
         request: AxisRequest<'a>,
         desc_stack: &'a mut Vec<Position>,
         descend: F,
     ) -> Self {
         let direction = request.direction;
-        let walker = PatternWalker::new(instruments, reader, frame);
-        let tree = frame.input.tree;
+        let tree = walker.frame.input.tree;
         let remaining = match direction {
             AxisPatternDir::Ancestor | AxisPatternDir::NearestAncestor => {
                 usize::from(FileSummary::from(tree).elements).max(1)
@@ -686,7 +663,7 @@ impl<
             direction,
             AxisPatternDir::Child | AxisPatternDir::Descendant
         )
-        .then(|| descend(&walker, request.start));
+        .then(|| descend(walker, request.start));
 
         Self {
             walker,
@@ -710,11 +687,10 @@ impl<W, C, F> Drop for AxisTraversal<'_, W, C, F> {
 
 impl<
     'tree,
-    I: instrumentation::Instruments,
-    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+    M: PrefixMatchServicePort,
     C: Iterator<Item = Position>,
-    F: Fn(&PatternWalker<'tree, I, T>, Position) -> C,
-> Iterator for AxisTraversal<'_, PatternWalker<'tree, I, T>, C, F>
+    F: Fn(&PrefixPatternWalkService<'tree, M>, Position) -> C,
+> Iterator for AxisTraversal<'_, &PrefixPatternWalkService<'tree, M>, C, F>
 {
     type Item = ControlFlow<WalkOutcome, Position>;
     fn next(&mut self) -> Option<Self::Item> {
@@ -755,7 +731,7 @@ impl<
                     } else if direction == AxisPatternDir::Descendant
                         && self.desc_stack.len() > usize::from(self.base)
                     {
-                        self.children = Some((self.descend)(&self.walker, self.desc_stack.pop()?));
+                        self.children = Some((self.descend)(self.walker, self.desc_stack.pop()?));
                         continue;
                     } else {
                         return None;

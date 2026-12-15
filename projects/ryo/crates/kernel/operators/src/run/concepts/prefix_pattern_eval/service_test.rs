@@ -1,7 +1,7 @@
 //! Unit proofs for `run::concepts::prefix_pattern_eval::service` rarest-kind anchor execution.
 #![cfg(test)]
 
-use super::interface::PatternEvaluation as _;
+use super::interface::PrefixPatternEvalServicePort as _;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::types::{
     AnchorPlan, AnchorWeight, FieldCondition, HopOp, MatcherPlan, NodeCheck, PatternKindDispatch,
@@ -12,7 +12,6 @@ use crate::prepare::concepts::prefix_fields::service::field_always;
 use crate::run::concepts::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
 };
-use crate::run::concepts::prefix_match::service::PrefixPass;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use ryo_table::table::types::{CellWord, Count, Offset, Position};
@@ -130,7 +129,8 @@ fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
         TextCarriage::Carries,
     ];
     let kit = instrumentation::recording::Recorder::default();
-    let owner = PrefixPass::new(&kit, tree.lookup());
+    let pass = crate::run::concepts::prefix_match::factory::new(&kit, tree.lookup());
+    let owner = super::factory::new(&pass);
     let input = PrefixPassInput {
         tree: tree.as_ref(),
         source: OpenFileBytes::from(source.as_slice()),
@@ -163,10 +163,10 @@ fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
 
 #[test]
 fn select_rarest_anchor_breaks_ties_and_declines_missing_registers() {
-    use crate::run::concepts::prefix_match::interface::AnchorSelection as _;
+    use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort as _;
     let kit = instrumentation::recording::Recorder::default();
     let tree = crate::builder::empty_tree();
-    let owner = PrefixPass::new(&kit, tree.lookup());
+    let owner = crate::run::concepts::prefix_match::factory::new(&kit, tree.lookup());
     let mut pattern = build_parent_child_pattern();
     let choose = |candidate: &TreePattern| {
         owner

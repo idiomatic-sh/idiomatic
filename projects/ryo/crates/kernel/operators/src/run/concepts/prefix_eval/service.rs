@@ -4,7 +4,6 @@ use super::types::{
     CachedRelationExtent, ExtentScope, KindBucketSlice, KindDispatchView, KindSlice, SeededCounts,
 };
 use crate::compare::types::LiteralWord;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixCondition, PrefixMatcher, PrefixMatcherId, SyntaxPrefixProgram,
 };
@@ -13,15 +12,16 @@ use crate::run::concepts::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHit, PrefixHitOffset,
     PrefixKindDispatch, PrefixScratch,
 };
-use crate::run::concepts::prefix_match::interface::AnchorSelection as _;
-use crate::run::concepts::prefix_match::service::PrefixPass;
+use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::service::{SpanBytes, eval_condition, resolve_span};
 use crate::run::concepts::prefix_match::types::EvalOutcome;
-use crate::run::concepts::prefix_pattern_eval::interface::PatternEvaluation as _;
+use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::types::{NativeExtent, PrefixPassInput, TextCarriage};
 use crate::steps::types::RelationInput;
+use instrumentation::Instruments as _;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::{CellWord, Count, Position};
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::FileSummary;
 use ryo_tree::tree_read::types::Presence;
 
@@ -335,8 +335,15 @@ fn collect_kind_active(
     }
 }
 
-impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    super::interface::ActivePass for PrefixPass<'_, I, T>
+/// Scans active syntax matchers in a single pass.
+pub(super) struct PrefixEvalService<'a, M, P> {
+    /// Syntax operations for this file.
+    pub(super) pass: &'a M,
+    /// Evaluation of deferred patterns.
+    pub(super) patterns: &'a P,
+}
+impl<M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort>
+    super::interface::PrefixEvalServicePort for PrefixEvalService<'_, M, P>
 {
     fn run_active_pass(
         &self,
@@ -345,7 +352,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
         resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
         scratch: &mut PrefixScratch,
     ) {
-        self.operation_observer().measure(
+        self.pass.operation_observer().measure(
             concat!(module_path!(), stringify!(::run_active_pass)).into(),
             || {
                 let file_epoch = bump_file_epoch(scratch);
@@ -359,6 +366,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
                     return;
                 }
                 if self
+                    .pass
                     .reader()
                     .kinds(input.tree)
                     .any(|code| usize::from(u16::from(code)) >= input.kind_words.len())
@@ -386,7 +394,13 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
                     self.scan_kind_buckets(input, program, own_end, has_embedded, scratch);
                 }
                 if usize::from(seeded.patterns) > 0 {
-                    self.prescreen_pattern_matchers(program, input, own_end, has_embedded, scratch);
+                    self.patterns.prescreen_pattern_matchers(
+                        program,
+                        input,
+                        own_end,
+                        has_embedded,
+                        scratch,
+                    );
                 }
                 if usize::from(seeded.unions) > 0 {
                     crate::run::concepts::prefix_union::service::prescreen_union_matchers(
@@ -397,9 +411,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
         );
     }
 }
-impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    PrefixPass<'_, I, T>
-{
+impl<M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort> PrefixEvalService<'_, M, P> {
     /// Scan all present kind buckets with the active single-node matchers.
     fn scan_kind_buckets(
         &self,
@@ -415,7 +427,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
             let kind_offsets = dispatch.offsets;
             let kind_entries = dispatch.entries;
 
-            for kind in self.reader().kinds(input.tree) {
+            for kind in self.pass.reader().kinds(input.tree) {
                 let code = usize::from(u16::from(kind));
                 let Some(&[off_start, off_end]) = kind_offsets.get(code..code + 2) else {
                     continue;
@@ -517,7 +529,10 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
             any_needs_text,
             any_needs_span,
         };
-        let ctx = KindSliceCtx::new(self.operation_observer(), self.reader(), active);
+        let ctx = KindSliceCtx {
+            pass: self.pass,
+            slice: active,
+        };
         if let &[mid] = scratch.kind_active.as_slice() {
             let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
             if let (Some(matcher), Some(state)) =
@@ -577,26 +592,13 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
 }
 
 /// Evaluator for one dispatch slice.
-struct KindSliceCtx<'a, I, T> {
+struct KindSliceCtx<'a, M> {
     /// Measured syntax operations for this file.
-    pass: PrefixPass<'a, I, T>,
+    pass: &'a M,
     /// Borrowed kind-specific input.
     slice: KindSlice<'a>,
 }
-impl<
-    'a,
-    I: instrumentation::Instruments,
-    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-> KindSliceCtx<'a, I, T>
-{
-    /// Bind the active kind to this worker.
-    pub(super) const fn new(instruments: &'a I, reader: &'a T, slice: KindSlice<'a>) -> Self {
-        Self {
-            pass: PrefixPass::new(instruments, reader),
-            slice,
-        }
-    }
-
+impl<M: PrefixMatchServicePort> KindSliceCtx<'_, M> {
     /// Evaluate multiple active matchers on the same kind in one fused pass over `slice`.
     fn eval_multi_matchers(
         &self,

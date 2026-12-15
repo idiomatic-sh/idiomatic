@@ -54,16 +54,16 @@ use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::BoundNode;
-use crate::run::concepts::evaluate::interface::OutputInstallation as _;
+use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::concepts::evaluate::service::{bound_node, cached_recipe, store_recipe};
-use crate::run::concepts::inputs::interface::InputResolution as _;
+use crate::run::concepts::inputs::interface::InputsServicePort as _;
 use crate::run::concepts::inputs::service::{
     count_input, fill_and_read_fact, open_node_input, read_filled_fact,
 };
-use crate::run::concepts::native_keyed::interface::BucketSelection as _;
+use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort as _;
 use crate::run::concepts::native_keyed::schema::BucketedScan;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::writers::interface::LazyOutput as _;
+use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::concepts::writers::schema::LazyWriter;
 use crate::run::concepts::writers::service::{finish_lazy_table, lazy_writer_from, open_lazy};
 use crate::run::interface::{PlanInputs, Run as _};

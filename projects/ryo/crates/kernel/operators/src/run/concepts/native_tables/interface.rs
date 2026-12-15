@@ -9,7 +9,7 @@ use ryo_table::{
 };
 
 /// Project native file input into worker-owned storage.
-pub(crate) trait NativeProjection {
+pub(crate) trait NativeTablesServicePort {
     /// Project only the requested physical columns. Text interning can borrow a decoded spelling from
     /// the tree. A source spelling crosses the two different borrows of Resources in reusable scratch.
     fn materialize<S>(

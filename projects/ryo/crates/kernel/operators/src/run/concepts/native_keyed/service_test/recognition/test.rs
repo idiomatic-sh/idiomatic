@@ -175,7 +175,7 @@ fn bucket_worker() -> crate::test_worker::Work<
 
 #[test]
 fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_failures() {
-    use crate::run::concepts::native_keyed::interface::BucketSelection as _;
+    use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort as _;
     use crate::run::concepts::native_keyed::schema::BucketedScan;
     use crate::test_tables::TestTable;
     use crate::{NativeExtent, NodeTable, OperatorFault, test_worker};

@@ -570,7 +570,7 @@ fn clear_constants<S>(
     }
 }
 
-impl<Owner: ObservationServicePort> crate::run::concepts::evaluate::interface::OutputInstallation
+impl<Owner: ObservationServicePort> crate::run::concepts::evaluate::interface::EvaluateServicePort
     for Owner
 {
     fn install<S>(

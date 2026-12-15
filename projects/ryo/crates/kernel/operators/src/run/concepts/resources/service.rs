@@ -209,7 +209,7 @@ fn insert_single_bijective(
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    crate::run::concepts::row_groups::interface::DistinctProjection for Owner
+    crate::run::concepts::row_groups::interface::RowGroupsServicePort for Owner
 {
     /// Keep first occurrences in input order. Single-column keys use bijective 64-bit word mixing;
     /// multi-column keys compare all projected columns on equal full hashes.

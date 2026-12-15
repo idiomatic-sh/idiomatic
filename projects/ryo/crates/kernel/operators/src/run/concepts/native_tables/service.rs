@@ -317,7 +317,7 @@ where
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::NativeProjection for Owner
+    super::interface::NativeTablesServicePort for Owner
 {
     fn materialize<S>(
         &self,

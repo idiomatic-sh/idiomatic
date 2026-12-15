@@ -6,8 +6,7 @@ use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, PrefixAtom, PrefixCondition, PrefixPatternBytes, PrefixPredicateId,
 };
-use crate::run::concepts::prefix_match::interface::AnchorSelection as _;
-use crate::run::concepts::prefix_match::service::PrefixPass;
+use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort as _;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::TextCarriage;
@@ -25,7 +24,7 @@ fn resolve_text_respects_carriage_and_decoded_override() {
     sink.leave_node(3.into());
     let read = sink.finished();
 
-    let omitted = PrefixPass::new(&instrumentation::Off, read.lookup())
+    let omitted = super::factory::new(&instrumentation::Off, read.lookup())
         .resolve_text(
             read.as_ref(),
             OpenFileBytes::from(b"raw".as_slice()),
@@ -34,7 +33,7 @@ fn resolve_text_respects_carriage_and_decoded_override() {
         )
         .expect("omitted");
     assert_eq!(<&[u8]>::from(omitted), b"");
-    let decoded = PrefixPass::new(&instrumentation::Off, read.lookup())
+    let decoded = super::factory::new(&instrumentation::Off, read.lookup())
         .resolve_text(
             read.as_ref(),
             OpenFileBytes::from(b"raw".as_slice()),

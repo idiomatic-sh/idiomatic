@@ -5,7 +5,7 @@ use ryo_table::{
 };
 
 /// Stable duplicate removal over worker-local buffers.
-pub(crate) trait DistinctProjection {
+pub(crate) trait RowGroupsServicePort {
     /// Replace the output with the original positions of the first occurrences.
     fn first_rows(
         &self,

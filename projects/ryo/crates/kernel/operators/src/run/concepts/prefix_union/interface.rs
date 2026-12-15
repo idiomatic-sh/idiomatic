@@ -16,7 +16,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 use ryo_tree::tree_read::types::Presence;
 /// Materialize bound union branches from syntax matches.
-pub(crate) trait PrefixUnion {
+pub(crate) trait PrefixUnionServicePort {
     /// Resolve all pending branch matchers of a union node, returning `None` if any branch falls back.
     fn resolve_union_branches<S>(
         &self,
@@ -49,10 +49,6 @@ pub(crate) trait PrefixUnion {
     ) -> Result<Option<NodeTable<TableHandle<S::Table>>>, OperatorFault>
     where
         S: Tables;
-}
-
-/// Check whether a pending union can still yield a hit.
-pub(crate) trait PendingUnion {
     /// Lazily resolve `Pending*` branches of a `Union` matcher inside `StopsService::known`,
     /// short-circuiting immediately as soon as any branch proves non-empty or falls back.
     fn eval_pending_union(

@@ -1,7 +1,7 @@
 //! File results shadow the request memo only while the file is open.
 use super::concepts::inputs::service::stored;
 use super::{service, types::NodeTable};
-use crate::run::concepts::evaluate::interface::OutputInstallation as _;
+use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::{
     StepScope, test_dispatch,
     test_tables::{Store, TestTable},

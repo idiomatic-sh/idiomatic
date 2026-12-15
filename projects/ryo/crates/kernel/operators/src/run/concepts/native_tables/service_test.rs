@@ -22,7 +22,7 @@ fn materializes_base_relation_tables() {
 
 #[test]
 fn materialize_preserves_native_input_faults_without_retaining_partial_tables() {
-    use super::interface::NativeProjection as _;
+    use super::interface::NativeTablesServicePort as _;
     use crate::run::types::{PreparedShapeId, WriterSlot};
     use crate::{NativeExtent, OperatorFault, TreeForm};
     use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
@@ -112,7 +112,7 @@ fn materialize_preserves_native_input_faults_without_retaining_partial_tables() 
 
 #[test]
 fn places_skip_unlocated_nodes_and_properties_before_projection() {
-    use super::interface::NativeProjection as _;
+    use super::interface::NativeTablesServicePort as _;
     use crate::run::types::WriterSlot;
     use crate::{NativeExtent, TreeForm};
     use ryo_tree::{

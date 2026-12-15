@@ -84,7 +84,7 @@ fn prescreen_union_settles_empty_and_propagates_fallback() {
 
 #[test]
 fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
-    use super::interface::PrefixUnion as _;
+    use super::interface::PrefixUnionServicePort as _;
     use super::types::UnionMaterialize;
     use crate::prepare::concepts::prefix::types::{PrefixOutCol, PrefixPhysicalCol, PrefixReg};
     use crate::{NativeExtent, NodeTable, OperatorFault};
@@ -120,10 +120,10 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
         ..Default::default()
     });
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::run::concepts::prefix_match::service::PrefixPass::new(
-        &kit,
-        work.input.tree_reader(),
-    );
+    let pass = crate::run::concepts::prefix_match::factory::new(&kit, work.input.tree_reader());
+    let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(&pass);
+    let tables = crate::run::concepts::prefix_materialize::factory::new(&pass, &patterns);
+    let owner = super::factory::new(&kit, &patterns, &tables);
     let columns = crate::run::concepts::prefix_materialize::types::HitColumns {
         tree: work.input.tree(),
         kind_words: work.input.kind_words(),

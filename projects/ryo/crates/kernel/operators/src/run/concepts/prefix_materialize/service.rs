@@ -3,7 +3,6 @@
 use super::types::WriteSpec;
 use crate::compare::types::LiteralWord;
 use crate::operator_catalog::collections::operators::interface::ProjectKernelServicePort as _;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix::types::{
@@ -12,17 +11,18 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix::types::{MatcherEvalStatus, MatcherFileState};
-use crate::run::concepts::prefix_match::interface::AnchorSelection as _;
-use crate::run::concepts::prefix_match::service::PrefixPass;
+use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::types::{ChildCountOutcome, GuardEvalCtx};
-use crate::run::concepts::prefix_materialize::interface::PrefixTables;
+use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort;
 use crate::run::concepts::prefix_materialize::types::{HitColumns, ProjectedWord};
-use crate::run::concepts::prefix_pattern_eval::interface::PatternEvaluation as _;
+use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::types::{
     FileBuffers, NativeExtent, NodeTable, TableHandle, TextCarriage, WriterSlot,
 };
 use crate::steps::types::PlanNodeId;
+use instrumentation::Instruments as _;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::Element;
 use ryo_tree::tree_read::types::FileSummary;
 
@@ -72,8 +72,15 @@ pub(crate) fn matcher_child_counts(
     }
 }
 
-impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    PrefixTables for PrefixPass<'_, I, T>
+/// Projects resolved matches into worker tables.
+pub(super) struct PrefixMaterializeService<'a, M, P> {
+    /// Syntax operations for this file.
+    pub(super) pass: &'a M,
+    /// Evaluation of deferred patterns.
+    pub(super) patterns: &'a P,
+}
+impl<M: PrefixMatchServicePort, P: PrefixPatternEvalServicePort> PrefixMaterializeServicePort
+    for PrefixMaterializeService<'_, M, P>
 {
     fn child_count_word(
         &self,
@@ -103,7 +110,10 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
             limit,
             has_embedded,
         };
-        match self.count_matching_children(&guard_ctx, at, count_spec) {
+        match self
+            .pass
+            .count_matching_children(&guard_ctx, at, count_spec)
+        {
             ChildCountOutcome::Count(count) => {
                 Ok(crate::run::concepts::resources::service::count_word(
                     RowCount::from(usize::from(count)),
@@ -124,7 +134,8 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
         if spec.validate_base_text == Presence::Present
             && let Some(&first) = tuple.first()
         {
-            self.validate_text_span(columns.tree, source, columns.text_kinds, first)?;
+            self.pass
+                .validate_text_span(columns.tree, source, columns.text_kinds, first)?;
         }
         Ok(())
     }
@@ -198,7 +209,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
             PrefixPhysicalCol::Text
                 if columns.text_kinds.get(kind) == Some(&TextCarriage::Carries) =>
             {
-                match self.reader().decoded_of(columns.tree, at) {
+                match self.pass.reader().decoded_of(columns.tree, at) {
                     TokenText::Decoded(text) => {
                         ProjectedWord::Text(<&str>::from(text).as_bytes().into())
                     }
@@ -250,7 +261,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
                 field_words,
                 text_kinds: inputs.text_kinds,
             };
-            self.eval_pending_matcher(
+            self.patterns.eval_pending_matcher(
                 program,
                 matcher_id,
                 &pass_in,
@@ -287,7 +298,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
         let dedup_res = {
             let state = &mut buffers.scratch;
             let reader = buffers.store.read(&raw_table);
-            self.project(
+            self.pass.project(
                 &reader,
                 &selected,
                 &mut dedup_out,
@@ -319,7 +330,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
     where
         S: Tables,
     {
-        self.operation_observer().measure_result(
+        self.pass.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::write_hit_tuples)).into(),
             || {
                 let stride = usize::from(spec.stride);

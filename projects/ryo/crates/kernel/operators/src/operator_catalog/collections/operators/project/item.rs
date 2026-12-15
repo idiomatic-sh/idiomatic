@@ -2,7 +2,7 @@
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::collections::operators::interface::ProjectKernelServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::run::concepts::row_groups::interface::DistinctProjection as _;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use instrumentation::Instruments as _;
 
 use crate::operator_catalog::types::ProjectArguments;

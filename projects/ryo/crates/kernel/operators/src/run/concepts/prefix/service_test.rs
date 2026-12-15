@@ -33,7 +33,7 @@ fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
 
 #[test]
 fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults() {
-    use super::interface::PrefixExecution as _;
+    use super::interface::PrefixServicePort as _;
     use super::types::{MatcherEvalStatus, MatcherFileState, PrefixHitOffset};
     use crate::prepare::concepts::prefix::types::{
         MatcherPlan, PrefixCondition, PrefixDedup, PrefixMatcher, PrefixMatcherId,

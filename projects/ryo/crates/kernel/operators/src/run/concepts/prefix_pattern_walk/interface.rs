@@ -17,7 +17,7 @@ use ryo_tree::tree_read::types::{KindBits, Presence};
 use std::ops::ControlFlow;
 
 /// Resolve reusable pattern indexes for active and deferred scans.
-pub(crate) trait PatternDispatch {
+pub(crate) trait PrefixPatternWalkServicePort {
     /// Borrow the pre-resolved [`PatternKindDispatch`] matching `kind_words`, rebuilding worker cache if needed.
     fn resolve_pattern_dispatch<'a>(
         &self,

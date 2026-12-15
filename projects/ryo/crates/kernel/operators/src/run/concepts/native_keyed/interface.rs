@@ -8,7 +8,7 @@ use crate::steps::types::SourceOrdinal;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Select syntax rows through kind or field postings.
-pub(crate) trait BucketSelection {
+pub(crate) trait NativeKeyedServicePort {
     /// Read a single select source directly via native `ids_of_kind`/`ids_of_field` buckets when eligible.
     fn select_bucket<'t, D, S, P, R>(
         &self,

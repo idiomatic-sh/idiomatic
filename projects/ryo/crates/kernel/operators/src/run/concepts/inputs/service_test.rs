@@ -39,7 +39,7 @@ fn reads_lent_relation_inputs_for_union() {
 
 #[test]
 fn resolve_input_counts_only_open_readers_and_reports_rejected_acquisitions() {
-    use super::interface::InputResolution as _;
+    use super::interface::InputsServicePort as _;
     use crate::OperatorFault;
     use crate::run::schema::ResolvedInput;
 

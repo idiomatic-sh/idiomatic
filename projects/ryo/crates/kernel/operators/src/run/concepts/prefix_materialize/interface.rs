@@ -18,7 +18,7 @@ use ryo_table::table::types::Position;
 use ryo_table::table::types::RowCount;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Materialize and deduplicate tables directly from syntax matches.
-pub(crate) trait PrefixTables {
+pub(crate) trait PrefixMaterializeServicePort {
     /// Evaluate a deferred `Pending*` tree-pattern matcher on first demand and return its updated state.
     fn resolve_pending_state<S>(
         &self,

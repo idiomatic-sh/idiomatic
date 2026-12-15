@@ -15,7 +15,9 @@ use ryo_table::table::types::Position;
 use ryo_tree::tree_read::types::Presence;
 
 /// Choose a starting register before walking the pattern.
-pub(crate) trait AnchorSelection<'lookup> {
+pub(crate) trait PrefixMatchServicePort:
+    crate::operator_catalog::concepts::observation::interface::ObservationServicePort
+{
     /// Prefer fused seeds and break ties by static branching cost.
     fn select_rarest_anchor<'a>(
         &self,
@@ -28,7 +30,7 @@ pub(crate) trait AnchorSelection<'lookup> {
     /// Configured syntax lookup.
     type Reader: ryo_tree::tree_lookup::interface::TreeLookupServicePort;
     /// Resolve syntax positions through the reader selected by the worker.
-    fn reader(&self) -> &'lookup Self::Reader;
+    fn reader(&self) -> &Self::Reader;
     /// Evaluate all pairwise, ordinal, and child-count guards on the fully bound `regs`.
     fn eval_pattern_guards(
         &self,

@@ -2,7 +2,6 @@
 
 use super::types::{ResolvedUnion, UnionMaterialize};
 use crate::compare::types::LiteralWord;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::prefix::types::PrefixMatcherId;
 use crate::prepare::concepts::prefix::types::{
@@ -10,17 +9,16 @@ use crate::prepare::concepts::prefix::types::{
     UnionBranch,
 };
 use crate::run::concepts::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixScratch};
-use crate::run::concepts::prefix_pattern_eval::interface::PatternEvaluation as _;
+use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::types::PrefixPassInput;
 
-use crate::run::concepts::prefix_match::service::PrefixPass;
-use crate::run::concepts::prefix_materialize::interface::PrefixTables as _;
+use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort;
 use crate::run::concepts::prefix_materialize::service::{
     matcher_child_counts, matcher_hit_stride, slice_for_extent,
 };
 use crate::run::concepts::prefix_materialize::types::WriteSpec;
 use crate::run::concepts::prefix_materialize::types::{HitColumns, ProjectedWord};
-use crate::run::concepts::prefix_union::interface::PrefixUnion;
+use crate::run::concepts::prefix_union::interface::PrefixUnionServicePort;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::service::temporary_writer;
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable, TableHandle, WriterSlot};
@@ -269,8 +267,20 @@ fn unique_branch(resolved: &ResolvedUnion) -> Presence {
     }
 }
 
-impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    PrefixUnion for PrefixPass<'_, I, T>
+/// Resolves alternative syntax branches.
+pub(super) struct PrefixUnionService<'a, I, P, U> {
+    /// Worker recorder.
+    pub(super) instruments: &'a I,
+    /// Evaluation of deferred patterns.
+    pub(super) patterns: &'a P,
+    /// Projection and deduplication of resolved hits.
+    pub(super) tables: &'a U,
+}
+impl<
+    I: instrumentation::Instruments,
+    P: PrefixPatternEvalServicePort,
+    U: PrefixMaterializeServicePort,
+> PrefixUnionServicePort for PrefixUnionService<'_, I, P, U>
 {
     /// Resolve all pending branch matchers of a union node, returning `None` if any branch falls back.
     fn resolve_union_branches<S>(
@@ -299,7 +309,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
                 }
                 entry
             };
-            let state = self.resolve_pending_state(
+            let state = self.tables.resolve_pending_state(
                 crate::run::concepts::prefix_materialize::types::PendingMatcher {
                     program: &ctx.program.as_ref().prefix,
                     matcher_id: branch.matcher,
@@ -391,7 +401,8 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
             extent: ctx.extent,
             file: ctx.file,
         };
-        self.deduplicate_table(buffers, &dedup_spec, raw_table, count.into())
+        self.tables
+            .deduplicate_table(buffers, &dedup_spec, raw_table, count.into())
     }
     /// Resolve and materialize a [`MatcherPlan::Union`] node across all branches with full fault parity.
     fn materialize_union<S>(
@@ -410,7 +421,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
         if usize::from(resolved.non_empty_count) == 0 {
             return Ok(Some(NodeTable::Empty));
         }
-        self.operation_observer().measure_result(
+        self.instruments.measure_result(
             concat!(module_path!(), stringify!(::materialize_union)).into(),
             || {
                 let skip_dedup = unique_branch(&resolved);
@@ -451,7 +462,8 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
                             &mut kind_scratch,
                         );
                         for tuple in tuples.chunks_exact(stride) {
-                            self.validate_hit(&spec, tuple, inputs, resources.source())?;
+                            self.tables
+                                .validate_hit(&spec, tuple, inputs, resources.source())?;
                             if fields.is_empty() {
                                 out.row(&[]);
                             } else {
@@ -459,6 +471,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
                                     let source = resources.source();
                                     let spelling = &mut buffers.scratch.spelling;
                                     let value = self
+                                        .tables
                                         .project_hit(&spec, col, tuple, inputs, source, spelling)?;
                                     field.push(match value {
                                         ProjectedWord::Ready(word) => word,
@@ -493,11 +506,6 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
             },
         )
     }
-}
-
-impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    super::interface::PendingUnion for PrefixPass<'_, I, T>
-{
     /// Lazily resolve `Pending*` branches of a `Union` matcher inside `StopsService::known`,
     /// short-circuiting immediately as soon as any branch proves non-empty or falls back.
     fn eval_pending_union(
@@ -564,7 +572,8 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
         for branch in branches {
             let b_idx = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
             if scratch.states.get(b_idx).map(|st| st.status) == Some(pending_status) {
-                self.eval_pending_matcher(program, branch.matcher, input, budget, scratch);
+                self.patterns
+                    .eval_pending_matcher(program, branch.matcher, input, budget, scratch);
             }
             let Some(&b_state) = scratch.states.get(b_idx) else {
                 if let Some(slot) = scratch.states.get_mut(idx) {

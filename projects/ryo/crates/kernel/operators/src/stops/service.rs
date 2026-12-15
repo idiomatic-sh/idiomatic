@@ -8,7 +8,7 @@ use crate::prepare::constants::{
 use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::Producer;
 use crate::prepare::types::{BoundSource, StepScope, StopDeps, StopFlags, TreeForm};
-use crate::run::concepts::prefix::interface::PrefixExecution as _;
+use crate::run::concepts::prefix::interface::PrefixServicePort as _;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::FileBuffers;

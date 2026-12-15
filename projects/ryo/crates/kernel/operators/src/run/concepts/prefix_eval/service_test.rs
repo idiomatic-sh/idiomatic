@@ -1,7 +1,7 @@
 //! Unit proofs for `run::concepts::prefix_eval::service` epoch bumping and direct CSR scanning.
 #![cfg(test)]
 
-use super::interface::ActivePass as _;
+use super::interface::PrefixEvalServicePort as _;
 use super::service::bump_file_epoch;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::types::{
@@ -9,7 +9,6 @@ use crate::prepare::concepts::prefix::types::{
     PrefixMatcherId, PrefixPatternBytes, PrefixPredicateId, SyntaxPrefixProgram,
 };
 use crate::run::concepts::prefix::types::{MatcherEvalStatus, PrefixEpoch, PrefixScratch};
-use crate::run::concepts::prefix_match::service::PrefixPass;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{NativeExtent, PrefixPassInput, TextCarriage};
 use ryo_table::table::types::{CellWord, Count, Offset, Position};
@@ -71,7 +70,9 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
     let kind_words = [CellWord::from(100_u64), CellWord::from(101_u64)];
     let text_kinds = [TextCarriage::Omitted, TextCarriage::Carries];
     let kit = instrumentation::recording::Recorder::default();
-    let service = PrefixPass::new(&kit, tree.lookup());
+    let pass = crate::run::concepts::prefix_match::factory::new(&kit, tree.lookup());
+    let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(&pass);
+    let service = super::factory::new(&pass, &patterns);
     service.run_active_pass(
         &program,
         &PrefixPassInput {

@@ -13,7 +13,7 @@ use crate::operator_catalog::types::OperatorCall as Call;
 use crate::operator_catalog::types::OrderedMatchArguments;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::writers::interface::LazyOutput as _;
+use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::concepts::writers::service::{lazy_writer, writer};
 use crate::run::service::{publish, publish_optional};
 use instrumentation::Instruments as _;

@@ -1,5 +1,5 @@
 //! Demand-driven node evaluation and worker recipe caching.
-use super::interface::OutputInstallation;
+use super::interface::EvaluateServicePort;
 use crate::kernels::concepts::recipe::types::PreparedStep;
 use crate::kernels::interface::Kernels;
 use crate::operator_catalog::errors::OperatorFault;
@@ -7,7 +7,7 @@ use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
 use crate::run::concepts::inputs::service::{
     fill_and_read_fact, lent_relation, read_filled_fact, read_held, stored,
 };
-use crate::run::concepts::prefix::interface::PrefixExecution as _;
+use crate::run::concepts::prefix::interface::PrefixServicePort as _;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::{PlanInputs, Run};
 use crate::run::service::{counted, instruments_of, kernels_of, rows, stops_of, table};
@@ -157,7 +157,7 @@ fn commit_output<D, S, P, R>(
     answer: Result<(), OperatorFault>,
 ) -> Result<(), OperatorFault>
 where
-    D: OutputInstallation,
+    D: EvaluateServicePort,
     S: Tables,
 {
     answer?;

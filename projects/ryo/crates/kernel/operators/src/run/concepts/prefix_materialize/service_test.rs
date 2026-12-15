@@ -3,9 +3,9 @@
 
 use crate::PlanInputs as _;
 use crate::prepare::types::PreparedProgram;
-use crate::run::concepts::prefix::interface::PrefixExecution as _;
+use crate::run::concepts::prefix::interface::PrefixServicePort as _;
 use crate::run::concepts::prefix::types::PrefixSuspendDepth;
-use crate::run::concepts::prefix_materialize::interface::PrefixTables as _;
+use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort as _;
 use crate::run::types::NativeExtent;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
@@ -97,10 +97,9 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
         extent: NativeExtent::Own,
         file: 0.into(),
     };
-    let owner = crate::run::concepts::prefix_match::service::PrefixPass::new(
-        &kit,
-        work.input.tree_reader(),
-    );
+    let pass = crate::run::concepts::prefix_match::factory::new(&kit, work.input.tree_reader());
+    let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(&pass);
+    let owner = super::factory::new(&pass, &patterns);
     let columns = crate::run::concepts::prefix_materialize::types::HitColumns {
         tree: work.input.tree(),
         kind_words: work.input.kind_words(),

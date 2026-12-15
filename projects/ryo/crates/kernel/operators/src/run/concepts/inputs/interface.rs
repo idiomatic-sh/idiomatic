@@ -8,7 +8,7 @@ use crate::steps::types::SourceOrdinal;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Resolve inputs before any upstream work or relation fill.
-pub(crate) trait InputResolution {
+pub(crate) trait InputsServicePort {
     /// Resolve an input ordinal as far as possible without invoking `Run::run` or instrumented fills.
     fn resolve_input<'p, 't, D, S, P, R>(
         &self,
