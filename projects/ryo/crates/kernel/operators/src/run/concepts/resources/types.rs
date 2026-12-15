@@ -2,23 +2,43 @@
 use crate::operator_catalog::errors::{RenderContext, RenderReason};
 use ::std::path::Path;
 use ::std::sync::Arc;
-use ryo_symbols::lookup::types::TextId;
+use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::table::types::Position;
 
-/// Shared path against which captures are matched.
+/// Retain the caller's path allocation across capture operations.
+///
+/// Consumers borrow native bytes from the handle. Its shared allocation stays opaque.
+///
+/// ```compile_fail,E0277
+/// use std::{path::Path, sync::Arc};
+/// let original = Arc::<Path>::from(Path::new("source"));
+/// let captured = ryo_operators::run::types::CapturePath::from(original);
+/// let _: Arc<Path> = captured.into();
+/// ```
+///
+/// Consumers convert a borrowed handle into a borrowed text view.
+///
+/// ```compile_fail,E0277
+/// use std::{ops::Deref, path::Path, sync::Arc};
+/// fn pointer<T: Deref<Target = Arc<Path>>>() {}
+/// pointer::<ryo_operators::run::types::CapturePath>();
+/// ```
+///
+/// ```compile_fail,E0277
+/// use std::{path::Path, sync::Arc};
+/// fn shared<T: AsRef<Arc<Path>>>() {}
+/// shared::<ryo_operators::run::types::CapturePath>();
+/// ```
 #[derive(Clone, Debug)]
-pub struct CapturePath(PathStorage);
-/// Shared native path supplied by the caller for the duration of a capture.
-#[derive(Clone, Debug)]
-pub(super) struct PathStorage(pub Arc<Path>);
-impl From<PathStorage> for CapturePath {
-    fn from(value: PathStorage) -> Self {
+pub struct CapturePath(Arc<Path>);
+impl From<Arc<Path>> for CapturePath {
+    fn from(value: Arc<Path>) -> Self {
         Self(value)
     }
 }
-impl AsRef<PathStorage> for CapturePath {
-    fn as_ref(&self) -> &PathStorage {
-        &self.0
+impl<'a> From<&'a CapturePath> for TextBytes<'a> {
+    fn from(value: &'a CapturePath) -> Self {
+        value.0.as_os_str().as_encoded_bytes().into()
     }
 }
 

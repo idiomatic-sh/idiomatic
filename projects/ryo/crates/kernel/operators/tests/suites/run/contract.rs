@@ -14,6 +14,7 @@ use ryo_operators as ops;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort as _;
 use ryo_operators::operator_catalog::types::SelectedRecipe;
 use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::run::types::CapturePath;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     FunctionItems, OperatorItems,
@@ -34,6 +35,7 @@ use ryo_operators::{
 use ryo_replay::{Capture, OperationId, RecordingKit};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_tree::tree_read::interface::TreeReadServicePort;
@@ -300,8 +302,8 @@ fn capture_handle_keeps_the_original_path_bytes_until_the_last_owner_drops() {
     let native = Arc::<Path>::from(Path::new("workspace/query.ryoql"));
     let lease = Arc::downgrade(&native);
     let address = native.as_os_str().as_encoded_bytes().as_ptr();
-    let handle = ops::capture_path(native);
-    let bytes: &[u8] = ops::bytes(&handle).into();
+    let handle = CapturePath::from(native);
+    let bytes: &[u8] = TextBytes::from(&handle).into();
     assert_eq!(bytes, b"workspace/query.ryoql");
     assert_eq!(bytes.as_ptr(), address);
     assert_eq!(lease.strong_count(), 1);

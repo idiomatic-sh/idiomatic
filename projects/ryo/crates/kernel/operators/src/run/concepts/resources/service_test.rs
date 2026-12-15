@@ -1,10 +1,11 @@
 //! Verify capture path wrapping, native byte borrowing, and bijective 1-column distinct hashing.
-use super::service;
 use super::service::{ODD_K_64, first};
+use super::types::CapturePath;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::types::{CellWord, DirectSlice, RowNumber};
 use std::path::Path;
@@ -31,12 +32,12 @@ impl ColumnRead for SliceColumn<'_> {
 fn preserves_native_capture_path_bytes() {
     let supplied: Arc<Path> = Arc::from(Path::new("dir/file"));
     let handle = Arc::downgrade(&supplied);
-    let path = service::capture_path(supplied);
+    let path = CapturePath::from(supplied);
     assert_eq!(handle.strong_count(), 1);
     let retained = handle
         .upgrade()
         .expect("capture retains the supplied allocation");
-    let actual = <&[u8]>::from(service::bytes(&path));
+    let actual = <&[u8]>::from(TextBytes::from(&path));
     assert_eq!(actual, b"dir/file");
     assert!(ptr::eq(actual, retained.as_os_str().as_encoded_bytes()));
     drop(path);

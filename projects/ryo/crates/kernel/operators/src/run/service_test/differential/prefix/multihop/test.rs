@@ -129,7 +129,7 @@ impl<Words: InternServicePort> Resources for MultiResources<Words> {
         b"multi.src".as_slice().into()
     }
     fn capture_path(&self, _file: CellWord) -> Result<CapturePath, OperatorFault> {
-        Ok(crate::capture_path(Arc::from(Path::new("multi.src"))))
+        Ok(CapturePath::from(Arc::<Path>::from(Path::new("multi.src"))))
     }
     fn absent_word(&self) -> TextId {
         TextId::from(0_u32)

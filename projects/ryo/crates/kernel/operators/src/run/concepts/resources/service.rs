@@ -1,5 +1,4 @@
 //! Retain and borrow the native path supplied to a capture.
-use super::types::{CapturePath, PathStorage};
 use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
@@ -8,49 +7,12 @@ use crate::run::concepts::row_groups::schema::{
     Bucket, DistinctRows, DistinctSlot, Group, GroupHash, GroupIndex, Groups, Occurrence,
 };
 use crate::run::constants::{SOFT_CAP_GRAPH, SOFT_CAP_GRAPH_ADJ, SOFT_CAP_GRAPH_EDGES};
-use ::std::path::Path;
-use ::std::sync::Arc;
 use instrumentation::{Instruments as _, MeasurementCount};
 use rustc_hash::FxHasher;
-use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellWord, Count, DirectSlice, RowCount, RowHit, RowNumber};
 use std::hash::Hasher as _;
-
-/// Retain the caller's path allocation across capture operations.
-///
-/// Consumers borrow native bytes from the handle. Its shared allocation stays opaque.
-///
-/// ```compile_fail,E0277
-/// use std::{path::Path, sync::Arc};
-/// let original = Arc::<Path>::from(Path::new("source"));
-/// let captured = ryo_operators::capture_path(original);
-/// let _: Arc<Path> = captured.into();
-/// ```
-///
-/// The handle exposes its bytes through the capture service.
-///
-/// ```compile_fail,E0277
-/// use std::{ops::Deref, path::Path, sync::Arc};
-/// fn pointer<T: Deref<Target = Arc<Path>>>() {}
-/// pointer::<ryo_operators::run::types::CapturePath>();
-/// ```
-///
-/// ```compile_fail,E0277
-/// use std::{path::Path, sync::Arc};
-/// fn shared<T: AsRef<Arc<Path>>>() {}
-/// shared::<ryo_operators::run::types::CapturePath>();
-/// ```
-#[must_use = "the returned path owns the storage used by future captures"]
-pub fn capture_path(path: Arc<Path>) -> CapturePath {
-    CapturePath::from(PathStorage(path))
-}
-/// Borrow the native encoded path spelling without making a second path buffer.
-#[must_use = "the borrowed bytes are the path representation"]
-pub fn bytes(path: &CapturePath) -> TextBytes<'_> {
-    path.as_ref().0.as_os_str().as_encoded_bytes().into()
-}
 
 /// Hash each column exactly once, then compare collisions against the original first rows.
 pub(crate) fn position<T>(

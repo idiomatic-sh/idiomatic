@@ -226,9 +226,7 @@ where
                         spelling.clear();
                         if file {
                             let frozen = io.resources.capture_path(key)?;
-                            spelling.extend_from_slice(
-                                crate::run::concepts::resources::service::bytes(&frozen).into(),
-                            );
+                            spelling.extend_from_slice(TextBytes::from(&frozen).into());
                         } else {
                             let identifier = u32::try_from(u64::from(key))
                                 .map_err(|_cause| OperatorFault::UnboundCaptureText)?;

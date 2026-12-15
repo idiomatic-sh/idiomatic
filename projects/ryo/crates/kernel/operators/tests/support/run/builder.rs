@@ -46,6 +46,7 @@ use ryo_tree::tree_read::types::FileColumns;
 use ryo_tree::trees::interface::TreesServicePort as _;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
 /// Bind the built-in vocabulary to the recorder selected by the test or replay.
 pub(crate) fn operator_catalog(
@@ -250,7 +251,9 @@ impl<Words: InternServicePort> Resources for Context<Words> {
         b"django/input.py".as_slice().into()
     }
     fn capture_path(&self, _: CellWord) -> Result<CapturePath, OperatorFault> {
-        Ok(ops::capture_path(Path::new("django/input.py").into()))
+        Ok(CapturePath::from(Arc::<Path>::from(Path::new(
+            "django/input.py",
+        ))))
     }
     fn absent_word(&self) -> TextId {
         u32::MAX.into()

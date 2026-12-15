@@ -9,7 +9,6 @@ pub use compare::service::FunctionItems;
 use kernels::service_test as test_kernels;
 pub use operator_catalog::service::OperatorItems;
 
-pub use run::concepts::resources::service::{bytes, capture_path};
 #[cfg(test)]
 use run::service_test::{
     test_admission, test_dispatch, test_feeds, test_observed, test_operations, test_probes,
