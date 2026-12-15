@@ -16,6 +16,7 @@ use ryo_language::{
     WalkError,
 };
 use ryo_operators::HostedNumber;
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_relations::{
     CatalogService,
     catalog::interface::Catalog as _,
@@ -356,8 +357,8 @@ fn extent_validation_detects_all_four_provider_faults() {
             kind: CellKind::File,
         },
     ]);
-    let prepared = buffers.as_mut().prepare(&shape);
-    let mut writer = buffers.as_mut().write(&prepared, RowCount::from(1_usize));
+    let prepared = buffers.writes().prepare(&shape);
+    let mut writer = buffers.writes().write(&prepared, RowCount::from(1_usize));
     writer.row(&[
         CellWord::from((2_u64 << 32_u32) | 1_u64),
         CellWord::from((10_u64 << 32_u32) | 5_u64),
@@ -404,7 +405,7 @@ fn extent_validation_detects_all_four_provider_faults() {
         Some(ProviderFault::FileNotVisited)
     );
 
-    let mut out_of_range = buffers.as_mut().write(&prepared, RowCount::from(1_usize));
+    let mut out_of_range = buffers.writes().write(&prepared, RowCount::from(1_usize));
     out_of_range.row(&[
         CellWord::from((1_u64 << 32_u32) | 0x0063_u64),
         CellWord::from(0_u64),

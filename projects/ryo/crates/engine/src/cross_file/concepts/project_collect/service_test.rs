@@ -20,6 +20,7 @@ use ryo_language::{
     ObservedEntryState, ProjectAnswer, ProjectEntries, ProjectSearchScope, ProjectToRead, Refused,
     RootPath, SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_relations::{
     CatalogService, catalog::types::Relation, cells::types::FileId,
     description::types::KindVocabularies,
@@ -139,8 +140,8 @@ fn write_packed_slice_replaces_file_and_interns_symbols() {
 
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let buf_prep = buffers.as_mut().prepare(&shape);
-    let mut filler = buffers.as_mut().write_filled(&buf_prep);
+    let buf_prep = buffers.writes().prepare(&shape);
+    let mut filler = buffers.writes().write_filled(&buf_prep);
     let dst_dict_service = ryo_symbols::factory::new(Off);
     let mut dst_dict = dst_dict_service.layer(&FrozenDictionary::default());
     let rows =

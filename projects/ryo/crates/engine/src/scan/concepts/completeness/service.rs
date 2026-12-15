@@ -10,6 +10,7 @@ use crate::scan::types::BindingLayout;
 use rustc_hash::{FxHashMap, FxHashSet};
 #[cfg(test)]
 use ryo_operators::Gate;
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     FileBuffers, NodeTable, OperatorCatalog, OperatorFault, OperatorName, PlanInputs, PlanNodeId,
     PreparedProgram, Resources, Run, RunPhase,
@@ -265,8 +266,8 @@ fn seed_empty_node<S>(buffers: &mut FileBuffers<S>, shape: &Shape, node: PlanNod
 where
     S: Tables,
 {
-    let prepared = buffers.as_mut().prepare(shape);
-    let writer = buffers.as_mut().write(&prepared, RowCount::from(0_usize));
+    let prepared = buffers.writes().prepare(shape);
+    let writer = buffers.writes().write(&prepared, RowCount::from(0_usize));
     let empty = writer.finish();
     ryo_operators::run::service::seed(buffers, node, empty);
 }
@@ -327,9 +328,9 @@ fn filter_uncertain_output<S>(
     let all_cols: Vec<ColumnNumber> = (0_usize..columns.len())
         .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
         .collect();
-    let prepared = buffers.as_mut().prepare(shape);
+    let prepared = buffers.writes().prepare(shape);
     let mut writer = buffers
-        .as_mut()
+        .writes()
         .write(&prepared, RowCount::from(kept_rows.len()));
     {
         let reader = buffers.as_ref().read(&handle);

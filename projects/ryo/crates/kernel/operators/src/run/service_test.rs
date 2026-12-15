@@ -29,6 +29,7 @@ pub(crate) mod test_worker;
 
 use super::service::{counts, ended, protect, request_ended, rows, seed, with_restricted_frame};
 use crate::run::concepts::evaluate::interface::OutputInstallation as _;
+use crate::run::interface::WorkerWriteServicePort as _;
 use crate::test_streams::all_selected;
 use crate::{NodeRows, NodeTable, OperatorCall, PlanInput, ProjectArguments};
 use instrumentation::Off;
@@ -310,12 +311,13 @@ fn packed_reader_exposes_the_packers_rewritten_cells() {
         kind: CellKind::Symbol,
     }]);
     let original = TestTable::from_rows(&shape, &[&[2], &[5]]);
+    assert_eq!(work.worker.writes().columns(&original).rows(), 2.into());
     let packed = work
         .worker
-        .store
+        .writes()
         .pack(&original, 0.into(), [PackedColumn::Constant(23.into())])
         .expect("one column");
-    let reader = work.worker.store.packed(&packed);
+    let reader = work.worker.as_ref().packed(&packed);
     assert_eq!(reader.rows(), 2.into());
     assert_eq!(reader.cell(1.into(), 0.into()), 23.into());
     assert_eq!(original.cell(1.into(), 0.into()), 5.into());
@@ -348,15 +350,15 @@ fn worker_storage_retains_column_order_and_bind_identity() {
     let mut work = projections(&[]);
     let buffers = &mut work.worker;
     let one = buffers
-        .store
+        .writes()
         .prepare(&worker_shape(&[("name", CellKind::Symbol)]));
-    let mut bad = buffers.store.write_filled(&one);
+    let mut bad = buffers.writes().write_filled(&one);
     assert_eq!(bad.take().len(), 0);
     assert!(matches!(
         ryo_table::fill_writer::interface::FillWriterServicePort::filled(bad),
         Err(ryo_table::table::errors::TableError::WrongColumnCount { .. })
     ));
-    let mut filled = buffers.store.write_filled(&one);
+    let mut filled = buffers.writes().write_filled(&one);
     TableFill::column(&mut filled, vec![1.into(), 0.into()]);
     let slot = ryo_table::fill_writer::interface::FillWriterServicePort::filled(filled)
         .expect("one complete column");
@@ -379,11 +381,11 @@ fn worker_storage_retains_column_order_and_bind_identity() {
         31.into()
     );
     assert_eq!(mapped.rows_as_words(), [vec![31], vec![47]]);
-    let mut normal = buffers.store.write(&one, 1.into());
+    let mut normal = buffers.writes().write(&one, 1.into());
     normal.row(&[73.into()]);
     let suffix = TableWrite::finish(normal);
     let combined = buffers
-        .store
+        .writes()
         .population(&one, &[&mapped, &suffix])
         .expect("same schema");
     assert_eq!(combined.rows_as_words(), [vec![31], vec![47], vec![73]]);
@@ -395,7 +397,7 @@ fn worker_storage_retains_column_order_and_bind_identity() {
         buffers.store.same_rows(&mapped, &mapped),
         PopulationEquality::Same
     );
-    let two = buffers.store.prepare(&worker_shape(&[
+    let two = buffers.writes().prepare(&worker_shape(&[
         ("name", CellKind::Symbol),
         ("rank", CellKind::Number),
     ]));
@@ -413,13 +415,13 @@ fn worker_storage_retains_column_order_and_bind_identity() {
     TableWrite::column(&mut prefix, vec![11.into(), 13.into()]);
     let extended = TableWrite::finish(prefix);
     assert_eq!(extended.rows_as_words(), [vec![31, 11], vec![47, 13]]);
-    let _mismatch = buffers.store.population(&one, &[&extended]).unwrap_err();
-    let three = buffers.store.prepare(&worker_shape(&[
+    let _mismatch = buffers.writes().population(&one, &[&extended]).unwrap_err();
+    let three = buffers.writes().prepare(&worker_shape(&[
         ("rule", CellKind::Number),
         ("line", CellKind::Number),
         ("column", CellKind::Number),
     ]));
-    let mut answers = buffers.store.write_answers(&three, 1.into());
+    let mut answers = buffers.writes().write_answers(&three, 1.into());
     answers.answer(
         vec![19.into()].into_boxed_slice(),
         AnswerLocation {
@@ -430,7 +432,7 @@ fn worker_storage_retains_column_order_and_bind_identity() {
     let answer = AnswerWrite::finish(answers);
     assert_eq!(answer.rows_as_words(), [vec![19, 21, 23]]);
     for table in [answer, extended, combined, suffix, mapped] {
-        buffers.store.release(table);
+        buffers.writes().release(table);
     }
 }
 

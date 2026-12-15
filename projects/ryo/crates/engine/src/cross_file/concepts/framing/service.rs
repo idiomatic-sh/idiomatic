@@ -27,6 +27,7 @@ use crate::scan::types::ScanBinding;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::FilePath;
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     FileBuffers, HostedNumber, OperatorCatalog, PlanNodeId, RelationInput, RuleOrdinal,
 };
@@ -61,11 +62,11 @@ where
     pub(crate) fn release_all(&mut self, buffers: &mut FileBuffers<S>) {
         let host_tables = std::mem::take(&mut self.host_tables);
         for (_key, table) in host_tables {
-            buffers.as_mut().release(table);
+            buffers.writes().release(table);
         }
         let project_tables = std::mem::take(&mut self.project_tables);
         for (_key, table) in project_tables {
-            buffers.as_mut().release(table);
+            buffers.writes().release(table);
         }
         self.inventory_numbers.clear();
         self.cached_cells = Count::from(0_usize);
@@ -169,7 +170,7 @@ where
     if inv_numbers.is_empty() || !cols.iter().any(|col| col.kind == CellKind::File) {
         return Ok(raw_table);
     }
-    let mut remapped_filler = buffers.as_mut().write_filled(prepared);
+    let mut remapped_filler = buffers.writes().write_filled(prepared);
     {
         let reader = buffers.as_ref().read(&raw_table);
         let rc = usize::from(reader.rows());
@@ -194,7 +195,7 @@ where
             remapped_filler.column(out_col);
         }
     }
-    buffers.as_mut().release(raw_table);
+    buffers.writes().release(raw_table);
     let remapped_validated =
         ryo_table::fill_writer::interface::FillWriterServicePort::filled(remapped_filler)
             .map_err(FileRefusal::Table)?;
@@ -527,8 +528,8 @@ where
                     ryo_operators::OperatorFault::MissingInput,
                 ));
             };
-            let prepared = buffers.as_mut().prepare(shape);
-            let mut filler = buffers.as_mut().write_filled(&prepared);
+            let prepared = buffers.writes().prepare(shape);
+            let mut filler = buffers.writes().write_filled(&prepared);
             if let Err(err) = self
                 .hosts
                 .fill_host(host.columns(source.table), words, &mut filler)
