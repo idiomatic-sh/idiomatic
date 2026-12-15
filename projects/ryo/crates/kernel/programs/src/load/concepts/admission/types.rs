@@ -2,7 +2,7 @@
 use crate::load::types::RuleRefusal;
 use ryo_operators::RuleOrdinal;
 use ryo_plan::lower::types::WorkerRule;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Pre-preparation classification for one non-observed rule in original request order.
 pub(crate) enum CandidateSlot {

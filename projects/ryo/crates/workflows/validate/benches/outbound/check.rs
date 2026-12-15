@@ -156,7 +156,7 @@ impl<I: Instruments + 'static, const SINGLE: bool> ReplayCase<I> for CheckReplay
 
 use crate::inbound::use_cases::validate::{CorpusLanguage, lower_service, text};
 use ryo_ryoql::{CheckedQuery, NamedRelationSchema};
-use ryo_table::{CellKind, ShapeColumn};
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 use std::sync::OnceLock;

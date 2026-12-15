@@ -7,7 +7,7 @@ use ryo_plan::{
     partition::types::{RuleCut, RuleSlice},
 };
 use ryo_replay::{OracleChecks, ReplayError};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Format a [`RuleCut`] deterministically for oracle verification.
 pub(crate) fn format_cut(cut: &RuleCut) -> String {
@@ -227,7 +227,7 @@ pub(crate) fn verify_widening(
                 && scan.sources.len() == 1
                 && matches!(scan.condition, RowCondition::Tested(_))
             {
-                let names = ryo_table::table::service::columns(shape(&prepared, id))
+                let names = ryo_table::table::schema::Shape::as_ref(shape(&prepared, id))
                     .iter()
                     .map(|column| column.name.as_ref())
                     .collect::<Vec<_>>()

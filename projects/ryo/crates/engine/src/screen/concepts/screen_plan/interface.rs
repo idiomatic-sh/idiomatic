@@ -4,7 +4,7 @@ use crate::screen::concepts::exact::types::{LocationColumn, Proof};
 use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::TreeNeed;
 use ryo_relations::catalog::types::Relation;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Read the projections, prerequisite relations and counts of a prepared screen.
 pub trait ScreenPlan {

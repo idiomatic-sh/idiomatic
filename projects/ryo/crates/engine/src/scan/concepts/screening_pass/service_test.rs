@@ -62,10 +62,7 @@ use ryo_symbols::intern::types::Dictionary;
 
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, RowCount, Shape, StoreFactory as _, StoredRead as _,
-    TableFill, WorkerShare,
-};
+use ryo_table::{table::{types::{CellKind, CellWord, Count, RowCount}, schema::{ColumnNumber, Shape}}, tables::{interface::TablesServicePort as _, types::WorkerShare}, stored_read::interface::StoredReadServicePort as _, table_fill::interface::TableFillServicePort as TableFill};
 use ryo_tree::{FileTree, LocateService};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -315,7 +312,7 @@ fn make_lazy_check_group_and_worker(
         reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
         answer_words: AnswerWords::new(),
         screen_scratch: ScreenScratch::default(),
-        lines_interned: ryo_tree::Presence::Absent,
+        lines_interned: ryo_tree::tree_read::types::Presence::Absent,
     };
     (group, worker_group)
 }
@@ -332,8 +329,8 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let (group, mut worker_group) = make_lazy_check_group_and_worker(rel, &factory);
     let hosted = BTreeMap::new();
-    let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
-    let empty_tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let empty_tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off));
     let mut facts = LazyCheckFacts { fills: 0_usize };
     let (mut fact_words, mut named_words) = (
         ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
@@ -515,10 +512,10 @@ fn with_checks_view_for_test<S, F, R, D>(
 ) -> R
 where
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    S: ryo_table::Tables,
+    S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
     F: FactAccess<Off>,
 {
-    use ryo_tree::TreeRead as _;
+    use ryo_tree::tree_read::interface::TreeReadServicePort as _;
     use std::cell::RefCell;
 
     match lend {
@@ -597,7 +594,7 @@ fn run_word_projection(
             None => NO_SYMBOL,
         })
         .collect();
-    let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off));
     let mut fact_words = fresh_words();
     let mut named_words = fresh_words();
     let fields = FieldNames(Vec::new());

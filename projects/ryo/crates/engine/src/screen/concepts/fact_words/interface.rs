@@ -4,7 +4,7 @@ use crate::screen::concepts::compile::types::{FactSlot, WitnessProgram};
 use crate::screen::concepts::evaluate::types::{NeedMemoAnswer, WitnessEvalState};
 use crate::screen::concepts::probe::types::PatternCheck;
 use crate::screen::interface::ScreenFile;
-use ryo_table::ColumnNumber;
+use ryo_table::table::schema::ColumnNumber;
 
 /// Search one column of the current file for a compiled pattern.
 pub(crate) trait MatchFactWords {

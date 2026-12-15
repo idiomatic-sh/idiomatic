@@ -13,8 +13,8 @@ use ryo_query::domain::answer_codec::types::{
 };
 use ryo_query::domain::decode::types::{Cell, CellNumber, EmittedColumn, EmittedRow, RowKey, Slot};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_table::ColumnName;
-use ryo_tree::{Line, LineColumn, Place};
+use ryo_table::table::types::ColumnName;
+use ryo_tree::locate::types::{Line, LineColumn, Place};
 use std::marker::PhantomData;
 
 /// Prepared state for [`AnswerCodecReplay`].

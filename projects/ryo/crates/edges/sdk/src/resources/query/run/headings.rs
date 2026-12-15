@@ -17,7 +17,7 @@ use ryo_ryoql::{
     Attribution, ByteOffset, Check, CheckError, NamedRelationSchema, QueryOrigin,
     QueryRequest as RyoQlCheckRequest, QuerySpan, RefusalMessage, RefusedQuery, RyoQlQuery,
 };
-use ryo_table::{ColumnName, ShapeColumn};
+use ryo_table::table::types::{ColumnName, ShapeColumn};
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;

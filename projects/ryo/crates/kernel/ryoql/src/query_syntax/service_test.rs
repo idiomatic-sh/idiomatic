@@ -5,7 +5,7 @@ use crate::{
     Syntax as _, WrittenFunction, WrittenOperand, WrittenTest, cases::parser,
 };
 use crate::{Renaming, SelectedValue};
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 /// The test at `place` of a select's `where`, which the row writes with no `or`.
 fn test_at(select: &crate::Select, place: usize) -> &Filter {
     let Condition::Test(filter) = &select.filters[place] else {

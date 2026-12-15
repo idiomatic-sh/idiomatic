@@ -2,7 +2,7 @@
 
 use super::types::{ReaderTracker, RepeatEligibility, WorkScope};
 use crate::scan::concepts::outcomes::types::BindingPlace;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 #[test]
 fn work_scope_reports_may_repeat_only_above_one() {

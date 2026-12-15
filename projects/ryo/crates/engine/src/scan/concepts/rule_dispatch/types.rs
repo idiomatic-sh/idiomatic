@@ -17,8 +17,8 @@ use rustc_hash::FxHashMap;
 use ryo_language::SourcePath;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::description::types::LanguageName;
-use ryo_table::{Count, Tables};
-use ryo_tree::{FileTree, Presence};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::{FileTree, tree_read::types::Presence};
 use std::collections::BTreeMap;
 
 /// Pending frontier queued during evaluation and emitted immediately after `Carry`.

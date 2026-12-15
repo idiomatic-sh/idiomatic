@@ -12,7 +12,7 @@ use ryo_operators::{
     OrderedMatchArguments, ProjectArguments, RelationInput, RowsArguments, SetArguments,
     SharedRows, SortDirection, StepInputs, UnionArguments, WholeNumber,
 };
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 
 use super::super::call_args_codec::service::CallArgsCodec;
 use super::super::operator_codec::service::OperatorCodec;

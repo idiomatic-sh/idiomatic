@@ -3,7 +3,7 @@
 use crate::load::types::{LoadedRuleBinding, RuleRefusal, SharedLoadedPlan};
 use ryo_operators::{OperatorFault, PreparedProgram, RuleOrdinal};
 use ryo_plan::lower::types::{BindingNumber, StepNodes, WorkerRule};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::HashMap;
 use std::sync::Arc;
 

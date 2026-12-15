@@ -20,7 +20,7 @@ use ryo_relations::{
         HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation,
     },
 };
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 /// Test-local [`Partition`] answering `FileLocal` for every rule to prove seam swapping.
 struct AlwaysFileLocal;
@@ -224,8 +224,8 @@ emit joined subject \"file\" key(\"span\");";
     assert_eq!(
         frontier.columns.0.as_ref(),
         &[
-            ryo_table::ColumnNumber::from(1_u32),
-            ryo_table::ColumnNumber::from(2_u32)
+            ryo_table::table::schema::ColumnNumber::from(1_u32),
+            ryo_table::table::schema::ColumnNumber::from(2_u32)
         ]
     );
     assert!(
@@ -238,7 +238,7 @@ emit joined subject \"file\" key(\"span\");";
             let raw: &[u8] = bytes(&key.text).into();
             assert_ne!(raw, b"");
         }
-        assert_ne!(ryo_table::table::service::columns(&crossing.shape), []);
+        assert_ne!(ryo_table::table::schema::Shape::as_ref(&crossing.shape), []);
     }
 }
 

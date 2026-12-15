@@ -29,7 +29,7 @@ use ryo_relations::cells::types::FileId;
 use ryo_replay::ReplayError;
 use ryo_symbols::intern::interface::InternServicePort as Words;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::{ByteSpan, ColumnNumber, Count, Offset, Position, Shape, TableError, Tables as _};
+use ryo_table::{table::{types::{ByteSpan, Count, Offset, Position}, schema::{ColumnNumber, Shape}, errors::TableError}, worker_tables::interface::WorkerTablesServicePort as _};
 use ryo_tree::tree_write;
 use std::collections::HashMap;
 use std::path::Path;
@@ -388,7 +388,7 @@ impl<I: Instruments, D: Words<Instruments = I>> WalkProviderServicePort for Scan
             &'a mut V,
         )>;
     const KIND_COUNT: Count =
-        ryo_table::table::service::count_from_le_bytes(512_usize.to_le_bytes());
+        ryo_table::table::types::wrap_count(512_usize);
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
     }

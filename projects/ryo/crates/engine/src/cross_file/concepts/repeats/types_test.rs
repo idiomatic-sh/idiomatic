@@ -2,7 +2,7 @@
 
 use super::types::{EvaluatedMemo, NodeReuseMemo, ReuseDeps, ReuseDisposition, ReuseToggle};
 use crate::scan::service_test::fake_store::Store;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 type TestStore = Store;
 

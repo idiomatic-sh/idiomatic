@@ -13,7 +13,7 @@ use ryo_operators::{
     SpanBetweenArguments, SpanBoundsArguments, StepInputs, SubtreeClassArguments, WordsArguments,
     WorklistArguments,
 };
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 
 use super::super::operator_codec::service::OperatorCodec;
 use super::super::pack_wire::service::PackWire;

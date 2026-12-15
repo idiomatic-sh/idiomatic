@@ -4,7 +4,7 @@ use super::service::single_domain_step;
 use ryo_operators::StepNumber;
 use ryo_plan::partition::types::{CrossingBound, NodeDemand};
 use ryo_relations::catalog::types::NodeExtent;
-use ryo_table::ColumnNumber;
+use ryo_table::table::schema::ColumnNumber;
 
 #[test]
 fn single_domain_step_extracts_unique_origin_and_ignores_ancestor_bound() {

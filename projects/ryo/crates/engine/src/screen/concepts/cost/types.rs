@@ -1,6 +1,6 @@
 //! Witness test families and fixed pricing data types.
 
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Witness test family used to order cheaper checks ahead of expensive checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

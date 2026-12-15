@@ -5,7 +5,7 @@ use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{CellWord, Count};
+use ryo_table::table::types::{CellWord, Count};
 
 #[test]
 fn word_translation_cache_retains_base_and_clears_file_suffix() {

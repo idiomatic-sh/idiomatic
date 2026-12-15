@@ -25,8 +25,8 @@ use ryo_language::{FileProject, LanguageNumber, SymbolTable};
 use ryo_operators::{OperatorCatalog, Run};
 use ryo_programs::Bind;
 use ryo_relations::{catalog::interface::Catalog, terms::interface::Terms};
-use ryo_table::{Count, PackTables, StoreFactory, Tables, WorkerShare};
-use ryo_tree::{Locate, Presence};
+use ryo_table::{table::types::Count, pack_tables::interface::PackTablesServicePort as PackTables, tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare}, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::{locate::interface::LocateServicePort as Locate, tree_read::types::Presence};
 
 /// Collaborator environment injected into [`ScanService`].
 pub trait ScanEnv: Sized + Send + Sync {
@@ -67,7 +67,7 @@ pub trait ScanEnv: Sized + Send + Sync {
     /// Create writable dictionaries for worker groups.
     type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
     /// Open worker-local file trees.
-    type Trees: ryo_tree::FileTrees<Instruments = Self::Instruments>;
+    type Trees: ryo_tree::trees::interface::TreesServicePort<Instruments = Self::Instruments>;
 }
 
 /// Collaborator bundle passed to [`ScanService::new`].

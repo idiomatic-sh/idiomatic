@@ -13,8 +13,8 @@ use ryo_language::{Bytes, FieldNames, FileCompleteness, SourcePath, Symbols};
 use ryo_programs::BoundEmit;
 use ryo_relations::{cells::types::FileId, description::types::LanguageName, terms::types::Symbol};
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::{RowCount, Tables};
-use ryo_tree::{FileTree, Presence};
+use ryo_table::{table::types::RowCount, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::{FileTree, tree_read::types::Presence};
 use std::collections::BTreeMap;
 
 /// Lent numbered file and symbol arena passed into rule evaluation.

@@ -9,7 +9,7 @@ use crate::outbound::session_report::fixtures::fake::NoopInstruments;
 use crate::outbound::session_report::interface::SessionReportOutboundPort as _;
 use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
 use instrumentation::recording::Recorder;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
 #[test]

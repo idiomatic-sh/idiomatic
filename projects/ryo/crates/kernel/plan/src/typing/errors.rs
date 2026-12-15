@@ -195,11 +195,11 @@ pub enum TypingError {
     )]
     WrittenRowWidth {
         /// 1-based row index.
-        row: ryo_table::Count,
+        row: ryo_table::table::types::Count,
         /// Expected column count.
-        expected: ryo_table::Count,
+        expected: ryo_table::table::types::Count,
         /// Actual cell count.
-        found: ryo_table::Count,
+        found: ryo_table::table::types::Count,
         /// Call span.
         span: QuerySpan,
     },
@@ -212,7 +212,7 @@ pub enum TypingError {
         /// Function or test name.
         function: WrittenText,
         /// 1-based argument index.
-        argument: ryo_table::Count,
+        argument: ryo_table::table::types::Count,
         /// Applied function or filter span.
         span: QuerySpan,
     },
@@ -223,7 +223,7 @@ pub enum TypingError {
     )]
     NaturalLtNotText {
         /// 1-based argument index.
-        argument: ryo_table::Count,
+        argument: ryo_table::table::types::Count,
         /// Filter span.
         span: QuerySpan,
     },
@@ -234,7 +234,7 @@ pub enum TypingError {
     )]
     StartsWithNotText {
         /// 1-based argument index.
-        argument: ryo_table::Count,
+        argument: ryo_table::table::types::Count,
         /// Filter span.
         span: QuerySpan,
     },
@@ -245,7 +245,7 @@ pub enum TypingError {
     )]
     EndsWithNotText {
         /// 1-based argument index.
-        argument: ryo_table::Count,
+        argument: ryo_table::table::types::Count,
         /// Filter span.
         span: QuerySpan,
     },

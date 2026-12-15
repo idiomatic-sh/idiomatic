@@ -1,6 +1,6 @@
 //! Lifetime of per-file witness memo tables.
 
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Lifetime of per-file witness memo tables.
 pub(crate) trait WitnessScratch {

@@ -5,7 +5,7 @@ use crate::scan::errors::FileRefusal;
 use ryo_language::{FileProject, NoteRequest, SourcePath};
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::TableFill;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 
 /// A file's share of cross-file project data, built once per selected layout.
 pub trait ProjectTables<K>: Sync {

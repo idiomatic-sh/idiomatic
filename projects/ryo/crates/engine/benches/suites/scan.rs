@@ -33,7 +33,7 @@ use ryo_programs::Programs;
 use ryo_relations::{CatalogService, TermsService, description::types::LanguageName};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as Words;
-use ryo_table::{ColumnNumber, Count, RowNumber, StoredRead as _, WorkerShare};
+use ryo_table::{table::{schema::ColumnNumber, types::{Count, RowNumber}}, stored_read::interface::StoredReadServicePort as _, tables::types::WorkerShare};
 use ryo_tree::LocateService;
 use std::collections::HashMap;
 use std::hint::black_box;

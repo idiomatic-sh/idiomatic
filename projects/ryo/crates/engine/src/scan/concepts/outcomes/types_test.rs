@@ -10,7 +10,7 @@ use ryo_relations::{
     CatalogService, catalog::interface::Catalog as _, description::types::RelationName,
     row_writer::types::Missing,
 };
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 #[test]
 fn partial_read_constructors_and_accessors() {

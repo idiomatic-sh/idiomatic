@@ -7,7 +7,7 @@ use crate::screen::concepts::compile::types::{
 use crate::screen::concepts::patterns::service::pattern_validity;
 use crate::screen::concepts::patterns::types::{CompiledPattern, PatternValidity};
 use rustc_hash::FxHashMap;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Sentinel count marking an instruction not yet copied during compaction.
 const UNSEEN_INDEX: usize = usize::MAX;

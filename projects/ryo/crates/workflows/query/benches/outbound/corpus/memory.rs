@@ -279,7 +279,7 @@ pub(crate) fn format_report(
     for row in &report.rows {
         let valid = matches!(row.columns.as_slice(), [col] if col.name.as_ref() == "lines" && col.value == row.subject)
             && row.key.0.as_slice() == std::slice::from_ref(&row.subject)
-            && matches!(row.place, ryo_tree::Place::At { line, column } if u32::from(line) == 1 && u32::from(column) == 1);
+            && matches!(row.place, ryo_tree::locate::types::Place::At { line, column } if u32::from(line) == 1 && u32::from(column) == 1);
         if !valid {
             return Err(ReplayError::new(format!("unexpected {tag} row: {row:?}")));
         }

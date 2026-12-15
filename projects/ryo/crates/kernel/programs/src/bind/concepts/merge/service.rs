@@ -28,7 +28,7 @@ use ryo_plan::{
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
-use ryo_table::{ColumnNumber, Count, NameText};
+use ryo_table::table::{schema::ColumnNumber, types::{Count, NameText}};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -113,7 +113,7 @@ fn resolve_emit_keys(
         return Ok(Box::new([]));
     }
     let shape = ryo_operators::prepare::service::shape(prepared, emit_node);
-    if ryo_table::table::service::columns(shape).is_empty() {
+    if ryo_table::table::schema::Shape::as_ref(shape).is_empty() {
         return Ok(Box::new([]));
     }
     let mut keys = Vec::with_capacity(emit_info.key.len());
@@ -446,8 +446,8 @@ pub(crate) fn slice_plan_fingerprint(
 }
 
 /// Hashes every column name and cell kind of `shape`.
-fn hash_shape(shape: &ryo_table::Shape, hasher: &mut FingerprintHasher) {
-    let cols = ryo_table::table::service::columns(shape);
+fn hash_shape(shape: &ryo_table::table::schema::Shape, hasher: &mut FingerprintHasher) {
+    let cols = ryo_table::table::schema::Shape::as_ref(shape);
     cols.len().hash(hasher);
     for col in cols {
         col.name.as_ref().hash(hasher);

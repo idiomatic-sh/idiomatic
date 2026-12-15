@@ -12,7 +12,7 @@ use ryo_operators::{
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::{Count, TableFill};
+use ryo_table::{table::types::Count, table_fill::interface::TableFillServicePort as TableFill};
 use ryo_tree::FileTree;
 
 /// Calls `FactSource::named` with a slice of mutable filler references without naming `dyn TableFill`.

@@ -8,7 +8,7 @@ use crate::scan::concepts::outcomes::types::{PartialRead, RuleAnswer};
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::FileBytes;
 use ryo_operators::PlanNodeId;
-use ryo_table::{ByteSpan, Tables};
+use ryo_table::{table::types::ByteSpan, worker_tables::interface::WorkerTablesServicePort as Tables};
 
 /// Run one node while its worker buffers are exclusively borrowed.
 pub(crate) trait RuleEvalServicePort<S: Tables> {

@@ -9,7 +9,7 @@ use crate::screen::concepts::compile::types::{
 use crate::screen::concepts::cost::types::WitnessFamily;
 use instrumentation::Off;
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _};
-use ryo_tree::{KindBits, Presence};
+use ryo_tree::tree_read::types::{KindBits, Presence};
 
 #[test]
 fn domain_and_need_families_classify_shape_and_logic() {

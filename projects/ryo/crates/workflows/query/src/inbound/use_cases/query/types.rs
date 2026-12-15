@@ -10,7 +10,7 @@ use instrumentation::Instruments;
 use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
 use ryo_engine::{CrossFile, ProjectPopulation, Scan};
 use ryo_language::LanguagePort;
-use ryo_table::PackTables;
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
 
 /// Measuring points recorded directly at the `query` use-case boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

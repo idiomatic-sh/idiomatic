@@ -2,7 +2,7 @@
 
 use super::{RoundCountSchema, RoundCountSchemaError};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Input type alias matching the `schemas-test` template.
 type Input = Count;

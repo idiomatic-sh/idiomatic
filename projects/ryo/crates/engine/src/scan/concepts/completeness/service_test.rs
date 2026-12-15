@@ -18,11 +18,8 @@ use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::StoreFactory as _;
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
-    StoredRead as _, TableWrite as _, WorkerShare,
-};
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn}, schema::{ColumnNumber, Shape}}, stored_read::interface::StoredReadServicePort as _, table_write::interface::TableWriteServicePort as _, tables::types::WorkerShare};
 use ryo_tree::FileTree;
 use std::sync::Mutex;
 
@@ -290,7 +287,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
 
     // In per-file phase, antijoin is withheld completely (0 rows).
     let mut file_inputs = DummyInputs {
-        tree: ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off)),
+        tree: ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off)),
         after_last_file: false,
     };
     let completeness = CompletenessService::new(
@@ -316,7 +313,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
 
     // In cross-file phase, only file 1 is withheld and file 2 survives.
     let mut cross_inputs = DummyInputs {
-        tree: ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off)),
+        tree: ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off)),
         after_last_file: true,
     };
     completeness
@@ -382,7 +379,7 @@ fn restrict_uncertain_excludes_files_on_as_of() {
         run_rows: Vec::new(),
     };
     let mut inputs = DummyInputs {
-        tree: ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off)),
+        tree: ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off)),
         after_last_file: true,
     };
     let mut resources = DummyResources {

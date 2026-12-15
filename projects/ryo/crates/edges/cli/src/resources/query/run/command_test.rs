@@ -18,7 +18,7 @@ use ryo_ryoql::{
     Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryView,
     RefusalMessage, RefusedKind, RefusedQuery, RyoQlQuery,
 };
-use ryo_table::RowCount;
+use ryo_table::table::types::RowCount;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::ValidateReport;

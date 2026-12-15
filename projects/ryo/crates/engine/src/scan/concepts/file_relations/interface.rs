@@ -3,7 +3,7 @@
 use crate::scan::errors::FileRefusal;
 use ryo_operators::HostedNumber;
 
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 
 /// Supplies request-declared host tables written once at worker open.
 pub trait HostTables: Sync {

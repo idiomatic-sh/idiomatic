@@ -47,11 +47,8 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
 use ryo_symbols::lookup::types::TextLookup;
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead as _, Count, Position, RowNumber,
-    Shape, StoreFactory as _, StoredRead as _, TableColumns as _, Tables as _, WorkerShare,
-};
-use ryo_tree::{ElementForm, FileTree, TreeRead as _, tree_write};
+use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, Position, RowNumber}, schema::{ColumnNumber, Shape}}, column_read::interface::ColumnReadServicePort as _, tables::{interface::TablesServicePort as _, types::WorkerShare}, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as _, worker_tables::interface::WorkerTablesServicePort as _};
+use ryo_tree::{FileTree, tree_write, tree_read::{types::ElementForm, interface::TreeReadServicePort as _}};
 use std::hint::black_box;
 
 /// Worker store type used by screen benchmarks.
@@ -183,7 +180,7 @@ fn prepare_file(
     link_shape: &Shape,
     dict: &mut Dictionary,
 ) -> Result<PreparedFile, ReplayError> {
-    let mut tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off));
     let mut writer = tree_write::service::writer(&mut tree, Count::from(512));
     write_file_tree(&mut writer, &file.events);
     let _done = tree_write::service::finished(&mut writer);
@@ -368,7 +365,7 @@ fn verify_projections(
         out_domain: DOMAIN_EMPTY,
         guard: NEED_EMPTY,
         extra_facts: Box::new([]),
-        require_node_id: ryo_tree::Presence::Present,
+        require_node_id: ryo_tree::tree_read::types::Presence::Present,
     };
     let expected = [
         LocationColumn::Node,

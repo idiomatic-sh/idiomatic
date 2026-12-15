@@ -12,7 +12,7 @@ use crate::scan::types::EnabledRule;
 use ryo_relations::{
     catalog::types::Relation, description::types::RelationName, row_writer::types::Missing,
 };
-use ryo_table::Tables;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 impl PartialRelation {
     /// Returns the underlying catalog relation when this is a catalog partial.

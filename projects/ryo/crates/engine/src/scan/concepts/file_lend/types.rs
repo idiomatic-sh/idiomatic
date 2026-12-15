@@ -5,7 +5,7 @@ use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{FileAnswers, ScanResult};
 use crate::scan::types::ScanFile;
 use core::fmt;
-use ryo_table::{Count, Tables};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 
 /// Borrows one file delivery's arguments and worker state until the language visit returns.
 pub(crate) struct WorkerFile<'a, 's, S, L, H, P, O, I, X>

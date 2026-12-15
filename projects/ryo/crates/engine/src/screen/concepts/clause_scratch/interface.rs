@@ -1,6 +1,6 @@
 //! Reset clause caches and release oversized file buffers.
 
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Reset clause caches and release oversized file buffers.
 pub(crate) trait ClauseScratch {

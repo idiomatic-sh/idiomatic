@@ -45,8 +45,8 @@ use ryo_ryoql::{
     Argument, ArgumentValue, Attribution, Call, Expression, FragmentProgram, Joining, LetStep,
     QuerySource, QuerySpan, RuleProgram, Select, SourceReference, WrittenProgram,
 };
-use ryo_table::Shape;
-use ryo_tree::Presence;
+use ryo_table::table::schema::Shape;
+use ryo_tree::tree_read::types::Presence;
 
 /// Borrowed call-site details for inlining one imported fragment.
 struct FragmentCall<'p> {

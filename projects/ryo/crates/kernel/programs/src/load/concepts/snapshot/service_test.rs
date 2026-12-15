@@ -25,7 +25,7 @@ use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_ryoql::syntax::service::query_module_catalog_try_new;
 use ryo_ryoql::{ParseService, QueryText, RuleText, SyntaxService};
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::sync::Arc;
 
 /// Concrete `LoadEnv` wired with real kernel services for snapshot round-trip tests.

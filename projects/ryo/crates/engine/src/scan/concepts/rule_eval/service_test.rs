@@ -35,13 +35,8 @@ use ryo_relations::{
     row_writer::types::Missing,
 };
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::{
-    ByteSpan, CellKind, CellWord, ColumnName, Count, RowCount, Shape, ShapeColumn,
-    StoreFactory as _, StoredRead as _, TableWrite as _, WorkerShare,
-};
-use ryo_tree::{
-    Line, LineColumn, Locate as _, LocateService, Place, PlaceBytes, Presence, TreeWrite as _,
-};
+use ryo_table::{table::{types::{ByteSpan, CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn}, schema::Shape}, tables::{interface::TablesServicePort as _, types::WorkerShare}, stored_read::interface::StoredReadServicePort as _, table_write::interface::TableWriteServicePort as _};
+use ryo_tree::{LocateService, locate::{types::{Line, LineColumn, Place, PlaceBytes}, interface::LocateServicePort as _}, tree_read::types::Presence, tree_events::interface::TreeEventsServicePort as _};
 use std::collections::BTreeMap;
 
 type TestStore = Store;
@@ -82,7 +77,7 @@ fn locate_answer_rows_resolves_span_and_node_columns() {
         CellWord::from(0_u64),
     ]);
     let table = writer.finish();
-    let mut tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off));
     {
         let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
         sink.enter_node(1_u16.into(), 0_u16.into(), 0_u32.into());
@@ -351,7 +346,7 @@ fn with_antijoin(
         },
     ];
     let hosted = BTreeMap::new();
-    let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off));
     let lang = LanguageName::from("test".to_owned());
     let paths = [SourcePath::from("a.src")];
     let eval_ctx = NodeEvalContext {

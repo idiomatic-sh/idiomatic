@@ -13,7 +13,7 @@ use crate::lower::types::{
 use crate::partition::types::{RuleCut, RuleSlice};
 use ryo_operators::{OperatorCall, PlanNodeId, RuleOrdinal, StepNumber};
 use ryo_ryoql::ObservationName;
-use ryo_table::{ColumnName, Count};
+use ryo_table::table::types::{ColumnName, Count};
 use std::collections::BTreeMap;
 
 #[test]

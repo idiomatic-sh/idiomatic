@@ -53,7 +53,7 @@ use ryo_ryoql::syntax::service::{modules, query_module_catalog_try_new};
 use ryo_ryoql::{
     ParseService, QueryText, QueryView, RuleText, RyoQlQuery, SyntaxEnv, SyntaxService,
 };
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::fs::{OpenOptions, metadata, read, read_dir, write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};

@@ -6,7 +6,7 @@ use ryo_operators::{
     AsOfBound, ConstantRow, Direction, EdgeArguments, ExtendedValue, GroupOrderArguments,
     OrderComparison, OutputColumn,
 };
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 
 /// Parse relational, graph and ordering arguments.
 pub trait ParseArguments: Send + Sync {

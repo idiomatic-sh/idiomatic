@@ -84,7 +84,7 @@ pub trait QueryFactoryServicePort<Inputs>: Sized {
     #[must_use = "Supply this spread to the cross-file engine."]
     fn spread<T, S, I>(self) -> impl ryo_engine::CrossFileSpread<T>
     where
-        T: ryo_table::Tables,
+        T: ryo_table::worker_tables::interface::WorkerTablesServicePort,
         S: SchedulerOutboundPort,
         I: Instruments,
         Inputs: Into<(S, I)>;

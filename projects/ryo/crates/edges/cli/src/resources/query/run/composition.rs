@@ -45,7 +45,7 @@ use ryo_ryoql::check::service::CheckEnv;
 use ryo_ryoql::syntax::service::SyntaxEnv;
 use ryo_ryoql::{CheckService, NamedRelationSchema, ParseService, SyntaxService};
 use ryo_store::{ColumnPoolService, PackedTable, Stores};
-use ryo_table::{ColumnName, ShapeColumn};
+use ryo_table::table::types::{ColumnName, ShapeColumn};
 use ryo_tree::LocateService;
 
 use super::connections::{
@@ -337,7 +337,7 @@ where
     I: Instruments,
     Words: ryo_language::Dictionaries<Instruments = I>,
     B: RuleBudget,
-    Sp: ryo_engine::CrossFileSpread<<CliStores<I> as ryo_table::StoreFactory>::Store>,
+    Sp: ryo_engine::CrossFileSpread<<CliStores<I> as ryo_table::tables::interface::TablesServicePort>::Store>,
     Co: CorpusOutboundPort,
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
@@ -403,7 +403,7 @@ where
     Words: ryo_language::Dictionaries<Instruments = I>,
     B: RuleBudget,
     S: SchedulerOutboundPort,
-    Sp: ryo_engine::CrossFileSpread<<CliStores<I> as ryo_table::StoreFactory>::Store>,
+    Sp: ryo_engine::CrossFileSpread<<CliStores<I> as ryo_table::tables::interface::TablesServicePort>::Store>,
     Co: CorpusOutboundPort,
     Ld: LoadOutboundPort,
     Pg: PathGlobsOutboundPort,

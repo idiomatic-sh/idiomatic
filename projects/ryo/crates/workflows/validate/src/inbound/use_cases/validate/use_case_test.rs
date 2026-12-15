@@ -38,7 +38,7 @@ use ryo_ryoql::{
     QuerySourceId, QuerySpan, QuerySummary, QueryText, QueryTrace, QueryView, RefusalMessage,
     RefusedQuery, RyoQlQuery,
 };
-use ryo_table::{CellKind, ColumnName, Count, ShapeColumn};
+use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 use std::sync::{LazyLock, PoisonError};
 
 fn span(start: usize, end: usize) -> QuerySpan {

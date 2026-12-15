@@ -21,7 +21,7 @@ use ryo_ryoql::{
     ObservationName, Parse, ParseService, ParsedModules, QueryModuleCatalog, QueryView,
     RuleProgram, RuleText, SharedProgram, Syntax as _, SyntaxService, UnreadFragment, UnreadQuery,
 };
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+use ryo_table::table::{types::{CellKind, ColumnName, ShapeColumn}, schema::Shape};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

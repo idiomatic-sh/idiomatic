@@ -18,7 +18,7 @@ use ryo_language::{
 };
 use ryo_operators::RuleOrdinal;
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
-use ryo_table::{Count, WorkerShare};
+use ryo_table::{table::types::Count, tables::types::WorkerShare};
 
 type CrossFileStore = Store;
 

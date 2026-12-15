@@ -10,7 +10,7 @@ use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
 use ryo_relations::cells::types::FileId;
-use ryo_table::{Count, Tables};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 impl ReaderTracker {

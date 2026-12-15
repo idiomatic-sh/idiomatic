@@ -21,7 +21,7 @@ use ryo_plan::{
 use ryo_programs::RuleRefusal;
 use ryo_relations::description::types::{HostKind, HostedRelation};
 use ryo_ryoql::syntax::service::modules;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Validates a request's host relations for unique names, matching row widths, and matching cell

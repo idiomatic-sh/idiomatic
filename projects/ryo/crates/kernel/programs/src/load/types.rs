@@ -18,7 +18,7 @@ use ryo_relations::{
 };
 use ryo_ryoql::{QueryModuleCatalog, RuleText};
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 

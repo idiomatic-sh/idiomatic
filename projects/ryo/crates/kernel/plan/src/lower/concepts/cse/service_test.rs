@@ -12,7 +12,7 @@ use ryo_operators::{
     CountMark, ExpressionColumn, OperatorCall, PlanExpression, PlanNodeId, ProbeMark, RowCondition,
     SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias, StepNumber,
 };
-use ryo_table::{ColumnName, Count};
+use ryo_table::table::types::{ColumnName, Count};
 
 #[test]
 fn projection_widening_merges_syntax_scans_and_isolates_text_column() {
@@ -82,7 +82,7 @@ fn projection_widening_merges_syntax_scans_and_isolates_text_column() {
             {
                 filtered_base_scans += 1;
                 let shape = ryo_operators::prepare::service::shape(&prepared, nid);
-                if ryo_table::table::service::columns(shape)
+                if ryo_table::table::schema::Shape::as_ref(shape)
                     .iter()
                     .any(|col| col.name.as_ref() == "text")
                 {
@@ -175,14 +175,14 @@ fn projection_widening_preserves_distinct_projection_via_wrapper() {
         );
         assert_ne!(r0_emit, r1_emit);
         assert_eq!(
-            ryo_table::table::service::columns(ryo_operators::prepare::service::shape(
+            ryo_table::table::schema::Shape::as_ref(ryo_operators::prepare::service::shape(
                 &prepared, r0_emit
             ))
             .len(),
             3
         );
         assert_eq!(
-            ryo_table::table::service::columns(ryo_operators::prepare::service::shape(
+            ryo_table::table::schema::Shape::as_ref(ryo_operators::prepare::service::shape(
                 &prepared, r1_emit
             ))
             .len(),
@@ -298,7 +298,7 @@ fn consumer_with_unqualified_literal_cannot_directly_reuse_widened_scan() {
             BindingNumber(Count::from(1_usize)),
             StepNumber::from(r1_h_step),
         );
-        let h_cols = ryo_table::table::service::columns(ryo_operators::prepare::service::shape(
+        let h_cols = ryo_table::table::schema::Shape::as_ref(ryo_operators::prepare::service::shape(
             &prepared, r0_h_node,
         ));
         assert_eq!(

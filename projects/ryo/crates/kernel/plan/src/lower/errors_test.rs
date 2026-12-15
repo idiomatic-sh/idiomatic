@@ -7,7 +7,7 @@ use crate::lower::types::{
 use ryo_operators::{OperatorFault, StepNumber};
 use ryo_relations::description::types::{KindWord, LanguageName};
 use ryo_ryoql::{Attribution, ByteOffset, CheckError, QuerySpan, RefusalMessage};
-use ryo_table::{ColumnName, Shape};
+use ryo_table::table::{types::ColumnName, schema::Shape};
 
 #[test]
 fn plan_error_formats_and_matches_every_variant() {

@@ -36,7 +36,7 @@ use rustc_hash::FxHashMap;
 use ryo_operators::{LogicalProgram, PlanInput, PlanNodeId, RelationInput, StepNumber};
 use ryo_relations::description::types::KindVocabularies;
 use ryo_ryoql::{CheckError, CheckedQuery};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, HashMap};
 
 /// Collaborator environment required to construct [`LowerService`].
@@ -88,7 +88,7 @@ struct PackFinishInput<'a> {
     /// Optional native unique-key column name per admitted plan relation.
     unique_keys: &'a crate::lower::types::MergeKeys,
     /// Whether rules that declare observations should be skipped after a pack-level refusal.
-    skip_observing: ryo_tree::Presence,
+    skip_observing: ryo_tree::tree_read::types::Presence,
 }
 
 /// Concrete [`Lower`] service holding its injected collaborators.
@@ -156,7 +156,7 @@ impl<E: LowerEnv> LowerService<E> {
         };
         for failed in &expanded.unplanned {
             if failed.role != RuleRole::Emits
-                || (skip_observing == ryo_tree::Presence::Present && is_observing(failed.ordinal))
+                || (skip_observing == ryo_tree::tree_read::types::Presence::Present && is_observing(failed.ordinal))
             {
                 continue;
             }
@@ -173,7 +173,7 @@ impl<E: LowerEnv> LowerService<E> {
 
         for rule in &expanded.rules {
             if rule.role != RuleRole::Emits
-                || (skip_observing == ryo_tree::Presence::Present && is_observing(rule.ordinal))
+                || (skip_observing == ryo_tree::tree_read::types::Presence::Present && is_observing(rule.ordinal))
             {
                 continue;
             }
@@ -208,7 +208,7 @@ impl<E: LowerEnv> LowerService<E> {
             if self
                 .cut_filters
                 .pushdown_cut_filters(&mut rule_steps, rule.ordinal, &mut rule_emit)
-                == ryo_tree::Presence::Present
+                == ryo_tree::tree_read::types::Presence::Present
             {
                 let compacted = parts.sessions.merge().normalize_rewritten_rule(
                     &mut rule_steps,
@@ -350,9 +350,9 @@ impl<E: LowerEnv> Lower for LowerService<E> {
                         .instruments
                         .outcome(PlanPoint::Lower.into(), PlanOutcome::Refused.into());
                 }
-                ryo_tree::Presence::Present
+                ryo_tree::tree_read::types::Presence::Present
             } else {
-                ryo_tree::Presence::Absent
+                ryo_tree::tree_read::types::Presence::Absent
             };
             plan.rules.reserve(emitting_in_pack);
             plan.indices.reserve(emitting_in_pack);

@@ -1,8 +1,8 @@
 //! Internal records for 1-to-1 base-projection unfolding.
 
 use ryo_operators::StepNumber;
-use ryo_table::{Count, NameText};
-use ryo_tree::Presence;
+use ryo_table::table::types::{Count, NameText};
+use ryo_tree::tree_read::types::Presence;
 
 /// Unfolded base-projection summary recorded for one unfiltered `Select(Base, ..., Every)` step.
 pub(super) struct BaseProj {

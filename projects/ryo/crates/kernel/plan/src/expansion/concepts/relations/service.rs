@@ -24,7 +24,7 @@ use ryo_relations::{
     description::types::{HostedRelation, RelationName},
 };
 use ryo_ryoql::check::service::{observation_binding_name_text, observation_name_text};
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+use ryo_table::table::{types::{CellKind, ColumnName, ShapeColumn}, schema::Shape};
 
 /// Classify a step binding missing from local scope against bound and rule observations.
 pub(crate) fn classify_unbound_step<'a>(

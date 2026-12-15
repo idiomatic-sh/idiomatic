@@ -124,7 +124,7 @@ use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError, Suite,
 };
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Write a bounded session history that has already received two rounds.
 struct ReportReplay;

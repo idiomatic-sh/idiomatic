@@ -11,8 +11,8 @@ use instrumentation::Instruments;
 use ryo_operators::{OperatorCall, ParameterName, StepInputs, StepNumber};
 use ryo_ryoql::syntax::service::{written_literal_text, written_name_text, written_parameter_text};
 use ryo_ryoql::{ImportDeclaration, QueryView, WrittenProgram};
-use ryo_table::{ColumnNumber, Shape};
-use ryo_tree::Presence;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_tree::tree_read::types::Presence;
 use std::hash::{BuildHasher as _, Hash as _};
 
 /// Hash one [`OperatorCall`] with `hasher`.

@@ -11,7 +11,7 @@ use crate::partition::types::BaseUse;
 use instrumentation::Instruments;
 use ryo_operators::{EdgeKeys, StepNumber};
 use ryo_relations::catalog::types::{Relation, RowScope};
-use ryo_table::{CellKind, ColumnName, NameText, Shape};
+use ryo_table::table::{types::{CellKind, ColumnName, NameText}, schema::Shape};
 
 /// Report whether a cell kind anchors rows to one file under `mode`.
 pub(crate) const fn anchors(mode: AnchorMode, kind: CellKind) -> AnchorStatus {
@@ -65,10 +65,10 @@ pub(crate) fn is_file_hosted(steps: &Steps, step: StepNumber) -> HostedFileColum
 /// Report whether every base in `steps` is project-held, hosted, or `filesystem.file`.
 pub(crate) fn all_bases_scope_only(steps: &Steps) -> ScopeOnly {
     let file_inventory = steps.as_ref().file_inventory;
-    let mut saw_base = ryo_tree::Presence::Absent;
+    let mut saw_base = ryo_tree::tree_read::types::Presence::Absent;
     for place in 0..calls(steps).len() {
         for base in bases(steps, StepNumber::from(place)) {
-            saw_base = ryo_tree::Presence::Present;
+            saw_base = ryo_tree::tree_read::types::Presence::Present;
             let scope_base = match base {
                 BaseUse::Hosted { .. }
                 | BaseUse::Catalog {
@@ -83,7 +83,7 @@ pub(crate) fn all_bases_scope_only(steps: &Steps) -> ScopeOnly {
             }
         }
     }
-    if saw_base == ryo_tree::Presence::Present {
+    if saw_base == ryo_tree::tree_read::types::Presence::Present {
         ScopeOnly::Yes
     } else {
         ScopeOnly::No

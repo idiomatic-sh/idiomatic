@@ -4,7 +4,7 @@ use super::constants::UNSUPPORTED_SCOPE;
 use crate::screen::concepts::compile::types::{FactSlot, ScopeTag};
 use rustc_hash::FxHashMap;
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::{ColumnNumber, Count, Position};
+use ryo_table::table::{schema::ColumnNumber, types::{Count, Position}};
 
 /// One 64-bit word inside a node-position bitset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -26,11 +26,8 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowNumber, Shape, ShapeColumn,
-    StoredRead as _, Tables as _, WorkerShare,
-};
-use ryo_tree::{LocateService, Presence};
+use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, RowNumber, ShapeColumn}, schema::{ColumnNumber, Shape}}, stored_read::interface::StoredReadServicePort as _, worker_tables::interface::WorkerTablesServicePort as _, tables::types::WorkerShare};
+use ryo_tree::{LocateService, tree_read::types::Presence};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -180,7 +177,7 @@ fn assert_interned_demand_borrows_without_cloning<S, L, H, I>(
     core: &super::types::ScanScratchCore<'_, S, L, H, I>,
     enabled: &[EnabledRule],
 ) where
-    S: ryo_table::Tables,
+    S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
     I: Instruments,
 {
     let common_rules = EnabledRules {

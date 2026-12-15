@@ -1,6 +1,6 @@
 //! Private worker-transfer numbering contract resolving source file and word identities.
 
-use ryo_table::{CellWord, TableError};
+use ryo_table::table::{types::CellWord, errors::TableError};
 
 /// The worker's numbering for one source in the current destination.
 pub(crate) trait CarryNumbers {

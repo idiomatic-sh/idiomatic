@@ -52,8 +52,8 @@ use ryo_relations::{
     description::types::{LanguageName, RelationName},
 };
 
-use ryo_table::{Count, RowCount, TableWrite as _, Tables};
-use ryo_tree::{Locate, Presence, TreeRead as _};
+use ryo_table::{table::types::{Count, RowCount}, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::{locate::interface::LocateServicePort as Locate, tree_read::{types::Presence, interface::TreeReadServicePort as _}};
 use std::collections::BTreeMap;
 
 /// Resolves the producing language name for `language` from the frozen scan state.
@@ -559,7 +559,7 @@ where
             .groups
             .get(&first_key)
             .map_or(AbsentWord::Missing, |group| group.absent);
-        let shapes: FxHashMap<RelationName, ryo_table::Shape> = schemas
+        let shapes: FxHashMap<RelationName, ryo_table::table::schema::Shape> = schemas
             .iter()
             .map(|schema| {
                 (

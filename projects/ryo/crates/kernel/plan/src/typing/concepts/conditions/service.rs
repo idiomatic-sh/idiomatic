@@ -21,7 +21,7 @@ use ryo_ryoql::syntax::service::{written_literal_text, written_parameter_text};
 use ryo_ryoql::{
     Condition, Filter, ParameterType, WrittenApplied, WrittenFunction, WrittenOperand, WrittenTest,
 };
-use ryo_table::{CellKind, Count};
+use ryo_table::table::types::{CellKind, Count};
 
 /// Validate filters and infer scalar operand kinds.
 #[derive(Debug)]

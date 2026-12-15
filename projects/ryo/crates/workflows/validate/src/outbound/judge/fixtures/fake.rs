@@ -29,7 +29,7 @@ use ryo_ryoql::{
     Expression, QueryRequest, QueryView, RefusalMessage, RyoQlQuery, SelectedValue,
     SourceReference, WrittenOperand,
 };
-use ryo_table::{ColumnName, Shape};
+use ryo_table::table::{types::ColumnName, schema::Shape};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 

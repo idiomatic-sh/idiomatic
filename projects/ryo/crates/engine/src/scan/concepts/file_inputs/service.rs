@@ -42,10 +42,7 @@ use ryo_symbols::{
     intern::types::Dictionary,
     lookup::types::{TextBytes, TextId, TextLookup},
 };
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, DirectSlice, RowCount, RowNumber,
-    Shape, StoredRead as _, TableColumns as _, TableWrite as _, Tables,
-};
+use ryo_table::{table::{types::{CellKind, CellWord, Count, DirectSlice, RowCount, RowNumber}, schema::{ColumnNumber, Shape}}, column_read::interface::ColumnReadServicePort as _, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as _, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
 use ryo_tree::FileTree;
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
@@ -154,15 +151,15 @@ impl<S: Tables> FileFactCache<S> {
         &self,
         relation: Relation,
         out: &mut Vec<PartialRead>,
-    ) -> ryo_tree::Presence {
+    ) -> ryo_tree::tree_read::types::Presence {
         if self.coverage(relation) != RelationCoverage::Partial {
-            return ryo_tree::Presence::Absent;
+            return ryo_tree::tree_read::types::Presence::Absent;
         }
-        let mut added = ryo_tree::Presence::Absent;
+        let mut added = ryo_tree::tree_read::types::Presence::Absent;
         for item in self.partials.borrow().iter() {
             if item.catalog_relation() == Some(relation) && !out.contains(item) {
                 out.push(item.clone());
-                added = ryo_tree::Presence::Present;
+                added = ryo_tree::tree_read::types::Presence::Present;
             }
         }
         added

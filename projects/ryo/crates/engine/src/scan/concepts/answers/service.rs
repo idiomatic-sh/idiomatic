@@ -19,12 +19,8 @@ use ryo_language::{SourcePath, ToolMessage};
 use ryo_operators::{FileBuffers, NodeTable};
 use ryo_relations::cells::types::{FileId, Flag, Integer};
 use ryo_symbols::lookup::types::{TextBytes, TextId};
-use ryo_table::{
-    AnswerLocation, AnswerWrite as _, ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber,
-    ColumnRead as _, Half, Offset, Position, RowCount, RowNumber, Shape, ShapeColumn,
-    StoredRead as _, TableColumns as _, Tables,
-};
-use ryo_tree::{FileTree, Line, LineColumn, TreeRead as _};
+use ryo_table::{table::{types::{AnswerLocation, ByteSpan, CellKind, CellWord, ColumnName, Half, Offset, Position, RowCount, RowNumber, ShapeColumn}, schema::{ColumnNumber, Shape}}, answer_write::interface::AnswerWriteServicePort as _, column_read::interface::ColumnReadServicePort as _, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::{FileTree, locate::types::{Line, LineColumn}, tree_read::interface::TreeReadServicePort as _};
 use std::collections::BTreeMap;
 use std::sync::PoisonError;
 
@@ -459,7 +455,7 @@ where
             paths,
         } = request;
         let shape = ryo_operators::prepare::service::shape(plan, emit.bound.node);
-        let columns = ryo_table::table::service::columns(shape);
+        let columns = ryo_table::table::schema::Shape::as_ref(shape);
         let handle = match ryo_operators::run::service::table(buffers, emit.bound.node) {
             NodeTable::Absent | NodeTable::Empty => {
                 return emit_candidates(buffers, shape, Vec::new(), place);
@@ -600,7 +596,7 @@ where
     S: Tables,
 {
     let shape = location_shape(ctx.located.columns);
-    let shape_columns = ryo_table::table::service::columns(&shape);
+    let shape_columns = ryo_table::table::schema::Shape::as_ref(&shape);
     let file_idx = usize::try_from(u32::from(ctx.file)).unwrap_or(usize::MAX);
     let Some(&path) = ctx.paths.get(file_idx) else {
         return Err(FileRefusal::Answer(ToolMessage::from(

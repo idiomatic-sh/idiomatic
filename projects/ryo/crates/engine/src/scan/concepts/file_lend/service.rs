@@ -22,8 +22,8 @@ use ryo_language::{
     ByteSlice, FactSource, FieldRequest, FileProject, NoteRequest, NumberedConsumer, NumberedFile,
     SymbolTable, Symbols, TypedReader, VisitRequest, WalkRequest, WordRequest,
 };
-use ryo_table::{Count, Tables};
-use ryo_tree::{Locate, Presence};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::{locate::interface::LocateServicePort as Locate, tree_read::types::Presence};
 
 /// Computes effective `NoteRequest` by unioning `file.project` with live layouts' `reads_in_visit`.
 #[must_use = "Pass the effective NoteRequest into WalkRequest."]

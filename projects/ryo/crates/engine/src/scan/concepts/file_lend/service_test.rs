@@ -45,7 +45,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{ColumnNumber, Count, Shape, TableFill, WorkerShare};
+use ryo_table::{table::{schema::{ColumnNumber, Shape}, types::Count}, table_fill::interface::TableFillServicePort as TableFill, tables::types::WorkerShare};
 use ryo_tree::{FileTree, LocateService};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -220,7 +220,7 @@ impl Run<TestStore> for StubRunner {
         &self,
         _program: &PreparedProgram,
         _node: PlanNodeId,
-        _excluded_files: &[ryo_table::CellWord],
+        _excluded_files: &[ryo_table::table::types::CellWord],
         _buffers: &mut FileBuffers<TestStore>,
         _inputs: &mut impl PlanInputs<TestStore, Instruments = K>,
         _resources: &mut impl Resources<Instruments = K>,
@@ -396,7 +396,7 @@ fn missing_tree_preserves_worker_symbols() {
         let core = scratch.core_mut().expect("worker core");
         core.visit_tree = None;
         let empty = ryo_language::ByteSlice::from(&b""[..]);
-        let marker = ryo_table::NameText::from("retained");
+        let marker = ryo_table::table::types::NameText::from("retained");
         let symbol = ryo_language::SymbolTable::intern_derived(
             &SymbolTableService,
             &mut core.visit_symbols,
@@ -428,7 +428,7 @@ fn missing_tree_preserves_worker_symbols() {
 #[test]
 fn reader_unwind_clears_and_reuses_the_worker_symbol_arena() {
     use ryo_language::{SymbolTable as _, SymbolText};
-    use ryo_table::NameText;
+    use ryo_table::table::types::NameText;
 
     with_visit(|file, scratch, _bindings| {
         let service = make_test_lend_svc();

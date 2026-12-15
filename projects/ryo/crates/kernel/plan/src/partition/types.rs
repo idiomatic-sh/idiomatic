@@ -7,7 +7,7 @@ use ryo_relations::{
     catalog::types::{FactForm, NodeExtent, Relation, RowScope},
     description::types::RelationName,
 };
-use ryo_table::{ColumnNumber, Shape};
+use ryo_table::table::schema::{ColumnNumber, Shape};
 
 /// Where a rule runs.
 #[derive(Clone, Debug)]

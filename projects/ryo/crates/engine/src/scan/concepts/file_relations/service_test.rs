@@ -29,11 +29,8 @@ use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::StoreFactory as _;
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
-    StoredRead as _, TableFill, TableWrite as _, WorkerShare,
-};
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn}, schema::{ColumnNumber, Shape}}, stored_read::interface::StoredReadServicePort as _, table_fill::interface::TableFillServicePort as TableFill, table_write::interface::TableWriteServicePort as _, tables::types::WorkerShare};
 use ryo_tree::FileTree;
 
 struct StaticHost {
@@ -137,7 +134,7 @@ fn catalog_snapshot_discovers_all_five_engine_relations_and_shapes() {
     for &rel in CatalogService.all() {
         if let Some(kind) = snapshot.engine_kind(rel) {
             let shape = snapshot.shape(rel).expect("captured shape");
-            assert_ne!(ryo_table::table::service::columns(shape), []);
+            assert_ne!(ryo_table::table::schema::Shape::as_ref(shape), []);
             kinds.push(kind);
         }
     }

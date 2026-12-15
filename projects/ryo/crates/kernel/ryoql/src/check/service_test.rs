@@ -126,14 +126,14 @@ fn conflicting_named_schemas_are_checked_at_lookup_after_parsing_and_linking() {
     let check = checker(Off);
     let named = |kind| NamedRelationSchema {
         name: "custom".to_owned().into(),
-        columns: vec![ryo_table::ShapeColumn {
+        columns: vec![ryo_table::table::types::ShapeColumn {
             name: "x".to_owned().into(),
             kind,
         }],
     };
     let columns = [
-        named(ryo_table::CellKind::File),
-        named(ryo_table::CellKind::Span),
+        named(ryo_table::table::types::CellKind::File),
+        named(ryo_table::table::types::CellKind::Span),
     ];
     for (root, expected) in [
         (ROOT, None),
@@ -229,9 +229,9 @@ fn checked_query_retains_the_original_root_and_caller_schemas() {
     };
     let named = NamedRelationSchema {
         name: "request.placed".to_owned().into(),
-        columns: vec![ryo_table::ShapeColumn {
+        columns: vec![ryo_table::table::types::ShapeColumn {
             name: "where".to_owned().into(),
-            kind: ryo_table::CellKind::Span,
+            kind: ryo_table::table::types::CellKind::Span,
         }],
     };
     let mut raw = request(ROOT, &modules);

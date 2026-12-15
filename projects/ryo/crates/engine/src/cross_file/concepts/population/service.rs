@@ -48,11 +48,8 @@ use ryo_relations::{
     description::interface::Description,
 };
 use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
-use ryo_table::{
-    CellKind, ColumnName, ColumnNumber, Count, PackTables, RowCount, RowNumber, Shape, ShapeColumn,
-    StoreFactory, StoredRead, TableFill, TableWrite as _, Tables, WorkerShare,
-};
-use ryo_tree::Presence;
+use ryo_table::{table::{types::{CellKind, ColumnName, Count, RowCount, RowNumber, ShapeColumn}, schema::{ColumnNumber, Shape}}, pack_tables::interface::PackTablesServicePort as PackTables, tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare}, stored_read::interface::StoredReadServicePort as StoredRead, table_fill::interface::TableFillServicePort as TableFill, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

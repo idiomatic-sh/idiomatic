@@ -12,7 +12,7 @@ use ryo_language::{Bytes, FilePath};
 use ryo_operators::RuleOrdinal;
 use ryo_programs::{Programs, RuleCoverage};
 use ryo_relations::cells::types::FileId;
-use ryo_table::{Count, Tables};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 use std::collections::VecDeque;
 
 /// Whether a rule's plan is cut across per-file and cross-file phases.

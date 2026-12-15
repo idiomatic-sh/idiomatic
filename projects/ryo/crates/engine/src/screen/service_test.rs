@@ -84,13 +84,10 @@ use ryo_relations::{
     cells::interface::Cells as _,
     cells::types::Value,
 };
-use ryo_table::StoreFactory as _;
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead, Count, NameText, Offset, RowCount,
-    RowNumber, Shape, ShapeColumn, StoredRead, TableColumns, WorkerShare,
-};
-use ryo_tree::{FileTree, KindBits, NO_FIELD, Presence, TreeRead as _, TreeWrite as _};
-use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, NameText, Offset, RowCount, RowNumber, ShapeColumn}, schema::{ColumnNumber, Shape}}, column_read::interface::ColumnReadServicePort as ColumnRead, stored_read::interface::StoredReadServicePort as StoredRead, table_columns::interface::TableColumnsServicePort as TableColumns, tables::types::WorkerShare};
+use ryo_tree::{FileTree, tree_read::{types::{KindBits, Presence, FieldCode::NO_FIELD}, interface::TreeReadServicePort as _}, tree_events::interface::TreeEventsServicePort as _};
+use ryo_tree::{FileTreeFactory, trees::interface::TreesServicePort as _};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -153,8 +150,8 @@ impl ColumnRead for BlankCursor {
     fn at(&self, _row: RowNumber) -> CellWord {
         CellWord::from(0_u64)
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 impl StoredRead for BlankReader {
@@ -1965,8 +1962,8 @@ impl ColumnRead for OneCommentCursor {
     fn at(&self, _: RowNumber) -> CellWord {
         self.word
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 
@@ -2021,8 +2018,8 @@ impl ColumnRead for GuardCursor {
             Self::One(cur) => cur.at(row),
         }
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 

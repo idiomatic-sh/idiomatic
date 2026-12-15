@@ -22,8 +22,8 @@ use ryo_operators::{
     RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns, Side, SourceAlias,
     StepNumber, TreeForm,
 };
-use ryo_table::{ColumnName, ColumnNumber, Shape};
-use ryo_tree::Presence;
+use ryo_table::table::{types::ColumnName, schema::{ColumnNumber, Shape}};
+use ryo_tree::tree_read::types::Presence;
 
 /// Resolve physical native column ordinal for `col_name` in `base` + `base_shape`.
 fn physical_tree_column(
@@ -34,7 +34,7 @@ fn physical_tree_column(
     let OwnedInput::Tree { form, columns, .. } = base else {
         return None;
     };
-    let logical_idx = ryo_table::table::service::columns(base_shape)
+    let logical_idx = ryo_table::table::schema::Shape::as_ref(base_shape)
         .iter()
         .position(|col| col.name == *col_name)?;
     let physical = columns
@@ -468,7 +468,7 @@ impl<'i, I: Instruments, N: ScanConditionServicePort> ScanWidening<'i, I, N> {
             }
             let orig_alias = &src.alias;
             let cond_expr = expression(cond);
-            let shape_cols = ryo_table::table::service::columns(&resolved.shape);
+            let shape_cols = ryo_table::table::schema::Shape::as_ref(&resolved.shape);
             if self
                 .normalization
                 .resolves_condition(cond_expr, orig_alias, shape_cols)
@@ -574,7 +574,7 @@ fn finalize_widen_groups(buckets: Vec<GroupBucket>, canon_zero: &SourceAlias) ->
         if bucket.distinct_projections.len() < 2_usize {
             continue;
         }
-        let union_columns: Vec<ColumnName> = ryo_table::table::service::columns(&bucket.base_shape)
+        let union_columns: Vec<ColumnName> = ryo_table::table::schema::Shape::as_ref(&bucket.base_shape)
             .iter()
             .filter(|col| bucket.union_set.contains(&col.name))
             .map(|col| col.name.clone())

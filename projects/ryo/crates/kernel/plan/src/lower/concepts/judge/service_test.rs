@@ -40,7 +40,7 @@ fn judge_query_accepts_valid_query_and_validates_rule_ids() {
 fn build_judge_pack_keeps_source_and_declared_columns_and_binds_the_flag() {
     use ryo_operators::{ParameterName, PlanConstant};
     use ryo_ryoql::{NamedRelationSchema, ParameterType, PlanParameter};
-    use ryo_table::{CellKind, ShapeColumn, table::service::columns};
+    use ryo_table::table::{types::{CellKind, ShapeColumn}, service::columns};
 
     let mut checked = check_query(ALPHA_ROOT_QUERY);
     let flag = ParameterName::from(String::from("enabled"));

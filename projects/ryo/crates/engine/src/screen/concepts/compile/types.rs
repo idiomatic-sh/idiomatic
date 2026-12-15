@@ -12,8 +12,8 @@ use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::{ColumnNumber, Count};
-use ryo_tree::{FieldCode, KindBits, Presence};
+use ryo_table::table::{schema::ColumnNumber, types::Count};
+use ryo_tree::tree_read::types::{FieldCode, KindBits, Presence};
 use std::sync::Arc;
 
 /// Scope identifier tagging a worker cache slot for one `WitnessProgram`.

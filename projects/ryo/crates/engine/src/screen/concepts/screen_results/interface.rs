@@ -3,8 +3,8 @@
 use crate::screen::concepts::screen_plan::interface::ScreenPlan;
 use crate::screen::types::LocatedNodes;
 use ryo_plan::lower::types::BindingNumber;
-use ryo_table::Count;
-use ryo_tree::Presence;
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::Presence;
 
 /// Read the results and counters of the current file.
 pub trait ScreenResults {

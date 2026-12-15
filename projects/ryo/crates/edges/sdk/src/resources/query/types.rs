@@ -18,7 +18,7 @@ use ryo_ryoql::{
     query_module_catalog_try_new as build_module_catalog,
     query_module_source_try_new as build_module_source, with_modules as bind_query_modules,
 };
-use ryo_table::{ColumnName, ShapeColumn};
+use ryo_table::table::types::{ColumnName, ShapeColumn};
 
 /// Ordered bundle of registered language providers passed into SDK lint, run, and validate calls.
 #[derive(Clone)]

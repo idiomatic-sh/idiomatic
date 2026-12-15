@@ -45,7 +45,7 @@ use ryo_relations::{
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
-use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
+use ryo_table::table::{types::{ColumnName, Count, ShapeColumn}, schema::{ColumnNumber, Shape}};
 use ryo_tree::LocateService;
 use std::marker::PhantomData;
 use std::path::Path;

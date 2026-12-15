@@ -21,7 +21,7 @@ use ryo_language::{
 };
 use ryo_operators::RuleOrdinal;
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
-use ryo_table::{ColumnNumber, Count, PackTables, RowCount, RowNumber, StoredRead as _, Tables};
+use ryo_table::{table::{schema::ColumnNumber, types::{Count, RowCount, RowNumber}}, pack_tables::interface::PackTablesServicePort as PackTables, stored_read::interface::StoredReadServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 

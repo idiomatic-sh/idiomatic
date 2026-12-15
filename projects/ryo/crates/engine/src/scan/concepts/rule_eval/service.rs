@@ -34,11 +34,8 @@ use ryo_relations::{
     description::types::RelationName,
 };
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::{
-    ByteSpan, CellKind, ColumnNumber, ColumnRead as _, Offset, Position, RowNumber, Shape,
-    StoredRead as _, TableColumns as _, Tables,
-};
-use ryo_tree::{FileTree, Line, LineColumn, Presence, TreeRead as _};
+use ryo_table::{table::{types::{ByteSpan, CellKind, Offset, Position, RowNumber}, schema::{ColumnNumber, Shape}}, column_read::interface::ColumnReadServicePort as _, stored_read::interface::StoredReadServicePort as _, table_columns::interface::TableColumnsServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::{FileTree, locate::types::{Line, LineColumn}, tree_read::{types::Presence, interface::TreeReadServicePort as _}};
 use std::cell::RefCell;
 
 impl<'a, F, I> LentFile<'a, F, I>
@@ -108,7 +105,7 @@ where
     I: Instruments,
     S: Tables,
 {
-    let columns = ryo_table::table::service::columns(shape);
+    let columns = ryo_table::table::schema::Shape::as_ref(shape);
     let reader = ryo_operators::run::service::read(buffers, table);
     let row_count = usize::from(reader.rows());
     let loc_cols: Vec<LocationColumnSpec> = columns

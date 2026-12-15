@@ -11,7 +11,7 @@ use crate::{Expression, Syntax as _, SyntaxService, Validation as _, ValidationS
 use instrumentation::Off;
 use ryo_operators::operator_catalog::service::OperatorCatalogService;
 use ryo_relations::CatalogService;
-use ryo_table::{CellKind, ColumnName, ShapeColumn};
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 
 fn fixture_span() -> QuerySpan {
     crate::cases::span(3, 11)

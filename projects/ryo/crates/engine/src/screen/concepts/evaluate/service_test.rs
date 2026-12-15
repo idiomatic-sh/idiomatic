@@ -33,12 +33,9 @@ use ryo_operators::{FrontierPlace, InputNumber, RuleOrdinal};
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead, Count, Offset, Position, RowCount, RowNumber,
-    StoredRead, TableColumns,
-};
-use ryo_tree::{FieldCode, FileTree, KindBits, Presence, TreeWrite as _};
-use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_table::{table::{types::{CellKind, CellWord, Count, Offset, Position, RowCount, RowNumber}, schema::ColumnNumber}, column_read::interface::ColumnReadServicePort as ColumnRead, stored_read::interface::StoredReadServicePort as StoredRead, table_columns::interface::TableColumnsServicePort as TableColumns};
+use ryo_tree::{FileTree, tree_read::types::{FieldCode, KindBits, Presence}, tree_events::interface::TreeEventsServicePort as _};
+use ryo_tree::{FileTreeFactory, trees::interface::TreesServicePort as _};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Copy)]
@@ -49,8 +46,8 @@ impl ColumnRead for EmptyCursor {
     fn at(&self, _row: RowNumber) -> CellWord {
         CellWord::from(0_u64)
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 impl StoredRead for EmptyReader {
@@ -169,8 +166,8 @@ impl ColumnRead for SliceCursor<'_> {
         let idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
         CellWord::from(self.0.get(idx).copied().unwrap_or(0_u64))
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 

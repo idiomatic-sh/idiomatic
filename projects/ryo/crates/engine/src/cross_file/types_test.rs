@@ -13,7 +13,7 @@ use ryo_operators::RuleOrdinal;
 use ryo_relations::{
     cells::types::FileId, description::types::RelationName, row_writer::types::Missing,
 };
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::path::Path;
 
 #[test]

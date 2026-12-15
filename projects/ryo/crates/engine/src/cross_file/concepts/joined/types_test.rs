@@ -9,8 +9,8 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextId;
 
-use ryo_table::CellWord;
-use ryo_tree::FileTrees as _;
+use ryo_table::table::types::CellWord;
+use ryo_tree::trees::interface::TreesServicePort as _;
 
 type TestStore = Store;
 

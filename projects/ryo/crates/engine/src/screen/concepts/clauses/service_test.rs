@@ -32,12 +32,9 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
 use ryo_symbols::lookup::types::TextLookup;
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead, Count, NameText, Offset, RowCount,
-    RowNumber, Shape, ShapeColumn, StoredRead, TableColumns,
-};
-use ryo_tree::{FieldCode, FileTree, KindBits, Presence, TreeWrite as _};
-use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, NameText, Offset, RowCount, RowNumber, ShapeColumn}, schema::{ColumnNumber, Shape}}, column_read::interface::ColumnReadServicePort as ColumnRead, stored_read::interface::StoredReadServicePort as StoredRead, table_columns::interface::TableColumnsServicePort as TableColumns};
+use ryo_tree::{FileTree, tree_read::types::{FieldCode, KindBits, Presence}, tree_events::interface::TreeEventsServicePort as _};
+use ryo_tree::{FileTreeFactory, trees::interface::TreesServicePort as _};
 use std::collections::BTreeSet;
 use std::sync::{
     Arc,
@@ -52,8 +49,8 @@ impl ColumnRead for DummyCursor {
     fn at(&self, _row: RowNumber) -> CellWord {
         CellWord::from(0_u64)
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 impl StoredRead for DummyReader {
@@ -852,7 +849,7 @@ fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
     use ryo_operators::{HostedNumber, PlanNodeId, PreparedProgram, RuleOrdinal};
     use ryo_plan::partition::types::RuleCut;
     use ryo_programs::{BindEntry, BoundEmit, BoundRule, RuleReads};
-    use ryo_table::ColumnNumber;
+    use ryo_table::table::schema::ColumnNumber;
 
     let binding = BindingNumber(Count::from(0_usize));
     let bound = ryo_programs::bound_programs(

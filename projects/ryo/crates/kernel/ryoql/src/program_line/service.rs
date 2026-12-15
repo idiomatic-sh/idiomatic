@@ -12,7 +12,7 @@ use crate::query_tokens::types::SourceExtent;
 use crate::query_tokens::types::{Attribution, StepIdentified, StepName};
 use crate::syntax::constants::Keyword;
 use instrumentation::Instruments;
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 use winnow::ascii::{multispace0, multispace1};
 use winnow::combinator::{alt, delimited, separated, terminated};
 use winnow::error::{ContextError, ErrMode};

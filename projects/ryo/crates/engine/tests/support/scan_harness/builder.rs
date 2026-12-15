@@ -17,7 +17,7 @@ use crate::walk_fixture::{DemoFileProject, demo_connection};
 use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
 use ryo_programs::Programs;
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
-use ryo_table::{Count, WorkerShare};
+use ryo_table::{table::types::Count, tables::types::WorkerShare};
 
 type HarnessStore = Store;
 
@@ -211,12 +211,12 @@ pub(crate) fn with_scan_worker<F, D, O>(
 
 /// Host-table double serving >300 interned `Symbol` entries for dictionary-alignment testing.
 pub(crate) struct LargeTextHost {
-    shapes: [ryo_table::Shape; 1],
+    shapes: [ryo_table::table::schema::Shape; 1],
     entries: Vec<String>,
 }
 
 impl crate::subject::HostTables for LargeTextHost {
-    fn shapes(&self) -> &[ryo_table::Shape] {
+    fn shapes(&self) -> &[ryo_table::table::schema::Shape] {
         &self.shapes
     }
     fn columns(
@@ -307,8 +307,8 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = instrume
 }
 
 /// Builds a 320-entry `LargeTextHost` and its 1-column `Symbol` shape.
-pub(crate) fn build_large_text_host() -> (ryo_table::Shape, LargeTextHost) {
-    use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+pub(crate) fn build_large_text_host() -> (ryo_table::table::schema::Shape, LargeTextHost) {
+    use ryo_table::table::{types::{CellKind, ColumnName, ShapeColumn}, schema::Shape};
     let host_shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("entry".to_owned()),
         kind: CellKind::Symbol,

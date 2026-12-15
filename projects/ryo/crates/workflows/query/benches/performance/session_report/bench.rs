@@ -6,7 +6,7 @@ use ryo_query::outbound::session_report::factory::{
 };
 use ryo_query::outbound::session_report::interface::SessionReportOutboundPort as _;
 use ryo_query::outbound::session_report::types::RoundTally;
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 
 /// Every session report adapter built by `session_report::factory`.
 #[derive(Clone, Copy, Debug)]

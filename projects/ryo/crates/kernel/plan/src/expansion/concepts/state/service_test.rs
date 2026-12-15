@@ -4,7 +4,7 @@ use crate::expansion::concepts::state::service::{col_num, hash_call, lookup_step
 use crate::expansion::concepts::state::types::{ProgramScope, ShapeSlot, StepBinding};
 use crate::lower::types::PlanLoweringError;
 use ryo_operators::{OperatorCall, RelationInput, StepNumber};
-use ryo_table::ColumnNumber;
+use ryo_table::table::schema::ColumnNumber;
 
 #[test]
 fn state_helpers_hash_calls_and_resolve_scope_steps() {

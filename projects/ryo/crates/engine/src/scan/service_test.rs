@@ -38,7 +38,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::{ColumnNumber, Count, Shape, TableError, TableFill, WorkerShare};
+use ryo_table::{table::{schema::{ColumnNumber, Shape}, types::Count, errors::TableError}, table_fill::interface::TableFillServicePort as TableFill, tables::types::WorkerShare};
 use ryo_tree::LocateService;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -208,7 +208,7 @@ impl Run<TestStore> for TestStub {
         &self,
         _: &PreparedProgram,
         _: PlanNodeId,
-        _: &[ryo_table::CellWord],
+        _: &[ryo_table::table::types::CellWord],
         _: &mut FileBuffers<TestStore>,
         _: &mut impl PlanInputs<TestStore, Instruments = K>,
         _: &mut impl Resources<Instruments = K>,

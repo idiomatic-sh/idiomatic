@@ -4,8 +4,8 @@ use super::types::{LocateCache, ReadinessVerdict};
 use crate::scan::types::FileBytes;
 use instrumentation::Off;
 use ryo_relations::cells::types::FileId;
-use ryo_table::Offset;
-use ryo_tree::{Line, LineColumn, LocateService};
+use ryo_table::table::types::Offset;
+use ryo_tree::{LocateService, locate::types::{Line, LineColumn}};
 
 #[test]
 fn locate_cache_reuses_file_locator_and_places_multiline_offsets() {

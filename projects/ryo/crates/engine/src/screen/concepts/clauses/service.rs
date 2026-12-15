@@ -29,8 +29,8 @@ use ryo_symbols::{
     intern::interface::InternServicePort as Intern,
     lookup::types::{TextBytes, TextId},
 };
-use ryo_table::{Count, NameText};
-use ryo_tree::{FieldCode, KindBits, KindsPresent, Presence, TreeRead as _};
+use ryo_table::table::types::{Count, NameText};
+use ryo_tree::tree_read::{types::{FieldCode, KindBits, KindsPresent, Presence}, interface::TreeReadServicePort as _};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 

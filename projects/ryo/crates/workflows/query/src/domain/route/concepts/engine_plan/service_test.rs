@@ -64,8 +64,8 @@ use ryo_relations::{
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
-use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
-use ryo_tree::{FieldCode, LocateService};
+use ryo_table::table::{types::{ColumnName, Count, ShapeColumn}, schema::{ColumnNumber, Shape}};
+use ryo_tree::{LocateService, tree_read::types::FieldCode};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
@@ -416,7 +416,7 @@ impl<D: ryo_language::Dictionaries<Instruments = Off>> WalkProviderServicePort f
             &'a mut Self::Scratch,
             &'a mut V,
         )>;
-    const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(3_usize.to_le_bytes());
+    const KIND_COUNT: Count = ryo_table::table::types::wrap_count(3_usize);
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]

@@ -37,8 +37,8 @@ fn typing_operators_validates_group_count_and_span_bounds() {
             .map(|field| (field.name.as_ref(), field.kind))
             .collect::<Vec<_>>(),
         [
-            ("s", ryo_table::CellKind::Number),
-            ("e", ryo_table::CellKind::Number)
+            ("s", ryo_table::table::types::CellKind::Number),
+            ("e", ryo_table::table::types::CellKind::Number)
         ]
     );
     state.steps.push(second);

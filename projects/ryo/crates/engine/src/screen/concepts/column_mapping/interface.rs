@@ -1,6 +1,6 @@
 //! Physical ordinals and field identities for exact queries.
 use crate::screen::concepts::exact::types::ExactField;
-use ryo_table::{CellKind, ColumnNumber};
+use ryo_table::table::{types::CellKind, schema::ColumnNumber};
 /// Map projected column numbers to tree columns.
 pub(crate) trait PhysicalColumn: ClassifyField {
     /// Maps a projected tree column ordinal to its physical native column ordinal.

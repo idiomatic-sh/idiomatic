@@ -8,7 +8,7 @@ use crate::cross_file::types::{
     CrossFileAnswer, CrossFileCount, CrossFilePoint, ShardCount, ShardOrdinal,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
-use ryo_table::{Count, Tables};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 
 impl<R, S> CrossFileJobs<R>
 where

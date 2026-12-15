@@ -34,10 +34,8 @@ use ryo_relations::{
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 
-use ryo_table::StoreFactory as _;
-use ryo_table::{
-    CellKind, ColumnName, Count, PackTables, Shape, ShapeColumn, StoredRead as _, WorkerShare,
-};
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::{table::{types::{CellKind, ColumnName, Count, ShapeColumn}, schema::Shape}, pack_tables::interface::PackTablesServicePort as PackTables, stored_read::interface::StoredReadServicePort as _, tables::types::WorkerShare};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -732,12 +730,12 @@ fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() 
     let files = [FilePath::from("a.py".to_owned())];
     assert_eq!(
         svc.supports_in_visit(&files, &[Relation::ProjectNamespaceMembership]),
-        ryo_tree::Presence::Present,
+        ryo_tree::tree_read::types::Presence::Present,
         "relation declared in per_file_relations is eligible for in-visit routing"
     );
     assert_eq!(
         svc.supports_in_visit(&files, &[Relation::AnalyzedSource]),
-        ryo_tree::Presence::Absent,
+        ryo_tree::tree_read::types::Presence::Absent,
         "relation answered only whole-project must never route to per-file visit"
     );
     assert_eq!(
@@ -748,7 +746,7 @@ fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() 
                 Relation::AnalyzedSource
             ]
         ),
-        ryo_tree::Presence::Absent,
+        ryo_tree::tree_read::types::Presence::Absent,
         "mixed set containing a whole-project-only relation must fall back to whole-project"
     );
 }

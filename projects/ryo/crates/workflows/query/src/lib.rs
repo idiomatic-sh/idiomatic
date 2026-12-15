@@ -59,4 +59,4 @@ pub use outbound::scheduler::types::{
 };
 pub use outbound::session_report::interface::SessionReportOutboundPort;
 pub use outbound::session_report::types::{RoundTally, SessionFailureReason};
-pub use ryo_tree::{Line, LineColumn, Place};
+pub use ryo_tree::locate::types::{Line, LineColumn, Place};

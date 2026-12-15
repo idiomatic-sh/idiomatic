@@ -14,11 +14,8 @@ use ryo_plan::{
 };
 use ryo_programs::{BoundKey, BoundPrograms};
 use ryo_relations::catalog::types::NodeExtent;
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, Position, RowCount, RowNumber, Shape, StoredRead as _,
-    TableWrite as _, Tables,
-};
-use ryo_tree::{FileTree, TreeRead as _};
+use ryo_table::{table::{types::{CellKind, CellWord, Count, Position, RowCount, RowNumber}, schema::{ColumnNumber, Shape}}, stored_read::interface::StoredReadServicePort as _, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::{FileTree, tree_read::interface::TreeReadServicePort as _};
 
 /// Canonicalizes a slice of crossing literal keys for structural deduplication.
 fn canonicalize_keys(keys: &[CrossingKey]) -> Box<[KeySignature]> {
@@ -239,7 +236,7 @@ fn column_number_from_index(idx: Count) -> Option<ColumnNumber> {
 #[must_use = "Use the column ordinal to filter bounded crossings."]
 pub(crate) fn find_node_column(shape: &Shape, role: NodeColumnRole) -> Option<ColumnNumber> {
     let expected: &[u8] = node_column_role_bytes(role).into();
-    ryo_table::table::service::columns(shape)
+    ryo_table::table::schema::Shape::as_ref(shape)
         .iter()
         .enumerate()
         .find_map(|(idx, col)| {
@@ -421,7 +418,7 @@ where
             ownership: CarryTableOwnership::Borrowed,
         });
     }
-    let width = ryo_table::table::service::columns(shape).len();
+    let width = ryo_table::table::schema::Shape::as_ref(shape).len();
     let all_cols: Vec<ColumnNumber> = (0_usize..width)
         .filter_map(|idx| column_number_from_index(Count::from(idx)))
         .collect();

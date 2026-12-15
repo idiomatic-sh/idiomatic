@@ -22,7 +22,7 @@ use ryo_relations::{
     CatalogService, DescriptionService, catalog::types::Relation, cells::types::FileId,
     description::types::KindVocabularies, row_writer::interface::Rows,
 };
-use ryo_table::NameText;
+use ryo_table::table::types::NameText;
 use ryo_tree::LocateService;
 use std::marker::PhantomData;
 use std::sync::Arc;

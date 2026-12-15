@@ -31,10 +31,7 @@ use ryo_symbols::{
     intern::types::Dictionary,
     lookup::types::{TextBytes, TextId},
 };
-use ryo_table::{
-    CellKind, CellWord, ColumnName, Count, Half, RowCount, Shape, ShapeColumn, StoredRead as _,
-    TableError, TableWrite as _, Tables,
-};
+use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, Half, RowCount, ShapeColumn}, schema::Shape, errors::TableError}, stored_read::interface::StoredReadServicePort as _, table_write::interface::TableWriteServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
 use ryo_tree::FileTree;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -690,10 +687,10 @@ where
         let kinds = self.catalog.kinds(relation);
         let mut row_cells = Vec::with_capacity(width);
         for row_idx in 0_usize..row_count {
-            let rn = ryo_table::RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+            let rn = ryo_table::table::types::RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
             row_cells.clear();
             for (col_idx, &kind) in kinds.iter().enumerate() {
-                let cn = ryo_table::ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+                let cn = ryo_table::table::schema::ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
                 let raw = packed.cell(rn, cn);
                 let mapped = map_collected_cell(kind, raw, &file_map, &word_map);
                 row_cells.push(mapped);

@@ -17,7 +17,7 @@ use ryo_plan::{
     partition::types::{RuleCut, RuleSlice},
 };
 
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 

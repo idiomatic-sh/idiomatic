@@ -17,7 +17,7 @@ use ryo_operators::{
     StepNumber,
 };
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 use std::sync::{Arc, Mutex};
 
 /// No-op [`Passes`] fixture verifying `LowerEnv::Passes` swaps cleanly.
@@ -85,7 +85,7 @@ impl Passes for InspectingPasses {
             RuleEmit::Unwritten => StepNumber::from(0_usize),
         };
         let is_emitted = matches!(emitted(steps, emit_step), Presence::Present);
-        let has_shape = !ryo_table::table::service::columns(shape(steps, emit_step)).is_empty();
+        let has_shape = !ryo_table::table::schema::Shape::as_ref(shape(steps, emit_step)).is_empty();
         let reader_count = readers(steps, emit_step).len();
         let mut guard = self.snapshot.lock().expect("lock");
         *guard = Some(PassSnapshot {

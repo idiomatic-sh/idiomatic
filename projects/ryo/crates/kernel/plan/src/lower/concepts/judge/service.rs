@@ -18,7 +18,7 @@ use instrumentation::{
 };
 use ryo_operators::RuleOrdinal;
 use ryo_ryoql::{CheckedQuery, RuleProgram, SharedProgram};
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 use std::collections::BTreeMap;
 use std::fmt;
 

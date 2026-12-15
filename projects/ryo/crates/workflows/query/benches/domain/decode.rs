@@ -13,7 +13,7 @@ use ryo_query::domain::decode::service::{
 };
 use ryo_query::domain::decode::types::{QueryPlurality, RowLimit};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_table::{CellKind, CellWord, ColumnName, ColumnNumber, Shape, ShapeColumn};
+use ryo_table::table::{types::{CellKind, CellWord, ColumnName, ShapeColumn}, schema::{ColumnNumber, Shape}};
 use std::marker::PhantomData;
 
 /// Prepared state for [`DecodeReplay`].

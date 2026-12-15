@@ -116,7 +116,7 @@ use ryo_relations::{
 };
 use ryo_ryoql::QueryModuleCatalog;
 use ryo_ryoql::syntax::service::identity as catalog_identity;
-use ryo_table::{Count, WorkerShare};
+use ryo_table::{table::types::Count, tables::types::WorkerShare};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -551,7 +551,7 @@ struct CrossFileContext<'a, E: PipelineEnv> {
 }
 
 /// Mutable per-worker accumulator threaded across files scanned in one worker batch.
-struct WorkerBatchState<S: ryo_table::Tables> {
+struct WorkerBatchState<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> {
     /// Earliest failure seen by this worker in canonical file order.
     scan_failure: Option<WorkerScanFailure>,
     /// Reusable per-file answers scratch buffer.
@@ -568,7 +568,7 @@ struct WorkerBatchState<S: ryo_table::Tables> {
     file_digests: Vec<WorkerFileDigest>,
 }
 
-impl<S: ryo_table::Tables> WorkerBatchState<S> {
+impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> WorkerBatchState<S> {
     /// Count all work, but retain answers only for files whose scans completed.
     fn finish_scan(
         &mut self,
@@ -3155,7 +3155,7 @@ fn merge_worker_batch_outputs<S>(
     counters: &mut BatchCounters,
 ) -> Result<ScanShardOutputs<S>, PipelineError>
 where
-    S: ryo_table::Tables,
+    S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
 {
     if let Some(first) = worker_results.first() {
         counters.requirement_programs = Count::from(

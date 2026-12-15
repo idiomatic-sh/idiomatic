@@ -4,7 +4,7 @@ use super::service::assign_root_identities;
 use crate::{Attribution, Linking, QuerySpan, StepIdentified, StepName, WrittenRelation};
 use crate::{Columns, Expression, Joining, QuerySource, Select, SourceReference};
 use crate::{LetStep, WrittenEmit, WrittenProgram};
-use ryo_table::ColumnName;
+use ryo_table::table::types::ColumnName;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy)]

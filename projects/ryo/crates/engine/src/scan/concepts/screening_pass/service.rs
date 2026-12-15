@@ -41,8 +41,8 @@ use ryo_symbols::{
         types::{TextBytes, TextId, TextLookup},
     },
 };
-use ryo_table::{Count, Tables};
-use ryo_tree::{FileTree, Locate, Presence, TreeRead as _};
+use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::{FileTree, locate::interface::LocateServicePort as Locate, tree_read::{types::Presence, interface::TreeReadServicePort as _}};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -703,7 +703,7 @@ where
 /// Borrowed per-file slices and reader store needed to assemble [`GroupViewInputs`].
 struct ViewStorage<'a, S> {
     /// Per-file field words buffer.
-    file_field_words: &'a [ryo_table::CellWord],
+    file_field_words: &'a [ryo_table::table::types::CellWord],
     /// Per-file projected position words buffer.
     position_words: &'a [TextId],
     /// Lightweight store handle.

@@ -2,7 +2,7 @@
 
 use super::super::interface::SessionReportOutboundPort;
 use super::super::types::{RoundTally, SessionFailureReason};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
 /// Runs the shared `SessionReportOutboundPort` contract against any implementation.

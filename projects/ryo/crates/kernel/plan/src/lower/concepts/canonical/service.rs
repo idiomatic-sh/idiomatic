@@ -14,8 +14,8 @@ use ryo_operators::{
     PlanConstant, PlanExpression, PlanNumber, ProbeMark, RowComparison, RowCondition,
     SelectArguments, SelectItem, SelectedColumns, SourceAlias, StepNumber,
 };
-use ryo_table::{ColumnName, Count, Shape};
-use ryo_tree::Presence;
+use ryo_table::table::{types::{ColumnName, Count}, schema::Shape};
+use ryo_tree::tree_read::types::Presence;
 use std::cmp::Ordering;
 
 /// Canonical alias string assigned to source `index` during alpha-normalization.
@@ -555,7 +555,7 @@ fn rewrite_column(col: &ExpressionColumn, rewrite: &ColumnRewrite<'_>) -> Expres
                 || (col.alias == SourceAlias::Unwritten
                     && match mode {
                         UnwrittenMode::CheckedShape(shape) => {
-                            ryo_table::table::service::columns(shape)
+                            ryo_table::table::schema::Shape::as_ref(shape)
                                 .iter()
                                 .any(|field| field.name == col.column)
                         }
@@ -792,7 +792,7 @@ impl<I: Instruments> ScanConditionServicePort for CanonicalService<'_, I> {
         &self,
         expr: &PlanExpression,
         alias: &SourceAlias,
-        shape: &[ryo_table::ShapeColumn],
+        shape: &[ryo_table::table::types::ShapeColumn],
     ) -> Presence {
         all_expr_columns(expr, &ColumnScope::Shape(alias, shape))
     }

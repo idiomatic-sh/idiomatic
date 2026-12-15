@@ -39,8 +39,8 @@ use ryo_relations::{
 };
 use ryo_ryoql::syntax::service::{modules as query_modules, root as query_root};
 use ryo_ryoql::{QueryText, RuleText};
-use ryo_table::{ColumnName, Count, Shape};
-use ryo_tree::Presence;
+use ryo_table::table::{types::{ColumnName, Count}, schema::Shape};
+use ryo_tree::tree_read::types::Presence;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Builds prepared language metadata from linked [`LanguageConnection`]s.
@@ -121,7 +121,7 @@ pub fn prepare_languages(
                 shape: Shape::from(
                     decl.columns
                         .iter()
-                        .map(|col| ryo_table::ShapeColumn {
+                        .map(|col| ryo_table::table::types::ShapeColumn {
                             name: ColumnName::from(<&str>::from(col.name).to_owned()),
                             kind: col.kind,
                         })

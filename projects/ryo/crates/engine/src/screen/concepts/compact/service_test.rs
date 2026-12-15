@@ -98,11 +98,11 @@ fn compact_hash_conses_identical_domains_and_needs() {
     let kind_a = DomainId(program.domains.len());
     program
         .domains
-        .push(ScreenDomain::Kind(ryo_tree::KindBits::from(7_u16)));
+        .push(ScreenDomain::Kind(ryo_tree::tree_read::types::KindBits::from(7_u16)));
     let kind_b = DomainId(program.domains.len());
     program
         .domains
-        .push(ScreenDomain::Kind(ryo_tree::KindBits::from(7_u16)));
+        .push(ScreenDomain::Kind(ryo_tree::tree_read::types::KindBits::from(7_u16)));
     let need_a = NeedId(program.needs.len());
     program.needs.push(ScreenNeed::Some(kind_a));
     let need_b = NeedId(program.needs.len());

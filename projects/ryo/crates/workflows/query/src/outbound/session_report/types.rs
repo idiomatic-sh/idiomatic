@@ -5,7 +5,7 @@ use super::constants::{
 };
 use core::fmt;
 use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
 /// Diagnostic failure reason aggregated inside [`RoundTally::reasons`].

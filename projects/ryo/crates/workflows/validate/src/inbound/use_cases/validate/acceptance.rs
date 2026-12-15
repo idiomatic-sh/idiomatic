@@ -47,7 +47,7 @@ use ryo_ryoql::{
     Check as _, CheckEnv, CheckService, CheckedQuery, QueryRequest, QuerySourceId, QueryView,
     SyntaxEnv, SyntaxService,
 };
-use ryo_table::{CellKind, ColumnName};
+use ryo_table::table::types::{CellKind, ColumnName};
 use ryo_validate::factory::ValidationFactory as _;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;

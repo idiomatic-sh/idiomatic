@@ -43,7 +43,7 @@ use ryo_plan::lower::types::{ContextObservation, RuleId};
 use ryo_programs::Programs;
 use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::{CatalogIdentity, RyoQlQuery};
-use ryo_table::Count;
+use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
@@ -615,7 +615,7 @@ pub(super) struct ExtractedInventory {
 }
 
 /// Aggregated outcomes and worker handovers produced by parallel scan shards.
-pub(super) struct ScanShardOutputs<S: ryo_table::Tables> {
+pub(super) struct ScanShardOutputs<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> {
     /// All per-file outcomes sorted by file index.
     pub(super) file_outcomes: Vec<FileOutcomes<S>>,
     /// Sealed worker handovers for cross-file evaluation.
@@ -627,7 +627,7 @@ pub(super) struct ScanShardOutputs<S: ryo_table::Tables> {
 }
 
 /// Per-file and cross-file execution outputs decoded into a slot [`QueryReport`].
-pub(super) struct ExecutedSlotOutputs<'a, S: ryo_table::Tables> {
+pub(super) struct ExecutedSlotOutputs<'a, S: ryo_table::worker_tables::interface::WorkerTablesServicePort> {
     /// Ordered per-file outcomes from parallel scan shards.
     pub(super) file_outcomes: &'a [FileOutcomes<S>],
     /// Closed cross-file rule answers produced by the cross-file phase.
@@ -645,7 +645,7 @@ pub(super) struct WorkerScanFailure {
 }
 
 /// Output of one worker batch: file outcomes, sealed handover, scan counters, and open counters.
-pub(super) struct ShardWorkerResult<S: ryo_table::Tables> {
+pub(super) struct ShardWorkerResult<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> {
     /// Earliest failed scan in this worker batch. A failure invalidates the slot.
     pub(super) scan_failure: Option<WorkerScanFailure>,
     /// Per-file outcomes collected by this worker.

@@ -11,7 +11,7 @@ use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 
-use ryo_table::{Position, Shape, Tables};
+use ryo_table::{table::{types::Position, schema::Shape}, worker_tables::interface::WorkerTablesServicePort as Tables};
 
 #[test]
 fn no_fact_source_returns_complete_refused_and_not_applicable_defaults() {
@@ -38,7 +38,7 @@ fn no_fact_source_returns_complete_refused_and_not_applicable_defaults() {
     );
     assert_eq!(ans, FactAnswer::Refused(AbsenceCause::NoSuchConstruct));
 
-    let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(instrumentation::Off));
+    let tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(instrumentation::Off));
     let mut fillers = [filler];
     let named = super::interface::FactAccess::<instrumentation::Off>::named(
         &mut source,

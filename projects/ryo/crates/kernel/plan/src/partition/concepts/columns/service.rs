@@ -14,12 +14,12 @@ use ryo_operators::{
     Comparator, ExpressionColumn, OperatorCall, PlanConstant, PlanExpression, RowCondition,
     RuleOrdinal, SelectArguments, SelectedColumns, SourceAlias, StepNumber,
 };
-use ryo_table::{CellKind, ColumnNumber, Count, NameText, Shape, ShapeColumn};
+use ryo_table::table::{types::{CellKind, Count, NameText, ShapeColumn}, schema::{ColumnNumber, Shape}};
 use std::collections::BTreeSet;
 
 /// Borrow the admitted columns of a [`Shape`].
 pub(crate) fn shape_columns(step_shape: &Shape) -> &[ShapeColumn] {
-    ryo_table::table::service::columns(step_shape)
+    ryo_table::table::schema::Shape::as_ref(step_shape)
 }
 
 /// Borrow one admitted column by [`ColumnNumber`].
