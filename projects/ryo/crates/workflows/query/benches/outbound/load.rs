@@ -687,6 +687,10 @@ where
 }
 
 /// Bind the selected codec before measuring the load or an inner encoder.
+///
+/// The suite binds a fresh codec for each sample. The load clock includes cache access
+/// and decoding. Compare codec construction separately using the worker snapshot replay.
+/// Older sample totals included construction, so a lower total alone cannot prove a speedup.
 fn register<T>(
     suite: &mut ryo_replay::Suite<impl std::io::Write>,
     persisted: &std::path::Path,
