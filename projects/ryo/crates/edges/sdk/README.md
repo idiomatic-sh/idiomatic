@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-sdk
 
-The Ryo Rust SDK lets applications validate queries, collect findings and retrieve rows. It connects the registered language providers to the query engine so callers can work directly with Rust values.
+The Ryo Rust SDK lets applications validate queries, collect findings and retrieve rows. It connects the registered language providers to the query engine so callers can work directly with Rust values. This release changes the public names of two query traits. Update custom schedulers to implement `ryo::query::SchedulerOutboundPort` and report sinks to implement `ryo::query::report::SessionReportOutboundPort`. The old names have no aliases.
 
 ## Usage example
 

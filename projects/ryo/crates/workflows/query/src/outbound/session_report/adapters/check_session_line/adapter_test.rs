@@ -33,7 +33,6 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
 
     let recorder = Recorder::default();
     let connection = CheckSessionLineConnection::new();
-    let reader = connection.clone();
     let adapter = super::factory::new(connection.clone(), recorder.clone());
 
     let total_rounds = TALLY_BUFFER + 10_usize;
@@ -109,14 +108,19 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
         "all cumulative totals and last-round fields"
     );
 
-    let mut via_reader = Vec::new();
-    reader
-        .write(&mut via_reader)
-        .expect("write via cloned connection succeeds");
+    let mut full: &mut [u8] = &mut [];
+    let error = connection
+        .write(&mut full)
+        .expect_err("writer has no capacity");
+    assert_eq!(error.kind(), std::io::ErrorKind::WriteZero);
+    let mut retry = Vec::new();
+    connection
+        .write(&mut retry)
+        .expect("retry after writer failure");
     assert_eq!(
-        String::from_utf8(via_reader).expect("utf8"),
-        text,
-        "shared connections must format identical output"
+        retry,
+        expected.as_bytes(),
+        "a failed write must retain all tallies"
     );
 
     let snapshot = recorder.snapshot().expect("balanced spans");

@@ -18,12 +18,13 @@ use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::{
     FilePath, GivenProjectInventory, ObservedEntryState, ProjectInventoryCompleteness,
 };
+use std::borrow::Borrow;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::PoisonError;
 
 /// In-memory corpus adapter serving caller-supplied files without any filesystem I/O.
 #[derive(Debug)]
-pub(super) struct CorpusMemoryAdapter<I> {
+pub(super) struct CorpusMemoryAdapter<I, C> {
     /// Supplied files in caller order (duplicates preserved for `inventory`).
     files: Vec<CorpusFile>,
     /// O(1) index mapping canonical file path to last-occurrence index in `files`
@@ -38,7 +39,7 @@ pub(super) struct CorpusMemoryAdapter<I> {
     /// Completeness policy of the supplied `GivenProjectInventory`.
     inventory_completeness: ProjectInventoryCompleteness,
     /// Bounded record of lookups answered `ObservedEntryState::Unknown`.
-    unknown_observations: UnknownObservations,
+    unknown_observations: C,
     /// Measuring kit injected at construction.
     instruments: I,
 }
@@ -56,13 +57,13 @@ fn insert_ancestor_dirs(path: &FilePath, dirs: &mut FxHashSet<FilePath>) {
     }
 }
 
-impl<I> CorpusMemoryAdapter<I> {
+impl<I, C: Borrow<UnknownObservations>> CorpusMemoryAdapter<I, C> {
     /// Builds an in-memory corpus adapter with zero filesystem calls and O(1) path indices.
     #[must_use = "use the constructed memory corpus adapter as a CorpusOutboundPort"]
     pub(super) fn new(
         files: Vec<CorpusFile>,
         project_inventory: GivenProjectInventory,
-        unknown_observations: UnknownObservations,
+        unknown_observations: C,
         instruments: I,
     ) -> Self {
         let mut by_path = FxHashMap::with_capacity_and_hasher(files.len(), FxBuildHasher);
@@ -96,16 +97,6 @@ impl<I> CorpusMemoryAdapter<I> {
             unknown_observations,
             instruments,
         }
-    }
-
-    /// Reports whether unknown observation recording stayed complete or hit its configured cap.
-    #[cfg(test)]
-    pub(super) fn observation_status(&self) -> ObservationStatus {
-        self.unknown_observations
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .status
     }
 
     /// Looks up the active supplied file matching `path` in O(1) time.
@@ -170,8 +161,8 @@ const fn observed_outcome(state: ObservedEntryState) -> CorpusOutcome {
 }
 
 /// Evaluates `observe_entry` against indexed supplied files and `GivenProjectInventory` in O(1).
-fn resolve_memory_observation<I>(
-    adapter: &CorpusMemoryAdapter<I>,
+fn resolve_memory_observation<I, C>(
+    adapter: &CorpusMemoryAdapter<I, C>,
     normalized: &FilePath,
 ) -> ObservedEntryState {
     if adapter.by_path.contains_key(normalized) {
@@ -205,7 +196,9 @@ fn all_supplied_inputs(files: &[CorpusFile]) -> Vec<CorpusInput> {
         .collect()
 }
 
-impl<I: Instruments> CorpusOutboundPort for CorpusMemoryAdapter<I> {
+impl<I: Instruments, C: Borrow<UnknownObservations> + Send + Sync> CorpusOutboundPort
+    for CorpusMemoryAdapter<I, C>
+{
     fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
         let start = self.instruments.enter(CorpusPoint::Inventory.into());
         let (inventory, count) = match listing {
@@ -348,11 +341,12 @@ impl<I: Instruments> CorpusOutboundPort for CorpusMemoryAdapter<I> {
         if state == ObservedEntryState::Unknown {
             let mut guard = self
                 .unknown_observations
+                .borrow()
                 .state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             if !guard.paths.contains(path) {
-                if guard.paths.len() < self.unknown_observations.limit.0 {
+                if guard.paths.len() < self.unknown_observations.borrow().limit.0 {
                     let _: bool = guard.paths.insert(path.to_path_buf());
                 } else {
                     guard.status = ObservationStatus::Capped;
@@ -372,6 +366,7 @@ impl<I: Instruments> CorpusOutboundPort for CorpusMemoryAdapter<I> {
         let count = {
             let guard = self
                 .unknown_observations
+                .borrow()
                 .state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);

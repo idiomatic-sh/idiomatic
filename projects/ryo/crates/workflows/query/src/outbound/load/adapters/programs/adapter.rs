@@ -98,35 +98,35 @@ impl<K, E> PackCacheState<K, E> {
 }
 
 /// Resolves each group once, compiling it only on a cache miss or when storage is disabled.
-pub(crate) trait GroupCache<I>: Send + Sync {
+pub(crate) trait GroupCacheServicePort<I>: Send + Sync {
     /// Return the compiled rules and the outcome of any cache lookup.
     fn resolve(
         &self,
         group: &LoadGroup<'_>,
-        compile: impl FnOnce() -> LoadedRules,
+        compile: impl FnOnce(&LoadGroup<'_>) -> LoadedRules,
     ) -> (LoadedRules, Option<LoadOutcome>);
 }
 
-impl<I> GroupCache<I> for () {
+impl<I> GroupCacheServicePort<I> for () {
     fn resolve(
         &self,
-        _group: &LoadGroup<'_>,
-        compile: impl FnOnce() -> LoadedRules,
+        group: &LoadGroup<'_>,
+        compile: impl FnOnce(&LoadGroup<'_>) -> LoadedRules,
     ) -> (LoadedRules, Option<LoadOutcome>) {
-        (compile(), None)
+        (compile(group), None)
     }
 }
 
-impl<I: Instruments, K: PackKey<Instruments = I>, P: FrameCodec<Instruments = I>> GroupCache<I>
-    for Option<PackCacheState<K, P>>
+impl<I: Instruments, K: PackKey<Instruments = I>, P: FrameCodec<Instruments = I>>
+    GroupCacheServicePort<I> for Option<PackCacheState<K, P>>
 {
     fn resolve(
         &self,
         group: &LoadGroup<'_>,
-        compile: impl FnOnce() -> LoadedRules,
+        compile: impl FnOnce(&LoadGroup<'_>) -> LoadedRules,
     ) -> (LoadedRules, Option<LoadOutcome>) {
         let Some(cache) = self else {
-            return (compile(), None);
+            return (compile(group), None);
         };
         let key = cache
             .keys
@@ -147,7 +147,7 @@ impl<I: Instruments, K: PackKey<Instruments = I>, P: FrameCodec<Instruments = I>
                 Some(LoadOutcome::Hit),
             );
         }
-        let compiled = compile();
+        let compiled = compile(group);
         if compiled.refused.is_empty()
             && let Ok(encoded) = cache
                 .codec
@@ -163,7 +163,9 @@ impl<I: Instruments, K: PackKey<Instruments = I>, P: FrameCodec<Instruments = I>
     }
 }
 
-impl<L: Load, I: Instruments, C: GroupCache<I>> LoadOutboundPort for LoadProgramsAdapter<L, I, C> {
+impl<L: Load, I: Instruments, C: GroupCacheServicePort<I>> LoadOutboundPort
+    for LoadProgramsAdapter<L, I, C>
+{
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         let envelope_point = PointName::from(LoadPoint::Groups);
         let envelope_start = self.instruments.enter(envelope_point);
@@ -175,7 +177,7 @@ impl<L: Load, I: Instruments, C: GroupCache<I>> LoadOutboundPort for LoadProgram
             let group_start = self.instruments.enter(group_point);
             let (loaded, outcome) = self
                 .cache
-                .resolve(group, || load_uncached(&self.loader, group));
+                .resolve(group, |input| load_uncached(&self.loader, input));
             if let Some(outcome) = outcome {
                 self.instruments
                     .outcome(group_point, OutcomeName::from(outcome));

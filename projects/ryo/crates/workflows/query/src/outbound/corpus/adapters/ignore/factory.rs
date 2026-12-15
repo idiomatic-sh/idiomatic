@@ -9,20 +9,16 @@ use ryo_language::RootPath;
 
 /// Bind the caller's inputs to the ignore adapter.
 #[must_use = "use the constructed corpus port"]
-pub(crate) fn new<I>(
+pub(crate) fn new<I, C>(
     root: RootPath,
     beside: Vec<CorpusFile>,
     skipped: SkippedDirectories,
+    observations: C,
     instruments: I,
 ) -> impl CorpusOutboundPort
 where
     I: Instruments,
+    C: std::borrow::Borrow<ObservedEntriesCache> + Send + Sync,
 {
-    CorpusIgnoreAdapter::new(
-        root,
-        beside,
-        skipped,
-        ObservedEntriesCache::default(),
-        instruments,
-    )
+    CorpusIgnoreAdapter::new(root, beside, skipped, observations, instruments)
 }

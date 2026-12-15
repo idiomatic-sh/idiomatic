@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-query
 
-This workflow selects repository files, runs RyoQL queries over them and turns engine results into findings or table rows. It gives callers a shared way to filter paths and limit the rows they keep.
+This workflow selects repository files, runs RyoQL queries over them and turns engine results into findings or table rows. It gives callers a shared way to filter paths and limit the rows they keep. This is a breaking API change. Replace the `Port` suffix on the nine outbound traits with `OutboundPort` in imports, bounds and implementations. For example, `PathGlobsPort` becomes `PathGlobsOutboundPort`. The old names have no aliases.
 
 ## Usage example
 

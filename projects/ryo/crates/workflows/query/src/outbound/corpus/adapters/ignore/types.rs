@@ -20,7 +20,7 @@ pub(super) struct ObservedEntriesState {
 
 /// Bounded per-corpus memo of physical entry observations keyed by native path.
 #[derive(Debug)]
-pub(super) struct ObservedEntriesCache {
+pub(crate) struct ObservedEntriesCache {
     /// Synchronized physical entry map and overflow marker.
     pub(super) state: Mutex<ObservedEntriesState>,
     /// Maximum number of distinct observed entries retained.

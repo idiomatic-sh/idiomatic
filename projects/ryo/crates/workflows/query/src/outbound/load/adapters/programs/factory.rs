@@ -1,6 +1,6 @@
 //! Construct the programs adapter behind the load port.
 
-use super::adapter::{GroupCache, LoadProgramsAdapter};
+use super::adapter::{GroupCacheServicePort, LoadProgramsAdapter};
 use crate::outbound::load::interface::LoadOutboundPort;
 use instrumentation::Instruments;
 use ryo_programs::Load;
@@ -11,7 +11,7 @@ pub(crate) fn new<L, I, C>(loader: L, cache: C, instruments: I) -> impl LoadOutb
 where
     L: Load,
     I: Instruments,
-    C: GroupCache<I>,
+    C: GroupCacheServicePort<I>,
 {
     LoadProgramsAdapter::new(loader, cache, instruments)
 }

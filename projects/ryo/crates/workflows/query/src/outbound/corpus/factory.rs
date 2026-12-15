@@ -17,7 +17,13 @@ pub fn ignore<I>(
 where
     I: Instruments,
 {
-    super::adapters::ignore::factory::new(root, beside, skipped, kit)
+    super::adapters::ignore::factory::new(
+        root,
+        beside,
+        skipped,
+        super::adapters::ignore::types::ObservedEntriesCache::default(),
+        kit,
+    )
 }
 
 /// Builds the in-memory corpus adapter over caller-supplied `files`, `inventory`, and the
@@ -31,5 +37,10 @@ pub fn memory<I>(
 where
     I: Instruments,
 {
-    super::adapters::memory::factory::new(files, inventory, kit)
+    super::adapters::memory::factory::new(
+        files,
+        inventory,
+        super::adapters::memory::types::UnknownObservations::default(),
+        kit,
+    )
 }

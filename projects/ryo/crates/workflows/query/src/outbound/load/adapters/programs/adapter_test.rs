@@ -693,6 +693,14 @@ fn unavailable_or_disabled_cache_loads_without_computing_a_key() {
         assert_eq!(adapter.load(LoadGroups { groups: &groups }).len(), 1);
         assert_eq!(loader.seen.lock().expect("seen loads").len(), 1);
         assert_eq!(key_calls(&recorder), None);
+        let snapshot = recorder.snapshot().expect("balanced load spans");
+        let group: &str = PointName::from(LoadPoint::Group).into();
+        let point = &snapshot.threads[&std::thread::current().id()].points[group];
+        assert_eq!(point.calls, 1);
+        assert!(
+            point.outcomes.is_empty(),
+            "no hit or miss without a usable cache"
+        );
     }
     assert!(read_dir(dir.path()).expect("empty cache").next().is_none());
 }

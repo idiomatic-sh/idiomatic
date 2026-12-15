@@ -24,6 +24,7 @@ use ignore::{WalkBuilder, WalkState};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::{FilePath, ObservedEntryState, RootPath};
+use std::borrow::Borrow;
 use std::fs::{File, Metadata};
 use std::io::{ErrorKind, Read as _};
 use std::path::{Component, MAIN_SEPARATOR, Path, PathBuf};
@@ -32,7 +33,7 @@ use std::time::UNIX_EPOCH;
 
 /// Disk-backed corpus adapter over one root, optional overlay files, and directory exclusions.
 #[derive(Debug)]
-pub(super) struct CorpusIgnoreAdapter<I> {
+pub(super) struct CorpusIgnoreAdapter<I, C> {
     /// Repository root directory.
     root: RootPath,
     /// Overlay files served ahead of disk for reads, stats, and executable checks.
@@ -43,19 +44,19 @@ pub(super) struct CorpusIgnoreAdapter<I> {
     /// Directories skipped during walked discovery.
     skipped: SkippedDirectories,
     /// Bounded per-corpus memo of physical `observe_entry` disk probes.
-    observed_cache: ObservedEntriesCache,
+    observed_cache: C,
     /// Measuring kit injected at construction.
     instruments: I,
 }
 
-impl<I> CorpusIgnoreAdapter<I> {
+impl<I, C: Borrow<ObservedEntriesCache>> CorpusIgnoreAdapter<I, C> {
     /// Builds a disk corpus adapter over `root`, `beside`, `skipped`, and `instruments`.
     #[must_use = "use the constructed disk corpus adapter as a CorpusOutboundPort"]
     pub(super) fn new(
         root: RootPath,
         beside: Vec<CorpusFile>,
         skipped: SkippedDirectories,
-        observed_cache: ObservedEntriesCache,
+        observed_cache: C,
         instruments: I,
     ) -> Self {
         let mut beside_by_path = FxHashMap::with_capacity_and_hasher(beside.len(), FxBuildHasher);
@@ -72,15 +73,10 @@ impl<I> CorpusIgnoreAdapter<I> {
         }
     }
 
-    /// Reports whether physical observation recording stayed complete or hit its configured cap.
-    #[cfg(test)]
-    pub(super) fn observation_status(&self) -> ObservationStatus {
-        self.lock_observed_cache().status
-    }
-
     /// Acquires the observed-entries mutex, recovering cleanly from poison.
     fn lock_observed_cache(&self) -> MutexGuard<'_, ObservedEntriesState> {
         self.observed_cache
+            .borrow()
             .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -542,7 +538,9 @@ fn read_disk_file(
     })
 }
 
-impl<I: Instruments> CorpusOutboundPort for CorpusIgnoreAdapter<I> {
+impl<I: Instruments, C: Borrow<ObservedEntriesCache> + Send + Sync> CorpusOutboundPort
+    for CorpusIgnoreAdapter<I, C>
+{
     fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
         let start = self.instruments.enter(CorpusPoint::Inventory.into());
         let result = match listing {
@@ -742,7 +740,7 @@ impl<I: Instruments> CorpusOutboundPort for CorpusIgnoreAdapter<I> {
             if let Some(&existing) = guard.entries.get(path) {
                 existing
             } else {
-                if guard.entries.len() < self.observed_cache.limit.0 {
+                if guard.entries.len() < self.observed_cache.borrow().limit.0 {
                     let _: Option<ObservedEntryState> =
                         guard.entries.insert(path.to_path_buf(), probed);
                 } else {

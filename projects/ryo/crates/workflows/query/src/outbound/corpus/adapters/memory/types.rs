@@ -17,7 +17,7 @@ pub(super) struct UnknownObservationsState {
 
 /// Bounded per-corpus memo of native paths answered as `ObservedEntryState::Unknown`.
 #[derive(Debug)]
-pub(super) struct UnknownObservations {
+pub(crate) struct UnknownObservations {
     /// Synchronized unknown-path set and overflow marker.
     pub(super) state: Mutex<UnknownObservationsState>,
     /// Maximum number of distinct unknown paths retained.

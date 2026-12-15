@@ -9,18 +9,15 @@ use ryo_language::GivenProjectInventory;
 
 /// Bind the caller's inputs to the memory adapter.
 #[must_use = "use the constructed corpus port"]
-pub(crate) fn new<I>(
+pub(crate) fn new<I, C>(
     files: Vec<CorpusFile>,
     inventory: GivenProjectInventory,
+    observations: C,
     instruments: I,
 ) -> impl CorpusOutboundPort
 where
     I: Instruments,
+    C: std::borrow::Borrow<UnknownObservations> + Send + Sync,
 {
-    CorpusMemoryAdapter::new(
-        files,
-        inventory,
-        UnknownObservations::default(),
-        instruments,
-    )
+    CorpusMemoryAdapter::new(files, inventory, observations, instruments)
 }
