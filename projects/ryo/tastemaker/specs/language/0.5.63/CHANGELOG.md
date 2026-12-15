@@ -1,3 +1,7 @@
+## 0.5.63
+
+Bind the relation reader builder alongside the four worker factories. Accept only distinct private domain constructors beyond these five roles.
+
 ## 0.5.62
 
 Refresh pins for the CLI runner boundary. Other crate roles retain their current contracts.

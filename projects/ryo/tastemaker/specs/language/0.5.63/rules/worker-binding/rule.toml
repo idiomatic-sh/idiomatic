@@ -1,11 +1,13 @@
 description = "Bind the walk constructor directly to the caller's worker factory."
-why = "Bind all four private constructors to the caller's selector before creating the worker closure. A local constructor or a second parts call can replace the selected parser, recognition service or fill dispatcher. The compiler checks the shared contract bounds. This rule checks written syntax, without expanding macros."
+why = "Bind the four private constructors and the relation reader builder to the caller's selector before creating the worker closure. A local constructor or a second parts call can replace the selected parser, recognition service or fill dispatcher. The compiler checks the shared contract bounds. This rule checks written syntax, without expanding macros."
 query = '''
 let files = select id, file, span from "syntax-tree" where kind = "source-file";
 let nodes = select id, kind from "syntax-tree" where text = "";
 let edges = select e.parent as parent, n.id as id, n.kind as kind from "syntax-child" as e join nodes as n on e.child = n.id;
 let top = select e.id as id from files as f join edges as e on f.id = e.parent where e.kind = "fn";
 let builders = select f.id as id, f.file as file, f.span as span from "function" as f join top as t on f.id = t.id where f.name = "build_walk";
+let readers = select f.file as file from "function" as f join top as t on f.id = t.id where f.name = "build_readers";
+let local-builders = select b.id as owner from builders as b join readers as r on b.file = r.file;
 let signatures = select b.id as owner, e.id as id from builders as b join edges as e on b.id = e.parent where e.kind = "param-list";
 let slots = select s.owner as owner, e.id as id from signatures as s join edges as e on s.id = e.parent where e.kind = "param";
 let patterns = select s.owner as owner, e.id as id from slots as s join edges as e on s.id = e.parent where e.kind = "ident-pat";
@@ -49,15 +51,23 @@ let selectors = select p.owner as owner, e.id as id from pairs as p join edges a
 let sources = select s.owner as owner from selectors as s join "reference" as r on s.id = r.occurrence where r.target = "dependencies";
 let elements = select p.owner as owner, e.id as id, e.kind as kind from pairs as p join edges as e on p.id = e.parent where p.kind = "tuple-expr";
 let sizes = group-count(from=elements, keys=["owner"], count="total", distinct="id");
-let values = select e.owner as owner, e.id as id from elements as e join sizes as s on e.owner = s.owner where e.kind = "path-expr" and s.total = 4;
+let values = select owner, id from elements where kind = "path-expr";
 let factories-used = select v.owner as owner, e.id as id from values as v join edges as e on v.id = e.parent where e.kind = "path";
 let constructors = select p.owner as owner, r.target as target from factories-used as p join "reference" as r on p.id = r.occurrence;
-let parsers = select owner from constructors where matches(target, "^crate::outbound::syntax::adapters::[A-Za-z_][A-Za-z_0-9]*::factory::new$");
-let services = select owner, target from constructors where glob_any(target, "{crate::domain::language::factory::new,crate::domain::syntax::factory::new,crate::inbound::use_cases::walk::readers::fills::factory::new}");
+let parsers = select owner, target from constructors where matches(target, "^crate::outbound::syntax::adapters::[A-Za-z_][A-Za-z_0-9]*::factory::new$");
+let services = select owner, target from constructors where glob_any(target, "{crate::domain::language::factory::new,crate::domain::syntax::factory::new,crate::inbound::use_cases::walk::readers::fills::factory::new,build_readers}");
 let coverage = group-count(from=services, keys=["owner"], count="total", distinct="target");
-let available = select p.owner as owner from parsers as p join coverage as c on p.owner = c.owner where c.total = 3;
+let domain = select owner, target from constructors where matches(target, "^crate::domain::[A-Za-z_][A-Za-z_0-9]*::factory::new$");
+let recognized = union(left=services, right=domain);
+let permitted = union(left=recognized, right=parsers);
+let unique = group-count(from=permitted, keys=["owner"], count="total", distinct="target");
+let checked = select s.owner as owner from sizes as s join unique as u on s.owner = u.owner where s.total = u.total;
+let parser-count = group-count(from=parsers, keys=["owner"], count="total", distinct="target");
+let required = select p.owner as owner from parser-count as p join coverage as c on p.owner = c.owner where c.total = 4 and p.total = 1;
+let available = select r.owner as owner from required as r join checked as c on r.owner = c.owner;
 let passed = select a.owner as owner from available as a join sources as s on a.owner = s.owner;
-let configured = select a.owner as owner from passed as a join chosen as c on a.owner = c.owner;
+let named = select a.owner as owner from passed as a join chosen as c on a.owner = c.owner;
+let configured = select a.owner as owner from named as a join local-builders as l on a.owner = l.owner;
 let parts = select owner from supplied where name = "parts" and target = "selected";
 let kits = select owner from supplied where name = "clone" and target = "instruments";
 let totals = group-count(from=arguments, keys=["owner"], count="total", distinct="id");
@@ -79,7 +89,7 @@ emit failures subject "file" key("span");
 [diagnostic]
 primary = "span"
 message = "Bind the walk constructor directly to the caller's instruments and worker dependencies."
-help = "Construct D::Bound once from the caller input and the four private factory functions. Use selected.parts() and instruments.clone() in the worker closure."
+help = "Construct D::Bound once from the caller input and the four required factories and build_readers. Additional inputs must be distinct private domain factories. Use selected.parts() and instruments.clone() in the worker closure."
 
 [given]
 include = ["src/factory.rs"]
@@ -96,10 +106,12 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
             crate::domain::language::factory::new,
             crate::domain::syntax::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
         ),
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
+fn build_readers(kit: I) -> Readers { Readers::new(kit) }
 '''
 
 [[scenarios]]
@@ -114,6 +126,7 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
             crate::domain::language::factory::new,
             crate::domain::syntax::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
         ),
     ));
     move || {
@@ -122,6 +135,7 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
         crate::inbound::use_cases::walk::factory::new(kit, parts)
     }
 }
+fn build_readers(kit: I) -> Readers { Readers::new(kit) }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -137,10 +151,12 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
             crate::domain::language::factory::new,
             crate::domain::syntax::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
         ),
     ));
     move || local::factory::new(instruments.clone(), selected.parts())
 }
+fn build_readers(kit: I) -> Readers { Readers::new(kit) }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -156,10 +172,12 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
             crate::domain::language::factory::new,
             crate::domain::syntax::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
         ),
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), defaults.parts())
 }
+fn build_readers(kit: I) -> Readers { Readers::new(kit) }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -181,10 +199,12 @@ fn build_walk(instruments: I, ignored: D) -> Worker {
             crate::domain::language::factory::new,
             crate::domain::syntax::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
         ),
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
+fn build_readers(kit: I) -> Readers { Readers::new(kit) }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -200,10 +220,12 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
             crate::domain::language::factory::new,
             crate::domain::syntax::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
         ),
     ));
     move || substitute(instruments.clone(), selected.parts(), crate::inbound::use_cases::walk::factory::new)
 }
+fn build_readers(kit: I) -> Readers { Readers::new(kit) }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -219,10 +241,12 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
             crate::domain::language::factory::new,
             alternate::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
         ),
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
+fn build_readers(kit: I) -> Readers { Readers::new(kit) }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -238,10 +262,12 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
             crate::domain::language::factory::new,
             crate::domain::syntax::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
         ),
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
+fn build_readers(kit: I) -> Readers { Readers::new(kit) }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -257,9 +283,207 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
             crate::domain::language::factory::new,
             crate::domain::syntax::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
         ),
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
+fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "reader-missing"
+scenario = "The fills dispatcher alone cannot supply the selected readers."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "domain-factories"
+scenario = "A provider can require multiple distinct private domain services."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
+            crate::domain::records::factory::new,
+            crate::domain::tokens::factory::new,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+'''
+
+[[scenarios]]
+id = "duplicate-domain"
+scenario = "Reject repeated domain factory paths."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
+            crate::domain::records::factory::new,
+            crate::domain::records::factory::new,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "duplicate-required"
+scenario = "A required constructor cannot be supplied again."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
+            crate::domain::language::factory::new,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "second-parser"
+scenario = "Each worker binds exactly one parser."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
+            crate::outbound::syntax::adapters::other::factory::new,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "other-hook"
+scenario = "Arbitrary root callbacks are not private domain factories."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
+            crate::factory::replace,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "constructor-call"
+scenario = "A private service must not be instantiated before selection."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
+            crate::domain::records::factory::new(),
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "foreign-factory"
+scenario = "Additional constructors belong to this provider."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
+            another::domain::records::factory::new,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { Readers::new(kit) }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "missing-local-reader"
+scenario = "An imported reader builder cannot stand in for local reader assembly."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = D::Bound::from((
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+use external::build_readers;
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]

@@ -1,5 +1,5 @@
 description = "The provider composition root exposes direct linking and registration."
-why = "The caller supplies worker dependencies, instruments, dictionaries and a registrar. The registrar selects the result of the single `ryo_language::link!` invocation. The edge binds four private constructors once. It may replace any component and supplies each parser with a writer and each fill dispatcher with the selected syntax service. The worker owns the parser, recognition service and fill dispatcher. The engine reader owns the scratch and binds the scoped visitor."
+why = "The caller supplies worker dependencies, instruments, dictionaries and a registrar. The registrar selects the result of the single `ryo_language::link!` invocation. The edge binds the parser, language, syntax and fill factories plus the relation reader builder once. Additional domain constructors must be distinct private factories. It may replace any component and supplies each parser with a writer and each fill dispatcher with the selected syntax service. The worker owns the parser, recognition service and fill dispatcher. The engine reader owns the scratch and binds the scoped visitor."
 content = '''
 {%- set library = captures.library | default([]) | first | default("") -%}
 //! Link or register this provider with caller-supplied dependencies.
@@ -7,6 +7,28 @@ content = '''
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::BoundWalkServicePort as _;
+
+/// Bind this provider's selected relation readers before constructing fills.
+pub(crate) fn build_readers<I>(
+    instruments: I,
+) -> impl crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort<I>
+where
+    I: ryo_language::Instruments,
+{
+{% if captures.relation | default([]) %}
+    use crate::domain::relations::collections::relations;
+    crate::inbound::use_cases::walk::readers::fills::interface::Readers {
+{% for relation in captures.relation %}
+        {{ relation }}: relations::{{ relation }}::factory::new(
+            instruments.clone(),
+            compile_error!("TM: bind the selected {{ relation }} dependencies or omit this argument"),
+        ),
+{% endfor %}
+    }
+{% else %}
+    compile_error!("TM: bind the selected reader dependencies for this provider")
+{% endif %}
+}
 
 /// Bind the selected inputs once and construct a walk for each reader.
 fn build_walk<I, D>(
@@ -25,6 +47,7 @@ where
 {% endif %}            crate::domain::language::factory::new,
             crate::domain::syntax::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
         ),
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
@@ -90,6 +113,16 @@ use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::BoundWalkServicePort as _;
 
+/// Bind this provider's selected relation readers before constructing fills.
+pub(crate) fn build_readers<I>(
+    instruments: I,
+) -> impl crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort<I>
+where
+    I: ryo_language::Instruments,
+{
+    compile_error!("TM: bind the selected reader dependencies for this provider")
+}
+
 /// Bind the selected inputs once and construct a walk for each reader.
 fn build_walk<I, D>(
     instruments: I,
@@ -106,6 +139,7 @@ where
             crate::domain::language::factory::new,
             crate::domain::syntax::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
         ),
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
@@ -164,6 +198,16 @@ use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::BoundWalkServicePort as _;
 
+/// Bind this provider's selected relation readers before constructing fills.
+pub(crate) fn build_readers<I>(
+    instruments: I,
+) -> impl crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort<I>
+where
+    I: ryo_language::Instruments,
+{
+    compile_error!("TM: bind the selected reader dependencies for this provider")
+}
+
 /// Bind the selected inputs once and construct a walk for each reader.
 fn build_walk<I, D>(
     instruments: I,
@@ -180,6 +224,7 @@ where
             crate::domain::language::factory::new,
             crate::domain::syntax::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
         ),
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())

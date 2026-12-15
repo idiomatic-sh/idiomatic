@@ -590,6 +590,7 @@ where
             crate::domain::language::factory::new,
             crate::domain::syntax::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
         ),
     ));
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
@@ -679,7 +680,7 @@ where
 
 The shared `ryo_language::walk::interface::SyntaxServicePort` supplies the ordered vocabulary, encodes node IDs and reads kind names and borrowed token bytes. Pass borrowed `FileColumns` and the original source for a file. The encoder and instruments stay bound to the worker.
 
-The provider offers four constructors to the caller. Three objects reach the walk. The syntax service is a dependency of the readers that need it. Construct it once and give those readers to the fills factory. The typed tuple is private to the construction step.
+The provider offers the parser, language, syntax and fills constructors and the private `build_readers` function to the caller. Add each additional domain collaborator as a distinct `crate::domain::<concept>::factory::new` path. Never pass an already constructed service, a second parser or a callback in its place. Three objects reach the walk. The syntax service is a dependency of the readers that need it. Construct it once and give those readers to the fills factory. The typed tuple is private to the construction step.
 
 ```rust
 // Inside the caller's proposed bound selector.

@@ -1,3 +1,7 @@
+## 0.4.67
+
+Apply the worker and relation reader binding contract to each provider.
+
 ## 0.4.66
 
 Accept paired success and refusal checks through selected services and local payload views as evidence for the existing service contract.
