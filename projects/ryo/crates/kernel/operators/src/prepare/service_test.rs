@@ -20,11 +20,11 @@ use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
     operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
-    prepare::interface::PrepareServicePort as _, prepare::types::BoundObservationPlace,
-    prepare::types::BoundSource, prepare::types::FrontierPlace, prepare::types::Gate,
-    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
-    prepare::types::PreparedProgram, prepare::types::StepScope, prepare::types::SubjectScope,
-    run::types::NodeTable, test_worker,
+    prepare::interface::PrepareServicePort, prepare::types::BoundObservationPlace,
+    prepare::types::BoundSource, prepare::types::EmissionMode, prepare::types::FrontierPlace,
+    prepare::types::Gate, prepare::types::LogicalNode, prepare::types::PlanInput,
+    prepare::types::PlanInputList, prepare::types::PreparedProgram, prepare::types::StepScope,
+    prepare::types::SubjectScope, run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -460,4 +460,59 @@ fn preparation_installs_the_selected_prefix_compilers_output() {
         .prepare(&logical, &[73_u64.into()], &mut dictionary)
         .unwrap();
     assert_eq!(prepared.as_ref().prefix.fingerprint, PrefixFingerprint(991));
+}
+
+#[test]
+fn outputs_must_reference_an_existing_node() {
+    check(&super::factory::new(
+        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        ryo_symbols::factory::new(Off),
+        crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        Off,
+    ));
+}
+
+fn check(service: &impl PrepareServicePort) {
+    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut program = LogicalProgram::default();
+    assert_eq!(
+        service
+            .prepare(&program, &[], &mut dictionary)
+            .map(|value| value.0.emission),
+        Ok(EmissionMode::AdHoc)
+    );
+    builder.emit(&mut program, 0.into(), 0.into(), 0.into());
+    assert_eq!(
+        service
+            .prepare(&program, &[], &mut dictionary)
+            .map(|value| value.0.emission),
+        Err(OperatorFault::WrongOperation)
+    );
+    let source = PlanInput::Relation(0.into());
+    let inputs = [source];
+    let call = OperatorCall::Base(0.into());
+    builder.input(
+        &mut program,
+        source,
+        Shape::from(vec![ShapeColumn {
+            name: "id".to_owned().into(),
+            kind: CellKind::Node,
+        }]),
+    );
+    let _node = builder.node(
+        &mut program,
+        LogicalNode {
+            call: &call,
+            inputs: PlanInputList(&inputs),
+            scope: StepScope::PerFile,
+        },
+    );
+    assert_eq!(
+        service
+            .prepare(&program, &[], &mut dictionary)
+            .map(|value| value.0.emission),
+        Ok(EmissionMode::Declared)
+    );
 }

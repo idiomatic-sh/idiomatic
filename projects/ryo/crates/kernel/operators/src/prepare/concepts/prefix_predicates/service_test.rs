@@ -1,6 +1,6 @@
 //! Unit proofs for `prefix_predicates::service` compilation, kind extraction, and byte evaluation.
 #![cfg(test)]
-use super::interface::PrefixPredicatesServicePort as _;
+use super::interface::PrefixPredicatesServicePort;
 use super::service;
 use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome, Scalar};
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, KindConstraint, PrefixCompiler};
@@ -91,6 +91,15 @@ fn compiles_kind_and_text_predicates_and_evaluates_directly_on_bytes() {
 fn bind_kinds_refuses_empty_dispatch_and_false_residuals() {
     let kit = Recorder::default();
     let owner = super::factory::new(kit.clone());
+    check(&owner);
+    let recording = kit.snapshot().unwrap();
+    let point = &recording.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_predicates::service::bind_kinds"];
+    assert_eq!(point.calls, 3);
+    assert_eq!(point.outcomes["Declined"], 2);
+    assert_eq!(point.outcomes["Bound"], 1);
+}
+
+fn check(owner: &impl PrefixPredicatesServicePort) {
     let kind = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(7)));
     let kinds = [LiteralWord(7)];
     assert_eq!(owner.bind_kinds(&kind, &[]), Lowering::Declined);
@@ -102,9 +111,4 @@ fn bind_kinds_refuses_empty_dispatch_and_false_residuals() {
         owner.bind_kinds(&kind, &kinds),
         Lowering::Compiled(PrefixCondition::Always)
     );
-    let recording = kit.snapshot().unwrap();
-    let point = &recording.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_predicates::service::bind_kinds"];
-    assert_eq!(point.calls, 3);
-    assert_eq!(point.outcomes["Declined"], 2);
-    assert_eq!(point.outcomes["Bound"], 1);
 }

@@ -2,15 +2,16 @@
 use super::interface::LogicalProgramServicePort;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::{
-    BorrowedPlanLists, DeclaredInput, LogicalCapacity, LogicalNode, LogicalProgram,
-    OwnedDeclaredSource, OwnedLogicalGraph, OwnedLogicalProgram, OwnedPlanInput, PlanInput,
-    PlanInputList, RuleOutput, StepScope, SubjectScope,
+    BorrowedPlanLists, DeclaredInput, LogicalNode, LogicalProgram, OwnedDeclaredSource,
+    OwnedLogicalGraph, OwnedLogicalProgram, OwnedPlanInput, PlanInput, PlanInputList, RuleOutput,
+    StepScope, SubjectScope,
 };
 use crate::steps::types::PlanNodeId;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::Count;
+
+mod reservation;
 
 #[test]
 fn graph_mutations_and_reconstruction_match_the_declared_records() {
@@ -174,23 +175,4 @@ fn with_output<'a>(call: &'a OperatorCall, inputs: &'a [PlanInput<'a>]) -> Logic
         column: 2.into(),
     });
     graph
-}
-
-#[test]
-fn reservation_preallocates_each_column_without_registering_rows() {
-    let service = super::factory::new(Off);
-    let mut graph = LogicalProgram::default();
-    let expected = LogicalProgram::default();
-    let capacity = LogicalCapacity {
-        sources: Count::from(2_usize),
-        nodes: Count::from(4_usize),
-        emits: Count::from(3_usize),
-    };
-    assert_eq!(graph.as_ref().nodes.capacity(), 0);
-    service.reserve_logical(&mut graph, capacity);
-    assert!(graph.as_ref().nodes.capacity() >= 4);
-    assert!(graph.as_ref().subjects.capacity() >= 4);
-    assert!(graph.as_ref().emits.capacity() >= 3);
-    assert!(graph.as_ref().sources.capacity() >= 2);
-    assert_eq!(graph, expected);
 }

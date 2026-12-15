@@ -1,14 +1,14 @@
 //! Unit proofs for `prefix_fields::service` field algebra and `NO_FIELD` semantics.
 #![cfg(test)]
-use super::interface::PrefixFieldsServicePort as _;
+use super::interface::PrefixFieldsServicePort;
 use super::service;
 use super::service::{field_is_false, negate_field};
 use crate::compare::types::{Comparator, LiteralWord, Scalar};
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, PrefixColMap, RegState};
-use crate::prepare::concepts::prefix::types::NodeCheck;
 use crate::prepare::concepts::prefix::types::{
     FieldCondition, PrefixAtom, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
+use crate::prepare::concepts::prefix::types::{Lowering, NodeCheck};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -109,6 +109,15 @@ fn field_algebra_preserves_empty_and_disjunction_semantics() {
 fn bind_nodes_declines_an_impossible_field_kind_or_residual_without_partial_checks() {
     let kit = Recorder::default();
     let owner = super::factory::new(kit.clone());
+    check(&owner);
+    let snapshot = kit.snapshot().unwrap();
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_fields::service::bind_nodes"];
+    assert_eq!(point.calls, 4);
+    assert_eq!(point.outcomes["Declined"], 3);
+    assert_eq!(point.outcomes["Bound"], 1);
+}
+
+fn check(owner: &impl PrefixFieldsServicePort) {
     let kind = |word| CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(word)));
     let reg = |word| RegState {
         expr: kind(word),
@@ -134,19 +143,14 @@ fn bind_nodes_declines_an_impossible_field_kind_or_residual_without_partial_chec
             ..reg(4)
         },
     ] {
-        assert!(Option::<Vec<NodeCheck>>::from(owner.bind_nodes(&[reg(1), impossible])).is_none());
+        assert_eq!(owner.bind_nodes(&[reg(1), impossible]), Lowering::Declined);
     }
-    let checks = Option::<Vec<NodeCheck>>::from(owner.bind_nodes(&[reg(9), reg(1)])).unwrap();
+    let expected = [9, 1].map(|word| NodeCheck {
+        required_kinds: Box::new([LiteralWord(word)]),
+        ..service::always_node_check()
+    });
     assert_eq!(
-        checks
-            .into_iter()
-            .map(|check| check.required_kinds.into_vec())
-            .collect::<Vec<_>>(),
-        [vec![LiteralWord(9)], vec![LiteralWord(1)]]
+        owner.bind_nodes(&[reg(9), reg(1)]),
+        Lowering::Compiled(expected.to_vec())
     );
-    let snapshot = kit.snapshot().unwrap();
-    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_fields::service::bind_nodes"];
-    assert_eq!(point.calls, 4);
-    assert_eq!(point.outcomes["Declined"], 3);
-    assert_eq!(point.outcomes["Bound"], 1);
 }

@@ -1,6 +1,9 @@
 //! Unit proofs for `prepare::concepts::prefix_compilation::service` CSR compilation and deduplication.
 #![cfg(test)]
-use super::interface::PrefixCompilationServicePort as _;
+use super::interface::PrefixCompilationServicePort;
+use crate::compare::types::{
+    Comparator, ExpressionColumn, PlanConstant, PlanExpression, RowComparison,
+};
 use crate::compare::types::{LiteralWord, Scalar, SourceAlias};
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::collections::operators::select::types::{
@@ -9,15 +12,21 @@ use crate::operator_catalog::collections::operators::select::types::{
 use crate::operator_catalog::types::{OperatorCall, SelectArguments, UnionArguments};
 use crate::prepare::concepts::prefix::schema::Unions;
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, PrefixCompiler, StepResult};
+use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixAtom, PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId,
 };
-use crate::prepare::concepts::prefix_anchors::service as prefix_anchors;
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
+use crate::prepare::concepts::{
+    prefix_anchors, prefix_expand, prefix_fields, prefix_joins, prefix_patterns, prefix_predicates,
+    prefix_probes, prefix_semijoins,
+};
 use crate::prepare::types::{BoundGraph, FaultRisk, PlanInput};
+use crate::prepare::types::{PreparedProgram, TreeForm, TreeInput};
 use instrumentation::Off;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
@@ -64,7 +73,12 @@ fn csr_dispatch_indexes_each_matching_kind() {
     let kind_words = [CellWord::from(10_u64), CellWord::from(20_u64)];
     let mut offsets: Vec<PrefixDispatchOffset> = Vec::new();
     let mut entries: Vec<PrefixMatcherId> = Vec::new();
-    prefix_anchors::build_kind_dispatch(&matchers, &kind_words, &mut offsets, &mut entries);
+    prefix_anchors::service::build_kind_dispatch(
+        &matchers,
+        &kind_words,
+        &mut offsets,
+        &mut entries,
+    );
     assert_eq!(
         offsets,
         vec![
@@ -83,21 +97,30 @@ fn csr_dispatch_indexes_each_matching_kind() {
 fn distinct_projection_can_cross_a_fused_union_but_all_cannot() {
     let kit = Off;
     let words = ryo_symbols::factory::new(kit);
-    let compiler = crate::builder::prefix_compiler(words.clone(), kit);
+    let patterns = prefix_patterns::factory::new(kit, words.clone());
+    let anchors = prefix_anchors::factory::new(kit, prefix_fields::factory::new(kit));
+    let probes = prefix_probes::factory::new(kit);
+    let semijoins = prefix_semijoins::factory::new(kit, patterns.clone(), probes.clone());
+    let joins = prefix_joins::factory::new(kit, patterns.clone(), semijoins.clone());
+    let expand = prefix_expand::factory::new(
+        kit,
+        words,
+        prefix_predicates::factory::new(kit),
+        anchors.clone(),
+    );
+    check(&super::factory::new(
+        kit, patterns, anchors, probes, semijoins, joins, expand,
+    ));
+}
+
+fn check(compiler: &impl PrefixCompilationServicePort) {
+    let kit = Off;
+    let words = ryo_symbols::factory::new(kit);
     let shape = Shape::from(vec![ShapeColumn {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
     }]);
-    let args = SelectArguments {
-        sources: vec![SelectSource {
-            step: 0.into(),
-            alias: SourceAlias::Unwritten,
-        }],
-        columns: SelectedColumns::All,
-        condition: RowCondition::Every,
-        count: CountMark::Unmarked,
-        probe: ProbeMark::Unmarked,
-    };
+    let args = select_all();
     let work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
         words,
@@ -123,36 +146,126 @@ fn distinct_projection_can_cross_a_fused_union_but_all_cannot() {
     let bound = Index::index(work.plan.as_ref(), work.node);
     assert_eq!(bound.profile.subgraph_may_fault, FaultRisk::Clean);
     let branches = [17_u64, 19].map(|kind| {
-        let mut branch = prefix_fields::tree_source_chain(0.into(), &[], &shape).unwrap();
+        let mut branch = prefix_fields::service::tree_source_chain(0.into(), &[], &shape).unwrap();
         branch.regs[0].expr = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(kind)));
         branch
     });
+    let expected = StepResult::Union(branches.to_vec());
     let unions = [Some(Vec::from(branches))];
-    let attempt = |multiplicity| {
-        let selection = Selection {
-            admission: None,
-            candidates: Candidates::All,
-            values: vec![Scalar::Column(0.into(), 0.into(), CellKind::Node)],
-            condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
-            multiplicity,
-        };
-        let context = PairSelectCtx {
-            graph: work.plan.as_ref(),
-            bound,
-            selection: &selection,
-            args: &args,
-            chains: &[],
-        };
-        Option::from(compiler.compile_select_step(
+    let selection = |multiplicity| Selection {
+        admission: None,
+        candidates: Candidates::All,
+        values: vec![Scalar::Column(0.into(), 0.into(), CellKind::Node)],
+        condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
+        multiplicity,
+    };
+    let distinct = selection(Multiplicity::Distinct);
+    let all = selection(Multiplicity::All);
+    let context = PairSelectCtx {
+        graph: work.plan.as_ref(),
+        bound,
+        selection: &distinct,
+        args: &args,
+        chains: &[],
+    };
+    let mut state = PrefixCompiler::default();
+    assert_eq!(
+        compiler.compile_select_step(
             &context,
             Unions(&unions),
             &work.context.dictionary,
-            &mut PrefixCompiler::default(),
-        ))
+            &mut state
+        ),
+        Lowering::Compiled(expected)
+    );
+    let unfiltered = PairSelectCtx {
+        selection: &all,
+        ..context
     };
-    assert!(attempt(Multiplicity::All).is_none());
-    let Some(StepResult::Union(projected)) = attempt(Multiplicity::Distinct) else {
-        panic!("expected a fused distinct projection")
-    };
-    assert_eq!(projected.len(), 2_usize);
+    assert_eq!(
+        compiler.compile_select_step(
+            &unfiltered,
+            Unions(&unions),
+            &work.context.dictionary,
+            &mut state
+        ),
+        Lowering::Declined
+    );
+
+    let (plan, dictionary) = kind_filter(args);
+    let kinds = [CellWord::from(17_u64)];
+    let empty = Box::<[LiteralWord]>::default();
+    let snapshot = Box::<[LiteralWord]>::from([LiteralWord(17)]);
+    assert_eq!(
+        compiler
+            .compile_program(work.plan.as_ref(), &kinds, &work.context.dictionary)
+            .kind_words_snapshot,
+        empty
+    );
+    assert_eq!(
+        compiler
+            .compile_program(plan.as_ref(), &kinds, &dictionary)
+            .kind_words_snapshot,
+        snapshot
+    );
+}
+
+fn kind_filter(args: SelectArguments) -> (PreparedProgram, Dictionary) {
+    let tree = PlanInput::Tree(TreeInput {
+        relation: 0.into(),
+        catalog: Relation::SyntaxTree,
+        slot: 0.into(),
+        form: TreeForm::Elements,
+        columns: &[0.into(), 1.into()],
+    });
+    let tree_shape = Shape::from(vec![
+        ShapeColumn {
+            name: "id".to_owned().into(),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: "kind".to_owned().into(),
+            kind: CellKind::Symbol,
+        },
+    ]);
+    let condition = PlanExpression::Compare(RowComparison {
+        comparator: Comparator::Equal,
+        left: Box::new(PlanExpression::Column(ExpressionColumn {
+            alias: SourceAlias::Unwritten,
+            column: "kind".to_owned().into(),
+        })),
+        right: Box::new(PlanExpression::Literal(PlanConstant::Text(
+            "ident".to_owned().into(),
+        ))),
+    });
+    let filtered = OperatorCall::Select(SelectArguments {
+        condition: RowCondition::Tested(condition.into()),
+        ..args
+    });
+    let trees = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &[
+            (&OperatorCall::Base(0.into()), &[tree]),
+            (&filtered, &[PlanInput::Node(0.into())]),
+        ],
+        &[tree_shape],
+        Vec::new(),
+        Off,
+    )
+    .unwrap();
+    (trees.plan, trees.context.dictionary)
+}
+
+fn select_all() -> SelectArguments {
+    SelectArguments {
+        sources: vec![SelectSource {
+            step: 0.into(),
+            alias: SourceAlias::Unwritten,
+        }],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Every,
+        count: CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
+    }
 }

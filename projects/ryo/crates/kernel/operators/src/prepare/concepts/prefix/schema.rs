@@ -86,7 +86,7 @@ pub(crate) enum MatcherKey {
 }
 
 /// Compile-time state of one tree-position register inside a [`ChainState`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RegState {
     /// Accumulated kind/text/span-regex filter on this register.
     pub(crate) expr: CompiledExpr,
@@ -126,7 +126,7 @@ pub(crate) enum ChainLink {
 }
 
 /// Compile-time provenance accumulated along single-node and multi-hop syntax prefix DAGs.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChainState {
     /// Underlying `TreeForm::Elements` relation input, if any register came from `Elements`.
     pub(crate) elements_rel: Option<RelationInput>,
@@ -206,7 +206,7 @@ pub struct PrefixCompiler {
 }
 
 /// Result of compiling one `BoundNode` during prefix program construction.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum StepResult {
     /// Single tree-pattern or single-node chain.
     Single(Box<ChainState>),
@@ -215,7 +215,7 @@ pub enum StepResult {
 }
 
 /// Compiled [`TreePattern`] paired with output columns remapped to emitted hit slots `0..emit_regs.len()`.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct BuiltPattern {
     /// Canonical multi-hop tree pattern ready for deduplication.
     pub pattern: TreePattern,

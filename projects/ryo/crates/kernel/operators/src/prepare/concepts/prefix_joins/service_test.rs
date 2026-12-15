@@ -1,12 +1,22 @@
 //! Unit proofs for `prefix_joins::service` register unification and probed semijoin checks.
 #![cfg(test)]
+use super::interface::PrefixJoinsServicePort;
+use super::schema::PairSelectCtx;
+use crate::compare::types::{Comparator, Scalar};
+use crate::operands::types::SelectSource;
+use crate::operator_catalog::collections::operators::select::types::{
+    Candidates, Multiplicity, Selection,
+};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use crate::prepare::concepts::prefix::schema::PrefixCompiler;
 use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, CompiledExpr, RegState};
+use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_patterns::service::is_connected;
+use crate::prepare::concepts::{prefix_patterns, prefix_probes, prefix_semijoins};
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PreparedOverview;
 use crate::{
@@ -25,6 +35,7 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
+use std::ops::Index;
 
 #[test]
 fn connectivity_requires_link_between_all_registers() {
@@ -74,11 +85,11 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
     let alias = |name: &str| SourceAlias::Written(name.to_owned().into());
     let select = OperatorCall::Select(SelectArguments {
         sources: vec![
-            crate::operands::types::SelectSource {
+            SelectSource {
                 step: 0.into(),
                 alias: alias("l"),
             },
-            crate::operands::types::SelectSource {
+            SelectSource {
                 step: 1.into(),
                 alias: alias("r"),
             },
@@ -133,4 +144,89 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
     let point = &recording.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_joins::service::compile_select_pair"];
     assert_eq!(point.calls, 1);
     assert_eq!(point.outcomes["Declined"], 1);
+}
+
+#[test]
+fn pair_join_preserves_the_kept_identifier_only_for_matching_probes() {
+    let patterns = prefix_patterns::factory::new(Off, ryo_symbols::factory::new(Off));
+    let semijoins =
+        prefix_semijoins::factory::new(Off, patterns.clone(), prefix_probes::factory::new(Off));
+    check(&super::factory::new(Off, patterns, semijoins));
+}
+
+fn check(service: &impl PrefixJoinsServicePort) {
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "id".to_owned().into(),
+        kind: CellKind::Node,
+    }]);
+    let chain = prefix_fields::tree_source_chain(0.into(), &[], &shape).unwrap();
+    let source = PlanInput::Tree(TreeInput {
+        relation: 0.into(),
+        catalog: Relation::SyntaxTree,
+        slot: 0.into(),
+        form: TreeForm::Elements,
+        columns: &[],
+    });
+    let args = SelectArguments {
+        sources: vec![
+            SelectSource {
+                step: 0.into(),
+                alias: SourceAlias::Written("l".to_owned().into()),
+            },
+            SelectSource {
+                step: 1.into(),
+                alias: SourceAlias::Written("r".to_owned().into()),
+            },
+        ],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Every,
+        count: CountMark::Unmarked,
+        probe: ProbeMark::Probed(1.into()),
+    };
+    let work = crate::test_worker::restore(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &OperatorCall::Select(args.clone()),
+        [source, source],
+        &[shape],
+        Vec::new(),
+        Off,
+    )
+    .unwrap();
+    let bound = Index::index(work.plan.as_ref(), work.node);
+    let dictionary = &work.context.dictionary;
+    let id = |side: usize| Scalar::Column(side.into(), 0.into(), CellKind::Node);
+    let select = |condition| Selection {
+        admission: None,
+        candidates: Candidates::All,
+        values: vec![id(0)],
+        condition,
+        multiplicity: Multiplicity::All,
+    };
+    let matched = select(Scalar::Compare(
+        Comparator::Equal,
+        Box::new(id(0)),
+        Box::new(id(1)),
+    ));
+    let unrelated = select(Scalar::Value(CellKind::Flag, 1_u64.into()));
+    let mut compiler = PrefixCompiler::default();
+    let pair = PairSelectCtx {
+        graph: work.plan.as_ref(),
+        bound,
+        args: &args,
+        selection: &matched,
+        chains: &[],
+    };
+    assert_eq!(
+        service.compile_select_pair(&pair, dictionary, &mut compiler),
+        Lowering::Compiled(chain)
+    );
+    let cartesian = PairSelectCtx {
+        selection: &unrelated,
+        ..pair
+    };
+    assert_eq!(
+        service.compile_select_pair(&cartesian, dictionary, &mut compiler),
+        Lowering::Declined
+    );
 }

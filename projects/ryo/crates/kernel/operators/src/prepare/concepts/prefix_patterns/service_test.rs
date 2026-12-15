@@ -1,9 +1,16 @@
 //! Unit proofs for `prefix_patterns::service` edge chains, functional determination, and joins.
 #![cfg(test)]
-use super::interface::PrefixPatternsServicePort as _;
+use super::interface::PrefixPatternsServicePort;
+use super::schema::{Conjunct, PatternSelection, ResolvedInputChain};
 use super::service;
 use super::service::output_determines_all_regs;
+use crate::compare::types::Scalar;
+use crate::operator_catalog::collections::operators::select::types::{
+    Candidates, Multiplicity, Selection,
+};
 use crate::prepare::concepts::prefix::schema::Chains;
+use crate::prepare::concepts::prefix::schema::{PrefixColMap, PrefixCompiler};
+use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{PrefixOutCol, PrefixPhysicalCol, PrefixReg};
 use crate::{
     operator_catalog::types::OperatorCall, operator_catalog::types::UnionArguments,
@@ -12,6 +19,8 @@ use crate::{
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
@@ -73,22 +82,22 @@ fn edges_chain_maps_physical_columns_and_child_determines_parent() {
 fn resolve_pair_inputs_declines_either_non_tree_source_and_preserves_order() {
     let kit = Recorder::default();
     let owner = super::factory::new(kit.clone(), ryo_symbols::factory::new(kit.clone()));
-    let tree = |slot: u32| {
-        PlanInput::Tree(TreeInput {
-            relation: slot.into(),
-            catalog: Relation::SyntaxChild,
-            slot: usize::try_from(slot).unwrap().into(),
-            form: TreeForm::Edges,
-            columns: &[],
-        })
-    };
+    check(&owner);
+    let snapshot = kit.snapshot().unwrap();
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_patterns::service::resolve_pair_inputs"];
+    assert_eq!(point.calls, 3);
+    assert_eq!(point.outcomes["Declined"], 2);
+    assert_eq!(point.outcomes["Resolved"], 1);
+}
+
+fn check(owner: &impl PrefixPatternsServicePort) {
     let union = OperatorCall::Union(UnionArguments {
         left: 0.into(),
         right: 1.into(),
         extra: Vec::new(),
     });
-    let attempt = |inputs| {
-        let work = crate::test_worker::restore(
+    let restore = |inputs| {
+        crate::test_worker::restore(
             crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &union,
@@ -97,23 +106,104 @@ fn resolve_pair_inputs_declines_either_non_tree_source_and_preserves_order() {
             Vec::new(),
             Off,
         )
-        .unwrap();
-        Option::from(owner.resolve_pair_inputs(
-            work.plan.as_ref(),
-            Index::index(work.plan.as_ref(), work.node),
-            Chains(&[]),
-        ))
+        .unwrap()
     };
-    assert!(attempt([tree(0), PlanInput::Relation(1.into())]).is_none());
-    assert!(attempt([PlanInput::Relation(0.into()), tree(1)]).is_none());
-    let [left, right] = attempt([tree(0), tree(1)]).unwrap();
-    assert_eq!(left.chain.edges_rel, Some(0.into()));
-    assert_eq!(right.chain.edges_rel, Some(1.into()));
-    assert_eq!(left.is_direct, Presence::Present);
-    assert_eq!(right.is_direct, Presence::Present);
-    let snapshot = kit.snapshot().unwrap();
-    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_patterns::service::resolve_pair_inputs"];
-    assert_eq!(point.calls, 3);
-    assert_eq!(point.outcomes["Declined"], 2);
-    assert_eq!(point.outcomes["Resolved"], 1);
+    let missing_right = restore([tree(0), PlanInput::Relation(1.into())]);
+    let missing_left = restore([PlanInput::Relation(0.into()), tree(1)]);
+    let pair = restore([tree(0), tree(1)]);
+    let expected = [0_u32, 1].map(|slot| ResolvedInputChain {
+        chain: service::edges_source_chain(slot.into(), &[], &edges_shape()).unwrap(),
+        is_direct: Presence::Present,
+    });
+    assert_eq!(
+        owner.resolve_pair_inputs(
+            missing_right.plan.as_ref(),
+            Index::index(missing_right.plan.as_ref(), missing_right.node),
+            Chains(&[])
+        ),
+        Lowering::Declined
+    );
+    assert_eq!(
+        owner.resolve_pair_inputs(
+            missing_left.plan.as_ref(),
+            Index::index(missing_left.plan.as_ref(), missing_left.node),
+            Chains(&[])
+        ),
+        Lowering::Declined
+    );
+    assert_eq!(
+        owner.resolve_pair_inputs(
+            pair.plan.as_ref(),
+            Index::index(pair.plan.as_ref(), pair.node),
+            Chains(&[])
+        ),
+        Lowering::Compiled(expected)
+    );
+
+    let chain = service::edges_source_chain(0.into(), &[], &edges_shape()).unwrap();
+    let columns = PrefixColMap::Single(&chain.output_cols);
+    let mut compiler = PrefixCompiler::default();
+    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let holds = Scalar::Value(CellKind::Flag, 1_u64.into());
+    let fails = Scalar::Value(CellKind::Flag, 0_u64.into());
+    assert_eq!(
+        owner.apply_one_conjunct(
+            &mut chain.clone(),
+            Conjunct(&holds),
+            columns,
+            &dictionary,
+            &mut compiler
+        ),
+        Lowering::Compiled(())
+    );
+    assert_eq!(
+        owner.apply_one_conjunct(
+            &mut chain.clone(),
+            Conjunct(&fails),
+            columns,
+            &dictionary,
+            &mut compiler
+        ),
+        Lowering::Declined
+    );
+    let mut child = chain.clone();
+    child.output_cols = Box::new([PrefixOutCol::Tree(PrefixReg(1), PrefixPhysicalCol::Id)]);
+    assert_eq!(
+        owner.compile_multi_reg_select(
+            &chain,
+            PatternSelection(&select(0)),
+            &dictionary,
+            &mut compiler
+        ),
+        Lowering::Compiled(child)
+    );
+    assert_eq!(
+        owner.compile_multi_reg_select(
+            &chain,
+            PatternSelection(&select(1)),
+            &dictionary,
+            &mut compiler
+        ),
+        Lowering::Declined
+    );
+}
+
+fn tree(slot: u32) -> PlanInput<'static> {
+    PlanInput::Tree(TreeInput {
+        relation: slot.into(),
+        catalog: Relation::SyntaxChild,
+        slot: usize::try_from(slot).unwrap().into(),
+        form: TreeForm::Edges,
+        columns: &[],
+    })
+}
+
+fn select(source: usize) -> Selection {
+    Selection {
+        admission: None,
+        candidates: Candidates::All,
+        values: vec![Scalar::Column(source.into(), 1.into(), CellKind::Node)],
+        condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
+        multiplicity: Multiplicity::All,
+    }
 }

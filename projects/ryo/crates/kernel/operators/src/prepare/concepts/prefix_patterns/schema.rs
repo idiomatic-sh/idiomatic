@@ -6,7 +6,7 @@ use crate::steps::types::RelationInput;
 use ryo_tree::tree_read::types::Presence;
 
 /// Resolved input [`ChainState`] paired with whether it comes directly from a base tree relation.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct ResolvedInputChain {
     /// Compiled provenance chain for this input side.
     pub chain: ChainState,
