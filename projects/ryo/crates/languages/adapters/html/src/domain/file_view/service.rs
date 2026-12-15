@@ -54,7 +54,7 @@ impl<
         &self,
         tree: &'t FileTree<I>,
         at: Position,
-    ) -> impl Iterator<Item = Position> + use<'t, I, C> {
+    ) -> impl Iterator<Item = Position> + use<'t, I, C, D> {
         tree.children_of(at).iter().copied()
     }
 
