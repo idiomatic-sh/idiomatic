@@ -25,6 +25,7 @@ intermittent = 1
 unprepared = 1
 panics = 1
 reader-batch = 2
+selected-batch = 2
 miscounted-dispatch = 2
 nested-entry = 1
 miscounted-entry = 2
@@ -35,6 +36,7 @@ extra-calls = 1
 
 [components]
 reader-batch = "src/registration_test.rs"
+selected-batch = "src/registration_test.rs"
 miscounted-dispatch = "src/registration_test.rs"
 nested-entry = "src/registration_test.rs"
 miscounted-entry = "src/registration_test.rs"
@@ -107,6 +109,15 @@ point = "component.read"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "selected-batch"
+point = "component.read"
+calls = 2
+counts = {}
+
+[batch_clocks]
+selected-batch = "component.read"
+
 [expected_outputs]
 sample = ["ids", "spelling", "ordering"]
 "sample.outcomes" = ["completion"]
@@ -115,6 +126,7 @@ intermittent = ["completion"]
 unprepared = ["completion"]
 panics = ["completion"]
 reader-batch = ["batch"]
+selected-batch = ["batch"]
 miscounted-dispatch = ["dispatch"]
 nested-entry = ["nested"]
 miscounted-entry = ["entry"]
