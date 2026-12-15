@@ -1,0 +1,710 @@
+description = "Route the one production build through the shared compose function and the adjacent operation factory."
+why = "A second selector can replace caller choices or bypass substitution tests. Require exactly two crate-visible functions, build and compose, and keep pure helpers private. Build must return the result of compose(parts, super::factory::new) directly. Compose must return its supplied bind callback's result. The compiler checks resolved methods, aliases and macro expansion. Behavioral substitution tests still establish how the selected dependencies are used."
+query = '''
+param contracts: set<string>;
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let edges = select l.parent as parent, r.id as id, r.kind as kind, l.ordinal as pos from "syntax-child" as l join nodes as r on l.child = r.id;
+let files = select id, file, span from nodes where kind = "source-file";
+let functions = select id, file, name from "function";
+let direct = select l.id as id, r.file as file from edges as l join files as r on l.parent = r.id where l.kind = "fn";
+let visible = select l.id as id, l.file as file, l.name as name, r.text as vis from functions as l join "visibility" as r on l.id = r.declaration where r.text != "";
+let shared = select l.id as id, l.file as file, l.name as name from visible as l join direct as r on l.id = r.id where l.vis = "pub(crate)" and glob_any(l.name, "{build,compose}");
+let counts = group-count(from=shared, keys=["file","name"], count="total", distinct="id");
+let unique = select l.id as id, l.file as file, l.name as name from shared as l join counts as r on l.file = r.file and l.name = r.name where r.total = 1;
+let named = select file, id from functions where glob_any(name, "{build,build_*,compose}");
+let exposed = select file, id from visible;
+let reserved = union(left=named,right=exposed);
+let extra = antijoin(left=reserved,right=unique,left-on=["id"],right-on=["id"]);
+let returns = select id from nodes where kind = "ret-type";
+let ports = select id from "syntax-tree" where glob_any(text, "{*CommandServicePort,*EntryServicePort}");
+let operations = axis(from=returns, relation="syntax-child", direction=descendant, domain=ports);
+let producers = select l.parent as id from "syntax-child" as l join operations as r on l.child = r.id;
+let bindings = select l.id as id, l.file as file from functions as l join producers as r on l.id = r.id;
+let other-products = antijoin(left=bindings,right=unique,left-on=["id"],right-on=["id"]);
+
+let results = select l.id as id, r.id as ret from unique as l join edges as r on l.id = r.parent where l.name = "build" and r.kind = "ret-type";
+let handles = select l.id as id, r.id as ty from results as l join edges as r on l.ret = r.parent where r.kind = "impl-trait-type";
+let bounds = select l.id as id, r.id as list from handles as l join edges as r on l.ty = r.parent where r.kind = "type-bound-list";
+let traits = select l.id as id, r.id as bound from bounds as l join edges as r on l.list = r.parent where r.kind = "type-bound";
+let paths = select l.id as id, r.id as path from traits as l join edges as r on l.bound = r.parent where r.kind = "path-type";
+let paths-to-port = select l.id as id, r.id as path from paths as l join edges as r on l.path = r.parent where r.kind = "path";
+let segments = select l.id as id, r.id as segment from paths-to-port as l join edges as r on l.path = r.parent where r.kind = "path-segment";
+let tokens = select l.id as id, r.id as node from segments as l join edges as r on l.segment = r.parent where r.kind = "name-ref";
+let leaves = select l.id as id, r.child as token from tokens as l join "syntax-child" as r on l.node = r.parent;
+let candidates = select l.id as id, r.file as file, r.text as name from leaves as l join "syntax-tree" as r on l.token = r.id where glob_any(r.text, $contracts);
+let owners = capture(from=candidates,path="file",pattern="{*prefix}/resources/{resource}/{part}/composition.rs",captures=["prefix","resource","part"]);
+let handles-owned = select id from owners where name = concat(pascal(part),"CommandServicePort") or name = concat(pascal(part),"EntryServicePort");
+
+let bodies = select e.id as owner, b.id as id from unique as e join edges as b on e.id = b.parent where b.kind = "block-expr";
+let statements = select b.owner as owner, c.id as id from bodies as b join edges as c on b.id = c.parent where c.kind = "stmt-list";
+let tails = select b.owner as owner, c.id as id from statements as b join edges as c on b.id = c.parent where c.kind = "call-expr";
+let callees = select c.owner as owner, e.id as site from tails as c join edges as e on c.id = e.parent where e.kind = "path-expr";
+let calls = select c.owner as owner, c.site as site, s.target as target from callees as c join "static-call" as s on c.site = s.occurrence and c.owner = s.owner;
+let selector-sites = select u.id as id, u.file as file, c.site as site from unique as u join calls as c on u.id = c.owner where u.name = "build" and c.target = "compose";
+let selectors = select s.id as id, s.site as site, s.file as file from selector-sites as s join handles-owned as h on s.id = h.id;
+let binding-sites = select u.id as id, u.file as file from unique as u join calls as c on u.id = c.owner where u.name = "compose" and c.target = "bind";
+let params = select c.file as file, r.id as list from binding-sites as c join edges as r on c.id = r.parent where r.kind = "param-list";
+let parameters = select p.file as file, c.id as id, c.pos as pos from params as p join edges as c on p.list = c.parent where c.kind = "param";
+let size = group-count(from=parameters,keys=["file"],count="total",distinct="id");
+let pairs = select p.file as file, p.id as id, p.pos as pos from parameters as p join size as n on p.file = n.file where n.total = 2;
+let second = select r.file as file, r.id as id from pairs as l join pairs as r on l.file = r.file where l.pos < r.pos;
+let parameter-patterns = select c.file as file, r.id as id from second as c join edges as r on c.id = r.parent where r.kind = "ident-pat";
+let mutable = select l.parent as id from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where r.kind = "mut-kw";
+let immutable = antijoin(left=parameter-patterns,right=mutable,left-on=["id"],right-on=["id"]);
+let parameter-names = select p.file as file, n.id as id from immutable as p join edges as n on p.id = n.parent where n.kind = "name";
+let parameter-tokens = select l.file as file, r.child as id from parameter-names as l join "syntax-child" as r on l.id = r.parent;
+let composers = select p.file as file from parameter-tokens as p join "syntax-tree" as n on p.id = n.id where n.text = "bind";
+let args = select s.file as file, s.site as site, a.expression as expression, a.position as pos from selectors as s join "call-argument" as a on s.site = a.call;
+let arity = group-count(from=args,keys=["site"],count="total",distinct="pos");
+let callbacks = select a.file as file, a.expression as expression from args as a join arity as n on a.site = n.site where a.pos = 1 and n.total = 2;
+let supplied = select l.file as file, r.id as id from callbacks as l join edges as r on l.expression = r.parent where r.kind = "path";
+let factories = select occurrence as id, file from "reference" where target = "super::factory::new";
+let wired = select l.file as file, r.id as id from supplied as l join factories as r on l.id = r.id;
+let bypasses = antijoin(left=factories,right=wired,left-on=["id"],right-on=["id"]);
+let imports = select file from "static-import" where glob_any(target, "{super::factory,super::factory::new,super::factory::*,*::compose}") or glob_any(binding,"{compose,bind}");
+let uses = select occurrence as id, file from "reference" where glob_any(target,"{compose,*::compose}");
+let invocations = group-count(from=uses,keys=["file"],count="total",distinct="id");
+let isolated = select l.file as file from wired as l join invocations as r on l.file = r.file where r.total = 1;
+let route = select l.file as file from isolated as l join composers as r on l.file = r.file;
+let choices = select occurrence as id, file from "reference" where glob_any(target, "{factory::*,*::factory::*,*::adapters::*,*::use_case::*}");
+let builders = select id from selectors;
+let in-build = axis(from=builders,relation="syntax-child",direction=descendant,domain=choices);
+let foreign = antijoin(left=choices,right=in-build,left-on=["id"],right-on=["related"]);
+let exits = select id, file from nodes where kind = "return-expr";
+let closures = select id from nodes where kind = "closure-expr";
+let local-exits = axis(from=closures,relation="syntax-child",direction=descendant,domain=exits);
+let hazards = antijoin(left=exits,right=local-exits,left-on=["id"],right-on=["related"]);
+let patterns = select id, file from nodes where kind = "ident-pat";
+let shadows = select id from "syntax-tree" where glob_any(text, "{compose,bind}");
+let rebinding = axis(from=patterns,relation="syntax-child",direction=descendant,domain=shadows);
+let names = select l.id as id, r.file as file from rebinding as l join patterns as r on l.id = r.id;
+let bypass = axis(from=bodies,relation="syntax-child",direction=descendant,domain=hazards);
+let premature = select r.file as file from bypass as l join hazards as r on l.related = r.id;
+let substitutes = antijoin(left=names,right=immutable,left-on=["id"],right-on=["id"]);
+let hidden-inputs = axis(from=unique,relation="syntax-child",direction=descendant,domain=substitutes);
+let shadowed = select r.file as file from hidden-inputs as l join substitutes as r on l.related = r.id;
+let risks = union(left=premature,right=shadowed);
+let alternate = select file from extra;
+let unbound = select file from other-products;
+let diverted = select file from bypasses;
+let selected = select file from foreign;
+let extra-paths = union(left=alternate,right=unbound);
+let shortcuts = union(left=diverted,right=imports);
+let replacements = union(left=risks,right=selected);
+let hidden = union(left=shortcuts,right=replacements);
+let blocked = union(left=extra-paths,right=hidden);
+let valid = antijoin(left=route,right=blocked,left-on=["file"],right-on=["file"]);
+let failures = antijoin(left=files,right=valid,left-on=["file"],right-on=["file"]);
+emit failures subject "file" key("span");
+'''
+
+[params.contracts]
+type = "set<string>"
+description = "Opaque contracts for this edge role."
+
+[diagnostic]
+primary = "span"
+message = "Keep one production build and one shared compose in this operation."
+help = "Return compose(parts, super::factory::new) from build and the supplied bind result from compose. Keep helpers private and pass them every dependency."
+
+[given]
+params = { contracts = ["*CommandServicePort", "*EntryServicePort"] }
+include = ["src/**/composition.rs"]
+
+[[scenarios]]
+id = "configured"
+scenario = "A private helper forwards the selected dependency into the single production call."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "entry"
+scenario = "The SDK factory can also receive parts assembled inside build."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunEntryServicePort {
+    let parts = Parts { operation: prepare(op) };
+    compose(parts, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "parallel"
+scenario = "A second production selector cannot hide under a builder prefix."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+fn build_other() -> Native { foreign::factory::new() }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "renamed"
+scenario = "A renamed crate-visible helper is still a second entry."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+pub(crate) fn other() -> Native { Native }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "public"
+scenario = "A public builder escapes the crate."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "renamed-producer"
+scenario = "A private helper cannot substitute a second operation."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+fn other() -> impl RunCommandServicePort { other::factory::new() }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "associated"
+scenario = "An associated builder cannot select the operation instead."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+impl Choice { fn build(&self) -> Native { other::factory::new() } }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "nested"
+scenario = "A nested builder cannot select concrete dependencies."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+mod nested { fn build() -> Native { other::factory::new() } }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "absent"
+scenario = "A compose function alone supplies no production path."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "missing-compose"
+scenario = "The local shared function must be present."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "wrong"
+scenario = "The operation must be bound by the adjacent factory."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, other::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "direct"
+scenario = "A direct factory call bypasses the shared composition."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    super::factory::new(op)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "alias"
+scenario = "Aliasing the adjacent constructor creates a second route."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+use super::factory::new as bind;
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "discarded"
+scenario = "A discarded shared result followed by another result is not the production path."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new);
+    other::factory::new(op)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "shadow"
+scenario = "A locally rebound compose cannot replace the shared function."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    let compose = other::compose;
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "early"
+scenario = "An early operation return can bypass a valid final expression."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    if op.skip() { return other::factory::new(op); }
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "extra"
+scenario = "Calling the constructor again is not part of the shared path."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    let extra = super::factory::new(op);
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "duplicate"
+scenario = "Even a second correct builder creates a second production route."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "unrelated"
+scenario = "A second shared function can obscure the actual substitution."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+fn compose() {}
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "aliased-helper"
+scenario = "A receiver cannot select the production dependency for compose."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+impl Choice { fn select(&self) -> Native { other::factory::new() } }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "alias-shadow"
+scenario = "A local import must not disguise a different compose call."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    use other::select as compose;
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "hidden-bind"
+scenario = "The final bind call must invoke the supplied second parameter."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, supplied: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+fn bind(x: X) -> Y { other(x) }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "wrong-bind-position"
+scenario = "The operation constructor is the second parameter, after the parts."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(bind: impl FnOnce(U) -> T, parts: Parts<U>) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "discarded-bind"
+scenario = "Compose must return the supplied constructor result."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation); other()
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "shadow-bind"
+scenario = "A replacement for the injected constructor is invalid."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    let bind = other;
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "double-compose"
+scenario = "A second compose can install different collaborators."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    let extra = compose(op, other);
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "other-route"
+scenario = "A hidden function cannot offer alternative operation assembly."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+fn choose() -> Handle { compose(parts, other) }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "public-assoc"
+scenario = "An associated public function provides another way to construct the operation."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+impl Inputs { pub(super) fn other() -> Handle { choose() } }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "public-helper"
+scenario = "Caller-visible helpers create another entry into dependency selection."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+pub(super) fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "not-operation"
+scenario = "Build must return an operation contract, not untyped output."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> Handle {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "wrong-operation"
+scenario = "The declared operation belongs to the resource part."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl PrintCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "nested-show"
+scenario = "Another qualified path to the operation cannot create a second selection."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+fn inner() -> Handle { self::compose(parts, choose) }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "closure-factory"
+scenario = "A wrapper cannot substitute its own choices before invoking the component constructor."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(Parts { operation: prepare(op) }, |x| super::factory::new(x))
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "other-callback"
+scenario = "The callback must be passed directly to compose in the second slot."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    compose(super::factory::new, prepare(op))
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = [
+  { path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "supplied-constructor"
+scenario = "Build may supply a request-scoped dependency constructor while private functions process pure values."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose<U, T>(parts: Parts<U>, bind: impl FnOnce(U) -> T) -> T {
+    bind(parts.operation)
+}
+pub(crate) fn build(op: impl RunUseCase) -> impl RunCommandServicePort {
+    let open = |n| { if n == 0 { return None; } Some(backend::factory::new(n)) };
+    compose(Parts { operation: prepare(op), open }, super::factory::new)
+}
+fn prepare<U>(supplied: U) -> U { supplied }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "reassigned-constructor"
+scenario = "Compose cannot replace the supplied callback by mutating its binding."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose(parts: Parts, mut bind: fn(Input) -> Run) -> Run {
+    bind = alternate;
+    bind(parts.input)
+}
+pub(crate) fn build(input: Input) -> impl RunCommandServicePort {
+    compose(Parts { input }, super::factory::new)
+}
+'''
+then.findings = [{ path = "src/resources/query/run/composition.rs", line = 1 }]
+
+[[scenarios]]
+id = "shadowed-selector-argument"
+scenario = "A build input cannot shadow the shared compose function."
+given.files.'src/resources/query/run/composition.rs' = '''
+pub(crate) fn compose(parts: Parts, bind: fn(Input) -> Run) -> Run {
+    bind(parts.input)
+}
+pub(crate) fn build(compose: Alternate, input: Input) -> impl RunCommandServicePort {
+    compose(Parts { input }, super::factory::new)
+}
+'''
+then.findings = [{ path = "src/resources/query/run/composition.rs", line = 1 }]
