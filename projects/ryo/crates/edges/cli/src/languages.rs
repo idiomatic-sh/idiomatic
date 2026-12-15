@@ -66,7 +66,10 @@ where
     /// # Errors
     ///
     /// Returns [`FixedNamesError`] if any linked language declares invalid fixed vocabulary names.
-    pub(crate) fn connect(self) -> Result<Registered<I, impl ryo_language::Dictionaries<Instruments = I>>, FixedNamesError> {
+    pub(crate) fn connect(
+        self,
+    ) -> Result<Registered<I, impl ryo_language::Dictionaries<Instruments = I>>, FixedNamesError>
+    {
         let dictionaries = ryo_symbols::factory::new(self.kit.clone());
         let mut registrar = OrdinaryRegistration(ryo_language::SymbolTableService);
         let connections = Vec::from([
