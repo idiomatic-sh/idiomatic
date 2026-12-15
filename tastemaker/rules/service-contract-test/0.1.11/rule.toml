@@ -773,13 +773,13 @@ let opaque-methods = select id from opaque-returns;
 let plain-data = antijoin(left=comparable,right=opaque-methods,left-on=["id"],right-on=["id"]);
 let projections-and-readers = union(left=projected,right=reader-results);
 let field-results = select d.id as id,d.file as file from plain-data as d join projections-and-readers as p on d.site=p.site;
-let iterators = select b.id as id from port-bounds as b join types as t on b.bound=t.owner where glob_any(t.target,"{Iterator,std::iter::Iterator,core::iter::Iterator}");
+let iterators = select b.id as id from port-bounds as b join types as t on b.bound=t.owner where glob_any(t.target,"{Iterator,std::iter::Iterator,core::iter::Iterator,ExactSizeIterator,std::iter::ExactSizeIterator,core::iter::ExactSizeIterator}");
 let implicit-streams = select a.id as id,a.file as file,a.site as site from comparable as a join iterators as i on a.id=i.id;
 let shadow-types = select id,file from nodes where glob_any(kind,"{trait,type-alias,struct,enum,union,type-param}");
 let shadow-names = select s.file as file,e.id as id from shadow-types as s join edges as e on s.id=e.parent where e.kind="name";
 let shadow-ids = axis(from=shadow-names,relation="syntax-child",direction=descendant,domain=words);
-let type-shadows = select s.file as file from shadow-ids as s join words as w on s.related=w.id where glob_any(w.text,"{Vec,Iterator}");
-let import-shadows = select file from imports where binding="Vec" and not glob_any(target,"{std,alloc}::vec::Vec") or binding="Iterator" and not glob_any(target,"{std,core}::iter::Iterator");
+let type-shadows = select s.file as file from shadow-ids as s join words as w on s.related=w.id where glob_any(w.text,"{Vec,Iterator,ExactSizeIterator}");
+let import-shadows = select file from imports where binding="Vec" and not glob_any(target,"{std,alloc}::vec::Vec") or binding="Iterator" and not glob_any(target,"{std,core}::iter::Iterator") or binding="ExactSizeIterator" and not glob_any(target,"{std,core}::iter::ExactSizeIterator");
 let shadow-files = union(left=type-shadows,right=import-shadows);
 let iterator-impl-heads = select t.owner as id,t.file as path,t.pos as pos from types as t where glob_any(t.target,"{Iterator,std::iter::Iterator,core::iter::Iterator}");
 let active-iterator-heads = antijoin(left=iterator-impl-heads,right=gates,left-on=["id"],right-on=["id"]);
@@ -6326,6 +6326,92 @@ given.files.'src/reader/service_test.rs' = '''
 fn check(reader: &impl ReaderServicePort) {
     assert_eq!(reader.read(5), Ok(6));
     assert_eq!(reader.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = [{path = "src/read/service.rs"}]
+
+[[scenarios]]
+id = "exact-stream"
+scenario = "The prelude exact-size stream is collected and checked in order."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn entries(&self) -> impl ExactSizeIterator<Item = u32> { 1..3 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.entries().collect::<Vec<_>>(), [1, 2]);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "core-exact-stream"
+scenario = "The standard core path provides an exact-size stream."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn entries(&self) -> impl core::iter::ExactSizeIterator<Item = u32> { 1..3 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.entries().collect::<Vec<_>>(), [1, 2]);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "std-exact-stream"
+scenario = "The standard library path provides an exact-size stream."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn entries(&self) -> impl std::iter::ExactSizeIterator<Item = u32> { 1..3 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.entries().collect::<Vec<_>>(), [1, 2]);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "shadow-exact-stream"
+scenario = "A local trait with the prelude name cannot certify a standard stream."
+given.files.'src/read/service.rs' = '''
+trait ExactSizeIterator {}
+impl ReadServicePort for ReadService { fn entries(&self) -> impl ExactSizeIterator<Item = u32> { 1..3 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.entries().collect::<Vec<_>>(), [1, 2]);
+}
+'''
+then.findings = [{path = "src/read/service.rs"}]
+
+[[scenarios]]
+id = "imported-exact-stream"
+scenario = "A foreign import with the prelude name cannot certify a standard stream."
+given.files.'src/read/service.rs' = '''
+use unrelated::ExactSizeIterator;
+impl ReadServicePort for ReadService { fn entries(&self) -> impl ExactSizeIterator<Item = u32> { 1..3 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.entries().collect::<Vec<_>>(), [1, 2]);
+}
+'''
+then.findings = [{path = "src/read/service.rs"}]
+
+[[scenarios]]
+id = "partial-exact-stream"
+scenario = "The number of elements alone cannot prove the contents."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn entries(&self) -> impl ExactSizeIterator<Item = u32> { 1..3 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.entries().len(), 2);
 }
 '''
 then.findings = [{path = "src/read/service.rs"}]
