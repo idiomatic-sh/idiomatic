@@ -1,8 +1,6 @@
 //! Check the compiled selection and interpreter on every historical globbing input.
-use super::interface::GlobMatchingServicePort as _;
-use super::service::holds;
+use super::interface::GlobMatchingServicePort;
 use crate::PredicateOutcome;
-use crate::compare::concepts::glob_pattern::service::matches;
 use crate::compare::concepts::glob_pattern::types::{GlobMatch, GlobText, Subject};
 /// Original labels, subjects, patterns and expected verdicts.
 const CASES: &[(&str, &str, &str, PredicateOutcome)] = &[
@@ -177,14 +175,15 @@ const CASES: &[(&str, &str, &str, PredicateOutcome)] = &[
 ];
 #[test]
 fn domain_globbing_service_test_rows() {
-    let functions = crate::compare::service::ScalarFunctions::new(
-        crate::FunctionItems::all(),
-        instrumentation::Off,
+    let kit = instrumentation::recording::Recorder::default();
+    let functions = super::factory::new(
+        &kit,
+        crate::compare::concepts::glob_pattern::factory::new(&kit),
     );
     for &(label, left, right, expected) in CASES {
         let bound = functions.compile_globs([GlobText(right)]);
-        let interpreted = matches(GlobText(right), Subject(left)) == GlobMatch::Matches;
-        let actual = holds(&bound, left.as_bytes().into()) == PredicateOutcome::Holds;
+        let interpreted = GlobText(right).matches(Subject(left)) == GlobMatch::Matches;
+        let actual = bound.holds(left.as_bytes().into()) == PredicateOutcome::Holds;
         assert_eq!(interpreted, actual, "{label}");
         let actual = if actual {
             PredicateOutcome::Holds
@@ -201,19 +200,20 @@ fn domain_globbing_service_test_rows() {
 }
 #[test]
 fn deep_braces_and_empty_sets_preserve_fallbacks() {
-    let functions = crate::compare::service::ScalarFunctions::new(
-        crate::FunctionItems::all(),
-        instrumentation::Off,
+    let kit = instrumentation::recording::Recorder::default();
+    let functions = super::factory::new(
+        &kit,
+        crate::compare::concepts::glob_pattern::factory::new(&kit),
     );
     let nested = format!("{}a{}", "{".repeat(300), "}".repeat(300));
     let compiled = functions.compile_globs([GlobText(nested.as_str())]);
     assert!(!compiled.interpreted.is_empty());
     assert_eq!(
-        holds(&compiled, b"a".as_slice().into()),
+        compiled.holds(b"a".as_slice().into()),
         PredicateOutcome::Holds
     );
     assert_eq!(
-        holds(&functions.compile_globs([]), b"a".as_slice().into()),
+        functions.compile_globs([]).holds(b"a".as_slice().into()),
         PredicateOutcome::Fails
     );
 }
@@ -246,4 +246,39 @@ fn compile_globs_records_how_alternatives_were_bound_and_keeps_unicode_matches()
     for outcome in ["Empty", "Compiled", "Interpreted", "Mixed"] {
         assert_eq!(point.outcomes[outcome], 1);
     }
+}
+
+#[test]
+fn compiled_glob_contract() {
+    let kit = instrumentation::recording::Recorder::default();
+    check(&super::factory::new(
+        &kit,
+        crate::compare::concepts::glob_pattern::factory::new(&kit),
+    ));
+}
+
+fn check(service: &impl GlobMatchingServicePort) {
+    let patterns = [GlobText("*.rs"), GlobText("a?c")];
+    assert_eq!(service.compile_globs(patterns).interpreted.len(), 1);
+    assert_eq!(service.compile_globs(patterns).compiled.len(), 1);
+    let expected = PredicateOutcome::Holds;
+    assert_eq!(
+        service
+            .compile_globs(patterns)
+            .holds(b"main.rs".as_slice().into()),
+        expected
+    );
+    assert_eq!(
+        service
+            .compile_globs(patterns)
+            .holds("aéc".as_bytes().into()),
+        expected
+    );
+    let rejected = PredicateOutcome::Fails;
+    assert_eq!(
+        service
+            .compile_globs(patterns)
+            .holds(b"main.go".as_slice().into()),
+        rejected
+    );
 }

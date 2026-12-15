@@ -281,11 +281,12 @@ fn brace_close(pattern: GlobText<'_>, open: GlobIndex) -> Option<GlobIndex> {
     None
 }
 
-/// Whether any alternative of the group `inside`, split at the commas that are not in a nested group or a class, matches by
-/// `holds`.
+/// Try each alternative outside nested braces or character classes.
 fn any_alternative(
     inside: GlobText<'_>,
-    mut holds: impl FnMut(GlobPiece<'_>) -> GlobMatch,
+    before: GlobPiece<'_>,
+    after: GlobPiece<'_>,
+    subject: Subject<'_>,
 ) -> GlobMatch {
     let text = inside.0;
     let bytes = text.as_bytes();
@@ -297,7 +298,7 @@ fn any_alternative(
             b'\\' => index += 1,
             b',' if depth == 0 => {
                 let piece = GlobPiece(text.get(start..index).unwrap_or_default());
-                if holds(piece) == GlobMatch::Matches {
+                if match_alternative(before, piece, after, subject) == GlobMatch::Matches {
                     return GlobMatch::Matches;
                 }
                 start = index + 1;
@@ -311,44 +312,62 @@ fn any_alternative(
         }
         index += 1;
     }
-    holds(GlobPiece(text.get(start..).unwrap_or_default()))
+    match_alternative(
+        before,
+        GlobPiece(text.get(start..).unwrap_or_default()),
+        after,
+        subject,
+    )
 }
 
-/// Whether the glob `pattern` matches all of `text`: `{a,b}` is one of its alternatives, and groups may follow one another or nest.
-#[must_use = "the verdict determines whether the glob selected the subject"]
-pub(crate) fn matches(pattern: GlobText<'_>, text: Subject<'_>) -> GlobMatch {
-    let Some((open, close)) =
-        brace_open(pattern).and_then(|open| brace_close(pattern, open).map(|close| (open, close)))
-    else {
-        return matches_plain(
-            Alternated {
-                before: GlobPiece(pattern.0),
-                alternative: GlobPiece::default(),
-                after: GlobPiece::default(),
-            },
-            text,
-        );
-    };
-    let glob = pattern.0;
-    // The braces are ASCII, so the places beside them are the boundaries of characters.
-    let before = glob.get(..open.0).unwrap_or_default();
-    let after = glob.get(close.0 + 1..).unwrap_or_default();
-    let inside = glob.get(open.0 + 1..close.0).unwrap_or_default();
-    any_alternative(GlobText(inside), |alternative| {
-        // The common case, one group of plain alternatives, is matched in place; any other is expanded one group at a time.
-        if brace_open(GlobText(alternative.0)).is_none() && brace_open(GlobText(after)).is_none() {
-            matches_plain(
+impl GlobText<'_> {
+    /// Whether the glob `pattern` matches all of `text`: `{a,b}` is one of its alternatives, and groups may follow one another or nest.
+    #[must_use = "the verdict determines whether the glob selected the subject"]
+    pub(crate) fn matches(self, text: Subject<'_>) -> GlobMatch {
+        let pattern = self;
+        let Some((open, close)) = brace_open(pattern)
+            .and_then(|open| brace_close(pattern, open).map(|close| (open, close)))
+        else {
+            return matches_plain(
                 Alternated {
-                    before: GlobPiece(before),
-                    alternative,
-                    after: GlobPiece(after),
+                    before: GlobPiece(pattern.0),
+                    alternative: GlobPiece::default(),
+                    after: GlobPiece::default(),
                 },
                 text,
-            )
-        } else {
-            matches(GlobText(&format!("{before}{}{after}", alternative.0)), text)
-        }
-    })
+            );
+        };
+        let glob = pattern.0;
+        // The braces are ASCII, so the places beside them are the boundaries of characters.
+        let before = glob.get(..open.0).unwrap_or_default();
+        let after = glob.get(close.0 + 1..).unwrap_or_default();
+        let inside = glob.get(open.0 + 1..close.0).unwrap_or_default();
+        any_alternative(GlobText(inside), GlobPiece(before), GlobPiece(after), text)
+    }
+}
+
+/// Test one alternative in place unless it contains another group.
+fn match_alternative(
+    before: GlobPiece<'_>,
+    alternative: GlobPiece<'_>,
+    after: GlobPiece<'_>,
+    text: Subject<'_>,
+) -> GlobMatch {
+    let before = before.0;
+    let after = after.0;
+    // The common case, one group of plain alternatives, is matched in place; any other is expanded one group at a time.
+    if brace_open(GlobText(alternative.0)).is_none() && brace_open(GlobText(after)).is_none() {
+        matches_plain(
+            Alternated {
+                before: GlobPiece(before),
+                alternative,
+                after: GlobPiece(after),
+            },
+            text,
+        )
+    } else {
+        GlobText(&format!("{before}{}{after}", alternative.0)).matches(text)
+    }
 }
 
 /// Longest mandatory byte range available for rejecting an interpreted pattern.
@@ -385,12 +404,25 @@ fn required_literal(pattern: GlobText<'_>) -> std::ops::Range<GlobIndex> {
     GlobIndex(longest.start)..GlobIndex(longest.end)
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::GlobPatternServicePort for Owner
-{
+use super::interface::GlobPatternServicePort;
+use instrumentation::Instruments;
+
+/// Bind the worker's observer to glob preparation.
+pub(super) struct GlobPatternService<'a, I> {
+    /// Worker-selected operation recorder.
+    kit: &'a I,
+}
+
+impl<'a, I: Instruments> GlobPatternService<'a, I> {
+    /// Keep the selected collaborators for the lifetime of this compiler.
+    pub(super) const fn new(kit: &'a I) -> Self {
+        Self { kit }
+    }
+}
+
+impl<I: Instruments> GlobPatternServicePort for GlobPatternService<'_, I> {
     fn prepare_pattern(&self, pattern: GlobText<'_>) -> OwnedGlobText {
-        use instrumentation::Instruments as _;
-        let kit = self.operation_observer();
+        let kit = self.kit;
         let point = concat!(module_path!(), stringify!(::prepare_pattern)).into();
         let start = kit.enter(point);
         let required = required_literal(pattern);

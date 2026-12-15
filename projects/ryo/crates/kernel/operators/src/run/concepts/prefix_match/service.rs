@@ -289,7 +289,7 @@ pub(crate) fn eval_predicate(pred: &BytePredicate, text: TextBytes<'_>) -> Predi
         BytePredicate::EndsWith(suffix) => bytes.ends_with(suffix.0.as_ref()),
         BytePredicate::Regex(regex) => regex.is_match(bytes),
         BytePredicate::Glob(program) => {
-            return crate::compare::concepts::glob_matching::service::holds(program, text);
+            return program.holds(text);
         }
     };
     if matched {

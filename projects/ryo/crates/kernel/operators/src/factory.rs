@@ -37,3 +37,17 @@ where
     };
     crate::worker::factory::new(recorder, codec, prefix)
 }
+
+use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
+use crate::compare::concepts::{glob_matching, glob_pattern};
+use crate::compare::service::ScalarFunctions;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+
+impl<I: Instruments, Fns> ScalarFunctions<I, Fns> {
+    /// Borrow this worker's observer for both glob compilation stages.
+    pub(crate) fn glob_compiler(&self) -> impl GlobMatchingServicePort {
+        let kit = self.operation_observer();
+        let patterns = glob_pattern::factory::new(kit);
+        glob_matching::factory::new(kit, patterns)
+    }
+}

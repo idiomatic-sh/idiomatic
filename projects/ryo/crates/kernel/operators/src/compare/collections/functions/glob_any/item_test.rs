@@ -234,7 +234,13 @@ fn domain_comparing_collections_comparisons_glob_item_test_rows() {
 fn function_contract() {
     let kit = instrumentation::recording::Recorder::default();
     crate::cases::check_function(
-        &super::factory::new(kit.clone()),
+        &super::factory::new(
+            kit.clone(),
+            crate::compare::concepts::glob_matching::factory::new(
+                &kit,
+                crate::compare::concepts::glob_pattern::factory::new(&kit),
+            ),
+        ),
         &kit,
         crate::Function::GlobAny,
         &crate::cases::ScalarCase::Predicate {
@@ -268,4 +274,56 @@ fn bound_glob_reuses_unicode_classes_across_subjects() {
             "{subject:?}"
         );
     }
+}
+
+#[test]
+fn the_selected_compiler_receives_the_complete_alternative_list() {
+    use super::super::interface::{
+        FunctionInput, FunctionResult, FunctionsItem as _, PredicateInput,
+    };
+    use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
+    use crate::compare::concepts::glob_pattern::types::{GlobText, TextGlobProgram};
+    use crate::compare::types::LiteralText;
+
+    struct Replacement;
+    impl GlobMatchingServicePort for Replacement {
+        fn compile_globs<'a>(
+            &self,
+            patterns: impl IntoIterator<Item = GlobText<'a>>,
+        ) -> TextGlobProgram {
+            assert_eq!(
+                patterns
+                    .into_iter()
+                    .map(|pattern| pattern.0)
+                    .collect::<Vec<_>>(),
+                ["a?c", "*.rs"]
+            );
+            TextGlobProgram {
+                compiled: regex::bytes::RegexSet::new(["^substituted$"]).expect("literal pattern"),
+                interpreted: std::sync::Arc::from([]),
+            }
+        }
+    }
+    let item = super::factory::new(instrumentation::recording::Recorder::default(), Replacement);
+    let alternatives = ["a?c", "*.rs"].map(|text| LiteralText::from(String::from(text)));
+    let FunctionResult::Bound(bound) = item
+        .apply(FunctionInput::Bind(PredicateInput::Alternatives(
+            &alternatives,
+        )))
+        .expect("valid glob list")
+    else {
+        panic!("binding must produce a predicate");
+    };
+    assert_eq!(
+        holds(&bound, b"substituted".as_slice().into()),
+        PredicateOutcome::Holds
+    );
+    assert_eq!(
+        holds(&bound, b"abc".as_slice().into()),
+        PredicateOutcome::Fails
+    );
+    assert_eq!(
+        holds(&bound, b"lib.rs".as_slice().into()),
+        PredicateOutcome::Fails
+    );
 }

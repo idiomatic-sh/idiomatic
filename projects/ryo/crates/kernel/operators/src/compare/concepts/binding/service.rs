@@ -753,9 +753,12 @@ impl<I: instrumentation::Instruments, Words: ryo_symbols::intern::interface::Int
             && let [left, PlanExpression::List(items)] = &*expression.arguments
         {
             let patterns = glob_patterns(items)?;
-            let program = self.functions.compile_globs(patterns.iter().map(|pattern| {
-                crate::compare::concepts::glob_pattern::types::GlobText(pattern.as_ref())
-            }));
+            let program = self
+                .functions
+                .glob_compiler()
+                .compile_globs(patterns.iter().map(|pattern| {
+                    crate::compare::concepts::glob_pattern::types::GlobText(pattern.as_ref())
+                }));
             Ok(Scalar::Test(
                 BoundComparison::from(BoundPredicate::Globs(program)),
                 Box::new(self.bind_pure(left, shapes, aliases.clone(), symbols, admission)?),

@@ -60,9 +60,17 @@ fn domain_comparing_collections_comparisons_numeric_item_test_rows() {
 
 #[test]
 fn function_contract() {
+    use super::super::interface::{FunctionInput, FunctionsItem as _};
     let kit = instrumentation::recording::Recorder::default();
+    let item = super::factory::new(kit.clone());
+    let mut output = crate::compare::types::MadeText(b"unchanged".to_vec());
+    assert!(matches!(
+        item.apply(FunctionInput::Write(&[], &mut output)),
+        Err(crate::operator_catalog::errors::OperatorFault::WrongBinding)
+    ));
+    assert_eq!(output.0, b"unchanged");
     crate::cases::check_function(
-        &super::factory::new(kit.clone()),
+        &item,
         &kit,
         Function::IntegerSuccessor,
         &crate::cases::ScalarCase::Predicate {

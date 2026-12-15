@@ -1,6 +1,4 @@
 //! Compile eligible text globs into one regex set and retain the interpreter for the rest.
-use crate::compare::concepts::glob_pattern::interface::GlobPatternServicePort as _;
-use crate::compare::concepts::glob_pattern::service::matches;
 use crate::compare::concepts::glob_pattern::types::{
     GlobMatch, GlobRegex, GlobText, Subject, TextGlobProgram,
 };
@@ -64,15 +62,33 @@ fn translate(pattern: GlobText<'_>) -> Option<GlobRegex> {
     (depth == 0).then_some(GlobRegex(expression))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::GlobMatchingServicePort for Owner
+use super::interface::GlobMatchingServicePort;
+use crate::compare::concepts::glob_pattern::interface::GlobPatternServicePort;
+use instrumentation::Instruments;
+
+/// Bind the worker's observer to glob preparation.
+pub(super) struct GlobMatchingService<'a, I, P> {
+    /// Worker-selected operation recorder.
+    kit: &'a I,
+    /// Compiler for patterns outside the regex subset.
+    patterns: P,
+}
+
+impl<'a, I: Instruments, P: GlobPatternServicePort> GlobMatchingService<'a, I, P> {
+    /// Keep the selected collaborators for the lifetime of this compiler.
+    pub(super) const fn new(kit: &'a I, patterns: P) -> Self {
+        Self { kit, patterns }
+    }
+}
+
+impl<I: Instruments, P: GlobPatternServicePort> GlobMatchingServicePort
+    for GlobMatchingService<'_, I, P>
 {
     fn compile_globs<'a>(
         &self,
         patterns: impl IntoIterator<Item = GlobText<'a>>,
     ) -> TextGlobProgram {
-        use instrumentation::Instruments as _;
-        let kit = self.operation_observer();
+        let kit = self.kit;
         let point = concat!(module_path!(), stringify!(::compile_globs)).into();
         let start = kit.enter(point);
 
@@ -84,14 +100,14 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                 candidates.push(pattern);
                 expressions.push(regex.0);
             } else {
-                interpreted.push(self.prepare_pattern(pattern));
+                interpreted.push(self.patterns.prepare_pattern(pattern));
             }
         }
         let compiled = regex::bytes::RegexSet::new(expressions).unwrap_or_else(|_| {
             interpreted.extend(
                 candidates
                     .into_iter()
-                    .map(|pattern| self.prepare_pattern(pattern)),
+                    .map(|pattern| self.patterns.prepare_pattern(pattern)),
             );
             regex::bytes::RegexSet::empty()
         });
@@ -111,26 +127,28 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
     }
 }
 
-/// Evaluate a prepared set in the same character/byte domains as the original branches.
-pub(crate) fn holds(program: &TextGlobProgram, value: TextBytes<'_>) -> PredicateOutcome {
-    let value = <&[u8]>::from(value);
-    if program.compiled.is_match(value) {
-        return PredicateOutcome::Holds;
-    }
-    if program.interpreted.is_empty() {
-        return PredicateOutcome::Fails;
-    }
-    let value = String::from_utf8_lossy(value);
-    let matched = program.interpreted.iter().any(|glob| {
-        glob.pattern
-            .0
-            .get(glob.required.start.0..glob.required.end.0)
-            .is_some_and(|literal| value.contains(literal))
-            && matches(GlobText(&glob.pattern.0), Subject(&value)) == GlobMatch::Matches
-    });
-    if matched {
-        PredicateOutcome::Holds
-    } else {
-        PredicateOutcome::Fails
+impl TextGlobProgram {
+    /// Evaluate a prepared set in the same character/byte domains as the original branches.
+    pub(crate) fn holds(&self, value: TextBytes<'_>) -> PredicateOutcome {
+        let value = <&[u8]>::from(value);
+        if self.compiled.is_match(value) {
+            return PredicateOutcome::Holds;
+        }
+        if self.interpreted.is_empty() {
+            return PredicateOutcome::Fails;
+        }
+        let value = String::from_utf8_lossy(value);
+        let matched = self.interpreted.iter().any(|glob| {
+            glob.pattern
+                .0
+                .get(glob.required.start.0..glob.required.end.0)
+                .is_some_and(|literal| value.contains(literal))
+                && GlobText(&glob.pattern.0).matches(Subject(&value)) == GlobMatch::Matches
+        });
+        if matched {
+            PredicateOutcome::Holds
+        } else {
+            PredicateOutcome::Fails
+        }
     }
 }

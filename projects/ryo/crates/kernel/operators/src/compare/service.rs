@@ -55,6 +55,24 @@ impl ScalarSelectionServicePort for FunctionItems {
     }
 }
 
+/// Verify that the selected implementation agrees with the dispatch key.
+fn item_name<T>(_: &T) -> Function
+where
+    T: functions::interface::FunctionsItem,
+{
+    T::NAME
+}
+
+/// Only the glob item needs the pattern compiler. All items share the worker observer.
+macro_rules! selected_item {
+    (glob_any, $owner:expr) => {
+        functions::glob_any::factory::new($owner, $owner.glob_compiler())
+    };
+    ($module:ident, $owner:expr) => {
+        functions::$module::factory::new($owner)
+    };
+}
+
 /// Match the typed vocabulary exhaustively for planning and execution.
 macro_rules! scalar_items {
     ($( $name:ident => $module:ident, $kind:ident, $mode:ident; )+) => {
@@ -62,8 +80,8 @@ macro_rules! scalar_items {
             ($owner:expr, $selected:expr, $input:expr) => {
                 match $selected {
                     $(Function::$name => {
-                        let item = functions::$module::factory::new($owner);
-                        if item.name() != $selected {
+                        let item = selected_item!($module, $owner);
+                        if item_name(&item) != $selected {
                             return Err(OperatorFault::WrongBinding);
                         }
                         item.apply($input)
@@ -560,7 +578,7 @@ pub fn holds(comparison: &BoundComparison, text: TextBytes<'_>) -> PredicateOutc
         BoundPredicate::Suffix(right) => bytes.ends_with(&right.0),
         BoundPredicate::Regex(regex) => regex.is_match(bytes),
         BoundPredicate::Globs(program) => {
-            return crate::compare::concepts::glob_matching::service::holds(program, text);
+            return program.holds(text);
         }
         BoundPredicate::Natural(right) => {
             NaturalKey(&String::from_utf8_lossy(bytes)) < NaturalKey(right.as_ref())
