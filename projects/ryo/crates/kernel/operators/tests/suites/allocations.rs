@@ -1,6 +1,10 @@
 //! Register the worker allocations suite.
 #[path = "compare/allocations_suite.rs"]
 mod compare;
+#[path = "kernel_prepare/allocations_suite.rs"]
+mod kernel_prepare;
+#[path = "kernels/allocations_suite.rs"]
+mod kernels;
 #[path = "prefix/allocations_suite.rs"]
 mod prefix;
 #[path = "prepare/allocations_suite.rs"]

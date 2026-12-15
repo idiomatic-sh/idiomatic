@@ -1,0 +1,78 @@
+//! One kernel set must resolve and execute the same column mapping.
+use crate::{
+    builder, operations,
+    tables::{Store, TestTable},
+};
+use instrumentation::{Off, recording::Recorder};
+use ryo_operators::{
+    compare::types::FunctionItems,
+    kernels::interface::KernelsServicePort,
+    operator_catalog::types::{OperatorCall, ProjectArguments},
+    prepare::types::PlanInput,
+    run::types::NodeTable,
+};
+use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
+
+#[test]
+fn projection_uses_written_column_order_and_keeps_first_distinct_rows() {
+    let recorder = Recorder::default();
+    let kernels = builder::kernels(ryo_symbols::factory::new(Off), recorder.clone());
+    project(kernels);
+    let report = recorder.snapshot().expect("kernel completed");
+    let points = &report.threads[&std::thread::current().id()].points;
+    assert_eq!(points["operators.prepare.project"].calls, 1);
+    assert_eq!(points["ryo_operators::kernels::service::kernel"].calls, 1);
+}
+
+fn project(
+    kernels: impl KernelsServicePort<Store>
+    + ryo_operators::worker::interface::ScalarFamily<Selection = FunctionItems>,
+) {
+    let tree = builder::empty_tree();
+    let words = ryo_symbols::factory::new(Off);
+    let dictionary = words.layer(&FrozenDictionary::default());
+    let driver = ryo_operators::run::factory::new(
+        ryo_operators::run_driver::factory::new(
+            kernels.clone(),
+            ryo_operators::stops::factory::new(FunctionItems, builder::prefix(Off, &tree), Off),
+            ryo_operators::run::concepts::evaluate::factory::new(Off),
+            Off,
+        ),
+        Store::default(),
+        Off,
+    );
+    let shape = operations::schema();
+    let table = TestTable::from_rows(
+        &shape,
+        &[
+            &[7, 0, 0, 21, 0, 0, 0, 0, 0, 1],
+            &[2, 0, 0, 11, 0, 0, 0, 0, 0, 2],
+            &[7, 0, 0, 21, 0, 0, 0, 0, 0, 3],
+        ],
+    );
+    let call = OperatorCall::Project(ProjectArguments {
+        from: 0.into(),
+        columns: vec!["key".to_owned().into(), "node".to_owned().into()],
+    });
+    let mut work = builder::with_driver(
+        (
+            tree,
+            words,
+            driver,
+            ryo_operators::prepare::concepts::logical_program::factory::new(Off),
+        ),
+        &[(&call, &[PlanInput::Relation(0.into())])],
+        &[shape],
+        vec![table],
+        Off,
+        dictionary,
+        kernels,
+    )
+    .expect("valid projection");
+    let NodeTable::Materialized(output) = builder::execute(&mut work).expect("execute projection")
+    else {
+        panic!("expected projected rows");
+    };
+    assert!(output.names().eq(["key", "node"]));
+    assert_eq!(output.rows_as_words(), [[21, 7], [11, 2]]);
+}
