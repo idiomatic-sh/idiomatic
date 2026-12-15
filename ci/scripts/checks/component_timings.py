@@ -11,6 +11,7 @@ import sys
 import tempfile
 from collections import Counter, defaultdict
 from contextlib import contextmanager
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from uuid import uuid4
@@ -78,13 +79,13 @@ def read_clocks(operation, fixtures, output):
     return observations
 
 
-def common_captures(before, after):
+def common_captures(before, after, *, same_package=True):
     """Map baseline paths to candidate paths, preserving distinct workloads on moves."""
     matched = {
         name: name
         for name in before.keys() & after.keys()
         if before[name].workload == after[name].workload
-        or before[name].workload == after[name].stored_workload
+        or (same_package and before[name].workload == after[name].stored_workload)
     }
 
     def remaining(fixtures, used):
@@ -274,18 +275,19 @@ def collect(
 def output_contracts(root):
     """Count each required comparison per package, operation and pinned input."""
     contracts = defaultdict(Counter)
-    owners = {}
+    packages_by_path = {}
+    owners = defaultdict(set)
     for path in sorted((root / "crates").glob("**/tests/fixtures/**/case.toml")):
         capture = tomllib.loads(path.read_text(encoding="utf-8"))
         declarations = capture.get("expected_outputs", {})
         if not declarations:
             continue
         package = path.relative_to(root).as_posix().partition("/tests/fixtures/")[0]
-        if package not in owners:
+        if package not in packages_by_path:
             manifest = root / package / "Cargo.toml"
-            owners[package] = tomllib.loads(manifest.read_text(encoding="utf-8"))[
-                "package"
-            ]["name"]
+            packages_by_path[package] = tomllib.loads(
+                manifest.read_text(encoding="utf-8")
+            )["package"]["name"]
         try:
             inputs = tuple(
                 sorted(f["sha256"] for f in capture["files"] if "input" in f["roles"])
@@ -294,26 +296,86 @@ def output_contracts(root):
             raise ValueError(f"{path}: incomplete artifact inventory") from error
         if not inputs:
             raise ValueError(f"{path}: output contract lacks a pinned input")
+        owner = packages_by_path[package]
         for operation, names in declarations.items():
-            contracts[owners[package], operation, inputs].update(set(names))
-    return contracts
+            contracts[owner, operation, inputs].update(set(names))
+            owners[operation].add((owner, root / package))
+    return contracts, owners
+
+
+def component_workloads(directory, operation):
+    """Ignore only the manifest digest, which includes unrelated sibling selectors."""
+    workloads = {}
+    for capture in captures(directory, operation).get(operation, {}).values():
+        if capture.workload in workloads:
+            raise ValueError(f"{directory}/{operation}: ambiguous moved workload")
+        workloads[capture.workload] = replace(capture, digest="")
+    return workloads
+
+
+def ownership_moves(before, after):
+    """A complete component operation can change its sole owning package once."""
+    moves = {}
+    for operation in sorted(before.keys() & after.keys()):
+        if len(before[operation]) != 1 or len(after[operation]) != 1:
+            continue
+        ((source, old_dir),) = before[operation]
+        ((target, new_dir),) = after[operation]
+        if source == target:
+            continue
+        original = component_workloads(old_dir, operation)
+        if original and original == component_workloads(new_dir, operation):
+            moves[operation] = source, target
+    return moves
 
 
 def verify_output_coverage(reference, candidate):
     """Detect removed checks on existing workloads, independent of fixture paths."""
-    current = output_contracts(candidate)
-    for key, required in output_contracts(reference).items():
-        package, operation, inputs = key
-        if missing := required - current[key]:
+    previous, before = output_contracts(reference)
+    current, after = output_contracts(candidate)
+    moves = ownership_moves(before, after)
+    for (package, operation, inputs), required in previous.items():
+        target = moves[operation][1] if operation in moves else package
+        if missing := required - current[target, operation, inputs]:
             raise ValueError(
                 f"{package}/{operation} input {inputs}: removed expected outputs {dict(missing)}"
             )
+    return moves
+
+
+def paired_inventory(roots, package_name, selected, moves):
+    """Group operations by their two actual binaries, including either end of a move."""
+    moves = {
+        operation: pair
+        for operation, pair in moves.items()
+        if (selected is None or selected == operation)
+        and (package_name is None or package_name in pair)
+    }
+
+    def grouped(root, arm):
+        groups = {}
+        found = inventory(root, None if moves else package_name, selected)
+        for name, (package, directory, cases) in found.items():
+            for operation, fixtures in cases.items():
+                pair = moves.get(operation, (name, name))
+                if moves and package_name is not None and package_name not in pair:
+                    continue
+                if pair[arm] != name:
+                    raise ValueError(f"{name}/{operation}: unexpected timing owner")
+                group = groups.setdefault(pair, (package, directory, {}))
+                group[2][operation] = fixtures
+        for operation, pair in moves.items():
+            if pair not in groups or operation not in groups[pair][2]:
+                raise ValueError(f"{pair[arm]}/{operation}: missing timing owner")
+        return groups
+
+    return grouped(roots[0], 0), grouped(roots[1], 1)
 
 
 def run(reference, candidate, target, package_name, selected):
     roots = (reference / "projects/ryo", candidate / "projects/ryo")
-    verify_output_coverage(*roots)
-    old, new = [inventory(root, package_name, selected) for root in roots]
+    moves = verify_output_coverage(*roots)
+    old, new = paired_inventory(roots, package_name, selected, moves)
     if not new:
         raise ValueError("no candidate component captures registered for the selection")
     if not old:
@@ -343,24 +405,28 @@ def run(reference, candidate, target, package_name, selected):
         )
         return failed()
     lost = False
-    for removed in sorted(old.keys() - new.keys()):
+    for removed, _ in sorted(old.keys() - new.keys()):
         report_failure(f"RETIRED package {removed}")
         lost = True
     regressed = False
     compared = 0
-    for pkg, (new_pkg, new_dir, new_cases) in new.items():
-        if pkg not in old:
+    built = {}
+    for pair, (new_pkg, new_dir, new_cases) in new.items():
+        old_owner, pkg = pair
+        if pair not in old:
             print(f"NEW package {pkg}: timing baseline starts with this revision")
             continue
-        old_pkg, old_dir, old_cases = old[pkg]
+        old_pkg, old_dir, old_cases = old[pair]
+        if old_owner != pkg:
+            print(f"MOVED components {old_owner} -> {pkg}: {sorted(old_cases)}")
         for removed in sorted(old_cases.keys() - new_cases.keys()):
             report_failure(f"RETIRED {pkg}/{removed}")
             lost = True
         for added in sorted(new_cases.keys() - old_cases.keys()):
             print(f"NEW {pkg}/{added}: timing baseline starts with this revision")
         binaries = []
-        for root, arm, metadata in zip(
-            roots, ("reference", "head"), (old_pkg, new_pkg), strict=True
+        for root, arm, name, metadata in zip(
+            roots, ("reference", "head"), pair, (old_pkg, new_pkg), strict=True
         ):
             # Separate Cargo target directories prevent either arm overwriting the other.
             env = dict(
@@ -369,13 +435,15 @@ def run(reference, candidate, target, package_name, selected):
                 CARGO_PROFILE_RELEASE_LTO="off",
                 CARGO_PROFILE_RELEASE_CODEGEN_UNITS="16",
             )
-            binaries.append(build_binary(root, metadata, ("--release",), env))
+            if (arm, name) not in built:
+                built[arm, name] = build_binary(root, metadata, ("--release",), env)
+            binaries.append(built[arm, name])
         for operation in sorted(old_cases.keys() & new_cases.keys()):
             old_fixtures = old_cases[operation]
             label = f"{pkg}/{operation}"
             fixtures = (old_fixtures, new_cases[operation])
             print(label, flush=True)
-            pairs = common_captures(*fixtures)
+            pairs = common_captures(*fixtures, same_package=old_owner == pkg)
             scopes = matched_scopes(fixtures, pairs)
             names = {name for name, _ in scopes}
             for source in sorted(old_fixtures):

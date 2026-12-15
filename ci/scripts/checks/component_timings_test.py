@@ -521,3 +521,220 @@ def test_selecting_batch_clocks_retains_comparable_production_points():
     assert timings.matched_scopes(
         ({FIXTURE: after}, {FIXTURE: after}), {FIXTURE: FIXTURE}
     ) == {(FIXTURE, "operation"), (FIXTURE, "point.item")}
+
+
+def write_component(root, package, path, operation="probe", payload="payload"):
+    directory = root / "crates" / package
+    manifest = directory / "tests/fixtures" / path / "case.toml"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    (directory / "Cargo.toml").write_text(f'[package]\nname = "{package}"\n')
+    manifest.write_text(f'''[[files]]
+path = "input.bin"
+roles = ["input"]
+sha256 = "{payload}"
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "answer"
+[operations]
+{operation} = 1
+[expected_outputs]
+{operation} = ["value"]
+[components]
+{operation} = "src/index/service.rs"
+[[points]]
+operation = "{operation}"
+point = "index.run"
+calls = 1
+counts = {{}}
+''')
+    return manifest
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ('sha256 = "payload"', 'sha256 = "changed"'),
+        ('sha256 = "answer"', 'sha256 = "changed"'),
+        ('path = "answer.txt"', 'path = "other.txt"'),
+        ('["expected"]', '["input", "expected"]'),
+        ('["value"]', '["other"]'),
+        ('["value"]', '["value", "other"]'),
+        ('"src/index/service.rs"', '"src/other/service.rs"'),
+        ('point = "index.run"', 'point = "index.other"'),
+        ("counts = {}", "counts = { rows = 1 }"),
+        ("calls = 1", "calls = 2"),
+        ("counts = {}", 'counts = {}\n[entry_clocks]\nprobe = "index.run"'),
+        ('[components]\nprobe = "src/index/service.rs"', ""),
+    ],
+)
+def test_changed_component_cannot_claim_another_packages_checks(
+    tmp_path, before, after
+):
+    base, head = tmp_path / "base", tmp_path / "head"
+    write_component(base, "original", "index/first")
+    target = write_component(head, "extracted", "other/first")
+    target.write_text(target.read_text().replace(before, after))
+    with pytest.raises(ValueError, match="removed expected outputs"):
+        timings.verify_output_coverage(base, head)
+
+
+@pytest.mark.parametrize("arm", ["base", "head"])
+@pytest.mark.parametrize("conflict", ["sibling", "same-workload", "extra-workload"])
+def test_package_move_requires_one_owner_and_a_bijection(tmp_path, arm, conflict):
+    base, head = tmp_path / "base", tmp_path / "head"
+    write_component(base, "original", "first")
+    write_component(head, "extracted", "moved")
+    package = "original" if arm == "base" else "extracted"
+    other = write_component(
+        tmp_path / arm,
+        "unrelated" if conflict == "sibling" else package,
+        "second",
+        payload="other" if conflict == "extra-workload" else "payload",
+    )
+    other.write_text(other.read_text() + "# independent manifest\n")
+    with pytest.raises(
+        ValueError, match="removed expected outputs|ambiguous moved workload"
+    ):
+        timings.verify_output_coverage(base, head)
+
+
+def test_existing_owner_cannot_absorb_its_siblings_comparison(tmp_path):
+    base, head = tmp_path / "base", tmp_path / "head"
+    write_component(base, "original", "first")
+    write_component(base, "sibling", "first")
+    write_component(head, "sibling", "first")
+    with pytest.raises(ValueError, match="original/probe.*removed expected outputs"):
+        timings.verify_output_coverage(base, head)
+
+
+@pytest.mark.parametrize("selection", [None, "original", "extracted"])
+@pytest.mark.parametrize("slow", [False, True])
+def test_moved_component_compares_the_original_and_extracted_binaries(
+    tmp_path, monkeypatch, capsys, selection, slow
+):
+    base, head = tmp_path / "base", tmp_path / "head"
+    old, new = [root / "projects/ryo" for root in (base, head)]
+    write_component(old, "original", "old/one")
+    moved = write_component(new, "extracted", "new/one")
+    moved.write_text(moved.read_text() + "# extracted from original\n")
+    # Both packages also have ordinary, same-owner work to price independently.
+    for root in (old, new):
+        write_component(root, "original", "local/one", "local")
+        write_component(root, "extracted", "existing/one", "existing")
+
+    def packages(root, selected):
+        return [
+            ({"name": path.name}, path)
+            for path in sorted((root / "crates").iterdir())
+            if selected is None or selected == path.name
+        ]
+
+    monkeypatch.setattr(timings, "packages", packages)
+    monkeypatch.setattr(
+        timings, "reference_verifier", lambda _: (verify_report, dispatched_key)
+    )
+    builds = Counter()
+
+    def build(root, package, *_):
+        binary = root / "crates" / package["name"]
+        builds[binary] += 1
+        return binary
+
+    monkeypatch.setattr(timings, "build_binary", build)
+    calls = Counter()
+
+    def receipt(command, cwd, **kwargs):
+        binary, _, operation, *_ = command
+        assert binary == cwd
+        calls[operation, binary] += 1
+        (fixture,) = captures(cwd, operation)[operation].values()
+        cost = (
+            17_000
+            if slow and cwd == new / "crates/extracted" and operation == "probe"
+            else 10_000
+        )
+        rows = sample(fixture.digest, "one")
+        for stage, value in [("present", "true"), ("calls", "1")]:
+            rows.insert(
+                4,
+                f"CHECK\tPASS\tprobe\tpoint.index.run.{stage}\tcorpus=one sample=1 expected={value} observed={value}",
+            )
+        rows.append("POINT\tindex.run\tcalls=1\twall_ns=5\tthread_cpu_ns=4")
+        return (
+            finished(rows)
+            .replace("\tprobe\t", f"\t{operation}\t")
+            .replace("wall_ns=5", f"wall_ns={cost}")
+        )
+
+    monkeypatch.setattr("subprocess.check_output", receipt)
+    status = timings.run(
+        base, head, tmp_path, selection, "probe" if selection else None
+    )
+    assert status == int(slow)
+    assert set(calls) == {
+        ("probe", old / "crates/original"),
+        ("probe", new / "crates/extracted"),
+    } | (
+        set()
+        if selection
+        else {
+            (operation, root / "crates" / package)
+            for operation, package in [("local", "original"), ("existing", "extracted")]
+            for root in (old, new)
+        }
+    )
+    assert set(builds.values()) == {1}
+    if slow:
+        error = capsys.readouterr().err
+        assert "REGRESSION extracted/probe new/one/case.toml operation wall_ns" in error
+        assert "point.index.run wall_ns" in error
+
+
+def test_operation_count_change_breaks_an_otherwise_identical_move(tmp_path):
+    for root, package, count in [("base", "original", 2), ("head", "extracted", 3)]:
+        path = write_component(tmp_path / root, package, "one")
+        path.write_text(
+            path.read_text()
+            .replace("probe = 1", f"probe = {count}")
+            .replace("calls = 1", "calls = 2")
+        )
+    with pytest.raises(ValueError, match="removed expected outputs"):
+        timings.verify_output_coverage(tmp_path / "base", tmp_path / "head")
+
+
+@pytest.mark.parametrize("missing", ["original", "extracted"])
+def test_unregistered_source_or_destination_cannot_skip_moved_work(
+    tmp_path, missing, monkeypatch
+):
+    base, head = tmp_path / "base", tmp_path / "head"
+    for root, name in [(base, "original"), (head, "extracted")]:
+        write_component(root / "projects/ryo", name, "one")
+
+    def packages(root, selected):
+        for path in (root / "crates").iterdir():
+            if path.name != missing:
+                yield {"name": path.name}, path
+
+    monkeypatch.setattr(timings, "packages", packages)
+    with pytest.raises(ValueError, match=f"{missing}/probe: missing timing owner"):
+        timings.run(base, head, tmp_path, "extracted", "probe")
+
+
+def test_moved_workload_follows_logical_artifacts_even_when_storage_names_collide():
+    native = replace(CAPTURE, workload="data.capture")
+    literal = replace(CAPTURE, workload="data", stored_workload="data.capture")
+    before = {"left": native, "right": literal}
+    after = {"right": native, "left": literal}
+    assert timings.common_captures(before, after, same_package=False) == {
+        "left": "right",
+        "right": "left",
+    }
+
+
+def test_workflow_answers_alone_cannot_establish_a_component_move(tmp_path):
+    for root, package in [("base", "original"), ("head", "extracted")]:
+        path = write_component(tmp_path / root, package, "one")
+        path.write_text(path.read_text().partition("[components]")[0])
+    with pytest.raises(ValueError, match="removed expected outputs"):
+        timings.verify_output_coverage(tmp_path / "base", tmp_path / "head")
