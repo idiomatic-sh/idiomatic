@@ -1,6 +1,8 @@
 //! Ordered joins reject malformed shapes and can continue on their shared output layout.
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
-use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
+use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
+use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
 use crate::prepare::service as prepare;
 use crate::prepare::types::BoundNode;
 use crate::test_tables::{Store, TestTable};
@@ -16,18 +18,15 @@ fn valid_inputs_can_follow_refused_inputs() {
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = super::super::prepared_frame(&mut work, &slots);
     let node = prepare::bound_node(frame.program, frame.node);
-    check(
-        &mut super::super::super::factory::new(&mut worker.execution(&mut frame)),
-        node,
-        &tables,
-    );
+    check(&mut worker.execution(&mut frame), node, &tables);
 }
 
 fn check<'scope, 'frame>(
-    service: &mut impl OrderedSetsServicePort<'scope, 'frame, Store>,
+    execution: &mut impl KernelExecutionServicePort<'scope, 'frame, Store = Store>,
     node: &BoundNode,
     tables: &[TestTable],
 ) {
+    let mark = execution.frame().buffers.scratch.temporaries.len();
     let unrelated = test_operations::workload(OperatorName::Rows, 4, Off).unwrap();
     let foreign = prepare::bound_node(&unrelated.plan, unrelated.node);
     assert_eq!(tables.len(), 2);
@@ -44,18 +43,37 @@ fn check<'scope, 'frame>(
         panic!("missing ordered arguments")
     };
     assert_eq!(
-        service.as_of(foreign, near, &left, &right),
+        execution.ordered_sets().as_of(foreign, near, &left, &right),
         Err(OperatorFault::ShapeMismatch)
     );
-    assert_eq!(service.as_of(node, near, &left, &right), Ok(()));
+    super::super::verify_output(execution.frame(), mark, &Err(OperatorFault::ShapeMismatch));
     assert_eq!(
-        service.run_paired(foreign, &left, &right),
+        execution.ordered_sets().as_of(node, near, &left, &right),
+        Ok(())
+    );
+    super::super::verify_output(execution.frame(), mark, &Ok(()));
+    assert_eq!(
+        execution.ordered_sets().run_paired(foreign, &left, &right),
         Err(OperatorFault::WrongOperation)
     );
-    assert_eq!(service.run_paired(node, &left, &right), Ok(()));
+    super::super::verify_output(execution.frame(), mark, &Err(OperatorFault::WrongOperation));
     assert_eq!(
-        service.ordered_match(foreign, ordered, &left, &right),
+        execution.ordered_sets().run_paired(node, &left, &right),
+        Ok(())
+    );
+    super::super::verify_output(execution.frame(), mark, &Ok(()));
+    assert_eq!(
+        execution
+            .ordered_sets()
+            .ordered_match(foreign, ordered, &left, &right),
         Err(OperatorFault::ShapeMismatch)
     );
-    assert_eq!(service.ordered_match(pair, ordered, &left, &right), Ok(()));
+    super::super::verify_output(execution.frame(), mark, &Err(OperatorFault::ShapeMismatch));
+    assert_eq!(
+        execution
+            .ordered_sets()
+            .ordered_match(pair, ordered, &left, &right),
+        Ok(())
+    );
+    super::super::verify_output(execution.frame(), mark, &Ok(()));
 }

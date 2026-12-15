@@ -1,14 +1,16 @@
 //! Verify ordered-pair and set-algebra kernels execute against worker buffers.
-use super::interface::OrderedSetsServicePort;
+use super::interface::OrderedSetsServicePort as _;
 use crate::FunctionItems;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
+use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
 use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::prepare::service as prepare;
 use crate::prepare::types::BoundNode;
+use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::interface::FrameAccess as _;
@@ -158,6 +160,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
             output: NodeTable::Absent,
         };
         let worker = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+        let mark = frame.buffers.scratch.temporaries.len();
         let _prior = PORTS.replace(Some(Vec::new()));
         let result = worker
             .execution(&mut frame)
@@ -175,13 +178,15 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
         );
         if prepared {
             assert_eq!(result, Ok(()));
-            let NodeTable::Materialized(TableHandle::Owned(output)) = frame.output else {
+            let NodeTable::Materialized(TableHandle::Owned(output)) = &frame.output else {
                 panic!("unmatched rows missing")
             };
             assert_eq!(output.rows_as_words(), expected[2..]);
+            release_output(&mut frame, mark);
         } else {
             assert_eq!(result, Err(OperatorFault::NotRun));
             assert!(matches!(frame.output, NodeTable::Absent));
+            assert_eq!(frame.buffers.scratch.temporaries.len(), mark);
         }
     }
 }
@@ -211,6 +216,7 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
         output: NodeTable::Absent,
     };
     let worker = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let mark = frame.buffers.scratch.temporaries.len();
     assert_eq!(
         worker
             .execution(&mut frame)
@@ -219,6 +225,7 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
         Err(OperatorFault::NotRun)
     );
     assert!(matches!(frame.output, NodeTable::Absent));
+    assert_eq!(frame.buffers.scratch.temporaries.len(), mark);
     let _slot = frame.buffers.store.ensure_output_slot(
         &mut frame.buffers.scratch,
         WriterSlot::Output(frame.node),
@@ -231,10 +238,41 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
             .union_many(node, step.as_ref(), &sources),
         Ok(())
     );
-    let NodeTable::Materialized(TableHandle::Owned(output)) = frame.output else {
+    let NodeTable::Materialized(TableHandle::Owned(output)) = &frame.output else {
         panic!("union missing")
     };
     assert_eq!(output.rows_as_words(), tables[0].rows_as_words());
+    release_output(&mut frame, mark);
+}
+
+/// Return owned publications to the store before another dispatch can replace them.
+fn release_output<D, P, R, const COUNTED: bool>(
+    frame: &mut Evaluation<'_, D, Store<COUNTED>, P, R>,
+    mark: usize,
+) {
+    let output = std::mem::replace(&mut frame.output, NodeTable::Absent);
+    if let NodeTable::Materialized(TableHandle::Owned(table)) = output {
+        frame.buffers.store.release(table);
+    }
+    frame
+        .buffers
+        .store
+        .release_temporaries(&mut frame.buffers.scratch, mark.into());
+    assert_eq!(frame.buffers.scratch.temporaries.len(), mark);
+}
+
+fn verify_output<D, P, R>(
+    frame: &mut Evaluation<'_, D, Store, P, R>,
+    mark: usize,
+    expected: &Result<(), OperatorFault>,
+) {
+    if expected.is_ok() {
+        assert!(!matches!(frame.output, NodeTable::Absent));
+        release_output(frame, mark);
+    } else {
+        assert!(matches!(frame.output, NodeTable::Absent));
+        assert_eq!(frame.buffers.scratch.temporaries.len(), mark);
+    }
 }
 
 /// Each operation must refuse an absent output slot and succeed on the same prepared frame.
@@ -277,7 +315,7 @@ fn ordered_operations_require_their_output_slot() {
             output: NodeTable::Absent,
         };
         check_output_slot(
-            super::factory::new(&mut worker.execution(&mut frame)),
+            &mut worker.execution(&mut frame),
             node,
             step.as_ref(),
             &tables,
@@ -290,25 +328,28 @@ fn ordered_operations_require_their_output_slot() {
             &node.shape,
         );
         check_output_slot(
-            super::factory::new(&mut worker.execution(&mut frame)),
+            &mut worker.execution(&mut frame),
             node,
             step.as_ref(),
             &tables,
             &Ok(()),
         );
-        assert!(!matches!(frame.output, NodeTable::Absent));
+        // Each successful publication was checked and returned to the store.
+        assert!(matches!(frame.output, NodeTable::Absent));
     }
 }
 
 fn check_output_slot<'scope, 'frame>(
-    mut service: impl OrderedSetsServicePort<'scope, 'frame, Store>,
+    execution: &mut impl KernelExecutionServicePort<'scope, 'frame, Store = Store>,
     node: &BoundNode,
     step: &StepRecipe,
     tables: &[TestTable],
     expected: &Result<(), OperatorFault>,
 ) {
+    let mark = execution.frame().buffers.scratch.temporaries.len();
     if let OperatorCall::Rows(_) = node.call {
-        assert_eq!(service.rows(step), *expected);
+        assert_eq!(execution.ordered_sets().rows(step), *expected);
+        verify_output(execution.frame(), mark, expected);
         return;
     }
     let [left_table, right_table, ..] = tables else {
@@ -327,26 +368,53 @@ fn check_output_slot<'scope, 'frame>(
                 reader: right,
             },
         ];
-        assert_eq!(service.union_many(node, step, &sources), *expected);
+        assert_eq!(
+            execution.ordered_sets().union_many(node, step, &sources),
+            *expected
+        );
+        verify_output(execution.frame(), mark, expected);
     } else if let OperatorCall::Intersection(_) = &node.call {
         assert_eq!(
-            service.membership(step, &left, &right, RowHit::Hit),
+            execution
+                .ordered_sets()
+                .membership(step, &left, &right, RowHit::Hit),
             *expected
         );
+        verify_output(execution.frame(), mark, expected);
     } else if let OperatorCall::Antijoin(args) = &node.call {
         assert_eq!(
-            service.finish_antijoin(node, args, &left, &right, Some(right_table)),
+            execution
+                .ordered_sets()
+                .finish_antijoin(node, args, &left, &right, Some(right_table)),
             *expected
         );
+        verify_output(execution.frame(), mark, expected);
         assert_eq!(
-            service.finish_anti_owned(node, args, &left, right_table.clone()),
+            execution
+                .ordered_sets()
+                .finish_anti_owned(node, args, &left, right_table.clone()),
             *expected
         );
+        verify_output(execution.frame(), mark, expected);
     } else if let OperatorCall::AsOf(args) = &node.call {
-        assert_eq!(service.as_of(node, args, &left, &right), *expected);
-        assert_eq!(service.run_paired(node, &left, &right), *expected);
+        assert_eq!(
+            execution.ordered_sets().as_of(node, args, &left, &right),
+            *expected
+        );
+        verify_output(execution.frame(), mark, expected);
+        assert_eq!(
+            execution.ordered_sets().run_paired(node, &left, &right),
+            *expected
+        );
+        verify_output(execution.frame(), mark, expected);
     } else if let OperatorCall::OrderedMatch(args) = &node.call {
-        assert_eq!(service.ordered_match(node, args, &left, &right), *expected);
+        assert_eq!(
+            execution
+                .ordered_sets()
+                .ordered_match(node, args, &left, &right),
+            *expected
+        );
+        verify_output(execution.frame(), mark, expected);
     } else {
         panic!("unexpected set workload")
     }
@@ -399,23 +467,27 @@ fn rows_recover_after_an_unrelated_recipe_is_rejected() {
         .unwrap();
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = prepared_frame(&mut work, &slots);
-    check(
-        &mut super::factory::new(&mut worker.execution(&mut frame)),
-        step.as_ref(),
-    );
-    let NodeTable::Materialized(TableHandle::Owned(output)) = frame.output else {
+    let mark = frame.buffers.scratch.temporaries.len();
+    check(&mut worker.execution(&mut frame), step.as_ref());
+    let NodeTable::Materialized(TableHandle::Owned(output)) = &frame.output else {
         panic!("missing recovered rows")
     };
     assert_eq!(output.rows_as_words(), [[1], [2], [3], [4]]);
+    release_output(&mut frame, mark);
 }
 
 fn check<'scope, 'frame>(
-    service: &mut impl OrderedSetsServicePort<'scope, 'frame, Store>,
+    execution: &mut impl KernelExecutionServicePort<'scope, 'frame, Store = Store>,
     step: &StepRecipe,
 ) {
     let unrelated = test_operations::workload(OperatorName::Union, 4, Off).unwrap();
     let node = prepare::bound_node(&unrelated.plan, unrelated.node);
     let foreign = node.binding.as_deref().unwrap().as_ref();
-    assert_eq!(service.rows(foreign), Err(OperatorFault::Unbound));
-    assert_eq!(service.rows(step), Ok(()));
+    let mark = execution.frame().buffers.scratch.temporaries.len();
+    assert_eq!(
+        execution.ordered_sets().rows(foreign),
+        Err(OperatorFault::Unbound)
+    );
+    verify_output(execution.frame(), mark, &Err(OperatorFault::Unbound));
+    assert_eq!(execution.ordered_sets().rows(step), Ok(()));
 }

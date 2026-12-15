@@ -1,6 +1,8 @@
 //! Set operations reject malformed joins and recipes before writing to their common row layout.
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
-use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
+use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
+use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::prepare::service as prepare;
 use crate::prepare::types::BoundNode;
@@ -18,18 +20,15 @@ fn valid_inputs_can_follow_refused_inputs() {
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = super::super::prepared_frame(&mut work, &slots);
     let node = prepare::bound_node(frame.program, frame.node);
-    check(
-        &mut super::super::super::factory::new(&mut worker.execution(&mut frame)),
-        node,
-        &tables,
-    );
+    check(&mut worker.execution(&mut frame), node, &tables);
 }
 
 fn check<'scope, 'frame>(
-    service: &mut impl OrderedSetsServicePort<'scope, 'frame, Store>,
+    execution: &mut impl KernelExecutionServicePort<'scope, 'frame, Store = Store>,
     node: &BoundNode,
     tables: &[TestTable],
 ) {
+    let mark = execution.frame().buffers.scratch.temporaries.len();
     let unrelated = test_operations::workload(OperatorName::Rows, 4, Off).unwrap();
     let foreign = prepare::bound_node(&unrelated.plan, unrelated.node);
     assert_eq!(tables.len(), 2);
@@ -53,32 +52,55 @@ fn check<'scope, 'frame>(
         reader: tables[index].reader(),
     });
     assert_eq!(
-        service.union_many(node, invalid, &sources),
+        execution.ordered_sets().union_many(node, invalid, &sources),
         Err(OperatorFault::Unbound)
     );
-    assert_eq!(service.union_many(node, union, &sources), Ok(()));
+    super::super::verify_output(execution.frame(), mark, &Err(OperatorFault::Unbound));
     assert_eq!(
-        service.membership(invalid, &left, &right, RowHit::Hit),
+        execution.ordered_sets().union_many(node, union, &sources),
+        Ok(())
+    );
+    super::super::verify_output(execution.frame(), mark, &Ok(()));
+    assert_eq!(
+        execution
+            .ordered_sets()
+            .membership(invalid, &left, &right, RowHit::Hit),
         Err(OperatorFault::Unbound)
     );
+    super::super::verify_output(execution.frame(), mark, &Err(OperatorFault::Unbound));
     assert_eq!(
-        service.membership(membership, &left, &right, RowHit::Hit),
+        execution
+            .ordered_sets()
+            .membership(membership, &left, &right, RowHit::Hit),
         Ok(())
     );
+    super::super::verify_output(execution.frame(), mark, &Ok(()));
     assert_eq!(
-        service.finish_antijoin(foreign, args, &left, &right, None),
+        execution
+            .ordered_sets()
+            .finish_antijoin(foreign, args, &left, &right, None),
         Err(OperatorFault::MissingInput)
     );
+    super::super::verify_output(execution.frame(), mark, &Err(OperatorFault::MissingInput));
     assert_eq!(
-        service.finish_antijoin(anti, args, &left, &right, None),
+        execution
+            .ordered_sets()
+            .finish_antijoin(anti, args, &left, &right, None),
         Ok(())
     );
+    super::super::verify_output(execution.frame(), mark, &Ok(()));
     assert_eq!(
-        service.finish_anti_owned(foreign, args, &left, tables[1].clone()),
+        execution
+            .ordered_sets()
+            .finish_anti_owned(foreign, args, &left, tables[1].clone()),
         Err(OperatorFault::MissingInput)
     );
+    super::super::verify_output(execution.frame(), mark, &Err(OperatorFault::MissingInput));
     assert_eq!(
-        service.finish_anti_owned(anti, args, &left, tables[1].clone()),
+        execution
+            .ordered_sets()
+            .finish_anti_owned(anti, args, &left, tables[1].clone()),
         Ok(())
     );
+    super::super::verify_output(execution.frame(), mark, &Ok(()));
 }
