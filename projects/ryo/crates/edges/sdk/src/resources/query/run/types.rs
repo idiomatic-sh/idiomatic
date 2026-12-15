@@ -12,7 +12,7 @@ use instrumentation::Instruments;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::{
     CrossFileEnv, CrossFileService, MissingContribution, ProjectPopulation, ScanEnv,
-    ScanServicePort, ScreenServicePort, ScreeningPassEnv, ScreeningPassService,
+    ScanServicePort, ScreenServicePort,
 };
 use ryo_language::{LanguagePortService, SymbolTableService};
 use ryo_operators::prefix::interface::PrefixServicePort;
@@ -131,26 +131,6 @@ impl<K: Instruments, Words, Stores: TablesServicePort + Send, S> SdkScanner<K, W
 type SdkRun<K, Words, Prefix> =
     RunService<KernelsService<CompareService<K>, K, Words>, StopsService<K, Prefix>, K>;
 
-/// Static [`ScreeningPassEnv`] binding the shared screen service, symbol table, and kit `K`.
-#[derive(Debug)]
-pub(crate) struct SdkPassEnv<Sc, K, Words, Trees, Table>(PhantomData<(Sc, K, Words, Trees, Table)>);
-
-impl<
-    K: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = K>,
-    Trees: TreesServicePort,
-    Table: TableServicePort + 'static,
-    Sc: ScreenServicePort + 'static,
-> ScreeningPassEnv for SdkPassEnv<Sc, K, Words, Trees, Table>
-{
-    type Trees = Trees;
-    type Table = Table;
-    type Dictionaries = Words;
-    type Screen = SharedScreen<Sc>;
-    type Symbols = SymbolTableService;
-    type Instruments = K;
-}
-
 /// Static [`ScanEnv`] binding all scan collaborators, stores, and per-worker language openers.
 #[derive(Debug)]
 pub(crate) struct SdkScanEnv<Sc, K, Words, Binder, Trees, Prefix, Table, Stores>(
@@ -177,7 +157,6 @@ impl<
     type Stores = Stores;
     type Locate = Trees::Locate;
     type Openers = RegisteredOpeners<LanguagePortService<K>>;
-    type ScreeningPass = ScreeningPassService<SdkPassEnv<Sc, K, Words, Trees, Table>>;
     type Run = SdkRun<K, Words, Prefix>;
     type Bind = Binder;
     type PrepareScreens = SharedScreen<Sc>;

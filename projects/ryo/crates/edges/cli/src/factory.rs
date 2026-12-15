@@ -13,7 +13,7 @@ use std::sync::Arc;
 use instrumentation::Instruments;
 use ryo_engine::{
     CrossFileEnv, CrossFileParts, CrossFileService, ProjectPopulation, ScanEnv, ScanParts,
-    ScanServicePort, ScreenParts, ScreenServicePort, ScreeningPassEnv, ScreeningPassService,
+    ScanServicePort, ScreenParts, ScreenServicePort, ScreeningPassInputs,
 };
 use ryo_language::{LanguageConnection, LanguagePortService, RootPath, SymbolTableService};
 use ryo_operators::{
@@ -249,26 +249,6 @@ impl<I: Instruments> ryo_plan::lower::interface::MergeSessionsServicePort
 /// Track the selected worker types without storing or owning them.
 type WorkerTypes<T> = PhantomData<fn() -> T>;
 
-/// Static [`ScreeningPassEnv`] binding shared screen, symbol table, and kit `I`.
-#[derive(Debug)]
-pub(crate) struct CliPassEnv<Sc, I, Words, Trees, Table>(WorkerTypes<(Sc, I, Words, Trees, Table)>);
-
-impl<
-    I: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = I>,
-    Trees: TreesServicePort,
-    Table: TableServicePort + 'static,
-    Sc: ScreenServicePort + 'static,
-> ScreeningPassEnv for CliPassEnv<Sc, I, Words, Trees, Table>
-{
-    type Trees = Trees;
-    type Table = Table;
-    type Dictionaries = Words;
-    type Screen = SharedScreen<Sc>;
-    type Symbols = SymbolTableService;
-    type Instruments = I;
-}
-
 /// Static [`ScanEnv`] binding all scan collaborators, stores, and openers.
 #[derive(Debug)]
 pub(crate) struct CliScanEnv<Sc, I, Words, Binder, Trees, Prefix, Table, Stores>(
@@ -295,7 +275,6 @@ impl<
     type Stores = Stores;
     type Locate = Trees::Locate;
     type Openers = CliOpeners<LanguagePortService<I>>;
-    type ScreeningPass = ScreeningPassService<CliPassEnv<Sc, I, Words, Trees, Table>>;
     type Run = CliRun<I, Words, Prefix>;
     type Bind = Binder;
     type PrepareScreens = SharedScreen<Sc>;
@@ -805,35 +784,37 @@ where
         })
         .screen(),
     ));
-    let pass = ScreeningPassService::<CliPassEnv<_, I, Words, Trees, Table>>::new(
-        screen.clone(),
-        SymbolTableService,
-        registered.dictionaries.clone(),
-        inputs.table.clone(),
-        &registered.trees,
-        kit.clone(),
-    );
-    ryo_engine::factory::new(
-        ScanParts::<CliScanEnv<_, I, Words, _, Trees, Prefix, Table, Stores>> {
-            pass,
-            run: inputs.run,
-            stores: inputs.stores,
-            bind,
-            prepare_screens: screen,
-            locate: inputs.locate,
-            catalog: CatalogService,
-            terms: TermsService,
-            operators: inputs.operators,
-            symbols: SymbolTableService,
-            openers: CliOpeners {
-                registered: inputs.port,
-            },
-            table: inputs.table,
-            dictionaries: registered.dictionaries.clone(),
-            trees: registered.trees.clone(),
-            instruments: kit.clone(),
+    let pass = ryo_engine::factory::new(ScreeningPassInputs {
+        screen: screen.clone(),
+        symbols: SymbolTableService,
+        dictionaries: registered.dictionaries.clone(),
+        table: inputs.table.clone(),
+        lookup: registered.trees.lookup().clone(),
+        instruments: kit.clone(),
+    })
+    .screening_pass();
+    ryo_engine::factory::new(ScanParts::<
+        CliScanEnv<_, I, Words, _, Trees, Prefix, Table, Stores>,
+        _,
+    > {
+        pass,
+        run: inputs.run,
+        stores: inputs.stores,
+        bind,
+        prepare_screens: screen,
+        locate: inputs.locate,
+        catalog: CatalogService,
+        terms: TermsService,
+        operators: inputs.operators,
+        symbols: SymbolTableService,
+        openers: CliOpeners {
+            registered: inputs.port,
         },
-    )
+        table: inputs.table,
+        dictionaries: registered.dictionaries.clone(),
+        trees: registered.trees.clone(),
+        instruments: kit.clone(),
+    })
     .scan()
 }
 

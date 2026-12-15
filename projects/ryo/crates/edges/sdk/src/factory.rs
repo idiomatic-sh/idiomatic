@@ -24,7 +24,7 @@ use crate::resources::query::run::interface::RunEntryServicePort;
 use crate::resources::query::run::openers::{RegisteredOpeners, SharedScan};
 use crate::resources::query::run::pool::PoolScheduler;
 use crate::resources::query::run::types::{
-    RootPorts, Runner, SdkCrossFileEnv, SdkPassEnv, SdkQueryEnv, SdkRowsEnv, SdkScanEnv, WorkerPool,
+    RootPorts, Runner, SdkCrossFileEnv, SdkQueryEnv, SdkRowsEnv, SdkScanEnv, WorkerPool,
 };
 use crate::resources::query::validate::composition;
 use crate::resources::query::validate::interface::ValidateEntryServicePort;
@@ -34,7 +34,7 @@ use instrumentation::Instruments;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
     CrossFileParts, CrossFileService, ScanParts, ScreenParts, ScreenServicePort,
-    ScreeningPassService,
+    ScreeningPassInputs,
 };
 use ryo_language::{
     FilePath, GivenProjectInventory, LanguagePortService, Languages, RootPath, SymbolTableService,
@@ -1102,20 +1102,22 @@ where
     .binder();
     let kernels = services.scan;
     let screen = kernels.screen;
-    let pass = ScreeningPassService::<SdkPassEnv<Sc, K, Words, Trees, Table>>::new(
-        screen.clone(),
-        SymbolTableService,
-        workers.dictionaries.clone(),
-        table.clone(),
-        &workers.trees,
-        kit.clone(),
-    );
+    let pass = ryo_engine::factory::new(ScreeningPassInputs {
+        screen: screen.clone(),
+        symbols: SymbolTableService,
+        dictionaries: workers.dictionaries.clone(),
+        table: table.clone(),
+        lookup: workers.trees.lookup().clone(),
+        instruments: kit.clone(),
+    })
+    .screening_pass();
 
     let openers = RegisteredOpeners::from_shared(Arc::clone(&language.0));
     let locate = workers.trees.locate();
     let scan = SharedScan(Arc::new(
         ryo_engine::factory::new(ScanParts::<
             SdkScanEnv<Sc, K, Words, _, Trees, Prefix, Table, Stores>,
+            _,
         > {
             pass,
             run: kernels.run.clone(),

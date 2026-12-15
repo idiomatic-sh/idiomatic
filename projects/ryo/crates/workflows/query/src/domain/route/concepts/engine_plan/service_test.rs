@@ -12,7 +12,7 @@ use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
     BindingPlace, CrossFileEnv, CrossFileParts, CrossFileService, MissingContribution,
     ProjectPopulation, ScanEnv, ScanParts, ScanServicePort, ScreenParts, ScreenServicePort,
-    ScreeningPassEnv, ScreeningPassService, SerialSpread, WholeFileOpeners,
+    ScreeningPassInputs, SerialSpread, WholeFileOpeners,
 };
 use ryo_language::FileTrees;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
@@ -747,23 +747,6 @@ impl<D: ryo_language::Dictionaries<Instruments = Off>> BindServicePort for FullB
     }
 }
 
-pub(crate) struct FullPassEnv<Sc, D, Trees, Tab>(std::marker::PhantomData<(Sc, D, Trees, Tab)>);
-
-impl<
-    Sc: ScreenServicePort + 'static,
-    Trees: FileTrees,
-    Tab: TableServicePort,
-    D: ryo_language::Dictionaries<Instruments = Off>,
-> ScreeningPassEnv for FullPassEnv<Sc, D, Trees, Tab>
-{
-    type Trees = Trees;
-    type Table = Tab;
-    type Screen = Sc;
-    type Dictionaries = D;
-    type Symbols = SymbolTableService;
-    type Instruments = Off;
-}
-
 pub(crate) type FullProjectPopulation<D> = ProjectPopulation<
     FakeStore,
     Off,
@@ -829,7 +812,6 @@ impl<
     type Stores = FakeStore;
     type Locate = Trees::Locate;
     type Openers = FullOpeners<Trees, D>;
-    type ScreeningPass = ScreeningPassService<FullPassEnv<Sc, D, Trees, Tab>>;
     type Run = FullRun<Prefix, D>;
     type Bind = FullBind<D>;
     type PrepareScreens = Sc;
@@ -980,18 +962,19 @@ where
         Off,
     );
     let table = ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
-    ryo_engine::factory::new(ScanParts::<FullScanEnv<_, _, D, _, _>> {
+    ryo_engine::factory::new(ScanParts::<FullScanEnv<_, _, D, _, _>, _> {
         table: table.clone(),
         dictionaries: dictionaries.clone(),
         trees: trees.clone(),
-        pass: ScreeningPassService::new(
-            build_screen_service(dictionaries.clone()),
-            SymbolTableService,
-            dictionaries.clone(),
+        pass: ryo_engine::factory::new(ScreeningPassInputs {
+            screen: build_screen_service(dictionaries.clone()),
+            symbols: SymbolTableService,
+            dictionaries: dictionaries.clone(),
             table,
-            &trees,
-            Off,
-        ),
+            lookup: trees.lookup().clone(),
+            instruments: Off,
+        })
+        .screening_pass(),
         run,
         stores: FakeStore,
         bind: FullBind(PrepareService::new(
