@@ -668,7 +668,8 @@ where
     }
 }
 
-impl<Sc, Sym, D, Tab, Lookup, Kit> ScreeningViews<D, Tab, Lookup>
+impl<Sc, Sym, D, Tab, Lookup, Kit>
+    ScreeningViews<crate::scan::concepts::file_inputs::service::CatalogWords<D, Tab, Lookup>>
     for ScreeningPassService<Sc, Sym, D, Tab, Lookup, Kit>
 where
     Sc: Screen,
@@ -685,7 +686,13 @@ where
         cache: &'a FileFactCache<S>,
         run_words: RunWordsView<'a>,
         lazy: Option<LazyScreenHandles<'a, 'f, S, F>>,
-    ) -> FileInputs<'a, 'f, S, F, D, Tab, Lookup>
+    ) -> FileInputs<
+        'a,
+        'f,
+        S,
+        F,
+        crate::scan::concepts::file_inputs::service::CatalogWords<D, Tab, Lookup>,
+    >
     where
         S: Tables,
         F: FactAccess,

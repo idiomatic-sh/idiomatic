@@ -679,7 +679,13 @@ struct NodeFrameService<
     /// File-local operator memo and table storage.
     buffers: &'a mut FileBuffers<S>,
     /// Current file's plan inputs.
-    inputs: FileInputs<'a, 'f, S, F, D, Tab, Lookup>,
+    inputs: FileInputs<
+        'a,
+        'f,
+        S,
+        F,
+        crate::scan::concepts::file_inputs::service::CatalogWords<D, Tab, Lookup>,
+    >,
     /// Render resources borrowing the same facts as the inputs.
     resources: FileResources<'a, 'f, F, D>,
     /// Worker span locator.

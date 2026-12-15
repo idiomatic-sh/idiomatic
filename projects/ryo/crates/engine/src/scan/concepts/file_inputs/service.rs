@@ -226,7 +226,7 @@ impl<
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     Tab: ryo_table::table::interface::TableServicePort,
     Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-> ScreenFile for FileInputs<'_, '_, S, F, D, Tab, Lookup>
+> ScreenFile for FileInputs<'_, '_, S, F, CatalogWords<D, Tab, Lookup>>
 {
     type Reader<'a>
         = S::Reader<'a>
@@ -421,7 +421,7 @@ impl<
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     Tab: ryo_table::table::interface::TableServicePort,
     Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-> FileInputs<'_, '_, S, F, D, Tab, Lookup>
+> FileInputs<'_, '_, S, F, CatalogWords<D, Tab, Lookup>>
 {
     /// Borrows the slot for `relation` when it is not recorded as partial.
     fn complete_slot(&self, relation: Relation) -> Option<&OnceCell<RelationSlot<S::Table>>> {
@@ -459,7 +459,7 @@ impl<
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     Tab: ryo_table::table::interface::TableServicePort,
     Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-> PlanInputs<S> for FileInputs<'_, '_, S, F, D, Tab, Lookup>
+> PlanInputs<S> for FileInputs<'_, '_, S, F, CatalogWords<D, Tab, Lookup>>
 {
     type TreeReader = Lookup;
     fn tree_reader(&self) -> &Lookup {

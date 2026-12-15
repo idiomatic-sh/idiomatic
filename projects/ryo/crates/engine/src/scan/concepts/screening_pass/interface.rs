@@ -32,12 +32,7 @@ pub trait ScreeningPassServicePort<I: instrumentation::Instruments>: Send + Sync
 }
 
 /// Internal projections shared by both phases of the pass.
-pub(crate) trait ScreeningViews<D, Tab, Lookup>
-where
-    D: ryo_symbols::intern::interface::InternServicePort,
-    Tab: ryo_table::table::interface::TableServicePort,
-    Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-{
+pub(crate) trait ScreeningViews<Words> {
     /// Builds a `FileInputs` view over `inputs` for `Screen::contents`/`checks`.
     #[must_use = "Pass the built FileInputs view into Screen::contents or Screen::checks."]
     fn make_screen_view<'a, 'f, S, F>(
@@ -47,7 +42,7 @@ where
         cache: &'a FileFactCache<S>,
         run_words: RunWordsView<'a>,
         lazy: Option<LazyScreenHandles<'a, 'f, S, F>>,
-    ) -> FileInputs<'a, 'f, S, F, D, Tab, Lookup>
+    ) -> FileInputs<'a, 'f, S, F, Words>
     where
         S: Tables,
         F: FactAccess;

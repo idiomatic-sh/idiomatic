@@ -532,21 +532,18 @@ fn check(service: &impl ScreeningPassServicePort<Off>) {
 }
 
 /// Test-only helper invoking `visit` with a checks-phase `FileInputs` view (wiring lazy fills when lent).
-fn with_checks_view_for_test<S, F, R, D, A, T>(
-    pass: &impl ScreeningViews<D, A, T>,
+fn with_checks_view_for_test<S, F, R, Words>(
+    pass: &impl ScreeningViews<Words>,
     view_inputs: &GroupViewInputs<'_, S>,
     language_name: &LanguageName,
     empty_tree: &ryo_tree::tree_read::types::FileColumns,
     lend: &mut FileLend<'_, '_, F>,
     worker_group: &mut GroupWorkerState<S>,
-    visit: impl FnOnce(&FileInputs<'_, '_, S, F, D, A, T>, &mut ScreenScratch) -> R,
+    visit: impl FnOnce(&FileInputs<'_, '_, S, F, Words>, &mut ScreenScratch) -> R,
 ) -> R
 where
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     S: ryo_table::worker_tables::interface::WorkerTablesServicePort,
     F: FactAccess,
-    A: ryo_table::table::interface::TableServicePort,
-    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 {
     use std::cell::RefCell;
 

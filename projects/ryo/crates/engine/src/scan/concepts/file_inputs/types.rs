@@ -132,13 +132,13 @@ pub(crate) struct LentProvider<'a, 'f, F> {
 }
 
 /// Read-only metadata and borrowed per-file tables exposed to both `ScreenFile` and `PlanInputs`.
-pub(crate) struct FileInputs<'a, 'f, S, F, D, Tab, Lookup>
+pub(crate) struct FileInputs<'a, 'f, S, F, Words>
 where
     S: Tables,
     F: FactAccess,
 {
     /// Translate and resolve catalog word values.
-    pub catalog_words: &'a super::service::CatalogWords<D, Tab, Lookup>,
+    pub catalog_words: &'a Words,
     /// Visited file identifier.
     pub file: FileId,
     /// Repository-relative file path.

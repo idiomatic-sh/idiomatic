@@ -442,7 +442,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
         let catalog_words = catalog_fixture();
         let outcome = catalog_words.fill_catalog_relation(&fill_req, &mut buffers, &mut run_words);
         let refusal_cell = RefCell::new(None);
-        let inputs = FileInputs::<_, ModeFacts, _, _, _> {
+        let inputs = FileInputs::<_, ModeFacts, _> {
             catalog_words: &catalog_words,
             file: FileId::from(0_u32),
             path: SourcePath::from("a.src"),
@@ -593,7 +593,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     let hosted = BTreeMap::new();
     let view_dict = fresh_words();
 
-    let mut file_inputs = FileInputs::<_, NoFactSource, _, _, _> {
+    let mut file_inputs = FileInputs::<_, NoFactSource, _> {
         catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
         path: SourcePath::from("src/tree.src"),
@@ -763,7 +763,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
         BTreeMap::new(),
         fresh_words(),
     );
-    let mut file_inputs = FileInputs::<_, NoFactSource, _, _, _> {
+    let mut file_inputs = FileInputs::<_, NoFactSource, _> {
         catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
         path: SourcePath::from("src/macro.src"),
@@ -1030,7 +1030,7 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
     let walk = LanguageWalkSnapshot::default();
     let view_dict = fresh_words();
     let missing_cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
-    let mut missing_inputs = FileInputs::<_, NoFactSource, _, _, _> {
+    let mut missing_inputs = FileInputs::<_, NoFactSource, _> {
         catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
         path: SourcePath::from("missing.src"),
