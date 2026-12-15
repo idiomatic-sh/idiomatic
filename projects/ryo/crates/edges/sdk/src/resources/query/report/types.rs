@@ -1,10 +1,9 @@
 //! SDK report handles and round filtering policy.
-
 use super::connections::SessionLineConnection;
 use super::interface::ReportEntryServicePort;
-use instrumentation::Instruments;
+use instrumentation::{Instruments, PointName};
 use ryo_query::{RoundTally, SessionReportOutboundPort};
-use std::io::{self, Write};
+use std::io::{Result as IoResult, Write};
 use std::ops::Deref;
 
 /// Whether a reporting adapter should receive empty tallies.
@@ -56,7 +55,7 @@ impl<I: Instruments, R> ReportAdapter<R, SessionLineWriter<I>> {
     /// # Errors
     ///
     /// Returns any I/O error raised by `writer`.
-    pub fn write<W>(&self, writer: &mut W) -> io::Result<()>
+    pub fn write<W>(&self, writer: &mut W) -> IoResult<()>
     where
         W: Write,
     {
@@ -80,7 +79,7 @@ pub(super) enum ReportPoint {
     Write,
 }
 
-impl From<ReportPoint> for instrumentation::PointName {
+impl From<ReportPoint> for PointName {
     fn from(point: ReportPoint) -> Self {
         match point {
             ReportPoint::Write => const { instrumentation::point_literal(super::constants::WRITE) },

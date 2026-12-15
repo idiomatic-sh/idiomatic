@@ -1,8 +1,8 @@
 //! Unit tests for `query report` selectors, `RoundCountSchema` production filtering, and
 //! session history formatting.
-
 use super::types::ReportAdapter;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_query::{RoundTally, SessionReportOutboundPort as _};
 use ryo_table::table::types::Count;
@@ -220,5 +220,5 @@ fn subject(choice: ReportChoice) -> Result<ReportOutcome, &'static str> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

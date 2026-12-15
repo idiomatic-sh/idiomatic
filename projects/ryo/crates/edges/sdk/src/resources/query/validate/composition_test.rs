@@ -1,14 +1,13 @@
 //! Substitute the validator without changing the SDK entry or the request.
-
 use super::interface::ValidateEntryServicePort as _;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_operators::StepCount;
 use ryo_ryoql::{QueryView, RyoQlQuery};
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
-use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
+use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
 use std::sync::{Arc, Mutex, PoisonError};
 
 const QUERY: &str =
@@ -104,5 +103,5 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

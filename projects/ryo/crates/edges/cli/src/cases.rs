@@ -1,6 +1,8 @@
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
-
+use instrumentation::recording::Recorder;
+use ryo_ryoql::{QuerySourceId, QueryView, Syntax};
 use std::fmt::Debug;
+use std::panic::AssertUnwindSafe;
 
 /// The case word of a row: the four a part's cases are named with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,8 +89,7 @@ where
             ));
             continue;
         }
-        let Ok(answer) =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| subject((case.input)())))
+        let Ok(answer) = std::panic::catch_unwind(AssertUnwindSafe(|| subject((case.input)())))
         else {
             failed.push(format!("{}: the subject panicked\n", case.name.0));
             continue;
@@ -122,12 +123,11 @@ where
 }
 
 /// Check that a command's chosen grammar reports both paths to its supplied recorder.
-pub(crate) fn check_grammar<S>(build: impl FnOnce(instrumentation::recording::Recorder) -> S)
+pub(crate) fn check_grammar<S>(build: impl FnOnce(Recorder) -> S)
 where
-    S: ryo_ryoql::Syntax,
+    S: Syntax,
 {
-    use ryo_ryoql::{QuerySourceId, QueryView};
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let reader = build(kit.clone());
     let _program = reader
         .read("let hits = source(); emit hits subject file key(file);".into())

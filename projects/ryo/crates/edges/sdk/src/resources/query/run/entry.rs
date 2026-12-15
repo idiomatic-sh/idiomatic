@@ -1,11 +1,13 @@
 //! Dispatch checked SDK run requests to the selected rows workflow.
 use super::interface::RunEntryServicePort;
-use super::schemas::read as read_run_request;
+use super::schemas;
 use super::types::{RunPoint, Runner};
 use instrumentation::Instruments;
+use ryo_language::RootPath;
 use ryo_query::inbound::use_cases::rows::errors::RowsError;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::inbound::use_cases::rows::types::{RunReport, RunRequest};
+use ryo_query::{MemoryBytes, MemoryOutboundPort, Message, Port, ReadFailure};
 
 impl<U: RunEntryServicePort> Runner<U> {
     /// Runs one or more RyoQL queries over a repository held to the configured memory budget and
@@ -41,7 +43,7 @@ impl<W: RowsUseCase, I: Instruments> RunEntryService<W, I> {
 
 impl<W: RowsUseCase, I: Instruments> RunEntryServicePort for RunEntryService<W, I> {
     fn run(&self, request: RunRequest) -> Result<RunReport, RowsError> {
-        let checked = read_run_request(request)?;
+        let checked = schemas::read(request)?;
         self.instruments
             .measure(RunPoint::Dispatch.into(), || self.workflow.rows(checked))
     }
@@ -52,13 +54,13 @@ pub(crate) struct RepositoryRowsUseCaseImpl<M, B> {
     /// The memory probe selected at registration.
     pub(crate) memory: M,
     /// Bind the runtime root and measured budget to the configured query graph.
-    pub(crate) bind: Result<B, ryo_query::Message>,
+    pub(crate) bind: Result<B, Message>,
 }
 
 impl<M, B, U> RowsUseCase for RepositoryRowsUseCaseImpl<M, B>
 where
-    M: ryo_query::MemoryOutboundPort,
-    B: Fn(ryo_language::RootPath, ryo_query::MemoryBytes) -> U + Send + Sync,
+    M: MemoryOutboundPort,
+    B: Fn(RootPath, MemoryBytes) -> U + Send + Sync,
     U: RowsUseCase,
 {
     fn rows(&self, request: RunRequest) -> Result<RunReport, RowsError> {
@@ -66,12 +68,11 @@ where
             reason: reason.clone(),
         })?;
         let budget = self.memory.budget().map_err(|err| RowsError::Io {
-            what: ryo_query::Port::Memory,
-            reason: ryo_query::ReadFailure::from(err.to_string()),
+            what: Port::Memory,
+            reason: ReadFailure::from(err.to_string()),
         })?;
-        let root = super::connections::canonical_root_key(&request.root).unwrap_or_else(|| {
-            ryo_language::RootPath::from(request.root.to_string_lossy().into_owned())
-        });
+        let root = super::connections::canonical_root_key(&request.root)
+            .unwrap_or_else(|| RootPath::from(request.root.to_string_lossy().into_owned()));
         bind(root, budget).rows(request)
     }
 }

@@ -1,9 +1,6 @@
 //! Connection wrappers, language reader openers, and refusal/headings/memory adapters
 //! for `query run`.
-
-use core::fmt;
-use std::sync::Arc;
-
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::Instruments;
 use ryo_engine::{
     MissingContribution, ScreenFile, ScreenRequirements, ScreenScratch, ScreenServicePort,
@@ -12,14 +9,14 @@ use ryo_engine::{
 use ryo_language::{
     Dictionary, FilePath, LanguageConnection, LanguageError, LanguageNumber, LanguagePort,
     LinkedNames, ManifestReading, NumberedConsumer, NumberedReader, ProjectAnswer, ProjectEntries,
-    ProjectToRead, RootPath, Symbols, ToolMessage, TypedReader, UnknownReasons, VisitRequest,
-    WalkError,
+    ProjectFileRows, ProjectToRead, RootPath, Symbols, ToolMessage, TypedReader, UnknownReasons,
+    VisitRequest, WalkError,
 };
-use ryo_operators::RuleOrdinal;
-use ryo_plan::{
-    lower::errors::PlanError,
-    lower::interface::LowerServicePort,
-    lower::types::{BindingNumber, JudgedQuery, LowerRequest, Plan, StepNodes, WorkerRule},
+use ryo_operators::{LogicalProgram, RuleOrdinal};
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::{
+    BindingNumber, JudgedQuery, LowerRequest, Plan, StepNodes, WorkerRule,
 };
 use ryo_programs::{BoundPrograms, Programs};
 use ryo_query::outbound::corpus::types::OriginatingRoot;
@@ -34,9 +31,7 @@ use ryo_query::{
 use ryo_relations::description::types::{HostedRelation, KindVocabularies};
 use ryo_ryoql::ryo_ql_syntax::errors::SyntaxError;
 use ryo_ryoql::ryo_ql_syntax::interface::Syntax;
-use ryo_ryoql::ryo_ql_syntax::service::{
-    query_source_id_text, root as query_root, sites as trace_sites,
-};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::ryo_ql_syntax::types::{
     FragmentProgram, ParsedQueryBundle, QuerySourceId, QueryView, WrittenProgram,
 };
@@ -48,6 +43,7 @@ use ryo_ryoql::{
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
+use std::sync::Arc;
 
 /// Root document identifier assigned to standalone RyoQL queries.
 const ROOT_SOURCE_ID: &str = "<query>";
@@ -135,7 +131,7 @@ impl<T: LowerServicePort> LowerServicePort for SharedLower<T> {
         &self,
         plan: &Plan,
         rules: &[WorkerRule],
-        then: impl FnOnce(&ryo_operators::LogicalProgram<'_>, StepNodes) -> R,
+        then: impl FnOnce(&LogicalProgram<'_>, StepNodes) -> R,
     ) -> R {
         self.0.logical(plan, rules, then)
     }
@@ -228,7 +224,7 @@ impl<T: LanguagePort> LanguagePort for SharedLanguage<T> {
         &self,
         project: &ProjectToRead<'_>,
         symbols: &mut Symbols,
-        rows: &mut ryo_language::ProjectFileRows,
+        rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         self.0.project(project, symbols, rows)
     }
@@ -363,8 +359,8 @@ enum OriginScope {
 
 /// Classifies `origin` as [`OriginScope::Root`] or [`OriginScope::External`].
 fn origin_scope(origin: &QueryOrigin) -> OriginScope {
-    if <&str>::from(query_source_id_text(&origin.source_id)) != ROOT_SOURCE_ID
-        || !trace_sites(&origin.trace).is_empty()
+    if <&str>::from(ryo_ql_syntax::query_source_id_text(&origin.source_id)) != ROOT_SOURCE_ID
+        || !ryo_ql_syntax::sites(&origin.trace).is_empty()
     {
         OriginScope::External
     } else {
@@ -390,7 +386,7 @@ impl<V> CliRefusal<V> {
 
 impl<V: ValidateUseCase> RefusalOutboundPort for CliRefusal<V> {
     fn refusal(&self, query: &RyoQlQuery, hosted: &[HostedRelation]) -> Refusal {
-        let root_len = <&str>::from(query_root(query)).len();
+        let root_len = <&str>::from(ryo_ql_syntax::root(query)).len();
         let whole = QuerySpan {
             start: ByteOffset::from(0_usize),
             end: ByteOffset::from(root_len),
@@ -462,8 +458,8 @@ pub(crate) struct CliHeadings<C, L> {
     pub(crate) named: Vec<NamedRelationSchema>,
 }
 
-impl<C, L> fmt::Debug for CliHeadings<C, L> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<C, L> Debug for CliHeadings<C, L> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(CliHeadings))
             .finish_non_exhaustive()
     }
@@ -475,7 +471,7 @@ where
     L: LowerServicePort,
 {
     fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
-        let root_text: &str = query_root(query).into();
+        let root_text: &str = ryo_ql_syntax::root(query).into();
         if root_text.trim().is_empty() {
             return Err(QueryHeadingsError::BlankQuery);
         }

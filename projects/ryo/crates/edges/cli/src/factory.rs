@@ -1,78 +1,87 @@
 //! Bind startup settings and the language and presentation factories for this executable.
-
-use core::marker::PhantomData;
-use ryo_engine::cross_file::interface::RuleBudgetServicePort;
-use ryo_engine::selection::interface::SelectionServicePort as _;
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-use ryo_programs::selection::interface::SelectionServicePort as _;
-use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
-use ryo_query::inbound::use_cases::rows::types::RowsEnv;
-use ryo_query::inbound::use_cases::rows::types::RowsPorts;
-use std::sync::Arc;
-
-use instrumentation::Instruments;
-use ryo_engine::{
-    CrossFileEnv, CrossFileParts, ProjectPopulation, ScanEnv, ScanParts, ScanServicePort,
-    ScreenParts, ScreenServicePort, ScreeningPassInputs,
-};
-use ryo_language::{LanguageConnection, LanguagePortService, RootPath, SymbolTableService};
-use ryo_operators::{
-    CompareService, KernelsService, OperatorCatalogService, PrepareService, RunService,
-    StopsService,
-};
-use ryo_operators::{
-    prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
-};
-use ryo_plan::lower::interface::LowerServicePort;
-use ryo_plan::lower::types::LowerParts;
-use ryo_plan::passes::service::PassesService;
-
-use ryo_programs::bind::interface::BindServicePort;
-use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
-use ryo_query::{
-    CacheOutboundPort, CorpusOutboundPort, LoadOutboundPort, MemoryBudget, MemoryOutboundPort,
-    Message, PathGlobsOutboundPort, Port, ReadFailure, RefusalOutboundPort, RequestHosts,
-    RowsError, SchedulerOutboundPort, SessionReportOutboundPort, SkippedDirectories, WorkersAsked,
-};
-use ryo_relations::{
-    CatalogService, DescriptionService, TermsService, description::types::RelationName,
-};
-use ryo_ryoql::check::service::CheckEnv;
-use ryo_ryoql::ryo_ql_syntax::service::RyoQlSyntaxEnv;
-use ryo_ryoql::{CheckService, NamedRelationSchema, RyoQlSyntaxService};
-use ryo_table::row_lookup::types::IndexSpare;
-use ryo_table::table::interface::TableServicePort;
-use ryo_table::table::types::{ColumnName, ShapeColumn};
-use ryo_table::tables::interface::TablesServicePort;
-use ryo_tree::trees::interface::TreesServicePort;
-
+use crate::edge::{Edge, QueryProject};
+use crate::languages::{LanguageRegistry, Registered};
+use crate::outcome::Outcome;
+use crate::output::RowWriter;
+use crate::output::render::interface::{Render, ReportWriter};
+use crate::output::render::types::Document;
+use crate::resources;
+use crate::resources::CliRunnerServicePort;
 use crate::resources::query::run::connections::{
     CliHeadings, CliMissingContribution, CliOpeners, CliRefusal, FixedBudgetMemory, SharedCheck,
     SharedLanguage, SharedLower, SharedMemory, SharedScheduler, SharedScreen, SharedSyntax,
 };
-
-use crate::edge::QueryProject;
-use crate::outcome::Outcome;
-use crate::output::render::interface::Render;
-use crate::resources;
-use crate::resources::query::run::interface::RunCommandServicePort as _;
+use crate::resources::query::run::interface::{RunArguments, RunCommandServicePort as _};
 use crate::resources::query::validate::interface::ValidateCommandServicePort;
 use crate::resources::query::{QueryCommand, run, validate};
-use ryo_language::ProjectInputsServicePort as _;
+use core::marker::PhantomData;
+use instrumentation::Instruments;
+use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_engine::screen::types::{CostInputs, ExactInputs};
+use ryo_engine::selection::interface::SelectionServicePort as _;
+use ryo_engine::selection::types::WitnessRunInputs;
+use ryo_engine::{
+    CrossFileEnv, CrossFileParts, CrossFileServicePort, CrossFileSpread, PopulationParts,
+    ProjectPopulation, ProjectSourceParts, ScanEnv, ScanParts, ScanServicePort, ScreenParts,
+    ScreenServicePort, ScreeningPassInputs,
+};
+use ryo_language::{
+    Dictionaries, LanguageConnection, LanguagePortService, Languages,
+    ProjectInputsServicePort as _, RootPath, SymbolTableService,
+};
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
+use ryo_operators::{
+    CompareService, FunctionItems, KernelsService, OperatorCatalogService, OperatorItems,
+    PrepareService, RunService, StopsService,
+};
+use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
+use ryo_plan::lower::types::LowerParts;
+use ryo_plan::passes::service::PassesService;
+use ryo_plan::{
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    TextOpsService,
+};
+use ryo_programs::bind::interface::BindServicePort;
+use ryo_programs::selection::interface::SelectionServicePort as _;
+use ryo_programs::selection::types::{BindParts, LoadParts};
+use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
+use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
+use ryo_query::inbound::use_cases::rows::types::{RowsEnv, RowsPorts};
+use ryo_query::{
+    CacheOutboundPort, CorpusOutboundPort, LoadOutboundPort, MemoryBudget, MemoryOutboundPort,
+    Message, PathGlobsOutboundPort, Port, ReadFailure, RefusalOutboundPort, RequestHosts,
+    RowsError, RunReport, RunRequest, SchedulerOutboundPort, SessionReportOutboundPort,
+    SkippedDirectories, WorkerCount, WorkersAsked,
+};
+use ryo_relations::cells::service::RowEncoder;
+use ryo_relations::description::types::RelationName;
+use ryo_relations::form::service::FormService;
+use ryo_relations::row_writer::service::RowWriterService;
+use ryo_relations::{CatalogService, CellsService, DescriptionService, TermsService};
+use ryo_ryoql::check::service::CheckEnv;
 use ryo_ryoql::ryo_ql_syntax::interface::Syntax;
+use ryo_ryoql::ryo_ql_syntax::service::RyoQlSyntaxEnv;
+use ryo_ryoql::{
+    CheckService, ConditionSitesService, NamedRelationSchema, ObservationInputsService,
+    ProgramIdentityService, ProgramLineService, ProgramTextService, QuerySyntaxService,
+    QueryTokensService, RyoQlSyntaxService, ValidationService,
+};
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::types::{ColumnName, Count, ShapeColumn};
+use ryo_table::tables::interface::TablesServicePort;
+use ryo_tree::trees::interface::TreesServicePort;
+use std::sync::Arc;
 
 /// Construct a reusable runner with the process directory, worker budget and caller’s recorder.
 /// Parsing happens before language connection, so help and usage errors need no project services.
 #[must_use = "run a command with the constructed runner"]
-pub fn new<I>(
-    here: RootPath,
-    machine: ryo_query::WorkerCount,
-    kit: I,
-) -> impl resources::CliRunnerServicePort
+pub fn new<I>(here: RootPath, machine: WorkerCount, kit: I) -> impl CliRunnerServicePort
 where
     I: Instruments,
 {
-    let registry = crate::languages::LanguageRegistry::new(
+    let registry = LanguageRegistry::new(
         kit.clone(),
         |kit| ryo_language::factory::new(kit).files(),
         |kit| ryo_language::factory::new(kit).context(),
@@ -89,13 +98,13 @@ where
 
 /// Select only the operation that the parsed command requested.
 pub(crate) fn dispatch_query<I, R, Words, Trees>(
-    edge: crate::edge::Edge<I, R, Words, Trees>,
+    edge: Edge<I, R, Words, Trees>,
     command: QueryCommand,
 ) -> Outcome
 where
     I: Instruments,
     R: Render,
-    Words: ryo_language::Dictionaries<Instruments = I>,
+    Words: Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
 {
     match command {
@@ -108,13 +117,13 @@ where
 
 /// Bind the command so it rejects blank text before opening workers.
 pub(crate) fn run_query<I, R, Words, Trees>(
-    edge: crate::edge::Edge<I, R, Words, Trees>,
-    arguments: run::interface::RunArguments,
+    edge: Edge<I, R, Words, Trees>,
+    arguments: RunArguments,
 ) -> Outcome
 where
     I: Instruments,
     R: Render,
-    Words: ryo_language::Dictionaries<Instruments = I>,
+    Words: Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
 {
     let options = arguments.select();
@@ -144,10 +153,10 @@ struct CliRowsUseCaseImpl<I, Words, Trees> {
 impl<I, Words, Trees> RowsUseCase for CliRowsUseCaseImpl<I, Words, Trees>
 where
     I: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = I>,
+    Words: Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
 {
-    fn rows(&self, request: ryo_query::RunRequest) -> Result<ryo_query::RunReport, RowsError> {
+    fn rows(&self, request: RunRequest) -> Result<RunReport, RowsError> {
         rows(&self.project, self.memory)?.rows(request)
     }
 }
@@ -159,7 +168,7 @@ pub(crate) fn rows<I, Words, Trees>(
 ) -> Result<impl RowsUseCase + use<I, Words, Trees>, RowsError>
 where
     I: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = I>,
+    Words: Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
 {
     let scheduler = Arc::new(ryo_query::outbound::scheduler::factory::rayon(
@@ -171,11 +180,7 @@ where
 }
 
 /// Project rows and report partials through the same worker kit.
-type CliProjector<I> = ryo_relations::form::service::FormService<
-    ryo_relations::cells::service::RowEncoder<I>,
-    ryo_relations::row_writer::service::RowWriterService<I>,
-    I,
->;
+type CliProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
 /// Concrete project population shared between scan and cross-file services.
 type CliProjectPopulation<I, Words, Stores> =
     ProjectPopulation<Stores, I, SymbolTableService, CliProjector<I>, Words>;
@@ -190,16 +195,13 @@ type CliPrepare<I, Words> = PrepareService<KernelsService<CompareService<I>, I, 
 pub(crate) struct CliSyntax<I>(PhantomData<fn() -> I>);
 
 impl<I: Instruments> RyoQlSyntaxEnv for CliSyntax<I> {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
+            QueryTokensService<Self::Instruments>,
             Self::Instruments,
         >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
     type Instruments = I;
@@ -210,10 +212,9 @@ impl<I: Instruments> RyoQlSyntaxEnv for CliSyntax<I> {
 pub(crate) struct CliCheck<I, S>(PhantomData<fn() -> I>, PhantomData<fn() -> S>);
 
 impl<I: Instruments, S: Syntax> CheckEnv for CliCheck<I, S> {
-    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
-    type Validation =
-        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
+    type Conditions = ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ObservationInputsService<Self::Instruments>;
+    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
     type Syntax = S;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<I>;
@@ -231,10 +232,8 @@ pub(crate) struct CliMergeSessionsService<I> {
     instruments: I,
 }
 
-impl<I: Instruments> ryo_plan::lower::interface::MergeSessionsServicePort
-    for CliMergeSessionsService<I>
-{
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl<I: Instruments> MergeSessionsServicePort for CliMergeSessionsService<I> {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -258,7 +257,7 @@ pub(crate) struct CliScanEnv<Sc, I, Words, Binder, Trees, Prefix, Table, Stores>
 
 impl<
     I: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = I>,
+    Words: Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
     Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
@@ -302,12 +301,12 @@ impl<I, Words, Trees, Prefix, Stores, B, Sp, Co> CrossFileEnv
     for CliCrossFileEnv<I, Words, Trees, Prefix, Stores, B, Sp, Co>
 where
     I: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = I>,
+    Words: Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
     Prefix: PrefixServicePort,
     Stores: TablesServicePort + Clone + Send + 'static,
     B: RuleBudgetServicePort,
-    Sp: ryo_engine::CrossFileSpread<Stores::Store>,
+    Sp: CrossFileSpread<Stores::Store>,
     Co: CorpusOutboundPort,
 {
     type Dictionaries = Words;
@@ -378,9 +377,9 @@ impl<
 > RowsEnv for CliRowsEnv<I, Words, L, Scanner, Stores, Coordinator, S, Co, Ld, Pg, C, R, Rf, Mem>
 where
     I: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = I>,
+    Words: Dictionaries<Instruments = I>,
     Stores: TablesServicePort + Clone + Send + 'static,
-    Coordinator: ryo_engine::CrossFileServicePort<
+    Coordinator: CrossFileServicePort<
             Host = RequestHosts,
             Instruments = I,
             Stores = Stores,
@@ -450,16 +449,13 @@ where
     I: Instruments,
 {
     RyoQlSyntaxService::<CliSyntax<I>>::new(
-        ryo_ryoql::ProgramTextService::new(
-            ryo_ryoql::ProgramLineService::new(
-                ryo_ryoql::QuerySyntaxService::new(
-                    ryo_ryoql::QueryTokensService::new(kit.clone()),
-                    kit.clone(),
-                ),
-                ryo_ryoql::QueryTokensService::new(kit.clone()),
+        ProgramTextService::new(
+            ProgramLineService::new(
+                QuerySyntaxService::new(QueryTokensService::new(kit.clone()), kit.clone()),
+                QueryTokensService::new(kit.clone()),
                 kit.clone(),
             ),
-            ryo_ryoql::ProgramIdentityService::new(kit.clone()),
+            ProgramIdentityService::new(kit.clone()),
             kit.clone(),
         ),
         kit,
@@ -502,7 +498,7 @@ pub(crate) fn query_ports<I, Words, Trees, S>(
 >
 where
     I: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = I>,
+    Words: Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
     S: SchedulerOutboundPort + 'static,
 {
@@ -558,7 +554,7 @@ where
         registered,
     );
     let shared_scheduler = SharedScheduler(scheduler);
-    let sources = ryo_engine::ProjectSourceParts {
+    let sources = ProjectSourceParts {
         language: Arc::new(language.clone()),
         stores: Arc::new(stores),
         catalog: Arc::new(CatalogService),
@@ -578,11 +574,11 @@ where
             open_corpus,
         },
         trees: registered.trees.clone(),
-        population: ryo_engine::factory::new(ryo_engine::PopulationParts {
+        population: ryo_engine::factory::new(PopulationParts {
             description: DescriptionService,
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(kit.clone()),
-                ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
+            projector: FormService::new(
+                RowEncoder::new(kit.clone()),
+                RowWriterService::new(kit.clone()),
                 kit.clone(),
             ),
             sources,
@@ -610,14 +606,11 @@ where
 }
 
 /// Bind query serialization to this invocation's framing, cell codec and instruments.
-pub(crate) fn report_writer<I>(
-    document: crate::output::render::types::Document,
-    kit: I,
-) -> impl crate::output::render::interface::ReportWriter
+pub(crate) fn report_writer<I>(document: Document, kit: I) -> impl ReportWriter
 where
     I: Instruments,
 {
-    crate::output::RowWriter::new(ryo_relations::CellsService, document, kit)
+    RowWriter::new(CellsService, document, kit)
 }
 
 /// Select the checker for the caller’s source reader and operators.
@@ -634,9 +627,9 @@ where
         syntax,
         CatalogService,
         operators.clone(),
-        ryo_ryoql::ConditionSitesService::new(kit.clone()),
-        ryo_ryoql::ObservationInputsService::new(kit.clone()),
-        ryo_ryoql::ValidationService::new(CatalogService, operators, kit.clone()),
+        ConditionSitesService::new(kit.clone()),
+        ObservationInputsService::new(kit.clone()),
+        ValidationService::new(CatalogService, operators, kit.clone()),
         kit,
     )
 }
@@ -661,15 +654,9 @@ where
             let parsers = ParsersService::new(arguments.clone(), kit.clone());
             let text = TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
             let calls = OperatorsService::new(arguments.clone(), parsers, text, kit.clone());
-            ryo_plan::ExpansionService::new(
-                CatalogService,
-                operators,
-                arguments,
-                calls,
-                kit.clone(),
-            )
+            ExpansionService::new(CatalogService, operators, arguments, calls, kit.clone())
         },
-        kind_check: ryo_plan::KindCheckService::new(CatalogService, compare, kit.clone()),
+        kind_check: KindCheckService::new(CatalogService, compare, kit.clone()),
         typing: ryo_plan::factory::new((
             ryo_relations::factory::new(kit.clone()),
             ryo_plan::factory::new(kit.clone()).sessions(),
@@ -684,16 +671,16 @@ where
 
 /// Bind the selected languages and render adapter to a standalone validation command.
 pub(crate) fn validation<I>(
-    languages: ryo_language::Languages,
+    languages: Languages,
     kit: I,
     output: impl Render,
 ) -> impl ValidateCommandServicePort
 where
     I: Instruments,
 {
-    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone());
+    let operators = OperatorCatalogService::new(OperatorItems::all(), kit.clone());
     let check = checker(syntax(kit.clone()), operators.clone(), kit.clone());
-    let compare = CompareService::new(ryo_operators::FunctionItems::all(), kit.clone());
+    let compare = CompareService::new(FunctionItems::all(), kit.clone());
     let lower = lower(operators.clone(), compare, kit.clone());
     let language = LanguagePortService::new(languages, kit.clone());
     let validator = ryo_validate::factory::new(check, lower, language, kit.clone());
@@ -704,7 +691,7 @@ where
 struct ScanDependencies<I, Words, L, Trees, Prefix, Table, Stores>
 where
     I: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = I>,
+    Words: Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
     Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
@@ -733,7 +720,7 @@ where
 /// Composes the per-file [`ScanServicePort`] from shared lower, prepare, compare, and operator tools.
 fn scanner<I, Words, L, Trees, Prefix, Table, Stores>(
     inputs: ScanDependencies<I, Words, L, Trees, Prefix, Table, Stores>,
-    registered: &crate::languages::Registered<I, Words, Trees>,
+    registered: &Registered<I, Words, Trees>,
 ) -> impl ScanServicePort<
     Host = RequestHosts,
     Project = CliProjectPopulation<I, Words, Stores>,
@@ -743,14 +730,14 @@ fn scanner<I, Words, L, Trees, Prefix, Table, Stores>(
 where
     L: LowerServicePort + 'static,
     I: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = I>,
+    Words: Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
     Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
 {
     let kit = &registered.kit;
-    let bind = ryo_programs::factory::new(ryo_programs::selection::types::BindParts {
+    let bind = ryo_programs::factory::new(BindParts {
         lower: inputs.lower,
         prepare: inputs.prepare,
         catalog: CatalogService,
@@ -761,20 +748,20 @@ where
     let screen = SharedScreen(Arc::new(
         ryo_engine::factory::new(ScreenParts {
             dictionaries: registered.dictionaries.clone(),
-            price: ryo_engine::factory::new(ryo_engine::screen::types::CostInputs {
+            price: ryo_engine::factory::new(CostInputs {
                 compactor: ryo_engine::factory::new(kit.clone()).compact(),
-                price: ryo_table::table::types::Count::from,
+                price: Count::from,
                 instruments: kit.clone(),
             })
             .cost(),
             clauses: ryo_engine::factory::new(kit.clone()).clauses(),
-            witness_run: ryo_engine::factory::new(ryo_engine::selection::types::WitnessRunInputs {
+            witness_run: ryo_engine::factory::new(WitnessRunInputs {
                 guards: ryo_engine::factory::new(kit.clone()).probe(),
                 instruments: kit.clone(),
             })
             .witness_run(),
             compare: inputs.compare,
-            exact: ryo_engine::factory::new(ryo_engine::screen::types::ExactInputs {
+            exact: ryo_engine::factory::new(ExactInputs {
                 catalog: CatalogService,
                 operators: inputs.operators.clone(),
                 instruments: kit.clone(),
@@ -827,7 +814,7 @@ type QueryCheck<I> =
 struct QueryCompiler<I, Words, L, Prefix, Load>
 where
     I: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = I>,
+    Words: Dictionaries<Instruments = I>,
 {
     /// Program loader bound to the same syntax and lowering choices.
     load: Load,
@@ -847,7 +834,7 @@ where
 
 /// Bind one compiler for loading, checking, scanning and cross-file execution.
 fn query_compiler<I, Words, Trees>(
-    registered: &crate::languages::Registered<I, Words, Trees>,
+    registered: &Registered<I, Words, Trees>,
 ) -> QueryCompiler<
     I,
     Words,
@@ -857,7 +844,7 @@ fn query_compiler<I, Words, Trees>(
 >
 where
     I: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = I>,
+    Words: Dictionaries<Instruments = I>,
     Trees: TreesServicePort,
 {
     let kit = registered.kit.clone();
@@ -865,8 +852,8 @@ where
     let prefix =
         ryo_operators::factory::new(kit.clone(), registered.trees.lookup().clone()).prefix();
     let syntax = SharedSyntax(Arc::new(syntax(kit.clone())));
-    let operator_items = ryo_operators::OperatorItems::all();
-    let function_items = ryo_operators::FunctionItems::all();
+    let operator_items = OperatorItems::all();
+    let function_items = FunctionItems::all();
     let compare = CompareService::new(function_items.clone(), kit.clone());
     let operators = OperatorCatalogService::new(operator_items, kit.clone());
     let kernels = KernelsService::new(
@@ -892,7 +879,7 @@ where
         kit.clone(),
     )));
 
-    let loader = ryo_programs::factory::new(ryo_programs::selection::types::LoadParts {
+    let loader = ryo_programs::factory::new(LoadParts {
         parse: ryo_ryoql::factory::new(syntax, kit.clone()),
         lower: lower.clone(),
         prepare: prepare.clone(),

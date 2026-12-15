@@ -1,6 +1,7 @@
 //! Check sharing and isolation of opened session histories.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use instrumentation::Off;
 use ryo_query::{RoundTally, SessionReportOutboundPort as _};
 use ryo_table::table::types::Count;
 
@@ -38,10 +39,8 @@ fn subject(input: Input) -> Result<Value, Failure> {
         History::Shared => connected.clone(),
         History::Independent => super::connect().into_session_line(),
     };
-    let sink = ryo_query::outbound::session_report::factory::check_session_line(
-        connected.inner(),
-        instrumentation::Off,
-    );
+    let sink =
+        ryo_query::outbound::session_report::factory::check_session_line(connected.inner(), Off);
     sink.round(&RoundTally {
         calls: Count::from(7_usize),
         ..RoundTally::default()
@@ -59,5 +58,5 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

@@ -1,8 +1,9 @@
 //! What the schemas of this command accept and refuse, one row of `CASES` for each input.
-
 use super::super::interface::ValidateArguments;
 use super::ValidateSchemaError;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use clap::Parser;
 use ryo_ryoql::{QueryView, RyoQlQuery};
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 
@@ -38,7 +39,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(line: Input) -> Result<Value, Failure> {
-    let parsed = <Line as clap::Parser>::try_parse_from(std::iter::once("ryo").chain(line))
+    let parsed = <Line as Parser>::try_parse_from(std::iter::once("ryo").chain(line))
         .expect("the row's command line is well formed");
     let text = parsed.arguments.text;
     let built = super::request(text.clone())?;
@@ -53,10 +54,10 @@ fn subject(line: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

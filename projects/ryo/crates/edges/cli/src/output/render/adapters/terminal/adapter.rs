@@ -1,10 +1,11 @@
 //! Terminal render adapter: styled text on a terminal via the resolved pager (`$PAGER` or `less -FRX`).
-
-use crate::output::pager::{PagerCommand, open_stream, page_display};
+use crate::output::pager;
+use crate::output::pager::PagerCommand;
 use crate::output::progress::{ProgressShown, ProgressSlot};
 use crate::output::render::interface::{Encoded, Render};
-use crate::output::render::types::{Destination, Document};
-use crate::output::render::types::{RenderPoint, RenderSession};
+use crate::output::render::types::{Destination, Document, Opened, RenderPoint, RenderSession};
+use instrumentation::Instruments;
+use std::io::Result as IoResult;
 
 /// Renders answers as terminal text through `pager`, drawing progress into `slot`.
 #[derive(Clone, Debug)]
@@ -34,20 +35,20 @@ impl<I> TerminalRender<I> {
     }
 }
 
-impl<I: instrumentation::Instruments> Render for TerminalRender<I> {
-    fn answer_writer<A>(&self) -> Option<impl FnOnce(&A) -> std::io::Result<()>>
+impl<I: Instruments> Render for TerminalRender<I> {
+    fn answer_writer<A>(&self) -> Option<impl FnOnce(&A) -> IoResult<()>>
     where
         A: Encoded,
     {
         Some(move |answer: &A| {
             self.context.kit.measure(RenderPoint::Terminal.into(), || {
-                page_display(self.pager.as_ref(), &self.destination, answer)
+                pager::page_display(self.pager.as_ref(), &self.destination, answer)
             })
         })
     }
 
-    fn open_stream(&self) -> std::io::Result<crate::output::render::types::Opened> {
-        open_stream(self.pager.as_ref(), &self.destination)
+    fn open_stream(&self) -> IoResult<Opened> {
+        pager::open_stream(self.pager.as_ref(), &self.destination)
     }
 
     fn progress_shown(&self) -> ProgressShown {

@@ -1,62 +1,63 @@
 //! What the schemas of this output accept and refuse, one row of `CASES` for each input: how a
 //! typed cell is printed, and how a `RunReport` is written to a stream that takes it, refuses it,
 //! or refuses its flush.
-
-use std::io::Write;
-use std::sync::{Arc, Mutex};
-
-use crate::output::render::interface::ReportWriter as _;
+use super::{CellSchema, RowWriter};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::output::render::interface::{CellDisplay, ReportWriter as _};
+use crate::output::render::types::Document;
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_language::FilePath;
 use ryo_query::{
     Cell, CellNode, CellNumber, CellSymbol, FlagState, Heading, NodeFile, ReadFailure, RunReport,
     Slot, TabularRow, Unread,
 };
-use ryo_relations::{CellsService, cells::types::NodeId};
-use ryo_table::table::types::{ByteSpan, Offset, RowCount};
-
-use super::{CellSchema, RowWriter};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::output::render::types::Document;
+use ryo_relations::CellsService;
+use ryo_relations::cells::types::{Locatedness, NodeId};
+use ryo_table::table::types::{ByteSpan, Offset, Position, RowCount};
+use std::io::{Error as IoError, ErrorKind, Result as IoResult, Write};
+use std::sync::{Arc, Mutex};
 
 /// A stream the test can read back.
 struct Shared(Arc<Mutex<Vec<u8>>>);
 
 impl Write for Shared {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+    fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
         self.0
             .lock()
-            .map_err(|poisoned| std::io::Error::other(poisoned.to_string()))?
+            .map_err(|poisoned| IoError::other(poisoned.to_string()))?
             .extend_from_slice(buf);
         Ok(buf.len())
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> IoResult<()> {
         Ok(())
     }
 }
 
 /// A stream that refuses everything, as a reader that left does or as a full disk does.
-struct Refusing(std::io::ErrorKind);
+struct Refusing(ErrorKind);
 
 impl Write for Refusing {
-    fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
+    fn write(&mut self, _bytes: &[u8]) -> IoResult<usize> {
         Err(self.0.into())
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> IoResult<()> {
         Ok(())
     }
 }
 
 /// A stream that takes every write and refuses the flush.
-struct RefusingFlush(std::io::ErrorKind);
+struct RefusingFlush(ErrorKind);
 
 impl Write for RefusingFlush {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+    fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
         Ok(buf.len())
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> IoResult<()> {
         Err(self.0.into())
     }
 }
@@ -67,9 +68,9 @@ enum Reader {
     /// It takes it.
     Takes,
     /// It refuses every write, with this error.
-    Refuses(std::io::ErrorKind),
+    Refuses(ErrorKind),
     /// It takes the writes and refuses the flush, with this error.
-    RefusesFlush(std::io::ErrorKind),
+    RefusesFlush(ErrorKind),
 }
 
 /// What a row offers the schemas.
@@ -86,7 +87,7 @@ type Input = Offered;
 /// Empty string when output matches expected, otherwise the unexpected actual string.
 type Value = String;
 /// Why the answer could not be written.
-type Failure = std::io::ErrorKind;
+type Failure = ErrorKind;
 
 /// A span value from `start` to `end`.
 fn span_slot(start: u32, end: u32) -> Slot {
@@ -196,12 +197,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || {
             Offered::Rows(
                 Document::Lines,
-                Reader::Refuses(std::io::ErrorKind::BrokenPipe),
+                Reader::Refuses(ErrorKind::BrokenPipe),
                 1_usize,
                 1_usize,
             )
         },
-        expect: Expect::Error(std::io::ErrorKind::BrokenPipe),
+        expect: Expect::Error(ErrorKind::BrokenPipe),
     },
     Case {
         name: CaseName("a_stream_that_fails_fails_the_answer"),
@@ -209,12 +210,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || {
             Offered::Rows(
                 Document::Lines,
-                Reader::Refuses(std::io::ErrorKind::StorageFull),
+                Reader::Refuses(ErrorKind::StorageFull),
                 1_usize,
                 1_usize,
             )
         },
-        expect: Expect::Error(std::io::ErrorKind::StorageFull),
+        expect: Expect::Error(ErrorKind::StorageFull),
     },
     Case {
         name: CaseName("a_reader_that_left_before_the_flush_closes_the_answer"),
@@ -222,12 +223,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || {
             Offered::Rows(
                 Document::Whole,
-                Reader::RefusesFlush(std::io::ErrorKind::BrokenPipe),
+                Reader::RefusesFlush(ErrorKind::BrokenPipe),
                 1_usize,
                 1_usize,
             )
         },
-        expect: Expect::Error(std::io::ErrorKind::BrokenPipe),
+        expect: Expect::Error(ErrorKind::BrokenPipe),
     },
     Case {
         name: CaseName("a_flush_that_fails_fails_the_answer"),
@@ -235,12 +236,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || {
             Offered::Rows(
                 Document::Whole,
-                Reader::RefusesFlush(std::io::ErrorKind::StorageFull),
+                Reader::RefusesFlush(ErrorKind::StorageFull),
                 1_usize,
                 1_usize,
             )
         },
-        expect: Expect::Error(std::io::ErrorKind::StorageFull),
+        expect: Expect::Error(ErrorKind::StorageFull),
     },
 ];
 
@@ -303,7 +304,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
             }];
             report.total = RowCount::from(total);
             report.shown = RowCount::from(shown);
-            let writer = RowWriter::new(CellsService, document, instrumentation::Off);
+            let writer = RowWriter::new(CellsService, document, Off);
             match reader {
                 Reader::Refuses(kind) => writer.write_report(&report, Refusing(kind)),
                 Reader::RefusesFlush(kind) => writer.write_report(&report, RefusingFlush(kind)),
@@ -324,31 +325,31 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }
 
 #[test]
 fn fails() {
-    run(CASES, Word::Fails, subject);
+    cases::run(CASES, Word::Fails, subject);
 }
 
 /// Give real slots a different, observable interpretation from the production codec.
 struct RemappedCells;
 
-impl crate::output::render::interface::CellDisplay for RemappedCells {
-    fn node_position(&self, node: NodeId) -> ryo_table::table::types::Position {
+impl CellDisplay for RemappedCells {
+    fn node_position(&self, node: NodeId) -> Position {
         assert_eq!(node, NodeId::from(3_u64));
-        ryo_table::table::types::Position::from(97_u32)
+        Position::from(97_u32)
     }
 
-    fn location(&self, span: ByteSpan) -> ryo_relations::cells::types::Locatedness {
+    fn location(&self, span: ByteSpan) -> Locatedness {
         assert_eq!(Slot::Value(Cell::Span(span)), span_slot(2, 5));
-        ryo_relations::cells::types::Locatedness::Absent
+        Locatedness::Absent
     }
 }
 
@@ -374,7 +375,7 @@ fn both_encoders_use_the_bound_cell_interpretation() {
             "{\"columns\":[\"node\",\"span\"],\"rows\":[[\"lib.rs#97\",null]],\"count\":1,\"shown\":1,\"unread\":[]}\n",
         ),
     ] {
-        let kit = instrumentation::recording::Recorder::default();
+        let kit = Recorder::default();
         let writer = RowWriter::new(RemappedCells, document, kit.clone());
         let mut bytes = Vec::new();
         writer

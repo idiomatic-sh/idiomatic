@@ -1,11 +1,12 @@
 //! Exercise the filesystem resolver opened by the production edge.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use std::io::ErrorKind;
 use std::path::Path;
 
 type Input = &'static str;
 type Value = Option<&'static str>;
-type Failure = std::io::ErrorKind;
+type Failure = ErrorKind;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
@@ -31,12 +32,12 @@ fn subject(input: Input) -> Result<Value, Failure> {
         .map(AsRef::as_ref)
     {
         Some("./cache/subdir") => Ok(Some("./cache/subdir")),
-        Some(_) => Err(std::io::ErrorKind::InvalidData),
+        Some(_) => Err(ErrorKind::InvalidData),
         None => Ok(None),
     }
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

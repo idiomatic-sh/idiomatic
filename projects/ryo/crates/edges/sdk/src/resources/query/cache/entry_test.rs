@@ -1,7 +1,7 @@
 //! Unit tests for `query cache` store selection, walk skips, and closed-worker limits.
-
 use super::types::CacheAdapter;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::cache::types::{KeptRun, SharedKeptRun};
 use instrumentation::Off as InstrumentsOff;
 use ryo_language::RootPath;
@@ -213,5 +213,5 @@ fn subject(choice: CacheChoice) -> Result<CacheBehavior, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

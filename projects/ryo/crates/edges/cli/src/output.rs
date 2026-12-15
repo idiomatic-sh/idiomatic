@@ -5,6 +5,13 @@
 //!
 //! On stderr, `PresentationServicePort::fail` prints the error and the next step from `crate::outcome::remedy`.
 //! Long commands also show one line of [`progress`]. The `--quiet` flag keeps only the error.
+use crate::outcome::Outcome;
+use crate::outcome::remedy::Remedy;
+use crate::output::render::interface::{Encoded, Render};
+use crate::output::render::types::{Document, Format};
+use std::error::Error as ErrorError;
+use std::io::{Error as IoError, ErrorKind, Result as IoResult, Write};
+use std::panic::{Location, PanicHookInfo};
 
 pub(crate) mod pager;
 pub(crate) mod progress;
@@ -15,13 +22,6 @@ pub(crate) mod schemas;
 #[path = "output_test.rs"]
 mod tests;
 
-use std::io::Write as _;
-
-use crate::outcome::Outcome;
-use crate::outcome::remedy::Remedy;
-use crate::output::render::interface::{Encoded, Render};
-use crate::output::render::types::{Document, Format};
-
 /// Writes lines directly or collects a document until its encoding succeeds.
 pub(crate) enum Frame<'a, W> {
     /// Direct line output.
@@ -30,15 +30,15 @@ pub(crate) enum Frame<'a, W> {
     Whole(&'a mut Vec<u8>),
 }
 
-impl<W: std::io::Write> std::io::Write for Frame<'_, W> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+impl<W: Write> Write for Frame<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
         match self {
             Self::Lines(out) => out.write(buf),
             Self::Whole(out) => out.write(buf),
         }
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> IoResult<()> {
         match self {
             Self::Lines(out) => out.flush(),
             Self::Whole(out) => out.flush(),
@@ -104,18 +104,18 @@ pub(crate) trait PresentationServicePort: Render {
     ///
     /// # Errors
     /// Returns any encoding or output error.
-    fn answer(&self, answer: &impl Encoded) -> std::io::Result<()>;
+    fn answer(&self, answer: &impl Encoded) -> IoResult<()>;
 
     /// Settle progress and deliver one complete answer.
     fn present(&self, answer: &impl Encoded, outcome: Outcome) -> Outcome;
 
     /// Report a failure and its remedy on stderr.
-    fn fail(&self, error: &(impl std::error::Error + Remedy), outcome: Outcome) -> Outcome;
+    fn fail(&self, error: &(impl ErrorError + Remedy), outcome: Outcome) -> Outcome;
 }
 
 impl<R: Render> PresentationServicePort for R {
     /// Let the selected format decide whether it needs a payload before encoding it.
-    fn answer(&self, answer: &impl Encoded) -> std::io::Result<()> {
+    fn answer(&self, answer: &impl Encoded) -> IoResult<()> {
         match self.answer_writer() {
             Some(writer) => writer(answer),
             None => Ok(()),
@@ -133,7 +133,7 @@ impl<R: Render> PresentationServicePort for R {
     /// Says why the command could not answer, `error` with each cause beneath it once
     /// (`error: cause: cause`), then what to do next (`help: …`), on stderr in every format,
     /// and ends the command as `outcome`, unless stderr refuses delivery.
-    fn fail(&self, error: &(impl std::error::Error + Remedy), outcome: Outcome) -> Outcome {
+    fn fail(&self, error: &(impl ErrorError + Remedy), outcome: Outcome) -> Outcome {
         self.settle();
         let mut message = error.to_string();
         let mut cause = error.source();
@@ -154,9 +154,9 @@ impl<R: Render> PresentationServicePort for R {
 }
 
 /// Preserve the command outcome when the reader intentionally closed its end of the pipe.
-pub(crate) fn delivery(result: std::io::Result<()>, outcome: Outcome) -> Outcome {
+pub(crate) fn delivery(result: IoResult<()>, outcome: Outcome) -> Outcome {
     match result {
-        Err(failed) if failed.kind() != std::io::ErrorKind::BrokenPipe => unwritten(&failed),
+        Err(failed) if failed.kind() != ErrorKind::BrokenPipe => unwritten(&failed),
         Ok(()) | Err(_) => outcome,
     }
 }
@@ -172,10 +172,10 @@ pub(crate) fn written<E, W>(
     document: Document,
     mut out: W,
     body: impl FnOnce(Frame<'_, W>) -> Result<(), E>,
-    unwritable: impl FnOnce(&std::io::Error) -> E,
+    unwritable: impl FnOnce(&IoError) -> E,
 ) -> Result<(), E>
 where
-    W: std::io::Write + Send,
+    W: Write + Send,
 {
     if document != Document::Whole {
         return body(Frame::Lines(&mut out));
@@ -189,9 +189,9 @@ where
 
 /// Ends a command whose answer stdout `failed` to take, as [`Outcome::Error`]: the answer
 /// never reached its reader, which stderr says with what to do next.
-pub(crate) fn unwritten(failed: &std::io::Error) -> Outcome {
+pub(crate) fn unwritten(failed: &IoError) -> Outcome {
     // Nothing is left to say when stderr is gone; the exit code still says it.
-    let _ignored: std::io::Result<()> = writeln!(
+    let _ignored: IoResult<()> = writeln!(
         anstream::stderr(),
         "error: could not write the answer to stdout: {failed}\nhelp: give the command a stdout that takes its answer (a full disk or a closed file refuses it), or pass `--quiet`"
     );
@@ -200,10 +200,10 @@ pub(crate) fn unwritten(failed: &std::io::Error) -> Outcome {
 
 /// Says that the command panicked: what happened, where, and where to report it, on stderr,
 /// in place of Rust's own text; the command then ends as [`Outcome::Error`].
-pub(crate) fn panicked(panic: &std::panic::PanicHookInfo<'_>) {
+pub(crate) fn panicked(panic: &PanicHookInfo<'_>) {
     let detail = panic_detail(panic.location(), panic.payload_as_str());
     // Nothing is left to say when stderr is gone.
-    let _ignored: std::io::Result<()> = writeln!(
+    let _ignored: IoResult<()> = writeln!(
         std::io::stderr(),
         "error: internal error in {} {}{detail}\nhelp: this is a bug; please report it, with the command line you ran: {}/issues/new",
         env!("CARGO_PKG_NAME"),
@@ -213,7 +213,7 @@ pub(crate) fn panicked(panic: &std::panic::PanicHookInfo<'_>) {
 }
 
 /// Preserve the location when supplied and explain a non-text panic payload.
-fn panic_detail(location: Option<&std::panic::Location<'_>>, payload: Option<&str>) -> String {
+fn panic_detail(location: Option<&Location<'_>>, payload: Option<&str>) -> String {
     let message = payload.unwrap_or("panic with a non-text payload");
     match location {
         Some(at) => format!(" at {}:{}: {message}", at.file(), at.line()),

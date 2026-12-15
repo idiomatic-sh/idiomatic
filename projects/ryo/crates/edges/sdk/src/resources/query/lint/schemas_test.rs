@@ -1,7 +1,8 @@
 //! Check which batches require dispatch.
 use super::super::fixtures::request;
 use super::{LintSchema, LintSchemaError};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use ryo_query::QueryRequest;
 
 type Input = Vec<QueryRequest>;
@@ -30,9 +31,9 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

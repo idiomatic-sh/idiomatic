@@ -1,12 +1,4 @@
 //! `query`: one module per entry, and the vocabulary types its callers construct and inspect.
-
-pub mod cache;
-pub(crate) mod lint;
-pub mod report;
-pub(crate) mod run;
-mod types;
-pub(crate) mod validate;
-
 pub use crate::domain::capacity::types::Workers;
 pub use crate::domain::language::errors::RegistrationError;
 pub use cache::interface::CacheEntryServicePort;
@@ -18,138 +10,58 @@ pub use report::types::ReportAdapter;
 pub use run::connections::{DefaultScheduler, InstrumentsOff, SequentialScheduler};
 pub use run::interface::RunEntryServicePort;
 pub use run::types::{Runner, WorkerPool};
+pub use ryo_engine::ProviderFault;
+pub use ryo_language::{
+    EntryObservation, FilePath, FixedNamesError, GivenProjectInventory, LanguageConnection,
+    ObservedEntryState, OrdinaryRegistration as ProviderRegistrar, PrimaryFileRole,
+    ProjectInventoryCompleteness, ProjectSearchScope, Recognition, SourcePath,
+};
+use ryo_operators::{OperatorCatalog as _, OperatorCatalogService, OperatorItems};
+pub use ryo_operators::{OperatorName, OperatorWord, ParameterName, StepCount, StepScope};
+pub use ryo_plan::lower::errors::RuleIdSchemaError;
+pub use ryo_plan::lower::types::{RuleId, WrittenText};
+pub use ryo_query::{
+    CacheError, CaseSource, Cell, ClosedInventory, Corpus, CorpusListing, EmittedColumn,
+    EmittedRow, ExecutablePermission, FileSize, FlagState, Glob, GlobRefusal, GlobSchema, Heading,
+    HostCell, HostNumber, HostRelation, HostRow, HostRowNumber, HostText, Line, LineColumn,
+    MemoryBudget, MemoryBytes, Message, NamedQuery, ObservationBinding, ParameterCell,
+    ParameterNumber, ParameterNumbers, ParameterTable, ParameterText, ParameterValue,
+    PathGlobsError, PathList, Place, Port, ProducerSelection, ProjectAuthorityInputs,
+    QueryApplicability, QueryError, QueryReport, QueryRequest, ReadFailure, RepositorySource,
+    RowKey, RowLimit, RowsError, RowsError as RunError, RunReport, RunRequest, SchedulerError,
+    SchedulerOutboundPort, SkipReason, Skipped, Slot, SourceLanguage, SourceText, TabularRow,
+    Unknown, Unread, Unreadable, WorkerCount,
+};
+pub use ryo_relations::description::types::{
+    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, LanguageName,
+    RelationName,
+};
+pub use ryo_ryoql::{
+    Attribution, BoundObservationInput, ByteOffset, CatalogContent, NamedRelationSchema,
+    ObservationBindingName, ObservationColumn, ObservationName, QueryBundleError,
+    QueryModuleCatalog, QueryModuleSource, QueryOrigin, QuerySpan, QueryText, QueryView,
+    RefusalMessage, RefusedKind, RefusedQuery, RyoQlQuery,
+};
+pub use ryo_table::table::types::{
+    ByteSpan, CellKind, ColumnName, Count, Offset, RowCount, ShapeColumn,
+};
+pub use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
+pub use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
 pub use types::{
     LanguageRegistrations, query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
 pub use validate::Validator;
 pub use validate::interface::ValidateEntryServicePort;
 
-pub use ryo_engine::ProviderFault;
-pub use ryo_language::EntryObservation;
-pub use ryo_language::FilePath;
-pub use ryo_language::FixedNamesError;
-pub use ryo_language::GivenProjectInventory;
-pub use ryo_language::LanguageConnection;
-pub use ryo_language::ObservedEntryState;
-pub use ryo_language::OrdinaryRegistration as ProviderRegistrar;
-pub use ryo_language::PrimaryFileRole;
-pub use ryo_language::ProjectInventoryCompleteness;
-pub use ryo_language::ProjectSearchScope;
-pub use ryo_language::Recognition;
-pub use ryo_language::SourcePath;
-pub use ryo_operators::OperatorName;
-pub use ryo_operators::OperatorWord;
-pub use ryo_operators::ParameterName;
-pub use ryo_operators::StepCount;
-pub use ryo_operators::StepScope;
-pub use ryo_plan::lower::errors::RuleIdSchemaError;
-pub use ryo_plan::lower::types::RuleId;
-pub use ryo_plan::lower::types::WrittenText;
-pub use ryo_query::CacheError;
-pub use ryo_query::CaseSource;
-pub use ryo_query::Cell;
-pub use ryo_query::ClosedInventory;
-pub use ryo_query::Corpus;
-pub use ryo_query::CorpusListing;
-pub use ryo_query::EmittedColumn;
-pub use ryo_query::EmittedRow;
-pub use ryo_query::ExecutablePermission;
-pub use ryo_query::FileSize;
-pub use ryo_query::FlagState;
-pub use ryo_query::Glob;
-pub use ryo_query::GlobRefusal;
-pub use ryo_query::GlobSchema;
-pub use ryo_query::Heading;
-pub use ryo_query::HostCell;
-pub use ryo_query::HostNumber;
-pub use ryo_query::HostRelation;
-pub use ryo_query::HostRow;
-pub use ryo_query::HostRowNumber;
-pub use ryo_query::HostText;
-pub use ryo_query::Line;
-pub use ryo_query::LineColumn;
-pub use ryo_query::MemoryBudget;
-pub use ryo_query::MemoryBytes;
-pub use ryo_query::Message;
-pub use ryo_query::NamedQuery;
-pub use ryo_query::ObservationBinding;
-pub use ryo_query::ParameterCell;
-pub use ryo_query::ParameterNumber;
-pub use ryo_query::ParameterNumbers;
-pub use ryo_query::ParameterTable;
-pub use ryo_query::ParameterText;
-pub use ryo_query::ParameterValue;
-pub use ryo_query::PathGlobsError;
-pub use ryo_query::PathList;
-pub use ryo_query::Place;
-pub use ryo_query::Port;
-pub use ryo_query::ProducerSelection;
-pub use ryo_query::ProjectAuthorityInputs;
-pub use ryo_query::QueryApplicability;
-pub use ryo_query::QueryError;
-pub use ryo_query::QueryReport;
-pub use ryo_query::QueryRequest;
-pub use ryo_query::ReadFailure;
-pub use ryo_query::RepositorySource;
-pub use ryo_query::RowKey;
-pub use ryo_query::RowLimit;
-pub use ryo_query::RowsError;
-pub use ryo_query::RowsError as RunError;
-pub use ryo_query::RunReport;
-pub use ryo_query::RunRequest;
-pub use ryo_query::SchedulerError;
-pub use ryo_query::SchedulerOutboundPort;
-pub use ryo_query::SkipReason;
-pub use ryo_query::Skipped;
-pub use ryo_query::Slot;
-pub use ryo_query::SourceLanguage;
-pub use ryo_query::SourceText;
-pub use ryo_query::TabularRow;
-pub use ryo_query::Unknown;
-pub use ryo_query::Unread;
-pub use ryo_query::Unreadable;
-pub use ryo_query::WorkerCount;
-pub use ryo_relations::description::types::HostColumnName;
-pub use ryo_relations::description::types::HostKind;
-pub use ryo_relations::description::types::HostRelationName;
-pub use ryo_relations::description::types::HostedColumn;
-pub use ryo_relations::description::types::HostedRelation;
-pub use ryo_relations::description::types::LanguageName;
-pub use ryo_relations::description::types::RelationName;
-pub use ryo_ryoql::Attribution;
-pub use ryo_ryoql::BoundObservationInput;
-pub use ryo_ryoql::ByteOffset;
-pub use ryo_ryoql::CatalogContent;
-pub use ryo_ryoql::NamedRelationSchema;
-pub use ryo_ryoql::ObservationBindingName;
-pub use ryo_ryoql::ObservationColumn;
-pub use ryo_ryoql::ObservationName;
-pub use ryo_ryoql::QueryBundleError;
-pub use ryo_ryoql::QueryModuleCatalog;
-pub use ryo_ryoql::QueryModuleSource;
-pub use ryo_ryoql::QueryOrigin;
-pub use ryo_ryoql::QuerySpan;
-pub use ryo_ryoql::QueryText;
-pub use ryo_ryoql::QueryView;
-pub use ryo_ryoql::RefusalMessage;
-pub use ryo_ryoql::RefusedKind;
-pub use ryo_ryoql::RefusedQuery;
-pub use ryo_ryoql::RyoQlQuery;
-pub use ryo_table::table::types::ByteSpan;
-pub use ryo_table::table::types::CellKind;
-pub use ryo_table::table::types::ColumnName;
-pub use ryo_table::table::types::Count;
-pub use ryo_table::table::types::Offset;
-pub use ryo_table::table::types::RowCount;
-pub use ryo_table::table::types::ShapeColumn;
-pub use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
-pub use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
-pub use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
+pub mod cache;
+pub(crate) mod lint;
+pub mod report;
+pub(crate) mod run;
+mod types;
+pub(crate) mod validate;
 
 /// Returns the canonical RyoQL catalog spelling for `name`.
 #[must_use = "inspect or display the returned operator spelling"]
 pub fn operator_word(name: OperatorName) -> OperatorWord<'static> {
-    use ryo_operators::OperatorCatalog as _;
-    ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InstrumentsOff)
-        .word(name)
+    OperatorCatalogService::new(OperatorItems::all(), InstrumentsOff).word(name)
 }

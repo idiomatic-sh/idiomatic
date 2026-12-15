@@ -1,17 +1,20 @@
 //! Command dispatch shared by console and captured runs.
-
-use super::{
-    Cli, CliRunnerServicePort, CommandLine, Resource, color, command, report_panics, usage,
-};
+use super::query::{QueryCommand, QueryDispatcher};
+use super::{Cli, CliRunnerServicePort, CommandLine, Resource};
+use crate::edge::{CommandPoint, Edge};
 use crate::languages::Registered;
+use crate::outcome::Outcome;
 use crate::output::PresentationServicePort as _;
 use crate::output::progress::ProgressSlot;
 use crate::output::render::interface::Render;
-use crate::output::render::types::{Destination, Format};
+use crate::output::render::types::{Destination, Format, Held};
+use clap::FromArgMatches;
 use instrumentation::Instruments;
 use ryo_language::{Dictionaries, FixedNamesError, RootPath};
 use ryo_query::WorkerCount;
 use ryo_tree::trees::interface::TreesServicePort;
+use std::panic::AssertUnwindSafe;
+use std::process::ExitCode;
 
 /// Startup state shared by commands. Each dispatch creates its own destination and progress slot.
 pub(super) struct CliRunnerService<I, Connect, Present, Dispatch> {
@@ -62,17 +65,14 @@ where
     Trees: TreesServicePort,
     Present: Fn(Format, ProgressSlot, Destination, I) -> R,
     R: Render,
-    Dispatch: Fn(
-        crate::edge::Edge<I, R, Words, Trees>,
-        super::query::QueryCommand,
-    ) -> crate::outcome::Outcome,
+    Dispatch: Fn(Edge<I, R, Words, Trees>, QueryCommand) -> Outcome,
 {
-    fn run(&self, arguments: CommandLine) -> std::process::ExitCode {
+    fn run(&self, arguments: CommandLine) -> ExitCode {
         self.dispatch(arguments, Destination::Console)
     }
 
-    fn run_captured(&self, arguments: CommandLine) -> (std::process::ExitCode, Vec<u8>) {
-        let output = crate::output::render::types::Held::default();
+    fn run_captured(&self, arguments: CommandLine) -> (ExitCode, Vec<u8>) {
+        let output = Held::default();
         let status = self.dispatch(arguments, Destination::Captured(output.clone()));
         (status, output.take())
     }
@@ -86,14 +86,11 @@ where
     Trees: TreesServicePort,
     Present: Fn(Format, ProgressSlot, Destination, I) -> R,
     R: Render,
-    Dispatch: Fn(
-        crate::edge::Edge<I, R, Words, Trees>,
-        super::query::QueryCommand,
-    ) -> crate::outcome::Outcome,
+    Dispatch: Fn(Edge<I, R, Words, Trees>, QueryCommand) -> Outcome,
 {
     /// Use the same parsing, composition and panic boundary for both destinations.
-    fn dispatch(&self, arguments: CommandLine, destination: Destination) -> std::process::ExitCode {
-        report_panics();
+    fn dispatch(&self, arguments: CommandLine, destination: Destination) -> ExitCode {
+        super::report_panics();
         let slot = ProgressSlot::default();
         let run_slot = slot.clone();
         let start = &self.start;
@@ -104,46 +101,43 @@ where
         let render_kit = &self.kit;
         // Convert command panics to outcomes before returning to the recorder, so
         // it can close this attempt even when a provider fails during connection.
-        let outcome = self
-            .kit
-            .measure(crate::edge::CommandPoint::Dispatch.into(), || {
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-                    color(&arguments.0);
-                    let matches = match command().try_get_matches_from(arguments.0) {
-                        Ok(matches) => matches,
-                        Err(error) => return usage(&error),
-                    };
-                    let cli = match <Cli as clap::FromArgMatches>::from_arg_matches(&matches) {
-                        Ok(cli) => cli,
-                        Err(error) => return usage(&error),
-                    };
-                    let render = present(
-                        cli.output.format(),
-                        run_slot,
-                        destination,
-                        render_kit.clone(),
-                    );
-                    let shown = render.progress_shown();
-                    crate::output::progress::with_progress(shown, || {
-                        let registered = match connect() {
-                            Ok(set) => set,
-                            Err(error) => {
-                                return render.fail(&error, crate::outcome::Outcome::Error);
-                            }
-                        };
-                        let start = cli.root.map_or_else(|| start.clone(), RootPath::from);
-                        let edge = crate::edge::Edge::new(start, machine, registered, render);
-                        match cli.resource {
-                            Resource::Query(subcommand) => {
-                                super::query::QueryDispatcher::new(edge, dispatch_query)
-                                    .run(subcommand)
-                            }
+        let outcome = self.kit.measure(CommandPoint::Dispatch.into(), || {
+            std::panic::catch_unwind(AssertUnwindSafe(move || {
+                super::color(&arguments.0);
+                let matches = match super::command().try_get_matches_from(arguments.0) {
+                    Ok(matches) => matches,
+                    Err(error) => return super::usage(&error),
+                };
+                let cli = match <Cli as FromArgMatches>::from_arg_matches(&matches) {
+                    Ok(cli) => cli,
+                    Err(error) => return super::usage(&error),
+                };
+                let render = present(
+                    cli.output.format(),
+                    run_slot,
+                    destination,
+                    render_kit.clone(),
+                );
+                let shown = render.progress_shown();
+                crate::output::progress::with_progress(shown, || {
+                    let registered = match connect() {
+                        Ok(set) => set,
+                        Err(error) => {
+                            return render.fail(&error, Outcome::Error);
                         }
-                    })
-                }))
-                .unwrap_or(crate::outcome::Outcome::Error)
-            });
+                    };
+                    let start = cli.root.map_or_else(|| start.clone(), RootPath::from);
+                    let edge = Edge::new(start, machine, registered, render);
+                    match cli.resource {
+                        Resource::Query(subcommand) => {
+                            QueryDispatcher::new(edge, dispatch_query).run(subcommand)
+                        }
+                    }
+                })
+            }))
+            .unwrap_or(Outcome::Error)
+        });
         slot.settle();
-        std::process::ExitCode::from(outcome)
+        ExitCode::from(outcome)
     }
 }

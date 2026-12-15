@@ -2,18 +2,22 @@
 //! The shape of the data this output does not control: each wire shape is a `<Name>Schema`, its
 //! conversion into or from the workflow's types is explicit, and each refusal is a
 //! `<Name>SchemaError`.
+use super::RowWriter;
+use crate::output::render::interface::{CellDisplay, ReportWriter};
+use crate::output::render::types::{Document, RenderPoint};
+use instrumentation::Instruments;
+use ryo_query::{Cell, NodeFile, RunReport, Slot, Unread};
+use ryo_relations::cells::types::Locatedness;
+use ryo_relations::row_writer::types::ReportText;
+use ryo_table::table::types::RowCount;
+use serde::ser::SerializeStruct as _;
+use serde::{Serialize, Serializer};
+use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::io::{Result as IoResult, Write};
 
 #[cfg(test)]
 #[path = "schemas_test.rs"]
 mod tests;
-
-use crate::output::render::interface::CellDisplay;
-use ryo_query::{Cell, NodeFile, RunReport, Slot, Unread};
-use ryo_relations::{cells::types::Locatedness, row_writer::types::ReportText};
-use ryo_table::table::types::RowCount;
-
-use super::RowWriter;
-use crate::output::render::types::{Document, RenderPoint};
 
 /// Between the cells of a line of text.
 const TAB: &[u8] = b"\t";
@@ -80,8 +84,8 @@ impl<'a, C> From<(&'a Slot, &'a C)> for CellSchema<'a, C> {
     }
 }
 
-impl<C: CellDisplay> std::fmt::Display for CellSchema<'_, C> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<C: CellDisplay> Display for CellSchema<'_, C> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self.slot {
             Slot::Value(Cell::File(path)) => f.write_str(path.as_ref()),
             Slot::Value(Cell::Symbol(text)) => f.write_str(text.as_ref()),
@@ -106,12 +110,11 @@ impl<C: CellDisplay> std::fmt::Display for CellSchema<'_, C> {
     }
 }
 
-impl<C: CellDisplay> serde::Serialize for CellSchema<'_, C> {
+impl<C: CellDisplay> Serialize for CellSchema<'_, C> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
-        S: serde::Serializer,
+        S: Serializer,
     {
-        use serde::ser::SerializeStruct as _;
         match self.slot {
             Slot::Value(Cell::File(path)) => serializer.serialize_str(path.as_ref()),
             Slot::Value(Cell::Symbol(text)) => serializer.serialize_str(text.as_ref()),
@@ -129,18 +132,12 @@ impl<C: CellDisplay> serde::Serialize for CellSchema<'_, C> {
     }
 }
 
-impl<C: CellDisplay, I: instrumentation::Instruments> crate::output::render::interface::ReportWriter
-    for RowWriter<C, I>
-{
+impl<C: CellDisplay, I: Instruments> ReportWriter for RowWriter<C, I> {
     fn document(&self) -> Document {
         self.document
     }
 
-    fn write_report(
-        &self,
-        report: &RunReport,
-        mut stream: impl std::io::Write,
-    ) -> std::io::Result<()> {
+    fn write_report(&self, report: &RunReport, mut stream: impl Write) -> IoResult<()> {
         self.kit.measure(RenderPoint::Rows.into(), || {
             match self.document {
                 Document::Whole => self.write_json(report, &mut stream),
@@ -153,7 +150,7 @@ impl<C: CellDisplay, I: instrumentation::Instruments> crate::output::render::int
 
 impl<C: CellDisplay, I> RowWriter<C, I> {
     /// Writes `report` as one compact JSON document.
-    fn write_json(&self, report: &RunReport, mut out: impl std::io::Write) -> std::io::Result<()> {
+    fn write_json(&self, report: &RunReport, mut out: impl Write) -> IoResult<()> {
         let names: Vec<&str> = report.columns.iter().map(AsRef::as_ref).collect();
         let unread_lines: Vec<String> = report.unread.iter().map(unread_line).collect();
         out.write_all(OBJECT_OPEN)?;
@@ -189,7 +186,7 @@ impl<C: CellDisplay, I> RowWriter<C, I> {
     }
 
     /// Writes `report` as tab-separated text lines, optional truncation summary, and unread lines.
-    fn write_text(&self, report: &RunReport, mut out: impl std::io::Write) -> std::io::Result<()> {
+    fn write_text(&self, report: &RunReport, mut out: impl Write) -> IoResult<()> {
         for (place, heading) in report.columns.iter().enumerate() {
             if place > 0_usize {
                 out.write_all(TAB)?;
@@ -218,9 +215,9 @@ impl<C: CellDisplay, I> RowWriter<C, I> {
 }
 
 /// Writes the key of a JSON member and its trailing `:`.
-fn write_key<W>(out: &mut W, name: JsonKeySchema) -> std::io::Result<()>
+fn write_key<W>(out: &mut W, name: JsonKeySchema) -> IoResult<()>
 where
-    W: std::io::Write,
+    W: Write,
 {
     serde_json::to_writer(&mut *out, &name)?;
     out.write_all(KEY_END)

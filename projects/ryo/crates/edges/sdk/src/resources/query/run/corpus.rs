@@ -1,10 +1,10 @@
 //! Round-scoped disk corpus adapters, root-accurate missing-contribution lookups, canonical root
 //! normalization, and lock-free-during-dispatch [`RootedQuery`] routing.
-
-use super::connections::canonical_root_key;
+use super::connections;
 use super::constants::MISSING_ANSWER_MESSAGE;
-use crate::domain::cache::types::{KeptRun as _, SharedKeptRun};
-use core::fmt;
+use crate::domain::cache::types::{KeptRun, SharedKeptRun};
+use core::cmp::Ordering;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::marker::PhantomData;
 use instrumentation::Instruments;
 use ryo_engine::MissingContribution;
@@ -15,7 +15,7 @@ use ryo_query::outbound::corpus::types::{
     OriginatingRoot, ReadFailure, RootState,
 };
 use ryo_query::{
-    Corpus, CorpusError, CorpusOutboundPort, Message, QueryError, QueryReport, QueryRequest,
+    Corpus, CorpusError, CorpusOutboundPort, Message, Port, QueryError, QueryReport, QueryRequest,
     SkippedDirectories,
 };
 use ryo_table::table::types::Count;
@@ -66,7 +66,7 @@ impl<C, K: Clone, F: Clone, D> Clone for SdkDiskCorpusFactory<C, K, F, D> {
 
 impl<C, K, F, D> DiskCorpusFactory for SdkDiskCorpusFactory<C, K, F, D>
 where
-    C: crate::domain::cache::types::KeptRun,
+    C: KeptRun,
     K: Instruments,
     F: Fn(RootPath, SkippedDirectories, K) -> D + Send + Sync,
     D: CorpusOutboundPort,
@@ -130,8 +130,8 @@ impl<F: DiskCorpusFactory + Clone> Clone for RoundDiskCorpus<F> {
     }
 }
 
-impl<F: DiskCorpusFactory> fmt::Debug for RoundDiskCorpus<F> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<F: DiskCorpusFactory> Debug for RoundDiskCorpus<F> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(RoundDiskCorpus))
             .field(stringify!(root), &self.root)
             .finish_non_exhaustive()
@@ -196,8 +196,8 @@ impl<F> SdkMissingContribution<F> {
     }
 }
 
-impl<F> fmt::Debug for SdkMissingContribution<F> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<F> Debug for SdkMissingContribution<F> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(SdkMissingContribution))
             .finish_non_exhaustive()
     }
@@ -217,13 +217,13 @@ impl<F: DiskCorpusFactory> MissingContribution for SdkMissingContribution<F> {
 struct OrderedRoot(RootPath);
 
 impl Ord for OrderedRoot {
-    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+    fn cmp(&self, other: &Self) -> Ordering {
         self.0.as_ref().cmp(other.0.as_ref())
     }
 }
 
 impl PartialOrd for OrderedRoot {
-    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
@@ -283,11 +283,11 @@ where
     cache: SharedKeptRun<C>,
 }
 
-impl<G, U, B, F, C> fmt::Debug for RootedQuery<G, U, B, F, C>
+impl<G, U, B, F, C> Debug for RootedQuery<G, U, B, F, C>
 where
     F: DiskCorpusFactory,
 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(RootedQuery))
             .finish_non_exhaustive()
     }
@@ -350,8 +350,7 @@ where
                 Err(
                     err @ (QueryError::PathNotText { .. }
                     | QueryError::Io {
-                        what: ryo_query::Port::Corpus,
-                        ..
+                        what: Port::Corpus, ..
                     }),
                 ) => Err(err),
                 Ok(_) | Err(_) => Err(QueryError::Execution {
@@ -394,7 +393,7 @@ where
         let mut distinct_roots: Vec<RootPath> = Vec::new();
         for request in &requests {
             if matches!(request.corpus, Corpus::Disk(_))
-                && let Some(candidate) = canonical_root_key(&request.root)
+                && let Some(candidate) = connections::canonical_root_key(&request.root)
                 && !distinct_roots.contains(&candidate)
             {
                 distinct_roots.push(candidate);
@@ -422,7 +421,7 @@ where
                 request,
             };
             if matches!(slot.request.corpus, Corpus::Disk(_))
-                && let Some(root_key) = canonical_root_key(&slot.request.root)
+                && let Some(root_key) = connections::canonical_root_key(&slot.request.root)
             {
                 by_root.entry(OrderedRoot(root_key)).or_default().push(slot);
             } else {

@@ -1,11 +1,10 @@
 //! Unit tests for `query::validate`, `query::validate_with`, `ValidateRequestSchema`, and
 //! `query::operator_word`.
-
-use super::super::operator_word;
 use super::super::types::LanguageRegistrations;
 use super::types::Validator;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_operators::OperatorName;
 use ryo_ryoql::{QueryText, RefusedKind, RyoQlQuery};
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
@@ -157,11 +156,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
     match input {
         ValidateInput::Grammar => {
-            crate::cases::check_grammar(crate::factory::syntax);
+            cases::check_grammar(crate::factory::syntax);
             Ok(ValidateVerdict::Grammar)
         }
         ValidateInput::OperatorWord => {
-            let word = operator_word(OperatorName::Select);
+            let word = super::super::operator_word(OperatorName::Select);
             Ok(ValidateVerdict::WordMatches(<&str>::from(word)))
         }
         ValidateInput::BundledModules => {
@@ -180,8 +179,7 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
                 &catalog,
             )
             .map_err(|_err| ValidateFailure::Refused(RefusedKind::Invalid))?;
-            let validator =
-                Validator::new(LanguageRegistrations::instrumented(instrumentation::Off));
+            let validator = Validator::new(LanguageRegistrations::instrumented(Off));
             validator
                 .validate(ValidateRequest {
                     text: bundled,
@@ -195,7 +193,7 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
                 .map_err(|_err| ValidateFailure::Refused(RefusedKind::Invalid))
         }
         ValidateInput::Query(text) => {
-            let languages = LanguageRegistrations::instrumented(instrumentation::Off);
+            let languages = LanguageRegistrations::instrumented(Off);
             let query =
                 RyoQlQuery::try_from(QueryText::from(String::from(text))).expect("non-blank query");
             let request = ValidateRequest {
@@ -256,10 +254,10 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

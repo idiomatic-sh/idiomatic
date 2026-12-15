@@ -1,6 +1,7 @@
 //! Proves which pager a long terminal answer goes through, and when it goes straight to stdout.
-
-use super::{PagerCommand, spawned};
+use super::PagerCommand;
+use std::ffi::OsString;
+use std::process::Command;
 
 /// The default terminal pager is `less -FRX` when `PAGER` is unset.
 #[test]
@@ -20,24 +21,22 @@ fn pager_succeeds_with_less_by_default() {
 #[test]
 fn pager_honors_env_variable_overrides() {
     assert_eq!(
-        PagerCommand::from_var(Some(std::ffi::OsString::from(""))),
+        PagerCommand::from_var(Some(OsString::from(""))),
         None,
         "empty PAGER disables paging"
     );
     assert_eq!(
-        PagerCommand::from_var(Some(std::ffi::OsString::from("   \t "))),
+        PagerCommand::from_var(Some(OsString::from("   \t "))),
         None,
         "whitespace PAGER disables paging"
     );
     assert_eq!(
-        PagerCommand::from_var(Some(std::ffi::OsString::from("cat"))),
+        PagerCommand::from_var(Some(OsString::from("cat"))),
         None,
         "PAGER=cat disables paging"
     );
-    let custom = PagerCommand::from_var(Some(std::ffi::OsString::from(
-        "less -R --quit-if-one-screen",
-    )))
-    .expect("custom PAGER parses");
+    let custom = PagerCommand::from_var(Some(OsString::from("less -R --quit-if-one-screen")))
+        .expect("custom PAGER parses");
     let command = custom.command();
     assert_eq!(command.get_program().to_string_lossy(), "less");
     let args: Vec<String> = command
@@ -53,9 +52,9 @@ fn pager_honors_env_variable_overrides() {
 /// A pager whose program is not installed falls back to stdout (`Ok(None)`).
 #[test]
 fn spawned_succeeds_with_none_when_the_program_is_missing() {
-    let missing = std::process::Command::new("no-such-pager-anywhere");
+    let missing = Command::new("no-such-pager-anywhere");
     assert!(
-        matches!(spawned(missing), Ok(None)),
+        matches!(super::spawned(missing), Ok(None)),
         "missing pager executable returns Ok(None) for stdout fallback"
     );
 }
@@ -64,9 +63,9 @@ fn spawned_succeeds_with_none_when_the_program_is_missing() {
 #[test]
 fn spawned_propagates_non_not_found_error() {
     let dir = tempfile::tempdir().expect("temporary directory");
-    let command = std::process::Command::new(dir.path());
-    let error =
-        spawned(command).expect_err("attempting to spawn a directory propagates an I/O error");
+    let command = Command::new(dir.path());
+    let error = super::spawned(command)
+        .expect_err("attempting to spawn a directory propagates an I/O error");
     assert_ne!(
         error.kind(),
         std::io::ErrorKind::NotFound,

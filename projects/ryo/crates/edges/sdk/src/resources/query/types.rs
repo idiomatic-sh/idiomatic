@@ -1,24 +1,21 @@
 //! Edge-side language registration methods attaching walk factories to
 //! [`LanguageRegistrations`].
-
 use crate::domain::language::errors::RegistrationError;
 use crate::domain::language::types::WorkerFactories;
-use core::fmt;
-use instrumentation::Instruments;
-use instrumentation::Off as InstrumentsOff;
-use ryo_language::OrdinaryRegistration as ProviderRegistrar;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+use instrumentation::{Instruments, Off as InstrumentsOff};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
-    LanguageBuild, LanguageConnection, LanguageName, LanguageNumber, NumberedWalk, ProjectEngine,
-    WalkFactoryServicePort,
+    Dictionaries, FileRelation, FixedNamesError, LanguageBuild, LanguageConnection, LanguageName,
+    LanguageNumber, LanguageRegistration, NumberedWalk, OrdinaryRegistration as ProviderRegistrar,
+    ProjectEngine, RegistrationServicePort, SymbolTableService, WalkFactoryServicePort,
 };
 use ryo_relations::description::types::RelationName;
 use ryo_ryoql::{
-    QueryBundleError, QueryModuleCatalog, QueryModuleSource, QueryView, RyoQlQuery,
-    query_module_catalog_try_new as build_module_catalog,
-    query_module_source_try_new as build_module_source, with_modules as bind_query_modules,
+    self, QueryBundleError, QueryModuleCatalog, QueryModuleSource, QueryView, RyoQlQuery,
 };
 use ryo_table::table::types::{ColumnName, ShapeColumn};
+use ryo_tree::trees::interface::TreesServicePort;
 
 /// Ordered bundle of registered language providers passed into SDK lint, run, and validate calls.
 #[derive(Clone)]
@@ -31,8 +28,8 @@ pub struct LanguageRegistrations<K: Instruments = InstrumentsOff, Words = (), Tr
     pub(crate) connections: Vec<LanguageConnection>,
 }
 
-impl<K: Instruments, Words, Trees> fmt::Debug for LanguageRegistrations<K, Words, Trees> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<K: Instruments, Words, Trees> Debug for LanguageRegistrations<K, Words, Trees> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(LanguageRegistrations))
             .field(stringify!(connections), &self.connections.len())
             .finish_non_exhaustive()
@@ -40,7 +37,7 @@ impl<K: Instruments, Words, Trees> fmt::Debug for LanguageRegistrations<K, Words
 }
 
 /// Extracts the column schema of a [`ryo_language::FileRelation`] for conflict comparison.
-fn relation_columns(relation: &ryo_language::FileRelation) -> Vec<ShapeColumn> {
+fn relation_columns(relation: &FileRelation) -> Vec<ShapeColumn> {
     relation
         .columns
         .iter()
@@ -58,11 +55,10 @@ pub(super) fn registration_number(count: usize) -> Result<LanguageNumber, Regist
         .map_err(|_overflow| RegistrationError::CapacityExceeded)
 }
 
-impl<K, Words, Trees: ryo_tree::trees::interface::TreesServicePort>
-    LanguageRegistrations<K, Words, Trees>
+impl<K, Words, Trees: TreesServicePort> LanguageRegistrations<K, Words, Trees>
 where
     K: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = K>,
+    Words: Dictionaries<Instruments = K>,
 {
     /// Register a linked provider using this bundle's instruments and dictionary factory.
     /// Bind the file classifier and observation context in [`ryo_language::ProjectDependencies`]
@@ -77,13 +73,13 @@ where
         F: FnOnce(
             K,
             Words,
-            &mut ProviderRegistrar<ryo_language::SymbolTableService, Trees>,
-        ) -> Result<LanguageConnection, ryo_language::FixedNamesError>,
+            &mut ProviderRegistrar<SymbolTableService, Trees>,
+        ) -> Result<LanguageConnection, FixedNamesError>,
     {
         let connection = provider(
             self.kit.clone(),
             self.workers.dictionaries.clone(),
-            &mut ProviderRegistrar(ryo_language::SymbolTableService, self.workers.trees.clone()),
+            &mut ProviderRegistrar(SymbolTableService, self.workers.trees.clone()),
         )?;
         self.push_connection(connection)
     }
@@ -108,25 +104,23 @@ where
         P: ProjectEngine + 'static,
     {
         let workers = make_factory(self.kit.clone(), self.workers.dictionaries.clone());
-        let mut registrar =
-            ProviderRegistrar(ryo_language::SymbolTableService, self.workers.trees.clone());
+        let mut registrar = ProviderRegistrar(SymbolTableService, self.workers.trees.clone());
         let numbered = NumberedWalk::try_from((
             workers,
             self.workers.dictionaries.clone(),
-            || ryo_language::LanguageRegistration::<K>::symbol_table(&registrar),
+            || LanguageRegistration::<K>::symbol_table(&registrar),
             self.kit.clone(),
             self.workers.trees.clone(),
         ))?;
         let project = make_project(self.kit.clone());
-        let pending =
-            <ProviderRegistrar<_, _> as ryo_language::LanguageRegistration<K>>::Pending::from((
-                &mut registrar,
-                name,
-                build,
-                numbered,
-                project,
-            ));
-        self.push_connection(ryo_language::RegistrationServicePort::register(pending))
+        let pending = <ProviderRegistrar<_, _> as LanguageRegistration<K>>::Pending::from((
+            &mut registrar,
+            name,
+            build,
+            numbered,
+            project,
+        ));
+        self.push_connection(RegistrationServicePort::register(pending))
     }
 
     /// Validates uniqueness and named-relation compatibility before appending a new connection.
@@ -178,7 +172,7 @@ pub fn query_module_source_try_new(
     id: QueryView<'_>,
     text: QueryView<'_>,
 ) -> Result<QueryModuleSource, QueryBundleError> {
-    build_module_source(id, text)
+    ryo_ryoql::query_module_source_try_new(id, text)
 }
 
 /// Indexes RyoQL module sources into a deduplicated [`QueryModuleCatalog`].
@@ -189,7 +183,7 @@ pub fn query_module_source_try_new(
 pub fn query_module_catalog_try_new(
     sources: impl IntoIterator<Item = QueryModuleSource>,
 ) -> Result<QueryModuleCatalog, QueryBundleError> {
-    build_module_catalog(sources)
+    ryo_ryoql::query_module_catalog_try_new(sources)
 }
 
 /// Binds a nonblank root RyoQL query to a validated [`QueryModuleCatalog`].
@@ -202,5 +196,5 @@ pub fn with_modules(
     text: QueryView<'_>,
     catalog: &QueryModuleCatalog,
 ) -> Result<RyoQlQuery, QueryBundleError> {
-    bind_query_modules(id, text, catalog)
+    ryo_ryoql::with_modules(id, text, catalog)
 }

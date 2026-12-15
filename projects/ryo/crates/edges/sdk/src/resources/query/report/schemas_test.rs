@@ -1,7 +1,7 @@
 //! Schema tests for `query report`.
-
 use super::{RoundCountSchema, RoundCountSchemaError};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use ryo_table::table::types::Count;
 
 /// Input type alias matching the `schemas-test` template.
@@ -35,10 +35,10 @@ fn subject(rounds: Count) -> Result<usize, RoundCountSchemaError> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

@@ -1,14 +1,17 @@
 //! One production command, with only the supplied rows workflow changed.
-use super::interface::RunCommandServicePort as _;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::interface::{RunArguments, RunCommandServicePort as _, RunInput};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::outcome::Outcome;
 use crate::output::RowWriter;
 use crate::output::progress::ProgressSlot;
 use crate::output::render::adapters::quiet::adapter::QuietRender;
 use crate::output::render::interface::Render as _;
-use instrumentation::recording::Recorder;
+use instrumentation::recording::{Recorder, RecordingError};
+use ryo_language::RootPath;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::{Message, RowsError, RunReport, RunRequest};
+use ryo_relations::CellsService;
 
 /// A selected answer for the same checked request.
 struct SelectedRows(Result<RunReport, RowsError>);
@@ -25,15 +28,15 @@ struct Fixture {
     /// The only input replaced between cases.
     operation: SelectedRows,
     /// The command's tabular encoder.
-    writer: RowWriter<ryo_relations::CellsService, Recorder>,
+    writer: RowWriter<CellsService, Recorder>,
     /// The same silent destination for each answer.
     render: QuietRender<Recorder>,
     /// The selected writer records a successful delivery only.
     kit: Recorder,
     /// Root selected by the caller.
-    start: ryo_language::RootPath,
+    start: RootPath,
     /// Runtime input.
-    request: super::interface::RunInput,
+    request: RunInput,
 }
 
 /// Supply the same request, encoding and destination to both workflows.
@@ -42,11 +45,11 @@ fn fixture(answer: Result<RunReport, RowsError>) -> Fixture {
     let render = QuietRender::new(kit.clone(), ProgressSlot::default());
     Fixture {
         operation: SelectedRows(answer),
-        writer: RowWriter::new(ryo_relations::CellsService, render.document(), kit.clone()),
+        writer: RowWriter::new(CellsService, render.document(), kit.clone()),
         render,
         kit,
-        start: ryo_language::RootPath::from("project".to_owned()),
-        request: super::interface::RunArguments {
+        start: RootPath::from("project".to_owned()),
+        request: RunArguments {
             text: vec![
                 r#"let f = select file from "function"; emit f subject "file" key("file");"#
                     .to_owned(),
@@ -64,7 +67,7 @@ type Input = Fixture;
 /// Observed exit status.
 type Value = Outcome;
 /// The command represents refusal as an outcome.
-type Failure = instrumentation::recording::RecordingError;
+type Failure = RecordingError;
 
 /// Both use cases must control the status delivered by the command.
 const CASES: &[Case<Input, Value, Failure>] = &[
@@ -117,5 +120,5 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

@@ -1,7 +1,7 @@
 //! Schema tests for `query cache`.
-
 use super::{CacheDirectorySchema, CacheDirectorySchemaError};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use std::path::PathBuf;
 
 /// Input type alias matching the `schemas-test` template.
@@ -36,10 +36,10 @@ fn subject(path: PathBuf) -> Result<&'static str, CacheDirectorySchemaError> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

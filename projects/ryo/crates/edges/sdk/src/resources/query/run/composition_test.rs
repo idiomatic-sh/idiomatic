@@ -1,7 +1,8 @@
 //! Verify that the selected rows workflow receives the checked request.
-
 use super::interface::RunEntryServicePort as _;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use instrumentation::recording::Recorder;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::{RowLimit, RowsError, RunReport, RunRequest};
 use ryo_ryoql::{QueryView, RyoQlQuery};
@@ -33,7 +34,7 @@ impl RowsUseCase for CountRows {
 
 struct Fixture<W> {
     workflow: W,
-    instruments: instrumentation::recording::Recorder,
+    instruments: Recorder,
     request: RunRequest,
 }
 type Input = Fixture<CountRows>;
@@ -47,7 +48,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Fixture {
             workflow: CountRows(2),
             request: sample_request(),
-            instruments: instrumentation::recording::Recorder::default(),
+            instruments: Recorder::default(),
         },
         expect: Expect::Value(2),
     },
@@ -57,7 +58,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Fixture {
             workflow: CountRows(7),
             request: sample_request(),
-            instruments: instrumentation::recording::Recorder::default(),
+            instruments: Recorder::default(),
         },
         expect: Expect::Value(7),
     },
@@ -75,5 +76,5 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

@@ -1,7 +1,6 @@
 //! Connection wrapper opening `CheckSessionLineConnection` at the `query report` edge boundary.
-
 use ryo_query::outbound::session_report::factory::CheckSessionLineConnection;
-use std::io::{self, Write};
+use std::io::{Result as IoResult, Write};
 
 /// Opened edge connections for `query report`.
 #[derive(Clone, Debug)]
@@ -48,7 +47,7 @@ impl SessionLineConnection {
     /// # Errors
     ///
     /// Returns any I/O error raised by `writer`.
-    pub(super) fn write<W>(&self, writer: &mut W) -> io::Result<()>
+    pub(super) fn write<W>(&self, writer: &mut W) -> IoResult<()>
     where
         W: Write,
     {

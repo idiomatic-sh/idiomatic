@@ -1,7 +1,6 @@
 //! Lint dispatch and panic-safe batch measurements.
-
 use super::interface::LintEntryServicePort;
-use super::schemas::read;
+use super::schemas;
 use super::types::{LintLeaveGuard, LintPoint, Linter};
 use instrumentation::{CountAmount, Instruments};
 use ryo_query::application::pipeline::types::{CorpusQueryRequest as QueryRequest, QueryReport};
@@ -29,7 +28,7 @@ pub(super) struct LintEntryService<U, K> {
 
 impl<U: QueryUseCase, K: Instruments> LintEntryServicePort for LintEntryService<U, K> {
     fn lint(&self, requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, QueryError>> {
-        read(requests).map_or_else(|_| Vec::new(), |batch| self.lint_round(batch))
+        schemas::read(requests).map_or_else(|_| Vec::new(), |batch| self.lint_round(batch))
     }
 }
 

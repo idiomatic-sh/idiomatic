@@ -1,5 +1,12 @@
 //! Types shared across the private `Render` adapters.
-
+use crate::output::progress::ProgressSlot;
+use anstream::adapter::StripBytes;
+use anstream::{AutoStream, ColorChoice};
+use instrumentation::PointName;
+#[cfg(test)]
+use std::io::Cursor;
+use std::io::{BufWriter, Result as IoResult, Sink, Stdout, StdoutLock, Write};
+use std::process::{Child, ChildStdin, ExitStatus};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// The formats an answer is printed in.
@@ -40,25 +47,22 @@ pub(crate) enum Destination {
 
 impl Destination {
     /// Keep the console locked for the entire answer, including its final flush.
-    pub(crate) fn write(
-        &self,
-        body: impl FnOnce(&mut Locked) -> std::io::Result<()>,
-    ) -> std::io::Result<()> {
+    pub(crate) fn write(&self, body: impl FnOnce(&mut Locked) -> IoResult<()>) -> IoResult<()> {
         match self {
             Self::Console => body(&mut Locked::Console(anstream::stdout().lock())),
             Self::Captured(buffer) => body(&mut Locked::Captured(Plain::new(buffer.clone()))),
             #[cfg(test)]
-            Self::Full => body(&mut Locked::Full(std::io::Cursor::new([]))),
+            Self::Full => body(&mut Locked::Full(Cursor::new([]))),
         }
     }
 
     /// Stream a command's rows to a buffered writer.
     pub(crate) fn stream(&self) -> Stream {
         match self {
-            Self::Console => Stream::Console(std::io::BufWriter::new(anstream::stdout())),
+            Self::Console => Stream::Console(BufWriter::new(anstream::stdout())),
             Self::Captured(buffer) => Stream::Captured(Plain::new(buffer.clone())),
             #[cfg(test)]
-            Self::Full => Stream::Full(std::io::Cursor::new([])),
+            Self::Full => Stream::Full(Cursor::new([])),
         }
     }
 }
@@ -68,7 +72,7 @@ pub(crate) enum Opened {
     /// A local stream with no subprocess to reap.
     Direct(Stream),
     /// Wait for the pager after dropping its input pipe.
-    Pager(std::process::Child, Option<Stream>),
+    Pager(Child, Option<Stream>),
 }
 
 impl Opened {
@@ -84,20 +88,20 @@ impl Opened {
     ///
     /// # Errors
     /// Returns an error if the child cannot be reaped.
-    pub(crate) fn finish(self) -> std::io::Result<()> {
+    pub(crate) fn finish(self) -> IoResult<()> {
         if let Self::Pager(mut child, input) = self {
             drop(input);
-            let _: std::process::ExitStatus = child.wait()?;
+            let _: ExitStatus = child.wait()?;
         }
         Ok(())
     }
 }
 
 /// A completed answer holds the stdout lock on the caller's thread.
-type Locked = Output<anstream::AutoStream<std::io::StdoutLock<'static>>>;
+type Locked = Output<AutoStream<StdoutLock<'static>>>;
 
 /// Reports use a buffered console and can move to a worker thread.
-pub(crate) type Stream = Output<std::io::BufWriter<anstream::AutoStream<std::io::Stdout>>>;
+pub(crate) type Stream = Output<BufWriter<AutoStream<Stdout>>>;
 
 /// Output opened for one answer or report.
 pub(crate) enum Output<C> {
@@ -106,29 +110,29 @@ pub(crate) enum Output<C> {
     /// Plain output captured by the caller.
     Captured(Plain<Held>),
     /// A pager that accepts ANSI styles.
-    StyledPager(std::io::BufWriter<std::process::ChildStdin>),
+    StyledPager(BufWriter<ChildStdin>),
     /// A pager with styles disabled.
-    PlainPager(Plain<std::process::ChildStdin>),
+    PlainPager(Plain<ChildStdin>),
     /// Suppressed output.
-    Quiet(std::io::Sink),
+    Quiet(Sink),
     /// A writer that refuses every nonempty write.
     #[cfg(test)]
-    Full(std::io::Cursor<[u8; 0]>),
+    Full(Cursor<[u8; 0]>),
 }
 
 impl Stream {
     /// Apply the console's resolved style policy to the pager pipe.
-    pub(crate) fn pager(input: std::process::ChildStdin, choice: anstream::ColorChoice) -> Self {
-        if choice == anstream::ColorChoice::Never {
+    pub(crate) fn pager(input: ChildStdin, choice: ColorChoice) -> Self {
+        if choice == ColorChoice::Never {
             Self::PlainPager(Plain::new(input))
         } else {
-            Self::StyledPager(std::io::BufWriter::new(input))
+            Self::StyledPager(BufWriter::new(input))
         }
     }
 }
 
-impl<C: std::io::Write> std::io::Write for Output<C> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+impl<C: Write> Write for Output<C> {
+    fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
         match self {
             Self::Console(out) => out.write(buf),
             Self::Captured(out) => out.write(buf),
@@ -140,7 +144,7 @@ impl<C: std::io::Write> std::io::Write for Output<C> {
         }
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> IoResult<()> {
         match self {
             Self::Console(out) => out.flush(),
             Self::Captured(out) => out.flush(),
@@ -154,32 +158,32 @@ impl<C: std::io::Write> std::io::Write for Output<C> {
 }
 
 /// Strip ANSI sequences incrementally, including escapes split across writes.
-pub(crate) struct Plain<W: std::io::Write> {
+pub(crate) struct Plain<W: Write> {
     /// State shared by consecutive writes.
-    strip: anstream::adapter::StripBytes,
+    strip: StripBytes,
     /// Coalesce the printable fragments before writing them.
-    out: std::io::BufWriter<W>,
+    out: BufWriter<W>,
 }
 
-impl<W: std::io::Write> Plain<W> {
+impl<W: Write> Plain<W> {
     /// Begin a fresh stream with no pending escape.
     fn new(out: W) -> Self {
         Self {
-            strip: anstream::adapter::StripBytes::default(),
-            out: std::io::BufWriter::new(out),
+            strip: StripBytes::default(),
+            out: BufWriter::new(out),
         }
     }
 }
 
-impl<W: std::io::Write> std::io::Write for Plain<W> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+impl<W: Write> Write for Plain<W> {
+    fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
         for text in self.strip.strip_next(buf) {
             self.out.write_all(text)?;
         }
         Ok(buf.len())
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> IoResult<()> {
         self.out.flush()
     }
 }
@@ -199,7 +203,7 @@ pub(crate) enum RenderPoint {
     Quiet,
 }
 
-impl From<RenderPoint> for instrumentation::PointName {
+impl From<RenderPoint> for PointName {
     fn from(point: RenderPoint) -> Self {
         match point {
             RenderPoint::Rows => const { instrumentation::point_literal(b"cli.render.rows") },
@@ -221,7 +225,7 @@ pub(crate) struct RenderSession<I> {
     /// The root's choice of instruments.
     pub(crate) kit: I,
     /// The progress display for this invocation.
-    pub(crate) slot: crate::output::progress::ProgressSlot,
+    pub(crate) slot: ProgressSlot,
 }
 
 /// Captured output shared by the invocation and its selected destination.
@@ -235,8 +239,8 @@ impl Held {
     }
 }
 
-impl std::io::Write for Held {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+impl Write for Held {
+    fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -244,7 +248,7 @@ impl std::io::Write for Held {
         Ok(buf.len())
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> IoResult<()> {
         Ok(())
     }
 }

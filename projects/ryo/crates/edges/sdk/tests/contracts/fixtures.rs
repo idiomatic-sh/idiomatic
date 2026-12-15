@@ -2,7 +2,6 @@
 //! `BetaWalk` (second language at ordinal >= 1), `ObservingProjectEngine` (cross-file project
 //! relation with real `observe_entry` recording), `CountingScheduler`, `RecordingReport`, and
 //! `RecordingInstruments`.
-
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo::query::report::{RoundTally, SessionReportOutboundPort};
 use ryo::query::{
@@ -12,24 +11,28 @@ use ryo::query::{
 use ryo_language::author::types::RootPath;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary,
-    Element, Expansions, FieldNames, FileColumns, FileCompleteness, FilePackageRow, FileRelation,
-    FileSummary, Fill, FillCompleteness, Fillers, FixedNames, Function, FunctionRow,
-    IdentifierTest, KindBits, LanguageBuild, ManifestName, NameText, ObservedEntries, Offset,
-    OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectEngine,
-    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectUse, Recognition,
-    Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
-    SyntaxCompleteness, TextBytes, TextCarriage, TreeRead, UnknownName, WalkError, WalkKinds,
-    WalkRequest, WalkVocabulary, WordForm,
+    AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionaries,
+    Dictionary, Element, Expansions, FieldNames, FileColumns, FileCompleteness, FileNotes,
+    FilePackageRow, FileRelation, FileSummary, Fill, FillCompleteness, FillDispatch, FillItem,
+    Fillers, FixedNames, Function, FunctionRow, IdentifierTest, KindBits, LanguageBuild,
+    ManifestName, ModuleIdentityRow, NameText, NamedFills, NoSyntaxRenderer, ObservedEntries,
+    Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort,
+    PerFileSupport, Position, PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError,
+    ProjectFileRows, ProjectRequest, ProjectUse, Recognition, Relation, Resolved, Rows,
+    SkippedDirectory, SourcePath, SourceWords, Symbol, SymbolTable as _, SymbolTableService,
+    Symbols, SyntaxCompleteness, TableFill, TextBytes, TextCarriage, TreeRead, UnknownName,
+    WalkError, WalkKinds, WalkRequest, WalkVocabulary, WordForm,
 };
 use ryo_query::GlobSchema;
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
-use ryo_relations::{
-    DescriptionService, catalog::types::Provenance, cells::types::FileId,
-    description::interface::Description as _,
-};
+use ryo_relations::DescriptionService;
+use ryo_relations::catalog::types::Provenance;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::interface::Description as _;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::FieldCode;
+use ryo_tree::trees::interface::TreesServicePort;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -128,7 +131,7 @@ struct DemoFunctionItem<'a, K, Words> {
     dictionaries: &'a Words,
 }
 
-impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> ryo_language::FillItem
+impl<K: Instruments, Words: Dictionaries<Instruments = K>> FillItem
     for DemoFunctionItem<'_, K, Words>
 {
     type Instruments = K;
@@ -179,15 +182,13 @@ macro_rules! all_but_demo {
     };
 }
 
-impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> Fillers
-    for DemoWorker<K, Words>
-{
+impl<K: Instruments, Words: Dictionaries<Instruments = K>> Fillers for DemoWorker<K, Words> {
     type Instruments = K;
     fn instruments(&self) -> &Self::Instruments {
         &self.walk.kit
     }
     type File<'f> = DemoFileState<'f>;
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_demo);
 
     fn function(
@@ -197,7 +198,7 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> Fillers
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ryo_language::FillDispatch::filled(
+        FillDispatch::filled(
             &DemoFunctionItem {
                 dictionaries: &self.dictionaries,
                 instruments: &self.walk.kit,
@@ -237,15 +238,15 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> Fillers
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::FromFile(|_, out| {
+    fn notes() -> FileNotes<Self> {
+        FileNotes::FromFile(|_, out| {
             *out = Bytes::default();
         })
     }
@@ -283,11 +284,11 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> WalkProviderServicePort
+impl<K: Instruments, Words: Dictionaries<Instruments = K>> WalkProviderServicePort
     for DemoWorker<K, Words>
 {
     type Scratch = ();
-    type UseCase<'a, Tree: TreeRead, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
     const KIND_COUNT: Count = Count(3_usize);
 
@@ -308,7 +309,7 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> WalkPro
     }
 
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
-        if std::path::Path::new(path.as_ref())
+        if Path::new(path.as_ref())
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("demo"))
         {
@@ -344,9 +345,9 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> WalkPro
 
 impl<
     K: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = K>,
+    Words: Dictionaries<Instruments = K>,
     Tree: TreeRead,
-    V: ryo_language::ParsedVisitServicePort<DemoWorker<K, Words>>,
+    V: ParsedVisitServicePort<DemoWorker<K, Words>>,
 > WalkUseCase for WalkUseCaseImpl<(&DemoWorker<K, Words>, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -393,7 +394,7 @@ impl<
             source: raw,
             has_syntax_error,
         };
-        visit.visit(ryo_language::ParsedFile {
+        visit.visit(ParsedFile {
             tree: finished,
             request,
             model: &mut state,
@@ -423,9 +424,7 @@ struct BetaFunctionItem<'a, Words> {
     dictionaries: &'a Words,
 }
 
-impl<Words: ryo_language::Dictionaries<Instruments = Off>> ryo_language::FillItem
-    for BetaFunctionItem<'_, Words>
-{
+impl<Words: Dictionaries<Instruments = Off>> FillItem for BetaFunctionItem<'_, Words> {
     type Instruments = Off;
     type Relation = Function;
     type File<'f> = <BetaWalk<Words> as Fillers>::File<'f>;
@@ -461,13 +460,13 @@ impl<Words: ryo_language::Dictionaries<Instruments = Off>> ryo_language::FillIte
     }
 }
 
-impl<Words: ryo_language::Dictionaries<Instruments = Off>> Fillers for BetaWalk<Words> {
+impl<Words: Dictionaries<Instruments = Off>> Fillers for BetaWalk<Words> {
     type Instruments = Off;
     fn instruments(&self) -> &Self::Instruments {
         &Off
     }
     type File<'f> = BetaFileState<'f>;
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_demo);
 
     fn function(
@@ -477,7 +476,7 @@ impl<Words: ryo_language::Dictionaries<Instruments = Off>> Fillers for BetaWalk<
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ryo_language::FillDispatch::filled(
+        FillDispatch::filled(
             &BetaFunctionItem {
                 dictionaries: &self.0,
                 instruments: &Off,
@@ -512,15 +511,15 @@ impl<Words: ryo_language::Dictionaries<Instruments = Off>> Fillers for BetaWalk<
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::FromFile(|_, out| {
+    fn notes() -> FileNotes<Self> {
+        FileNotes::FromFile(|_, out| {
             *out = Bytes::default();
         })
     }
@@ -546,11 +545,9 @@ impl<Words: ryo_language::Dictionaries<Instruments = Off>> Fillers for BetaWalk<
     }
 }
 
-impl<Words: ryo_language::Dictionaries<Instruments = Off>> WalkProviderServicePort
-    for BetaWalk<Words>
-{
+impl<Words: Dictionaries<Instruments = Off>> WalkProviderServicePort for BetaWalk<Words> {
     type Scratch = ();
-    type UseCase<'a, Tree: TreeRead, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
     const KIND_COUNT: Count = Count(3_usize);
 
@@ -571,7 +568,7 @@ impl<Words: ryo_language::Dictionaries<Instruments = Off>> WalkProviderServicePo
     }
 
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
-        if std::path::Path::new(path.as_ref())
+        if Path::new(path.as_ref())
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("beta"))
         {
@@ -599,9 +596,9 @@ impl<Words: ryo_language::Dictionaries<Instruments = Off>> WalkProviderServicePo
 }
 
 impl<
-    Words: ryo_language::Dictionaries<Instruments = Off>,
+    Words: Dictionaries<Instruments = Off>,
     Tree: TreeRead,
-    V: ryo_language::ParsedVisitServicePort<BetaWalk<Words>>,
+    V: ParsedVisitServicePort<BetaWalk<Words>>,
 > WalkUseCase for WalkUseCaseImpl<(&BetaWalk<Words>, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -640,7 +637,7 @@ impl<
             file: request.file,
             source: raw,
         };
-        visit.visit(ryo_language::ParsedFile {
+        visit.visit(ParsedFile {
             tree: finished,
             request,
             model: &mut state,
@@ -657,8 +654,8 @@ impl ProjectEngine for NoopProjectEngine {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
-    fn per_file_support(&self) -> ryo_language::PerFileSupport {
-        ryo_language::PerFileSupport::Unsupported
+    fn per_file_support(&self) -> PerFileSupport {
+        PerFileSupport::Unsupported
     }
 
     fn per_file_relations(&self) -> &'static [Relation] {
@@ -680,7 +677,7 @@ impl ProjectEngine for NoopProjectEngine {
         _file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
-        _symbols: &mut ryo_language::Symbols,
+        _symbols: &mut Symbols,
         _rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Err(ProjectError::Unsupported)
@@ -697,7 +694,7 @@ impl ProjectEngine for NoopProjectEngine {
     fn project(
         &self,
         _request: &ProjectRequest<'_>,
-        _symbols: &mut ryo_language::Symbols,
+        _symbols: &mut Symbols,
         _out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
@@ -719,8 +716,8 @@ impl ProjectEngine for ObservingProjectEngine {
         }
     }
 
-    fn per_file_support(&self) -> ryo_language::PerFileSupport {
-        ryo_language::PerFileSupport::Unsupported
+    fn per_file_support(&self) -> PerFileSupport {
+        PerFileSupport::Unsupported
     }
 
     fn per_file_relations(&self) -> &'static [Relation] {
@@ -742,7 +739,7 @@ impl ProjectEngine for ObservingProjectEngine {
         _file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
-        _symbols: &mut ryo_language::Symbols,
+        _symbols: &mut Symbols,
         _rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Err(ProjectError::Unsupported)
@@ -759,7 +756,7 @@ impl ProjectEngine for ObservingProjectEngine {
     fn project(
         &self,
         request: &ProjectRequest<'_>,
-        _symbols: &mut ryo_language::Symbols,
+        _symbols: &mut Symbols,
         out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         let receipt: Vec<EntryObservation> = request.observed_entries.as_slice().to_vec();
@@ -768,7 +765,7 @@ impl ProjectEngine for ObservingProjectEngine {
         });
         if manifest_present {
             for (idx, path) in request.files.iter().enumerate() {
-                if std::path::Path::new(path.as_ref())
+                if Path::new(path.as_ref())
                     .extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("demo"))
                 {
@@ -802,7 +799,7 @@ pub(crate) fn glob_of(pattern: &str) -> Result<Glob, String> {
 }
 
 /// Converts a filesystem path into a [`RootPath`] for cache skip tests.
-pub(crate) fn root_path(path: &std::path::Path) -> RootPath {
+pub(crate) fn root_path(path: &Path) -> RootPath {
     RootPath::from(path.to_string_lossy().into_owned())
 }
 
@@ -810,11 +807,7 @@ pub(crate) fn root_path(path: &std::path::Path) -> RootPath {
 pub(crate) fn demo_registrations<K>(
     walk: DemoWalk<K>,
 ) -> Result<
-    LanguageRegistrations<
-        K,
-        impl ryo_language::Dictionaries<Instruments = K>,
-        impl ryo_tree::trees::interface::TreesServicePort,
-    >,
+    LanguageRegistrations<K, impl Dictionaries<Instruments = K>, impl TreesServicePort>,
     String,
 >
 where
@@ -853,8 +846,8 @@ impl ProjectEngine for ModuleIdProjectEngine {
         }
     }
 
-    fn per_file_support(&self) -> ryo_language::PerFileSupport {
-        ryo_language::PerFileSupport::Unsupported
+    fn per_file_support(&self) -> PerFileSupport {
+        PerFileSupport::Unsupported
     }
 
     fn per_file_relations(&self) -> &'static [Relation] {
@@ -876,7 +869,7 @@ impl ProjectEngine for ModuleIdProjectEngine {
         _file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
-        _symbols: &mut ryo_language::Symbols,
+        _symbols: &mut Symbols,
         _rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Err(ProjectError::Unsupported)
@@ -893,13 +886,11 @@ impl ProjectEngine for ModuleIdProjectEngine {
     fn project(
         &self,
         request: &ProjectRequest<'_>,
-        symbols: &mut ryo_language::Symbols,
+        symbols: &mut Symbols,
         out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
-        use ryo_language::{ModuleIdentityRow, SymbolTable as _, SymbolTableService};
-
         for (idx, path) in request.files.iter().enumerate() {
-            if std::path::Path::new(path.as_ref())
+            if Path::new(path.as_ref())
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("demo"))
             {
@@ -908,7 +899,7 @@ impl ProjectEngine for ModuleIdProjectEngine {
                 } else {
                     "good_mod"
                 };
-                let intern = |tbl: &mut ryo_language::Symbols, text: &str| {
+                let intern = |tbl: &mut Symbols, text: &str| {
                     SymbolTableService.intern_derived(
                         tbl,
                         ByteSlice::from(&[][..]),
@@ -937,11 +928,7 @@ impl ProjectEngine for ModuleIdProjectEngine {
 pub(crate) fn observing_demo_registrations<K>(
     kit: K,
 ) -> Result<
-    LanguageRegistrations<
-        K,
-        impl ryo_language::Dictionaries<Instruments = K>,
-        impl ryo_tree::trees::interface::TreesServicePort,
-    >,
+    LanguageRegistrations<K, impl Dictionaries<Instruments = K>, impl TreesServicePort>,
     String,
 >
 where
@@ -975,11 +962,7 @@ where
 pub(crate) fn module_id_demo_registrations<K>(
     kit: K,
 ) -> Result<
-    LanguageRegistrations<
-        K,
-        impl ryo_language::Dictionaries<Instruments = K>,
-        impl ryo_tree::trees::interface::TreesServicePort,
-    >,
+    LanguageRegistrations<K, impl Dictionaries<Instruments = K>, impl TreesServicePort>,
     String,
 >
 where
@@ -1012,11 +995,7 @@ where
 /// Registers both `demo` (ordinal 0) and `beta` (ordinal 1) into one [`LanguageRegistrations`]
 /// bundle.
 pub(crate) fn multi_language_registrations() -> Result<
-    LanguageRegistrations<
-        Off,
-        impl ryo_language::Dictionaries<Instruments = Off>,
-        impl ryo_tree::trees::interface::TreesServicePort,
-    >,
+    LanguageRegistrations<Off, impl Dictionaries<Instruments = Off>, impl TreesServicePort>,
     String,
 > {
     let mut bundle = LanguageRegistrations::instrumented(Off);

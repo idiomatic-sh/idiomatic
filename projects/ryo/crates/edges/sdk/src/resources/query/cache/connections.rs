@@ -1,18 +1,19 @@
 //! Filesystem boundary helpers for `query cache`: resolves canonical store paths on disk.
-
 use super::constants::{SKIP_DOT, SKIP_SEPARATOR};
-use crate::domain::cache::types::normalize_path_with;
+use crate::domain::cache::types as cache_types;
+use instrumentation::Instruments;
 use ryo_language::FilePath;
+use ryo_query::outbound::cache::interface::CacheOutboundPort;
 use std::path::{Path, PathBuf};
 
 /// A selected store constructor. Opening consumes all of its configuration.
 pub(crate) trait CacheOpenerServicePort {
     /// Recorder selected for the adapter.
-    type Kit: instrumentation::Instruments;
+    type Kit: Instruments;
     /// Return the caller's recorder for measured memory-cache construction.
     fn memory_meter(&self) -> Option<Self::Kit>;
     /// Construct the configured adapter once.
-    fn open(self) -> impl ryo_query::outbound::cache::interface::CacheOutboundPort;
+    fn open(self) -> impl CacheOutboundPort;
 }
 
 /// Working directory captured at `connect()` time.
@@ -58,7 +59,7 @@ impl QueryCacheConnections {
                 }
             }
         };
-        normalize_path_with(base, path, |candidate| std::fs::canonicalize(candidate))
+        cache_types::normalize_path_with(base, path, |candidate| std::fs::canonicalize(candidate))
     }
 
     /// Return the root-relative skip path of a proper UTF-8 descendant.

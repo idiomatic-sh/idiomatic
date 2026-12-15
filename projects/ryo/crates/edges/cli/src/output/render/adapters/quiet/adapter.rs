@@ -1,9 +1,9 @@
 //! Quiet render adapter: writes no answer and suppresses progress output.
-
 use crate::output::progress::{ProgressShown, ProgressSlot};
 use crate::output::render::interface::{Encoded, Render};
-use crate::output::render::types::Document;
-use crate::output::render::types::{RenderPoint, RenderSession};
+use crate::output::render::types::{Document, Opened, RenderPoint, RenderSession, Stream};
+use instrumentation::Instruments;
+use std::io::Result as IoResult;
 
 /// Suppresses stdout answers and progress lines (`--quiet`).
 #[derive(Clone, Debug)]
@@ -22,20 +22,18 @@ impl<I> QuietRender<I> {
     }
 }
 
-impl<I: instrumentation::Instruments> Render for QuietRender<I> {
-    fn answer_writer<A>(&self) -> Option<impl FnOnce(&A) -> std::io::Result<()>>
+impl<I: Instruments> Render for QuietRender<I> {
+    fn answer_writer<A>(&self) -> Option<impl FnOnce(&A) -> IoResult<()>>
     where
         A: Encoded,
     {
-        self.context.kit.measure(RenderPoint::Quiet.into(), || {
-            None::<fn(&A) -> std::io::Result<()>>
-        })
+        self.context
+            .kit
+            .measure(RenderPoint::Quiet.into(), || None::<fn(&A) -> IoResult<()>>)
     }
 
-    fn open_stream(&self) -> std::io::Result<crate::output::render::types::Opened> {
-        Ok(crate::output::render::types::Opened::Direct(
-            crate::output::render::types::Stream::Quiet(std::io::sink()),
-        ))
+    fn open_stream(&self) -> IoResult<Opened> {
+        Ok(Opened::Direct(Stream::Quiet(std::io::sink())))
     }
 
     fn progress_shown(&self) -> ProgressShown {

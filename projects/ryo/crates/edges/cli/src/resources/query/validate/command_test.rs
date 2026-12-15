@@ -1,15 +1,16 @@
 //! What `query validate` promises its caller, one row of `CASES` for each case it has.
-
-use instrumentation::recording::Recorder;
-use ryo_language::ProjectInputsServicePort as _;
-
 use super::interface::{ValidateArguments, ValidateCommandServicePort as _};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::languages::LanguageRegistry;
 use crate::outcome::Outcome;
 use crate::output::progress::ProgressSlot;
-use crate::output::render::factory::render;
+use crate::output::render::factory as render_factory;
 use crate::output::render::types::{Destination, Format, Held};
+use clap::Parser;
+use instrumentation::recording::Recorder;
+use ryo_language::ProjectInputsServicePort as _;
+use std::borrow::Cow;
 
 /// The command line or a check of the selected grammar.
 enum CaseInput {
@@ -21,7 +22,7 @@ enum CaseInput {
 /// Row input for the command case table.
 type Input = CaseInput;
 /// Exact terminal answer for the command or no output for the grammar check.
-type Value = std::borrow::Cow<'static, str>;
+type Value = Cow<'static, str>;
 /// How the command ends when it does not succeed.
 type Failure = Outcome;
 
@@ -51,13 +52,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("the_command_recorder_reaches_root_and_module_grammar_stages"),
         word: Word::Succeeds,
         input: || Input::Grammar,
-        expect: Expect::Value(std::borrow::Cow::Borrowed("")),
+        expect: Expect::Value(Cow::Borrowed("")),
     },
     Case {
         name: CaseName("prints_ok_for_valid_text"),
         word: Word::Succeeds,
         input: || Input::Line(vec!["--text", VALID]),
-        expect: Expect::Value(std::borrow::Cow::Borrowed(
+        expect: Expect::Value(Cow::Borrowed(
             "ok\nrelations: function\noperators: select\n",
         )),
     },
@@ -90,14 +91,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs `query validate` on one command line and returns its line count or error outcome.
 fn subject(input: Input) -> Result<Value, Failure> {
     let Input::Line(line) = input else {
-        crate::cases::check_grammar(crate::factory::syntax);
-        return Ok(std::borrow::Cow::Borrowed(""));
+        cases::check_grammar(crate::factory::syntax);
+        return Ok(Cow::Borrowed(""));
     };
-    let parsed = <Line as clap::Parser>::try_parse_from(std::iter::once("ryo").chain(line))
+    let parsed = <Line as Parser>::try_parse_from(std::iter::once("ryo").chain(line))
         .map_err(|_refused| Outcome::Error)?;
     let kit = Recorder::default();
     let held = Held::default();
-    let output = render(
+    let output = render_factory::render(
         Format::Terminal,
         ProgressSlot::default(),
         Destination::Captured(held.clone()),
@@ -129,17 +130,17 @@ fn subject(input: Input) -> Result<Value, Failure> {
         assert!(answer.is_empty(), "refusal wrote a success answer");
         return Err(outcome);
     }
-    Ok(std::borrow::Cow::Owned(answer))
+    Ok(Cow::Owned(answer))
 }
 
 /// The `succeeds` rows: the command line is accepted and the printed answer has three lines.
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 /// The `refuses` rows: the command line is refused with the expected outcome.
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

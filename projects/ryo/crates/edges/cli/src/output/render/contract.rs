@@ -1,14 +1,13 @@
 //! Shared behavior of a concrete renderer and the implementation selected by the CLI factory.
-
-use std::cell::Cell;
-use std::io::{self, Write as _};
-
-use super::factory::render;
+use super::factory;
 use super::interface::{Encoded, Render};
 use super::types::{Destination, Document, Format, Held};
 use crate::output::PresentationServicePort as _;
 use crate::output::progress::{ProgressShown, ProgressSlot};
 use instrumentation::recording::Recorder;
+use std::cell::Cell;
+use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::io::{Error as IoError, ErrorKind, Result as IoResult, Write};
 
 /// A test composition root with independent output, progress and recording state.
 #[derive(Default)]
@@ -52,15 +51,15 @@ struct Answer {
     encoded: Cell<usize>,
 }
 
-impl std::fmt::Display for Answer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for Answer {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         self.displayed.set(self.displayed.get() + 1);
         f.write_str("\x1b[1mfirst\x1b[0m\nsecond")
     }
 }
 
 impl Encoded for Answer {
-    fn json(&self, to: &mut impl io::Write) -> io::Result<()> {
+    fn json(&self, to: &mut impl Write) -> IoResult<()> {
         self.encoded.set(self.encoded.get() + 1);
         to.write_all(b"42")
     }
@@ -68,16 +67,16 @@ impl Encoded for Answer {
 
 struct Refused;
 
-impl std::fmt::Display for Refused {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for Refused {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str("text only")
     }
 }
 
 impl Encoded for Refused {
-    fn json(&self, to: &mut impl io::Write) -> io::Result<()> {
+    fn json(&self, to: &mut impl Write) -> IoResult<()> {
         to.flush()?;
-        Err(io::Error::new(io::ErrorKind::InvalidData, "not encodable"))
+        Err(IoError::new(ErrorKind::InvalidData, "not encodable"))
     }
 }
 
@@ -142,7 +141,7 @@ where
             .map_or(Ok(()), |sink| sink(&Refused));
         if format == Format::Json {
             let error = result.expect_err("JSON refusal must reach the caller");
-            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(error.kind(), ErrorKind::InvalidData);
             assert_eq!(error.to_string(), "not encodable");
         } else {
             result.expect("no JSON required");
@@ -156,7 +155,7 @@ where
         self.exercise();
         let format = self.format;
         let selected = Invocation::default();
-        let routed = render(
+        let routed = factory::render(
             format,
             selected.slot.clone(),
             selected.destination(),
@@ -170,7 +169,7 @@ where
         .exercise();
 
         let full = Invocation::default();
-        let refusing = render(
+        let refusing = factory::render(
             format,
             full.slot.clone(),
             Destination::Full,
@@ -179,7 +178,7 @@ where
         let expected = if format == Format::Quiet {
             Ok(())
         } else {
-            Err(io::ErrorKind::WriteZero)
+            Err(ErrorKind::WriteZero)
         };
         let answer = refusing.answer(&Answer::default());
         assert_eq!(answer.map_err(|error| error.kind()), expected);
@@ -205,7 +204,7 @@ where
 #[should_panic(expected = "wrong render point")]
 fn rejects_terminal_in_place_of_markdown() {
     let run = Invocation::default();
-    let terminal = render(
+    let terminal = factory::render(
         Format::Terminal,
         run.slot.clone(),
         run.destination(),

@@ -1,6 +1,7 @@
 //! Public dispatch bypasses an empty round.
 use super::types::Linter;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use instrumentation::Off;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::{QueryError, QueryReport, QueryRequest};
@@ -32,5 +33,5 @@ fn subject(input: Input) -> Result<Value, Failure> {
 }
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

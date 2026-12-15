@@ -4,6 +4,11 @@
 //! every variant: a wildcard is refused, so a new variant does not compile until it is
 //! given its next step.
 #![deny(clippy::wildcard_enum_match_arm)]
+use ryo_language::FixedNamesError;
+use ryo_query::{Port, QueryError, RowsError};
+use ryo_ryoql::RefusedKind;
+use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
+use std::fmt::{Display, Formatter, Result as FmtResult};
 
 #[cfg(test)]
 #[path = "remedy_test.rs"]
@@ -45,8 +50,8 @@ pub(crate) enum Next {
     Report,
 }
 
-impl std::fmt::Display for Next {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for Next {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::Fix(change) => f.write_str(change.as_str()),
             Self::Report => write!(
@@ -67,17 +72,15 @@ pub(crate) trait Remedy {
 }
 
 /// A linked language declared invalid fixed names: a bug in the linked language provider.
-impl Remedy for ryo_language::FixedNamesError {
+impl Remedy for FixedNamesError {
     fn next(&self) -> Next {
         Next::Report
     }
 }
 
 /// A query the validator refused: wrong text is fixed in the text, a word for a kind in the word.
-impl Remedy for ryo_validate::inbound::use_cases::validate::errors::ValidateError {
+impl Remedy for ValidateError {
     fn next(&self) -> Next {
-        use ryo_ryoql::RefusedKind;
-        use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
         match self {
             ValidateError::Refused { error } => match error.kind {
                 RefusedKind::Syntax => Next::Fix(RemedyText::from(
@@ -101,9 +104,8 @@ impl Remedy for ryo_validate::inbound::use_cases::validate::errors::ValidateErro
 }
 
 /// Every `QueryError` variant named explicitly (no wildcard arm).
-impl Remedy for ryo_query::QueryError {
+impl Remedy for QueryError {
     fn next(&self) -> Next {
-        use ryo_query::{Port, QueryError};
         match self {
             QueryError::Rule { .. }
             | QueryError::MissingParameter { .. }
@@ -143,9 +145,8 @@ impl Remedy for ryo_query::QueryError {
 }
 
 /// Every `RowsError` variant mapped to its user next step (`#[non_exhaustive]`).
-impl Remedy for ryo_query::RowsError {
+impl Remedy for RowsError {
     fn next(&self) -> Next {
-        use ryo_query::{Port, RowsError};
         match self {
             RowsError::Query { .. } => Next::Fix(RemedyText::from(
                 "correct the query text; `ryo query validate --text <query>` checks it without running it",

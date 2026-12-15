@@ -1,10 +1,9 @@
 //! Markdown render adapter: plain text with ANSI styles stripped.
-
 use crate::output::progress::{ProgressShown, ProgressSlot};
 use crate::output::render::interface::{Encoded, Render};
-use crate::output::render::types::{Destination, Document};
-use crate::output::render::types::{RenderPoint, RenderSession};
-use std::io::Write as _;
+use crate::output::render::types::{Destination, Document, Opened, RenderPoint, RenderSession};
+use instrumentation::Instruments;
+use std::io::{Result as IoResult, Write as _};
 
 /// Renders answers as unstyled markdown text, drawing progress into `slot`.
 #[derive(Clone, Debug)]
@@ -26,8 +25,8 @@ impl<I> MarkdownRender<I> {
     }
 }
 
-impl<I: instrumentation::Instruments> Render for MarkdownRender<I> {
-    fn answer_writer<A>(&self) -> Option<impl FnOnce(&A) -> std::io::Result<()>>
+impl<I: Instruments> Render for MarkdownRender<I> {
+    fn answer_writer<A>(&self) -> Option<impl FnOnce(&A) -> IoResult<()>>
     where
         A: Encoded,
     {
@@ -42,10 +41,8 @@ impl<I: instrumentation::Instruments> Render for MarkdownRender<I> {
         })
     }
 
-    fn open_stream(&self) -> std::io::Result<crate::output::render::types::Opened> {
-        Ok(crate::output::render::types::Opened::Direct(
-            self.destination.stream(),
-        ))
+    fn open_stream(&self) -> IoResult<Opened> {
+        Ok(Opened::Direct(self.destination.stream()))
     }
 
     fn progress_shown(&self) -> ProgressShown {

@@ -5,17 +5,31 @@
     clippy::expect_used,
     reason = "benchmark setup fails fast when synthetic fixture queries or inputs fail to build"
 )]
-
-use divan::{Bencher, black_box};
+use divan::{self, Bencher};
+use instrumentation::Off;
+use ryo::query::report::{RoundTally, SessionLineWriter, SessionReportOutboundPort as _};
 use ryo::query::{
-    CacheAdapter, CaseSource, ClosedInventory, Corpus, ExecutablePermission, FilePath,
-    GivenProjectInventory, InstrumentsOff, LanguageRegistrations, Linter, NamedQuery,
-    ProjectAuthorityInputs, ProjectSearchScope, QueryApplicability, QueryRequest, QueryText,
-    RepositorySource, RuleId, RyoQlQuery, SourceLanguage, SourceText, ValidateRequest, Validator,
-    WorkerPool, WrittenText,
+    CacheAdapter, CaseSource, Cell, ClosedInventory, ColumnName, Corpus, EmittedColumn, EmittedRow,
+    ExecutablePermission, FilePath, GivenProjectInventory, Heading, InstrumentsOff,
+    LanguageRegistrations, Linter, MemoryBudget, NamedQuery, Place, ProjectAuthorityInputs,
+    ProjectSearchScope, QueryApplicability, QueryError, QueryReport, QueryRequest, QueryText,
+    ReportAdapter, RepositorySource, RowKey, RowLimit, RuleId, RunEntryServicePort, RunReport,
+    RunRequest, Runner, RyoQlQuery, Slot, SourceLanguage, SourceText, TabularRow, ValidateReport,
+    ValidateRequest, Validator, WorkerPool, WrittenText,
 };
+use ryo_query::CacheOutboundPort as _;
+use ryo_query::outbound::cache::types::{
+    CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope,
+};
+use ryo_replay::{
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError, Suite,
+};
+use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::io::{Error as IoError, Result as IoResult};
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
 
 /// Query used across SDK benchmarks.
 const FILES_QUERY: &str =
@@ -70,8 +84,8 @@ fn request_from_sources(sources: Vec<CaseSource>) -> QueryRequest {
 #[divan::bench]
 fn linter_new_composition(bencher: Bencher<'_, '_>) {
     bencher.bench(|| {
-        black_box(Linter::new(
-            LanguageRegistrations::instrumented(instrumentation::Off),
+        divan::black_box(Linter::new(
+            LanguageRegistrations::instrumented(Off),
             WorkerPool::current_thread(InstrumentsOff),
             CacheAdapter::off(),
         ))
@@ -82,35 +96,35 @@ fn linter_new_composition(bencher: Bencher<'_, '_>) {
 #[divan::bench]
 fn linter_lint_cold_16_files(bencher: Bencher<'_, '_>) {
     let linter = Linter::new(
-        LanguageRegistrations::instrumented(instrumentation::Off),
+        LanguageRegistrations::instrumented(Off),
         WorkerPool::current_thread(InstrumentsOff),
         CacheAdapter::off(),
     );
     let request = sample_request(16_usize);
     let _warm = linter.lint(vec![request.clone()]);
-    bencher.bench_local(|| black_box(linter.lint(vec![request.clone()])));
+    bencher.bench_local(|| divan::black_box(linter.lint(vec![request.clone()])));
 }
 
 /// Benchmarks warm `CacheAdapter::memory()` hit replay over 16 files.
 #[divan::bench]
 fn linter_lint_warm_memory_16_files(bencher: Bencher<'_, '_>) {
     let linter = Linter::new(
-        LanguageRegistrations::instrumented(instrumentation::Off),
+        LanguageRegistrations::instrumented(Off),
         WorkerPool::current_thread(InstrumentsOff),
         CacheAdapter::memory(),
     );
     let request = sample_request(16_usize);
     let _warm = linter.lint(vec![request.clone()]);
-    bencher.bench_local(|| black_box(linter.lint(vec![request.clone()])));
+    bencher.bench_local(|| divan::black_box(linter.lint(vec![request.clone()])));
 }
 
 /// Benchmarks single-query validation via `Validator::validate`.
 #[divan::bench]
 fn query_validate_files(bencher: Bencher<'_, '_>) {
-    let validator = Validator::new(LanguageRegistrations::instrumented(instrumentation::Off));
+    let validator = Validator::new(LanguageRegistrations::instrumented(Off));
     let query = RyoQlQuery::try_from(QueryText::from(String::from(FILES_QUERY))).expect("query");
     bencher.bench_local(|| {
-        black_box(validator.validate(ValidateRequest {
+        divan::black_box(validator.validate(ValidateRequest {
             text: query.clone(),
             hosted: Vec::new(),
             observations: Vec::new(),
@@ -119,22 +133,14 @@ fn query_validate_files(bencher: Bencher<'_, '_>) {
     });
 }
 
-use ryo::query::ReportAdapter;
-use ryo::query::report::{self, RoundTally, SessionReportOutboundPort as _};
-use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError, Suite,
-};
-use ryo_table::table::types::Count;
-
 /// Write a bounded session history that has already received two rounds.
 struct ReportReplay;
 
 impl ReplayCase<RecordingKit> for ReportReplay {
     const OPERATION: OperationId = OperationId::new("sdk.report.write");
-    type Prepared = report::SessionLineWriter<ComponentKit>;
+    type Prepared = SessionLineWriter<ComponentKit>;
     type Expected = Vec<u8>;
-    type Output<'a> = std::io::Result<Vec<u8>>;
+    type Output<'a> = IoResult<Vec<u8>>;
 
     fn prepare(
         capture: &Capture,
@@ -195,7 +201,7 @@ impl ReplayCase<RecordingKit> for ReportReplay {
 
 /// Run replay selectors independently of generated Divan growth workloads.
 fn replay() -> Result<(), ReplayError> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut suite = Suite::from_env(std::io::stdout())?;
     suite.run::<ValidationReplay>(&Capture::manifest(&dir.join("validate")))?;
     suite.run::<CacheReplay>(&Capture::manifest(&dir.join("cache")))?;
@@ -212,9 +218,9 @@ fn replay() -> Result<(), ReplayError> {
     suite.finish()
 }
 
-fn main() -> std::io::Result<()> {
+fn main() -> IoResult<()> {
     if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
-        replay().map_err(std::io::Error::other)
+        replay().map_err(IoError::other)
     } else {
         divan::main();
         Ok(())
@@ -227,7 +233,7 @@ impl ReplayCase<RecordingKit> for ValidationReplay {
     const OPERATION: OperationId = OperationId::new("sdk.validate.dispatch");
     type Prepared = (ComponentKit, Option<ValidateRequest>);
     type Expected = Vec<u8>;
-    type Output<'a> = Result<ryo::query::ValidateReport, ReplayError>;
+    type Output<'a> = Result<ValidateReport, ReplayError>;
     fn prepare(
         capture: &Capture,
         kit: RecordingKit,
@@ -292,11 +298,6 @@ impl ReplayCase<RecordingKit> for ValidationReplay {
         );
     }
 }
-
-use ryo_query::CacheOutboundPort as _;
-use ryo_query::outbound::cache::types::{
-    CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope,
-};
 
 /// Measure construction alone. Independently exercise the returned store after the selected clock closes.
 struct CacheReplay;
@@ -378,12 +379,10 @@ impl ReplayCase<RecordingKit> for CacheReplay {
     }
 }
 
-use ryo::query::{Cell, ColumnName, EmittedColumn, EmittedRow, Place, QueryReport, RowKey, Slot};
-
 /// Exercise the public lint entry, including the injected session and round guard.
 struct LintReplay;
 
-impl ryo_replay::Counterexample<LintReplay> for QueryReport {
+impl Counterexample<LintReplay> for QueryReport {
     fn change(&mut self) -> Result<(), ReplayError> {
         let row = self
             .rows
@@ -394,7 +393,7 @@ impl ryo_replay::Counterexample<LintReplay> for QueryReport {
             .first_mut()
             .ok_or_else(|| ReplayError::new("missing lint path column"))?;
         let mut name = column.name.as_ref().to_owned();
-        ryo_replay::Counterexample::<LintReplay>::change(&mut name)?;
+        Counterexample::<LintReplay>::change(&mut name)?;
         column.name = ColumnName::from(name);
         Ok(())
     }
@@ -404,7 +403,7 @@ impl ReplayCase<RecordingKit> for LintReplay {
     const OPERATION: OperationId = OperationId::new("sdk.linter.lint");
     type Prepared = (ComponentKit, Vec<QueryRequest>);
     type Expected = QueryReport;
-    type Output<'a> = Vec<Result<QueryReport, ryo::query::QueryError>>;
+    type Output<'a> = Vec<Result<QueryReport, QueryError>>;
     fn prepare(
         capture: &Capture,
         kit: RecordingKit,
@@ -477,14 +476,10 @@ impl ReplayCase<RecordingKit> for LintReplay {
     }
 }
 
-use ryo::query::{
-    Heading, MemoryBudget, RowLimit, RunEntryServicePort, RunReport, RunRequest, Runner, TabularRow,
-};
-
 /// Execute the public tabular entry over a real private repository.
 struct RunReplay;
 
-impl ryo_replay::Counterexample<RunReplay> for RunReport {
+impl Counterexample<RunReplay> for RunReport {
     fn change(&mut self) -> Result<(), ReplayError> {
         let row = self
             .rows
@@ -501,7 +496,7 @@ impl ryo_replay::Counterexample<RunReplay> for RunReport {
 
 impl<R: RunEntryServicePort + 'static> ReplayCase<RecordingKit, Runner<R>> for RunReplay {
     const OPERATION: OperationId = OperationId::new("sdk.run.dispatch");
-    type Prepared = (Runner<R>, tempfile::TempDir, Option<RunRequest>);
+    type Prepared = (Runner<R>, TempDir, Option<RunRequest>);
     type Expected = RunReport;
     type Output<'a> = Result<RunReport, ReplayError>;
 

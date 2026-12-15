@@ -1,6 +1,10 @@
 //! Construct the private command runner with the collaborators selected at startup.
-
+use super::CliRunnerServicePort;
+use super::query::QueryCommand;
+use super::service::CliRunnerService;
+use crate::edge::Edge;
 use crate::languages::Registered;
+use crate::outcome::Outcome;
 use crate::output::progress::ProgressSlot;
 use crate::output::render::interface::Render;
 use crate::output::render::types::{Destination, Format};
@@ -17,7 +21,7 @@ pub(crate) fn new<I, Connect, Present, Dispatch, Words, Trees, R>(
     connect: Connect,
     present: Present,
     dispatch_query: Dispatch,
-) -> impl super::CliRunnerServicePort
+) -> impl CliRunnerServicePort
 where
     I: Instruments,
     Connect: Fn() -> Result<Registered<I, Words, Trees>, FixedNamesError>,
@@ -25,10 +29,7 @@ where
     Trees: TreesServicePort,
     Present: Fn(Format, ProgressSlot, Destination, I) -> R,
     R: Render,
-    Dispatch: Fn(
-        crate::edge::Edge<I, R, Words, Trees>,
-        super::query::QueryCommand,
-    ) -> crate::outcome::Outcome,
+    Dispatch: Fn(Edge<I, R, Words, Trees>, QueryCommand) -> Outcome,
 {
-    super::service::CliRunnerService::new(kit, here, machine, connect, present, dispatch_query)
+    CliRunnerService::new(kit, here, machine, connect, present, dispatch_query)
 }

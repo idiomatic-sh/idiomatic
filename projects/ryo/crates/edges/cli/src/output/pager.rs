@@ -4,9 +4,12 @@
 //! starts the pager, is the terminal's boundary.
 //! Missing pager executables fall back to writing straight to the destination; other spawn or wait errors
 //! propagate to the caller.
-
 use crate::output::render::types::{Destination, Opened, Stream};
-use std::io::Write as _;
+use anstream::AutoStream;
+use std::ffi::OsString;
+use std::fmt::Display;
+use std::io::{ErrorKind, IsTerminal as _, Result as IoResult, Write as _};
+use std::process::{Child, Command, ExitStatus, Stdio};
 
 #[cfg(test)]
 #[path = "pager_test.rs"]
@@ -42,7 +45,7 @@ impl PagerCommand {
     /// Parses `variable` (`PAGER`) into a pager command: unset yields `less -FRX`, empty or
     /// `cat` yields `None` (no paging), and any other value splits on whitespace.
     #[must_use = "use the parsed Option<PagerCommand> to decide whether to spawn a pager"]
-    pub(crate) fn from_var(variable: Option<std::ffi::OsString>) -> Option<Self> {
+    pub(crate) fn from_var(variable: Option<OsString>) -> Option<Self> {
         let Some(variable) = variable else {
             return Some(Self::default_less());
         };
@@ -57,9 +60,9 @@ impl PagerCommand {
 
     /// Builds a [`std::process::Command`] from this pager specification.
     #[must_use = "spawn the configured pager command"]
-    pub(crate) fn command(&self) -> std::process::Command {
-        let mut command = std::process::Command::new(&self.program);
-        let _: &mut std::process::Command = command.args(&self.args);
+    pub(crate) fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        let _: &mut Command = command.args(&self.args);
         command
     }
 }
@@ -75,9 +78,8 @@ impl PagerCommand {
 pub(crate) fn page_display(
     pager: Option<&PagerCommand>,
     destination: &Destination,
-    answer: &impl std::fmt::Display,
-) -> std::io::Result<()> {
-    use std::io::IsTerminal as _;
+    answer: &impl Display,
+) -> IoResult<()> {
     let stdout = std::io::stdout();
     let child = match pager
         .filter(|_| matches!(destination, Destination::Console) && stdout.is_terminal())
@@ -91,15 +93,15 @@ pub(crate) fn page_display(
             locked.flush()
         });
     };
-    let choice = anstream::AutoStream::choice(&stdout);
+    let choice = AutoStream::choice(&stdout);
     let written = child.stdin.take().map_or(Ok(()), |pipe| {
         let mut styled = Stream::pager(pipe, choice);
         write!(styled, "{answer}").and_then(|()| styled.flush())
     });
     // The pager's own exit status is the user's business (they may quit any way they like); only waiting matters.
-    let _: std::process::ExitStatus = child.wait()?;
+    let _: ExitStatus = child.wait()?;
     match written {
-        Err(failed) if failed.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        Err(failed) if failed.kind() == ErrorKind::BrokenPipe => Ok(()),
         other => other,
     }
 }
@@ -111,8 +113,7 @@ pub(crate) fn page_display(
 pub(crate) fn open_stream(
     pager: Option<&PagerCommand>,
     destination: &Destination,
-) -> std::io::Result<Opened> {
-    use std::io::IsTerminal as _;
+) -> IoResult<Opened> {
     let stdout = std::io::stdout();
     let child = match pager
         .filter(|_| matches!(destination, Destination::Console) && stdout.is_terminal())
@@ -123,7 +124,7 @@ pub(crate) fn open_stream(
     let Some(mut child) = child else {
         return Ok(Opened::Direct(destination.stream()));
     };
-    let choice = anstream::AutoStream::choice(&stdout);
+    let choice = AutoStream::choice(&stdout);
     let input = child.stdin.take().map(|pipe| Stream::pager(pipe, choice));
     Ok(Opened::Pager(child, input))
 }
@@ -134,12 +135,10 @@ pub(crate) fn open_stream(
 /// # Errors
 ///
 /// Returns any spawn error other than [`std::io::ErrorKind::NotFound`].
-pub(crate) fn spawned(
-    mut command: std::process::Command,
-) -> std::io::Result<Option<std::process::Child>> {
-    match command.stdin(std::process::Stdio::piped()).spawn() {
+pub(crate) fn spawned(mut command: Command) -> IoResult<Option<Child>> {
+    match command.stdin(Stdio::piped()).spawn() {
         Ok(child) => Ok(Some(child)),
-        Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(missing) if missing.kind() == ErrorKind::NotFound => Ok(None),
         Err(failed) => Err(failed),
     }
 }

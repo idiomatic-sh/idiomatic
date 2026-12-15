@@ -1,7 +1,6 @@
 //! Dispatch requests through the workflow held by the SDK validator.
-
 use super::interface::ValidateEntryServicePort;
-use super::schemas::read as read_validate_request;
+use super::schemas;
 use super::types::{ValidationPoint, Validator};
 use instrumentation::Instruments;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
@@ -41,7 +40,7 @@ impl<V: ValidateUseCase, I: Instruments> ValidateEntryService<V, I> {
 
 impl<V: ValidateUseCase, I: Instruments> ValidateEntryServicePort for ValidateEntryService<V, I> {
     fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
-        let checked = read_validate_request(request)?;
+        let checked = schemas::read(request)?;
         self.instruments
             .measure(ValidationPoint::Dispatch.into(), || {
                 self.workflow.validate(checked)

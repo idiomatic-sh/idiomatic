@@ -1,12 +1,24 @@
 //! What `query run` promises its caller, one row of `CASES` for each case it has, plus seam proofs
 //! over fakes (`RowsUseCase`, `ValidateUseCase`, `SchedulerOutboundPort`) and the 45 frozen answer byte gate.
-
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-
-use instrumentation::Off;
-use ryo_language::ProjectInputsServicePort as _;
-use ryo_language::RootPath;
+use super::connections::CliRefusal;
+use super::interface::{RunArguments, RunCommandServicePort as _};
+use super::schemas::RunSchemaError as RunRefusal;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::edge::Edge;
+use crate::languages::LanguageRegistry;
+use crate::outcome::Outcome;
+use crate::output::FormatSwitch;
+use crate::output::progress::{ProgressShown, ProgressSlot};
+use crate::output::render::factory as render_factory;
+use crate::output::render::interface::{Encoded, Render};
+use crate::output::render::types::{Destination, Document, Format, Held, Opened};
+use crate::resources::{CliRunnerServicePort as _, CommandLine};
+use crate::{cases, factory, resources};
+use clap::Parser;
+use core::fmt::Write as _;
+use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, Off};
+use ryo_language::{Dictionaries, ProjectInputsServicePort as _, RootPath};
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
 use ryo_query::{
@@ -19,23 +31,17 @@ use ryo_ryoql::{
     RefusalMessage, RefusedKind, RefusedQuery, RyoQlQuery,
 };
 use ryo_table::table::types::RowCount;
+use ryo_tree::trees::interface::TreesServicePort;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
-use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
-
-use super::connections::CliRefusal;
-use super::interface::{RunArguments, RunCommandServicePort as _};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::edge::Edge;
-use crate::factory::{query_ports, report_writer};
-use crate::languages::LanguageRegistry;
-use crate::outcome::Outcome;
-use crate::output::progress::ProgressSlot;
-use crate::output::render::factory::render;
-use crate::output::render::interface::{Encoded, Render as _};
-use crate::output::render::types::Format;
-use crate::resources::{CliRunnerServicePort as _, CommandLine, command};
+use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
+use serde_json::Value as SerdeJsonValue;
+use sha2::{Digest as _, Sha256};
+use std::io::{Error as IoError, ErrorKind, Result as IoResult, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use tempfile::TempDir;
 
 /// What a row gives the command: either a command line or a focused seam/contract proof.
 enum CaseInput {
@@ -84,16 +90,16 @@ const SHARED_KEY: &str = "let functions = select \"file\", \"span\" from \"funct
 /// A stream the test reads back.
 struct Shared(Arc<Mutex<Vec<u8>>>);
 
-impl std::io::Write for Shared {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+impl Write for Shared {
+    fn write(&mut self, buf: &[u8]) -> IoResult<usize> {
         self.0
             .lock()
-            .map_err(|_poisoned| std::io::Error::other("poisoned"))?
+            .map_err(|_poisoned| IoError::other("poisoned"))?
             .extend_from_slice(buf);
         Ok(buf.len())
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> IoResult<()> {
         Ok(())
     }
 }
@@ -109,7 +115,7 @@ struct Line {
     arguments: RunArguments,
     /// The format the line chose.
     #[command(flatten)]
-    output: crate::output::FormatSwitch,
+    output: FormatSwitch,
 }
 
 /// The rows of this command's cases.
@@ -119,7 +125,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || {
             Input::Proof(|| {
-                crate::cases::check_grammar(crate::factory::syntax);
+                cases::check_grammar(factory::syntax);
             })
         },
         expect: Expect::Value((0_usize, 0_usize)),
@@ -327,14 +333,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Stages the self-contained `packages` Cargo workspace from `tests/fixtures/replay-inputs.json`.
-fn stage_packages() -> tempfile::TempDir {
+fn stage_packages() -> TempDir {
     let dir = tempfile::tempdir().expect("tempdir for packages fixture");
     let raw = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/replay-inputs.json"
     ))
     .expect("read replay-inputs.json");
-    let json: serde_json::Value = serde_json::from_str(&raw).expect("parse replay-inputs.json");
+    let json: SerdeJsonValue = serde_json::from_str(&raw).expect("parse replay-inputs.json");
     let packages = json["packages"]
         .as_object()
         .expect("packages map in replay-inputs.json");
@@ -350,7 +356,7 @@ fn stage_packages() -> tempfile::TempDir {
 }
 
 /// Resolves a fixture root, staging `PACKAGES` locally into a temporary directory when requested.
-fn resolve_root(root: Option<&str>) -> (String, Option<tempfile::TempDir>) {
+fn resolve_root(root: Option<&str>) -> (String, Option<TempDir>) {
     match root {
         Some(path) if path == PACKAGES => {
             let staged = stage_packages();
@@ -367,14 +373,9 @@ fn edge_of<I>(
     root: String,
     format: Format,
     kit: I,
-) -> Edge<
-    I,
-    impl crate::output::render::interface::Render,
-    impl ryo_language::Dictionaries<Instruments = I>,
-    impl ryo_tree::trees::interface::TreesServicePort,
->
+) -> Edge<I, impl Render, impl Dictionaries<Instruments = I>, impl TreesServicePort>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     let registered = LanguageRegistry::new(
         kit.clone(),
@@ -387,12 +388,7 @@ where
         RootPath::from(root),
         WorkerCount::from(1_u32),
         registered,
-        render(
-            format,
-            ProgressSlot::default(),
-            crate::output::render::types::Destination::Console,
-            kit,
-        ),
+        render_factory::render(format, ProgressSlot::default(), Destination::Console, kit),
     )
 }
 
@@ -405,7 +401,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
             return Ok((0_usize, 0_usize));
         }
     };
-    let parsed = <Line as clap::Parser>::try_parse_from(std::iter::once("ryo").chain(line))
+    let parsed = <Line as Parser>::try_parse_from(std::iter::once("ryo").chain(line))
         .map_err(|_refused| Outcome::Failure)?;
     let (resolved_root, _guard) = resolve_root(parsed.root.as_deref());
     let format = parsed.output.format();
@@ -417,12 +413,12 @@ fn subject(input: Input) -> Result<Value, Failure> {
         .map_err(|_refused| Outcome::Failure)?;
     let printed = Arc::new(Mutex::new(Vec::new()));
     let out = Shared(Arc::clone(&printed));
-    let ran = crate::factory::rows(&edge.project, options.memory)
+    let ran = factory::rows(&edge.project, options.memory)
         .map_err(|_failed| Outcome::Error)
         .and_then(|operation| {
             super::composition::build(
                 operation,
-                report_writer(edge.render.document(), Off),
+                factory::report_writer(edge.render.document(), Off),
                 edge.render,
                 edge.project.start,
                 Off,
@@ -449,17 +445,17 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }
 
 #[test]
 fn fails() {
-    run(CASES, Word::Fails, subject);
+    cases::run(CASES, Word::Fails, subject);
 }
 
 /// What one run printed or how it ended.
@@ -468,7 +464,7 @@ type Printed = Result<String, String>;
 /// Runs `line` through the v2 composition and returns its stdout bytes or error text.
 fn printed(line: &[&'static str]) -> Printed {
     let parsed =
-        <Line as clap::Parser>::try_parse_from(std::iter::once("ryo").chain(line.iter().copied()))
+        <Line as Parser>::try_parse_from(std::iter::once("ryo").chain(line.iter().copied()))
             .map_err(|refused| refused.to_string())?;
     let (resolved_root, _guard) = resolve_root(parsed.root.as_deref());
     let format = parsed.output.format();
@@ -481,8 +477,8 @@ fn printed(line: &[&'static str]) -> Printed {
         .checked(edge.project.start.as_ref().to_owned())
         .map_err(|refused| refused.to_string())?;
     super::composition::build(
-        crate::factory::rows(&edge.project, options.memory).map_err(|error| error.to_string())?,
-        report_writer(edge.render.document(), Off),
+        factory::rows(&edge.project, options.memory).map_err(|error| error.to_string())?,
+        factory::report_writer(edge.render.document(), Off),
         edge.render,
         edge.project.start,
         Off,
@@ -568,9 +564,7 @@ fn recorded(result: &Printed) -> String {
 
 /// Computes the hex SHA-256 digest of `text`.
 fn digest_of(text: &str) -> String {
-    use core::fmt::Write as _;
-    use sha2::Digest as _;
-    let digest = sha2::Sha256::digest(text.as_bytes());
+    let digest = Sha256::digest(text.as_bytes());
     let mut hex = String::with_capacity(digest.len().saturating_mul(2_usize));
     for byte in digest {
         let _written = write!(hex, "{byte:02x}");
@@ -635,9 +629,9 @@ fn query_run_names_no_sdk_type() {
         "query run command.rs must name no SDK type"
     );
     // Also exercise the public `command()` and `factory::new` entry points so every public item is live.
-    let tree = command();
+    let tree = resources::command();
     assert_eq!(tree.get_name(), "ryo", "root clap command is named ryo");
-    let runner = crate::factory::new(
+    let runner = factory::new(
         RootPath::from(".".to_owned()),
         WorkerCount::from(1_u32),
         Off,
@@ -696,9 +690,9 @@ impl SchedulerOutboundPort for RecordingScheduler {
 
 /// The refusal path has its own validator, built separately from `query validate`.
 fn query_run_records_refusal_declarations() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let edge = edge_of(SAMPLE.to_owned(), Format::Quiet, kit.clone());
-    let ports = query_ports(
+    let ports = factory::query_ports(
         &edge.project,
         MemoryBudget::Machine,
         Arc::new(RecordingScheduler),
@@ -718,7 +712,7 @@ fn query_run_records_refusal_declarations() {
 fn query_run_composes_one_scheduler() {
     let recording = Arc::new(RecordingScheduler);
     let edge = edge_of(SAMPLE.to_owned(), Format::Quiet, Off);
-    let ports = query_ports(&edge.project, MemoryBudget::Machine, Arc::clone(&recording))
+    let ports = factory::query_ports(&edge.project, MemoryBudget::Machine, Arc::clone(&recording))
         .expect("query_ports succeeds");
     assert!(
         Arc::ptr_eq(&ports.scheduler.0, &recording),
@@ -844,7 +838,7 @@ impl RowsUseCase for FakeRows {
 fn query_run_crosses_lint_once() {
     let query = RyoQlQuery::try_from(QueryView::from(FUNCTIONS)).expect("valid query");
     let request = RunRequest {
-        root: std::path::PathBuf::from("."),
+        root: PathBuf::from("."),
         queries: vec![query],
         limit: RowLimit::default(),
     };
@@ -864,17 +858,17 @@ fn query_run_crosses_lint_once() {
     };
     let bytes = Arc::new(Mutex::new(Vec::new()));
     let text_render = || {
-        render(
+        render_factory::render(
             Format::Markdown,
             ProgressSlot::default(),
-            crate::output::render::types::Destination::Console,
+            Destination::Console,
             Off,
         )
     };
-    let recorder = instrumentation::recording::Recorder::default();
+    let recorder = Recorder::default();
     let ok_executor = super::composition::build(
         ok_fake,
-        report_writer(text_render().document(), recorder.clone()),
+        factory::report_writer(text_render().document(), recorder.clone()),
         text_render(),
         RootPath::from(".".to_owned()),
         recorder.clone(),
@@ -910,7 +904,7 @@ fn query_run_crosses_lint_once() {
     let err_bytes = Arc::new(Mutex::new(Vec::new()));
     let err_executor = super::composition::build(
         err_fake,
-        report_writer(text_render().document(), recorder.clone()),
+        factory::report_writer(text_render().document(), recorder.clone()),
         text_render(),
         RootPath::from(".".to_owned()),
         recorder.clone(),
@@ -939,31 +933,31 @@ struct CountingRender {
     /// Number of times `open_stream` was called.
     streams_opened: Arc<AtomicUsize>,
     /// Captured bytes written through `open_stream`.
-    bytes: crate::output::render::types::Held,
+    bytes: Held,
 }
 
-impl crate::output::render::interface::Render for CountingRender {
-    fn answer_writer<A>(&self) -> Option<impl FnOnce(&A) -> std::io::Result<()>>
+impl Render for CountingRender {
+    fn answer_writer<A>(&self) -> Option<impl FnOnce(&A) -> IoResult<()>>
     where
         A: Encoded,
     {
         let _prev = self.answer_requests.fetch_add(1, Ordering::SeqCst);
-        None::<fn(&A) -> std::io::Result<()>>
+        None::<fn(&A) -> IoResult<()>>
     }
 
-    fn open_stream(&self) -> std::io::Result<crate::output::render::types::Opened> {
+    fn open_stream(&self) -> IoResult<Opened> {
         let _prev = self.streams_opened.fetch_add(1_usize, Ordering::SeqCst);
-        Ok(crate::output::render::types::Opened::Direct(
-            crate::output::render::types::Destination::Captured(self.bytes.clone()).stream(),
+        Ok(Opened::Direct(
+            Destination::Captured(self.bytes.clone()).stream(),
         ))
     }
 
-    fn progress_shown(&self) -> crate::output::progress::ProgressShown {
-        crate::output::progress::ProgressShown::Silent
+    fn progress_shown(&self) -> ProgressShown {
+        ProgressShown::Silent
     }
 
-    fn document(&self) -> crate::output::render::types::Document {
-        crate::output::render::types::Document::Lines
+    fn document(&self) -> Document {
+        Document::Lines
     }
 
     fn settle(&self) {}
@@ -980,7 +974,7 @@ fn query_run_opens_output_stream_only_after_rows_succeeds() {
     .connect()
     .expect("linked languages register");
     let sample_root = RootPath::from(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(SAMPLE)
             .to_string_lossy()
             .into_owned(),
@@ -998,7 +992,7 @@ fn query_run_opens_output_stream_only_after_rows_succeeds() {
         limit: 20_u64,
     };
     let fail_render = fail_edge.render.clone();
-    let bad_outcome = crate::factory::run_query(fail_edge, bad_args);
+    let bad_outcome = factory::run_query(fail_edge, bad_args);
     assert_eq!(bad_outcome, Outcome::Error, "invalid query returns Error");
     assert_eq!(
         fail_render.answer_requests.load(Ordering::SeqCst),
@@ -1023,7 +1017,7 @@ fn query_run_opens_output_stream_only_after_rows_succeeds() {
         limit: 20_u64,
     };
     let ok_render = ok_edge.render.clone();
-    let ok_outcome = crate::factory::run_query(ok_edge, ok_args);
+    let ok_outcome = factory::run_query(ok_edge, ok_args);
     assert_eq!(ok_outcome, Outcome::Success, "valid query returns Success");
     assert_eq!(
         ok_render.answer_requests.load(Ordering::SeqCst),
@@ -1042,25 +1036,22 @@ fn query_run_opens_output_stream_only_after_rows_succeeds() {
 }
 
 /// Return the same failure when receiving either a streamed line or a completed document.
-struct FailedOutput(std::io::ErrorKind);
+struct FailedOutput(ErrorKind);
 
-impl std::io::Write for FailedOutput {
-    fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
-        Err(std::io::Error::new(self.0, "refused report"))
+impl Write for FailedOutput {
+    fn write(&mut self, _bytes: &[u8]) -> IoResult<usize> {
+        Err(IoError::new(self.0, "refused report"))
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> IoResult<()> {
         Ok(())
     }
 }
 
 /// The command distinguishes downstream closure from a real output failure in both modes.
 fn query_run_preserves_output_errors() {
-    use super::schemas::RunSchemaError as RunRefusal;
-    use std::io::ErrorKind;
-
     let request = RunRequest {
-        root: std::path::PathBuf::from("."),
+        root: PathBuf::from("."),
         queries: vec![RyoQlQuery::try_from(QueryView::from(FUNCTIONS)).expect("valid query")],
         limit: RowLimit::default(),
     };
@@ -1071,7 +1062,7 @@ fn query_run_preserves_output_errors() {
                 answer: Ok(RunReport::default()),
                 calls: Arc::new(AtomicUsize::new(0)),
             },
-            report_writer(edge.render.document(), Off),
+            factory::report_writer(edge.render.document(), Off),
             edge.render,
             edge.project.start,
             Off,

@@ -1,9 +1,11 @@
 //! Console and in-memory answers share one runner and connect providers only after parsing.
-
 use super::{CliRunnerServicePort, CommandLine};
+use crate::languages::LanguageRegistry;
 use instrumentation::Off;
-use ryo_language::{ProjectInputsServicePort as _, RootPath};
+use instrumentation::recording::Recorder;
+use ryo_language::{FixedNamesError, ProjectInputsServicePort as _, RootPath};
 use ryo_query::WorkerCount;
+use std::cell::Cell;
 use std::process::ExitCode;
 
 /// Exercise both destinations and ensure that a second capture starts empty.
@@ -32,8 +34,8 @@ fn check(service: &impl CliRunnerServicePort) {
 
 #[test]
 fn succeeds() {
-    let connections = std::cell::Cell::new(0_u32);
-    let registry = crate::languages::LanguageRegistry::new(
+    let connections = Cell::new(0_u32);
+    let registry = LanguageRegistry::new(
         Off,
         |kit| ryo_language::factory::new(kit).files(),
         |kit| ryo_language::factory::new(kit).context(),
@@ -62,13 +64,13 @@ fn succeeds() {
 
 #[test]
 fn dispatch_closes_the_runner_span_after_a_panic_or_refusal_and_can_be_reused() {
-    let kit = instrumentation::recording::Recorder::default();
-    let registry = crate::languages::LanguageRegistry::new(
+    let kit = Recorder::default();
+    let registry = LanguageRegistry::new(
         kit.clone(),
         |kit| ryo_language::factory::new(kit).files(),
         |kit| ryo_language::factory::new(kit).context(),
     );
-    let attempts = std::cell::Cell::new(0_u32);
+    let attempts = Cell::new(0_u32);
     let service = super::factory::new(
         kit.clone(),
         RootPath::from(".".to_owned()),
@@ -78,7 +80,7 @@ fn dispatch_closes_the_runner_span_after_a_panic_or_refusal_and_can_be_reused() 
             attempts.set(attempt + 1);
             assert!(attempt > 1, "simulated provider panic");
             if attempt == 2 {
-                return Err(ryo_language::FixedNamesError::Empty {
+                return Err(FixedNamesError::Empty {
                     place: 1_u32.into(),
                 });
             }

@@ -1,18 +1,18 @@
 //! Static syntax environment (`SdkSyntaxEnv`) and zero-erasure
 //! shared wrappers for SDK query composition.
-
 use core::marker::PhantomData;
 use ryo_engine::{
-    ClosedPopulations, CrossFileAnswers, CrossFileError, CrossFileRun, CrossFileServicePort,
-    Handover, Handovers, ProjectInputs, ProjectPopulation, ScreenFile, ScreenRequirements,
-    ScreenScratch, ScreenServicePort, ScreenTarget, Screens, Verdict,
+    AbsentWord, ClosedPopulations, CrossFileAnswers, CrossFileError, CrossFileRun,
+    CrossFileServicePort, CrossFileSink, CrossFileSource, Handover, Handovers, ProjectInputs,
+    ProjectPopulation, ScreenFile, ScreenRequirements, ScreenScratch, ScreenServicePort,
+    ScreenTarget, Screens, TransferVocabulary, Verdict,
 };
 use ryo_language::{
-    Dictionary, FilePath, FileProject, LanguageConnection, LanguageError, LanguagePort,
-    LinkedNames, ManifestReading, ProjectAnswer, ProjectEntries, ProjectToRead, Symbols,
-    UnknownReasons,
+    Dictionary, FilePath, FileProject, FrozenDictionary, LanguageConnection, LanguageError,
+    LanguagePort, LinkedNames, ManifestReading, ProjectAnswer, ProjectEntries, ProjectFileRows,
+    ProjectToRead, Symbols, UnknownReasons,
 };
-use ryo_operators::RuleOrdinal;
+use ryo_operators::{LogicalProgram, RuleOrdinal};
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::lower::types::{
@@ -124,7 +124,7 @@ impl<T: LowerServicePort> LowerServicePort for SharedLower<T> {
         &self,
         plan: &Plan,
         rules: &[WorkerRule],
-        then: impl FnOnce(&ryo_operators::LogicalProgram<'_>, StepNodes) -> R,
+        then: impl FnOnce(&LogicalProgram<'_>, StepNodes) -> R,
     ) -> R {
         self.0.logical(plan, rules, then)
     }
@@ -237,9 +237,9 @@ impl<T: CrossFileServicePort> CrossFileServicePort for SharedCrossFile<T> {
 
     fn handover(
         &self,
-        prefix: &ryo_language::FrozenDictionary,
-        absent: ryo_engine::AbsentWord,
-        vocabularies: &[ryo_engine::TransferVocabulary<'_>],
+        prefix: &FrozenDictionary,
+        absent: AbsentWord,
+        vocabularies: &[TransferVocabulary<'_>],
     ) -> Handover<Self::Store> {
         self.0.handover(prefix, absent, vocabularies)
     }
@@ -247,7 +247,7 @@ impl<T: CrossFileServicePort> CrossFileServicePort for SharedCrossFile<T> {
     fn file<'a>(
         &'a self,
         handover: &'a mut Handover<Self::Store>,
-    ) -> impl ryo_engine::CrossFileSink<Self::Store, Self::Instruments> + 'a {
+    ) -> impl CrossFileSink<Self::Store, Self::Instruments> + 'a {
         self.0.file(handover)
     }
 
@@ -262,7 +262,7 @@ impl<T: CrossFileServicePort> CrossFileServicePort for SharedCrossFile<T> {
         retained: &mut ClosedPopulations<<Self::Store as PackTables>::Packed>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
-        O: FileProject + ryo_engine::CrossFileSource,
+        O: FileProject + CrossFileSource,
     {
         self.0.cross_file(run, handed, retained)
     }
@@ -296,7 +296,7 @@ impl<T: LanguagePort> LanguagePort for SharedLanguage<T> {
         &self,
         project: &ProjectToRead<'_>,
         symbols: &mut Symbols,
-        rows: &mut ryo_language::ProjectFileRows,
+        rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         self.0.project(project, symbols, rows)
     }

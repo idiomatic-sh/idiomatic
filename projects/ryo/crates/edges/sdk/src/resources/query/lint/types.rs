@@ -1,7 +1,7 @@
 //! Reusable SDK lint handle.
 use super::constants::{COUNT_ROWS_IN, COUNT_ROWS_OUT, POINT_LINTER_LINT, POINT_LINTER_NEW};
-use core::fmt;
-use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, count_literal};
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+use instrumentation::{self, CountAmount, CountName, Instruments, MeasurementCount, PointName};
 
 /// Composed Ryo query executor wired once at construction and safe to share across threads.
 ///
@@ -35,8 +35,8 @@ pub struct Linter<U> {
     pub(crate) inner: U,
 }
 
-impl<U> fmt::Debug for Linter<U> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<U> Debug for Linter<U> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(Linter)).finish_non_exhaustive()
     }
 }
@@ -65,8 +65,8 @@ enum SdkRunCount {
 impl From<SdkRunCount> for CountName {
     fn from(count: SdkRunCount) -> Self {
         match count {
-            SdkRunCount::RowsIn => const { count_literal(COUNT_ROWS_IN) },
-            SdkRunCount::RowsOut => const { count_literal(COUNT_ROWS_OUT) },
+            SdkRunCount::RowsIn => const { instrumentation::count_literal(COUNT_ROWS_IN) },
+            SdkRunCount::RowsOut => const { instrumentation::count_literal(COUNT_ROWS_OUT) },
         }
     }
 }
@@ -98,7 +98,7 @@ pub(crate) enum LintPoint {
     /// One nonempty lint batch.
     Dispatch,
 }
-impl From<LintPoint> for instrumentation::PointName {
+impl From<LintPoint> for PointName {
     fn from(point: LintPoint) -> Self {
         match point {
             LintPoint::Registration => const { instrumentation::point_literal(POINT_LINTER_NEW) },

@@ -1,12 +1,13 @@
 //! Replacing the validator changes the outcome of the same command line.
-
 use super::interface::{ValidateArguments, ValidateCommandServicePort as _};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::outcome::Outcome;
 use crate::output::progress::ProgressSlot;
 use crate::output::render::adapters::quiet::adapter::QuietRender;
-use instrumentation::recording::Recorder;
+use instrumentation::recording::{Recorder, RecordingError};
 use ryo_operators::{OperatorCatalogService, OperatorItems, StepCount};
+use ryo_ryoql::{Attribution, QuerySpan};
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
@@ -46,7 +47,7 @@ type Input = Fixture;
 /// Exit outcome of the selected command.
 type Value = Outcome;
 /// The recorder rejects any unbalanced command execution.
-type Failure = instrumentation::recording::RecordingError;
+type Failure = RecordingError;
 
 /// Select the same operator set, renderer and arguments for both cases.
 fn fixture(verdict: Result<ValidateReport, ValidateError>) -> Input {
@@ -82,8 +83,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || {
             fixture(Err(ValidateError::UnknownKind {
                 reason: "unsupported function".to_owned().into(),
-                origin: ryo_ryoql::Attribution::Unlocated,
-                span: ryo_ryoql::QuerySpan {
+                origin: Attribution::Unlocated,
+                span: QuerySpan {
                     start: 23_usize.into(),
                     end: 31_usize.into(),
                 },
@@ -108,5 +109,5 @@ fn subject(input: Input) -> Result<Value, Failure> {
 /// Both substitution cases return the selected outcome.
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

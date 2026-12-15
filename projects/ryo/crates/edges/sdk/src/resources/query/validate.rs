@@ -1,4 +1,7 @@
 //! `query validate`.
+pub use types::Validator;
+
+
 
 pub(crate) mod composition;
 pub(crate) mod constants;
@@ -8,7 +11,6 @@ pub(crate) mod interface;
 pub(crate) mod schemas;
 mod types;
 
-pub use types::Validator;
 
 #[cfg(test)]
 mod composition_test;

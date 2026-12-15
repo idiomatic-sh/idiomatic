@@ -1,20 +1,19 @@
 //! Worker and query types shared by lint and run.
-
 use super::connections::{DefaultScheduler, PoolHandle};
 use super::openers::{RegisteredOpeners, SharedScan};
 use crate::domain::wiring::types::{
     SharedCrossFile, SharedLanguage, SharedLoad, SharedPathGlobs, SharedRefusal, SharedScreen,
     SharedSessionReport,
 };
-use core::fmt;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::marker::PhantomData;
-use instrumentation::Instruments;
+use instrumentation::{Instruments, PointName};
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::{
-    CrossFileEnv, MissingContribution, ProjectPopulation, ScanEnv, ScanServicePort,
-    ScreenServicePort,
+    CrossFileEnv, CrossFileServicePort, CrossFileSpread, MissingContribution, ProjectPopulation,
+    ScanEnv, ScanServicePort, ScreenServicePort,
 };
-use ryo_language::{LanguagePortService, SymbolTableService};
+use ryo_language::{Dictionaries, LanguagePortService, SymbolTableService};
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, RunService, StopsService,
@@ -24,9 +23,12 @@ use ryo_query::inbound::use_cases::query::types::{PipelineEnv, PipelineParts};
 use ryo_query::inbound::use_cases::rows::types::RowsEnv;
 use ryo_query::{
     CacheOutboundPort, CorpusOutboundPort, LoadOutboundPort, MemoryOutboundPort,
-    PathGlobsOutboundPort, RefusalOutboundPort, RequestHosts, SchedulerOutboundPort,
-    SessionReportOutboundPort, WorkerCount,
+    PathGlobsOutboundPort, QueryHeadingsOutboundPort, RefusalOutboundPort, RequestHosts,
+    SchedulerOutboundPort, SessionReportOutboundPort, WorkerCount,
 };
+use ryo_relations::cells::service::RowEncoder;
+use ryo_relations::form::service::FormService;
+use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::{CatalogService, TermsService};
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::tables::interface::TablesServicePort;
@@ -67,8 +69,8 @@ impl<S> Clone for WorkerPool<S> {
     }
 }
 
-impl<S> fmt::Debug for WorkerPool<S> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<S> Debug for WorkerPool<S> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(WorkerPool))
             .field(stringify!(workers), &self.workers)
             .finish_non_exhaustive()
@@ -91,18 +93,14 @@ pub struct Runner<U> {
     pub(crate) inner: U,
 }
 
-impl<U> fmt::Debug for Runner<U> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<U> Debug for Runner<U> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(Runner)).finish_non_exhaustive()
     }
 }
 
 /// Project rows and report partials through the same worker kit.
-type SdkProjector<I> = ryo_relations::form::service::FormService<
-    ryo_relations::cells::service::RowEncoder<I>,
-    ryo_relations::row_writer::service::RowWriterService<I>,
-    I,
->;
+type SdkProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
 /// Concrete project population type shared by `ScanService` and `CrossFileService`.
 type SdkProjectPopulation<K, Words, Stores> =
     ProjectPopulation<Stores, K, SymbolTableService, SdkProjector<K>, Words>;
@@ -140,7 +138,7 @@ pub(crate) struct SdkScanEnv<Sc, K, Words, Binder, Trees, Prefix, Table, Stores>
 
 impl<
     K: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = K>,
+    Words: Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
     Prefix: PrefixServicePort,
     Table: TableServicePort + 'static,
@@ -185,12 +183,12 @@ impl<K, Words, Trees, Prefix, Stores, B, CS, M> CrossFileEnv
     for SdkCrossFileEnv<K, Words, Trees, Prefix, Stores, B, CS, M>
 where
     K: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = K>,
+    Words: Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
     Prefix: PrefixServicePort,
     Stores: TablesServicePort + Clone + Send + 'static,
     B: RuleBudgetServicePort,
-    CS: ryo_engine::CrossFileSpread<Stores::Store>,
+    CS: CrossFileSpread<Stores::Store>,
     M: MissingContribution,
 {
     type Dictionaries = Words;
@@ -238,9 +236,9 @@ impl<K, Words, Scanner: SdkScanner<K, Words, Stores>, Stores, Coordinator, S, Co
     PipelineEnv for SdkQueryEnv<K, Words, Scanner, Stores, Coordinator, S, Co, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = K>,
+    Words: Dictionaries<Instruments = K>,
     Stores: TablesServicePort + Clone + Send + 'static,
-    Coordinator: ryo_engine::CrossFileServicePort<
+    Coordinator: CrossFileServicePort<
             Host = RequestHosts,
             Instruments = K,
             Stores = Stores,
@@ -277,7 +275,7 @@ impl<E, Mem, H> RowsEnv for SdkRowsEnv<E, Mem, H>
 where
     E: PipelineEnv,
     Mem: MemoryOutboundPort,
-    H: ryo_query::QueryHeadingsOutboundPort,
+    H: QueryHeadingsOutboundPort,
 {
     type CrossFile = E::CrossFile;
     type Scan = E::Scan;
@@ -387,7 +385,7 @@ pub(super) enum RunPoint {
     /// Forward a checked request to the bound workflow.
     Dispatch,
 }
-impl From<RunPoint> for instrumentation::PointName {
+impl From<RunPoint> for PointName {
     fn from(point: RunPoint) -> Self {
         match point {
             RunPoint::Dispatch => {

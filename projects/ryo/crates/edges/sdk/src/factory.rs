@@ -1,5 +1,4 @@
 //! Bind caller-selected workflows and assemble the registered SDK query services.
-
 use crate::domain::cache::types::{InProcessStore, KeptRun, SharedKeptRun};
 use crate::domain::capacity::types::ClosedSpreadScheduler;
 use crate::domain::language::types::WorkerFactories;
@@ -7,60 +6,97 @@ use crate::domain::wiring::types::{
     SdkCheckEnv, SdkSyntaxEnv, SharedCheck, SharedCrossFile, SharedLanguage, SharedLoad,
     SharedLower, SharedPathGlobs, SharedRefusal, SharedScreen, SharedSessionReport, SharedSyntax,
 };
-use crate::query::{InstrumentsOff, LanguageRegistrations, Validator};
+use crate::query::{
+    CacheAdapter, CacheEntryServicePort, InstrumentsOff, LanguageRegistrations, ReportAdapter,
+    ReportEntryServicePort, Validator,
+};
+use crate::resources::query::cache::connections::CacheOpenerServicePort;
+use crate::resources::query::cache::types::{CacheInputs, CachePoint, CacheSettingsSchema};
+use crate::resources::query::cache::{
+    composition as cache_composition, connections as cache_connections,
+};
 use crate::resources::query::lint::interface::LintEntryServicePort;
 use crate::resources::query::lint::types::{LintPoint, Linter};
-use crate::resources::query::run::connections::{
-    QueryRunConnections, SequentialScheduler, connect,
+use crate::resources::query::report::types::{RoundPolicy, SessionLineWriter};
+use crate::resources::query::report::{
+    composition as report_composition, connections as report_connections,
 };
+use crate::resources::query::run::connections::{QueryRunConnections, SequentialScheduler};
 use crate::resources::query::run::corpus::{
-    RootEntry, RootedQuery, RoundDiskCorpus, SdkDiskCorpusFactory, SdkMissingContribution,
+    DiskCorpusFactory, RootEntry, RootedQuery, RoundDiskCorpus, SdkDiskCorpusFactory,
+    SdkMissingContribution,
 };
 use crate::resources::query::run::entry::RepositoryRowsUseCaseImpl;
 use crate::resources::query::run::headings::{
-    FixedBudgetMemory, SdkHeadings, SdkRefusal, SharedMemory, collect_named_declarations,
+    FixedBudgetMemory, SdkHeadings, SdkRefusal, SharedMemory,
 };
 use crate::resources::query::run::interface::RunEntryServicePort;
 use crate::resources::query::run::openers::{RegisteredOpeners, SharedScan};
 use crate::resources::query::run::pool::PoolScheduler;
 use crate::resources::query::run::types::{
-    RootPorts, Runner, SdkCrossFileEnv, SdkQueryEnv, SdkRowsEnv, SdkScanEnv, WorkerPool,
+    RootPorts, Runner, SdkCrossFileEnv, SdkQueryEnv, SdkRowsEnv, SdkScanEnv, SdkScanner, WorkerPool,
 };
+use crate::resources::query::run::{connections, headings};
 use crate::resources::query::validate::composition;
 use crate::resources::query::validate::interface::ValidateEntryServicePort;
 use crate::resources::query::{lint, run};
 use core::marker::PhantomData;
-use instrumentation::Instruments;
+use instrumentation::{Instruments, Off};
+use ryo_engine::screen::types::{CostInputs, ExactInputs};
 use ryo_engine::selection::interface::SelectionServicePort as _;
-use ryo_engine::{CrossFileParts, ScanParts, ScreenParts, ScreenServicePort, ScreeningPassInputs};
+use ryo_engine::selection::types::WitnessRunInputs;
+use ryo_engine::{
+    CrossFileParts, PopulationParts, ProjectSourceParts, ScanParts, ScreenParts, ScreenServicePort,
+    ScreeningPassInputs,
+};
 use ryo_language::{
-    FilePath, GivenProjectInventory, LanguagePortService, Languages, RootPath, SymbolTableService,
+    Dictionaries, FilePath, GivenProjectInventory, LanguagePortService, Languages, RootPath,
+    SymbolTableService,
 };
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCatalogService, PrepareService, RunService,
-    StopsService,
+    CompareService, FunctionItems, KernelsService, OperatorCatalogService, OperatorItems,
+    PrepareService, RunService, StopsService,
 };
-use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
 use ryo_plan::lower::types::LowerParts;
 use ryo_plan::passes::service::PassesService;
+use ryo_plan::{
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    TextOpsService,
+};
 use ryo_programs::selection::interface::SelectionServicePort as _;
+use ryo_programs::selection::types::{BindParts, LoadParts, SnapshotParts};
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use ryo_query::inbound::use_cases::query::types::PipelineParts;
 use ryo_query::inbound::use_cases::rows::types::RowsPorts;
+use ryo_query::outbound::cache::factory as stores;
+use ryo_query::outbound::cache::types::{CacheBuild, CacheLocation};
 use ryo_query::outbound::load::types::PackCachePolicy;
+use ryo_query::outbound::session_report::factory as sinks;
 use ryo_query::{
-    LoadOutboundPort, MemoryBudget, MemoryOutboundPort, PathGlobsOutboundPort, RefusalOutboundPort,
-    SchedulerOutboundPort, SessionReportOutboundPort, SkippedDirectories, WorkerCount,
+    CacheOutboundPort, LoadOutboundPort, MemoryBudget, MemoryBytes, MemoryOutboundPort,
+    PathGlobsOutboundPort, RefusalOutboundPort, SchedulerOutboundPort, SessionReportOutboundPort,
+    SkippedDirectories, WorkerCount,
 };
+use ryo_relations::cells::service::RowEncoder;
+use ryo_relations::form::service::FormService;
+use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
-use ryo_ryoql::{CheckEnv, CheckService, RyoQlSyntaxEnv, RyoQlSyntaxService};
+use ryo_ryoql::{
+    CheckEnv, CheckService, ConditionSitesService, ObservationInputsService,
+    ProgramIdentityService, ProgramLineService, ProgramTextService, QuerySyntaxService,
+    QueryTokensService, RyoQlSyntaxEnv, RyoQlSyntaxService, ValidationService,
+};
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::types::Count;
 use ryo_table::tables::interface::TablesServicePort;
 use ryo_tree::trees::interface::TreesServicePort;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
+use std::ops::Deref;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Build a reusable validation entry. Each request passes the SDK schema before
@@ -86,7 +122,7 @@ impl Validator<()> {
     pub fn new(
         languages: LanguageRegistrations<
             InstrumentsOff,
-            impl ryo_language::Dictionaries<Instruments = InstrumentsOff>,
+            impl Dictionaries<Instruments = InstrumentsOff>,
             impl TreesServicePort,
         >,
     ) -> Validator<impl ValidateEntryServicePort> {
@@ -99,7 +135,7 @@ impl Validator<()> {
     pub fn instrumented<I>(
         languages: LanguageRegistrations<
             I,
-            impl ryo_language::Dictionaries<Instruments = I>,
+            impl Dictionaries<Instruments = I>,
             impl TreesServicePort,
         >,
     ) -> Validator<impl ValidateEntryServicePort>
@@ -110,7 +146,7 @@ impl Validator<()> {
         let syntax = SharedSyntax(Arc::new(syntax(kit.clone())));
         let operators = operator_catalog(kit.clone());
         let check = checker(syntax, &operators, kit.clone());
-        let compare = CompareService::new(ryo_operators::FunctionItems::all(), kit.clone());
+        let compare = CompareService::new(FunctionItems::all(), kit.clone());
         let lower = lowering(&operators, compare, kit.clone());
         let workflow = ryo_validate::factory::new(
             check,
@@ -125,26 +161,22 @@ impl Validator<()> {
 }
 
 impl<I: Instruments> RyoQlSyntaxEnv for SdkSyntaxEnv<I> {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
+            QueryTokensService<Self::Instruments>,
             Self::Instruments,
         >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
     type Instruments = I;
 }
 
 impl<I: Instruments> CheckEnv for SdkCheckEnv<I> {
-    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
-    type Validation =
-        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
+    type Conditions = ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ObservationInputsService<Self::Instruments>;
+    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
     type Syntax = SharedSyntax<RyoQlSyntaxService<SdkSyntaxEnv<I>>>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<I>;
@@ -157,16 +189,13 @@ where
     I: Instruments,
 {
     RyoQlSyntaxService::<SdkSyntaxEnv<I>>::new(
-        ryo_ryoql::ProgramTextService::new(
-            ryo_ryoql::ProgramLineService::new(
-                ryo_ryoql::QuerySyntaxService::new(
-                    ryo_ryoql::QueryTokensService::new(kit.clone()),
-                    kit.clone(),
-                ),
-                ryo_ryoql::QueryTokensService::new(kit.clone()),
+        ProgramTextService::new(
+            ProgramLineService::new(
+                QuerySyntaxService::new(QueryTokensService::new(kit.clone()), kit.clone()),
+                QueryTokensService::new(kit.clone()),
                 kit.clone(),
             ),
-            ryo_ryoql::ProgramIdentityService::new(kit.clone()),
+            ProgramIdentityService::new(kit.clone()),
             kit.clone(),
         ),
         kit,
@@ -184,10 +213,8 @@ struct MergeSessionsService<K> {
     instruments: K,
 }
 
-impl<K: Instruments> ryo_plan::lower::interface::MergeSessionsServicePort
-    for MergeSessionsService<K>
-{
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl<K: Instruments> MergeSessionsServicePort for MergeSessionsService<K> {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -204,7 +231,7 @@ pub(crate) fn operator_catalog<I>(kit: I) -> OperatorCatalogService<I>
 where
     I: Instruments,
 {
-    OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit)
+    OperatorCatalogService::new(OperatorItems::all(), kit)
 }
 
 /// Wire checking to the selected document reader and operator catalog.
@@ -220,9 +247,9 @@ where
         syntax,
         CatalogService,
         operators.clone(),
-        ryo_ryoql::ConditionSitesService::new(kit.clone()),
-        ryo_ryoql::ObservationInputsService::new(kit.clone()),
-        ryo_ryoql::ValidationService::new(CatalogService, operators.clone(), kit.clone()),
+        ConditionSitesService::new(kit.clone()),
+        ObservationInputsService::new(kit.clone()),
+        ValidationService::new(CatalogService, operators.clone(), kit.clone()),
         kit,
     )
 }
@@ -243,13 +270,11 @@ where
             instruments: kit.clone(),
         },
         expand: {
-            let arguments = ryo_plan::ArgumentsService::new(kit.clone());
-            let parsers = ryo_plan::ParsersService::new(arguments.clone(), kit.clone());
-            let text =
-                ryo_plan::TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
-            let calls =
-                ryo_plan::OperatorsService::new(arguments.clone(), parsers, text, kit.clone());
-            ryo_plan::ExpansionService::new(
+            let arguments = ArgumentsService::new(kit.clone());
+            let parsers = ParsersService::new(arguments.clone(), kit.clone());
+            let text = TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
+            let calls = OperatorsService::new(arguments.clone(), parsers, text, kit.clone());
+            ExpansionService::new(
                 CatalogService,
                 operators.clone(),
                 arguments,
@@ -257,7 +282,7 @@ where
                 kit.clone(),
             )
         },
-        kind_check: ryo_plan::KindCheckService::new(CatalogService, compare, kit.clone()),
+        kind_check: KindCheckService::new(CatalogService, compare, kit.clone()),
         typing: ryo_plan::factory::new((
             ryo_relations::factory::new(kit.clone()),
             ryo_plan::factory::new(kit.clone()).sessions(),
@@ -269,17 +294,6 @@ where
     })
     .lower()
 }
-use crate::query::CacheEntryServicePort;
-use crate::resources::query::cache::{
-    composition as cache_composition, connections as cache_connections,
-    connections::CacheOpenerServicePort,
-    types::{CacheInputs, CachePoint, CacheSettingsSchema},
-};
-use ryo_query::outbound::cache::{
-    factory as stores,
-    types::{CacheBuild, CacheLocation},
-};
-use std::path::PathBuf;
 
 /// Keep the selected query constructor private to the root. The SDK entry
 /// receives a typed opener and only consumes it when binding the store.
@@ -296,7 +310,7 @@ impl<I, F, C> CacheOpenerServicePort for StoreFactory<I, F>
 where
     I: Instruments,
     F: FnOnce(I) -> C,
-    C: ryo_query::CacheOutboundPort,
+    C: CacheOutboundPort,
 {
     type Kit = I;
 
@@ -304,30 +318,30 @@ where
         self.clock.map(|CachePoint::Memory| self.kit.clone())
     }
 
-    fn open(self) -> impl ryo_query::CacheOutboundPort {
+    fn open(self) -> impl CacheOutboundPort {
         (self.constructor)(self.kit)
     }
 }
 
-impl crate::query::CacheAdapter<()> {
+impl CacheAdapter<()> {
     /// Apply one constructor and the corresponding walk and pack policy.
     fn bind<I, F, C>(
         kit: I,
         constructor: F,
         clock: Option<CachePoint>,
         inputs: CacheInputs,
-    ) -> crate::query::CacheAdapter<impl CacheEntryServicePort>
+    ) -> CacheAdapter<impl CacheEntryServicePort>
     where
         I: Instruments,
         F: FnOnce(I) -> C,
-        C: ryo_query::CacheOutboundPort,
+        C: CacheOutboundPort,
     {
         let opener = StoreFactory {
             kit,
             constructor,
             clock,
         };
-        crate::query::CacheAdapter {
+        CacheAdapter {
             entry: cache_composition::build(opener),
             inputs,
         }
@@ -335,13 +349,13 @@ impl crate::query::CacheAdapter<()> {
 
     /// Returns a store that keeps nothing between rounds; suitable for single-call processes.
     #[must_use = "pass the store into Linter::new or Linter::instrumented"]
-    pub fn off() -> crate::query::CacheAdapter<impl CacheEntryServicePort> {
-        Self::off_with(instrumentation::Off)
+    pub fn off() -> CacheAdapter<impl CacheEntryServicePort> {
+        Self::off_with(Off)
     }
 
     /// Returns a discard store reporting its cache operations on the caller's kit.
     #[must_use = "pass the store into Linter::new or Linter::instrumented"]
-    pub fn off_with<I>(kit: I) -> crate::query::CacheAdapter<impl CacheEntryServicePort>
+    pub fn off_with<I>(kit: I) -> CacheAdapter<impl CacheEntryServicePort>
     where
         I: Instruments,
     {
@@ -350,13 +364,13 @@ impl crate::query::CacheAdapter<()> {
 
     /// Returns an in-process store that reuses findings across repeated rounds on one `Linter`.
     #[must_use = "pass the store into Linter::new or Linter::instrumented"]
-    pub fn memory() -> crate::query::CacheAdapter<impl CacheEntryServicePort> {
-        Self::memory_with(instrumentation::Off)
+    pub fn memory() -> CacheAdapter<impl CacheEntryServicePort> {
+        Self::memory_with(Off)
     }
 
     /// Returns an in-process findings store instrumented with `kit`.
     #[must_use = "pass the store into Linter::new or Linter::instrumented"]
-    pub fn memory_with<I>(kit: I) -> crate::query::CacheAdapter<impl CacheEntryServicePort>
+    pub fn memory_with<I>(kit: I) -> CacheAdapter<impl CacheEntryServicePort>
     where
         I: Instruments,
     {
@@ -370,16 +384,13 @@ impl crate::query::CacheAdapter<()> {
 
     /// Returns a persistent store at `directory` scoped to the running binary's build identity.
     #[must_use = "pass the store into Linter::new or Linter::instrumented"]
-    pub fn at(directory: PathBuf) -> crate::query::CacheAdapter<impl CacheEntryServicePort> {
-        Self::at_with(directory, instrumentation::Off)
+    pub fn at(directory: PathBuf) -> CacheAdapter<impl CacheEntryServicePort> {
+        Self::at_with(directory, Off)
     }
 
     /// Returns a persistent store at `directory` instrumented with `kit`.
     #[must_use = "pass the store into Linter::new or Linter::instrumented"]
-    pub fn at_with<I>(
-        directory: PathBuf,
-        kit: I,
-    ) -> crate::query::CacheAdapter<impl CacheEntryServicePort>
+    pub fn at_with<I>(directory: PathBuf, kit: I) -> CacheAdapter<impl CacheEntryServicePort>
     where
         I: Instruments,
     {
@@ -391,7 +402,7 @@ impl crate::query::CacheAdapter<()> {
         directory: PathBuf,
         build: CacheBuild,
         kit: impl Instruments,
-    ) -> crate::query::CacheAdapter<impl CacheEntryServicePort> {
+    ) -> CacheAdapter<impl CacheEntryServicePort> {
         let connections = cache_connections::connect();
         let location = CacheLocation::from(CacheSettingsSchema { directory, build });
         let adapter_location = location.clone();
@@ -407,38 +418,31 @@ impl crate::query::CacheAdapter<()> {
     }
 }
 
-use crate::query::ReportEntryServicePort;
-use crate::resources::query::report::{
-    composition as report_composition, connections as report_connections,
-    types::{RoundPolicy, SessionLineWriter},
-};
-use ryo_query::outbound::session_report::factory as sinks;
-
-impl crate::query::ReportAdapter<()> {
+impl ReportAdapter<()> {
     /// Returns a report sink that discards every round tally.
     #[must_use = "pass the session report sink into Linter::instrumented"]
-    pub fn off() -> crate::query::ReportAdapter<impl ReportEntryServicePort> {
-        crate::query::ReportAdapter {
+    pub fn off() -> ReportAdapter<impl ReportEntryServicePort> {
+        ReportAdapter {
             writer: (),
-            entry: report_composition::build(sinks::off(instrumentation::Off), RoundPolicy::All),
+            entry: report_composition::build(sinks::off(Off), RoundPolicy::All),
         }
     }
 
     /// Returns a cloneable `CHECK_SESSION live` sink using silent instrumentation.
     #[must_use = "clone the sink, pass one clone to Linter::instrumented, and write after the run"]
-    pub fn check_session_line() -> crate::query::ReportAdapter<
-        impl Clone + Send + Sync + std::ops::Deref<Target = impl ReportEntryServicePort>,
+    pub fn check_session_line() -> ReportAdapter<
+        impl Clone + Send + Sync + Deref<Target = impl ReportEntryServicePort>,
         SessionLineWriter<InstrumentsOff>,
     > {
-        Self::check_session_line_with(instrumentation::Off)
+        Self::check_session_line_with(Off)
     }
 
     /// Returns a cloneable `CHECK_SESSION live` sink instrumented with `kit`.
     #[must_use = "clone the sink, pass one clone to Linter::instrumented, and write after the run"]
     pub fn check_session_line_with<I>(
         kit: I,
-    ) -> crate::query::ReportAdapter<
-        impl Clone + Send + Sync + std::ops::Deref<Target = impl ReportEntryServicePort>,
+    ) -> ReportAdapter<
+        impl Clone + Send + Sync + Deref<Target = impl ReportEntryServicePort>,
         SessionLineWriter<I>,
     >
     where
@@ -446,7 +450,7 @@ impl crate::query::ReportAdapter<()> {
     {
         let connection = report_connections::connect().into_session_line();
         let sink = sinks::check_session_line(connection.inner(), kit.clone());
-        crate::query::ReportAdapter {
+        ReportAdapter {
             entry: Arc::new(report_composition::build(sink, RoundPolicy::NonEmpty)),
             writer: SessionLineWriter {
                 connection,
@@ -457,16 +461,16 @@ impl crate::query::ReportAdapter<()> {
 
     /// Returns a sink emitting `ryo::node_counters` events using silent instrumentation.
     #[must_use = "pass the session report sink into Linter::instrumented"]
-    pub fn node_counters_event() -> crate::query::ReportAdapter<impl ReportEntryServicePort> {
-        Self::node_counters_event_with(instrumentation::Off)
+    pub fn node_counters_event() -> ReportAdapter<impl ReportEntryServicePort> {
+        Self::node_counters_event_with(Off)
     }
 
     /// Returns a sink emitting `ryo::node_counters` events instrumented with `kit`.
     #[must_use = "pass the session report sink into Linter::instrumented"]
     pub fn node_counters_event_with(
         kit: impl Instruments,
-    ) -> crate::query::ReportAdapter<impl ReportEntryServicePort> {
-        crate::query::ReportAdapter {
+    ) -> ReportAdapter<impl ReportEntryServicePort> {
+        ReportAdapter {
             writer: (),
             entry: report_composition::build(sinks::node_counters_event(kit), RoundPolicy::All),
         }
@@ -483,7 +487,7 @@ impl Linter<()> {
     pub fn new<C, S>(
         languages: LanguageRegistrations<
             InstrumentsOff,
-            impl ryo_language::Dictionaries<Instruments = InstrumentsOff>,
+            impl Dictionaries<Instruments = InstrumentsOff>,
             impl TreesServicePort,
         >,
         pool: WorkerPool<S>,
@@ -507,7 +511,7 @@ impl Linter<()> {
     pub fn instrumented<C, K, R, S>(
         languages: LanguageRegistrations<
             K,
-            impl ryo_language::Dictionaries<Instruments = K>,
+            impl Dictionaries<Instruments = K>,
             impl TreesServicePort,
         >,
         pool: WorkerPool<S>,
@@ -520,7 +524,7 @@ impl Linter<()> {
         R: SessionReportOutboundPort + 'static,
         S: SchedulerOutboundPort + 'static,
     {
-        linter(connect(), languages, pool, cache, report)
+        linter(connections::connect(), languages, pool, cache, report)
     }
 }
 
@@ -534,7 +538,7 @@ impl Runner<()> {
     pub fn new<S>(
         languages: LanguageRegistrations<
             InstrumentsOff,
-            impl ryo_language::Dictionaries<Instruments = InstrumentsOff>,
+            impl Dictionaries<Instruments = InstrumentsOff>,
             impl TreesServicePort,
         >,
         pool: WorkerPool<S>,
@@ -552,7 +556,7 @@ impl Runner<()> {
     pub fn instrumented<K, S>(
         languages: LanguageRegistrations<
             K,
-            impl ryo_language::Dictionaries<Instruments = K>,
+            impl Dictionaries<Instruments = K>,
             impl TreesServicePort,
         >,
         pool: WorkerPool<S>,
@@ -564,7 +568,7 @@ impl Runner<()> {
     {
         let memory_port =
             ryo_query::outbound::memory::factory::sysinfo(memory, languages.kit.clone());
-        runner_with_memory(connect(), languages, pool, memory_port)
+        runner_with_memory(connections::connect(), languages, pool, memory_port)
     }
 }
 
@@ -573,11 +577,7 @@ impl<K: Instruments> LanguageRegistrations<K> {
     #[must_use = "register providers and pass this bundle to an SDK entry"]
     pub fn instrumented(
         kit: K,
-    ) -> LanguageRegistrations<
-        K,
-        impl ryo_language::Dictionaries<Instruments = K>,
-        impl TreesServicePort,
-    > {
+    ) -> LanguageRegistrations<K, impl Dictionaries<Instruments = K>, impl TreesServicePort> {
         let table = ryo_table::factory::new(kit.clone(), IndexSpare::default());
         LanguageRegistrations {
             workers: WorkerFactories {
@@ -615,7 +615,7 @@ type SdkScan<Scanner, K, Words, Trees, Prefix> = ScanBinding<
     SdkRun<K, Words, Prefix>,
 >;
 /// Shared operator and screening services for one SDK query.
-struct ScanKernels<Sc, K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>, Prefix> {
+struct ScanKernels<Sc, K: Instruments, Words: Dictionaries<Instruments = K>, Prefix> {
     /// Shared screening service.
     screen: SharedScreen<Sc>,
     /// Operator catalog shared with the query runners.
@@ -626,13 +626,7 @@ struct ScanKernels<Sc, K: Instruments, Words: ryo_language::Dictionaries<Instrum
 
 /// Kernel services built once per composition and shared via `Arc` into scan, cross-file, loader,
 /// validator, and headings collaborators without duplicate construction.
-struct KernelServices<
-    Sc,
-    L,
-    Prefix,
-    K: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = K>,
-> {
+struct KernelServices<Sc, L, Prefix, K: Instruments, Words: Dictionaries<Instruments = K>> {
     /// Shared syntax parser service.
     syntax: SharedSyntax<RyoQlSyntaxService<SdkSyntaxEnv<K>>>,
     /// Reusable scan and cross-file collaborators.
@@ -701,13 +695,13 @@ fn kernel_services<K, Words, Trees>(
 >
 where
     K: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = K>,
+    Words: Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
 {
     let dictionaries = &workers.dictionaries;
     let prefix = ryo_operators::factory::new(kit.clone(), workers.trees.lookup().clone()).prefix();
     let syntax = SharedSyntax(Arc::new(syntax(kit.clone())));
-    let function_items = ryo_operators::FunctionItems::all();
+    let function_items = FunctionItems::all();
     let compare = CompareService::new(function_items.clone(), kit.clone());
     let operators = operator_catalog(kit.clone());
     let kernels = KernelsService::new(
@@ -724,20 +718,20 @@ where
     let screen = SharedScreen(Arc::new(
         ryo_engine::factory::new(ScreenParts {
             dictionaries: dictionaries.clone(),
-            price: ryo_engine::factory::new(ryo_engine::screen::types::CostInputs {
+            price: ryo_engine::factory::new(CostInputs {
                 compactor: ryo_engine::factory::new(kit.clone()).compact(),
-                price: ryo_table::table::types::Count::from,
+                price: Count::from,
                 instruments: kit.clone(),
             })
             .cost(),
             clauses: ryo_engine::factory::new(kit.clone()).clauses(),
-            witness_run: ryo_engine::factory::new(ryo_engine::selection::types::WitnessRunInputs {
+            witness_run: ryo_engine::factory::new(WitnessRunInputs {
                 guards: ryo_engine::factory::new(kit.clone()).probe(),
                 instruments: kit.clone(),
             })
             .witness_run(),
             compare,
-            exact: ryo_engine::factory::new(ryo_engine::screen::types::ExactInputs {
+            exact: ryo_engine::factory::new(ExactInputs {
                 catalog: CatalogService,
                 operators: operators.clone(),
                 instruments: kit.clone(),
@@ -777,10 +771,10 @@ where
     K: Instruments,
     Trees: TreesServicePort,
     L: LowerServicePort + 'static,
-    Words: ryo_language::Dictionaries<Instruments = K>,
+    Words: Dictionaries<Instruments = K>,
 {
     let parse = ryo_ryoql::factory::new(kernels.syntax.clone(), kit.clone());
-    let loader = ryo_programs::factory::new(ryo_programs::selection::types::LoadParts {
+    let loader = ryo_programs::factory::new(LoadParts {
         parse,
         lower: kernels.lower.clone(),
         prepare: kernels.prepare.clone(),
@@ -792,7 +786,7 @@ where
     .loader();
     let plans =
         ryo_operators::factory::new(kit.clone(), workers.trees.lookup().clone()).snapshots();
-    let snapshots = ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+    let snapshots = ryo_programs::factory::new(SnapshotParts {
         plan_codec: plans,
         dictionaries: workers.dictionaries.clone(),
         instruments: kit.clone(),
@@ -835,7 +829,7 @@ fn linter<K, C, R, S, Words, Trees>(
 where
     K: Instruments,
     C: KeptRun + 'static,
-    Words: ryo_language::Dictionaries<Instruments = K>,
+    Words: Dictionaries<Instruments = K>,
     Trees: TreesServicePort,
     R: SessionReportOutboundPort + 'static,
     S: SchedulerOutboundPort + 'static,
@@ -872,7 +866,7 @@ where
     let budget = ryo_engine::factory::new(kit.clone()).budget();
     let spread = ryo_query::factory::new((closed_scheduler, kit.clone())).spread();
 
-    let sources = ryo_engine::ProjectSourceParts {
+    let sources = ProjectSourceParts {
         language: Arc::new(language.clone()),
         stores: Arc::new(stores),
         catalog: Arc::new(CatalogService),
@@ -888,11 +882,11 @@ where
         budget,
         missing,
         trees: workers.trees.clone(),
-        population: ryo_engine::factory::new(ryo_engine::PopulationParts {
+        population: ryo_engine::factory::new(PopulationParts {
             description: DescriptionService,
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(kit.clone()),
-                ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
+            projector: FormService::new(
+                RowEncoder::new(kit.clone()),
+                RowWriterService::new(kit.clone()),
                 kit.clone(),
             ),
             sources,
@@ -948,7 +942,7 @@ pub(crate) fn runner_with_memory<K, S, M, Words, Trees>(
 where
     K: Instruments,
     Trees: TreesServicePort,
-    Words: ryo_language::Dictionaries<Instruments = K>,
+    Words: Dictionaries<Instruments = K>,
     S: SchedulerOutboundPort + 'static,
     M: MemoryOutboundPort + 'static,
 {
@@ -962,7 +956,7 @@ where
     let disk_factory = disk_corpus(language_skips, cache.clone(), kit.clone());
     let missing = SdkMissingContribution::new(disk_factory.clone());
     let kernels = kernel_services(&kit, &workers);
-    let headings = collect_named_declarations(&linked.0)
+    let headings = headings::collect_named_declarations(&linked.0)
         .map(|named| SdkHeadings::new(kernels.check.clone(), kernels.lower.clone(), named));
     let language = SharedLanguage(Arc::new(LanguagePortService::new(linked, kit.clone())));
     let pack_cache = PackCachePolicy::Disabled;
@@ -988,7 +982,7 @@ where
 
     let instruments = kit.clone();
     let session = headings.map(|headings| {
-        move |root_key: RootPath, captured_budget: ryo_query::MemoryBytes| {
+        move |root_key: RootPath, captured_budget: MemoryBytes| {
             let resident_budget =
                 ryo_query::factory::new((memory_port.clone(), captured_budget, kit.clone()))
                     .budget();
@@ -996,7 +990,7 @@ where
 
             let corpus = RoundDiskCorpus::new(root_key, disk_factory.clone());
 
-            let sources = ryo_engine::ProjectSourceParts {
+            let sources = ProjectSourceParts {
                 language: Arc::new(language.clone()),
                 stores: Arc::new(stores.clone()),
                 catalog: Arc::new(CatalogService),
@@ -1012,11 +1006,11 @@ where
                 budget: resident_budget,
                 missing: missing.clone(),
                 trees: workers.trees.clone(),
-                population: ryo_engine::factory::new(ryo_engine::PopulationParts {
+                population: ryo_engine::factory::new(PopulationParts {
                     description: DescriptionService,
-                    projector: ryo_relations::form::service::FormService::new(
-                        ryo_relations::cells::service::RowEncoder::new(kit.clone()),
-                        ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
+                    projector: FormService::new(
+                        RowEncoder::new(kit.clone()),
+                        RowWriterService::new(kit.clone()),
                         kit.clone(),
                     ),
                     sources,
@@ -1075,7 +1069,7 @@ fn scan<Sc, K, Words, Prefix, L, Trees, Table, Stores>(
     language: &SharedLanguage<LanguagePortService<K>>,
     kit: &K,
 ) -> SdkScan<
-    impl run::types::SdkScanner<K, Words, Stores> + use<Sc, K, Words, Prefix, L, Trees, Table, Stores>,
+    impl SdkScanner<K, Words, Stores> + use<Sc, K, Words, Prefix, L, Trees, Table, Stores>,
     K,
     Words,
     Trees,
@@ -1084,14 +1078,14 @@ fn scan<Sc, K, Words, Prefix, L, Trees, Table, Stores>(
 where
     Sc: ScreenServicePort + 'static,
     K: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = K>,
+    Words: Dictionaries<Instruments = K>,
     Prefix: PrefixServicePort,
     L: LowerServicePort + 'static,
     Trees: TreesServicePort,
     Table: TableServicePort + 'static,
     Stores: TablesServicePort + Clone + Send + 'static,
 {
-    let bind = ryo_programs::factory::new(ryo_programs::selection::types::BindParts {
+    let bind = ryo_programs::factory::new(BindParts {
         lower: services.lower,
         prepare: services.prepare,
         catalog: CatalogService,
@@ -1149,7 +1143,7 @@ fn disk_corpus<C, K>(
     language_skips: Arc<[FilePath]>,
     cache: SharedKeptRun<C>,
     kit: K,
-) -> impl run::corpus::DiskCorpusFactory + Clone
+) -> impl DiskCorpusFactory + Clone
 where
     C: KeptRun + 'static,
     K: Instruments,

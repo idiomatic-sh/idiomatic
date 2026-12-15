@@ -1,22 +1,26 @@
 //! Composition tests for `store_skip` (all 8 baseline cases plus sibling-prefix, trailing-slash,
 //! empty-path, and real symlink canonicalization cases) and REQ-SDK-9 unidentified-build semantics.
-
 use super::super::types::LanguageRegistrations;
-use super::connections::connect;
+use super::connections;
+use super::connections::CacheOpenerServicePort;
 use super::interface::CacheEntryServicePort as _;
 use super::types::CacheAdapter;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::cache::types::KeptRun as _;
 use crate::query::{Linter, WorkerPool};
+use instrumentation::recording::Recorder;
 use instrumentation::{
     Instruments, MeasurementCount, Off as InstrumentsOff, OutcomeName, PointName,
 };
-use ryo_language::{GivenProjectInventory, ProjectSearchScope};
+use ryo_language::{FilePath, GivenProjectInventory, ProjectSearchScope, RootPath};
 use ryo_plan::lower::types::{RuleId, WrittenText};
-use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheFailure, Kept};
-use ryo_query::outbound::cache::types::{CachePersistence, KeptEntry, KeptKey, KeptScope};
+use ryo_query::outbound::cache::types::{
+    BuildIdentity, CacheBuild, CacheFailure, CachePersistence, Kept, KeptEntry, KeptKey, KeptScope,
+};
 use ryo_query::outbound::load::types::PackCachePolicy;
 use ryo_query::{
-    CacheError, CacheOutboundPort as _, ClosedInventory, Corpus, CorpusListing, NamedQuery,
+    CacheError, CacheOutboundPort, ClosedInventory, Corpus, CorpusListing, NamedQuery,
     ProjectAuthorityInputs, QueryApplicability, QueryError, QueryRequest, RepositorySource,
     SourceLanguage,
 };
@@ -67,7 +71,7 @@ enum CompositionOutcome {
     /// Policy selected by an empty cache path.
     DirectoryPolicy {
         /// Repository paths excluded from the scan.
-        skipped: Vec<ryo_language::FilePath>,
+        skipped: Vec<FilePath>,
         /// Compiled rule pack retention.
         packs: PackCachePolicy,
     },
@@ -367,7 +371,7 @@ fn eval_symlinked_root_skip() -> Result<PolicyValue, PolicyFailure> {
     #[cfg(not(unix))]
     let link_root = real_root.clone();
 
-    let connections = connect();
+    let connections = connections::connect();
     let existing_via_link = connections
         .store_skip(&existing_store, &link_root)
         .map(|path| path.as_ref().to_owned());
@@ -403,7 +407,7 @@ fn eval_unidentified_build() -> Result<PolicyValue, PolicyFailure> {
         Err(CacheError::Unidentified { reason }) if reason.as_ref() == "missing binary build id"
     );
     let linter = Linter::new(
-        LanguageRegistrations::instrumented(instrumentation::Off),
+        LanguageRegistrations::instrumented(InstrumentsOff),
         WorkerPool::current_thread(InstrumentsOff),
         store,
     );
@@ -443,7 +447,7 @@ fn eval_empty_cache_directory() -> Result<PolicyValue, PolicyFailure> {
         Err(CacheError::Unidentified { reason }) if reason.as_ref().contains("must not be empty")
     );
     let linter = Linter::new(
-        LanguageRegistrations::instrumented(instrumentation::Off),
+        LanguageRegistrations::instrumented(InstrumentsOff),
         WorkerPool::current_thread(InstrumentsOff),
         store,
     );
@@ -582,8 +586,6 @@ fn eval_pack_cache_cold_to_warm() -> Result<PolicyValue, PolicyFailure> {
 
 /// Keep all four observations on the recorder supplied to every store.
 fn store_timing() -> Result<PolicyValue, PolicyFailure> {
-    use instrumentation::recording::Recorder;
-
     let recorder = Recorder::default();
     let calls = || {
         recorder
@@ -614,16 +616,15 @@ fn policy(input: PolicyInput) -> Result<PolicyValue, PolicyFailure> {
     match input {
         CompositionInput::StoreTiming => store_timing(),
         CompositionInput::EmptyDirectoryPolicy => {
-            use crate::domain::cache::types::KeptRun as _;
             let store = CacheAdapter::at(PathBuf::new());
-            let root = ryo_language::RootPath::from("..".to_owned());
+            let root = RootPath::from("..".to_owned());
             Ok(CompositionOutcome::DirectoryPolicy {
                 skipped: store.skipped(&root).0,
                 packs: store.pack_cache(),
             })
         }
         CompositionInput::StoreSkip { store, root } => {
-            let actual = connect()
+            let actual = connections::connect()
                 .store_skip(&store, &root)
                 .map(|path| path.as_ref().to_owned());
             Ok(CompositionOutcome::Skip(classify_skip(actual.as_deref())?))
@@ -650,7 +651,7 @@ fn policy(input: PolicyInput) -> Result<PolicyValue, PolicyFailure> {
 /// A caller-selected store with independently observable retention behavior.
 struct Store(CachePersistence);
 
-impl ryo_query::CacheOutboundPort for Store {
+impl CacheOutboundPort for Store {
     fn persistence(&self) -> CachePersistence {
         self.0
     }
@@ -672,12 +673,12 @@ impl ryo_query::CacheOutboundPort for Store {
     }
 }
 
-impl super::connections::CacheOpenerServicePort for Store {
+impl CacheOpenerServicePort for Store {
     type Kit = InstrumentsOff;
     fn memory_meter(&self) -> Option<Self::Kit> {
         None
     }
-    fn open(self) -> impl ryo_query::CacheOutboundPort {
+    fn open(self) -> impl CacheOutboundPort {
         self
     }
 }
@@ -719,6 +720,6 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
-    run(POLICY_CASES, Word::Succeeds, policy);
+    cases::run(CASES, Word::Succeeds, subject);
+    cases::run(POLICY_CASES, Word::Succeeds, policy);
 }

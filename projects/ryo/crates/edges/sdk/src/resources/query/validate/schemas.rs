@@ -1,6 +1,5 @@
 //! Checked wire shapes for the `query validate` entry.
-
-use ryo_ryoql::ryo_ql_syntax::service::root as query_root;
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{Attribution, ByteOffset, QuerySpan, RefusalMessage, RefusedKind, RefusedQuery};
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
@@ -30,7 +29,7 @@ impl TryFrom<ValidateRequestSchema> for ValidateRequest {
     type Error = ValidateRequestSchemaError;
 
     fn try_from(schema: ValidateRequestSchema) -> Result<Self, Self::Error> {
-        if <&str>::from(query_root(&schema.request.text))
+        if <&str>::from(ryo_ql_syntax::root(&schema.request.text))
             .trim()
             .is_empty()
         {
@@ -46,7 +45,7 @@ impl TryFrom<ValidateRequestSchema> for ValidateRequest {
 ///
 /// Returns [`ValidateError::Refused`] when the root query text is blank.
 pub(super) fn read(request: ValidateRequest) -> Result<ValidateRequest, ValidateError> {
-    let root_len = <&str>::from(query_root(&request.text)).len();
+    let root_len = <&str>::from(ryo_ql_syntax::root(&request.text)).len();
     match ValidateRequest::try_from(ValidateRequestSchema { request }) {
         Ok(valid) => Ok(valid),
         Err(ValidateRequestSchemaError::BlankRoot) => Err(ValidateError::Refused {

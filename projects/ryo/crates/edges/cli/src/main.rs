@@ -1,9 +1,29 @@
 //! The ryo command line.
+use instrumentation::Off;
+#[cfg(target_os = "windows")]
+use mimalloc::MiMalloc;
+use ryo_cli::resources::{CliRunnerServicePort as _, CommandLine};
+use ryo_language::RootPath;
+use ryo_query::WorkerCount;
+use std::process::ExitCode;
+#[cfg(all(
+    not(target_os = "windows"),
+    not(target_os = "openbsd"),
+    not(target_os = "aix"),
+    not(target_os = "android"),
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "powerpc64",
+        target_arch = "riscv64"
+    )
+))]
+use tikv_jemallocator::Jemalloc;
 
 /// The allocator on Windows: mimalloc, as ruff and uv ship it.
 #[cfg(target_os = "windows")]
 #[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static GLOBAL: MiMalloc = MiMalloc;
 
 /// The allocator wherever jemalloc builds: jemalloc, as ruff and uv ship it.
 #[cfg(all(
@@ -19,11 +39,9 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
     )
 ))]
 #[global_allocator]
-static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+static GLOBAL: Jemalloc = Jemalloc;
 
-use ryo_cli::resources::CliRunnerServicePort as _;
-
-fn main() -> std::process::ExitCode {
+fn main() -> ExitCode {
     let start = std::env::current_dir().map_or_else(
         |_| ".".to_owned(),
         |directory| {
@@ -37,12 +55,6 @@ fn main() -> std::process::ExitCode {
         Ok(workers) => u32::try_from(workers.get()).unwrap_or(u32::MAX),
         Err(_) => 1_u32,
     };
-    let runner = ryo_cli::factory::new(
-        ryo_language::RootPath::from(start),
-        ryo_query::WorkerCount::from(machine),
-        instrumentation::Off,
-    );
-    runner.run(ryo_cli::resources::CommandLine(
-        std::env::args_os().collect(),
-    ))
+    let runner = ryo_cli::factory::new(RootPath::from(start), WorkerCount::from(machine), Off);
+    runner.run(CommandLine(std::env::args_os().collect()))
 }

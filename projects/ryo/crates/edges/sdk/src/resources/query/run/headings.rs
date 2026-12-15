@@ -1,9 +1,9 @@
 //! Spec-aligned [`SdkRefusal`], [`SdkHeadings`], and single-probe [`FixedBudgetMemory`] adapters.
-
 use super::constants::ROOT_SOURCE_ID;
-use core::fmt;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use ryo_language::LanguageConnection;
-use ryo_plan::{lower::errors::PlanError, lower::interface::LowerServicePort};
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::interface::LowerServicePort;
 use ryo_query::outbound::memory::errors::MemoryError;
 use ryo_query::outbound::query_headings::types::Heading;
 use ryo_query::{
@@ -11,9 +11,7 @@ use ryo_query::{
     Refusal, RefusalOutboundPort,
 };
 use ryo_relations::description::types::{HostedRelation, KindVocabularies, RelationName};
-use ryo_ryoql::ryo_ql_syntax::service::{
-    query_source_id_text, root as query_root, sites as trace_sites,
-};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{
     Attribution, ByteOffset, Check, CheckError, NamedRelationSchema, QueryOrigin,
     QueryRequest as RyoQlCheckRequest, QuerySpan, RefusalMessage, RefusedQuery, RyoQlQuery,
@@ -35,8 +33,8 @@ enum OriginScope {
 
 /// Classifies whether `origin` points to an imported module or carries a non-empty macro/call trace.
 fn origin_scope(origin: &QueryOrigin) -> OriginScope {
-    if <&str>::from(query_source_id_text(&origin.source_id)) != ROOT_SOURCE_ID
-        || !trace_sites(&origin.trace).is_empty()
+    if <&str>::from(ryo_ql_syntax::query_source_id_text(&origin.source_id)) != ROOT_SOURCE_ID
+        || !ryo_ql_syntax::sites(&origin.trace).is_empty()
     {
         OriginScope::External
     } else {
@@ -61,7 +59,7 @@ impl<V> SdkRefusal<V> {
 
 impl<V: ValidateUseCase> RefusalOutboundPort for SdkRefusal<V> {
     fn refusal(&self, query: &RyoQlQuery, hosted: &[HostedRelation]) -> Refusal {
-        let root_len = <&str>::from(query_root(query)).len();
+        let root_len = <&str>::from(ryo_ql_syntax::root(query)).len();
         let whole = QuerySpan {
             start: ByteOffset::from(0_usize),
             end: ByteOffset::from(root_len),
@@ -170,8 +168,8 @@ pub(crate) struct SdkHeadings<C, L> {
     named: Vec<NamedRelationSchema>,
 }
 
-impl<C, L> fmt::Debug for SdkHeadings<C, L> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<C, L> Debug for SdkHeadings<C, L> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(SdkHeadings))
             .finish_non_exhaustive()
     }
@@ -191,7 +189,7 @@ impl<C, L> SdkHeadings<C, L> {
 
 impl<C: Check, L: LowerServicePort> QueryHeadingsOutboundPort for SdkHeadings<C, L> {
     fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
-        let root_text: &str = query_root(query).into();
+        let root_text: &str = ryo_ql_syntax::root(query).into();
         if root_text.trim().is_empty() {
             return Err(QueryHeadingsError::BlankQuery);
         }

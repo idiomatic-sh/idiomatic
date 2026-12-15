@@ -1,10 +1,11 @@
 //! The shape of the data this command does not control: its arguments become the service's request,
 //! and the service's report becomes the answer printed.
-
 use crate::outcome::remedy::{Next, PASS_TEXT_REMEDY, Remedy, RemedyText};
+use crate::output::render::interface::Encoded;
 use ryo_ryoql::{QueryView, RyoQlQuery};
-use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
-use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
+use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
+use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::io::{Error as IoError, Result as IoResult, Write};
 
 /// Why the arguments were refused.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -44,8 +45,8 @@ pub(super) struct AnswerSchema {
     pub(super) operators: Vec<String>,
 }
 
-impl std::fmt::Display for AnswerSchema {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for AnswerSchema {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         writeln!(f, "ok")?;
         writeln!(f, "relations: {}", self.relations.join(", "))?;
         writeln!(f, "operators: {}", self.operators.join(", "))
@@ -87,8 +88,8 @@ impl Remedy for ValidateSchemaError {
     }
 }
 
-impl crate::output::render::interface::Encoded for AnswerSchema {
-    fn json(&self, to: &mut impl std::io::Write) -> std::io::Result<()> {
-        serde_json::to_writer(to, self).map_err(std::io::Error::from)
+impl Encoded for AnswerSchema {
+    fn json(&self, to: &mut impl Write) -> IoResult<()> {
+        serde_json::to_writer(to, self).map_err(IoError::from)
     }
 }

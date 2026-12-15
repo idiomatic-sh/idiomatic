@@ -1,10 +1,10 @@
 //! The `KeptRun` port that connects a caller-chosen findings store to SDK composition.
-
 use ryo_language::RootPath;
 use ryo_query::outbound::cache::types::{CachePersistence, Kept};
 use ryo_query::outbound::load::types::PackCachePolicy;
 use ryo_query::{CacheError, CacheOutboundPort, Message, SkippedDirectories, WorkerCount};
 use std::ffi::OsString;
+use std::io::Result as IoResult;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -30,7 +30,7 @@ fn lexically_normalize(absolute: &Path) -> PathBuf {
 pub(crate) fn normalize_path_with(
     base: Option<&Path>,
     path: &Path,
-    canonicalize: impl Fn(&Path) -> std::io::Result<PathBuf>,
+    canonicalize: impl Fn(&Path) -> IoResult<PathBuf>,
 ) -> Option<PathBuf> {
     if path.as_os_str().is_empty() {
         return None;

@@ -1,7 +1,8 @@
 //! The two supplied query implementations answer the same lint request differently.
 use super::fixtures::request;
 use super::interface::LintEntryServicePort as _;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use instrumentation::Off;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::{Message, QueryError, QueryReport, QueryRequest};
@@ -75,5 +76,5 @@ fn subject(input: Input) -> Result<Value, Failure> {
 }
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

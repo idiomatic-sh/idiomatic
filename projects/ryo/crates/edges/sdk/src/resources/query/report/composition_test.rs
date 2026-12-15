@@ -1,9 +1,8 @@
 //! Substitution through the production report binding.
-
-use super::interface::ReportDelivery;
-use super::interface::ReportEntryServicePort as _;
+use super::interface::{ReportDelivery, ReportEntryServicePort as _};
 use super::types::RoundPolicy;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use ryo_query::{RoundTally, SessionReportOutboundPort};
 use ryo_table::table::types::Count;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -130,5 +129,5 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

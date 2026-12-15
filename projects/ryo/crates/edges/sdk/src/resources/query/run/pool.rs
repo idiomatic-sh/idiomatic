@@ -1,7 +1,7 @@
 //! `WorkerPool` construction, host-parallelism capping, eager Rayon verification, and
 //! kit-rebinding `PoolScheduler`.
-
-use super::connections::{DefaultScheduler, SequentialScheduler, host_parallelism};
+use super::connections;
+use super::connections::{DefaultScheduler, SequentialScheduler};
 use super::types::WorkerPool;
 use crate::domain::capacity::types::{SharedScheduler, Workers};
 use instrumentation::Instruments;
@@ -20,7 +20,7 @@ pub(super) fn clamp_to_host(asked: Workers, host: WorkersAsked) -> WorkerCount {
 
 impl From<Workers> for WorkerPool {
     fn from(workers: Workers) -> Self {
-        let clamped = clamp_to_host(workers, host_parallelism());
+        let clamped = clamp_to_host(workers, connections::host_parallelism());
         let scheduler = DefaultScheduler::uninstrumented(WorkersAsked::from(u32::from(clamped)));
         let rebindable = scheduler.connection.clone();
         Self {
@@ -66,7 +66,7 @@ impl WorkerPool {
     where
         I: Instruments,
     {
-        let host = host_parallelism();
+        let host = connections::host_parallelism();
         let scheduler = DefaultScheduler::for_workers(host, kit);
         WorkerPool {
             scheduler: Arc::new(scheduler),
@@ -82,7 +82,7 @@ impl WorkerPool {
     where
         I: Instruments,
     {
-        let clamped = clamp_to_host(workers, host_parallelism());
+        let clamped = clamp_to_host(workers, connections::host_parallelism());
         let scheduler = DefaultScheduler::for_workers(WorkersAsked::from(u32::from(clamped)), kit);
         WorkerPool {
             scheduler: Arc::new(scheduler),

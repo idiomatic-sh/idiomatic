@@ -1,22 +1,28 @@
 //! Divan benchmarks for `idiomatic-sh-ryo` driving the public `ryo_cli::resources::CliRunnerServicePort`
 //! entry over generated inputs for `query run` and `query validate`.
-
-#[path = "performance/render/bench.rs"]
-mod render;
-
-use divan::{Bencher, black_box};
+use divan::{self, Bencher};
 use instrumentation::Off;
 use ryo_cli::resources::{CliRunnerServicePort, CommandLine};
 use ryo_language::RootPath;
 use ryo_query::WorkerCount;
+use ryo_replay::{
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError, Suite,
+};
 use std::ffi::OsString;
+use std::io::{Error as IoError, Result as IoResult};
+use std::path::Path;
+use std::process::ExitCode;
+use tempfile::TempDir;
+
+#[path = "performance/render/bench.rs"]
+mod render;
 
 /// Query used for `query run` and `query validate` benchmarks.
 const FUNCTION_QUERY: &str =
     "let f = select name, file, span from \"function\"; emit f subject file key(span);";
 
 /// Builds a temporary directory containing `count` synthetic Rust files.
-fn generated_repo(count: usize) -> Option<tempfile::TempDir> {
+fn generated_repo(count: usize) -> Option<TempDir> {
     let dir = tempfile::tempdir().ok()?;
     for idx in 0_usize..count {
         let path = dir.path().join(format!("mod_{idx:03}.rs"));
@@ -43,7 +49,7 @@ fn query_run_entry(bencher: Bencher<'_, '_>, count: usize) {
         OsString::from(FUNCTION_QUERY),
     ];
     let runner = ryo_cli::factory::new(RootPath::from(root_text), WorkerCount::from(1_u32), Off);
-    bencher.bench_local(|| black_box(runner.run(CommandLine(args.clone()))));
+    bencher.bench_local(|| divan::black_box(runner.run(CommandLine(args.clone()))));
 }
 
 /// Benchmarks `query validate` through `CliRunnerServicePort::run` over 1 and 4 repeated queries.
@@ -64,14 +70,10 @@ fn query_validate_entry(bencher: Bencher<'_, '_>, repeats: usize) {
     );
     bencher.bench_local(|| {
         for _ in 0_usize..repeats {
-            let _code = black_box(runner.run(CommandLine(args.clone())));
+            let _code = divan::black_box(runner.run(CommandLine(args.clone())));
         }
     });
 }
-
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError, Suite,
-};
 
 /// One CLI invocation, keeping the input directory alive through execution.
 struct Invocation<R> {
@@ -80,7 +82,7 @@ struct Invocation<R> {
     /// Complete command line including the executable name.
     command: CommandLine,
     /// Directory holding the one queryable file.
-    _root: tempfile::TempDir,
+    _root: TempDir,
 }
 
 impl<R> Invocation<R>
@@ -127,7 +129,7 @@ where
     /// Dispatch one command and refuse unsuccessful exits.
     fn execute(self) -> Result<Vec<u8>, ReplayError> {
         let (status, output) = self.runner.run_captured(self.command);
-        if status != std::process::ExitCode::SUCCESS {
+        if status != ExitCode::SUCCESS {
             return Err(ReplayError::new(format!("unexpected exit {status:?}")));
         }
         Ok(output)
@@ -254,7 +256,7 @@ command_case!(
 
 /// Run selected CLI operations through the common replay protocol.
 fn replay() -> Result<(), ReplayError> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/commands");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/commands");
     let capture = Capture::manifest(&dir);
     let mut suite = Suite::from_env(std::io::stdout())?;
     let bind = |kit: RecordingKit| {
@@ -274,9 +276,9 @@ fn replay() -> Result<(), ReplayError> {
     suite.finish()
 }
 
-fn main() -> std::io::Result<()> {
+fn main() -> IoResult<()> {
     if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
-        replay().map_err(std::io::Error::other)
+        replay().map_err(IoError::other)
     } else {
         divan::main();
         Ok(())

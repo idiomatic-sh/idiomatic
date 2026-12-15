@@ -1,14 +1,14 @@
 //! Picks the one [`Render`] adapter for the parsed `--format`, holding the run's [`ProgressSlot`].
-
 use crate::output::pager::PagerCommand;
-use crate::output::progress::ProgressShown;
-use crate::output::progress::ProgressSlot;
+use crate::output::progress::{ProgressShown, ProgressSlot};
 use crate::output::render::adapters::json::adapter::JsonRender;
 use crate::output::render::adapters::markdown::adapter::MarkdownRender;
 use crate::output::render::adapters::quiet::adapter::QuietRender;
 use crate::output::render::adapters::terminal::adapter::TerminalRender;
 use crate::output::render::interface::{Encoded, Render};
 use crate::output::render::types::{Destination, Document, Format, Opened};
+use instrumentation::Instruments;
+use std::io::Result as IoResult;
 
 /// Compose each render with the invocation's answer destination.
 #[must_use = "store the chosen Render in Edge"]
@@ -19,7 +19,7 @@ pub(crate) fn render<I>(
     kit: I,
 ) -> impl Render
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     match format {
         Format::Terminal => Selected::Terminal(TerminalRender::new(
@@ -47,7 +47,7 @@ enum Selected<T, J, M, Q> {
 }
 
 impl<T: Render, J: Render, M: Render, Q: Render> Render for Selected<T, J, M, Q> {
-    fn answer_writer<A>(&self) -> Option<impl FnOnce(&A) -> std::io::Result<()>>
+    fn answer_writer<A>(&self) -> Option<impl FnOnce(&A) -> IoResult<()>>
     where
         A: Encoded,
     {
@@ -65,7 +65,7 @@ impl<T: Render, J: Render, M: Render, Q: Render> Render for Selected<T, J, M, Q>
         })
     }
 
-    fn open_stream(&self) -> std::io::Result<Opened> {
+    fn open_stream(&self) -> IoResult<Opened> {
         match self {
             Self::Terminal(render) => render.open_stream(),
             Self::Json(render) => render.open_stream(),

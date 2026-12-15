@@ -5,9 +5,8 @@
     clippy::expect_used,
     reason = "integration allocation test fails fast when SDK setup or query execution fails"
 )]
-
-use instrumentation::Instruments as _;
-use instrumentation::Off as InstrumentsOff;
+use dhat::{Alloc, HeapStats, Profiler};
+use instrumentation::{Instruments as _, Off as InstrumentsOff};
 use ryo::query::{
     CacheAdapter, CaseSource, ClosedInventory, Corpus, ExecutablePermission, FilePath,
     GivenProjectInventory, LanguageName, LanguageRegistrations, LintEntryServicePort, Linter,
@@ -17,26 +16,29 @@ use ryo::query::{
 };
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, Element,
-    Expansions, FieldNames, FileColumns, FileCompleteness, FileRelation, FileSummary, Fill,
-    FillCompleteness, Fillers, FixedNames, Function, FunctionRow, KindBits, LanguageBuild,
-    ManifestName, NameText, ObservedEntries, Offset, OptionalCapability,
-    ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectEngine, ProjectEntries,
-    ProjectError, ProjectFileRows, ProjectRequest, ProjectUse, Recognition, Relation, Resolved,
-    Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes,
-    TextCarriage, TreeRead, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionaries, Dictionary,
+    Element, Expansions, FieldNames, FileColumns, FileCompleteness, FileNotes, FileRelation,
+    FileSummary, Fill, FillCompleteness, FillDispatch, FillItem, Fillers, FixedNames, Function,
+    FunctionRow, KindBits, LanguageBuild, ManifestName, NameText, NamedFills, NoSyntaxRenderer,
+    ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
+    ParsedVisitServicePort, PerFileSupport, Position, PrimaryFileRole, ProjectEngine,
+    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectUse, Recognition,
+    Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, Symbols,
+    SyntaxCompleteness, TableFill, TextBytes, TextCarriage, TreeRead, UnknownName, WalkError,
+    WalkKinds, WalkRequest, WalkVocabulary,
 };
-use ryo_relations::{
-    DescriptionService, catalog::types::Provenance, cells::types::FileId,
-    description::interface::Description as _,
-};
+use ryo_relations::DescriptionService;
+use ryo_relations::catalog::types::Provenance;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::interface::Description as _;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::FieldCode;
+use ryo_tree::trees::interface::TreesServicePort;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[global_allocator]
-static ALLOCATOR: dhat::Alloc = dhat::Alloc;
+static ALLOCATOR: Alloc = Alloc;
 
 /// Minimal deterministic `WalkProviderServicePort` recognizing `.demo` files for SDK DHAT allocation tests.
 #[derive(Clone, Copy, Default)]
@@ -58,9 +60,7 @@ struct AllocFunctionItem<'a, Words> {
     dictionaries: &'a Words,
 }
 
-impl<Words: ryo_language::Dictionaries<Instruments = InstrumentsOff>> ryo_language::FillItem
-    for AllocFunctionItem<'_, Words>
-{
+impl<Words: Dictionaries<Instruments = InstrumentsOff>> FillItem for AllocFunctionItem<'_, Words> {
     type Instruments = InstrumentsOff;
     type Relation = Function;
     type File<'f> = <AllocDemoWalk<Words> as Fillers>::File<'f>;
@@ -109,15 +109,13 @@ macro_rules! all_but_alloc {
     };
 }
 
-impl<Words: ryo_language::Dictionaries<Instruments = InstrumentsOff>> Fillers
-    for AllocDemoWalk<Words>
-{
+impl<Words: Dictionaries<Instruments = InstrumentsOff>> Fillers for AllocDemoWalk<Words> {
     type Instruments = InstrumentsOff;
     fn instruments(&self) -> &Self::Instruments {
         &InstrumentsOff
     }
     type File<'f> = AllocFileState<'f>;
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_alloc);
 
     fn function(
@@ -127,7 +125,7 @@ impl<Words: ryo_language::Dictionaries<Instruments = InstrumentsOff>> Fillers
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ryo_language::FillDispatch::filled(
+        FillDispatch::filled(
             &AllocFunctionItem {
                 dictionaries: &self.0,
                 instruments: &InstrumentsOff,
@@ -160,15 +158,15 @@ impl<Words: ryo_language::Dictionaries<Instruments = InstrumentsOff>> Fillers
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::FromFile(|_, out| {
+    fn notes() -> FileNotes<Self> {
+        FileNotes::FromFile(|_, out| {
             *out = Bytes::default();
         })
     }
@@ -206,11 +204,11 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl<Words: ryo_language::Dictionaries<Instruments = InstrumentsOff>> WalkProviderServicePort
+impl<Words: Dictionaries<Instruments = InstrumentsOff>> WalkProviderServicePort
     for AllocDemoWalk<Words>
 {
     type Scratch = ();
-    type UseCase<'a, Tree: TreeRead, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
     const KIND_COUNT: Count = Count(3_usize);
 
@@ -231,7 +229,7 @@ impl<Words: ryo_language::Dictionaries<Instruments = InstrumentsOff>> WalkProvid
     }
 
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
-        if std::path::Path::new(path.as_ref())
+        if Path::new(path.as_ref())
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("demo"))
         {
@@ -259,9 +257,9 @@ impl<Words: ryo_language::Dictionaries<Instruments = InstrumentsOff>> WalkProvid
 }
 
 impl<
-    Words: ryo_language::Dictionaries<Instruments = InstrumentsOff>,
+    Words: Dictionaries<Instruments = InstrumentsOff>,
     Tree: TreeRead,
-    V: ryo_language::ParsedVisitServicePort<AllocDemoWalk<Words>>,
+    V: ParsedVisitServicePort<AllocDemoWalk<Words>>,
 > WalkUseCase for WalkUseCaseImpl<(&AllocDemoWalk<Words>, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -300,7 +298,7 @@ impl<
             file: request.file,
             source: raw,
         };
-        visit.visit(ryo_language::ParsedFile {
+        visit.visit(ParsedFile {
             tree: finished,
             request,
             model: &mut state,
@@ -316,8 +314,8 @@ impl ProjectEngine for AllocProject {
     fn coverage(&self, _relation: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
-    fn per_file_support(&self) -> ryo_language::PerFileSupport {
-        ryo_language::PerFileSupport::Unsupported
+    fn per_file_support(&self) -> PerFileSupport {
+        PerFileSupport::Unsupported
     }
 
     fn per_file_relations(&self) -> &'static [Relation] {
@@ -337,7 +335,7 @@ impl ProjectEngine for AllocProject {
         _file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
-        _symbols: &mut ryo_language::Symbols,
+        _symbols: &mut Symbols,
         _rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Err(ProjectError::Unsupported)
@@ -351,7 +349,7 @@ impl ProjectEngine for AllocProject {
     fn project(
         &self,
         _request: &ProjectRequest<'_>,
-        _symbols: &mut ryo_language::Symbols,
+        _symbols: &mut Symbols,
         _out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
@@ -362,10 +360,10 @@ impl ProjectEngine for AllocProject {
 /// Builds a `LanguageRegistrations` bundle with `AllocDemoWalk`.
 fn alloc_languages() -> LanguageRegistrations<
     InstrumentsOff,
-    impl ryo_language::Dictionaries<Instruments = InstrumentsOff>,
-    impl ryo_tree::trees::interface::TreesServicePort,
+    impl Dictionaries<Instruments = InstrumentsOff>,
+    impl TreesServicePort,
 > {
-    let mut bundle = LanguageRegistrations::instrumented(instrumentation::Off);
+    let mut bundle = LanguageRegistrations::instrumented(InstrumentsOff);
     let _ord = bundle
         .register_walk(
             LanguageName::from(String::from("demo")),
@@ -446,13 +444,13 @@ fn measure_owned_lint(
     request: QueryRequest,
     expected_rows: usize,
 ) -> HeapDelta {
-    let before = dhat::HeapStats::get();
+    let before = HeapStats::get();
     let mut results = linter.lint(vec![request]);
     let report = results.pop().expect("one answer").expect("lint succeeds");
     assert_eq!(report.rows.len(), expected_rows, "exact expected row count");
     drop(report);
     drop(results);
-    let after = dhat::HeapStats::get();
+    let after = HeapStats::get();
     HeapDelta {
         bytes: after.total_bytes.saturating_sub(before.total_bytes),
         blocks: after.total_blocks.saturating_sub(before.total_blocks),
@@ -468,7 +466,7 @@ fn measure_retained(
     linter: &Linter<impl LintEntryServicePort>,
     make_requests: impl FnOnce() -> Vec<QueryRequest>,
 ) -> HeapDelta {
-    let before = dhat::HeapStats::get();
+    let before = HeapStats::get();
     for request in make_requests() {
         let mut results = linter.lint(vec![request]);
         let report = results.pop().expect("one answer").expect("lint succeeds");
@@ -476,7 +474,7 @@ fn measure_retained(
         drop(report);
         drop(results);
     }
-    let after = dhat::HeapStats::get();
+    let after = HeapStats::get();
     HeapDelta {
         bytes: after.total_bytes.saturating_sub(before.total_bytes),
         blocks: after.total_blocks.saturating_sub(before.total_blocks),
@@ -489,7 +487,7 @@ fn measure_retained(
 
 #[test]
 fn sdk_linter_allocations_scale_linearly_and_retain_zero_leak() {
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let _profiler = Profiler::builder().testing().build();
 
     let linter = Linter::new(
         alloc_languages(),
@@ -642,7 +640,7 @@ fn assert_warm_memory_and_validate_zero_leak() {
             named: Vec::new(),
         })
         .expect("warm validate");
-    let before_val = dhat::HeapStats::get();
+    let before_val = HeapStats::get();
     for _ in 0_usize..8_usize {
         let rep = validator
             .validate(ValidateRequest {
@@ -658,7 +656,7 @@ fn assert_warm_memory_and_validate_zero_leak() {
         );
         drop(rep);
     }
-    let after_val = dhat::HeapStats::get();
+    let after_val = HeapStats::get();
     assert_eq!(
         after_val.curr_bytes, before_val.curr_bytes,
         "repeated query::validate must retain zero live heap bytes"

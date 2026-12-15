@@ -1,62 +1,70 @@
 //! Unit tests for `query::run`, `Linter`, `WorkerPool`, `LintEntryService`, `SdkRefusal`, `SdkHeadings`,
 //! `LanguageRegistrations`, and single-probe memory enforcement.
-
+#[cfg(target_pointer_width = "64")]
+use super::super::types as query_types;
 use super::super::types::LanguageRegistrations;
-use super::connections::{connect, host_parallelism};
+use super::connections;
 use super::headings::{SdkHeadings, SdkRefusal, collect_named_declarations};
 use super::types::{Runner, WorkerPool};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::capacity::types::Workers;
 use crate::domain::language::errors::RegistrationError;
 use crate::domain::wiring::types::{SharedCheck, SharedLower, SharedSyntax};
-use crate::factory::runner_with_memory;
 use crate::query::{LintEntryServicePort as _, Linter};
+use crate::resources::query::{CacheAdapter, ReportAdapter};
+use crate::{cases, factory};
 use core::num::NonZeroUsize;
 use instrumentation::{
     Instruments, MeasurementCount, Off as InstrumentsOff, OutcomeName, PointName,
 };
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, Element,
-    Expansions, FieldNames, FileColumns, FileCompleteness, FileRelation, FileSummary, Fill,
-    FillCompleteness, Fillers, FixedNames, Function, FunctionRow, GivenProjectInventory, KindBits,
-    LanguageBuild, LanguageName, ManifestName, NameText, NumberedWalk, ObservedEntries, Offset,
-    OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectEngine,
-    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse,
-    Recognition, Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
-    SyntaxCompleteness, TextBytes, TextCarriage, TreeRead, UnknownName, WalkError, WalkKinds,
-    WalkRequest, WalkVocabulary,
+    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionaries, Dictionary,
+    Element, Expansions, FieldNames, FileColumn, FileColumns, FileCompleteness, FileNotes,
+    FileRelation, FileSummary, Fill, FillCompleteness, FillDispatch, FillItem, Fillers, FixedNames,
+    FixedNamesError, FixedWord, Function, FunctionRow, GivenProjectInventory, KindBits,
+    LanguageBuild, LanguageConnection, LanguageName, LanguageRegistration, ManifestName, NameText,
+    NamedFills, NoSyntaxRenderer, NumberedWalk, ObservedEntries, Offset, OptionalCapability,
+    OrdinaryRegistration, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort,
+    PerFileSupport, Position, PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError,
+    ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse, Recognition,
+    RegistrationServicePort, Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords,
+    Symbol, SymbolTableService, Symbols, SyntaxCompleteness, TableFill, TextBytes, TextCarriage,
+    TreeRead, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
-use ryo_operators::CompareService;
+use ryo_operators::{CompareService, FunctionItems, StepCount};
+use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::outbound::memory::errors::MemoryError;
 use ryo_query::outbound::memory::types::MemoryFailure;
 use ryo_query::outbound::scheduler::types::{JobNumber, Spread};
 use ryo_query::{
-    ClosedInventory, Corpus, CorpusListing, MemoryBudget, MemoryBytes, MemoryOutboundPort, Port,
-    ProjectAuthorityInputs, QueryError, QueryHeadingsOutboundPort as _, QueryReport, QueryRequest,
-    Refusal, RefusalOutboundPort as _, RepositorySource, RowLimit, RowsError, RunRequest,
-    SchedulerError, SchedulerOutboundPort, SourceLanguage, WorkerCount,
+    ClosedInventory, Corpus, CorpusListing, JobCount, MemoryBudget, MemoryBytes,
+    MemoryOutboundPort, Message, NamedQuery, Port, ProjectAuthorityInputs, QueryApplicability,
+    QueryError, QueryHeadingsOutboundPort as _, QueryReport, QueryRequest, Refusal,
+    RefusalOutboundPort as _, RepositorySource, RowLimit, RowsError, RunRequest, SchedulerError,
+    SchedulerOutboundPort, SourceLanguage, WorkerCount,
 };
-use ryo_relations::{
-    DescriptionService, catalog::types::Provenance, cells::types::FileId,
-    description::interface::Description as _,
-};
+use ryo_relations::DescriptionService;
+use ryo_relations::catalog::types::{NameRef, Provenance};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::interface::Description as _;
 use ryo_ryoql::{
     Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryText, QueryTrace,
     QueryTraceSite, QueryView, RefusalMessage, RefusedKind, RefusedQuery, RyoQlQuery,
 };
 use ryo_table::table::types::{CellKind, Count};
 use ryo_tree::tree_read::types::FieldCode;
+use ryo_tree::trees::interface::TreesServicePort;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
-use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
+use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::panic::AssertUnwindSafe;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 /// Compile-time proof that `T: Send + Sync`.
 const fn assert_send_sync<T>(_: &T)
@@ -99,17 +107,13 @@ impl SchedulerOutboundPort for CountingScheduler {
         Ok(work())
     }
 
-    fn spread_workers<T, F>(
-        &self,
-        limit: ryo_query::JobCount,
-        work: F,
-    ) -> Result<Spread<T>, SchedulerError>
+    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
     where
         T: Send,
-        F: Fn(JobNumber, ryo_query::JobCount) -> T + Sync,
+        F: Fn(JobNumber, JobCount) -> T + Sync,
     {
         let active = u32::from(limit).min(1_u32);
-        let share = ryo_query::JobCount::from(active);
+        let share = JobCount::from(active);
         let slots = vec![share; usize::try_from(active).unwrap_or(0_usize)];
         self.spread(slots, work)
     }
@@ -177,7 +181,7 @@ impl QueryUseCase for ScriptedQueryUseCase {
                     Ok(QueryReport::default())
                 } else {
                     Err(QueryError::Execution {
-                        reason: ryo_query::Message::from("scripted refusal"),
+                        reason: Message::from("scripted refusal"),
                     })
                 }
             })
@@ -552,7 +556,7 @@ fn empty_request(root: PathBuf, corpus: Corpus) -> QueryRequest {
 
 /// Checks `Send + Sync`, `try_default` host sizing, `From<Workers>` clamping, and empty lint.
 fn check_send_sync_pool_sizing_and_empty_lint() -> RunVerdict {
-    let host = WorkerCount::from(u32::from(host_parallelism()));
+    let host = WorkerCount::from(u32::from(connections::host_parallelism()));
     let kit = RecordingKit::default();
     let pool = WorkerPool::default_with(kit.clone());
     pool.verify().expect("default rayon pool");
@@ -577,8 +581,8 @@ fn check_send_sync_pool_sizing_and_empty_lint() -> RunVerdict {
     let linter = Linter::instrumented(
         LanguageRegistrations::instrumented(kit.clone()),
         pool,
-        crate::resources::query::CacheAdapter::off(),
-        crate::resources::query::ReportAdapter::off(),
+        CacheAdapter::off(),
+        ReportAdapter::off(),
     );
     assert_send_sync(&linter);
     let answers = linter.lint(Vec::new());
@@ -610,8 +614,8 @@ fn check_instrumented_rebinds_workers_pool() -> RunVerdict {
     let linter = Linter::instrumented(
         LanguageRegistrations::instrumented(kit.clone()),
         pool,
-        crate::resources::query::CacheAdapter::off(),
-        crate::resources::query::ReportAdapter::off(),
+        CacheAdapter::off(),
+        ReportAdapter::off(),
     );
     let answers = linter.lint(vec![empty_request(
         dir.path().to_path_buf(),
@@ -636,26 +640,23 @@ fn check_lint_refuses_unknown_relation() -> Result<RunVerdict, RunCaseError> {
     let linter = Linter::instrumented(
         mini_languages(kit.clone()),
         WorkerPool::current_thread(kit.clone()),
-        crate::resources::query::CacheAdapter::off(),
-        crate::resources::query::ReportAdapter::off(),
+        CacheAdapter::off(),
+        ReportAdapter::off(),
     );
     let mut request = empty_request(
         dir.path().to_path_buf(),
         Corpus::Disk(CorpusListing::Walked),
     );
-    let id = ryo_plan::lower::types::RuleId::try_from(ryo_plan::lower::types::WrittenText::from(
-        String::from("bad-rule"),
-    ))
-    .expect("rule id");
+    let id = RuleId::try_from(WrittenText::from(String::from("bad-rule"))).expect("rule id");
     let query = RyoQlQuery::try_from(QueryView::from(
         "let x = select id from \"unknown-relation\";\nemit x subject \"id\" key(\"id\");",
     ))
     .expect("non-blank query");
     let _previous = request.rules.insert(
         id.clone(),
-        ryo_query::NamedQuery {
+        NamedQuery {
             query,
-            applicability: ryo_query::QueryApplicability::Always,
+            applicability: QueryApplicability::Always,
             parameters: BTreeMap::new(),
             include: Vec::new(),
             exclude: Vec::new(),
@@ -724,7 +725,7 @@ fn check_measured_forwarding_and_panic_guard() -> RunVerdict {
     let panic_kit = RecordingKit::default();
     let panicking =
         super::super::lint::composition::build(PanickingQueryUseCase, panic_kit.clone());
-    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
         drop(panicking.lint(vec![empty_request(
             PathBuf::from("."),
             Corpus::Given(Vec::new()),
@@ -846,7 +847,7 @@ fn check_refusal_mapping_spec_parity() -> RunVerdict {
     let from_ok = eval_refusal(
         &query,
         Ok(ValidateReport {
-            steps: ryo_operators::StepCount::from(1_u64),
+            steps: StepCount::from(1_u64),
             relations: Vec::new(),
             operators: Vec::new(),
         }),
@@ -894,11 +895,11 @@ fn check_refusal_mapping_spec_parity() -> RunVerdict {
 /// Checks `SdkHeadings` judges with an empty kind vocabulary and refuses conflicting named schemas.
 fn check_headings_spec_parity() -> RunVerdict {
     let kit = InstrumentsOff;
-    let syntax = SharedSyntax(Arc::new(crate::factory::syntax(kit)));
-    let operators = crate::factory::operator_catalog(kit);
-    let check = SharedCheck(Arc::new(crate::factory::checker(syntax, &operators, kit)));
-    let compare = CompareService::new(ryo_operators::FunctionItems::all(), kit);
-    let lower = SharedLower(Arc::new(crate::factory::lowering(&operators, compare, kit)));
+    let syntax = SharedSyntax(Arc::new(factory::syntax(kit)));
+    let operators = factory::operator_catalog(kit);
+    let check = SharedCheck(Arc::new(factory::checker(syntax, &operators, kit)));
+    let compare = CompareService::new(FunctionItems::all(), kit);
+    let lower = SharedLower(Arc::new(factory::lowering(&operators, compare, kit)));
     let headings = SdkHeadings::new(check, lower, Vec::new());
     let unknown_kind_query = RyoQlQuery::try_from(QueryText::from(String::from(
         "let bad = select file, span from \"syntax-tree\" where kind = \"nonexistent-kind\";\nemit bad subject \"file\" key(\"span\");",
@@ -917,26 +918,26 @@ fn check_headings_spec_parity() -> RunVerdict {
 
     // Conflicting named declarations across two LanguageConnections must be refused.
     let workers = LanguageRegistrations::instrumented(InstrumentsOff).workers;
-    let conn_a = ryo_language::LanguageConnection::new(
+    let conn_a = LanguageConnection::new(
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("1.0")),
         NumberedWalk::try_from((
             || NamedWalkA,
             workers.dictionaries.clone(),
-            || ryo_language::SymbolTableService,
+            || SymbolTableService,
             InstrumentsOff,
             workers.trees.clone(),
         ))
         .expect("walk a"),
         MiniProjectEngine,
     );
-    let conn_b = ryo_language::LanguageConnection::new(
+    let conn_b = LanguageConnection::new(
         LanguageName::from(String::from("lang-b")),
         LanguageBuild::from(String::from("1.0")),
         NumberedWalk::try_from((
             || NamedWalkB,
             workers.dictionaries,
-            || ryo_language::SymbolTableService,
+            || SymbolTableService,
             InstrumentsOff,
             workers.trees,
         ))
@@ -960,9 +961,9 @@ fn check_worker_pool_over() -> RunVerdict {
     fs::write(dir.path().join("hello.txt"), "hello").expect("write file");
     let sched_a = CountingScheduler::default();
     let linter_a = Linter::new(
-        LanguageRegistrations::instrumented(instrumentation::Off),
+        LanguageRegistrations::instrumented(InstrumentsOff),
         WorkerPool::over(sched_a.clone(), WorkerCount::from(2_u32)),
-        crate::resources::query::CacheAdapter::off(),
+        CacheAdapter::off(),
     );
     let request = empty_request(
         dir.path().to_path_buf(),
@@ -974,9 +975,9 @@ fn check_worker_pool_over() -> RunVerdict {
     let sched_b = CountingScheduler::default();
     let shared_pool = WorkerPool::over(sched_b.clone(), WorkerCount::from(2_u32));
     let linter_b = Linter::new(
-        LanguageRegistrations::instrumented(instrumentation::Off),
+        LanguageRegistrations::instrumented(InstrumentsOff),
         shared_pool,
-        crate::resources::query::CacheAdapter::off(),
+        CacheAdapter::off(),
     );
     let ans_b = linter_b.lint(vec![request]);
     assert_eq!(ans_b, vec![Ok(QueryReport::default())]);
@@ -1012,7 +1013,7 @@ struct MiniFunctionItem<'a, K, Words> {
     dictionaries: &'a Words,
 }
 
-impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> ryo_language::FillItem
+impl<K: Instruments, Words: Dictionaries<Instruments = K>> FillItem
     for MiniFunctionItem<'_, K, Words>
 {
     type Instruments = K;
@@ -1063,15 +1064,13 @@ macro_rules! all_but_mini {
     };
 }
 
-impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> Fillers
-    for MiniWalk<K, Words>
-{
+impl<K: Instruments, Words: Dictionaries<Instruments = K>> Fillers for MiniWalk<K, Words> {
     type Instruments = K;
     fn instruments(&self) -> &Self::Instruments {
         &self.0
     }
     type File<'f> = MiniFileState<'f>;
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_mini);
 
     fn function(
@@ -1081,7 +1080,7 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> Fillers
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ryo_language::FillDispatch::filled(
+        FillDispatch::filled(
             &MiniFunctionItem {
                 dictionaries: &self.1,
                 instruments: &self.0,
@@ -1114,15 +1113,15 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> Fillers
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::FromFile(|_, out| {
+    fn notes() -> FileNotes<Self> {
+        FileNotes::FromFile(|_, out| {
             *out = Bytes::default();
         })
     }
@@ -1160,11 +1159,11 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> WalkProviderServicePort
+impl<K: Instruments, Words: Dictionaries<Instruments = K>> WalkProviderServicePort
     for MiniWalk<K, Words>
 {
     type Scratch = ();
-    type UseCase<'a, Tree: TreeRead, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
     const KIND_COUNT: Count = Count(3_usize);
 
@@ -1185,7 +1184,7 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> WalkPro
     }
 
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
-        if std::path::Path::new(path.as_ref())
+        if Path::new(path.as_ref())
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("mini"))
         {
@@ -1214,9 +1213,9 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> WalkPro
 
 impl<
     K: Instruments,
-    Words: ryo_language::Dictionaries<Instruments = K>,
+    Words: Dictionaries<Instruments = K>,
     Tree: TreeRead,
-    V: ryo_language::ParsedVisitServicePort<MiniWalk<K, Words>>,
+    V: ParsedVisitServicePort<MiniWalk<K, Words>>,
 > WalkUseCase for WalkUseCaseImpl<(&MiniWalk<K, Words>, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -1255,7 +1254,7 @@ impl<
             file: request.file,
             source: raw,
         };
-        visit.visit(ryo_language::ParsedFile {
+        visit.visit(ParsedFile {
             tree: finished,
             request,
             model: &mut state,
@@ -1265,31 +1264,29 @@ impl<
 }
 
 /// Named relation declaration A: `shared.rel(a: symbol)`.
-static NAMED_A: std::sync::LazyLock<[FileRelation; 1]> = std::sync::LazyLock::new(|| {
-    static COLS: std::sync::LazyLock<[ryo_language::FileColumn; 1]> =
-        std::sync::LazyLock::new(|| {
-            [ryo_language::FileColumn {
-                name: ryo_relations::catalog::types::NameRef::from("a"),
-                kind: CellKind::Symbol,
-            }]
-        });
+static NAMED_A: LazyLock<[FileRelation; 1]> = LazyLock::new(|| {
+    static COLS: LazyLock<[FileColumn; 1]> = LazyLock::new(|| {
+        [FileColumn {
+            name: NameRef::from("a"),
+            kind: CellKind::Symbol,
+        }]
+    });
     [FileRelation {
-        name: ryo_relations::catalog::types::NameRef::from("shared.rel"),
+        name: NameRef::from("shared.rel"),
         columns: &*COLS,
     }]
 });
 
 /// Named relation declaration B: `shared.rel(a: number)` (conflicting column type!).
-static NAMED_B: std::sync::LazyLock<[FileRelation; 1]> = std::sync::LazyLock::new(|| {
-    static COLS: std::sync::LazyLock<[ryo_language::FileColumn; 1]> =
-        std::sync::LazyLock::new(|| {
-            [ryo_language::FileColumn {
-                name: ryo_relations::catalog::types::NameRef::from("a"),
-                kind: CellKind::Number,
-            }]
-        });
+static NAMED_B: LazyLock<[FileRelation; 1]> = LazyLock::new(|| {
+    static COLS: LazyLock<[FileColumn; 1]> = LazyLock::new(|| {
+        [FileColumn {
+            name: NameRef::from("a"),
+            kind: CellKind::Number,
+        }]
+    });
     [FileRelation {
-        name: ryo_relations::catalog::types::NameRef::from("shared.rel"),
+        name: NameRef::from("shared.rel"),
         columns: &*COLS,
     }]
 });
@@ -1398,8 +1395,8 @@ impl ProjectEngine for MiniProjectEngine {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
-    fn per_file_support(&self) -> ryo_language::PerFileSupport {
-        ryo_language::PerFileSupport::Unsupported
+    fn per_file_support(&self) -> PerFileSupport {
+        PerFileSupport::Unsupported
     }
 
     fn per_file_relations(&self) -> &'static [Relation] {
@@ -1421,7 +1418,7 @@ impl ProjectEngine for MiniProjectEngine {
         _file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
-        _symbols: &mut ryo_language::Symbols,
+        _symbols: &mut Symbols,
         _rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Err(ProjectError::Unsupported)
@@ -1438,7 +1435,7 @@ impl ProjectEngine for MiniProjectEngine {
     fn project(
         &self,
         _request: &ProjectRequest<'_>,
-        _symbols: &mut ryo_language::Symbols,
+        _symbols: &mut Symbols,
         _out: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
@@ -1450,11 +1447,7 @@ impl ProjectEngine for MiniProjectEngine {
 /// Registers the disk fixture with the caller's measurement kit.
 fn mini_languages<K>(
     kit: K,
-) -> LanguageRegistrations<
-    K,
-    impl ryo_language::Dictionaries<Instruments = K>,
-    impl ryo_tree::trees::interface::TreesServicePort,
->
+) -> LanguageRegistrations<K, impl Dictionaries<Instruments = K>, impl TreesServicePort>
 where
     K: Instruments,
 {
@@ -1468,21 +1461,24 @@ where
                     move || MiniWalk(selected.clone(), words.clone())
                 },
                 dictionaries,
-                || ryo_language::LanguageRegistration::<K>::symbol_table(&*registrar),
+                || LanguageRegistration::<K>::symbol_table(&*registrar),
                 worker,
-                ryo_language::LanguageRegistration::<K>::trees(&*registrar).clone(),
+                LanguageRegistration::<K>::trees(&*registrar).clone(),
             ))?;
-            Ok(ryo_language::RegistrationServicePort::register(
-                <ryo_language::OrdinaryRegistration<_, _> as ryo_language::LanguageRegistration<
-                    K,
-                >>::Pending::from((
-                    registrar,
-                    LanguageName::from(String::from("mini")),
-                    LanguageBuild::from(String::from("mini-test")),
-                    numbered,
-                    MiniProjectEngine,
-                )),
-            ))
+            Ok(RegistrationServicePort::register(<OrdinaryRegistration<
+                _,
+                _,
+            > as LanguageRegistration<
+                K,
+            >>::Pending::from(
+                (
+                registrar,
+                LanguageName::from(String::from("mini")),
+                LanguageBuild::from(String::from("mini-test")),
+                numbered,
+                MiniProjectEngine,
+            )
+            )))
         })
         .expect("unique registration");
     languages
@@ -1565,9 +1561,9 @@ fn check_memory_probe_case(fail_budget: bool) -> Result<RunVerdict, RunCaseError
         resident: 64_u64,
     };
     let pool = WorkerPool::current_thread(InstrumentsOff);
-    let runner = runner_with_memory(
-        connect(),
-        LanguageRegistrations::instrumented(instrumentation::Off),
+    let runner = factory::runner_with_memory(
+        connections::connect(),
+        LanguageRegistrations::instrumented(InstrumentsOff),
         pool,
         memory_double,
     );
@@ -1595,12 +1591,13 @@ fn check_memory_probe_case(fail_budget: bool) -> Result<RunVerdict, RunCaseError
 /// A narrower host cannot represent a connection count beyond the final ordinal.
 #[cfg(target_pointer_width = "64")]
 fn check_registration_capacity() {
-    use super::super::types::registration_number;
-
     let last = usize::try_from(u32::MAX).expect("a 64-bit host can represent every ordinal");
-    assert_eq!(registration_number(last).map(u32::from), Ok(u32::MAX));
     assert_eq!(
-        registration_number(last + 1),
+        query_types::registration_number(last).map(u32::from),
+        Ok(u32::MAX)
+    );
+    assert_eq!(
+        query_types::registration_number(last + 1),
         Err(RegistrationError::CapacityExceeded)
     );
 }
@@ -1609,9 +1606,9 @@ fn check_registration_capacity() {
 fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
     #[cfg(target_pointer_width = "64")]
     check_registration_capacity();
-    let mut bundle = LanguageRegistrations::instrumented(instrumentation::Off);
-    let invalid = ryo_language::FixedNamesError::Empty {
-        place: ryo_language::FixedWord::from(0_u32),
+    let mut bundle = LanguageRegistrations::instrumented(InstrumentsOff);
+    let invalid = FixedNamesError::Empty {
+        place: FixedWord::from(0_u32),
     };
     assert_eq!(
         bundle.register_provider(|_, _, _| Err(invalid)),
@@ -1661,7 +1658,7 @@ fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
 fn subject(case: RunCase) -> Result<RunVerdict, RunCaseError> {
     match case {
         RunCase::Grammar => {
-            crate::cases::check_grammar(crate::factory::syntax);
+            cases::check_grammar(factory::syntax);
             Ok(RunVerdict::Grammar)
         }
         RunCase::SendSyncPoolSizingAndEmptyLint => Ok(check_send_sync_pool_sizing_and_empty_lint()),
@@ -1675,7 +1672,7 @@ fn subject(case: RunCase) -> Result<RunVerdict, RunCaseError> {
             let dir = tempfile::tempdir().expect("tempdir");
             let pool = WorkerPool::current_thread(InstrumentsOff);
             let runner = Runner::new(
-                LanguageRegistrations::instrumented(instrumentation::Off),
+                LanguageRegistrations::instrumented(InstrumentsOff),
                 pool,
                 MemoryBudget::Unbounded,
             );
@@ -1697,7 +1694,7 @@ fn subject(case: RunCase) -> Result<RunVerdict, RunCaseError> {
             .expect("non-blank");
             let pool = WorkerPool::current_thread(InstrumentsOff);
             let runner = Runner::new(
-                LanguageRegistrations::instrumented(instrumentation::Off),
+                LanguageRegistrations::instrumented(InstrumentsOff),
                 pool,
                 MemoryBudget::Unbounded,
             );
@@ -1718,20 +1715,20 @@ fn subject(case: RunCase) -> Result<RunVerdict, RunCaseError> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }
 
 #[test]
 fn fails() {
-    run(CASES, Word::Fails, subject);
+    cases::run(CASES, Word::Fails, subject);
 }
 
 #[test]
 fn rejects() {
-    run(CASES, Word::Rejects, subject);
+    cases::run(CASES, Word::Rejects, subject);
 }

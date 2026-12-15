@@ -1,7 +1,7 @@
 //! Schema tests for `query validate`.
-
 use super::{ValidateRequestSchema, ValidateRequestSchemaError};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use ryo_ryoql::{QueryText, RyoQlQuery};
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 
@@ -36,5 +36,5 @@ fn subject(request: ValidateRequest) -> Result<bool, ValidateRequestSchemaError>
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

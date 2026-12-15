@@ -3,8 +3,11 @@
 use super::schemas::RunSchemaError as RunRefusal;
 use crate::outcome::Outcome;
 use ryo_query::MemoryBudget;
+
 #[cfg(test)]
 use ryo_query::RunRequest;
+#[cfg(test)]
+use std::io::Write;
 
 /// The arguments of `query run`.
 #[derive(Clone, Debug, clap::Args)]
@@ -32,11 +35,7 @@ pub(crate) trait RunCommandServicePort {
 
     /// Exercise the selected provider and encoder with a fallible test stream.
     #[cfg(test)]
-    fn answer(
-        &self,
-        request: RunRequest,
-        out: impl std::io::Write + Send,
-    ) -> Result<(), RunRefusal>;
+    fn answer(&self, request: RunRequest, out: impl Write + Send) -> Result<(), RunRefusal>;
 }
 
 /// Invocation settings separated from the command's runtime input.

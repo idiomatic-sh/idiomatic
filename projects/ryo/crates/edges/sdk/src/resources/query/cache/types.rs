@@ -1,8 +1,8 @@
 //! SDK findings cache and the policy it supplies to query execution.
-
 use super::connections::QueryCacheConnections;
 use super::interface::CacheEntryServicePort;
 use crate::domain::cache::types::KeptRun;
+use instrumentation::PointName;
 use ryo_language::RootPath;
 use ryo_query::outbound::cache::types::{CacheBuild, CacheLocation, CachePersistence, Kept};
 use ryo_query::outbound::load::types::{
@@ -107,7 +107,7 @@ pub(crate) enum CachePoint {
     Memory,
 }
 
-impl From<CachePoint> for instrumentation::PointName {
+impl From<CachePoint> for PointName {
     fn from(point: CachePoint) -> Self {
         match point {
             CachePoint::Memory => {

@@ -1,9 +1,11 @@
 //! The shape of the data this command does not control: its arguments become the service's request,
 //! and the service's end becomes what the command reports.
-
+use super::interface::{RunArguments, RunInput, RunOptions};
 use crate::outcome::remedy::{Next, PASS_TEXT_REMEDY, Remedy, RemedyText};
 use ryo_query::{MemoryBudget, MemoryBytes, RowLimit, RowsError, RunRequest};
 use ryo_ryoql::{QueryView, RyoQlQuery};
+use std::io::{Error as IoError, ErrorKind};
+use std::num::NonZeroU64;
 
 /// Why the arguments were refused, or the queries could not be answered.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -58,11 +60,11 @@ pub(super) fn default_limit() -> u64 {
     u64::try_from(usize::from(RowLimit::default())).unwrap_or(u64::MAX)
 }
 
-impl super::interface::RunArguments {
+impl RunArguments {
     /// Separate the caller's memory settings without starting any workers.
-    pub(crate) fn select(self) -> super::interface::RunOptions {
-        super::interface::RunOptions {
-            input: super::interface::RunInput {
+    pub(crate) fn select(self) -> RunOptions {
+        RunOptions {
+            input: RunInput {
                 text: self.text,
                 limit: self.limit,
             },
@@ -71,7 +73,7 @@ impl super::interface::RunArguments {
     }
 }
 
-impl super::interface::RunInput {
+impl RunInput {
     /// Check the parsed query texts before opening any worker.
     ///
     /// # Errors
@@ -89,15 +91,15 @@ impl super::interface::RunInput {
 /// Converts `--memory-budget` bytes into a [`MemoryBudget`]: zero means machine memory.
 #[must_use = "pass MemoryBudget into query run composition"]
 pub(super) fn memory(bytes: u64) -> MemoryBudget {
-    std::num::NonZeroU64::new(bytes).map_or(MemoryBudget::Machine, |limit| {
+    NonZeroU64::new(bytes).map_or(MemoryBudget::Machine, |limit| {
         MemoryBudget::Bytes(MemoryBytes::from(limit.get()))
     })
 }
 
 /// Maps an output stream I/O failure to [`RunSchemaError`].
 #[must_use = "propagate stream write failure as RunSchemaError"]
-pub(super) fn unwritten(error: &std::io::Error) -> RunSchemaError {
-    if error.kind() == std::io::ErrorKind::BrokenPipe {
+pub(super) fn unwritten(error: &IoError) -> RunSchemaError {
+    if error.kind() == ErrorKind::BrokenPipe {
         RunSchemaError::OutputClosed
     } else {
         RunSchemaError::Output(error.to_string())

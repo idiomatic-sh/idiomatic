@@ -1,16 +1,12 @@
 //! The connections of `query run`: opens host parallelism, canonical root paths, and Rayon
 //! thread-pool handles once for the edge.
-
-use crate::domain::cache::types::normalize_path_with;
+use crate::domain::cache::types as cache_types;
+use core::num::NonZeroUsize;
 use instrumentation::Instruments;
 use ryo_language::RootPath;
-use ryo_query::SchedulerError;
-use ryo_query::SchedulerOutboundPort;
 use ryo_query::outbound::scheduler::factory::SharedPoolConnection;
-use ryo_query::outbound::scheduler::types::JobCount;
-use ryo_query::outbound::scheduler::types::JobNumber;
-use ryo_query::outbound::scheduler::types::Spread;
-use ryo_query::outbound::scheduler::types::WorkersAsked;
+use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread, WorkersAsked};
+use ryo_query::{SchedulerError, SchedulerOutboundPort};
 use std::path::Path;
 
 /// Select silent instrumentation for SDK connections and language providers.
@@ -37,8 +33,7 @@ impl PoolHandle {
 /// Reads the host logical CPU count, falling back to `1` if unavailable.
 #[must_use = "cap worker pool sizes to host parallelism"]
 pub(crate) fn host_parallelism() -> WorkersAsked {
-    let available =
-        std::thread::available_parallelism().map_or(1_usize, core::num::NonZeroUsize::get);
+    let available = std::thread::available_parallelism().map_or(1_usize, NonZeroUsize::get);
     let clamped = u32::try_from(available).unwrap_or(u32::MAX).max(1_u32);
     WorkersAsked::from(clamped)
 }
@@ -58,7 +53,8 @@ pub(super) fn canonical_root_key(path: &Path) -> Option<RootPath> {
         cwd_buf = dir;
         Some(cwd_buf.as_path())
     };
-    let normalized = normalize_path_with(base, path, |candidate| std::fs::canonicalize(candidate))?;
+    let normalized =
+        cache_types::normalize_path_with(base, path, |candidate| std::fs::canonicalize(candidate))?;
     normalized
         .to_str()
         .map(|text| RootPath::from(text.to_owned()))

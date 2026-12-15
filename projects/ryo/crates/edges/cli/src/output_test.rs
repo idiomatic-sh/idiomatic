@@ -1,26 +1,29 @@
 //! Proves how a command's answer is printed in each format, and each error with its next step.
-
-use super::PresentationServicePort as _;
 use super::progress::ProgressSlot;
-use super::render::factory::render;
+use super::render::factory as render_factory;
 use super::render::interface::Encoded;
-use super::render::types::Format;
-use super::{FormatSwitch, unwritten, written};
+use super::render::types::{Destination, Document, Format, Held};
+use super::{FormatSwitch, PresentationServicePort as _, unwritten};
 use crate::outcome::Outcome;
 use crate::output::render::interface::Render as _;
+use crate::output::render::types::Destination as RenderDestination;
+use instrumentation::Off;
+use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::io::{Error as IoError, ErrorKind, Result as IoResult, Write};
+use std::panic::Location;
 
 /// An answer of one line of text, as a command's `schemas.rs` would write it.
 struct Line(&'static str);
 
-impl std::fmt::Display for Line {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for Line {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.0)
     }
 }
 
 impl Encoded for Line {
-    fn json(&self, to: &mut impl std::io::Write) -> std::io::Result<()> {
-        serde_json::to_writer(to, self.0).map_err(std::io::Error::from)
+    fn json(&self, to: &mut impl Write) -> IoResult<()> {
+        serde_json::to_writer(to, self.0).map_err(IoError::from)
     }
 }
 
@@ -71,11 +74,11 @@ fn quiet_succeeds_over_every_other_flag() {
 /// A quiet answer prints nothing and preserves the outcome.
 #[test]
 fn print_succeeds_quietly() {
-    let quiet = render(
+    let quiet = render_factory::render(
         Format::Quiet,
         ProgressSlot::default(),
-        crate::output::render::types::Destination::Console,
-        instrumentation::Off,
+        RenderDestination::Console,
+        Off,
     );
     assert_eq!(
         quiet.present(&Line("an answer"), Outcome::Success),
@@ -87,13 +90,12 @@ fn print_succeeds_quietly() {
 /// Markdown is the answer's text with its styles dropped.
 #[test]
 fn markdown_succeeds_without_styles() {
-    use super::render::types::Destination;
-    let output = super::render::types::Held::default();
-    let markdown = render(
+    let output = Held::default();
+    let markdown = render_factory::render(
         Format::Markdown,
         ProgressSlot::default(),
         Destination::Captured(output.clone()),
-        instrumentation::Off,
+        Off,
     );
     markdown
         .answer(&Line("\x1b[1mbold\x1b[0m text"))
@@ -102,11 +104,11 @@ fn markdown_succeeds_without_styles() {
 
     // The capture stream strips styles too. A zero-capacity raw sink rejects
     // even one escape byte if the adapter passes styles through.
-    let full = render(
+    let full = render_factory::render(
         Format::Markdown,
         ProgressSlot::default(),
         Destination::Full,
-        instrumentation::Off,
+        Off,
     );
     full.answer(&Line("\x1b[1m\x1b[0m"))
         .expect("no style bytes");
@@ -123,31 +125,31 @@ fn unwritten_refuses_as_an_error() {
 }
 
 /// A stream whose every write ends in `kind`: a reader that closed, or a disk that is full.
-struct Refusing(std::io::ErrorKind);
+struct Refusing(ErrorKind);
 
-impl std::io::Write for Refusing {
-    fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
-        Err(std::io::Error::from(self.0))
+impl Write for Refusing {
+    fn write(&mut self, _buf: &[u8]) -> IoResult<usize> {
+        Err(IoError::from(self.0))
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
-        Err(std::io::Error::from(self.0))
+    fn flush(&mut self) -> IoResult<()> {
+        Err(IoError::from(self.0))
     }
 }
 
 /// Writes a whole JSON answer onto a stream that refuses every write with `kind`.
-fn json_onto_refusing(kind: std::io::ErrorKind) -> Result<(), std::io::ErrorKind> {
-    let json = render(
+fn json_onto_refusing(kind: ErrorKind) -> Result<(), ErrorKind> {
+    let json = render_factory::render(
         Format::Json,
         ProgressSlot::default(),
-        crate::output::render::types::Destination::Console,
-        instrumentation::Off,
+        RenderDestination::Console,
+        Off,
     );
-    written(
+    super::written(
         json.document(),
         Refusing(kind),
-        |mut held| std::io::Write::write_all(&mut held, b"{}").map_err(|error| error.kind()),
-        std::io::Error::kind,
+        |mut held| Write::write_all(&mut held, b"{}").map_err(|error| error.kind()),
+        IoError::kind,
     )
 }
 
@@ -155,8 +157,8 @@ fn json_onto_refusing(kind: std::io::ErrorKind) -> Result<(), std::io::ErrorKind
 #[test]
 fn written_hands_on_the_refusal_of_a_closed_stream() {
     assert_eq!(
-        json_onto_refusing(std::io::ErrorKind::BrokenPipe),
-        Err(std::io::ErrorKind::BrokenPipe),
+        json_onto_refusing(ErrorKind::BrokenPipe),
+        Err(ErrorKind::BrokenPipe),
         "BrokenPipe surfaces from final flush"
     );
 }
@@ -165,8 +167,8 @@ fn written_hands_on_the_refusal_of_a_closed_stream() {
 #[test]
 fn written_hands_on_the_refusal_of_a_full_disk() {
     assert_eq!(
-        json_onto_refusing(std::io::ErrorKind::StorageFull),
-        Err(std::io::ErrorKind::StorageFull),
+        json_onto_refusing(ErrorKind::StorageFull),
+        Err(ErrorKind::StorageFull),
         "StorageFull surfaces from final write"
     );
 }
@@ -174,15 +176,15 @@ fn written_hands_on_the_refusal_of_a_full_disk() {
 /// A run that stops leaves the stream without a prefix of a document: `body`'s failure comes out and nothing was written.
 #[test]
 fn written_leaves_nothing_when_the_body_stops() {
-    let json = render(
+    let json = render_factory::render(
         Format::Json,
         ProgressSlot::default(),
-        crate::output::render::types::Destination::Console,
-        instrumentation::Off,
+        RenderDestination::Console,
+        Off,
     );
-    let outcome: Result<(), &str> = written(
+    let outcome: Result<(), &str> = super::written(
         json.document(),
-        Refusing(std::io::ErrorKind::StorageFull),
+        Refusing(ErrorKind::StorageFull),
         |_held| Err("stopped"),
         |_error| "unwritten",
     );
@@ -196,11 +198,9 @@ fn written_leaves_nothing_when_the_body_stops() {
 /// A failed encoder leaves only direct line output visible to the caller.
 #[test]
 fn partial_output_obeys_the_selected_framing() {
-    use super::render::types::Document;
-    use std::io::Write as _;
     for (document, expected) in [(Document::Whole, ""), (Document::Lines, "partial")] {
         let mut bytes = Vec::new();
-        let result = written(
+        let result = super::written(
             document,
             &mut bytes,
             |mut frame| {
@@ -218,20 +218,18 @@ fn partial_output_obeys_the_selected_framing() {
 /// A redirected command must never mix its answer with another invocation.
 #[test]
 fn redirected_answers_and_streams_use_the_injected_buffer() {
-    use super::render::types::Destination;
-    use std::io::Write as _;
     for (format, expected) in [
         (Format::Terminal, "value-stream"),
         (Format::Markdown, "value-stream"),
         (Format::Json, "\"value\"\n-stream"),
         (Format::Quiet, ""),
     ] {
-        let dest = super::render::types::Held::default();
-        let render = render(
+        let dest = Held::default();
+        let render = render_factory::render(
             format,
             ProgressSlot::default(),
             Destination::Captured(dest.clone()),
-            instrumentation::Off,
+            Off,
         );
         render.answer(&Line("value")).expect("answer");
         let mut opened = render.open_stream().expect("open destination");
@@ -247,14 +245,12 @@ fn redirected_answers_and_streams_use_the_injected_buffer() {
 /// A captured terminal has the same plain text as a redirected console.
 #[test]
 fn captured_terminal_strips_styles_from_answers_and_streams() {
-    use super::render::types::Destination;
-    use std::io::Write as _;
-    let dest = super::render::types::Held::default();
-    let render = render(
+    let dest = Held::default();
+    let render = render_factory::render(
         Format::Terminal,
         ProgressSlot::default(),
         Destination::Captured(dest.clone()),
-        instrumentation::Off,
+        Off,
     );
     render.answer(&Line("\x1b[1mvalue\x1b[0m")).expect("answer");
     let mut opened = render.open_stream().expect("open destination");
@@ -271,7 +267,7 @@ fn captured_terminal_strips_styles_from_answers_and_streams() {
 /// A missing payload must leave a useful message with or without a source location.
 #[test]
 fn panic_details_preserve_location_and_identify_non_text_payloads() {
-    let at = std::panic::Location::caller();
+    let at = Location::caller();
     assert_eq!(
         super::panic_detail(Some(at), Some("bad input")),
         format!(" at {}:{}: bad input", at.file(), at.line()),

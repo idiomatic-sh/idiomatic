@@ -1,6 +1,6 @@
 //! Public `Validator` handle for `query validate`.
-
-use core::fmt;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+use instrumentation::PointName;
 
 /// Composed RyoQL query validator wired once at construction and safe to share across threads.
 ///
@@ -27,8 +27,8 @@ pub struct Validator<U> {
     pub(crate) inner: U,
 }
 
-impl<U> fmt::Debug for Validator<U> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<U> Debug for Validator<U> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(Validator))
             .finish_non_exhaustive()
     }
@@ -41,7 +41,7 @@ pub(super) enum ValidationPoint {
     Dispatch,
 }
 
-impl From<ValidationPoint> for instrumentation::PointName {
+impl From<ValidationPoint> for PointName {
     fn from(point: ValidationPoint) -> Self {
         match point {
             ValidationPoint::Dispatch => {

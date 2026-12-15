@@ -1,6 +1,6 @@
 //! Compare all answer formats for the same command and query.
 use super::{CommandLine, FUNCTION_QUERY, Off, OsString, RootPath, WorkerCount};
-use divan::{Bencher, black_box};
+use divan::{self, Bencher};
 use ryo_cli::resources::CliRunnerServicePort as _;
 
 /// Parse, validate and render one answer, capturing each format in memory.
@@ -26,5 +26,5 @@ fn validation_answer(bencher: Bencher<'_, '_>, format: &str) {
         std::process::ExitCode::SUCCESS,
         "validation for {format}"
     );
-    bencher.bench_local(|| black_box(runner.run_captured(CommandLine(args.clone()))));
+    bencher.bench_local(|| divan::black_box(runner.run_captured(CommandLine(args.clone()))));
 }

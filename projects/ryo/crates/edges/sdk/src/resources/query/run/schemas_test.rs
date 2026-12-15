@@ -1,7 +1,7 @@
 //! Schema tests for `query run`.
-
 use super::{RunRequestSchema, RunRequestSchemaError};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use ryo_query::{RowLimit, RunRequest};
 use ryo_ryoql::{QueryText, RyoQlQuery};
 use std::path::PathBuf;
@@ -52,10 +52,10 @@ fn subject(request: RunRequest) -> Result<usize, RunRequestSchemaError> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

@@ -1,6 +1,5 @@
 //! Errors returned by language registration.
-
-use ryo_language::LanguageName;
+use ryo_language::{FixedNamesError, LanguageName};
 use ryo_relations::description::types::RelationName;
 use thiserror::Error;
 
@@ -9,7 +8,7 @@ use thiserror::Error;
 pub enum RegistrationError {
     /// A provider declared an empty or duplicate fixed name.
     #[error(transparent)]
-    FixedNames(#[from] ryo_language::FixedNamesError),
+    FixedNames(#[from] FixedNamesError),
     /// A language with the same [`LanguageName`] was already registered.
     #[error("duplicate language registration `{}`", .name.as_ref())]
     DuplicateLanguage {

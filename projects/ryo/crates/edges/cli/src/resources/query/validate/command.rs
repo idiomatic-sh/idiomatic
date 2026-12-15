@@ -1,8 +1,10 @@
 //! Check the supplied query and present the validator's answer.
-
 use super::interface::{ValidateArguments, ValidateCommandServicePort};
+use crate::edge::CommandPoint;
 use crate::outcome::Outcome;
-use crate::output::{PresentationServicePort as _, render::interface::Render};
+use crate::output::PresentationServicePort as _;
+use crate::output::render::interface::{Encoded, Render};
+use instrumentation::Instruments;
 use ryo_operators::operator_catalog::interface::OperatorCatalog;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
@@ -37,17 +39,14 @@ impl<V, C, I, R: Render> ValidateCommandService<V, C, I, R>
 where
     V: ValidateUseCase,
     C: OperatorCatalog,
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     /// Executes `request` once through the composed validator and spells its report into an answer.
     ///
     /// # Errors
     ///
     /// Returns [`ValidateError`] when the query fails validation.
-    fn execute(
-        &self,
-        request: ValidateRequest,
-    ) -> Result<impl crate::output::render::interface::Encoded, ValidateError> {
+    fn execute(&self, request: ValidateRequest) -> Result<impl Encoded, ValidateError> {
         let report = self.operation.validate(request)?;
         let operators = report
             .operators
@@ -60,10 +59,7 @@ where
 
     /// Checks `arguments`, executes the composed validator once, and shapes its answer; when it
     /// cannot answer, prints the error and returns the exit outcome.
-    fn answer(
-        &self,
-        arguments: ValidateArguments,
-    ) -> Result<impl crate::output::render::interface::Encoded, Outcome> {
+    fn answer(&self, arguments: ValidateArguments) -> Result<impl Encoded, Outcome> {
         let render = &self.render;
         let request = super::schemas::request(arguments.text)
             .map_err(|error| render.fail(&error, Outcome::Failure))?;
@@ -76,16 +72,15 @@ impl<V, C, I, R> ValidateCommandServicePort for ValidateCommandService<V, C, I, 
 where
     V: ValidateUseCase,
     C: OperatorCatalog,
-    I: instrumentation::Instruments,
+    I: Instruments,
     R: Render,
 {
     fn run(&self, arguments: ValidateArguments) -> Outcome {
-        self.kit
-            .measure(crate::edge::CommandPoint::Validate.into(), || {
-                match self.answer(arguments) {
-                    Ok(verdict) => self.render.present(&verdict, Outcome::Success),
-                    Err(outcome) => outcome,
-                }
-            })
+        self.kit.measure(CommandPoint::Validate.into(), || {
+            match self.answer(arguments) {
+                Ok(verdict) => self.render.present(&verdict, Outcome::Success),
+                Err(outcome) => outcome,
+            }
+        })
     }
 }

@@ -1,11 +1,15 @@
 //! `query run`: execute a checked query and present its report.
-
-use super::interface::RunCommandServicePort;
+use super::interface::{RunCommandServicePort, RunInput};
 use super::schemas::RunSchemaError as RunRefusal;
+use crate::edge::CommandPoint;
 use crate::outcome::Outcome;
-use crate::output::{PresentationServicePort as _, render::interface::Render};
+use crate::output::PresentationServicePort as _;
+use crate::output::render::interface::{Render, ReportWriter};
+use instrumentation::Instruments;
+use ryo_language::RootPath;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::inbound::use_cases::rows::types::{RunReport, RunRequest};
+use std::io::Write;
 
 /// Composed `query run` executor owning its pre-wired [`RowsUseCase`], report writer and selected render adapter.
 pub(super) struct RunCommandService<U, W, R, I> {
@@ -16,7 +20,7 @@ pub(super) struct RunCommandService<U, W, R, I> {
     /// Render adapter selected for this invocation.
     render: R,
     /// The root selected for this invocation.
-    start: ryo_language::RootPath,
+    start: RootPath,
     /// Measure the complete command with the caller's instrument set.
     kit: I,
 }
@@ -24,13 +28,7 @@ pub(super) struct RunCommandService<U, W, R, I> {
 impl<U, W, R, I> RunCommandService<U, W, R, I> {
     /// Constructs a composed `query run` executor from the use case, report writer and render adapter.
     #[must_use = "invoke run() on RunCommandService"]
-    pub(super) fn new(
-        rows_use_case: U,
-        writer: W,
-        render: R,
-        start: ryo_language::RootPath,
-        kit: I,
-    ) -> Self {
+    pub(super) fn new(rows_use_case: U, writer: W, render: R, start: RootPath, kit: I) -> Self {
         Self {
             rows_use_case,
             writer,
@@ -41,13 +39,7 @@ impl<U, W, R, I> RunCommandService<U, W, R, I> {
     }
 }
 
-impl<
-    U: RowsUseCase,
-    W: crate::output::render::interface::ReportWriter,
-    R: Render,
-    I: instrumentation::Instruments,
-> RunCommandService<U, W, R, I>
-{
+impl<U: RowsUseCase, W: ReportWriter, R: Render, I: Instruments> RunCommandService<U, W, R, I> {
     /// Executes `request` once through the pre-wired [`RowsUseCase`].
     ///
     /// # Errors
@@ -58,11 +50,7 @@ impl<
     }
 
     /// Buffer a whole document until encoding succeeds, or stream lines directly.
-    fn write_finished(
-        &self,
-        report: &RunReport,
-        out: impl std::io::Write + Send,
-    ) -> Result<(), RunRefusal> {
+    fn write_finished(&self, report: &RunReport, out: impl Write + Send) -> Result<(), RunRefusal> {
         let writer = &self.writer;
         crate::output::written(
             writer.document(),
@@ -100,25 +88,17 @@ impl<
     }
 }
 
-impl<
-    U: RowsUseCase,
-    W: crate::output::render::interface::ReportWriter,
-    R: Render,
-    I: instrumentation::Instruments,
-> RunCommandServicePort for RunCommandService<U, W, R, I>
+impl<U: RowsUseCase, W: ReportWriter, R: Render, I: Instruments> RunCommandServicePort
+    for RunCommandService<U, W, R, I>
 {
     #[cfg(test)]
-    fn answer(
-        &self,
-        request: RunRequest,
-        out: impl std::io::Write + Send,
-    ) -> Result<(), RunRefusal> {
+    fn answer(&self, request: RunRequest, out: impl Write + Send) -> Result<(), RunRefusal> {
         let report = self.execute(request)?;
         self.write_finished(&report, out)
     }
 
-    fn run(self, input: super::interface::RunInput) -> Outcome {
-        self.kit.measure(crate::edge::CommandPoint::Run.into(), || {
+    fn run(self, input: RunInput) -> Outcome {
+        self.kit.measure(CommandPoint::Run.into(), || {
             match input.checked(self.start.as_ref().to_owned()) {
                 Ok(request) => self.deliver(request),
                 Err(error) => self.render.fail(&error, Outcome::Failure),
