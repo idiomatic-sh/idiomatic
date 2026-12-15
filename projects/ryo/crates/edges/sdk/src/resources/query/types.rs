@@ -18,7 +18,6 @@ use ryo_ryoql::{
     query_module_catalog_try_new as build_module_catalog,
     query_module_source_try_new as build_module_source, with_modules as bind_query_modules,
 };
-use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::types::{ColumnName, ShapeColumn};
 
 /// Ordered bundle of registered language providers passed into SDK lint, run, and validate calls.
@@ -57,31 +56,6 @@ pub(super) fn registration_number(count: usize) -> Result<LanguageNumber, Regist
     u32::try_from(count)
         .map(LanguageNumber::from)
         .map_err(|_overflow| RegistrationError::CapacityExceeded)
-}
-
-impl<K: Instruments> LanguageRegistrations<K> {
-    /// Select the recorder for provider registration, validation, and all query workers.
-    #[must_use = "register providers and pass this bundle to an SDK entry"]
-    pub fn instrumented(
-        kit: K,
-    ) -> LanguageRegistrations<
-        K,
-        impl ryo_language::Dictionaries<Instruments = K>,
-        impl ryo_tree::trees::interface::TreesServicePort,
-    > {
-        let table = ryo_table::factory::new(
-            kit.clone(),
-            ryo_table::row_lookup::types::IndexSpare::default(),
-        );
-        LanguageRegistrations {
-            workers: WorkerFactories {
-                dictionaries: ryo_symbols::factory::new(kit.clone()),
-                trees: ryo_tree::factory::new(kit.clone(), table.row_lookup()),
-            },
-            kit,
-            connections: Vec::new(),
-        }
-    }
 }
 
 impl<K, Words, Trees: ryo_tree::trees::interface::TreesServicePort>
