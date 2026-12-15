@@ -320,8 +320,8 @@ fn key_kinds(shape: &Shape, keys: &[ColumnName]) -> Result<Vec<CellKind>, Operat
         .collect()
 }
 
-impl<C, I: Instruments, Words, Ops, Fns: ScalarSelectionServicePort> OrderedMatchGroupsServicePort
-    for KernelsService<C, I, Words, Ops, Fns>
+impl<Select, Uniqueness, C, I: Instruments, Words, Ops, Fns: ScalarSelectionServicePort>
+    OrderedMatchGroupsServicePort for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 {
     fn consume_inputs<'a, Rows>(
         &self,

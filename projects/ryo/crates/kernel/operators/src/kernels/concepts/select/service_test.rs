@@ -1,8 +1,10 @@
 //! Verify select kernel execution and seeded target recognition on worker buffers.
-use super::interface::SelectServicePort as _;
+use super::interface::SelectServicePort;
 use super::service::seeded_target;
+use super::types::{AccessPath, Admission, CandidateSource};
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort as _;
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
 };
@@ -148,4 +150,98 @@ fn build_selection_preserves_deferred_fault_and_records_both_decisions() {
         2
     );
     assert_eq!(points["ryo_operators::operator_catalog::concepts::select_execution::service::plan_candidates"].calls,2);
+}
+
+#[test]
+fn selection_only_probes_an_available_index() {
+    check(&super::factory::new(Off));
+}
+
+fn check(service: &impl SelectServicePort) {
+    assert_eq!(
+        service.build_selection(CandidateSource::Scan, Admission::Admitted),
+        AccessPath::Scan
+    );
+    assert_eq!(
+        service.build_selection(
+            CandidateSource::Literal {
+                column: 0.into(),
+                key: 1.into()
+            },
+            Admission::Deferred
+        ),
+        AccessPath::Probe
+    );
+}
+
+/// A custom planner can decline an available probe without changing deduplication.
+#[derive(Clone)]
+struct ScanOnly;
+impl SelectServicePort for ScanOnly {
+    fn build_selection(&self, source: CandidateSource, admission: Admission) -> AccessPath {
+        assert!(matches!(source, CandidateSource::Literal { .. }));
+        assert_eq!(admission, Admission::Admitted);
+        AccessPath::Scan
+    }
+}
+
+#[derive(Clone)]
+struct Deduplicate;
+impl crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort
+    for Deduplicate
+{
+    fn select_multiplicity(
+        &self,
+        facts: crate::kernels::concepts::select_uniqueness::types::ProjectionFacts,
+    ) -> crate::kernels::concepts::select_uniqueness::types::RowDelivery {
+        use crate::kernels::concepts::select_uniqueness::types::{ProjectionFacts, RowDelivery};
+        assert_eq!(facts, ProjectionFacts::Preserve);
+        RowDelivery::Distinct
+    }
+}
+
+#[test]
+fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
+    use crate::compare::service::CompareService;
+    use crate::compare::types::Comparator;
+    use crate::kernels::service::KernelsService;
+    use crate::{FunctionItems, OperatorCatalogService, OperatorItems};
+    let work = test_operations::workload(OperatorName::Select, 1, Off).unwrap();
+    let node = crate::prepare::service::bound_node(&work.plan, work.node);
+    let planner = KernelsService::new(
+        &OperatorCatalogService::new(OperatorItems::all(), Off),
+        CompareService::new(FunctionItems::all(), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
+        ScanOnly,
+        Deduplicate,
+    );
+    let condition = || {
+        Scalar::Compare(
+            Comparator::Equal,
+            Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Node)),
+            Box::new(Scalar::Value(CellKind::Node, 1.into())),
+        )
+    };
+    let source = [&node.source_shapes[0]];
+    let baseline = test_worker::kernels(ryo_symbols::factory::new(Off), Off).build_selection(
+        &work.plan,
+        work.node,
+        &source,
+        condition(),
+        vec![Scalar::Value(CellKind::Flag, 1.into())],
+        None,
+    );
+    assert!(matches!(baseline.candidates, Candidates::Literal { .. }));
+    assert_eq!(baseline.multiplicity, Multiplicity::All);
+    let custom = planner.build_selection(
+        &work.plan,
+        work.node,
+        &source,
+        condition(),
+        vec![Scalar::Value(CellKind::Flag, 1.into())],
+        None,
+    );
+    assert!(matches!(custom.candidates, Candidates::All));
+    assert_eq!(custom.multiplicity, Multiplicity::Distinct);
 }

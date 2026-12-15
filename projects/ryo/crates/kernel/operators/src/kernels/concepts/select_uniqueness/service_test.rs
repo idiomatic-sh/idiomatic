@@ -1,5 +1,7 @@
 //! Verify witness-dropping vs key-preserving multiplicity decisions for `Select`.
-use super::interface::SelectUniquenessServicePort as _;
+use super::interface::SelectUniquenessServicePort;
+use super::service::Projection;
+use super::types::{KeyUniqueness, ProjectionFacts, RowDelivery};
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{
@@ -51,7 +53,7 @@ fn witness_keeping_enrichment_stays_all_while_node_or_witness_drop_is_distinct_w
     let mut work =
         test_operations::workload(OperatorName::Select, 3, Off).expect("select workload");
     let kit = Recorder::default();
-    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let service = super::factory::new(kit.clone());
     let enrich_left = shape_of(&[("node", CellKind::Node), ("kind", CellKind::Symbol)]);
     let syntax_right = shape_of(&[("id", CellKind::Node), ("text", CellKind::Symbol)]);
     let condition = Scalar::Compare(
@@ -88,36 +90,45 @@ fn witness_keeping_enrichment_stays_all_while_node_or_witness_drop_is_distinct_w
         ];
     }
     assert_eq!(
-        kernels.select_multiplicity(
-            &work.plan,
-            work.node,
-            &[&enrich_left, &syntax_right],
-            &condition,
-            &kept_enrichment,
+        service.select_multiplicity(
+            Projection {
+                program: &work.plan,
+                node: work.node,
+                shapes: &[&enrich_left, &syntax_right],
+                condition: &condition,
+                values: &kept_enrichment
+            }
+            .into()
         ),
-        Multiplicity::All,
+        RowDelivery::All,
         "enrichment join keeping all Node columns and equijoin witness must stay Multiplicity::All"
     );
     assert_eq!(
-        kernels.select_multiplicity(
-            &work.plan,
-            work.node,
-            &[&parent_left, &syntax_right],
-            &condition,
-            &dropped_node_key,
+        service.select_multiplicity(
+            Projection {
+                program: &work.plan,
+                node: work.node,
+                shapes: &[&parent_left, &syntax_right],
+                condition: &condition,
+                values: &dropped_node_key
+            }
+            .into()
         ),
-        Multiplicity::Distinct,
+        RowDelivery::Distinct,
         "dropping a non-equijoined Node column (parent_rows pattern) must deduplicate"
     );
     assert_eq!(
-        kernels.select_multiplicity(
-            &work.plan,
-            work.node,
-            &[&parent_left, &syntax_right],
-            &condition,
-            &dropped_witness,
+        service.select_multiplicity(
+            Projection {
+                program: &work.plan,
+                node: work.node,
+                shapes: &[&parent_left, &syntax_right],
+                condition: &condition,
+                values: &dropped_witness
+            }
+            .into()
         ),
-        Multiplicity::Distinct,
+        RowDelivery::Distinct,
         "dropping the non-File equijoin witness under Blind multiplicity must deduplicate"
     );
     let snapshot = kit.snapshot().expect("three multiplicity decisions");
@@ -425,7 +436,7 @@ fn group_min_duplicate_ties_deduplicated_in_pair_select() -> Result<(), Operator
             0.into(),
             ryo_table::table::types::Count::from(0)
         ),
-        super::service::KeyUniqueness::NonUnique,
+        KeyUniqueness::NonUnique,
         "GroupMin over non-distinct input must NOT be classified as distinct"
     );
     let all_left_values = vec![
@@ -435,7 +446,7 @@ fn group_min_duplicate_ties_deduplicated_in_pair_select() -> Result<(), Operator
     ];
     assert_eq!(
         super::service::preserves_pair_unique_key(&plan, join_id, &sel.condition, &all_left_values),
-        super::service::KeyUniqueness::NonUnique,
+        KeyUniqueness::NonUnique,
         "keeping all columns of GroupMin(non-distinct) must NOT claim pair uniqueness"
     );
     assert_eq!(
@@ -456,4 +467,34 @@ fn group_min_duplicate_ties_deduplicated_in_pair_select() -> Result<(), Operator
         "duplicate tied rows from GroupMin must be deduplicated to a single row in the 2-source Select"
     );
     Ok(())
+}
+
+#[test]
+fn pair_key_can_recover_a_dropped_witness() {
+    check(&super::factory::new(Off));
+}
+
+fn check(service: &impl SelectUniquenessServicePort) {
+    assert_eq!(
+        service.select_multiplicity(ProjectionFacts::Join {
+            witness: KeyUniqueness::NonUnique,
+            pair: KeyUniqueness::Unique
+        }),
+        RowDelivery::All
+    );
+    assert_eq!(
+        service.select_multiplicity(ProjectionFacts::Join {
+            witness: KeyUniqueness::NonUnique,
+            pair: KeyUniqueness::NonUnique
+        }),
+        RowDelivery::Distinct
+    );
+    assert_eq!(
+        service.select_multiplicity(ProjectionFacts::Single(KeyUniqueness::NonUnique)),
+        RowDelivery::Distinct
+    );
+    assert_eq!(
+        service.select_multiplicity(ProjectionFacts::Single(KeyUniqueness::Unique)),
+        RowDelivery::All
+    );
 }

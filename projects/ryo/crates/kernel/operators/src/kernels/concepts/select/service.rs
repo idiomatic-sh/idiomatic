@@ -1,20 +1,19 @@
 //! Recognize seeded closure joins and project discovered destinations without invoking collaborators.
 use super::interface::SelectServicePort;
+use super::types::{AccessPath, Admission, CandidateSource};
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::kernels::concepts::recipe::types::{
     BoundOperation, PreparedStep, RecipeScope, StepRecipe,
 };
-use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort as _;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::kernels::types::Evaluation;
 use crate::operands::types::{EdgeKeys, FileDomain};
 use crate::operator_catalog::collections::operators::select::types::{
-    Multiplicity, ProjectedColumn, Selection,
+    Candidates, Multiplicity, ProjectedColumn, Selection,
 };
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
+
 use crate::operator_catalog::concepts::select_execution::service as select_execution;
 use crate::operator_catalog::concepts::select_execution::service::{
     SeedProjection, projected_column,
@@ -28,7 +27,7 @@ use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::{FileBuffers, NodeRows};
 use crate::steps::types::PlanNodeId;
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort;
@@ -327,33 +326,54 @@ pub(crate) fn all_selected_columns(shapes: &[&Shape]) -> Result<Vec<Scalar>, Ope
     Ok(fields)
 }
 
-impl<Owner: ObservationServicePort> SelectServicePort for Owner {
-    fn build_selection(
-        &self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        shapes: &[&Shape],
-        condition: Scalar,
-        values: Vec<Scalar>,
-        admission: Option<Box<OperatorFault>>,
-    ) -> Selection {
-        let kit = self.operation_observer();
+impl From<&Candidates> for CandidateSource {
+    fn from(candidates: &Candidates) -> Self {
+        match candidates {
+            Candidates::All => Self::Scan,
+            Candidates::Literal { column, key } => Self::Literal {
+                column: *column,
+                key: *key,
+            },
+            Candidates::Member { column, keys } => Self::Member {
+                column: *column,
+                keys: keys.len().into(),
+            },
+            Candidates::Pair { left, right } => Self::Pair {
+                left: *left,
+                right: *right,
+            },
+        }
+    }
+}
+
+/// Policy measured by the worker's recorder.
+#[derive(Clone)]
+pub(super) struct SelectService<I> {
+    /// Records decisions made during binding.
+    kit: I,
+}
+
+impl<I: Instruments> SelectService<I> {
+    /// Use the supplied recorder for all planning decisions.
+    pub(super) const fn new(kit: I) -> Self {
+        Self { kit }
+    }
+}
+
+impl<I: Instruments> SelectServicePort for SelectService<I> {
+    fn build_selection(&self, source: CandidateSource, admission: Admission) -> AccessPath {
+        let kit = &self.kit;
         let point = concat!(module_path!(), stringify!(::build_selection)).into();
         let start = kit.enter(point);
-        let answer = {
-            let multiplicity = self.select_multiplicity(program, node, shapes, &condition, &values);
-            Selection {
-                admission,
-                candidates: self.plan_candidates(&condition, shapes.len().into()),
-                values,
-                condition,
-                multiplicity,
-            }
+        let answer = match source {
+            CandidateSource::Scan => AccessPath::Scan,
+            CandidateSource::Literal { .. }
+            | CandidateSource::Member { .. }
+            | CandidateSource::Pair { .. } => AccessPath::Probe,
         };
-        let outcome = if answer.admission.is_some() {
-            stringify!(Deferred)
-        } else {
-            stringify!(Admitted)
+        let outcome = match admission {
+            Admission::Deferred => stringify!(Deferred),
+            Admission::Admitted => stringify!(Admitted),
         };
         kit.outcome(point, outcome.into());
         kit.leave(start, &[]);

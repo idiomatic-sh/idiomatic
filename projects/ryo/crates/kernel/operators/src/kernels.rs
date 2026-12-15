@@ -1,5 +1,5 @@
 /// Internal kernel execution and storage sub-concepts.
-pub(crate) mod concepts;
+pub mod concepts;
 pub(crate) mod constants;
 pub(crate) mod factory;
 pub mod interface;

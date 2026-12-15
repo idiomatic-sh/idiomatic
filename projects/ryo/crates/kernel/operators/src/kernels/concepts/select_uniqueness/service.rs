@@ -1,10 +1,10 @@
 //! Static per-file key-uniqueness and join-witness analysis for `Select` multiplicity elision.
 use super::interface::SelectUniquenessServicePort;
+use super::types::{KeyUniqueness, ProjectionFacts, RowDelivery};
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::ProbeMark;
-use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::{
@@ -12,18 +12,9 @@ use crate::prepare::types::{
     StepScope, TreeForm,
 };
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ColumnName, Count};
-
-/// Whether a projection preserves uniqueness or may introduce duplicate rows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum KeyUniqueness {
-    /// Output rows are guaranteed unique without deduplication.
-    Unique,
-    /// Output rows may contain duplicates and require deduplication.
-    NonUnique,
-}
 
 /// Find the logical column ordinal of a physical column in a native `TreeForm` source.
 fn tree_physical_column(
@@ -575,55 +566,98 @@ fn drops_join_witness(
     KeyUniqueness::Unique
 }
 
-impl<Owner: ObservationServicePort> SelectUniquenessServicePort for Owner {
-    fn select_multiplicity(
-        &self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        shapes: &[&Shape],
-        condition: &Scalar,
-        values: &[Scalar],
-    ) -> Multiplicity {
-        let kit = self.operation_observer();
+/// Compiler inputs borrowed only while proving which keys survive.
+pub(crate) struct Projection<'a> {
+    /// Current execution graph.
+    pub program: &'a PreparedProgram,
+    /// Binding being analyzed.
+    pub node: PlanNodeId,
+    /// Schemas in source order.
+    pub shapes: &'a [&'a Shape],
+    /// Compiled predicate.
+    pub condition: &'a Scalar,
+    /// Projected expressions.
+    pub values: &'a [Scalar],
+}
+
+impl From<Projection<'_>> for ProjectionFacts {
+    fn from(input: Projection<'_>) -> Self {
+        let Projection {
+            program,
+            node,
+            shapes,
+            condition,
+            values,
+        } = input;
+        if !values
+            .iter()
+            .all(|value| matches!(value, Scalar::Column(..)))
+        {
+            return Self::Preserve;
+        }
+        if matches!(shapes,[source] if values.len() < source.as_ref().len()) {
+            return Self::Single(preserves_unique_key(program, node, values));
+        }
+        if shapes.len() < 2
+            || values.is_empty()
+            || !program
+                .as_ref()
+                .nodes
+                .get(demands::plan_index(node).0)
+                .is_some_and(|bound| {
+                    bound.lifetime == StepScope::PerFile
+                        && bound.profile.multiplicity_blind == MultiplicityBlindness::Blind
+                })
+            || values.len()
+                >= shapes
+                    .iter()
+                    .map(|shape| shape.as_ref().len())
+                    .sum::<usize>()
+        {
+            return Self::Preserve;
+        }
+        let witness = drops_join_witness(program, node, shapes, condition, values);
+        let pair = if witness == KeyUniqueness::NonUnique && shapes.len() == 2 {
+            preserves_pair_unique_key(program, node, condition, values)
+        } else {
+            KeyUniqueness::NonUnique
+        };
+        Self::Join { witness, pair }
+    }
+}
+
+/// Policy measured by the worker's recorder.
+#[derive(Clone)]
+pub(super) struct SelectUniquenessService<I> {
+    /// Records decisions made during binding.
+    kit: I,
+}
+
+impl<I: Instruments> SelectUniquenessService<I> {
+    /// Use the supplied recorder for all planning decisions.
+    pub(super) const fn new(kit: I) -> Self {
+        Self { kit }
+    }
+}
+
+impl<I: Instruments> SelectUniquenessServicePort for SelectUniquenessService<I> {
+    fn select_multiplicity(&self, facts: ProjectionFacts) -> RowDelivery {
+        let kit = &self.kit;
         let point = concat!(module_path!(), stringify!(::select_multiplicity)).into();
         let start = kit.enter(point);
-        let answer = {
-            let all_direct_cols = values
-                .iter()
-                .all(|value| matches!(value, Scalar::Column(..)));
-            let single_distinct = matches!(shapes, [source] if values.len() < source.as_ref().len())
-                && all_direct_cols
-                && preserves_unique_key(program, node, values) == KeyUniqueness::NonUnique;
-            let multi_distinct = shapes.len() > 1
-                && !values.is_empty()
-                && all_direct_cols
-                && program
-                    .as_ref()
-                    .nodes
-                    .get(demands::plan_index(node).0)
-                    .is_some_and(|bound| {
-                        bound.lifetime == StepScope::PerFile
-                            && bound.profile.multiplicity_blind == MultiplicityBlindness::Blind
-                    })
-                && values.len()
-                    < shapes
-                        .iter()
-                        .map(|shape| shape.as_ref().len())
-                        .sum::<usize>()
-                && drops_join_witness(program, node, shapes, condition, values)
-                    == KeyUniqueness::NonUnique
-                && !(shapes.len() == 2
-                    && preserves_pair_unique_key(program, node, condition, values)
-                        == KeyUniqueness::Unique);
-            if single_distinct || multi_distinct {
-                Multiplicity::Distinct
-            } else {
-                Multiplicity::All
-            }
+        let answer = match facts {
+            ProjectionFacts::Single(KeyUniqueness::NonUnique)
+            | ProjectionFacts::Join {
+                witness: KeyUniqueness::NonUnique,
+                pair: KeyUniqueness::NonUnique,
+            } => RowDelivery::Distinct,
+            ProjectionFacts::Preserve
+            | ProjectionFacts::Single(KeyUniqueness::Unique)
+            | ProjectionFacts::Join { .. } => RowDelivery::All,
         };
         let outcome = match answer {
-            Multiplicity::All => stringify!(All),
-            Multiplicity::Distinct => stringify!(Distinct),
+            RowDelivery::All => stringify!(All),
+            RowDelivery::Distinct => stringify!(Distinct),
         };
         kit.outcome(point, outcome.into());
         kit.leave(start, &[]);

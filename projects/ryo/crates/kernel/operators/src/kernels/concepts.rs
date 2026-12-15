@@ -49,11 +49,14 @@ pub(crate) mod recipe;
 pub(crate) mod render_syntax_kernel;
 pub(crate) mod replace_kernel;
 pub(crate) mod rows_kernel;
-pub(crate) mod select;
+/// Select the select policy.
+pub mod select;
 pub(crate) mod select_kernel;
 pub(crate) mod select_order;
-pub(crate) mod select_uniqueness;
+/// Select the select uniqueness policy.
+pub mod select_uniqueness;
 pub(crate) mod selection_binding;
+pub(crate) mod selection_compiler;
 mod selection_paths;
 pub(crate) mod selection_scan;
 pub(crate) mod source_matches_kernel;

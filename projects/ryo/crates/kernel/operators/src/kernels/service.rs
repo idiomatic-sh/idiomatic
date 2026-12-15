@@ -38,9 +38,11 @@ use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, StepRecipe};
+use crate::kernels::concepts::select::interface::SelectServicePort;
 use crate::kernels::concepts::select::service as select_kernel;
 use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
+use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::kernels::concepts::subgraph::interface::SubgraphServicePort as _;
@@ -94,7 +96,12 @@ use std::cell::OnceCell;
 
 /// Concrete kernel set shared by all nodes of one graph.
 #[derive(Clone, Debug)]
-pub struct KernelsService<C, I, Words, Ops = OperatorItems, Fns = FunctionItems> {
+pub struct KernelsService<C, I, Words, Select, Uniqueness, Ops = OperatorItems, Fns = FunctionItems>
+{
+    /// Candidate access path selected by the caller.
+    select: Select,
+    /// Duplicate handling selected by the caller.
+    uniqueness: Uniqueness,
     /// Scalar evaluation supplied by the composition root.
     compare: C,
     /// Resolve literals for this worker.
@@ -106,16 +113,17 @@ pub struct KernelsService<C, I, Words, Ops = OperatorItems, Fns = FunctionItems>
     /// Scalar selection supplied by the caller for this worker.
     items: Fns,
 }
-impl<C, I, Words: InternServicePort, Ops: OperatorBindings<OperatorCall>, Fns>
-    OperatorShape<OperatorCall> for KernelsService<C, I, Words, Ops, Fns>
+impl<Select, Uniqueness, C, I, Words: InternServicePort, Ops: OperatorBindings<OperatorCall>, Fns>
+    OperatorShape<OperatorCall> for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 {
     fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         self.operators.shape_of(call, inputs)
     }
 }
 
-impl<C, I, Words: InternServicePort, Ops: OperatorBindings<OperatorCall>, Fns>
-    OperatorRecipeServicePort<OperatorCall> for KernelsService<C, I, Words, Ops, Fns>
+impl<Select, Uniqueness, C, I, Words: InternServicePort, Ops: OperatorBindings<OperatorCall>, Fns>
+    OperatorRecipeServicePort<OperatorCall>
+    for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 {
     fn bind_item(
         &self,
@@ -159,8 +167,8 @@ impl<C, I, Words: InternServicePort, Ops: OperatorBindings<OperatorCall>, Fns>
         }
     }
 }
-impl<C, I: Instruments, Words, Ops, Fns: ScalarSelectionServicePort> ObservationServicePort
-    for KernelsService<C, I, Words, Ops, Fns>
+impl<Select, Uniqueness, C, I: Instruments, Words, Ops, Fns: ScalarSelectionServicePort>
+    ObservationServicePort for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
@@ -168,17 +176,21 @@ impl<C, I: Instruments, Words, Ops, Fns: ScalarSelectionServicePort> Observation
     }
 }
 
-impl<C, I, Words, Ops, Fns> ScalarFamily for KernelsService<C, I, Words, Ops, Fns> {
+impl<Select, Uniqueness, C, I, Words, Ops, Fns> ScalarFamily
+    for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+{
     type Selection = Fns;
 }
 
 impl<
+    Select: SelectServicePort,
+    Uniqueness: SelectUniquenessServicePort,
     C: CompareServicePort + Clone + Send + Sync,
     I: Instruments,
     Words: InternServicePort,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
-> KernelsService<C, I, Words, Ops, Fns>
+> KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 {
     /// Use the catalog's operator definitions and the binder's scalar selection for this worker.
     pub fn new(
@@ -186,6 +198,8 @@ impl<
         compare: C,
         dictionaries: Words,
         instruments: I,
+        select: Select,
+        uniqueness: Uniqueness,
     ) -> Self
     where
         C: ScalarBindingsServicePort<Selection = Fns>,
@@ -195,6 +209,8 @@ impl<
             compare,
             dictionaries,
             operators: catalog.selected_operators().clone(),
+            select,
+            uniqueness,
             items,
             instruments,
         }
@@ -203,12 +219,14 @@ impl<
 
 impl<
     Store: Tables,
+    Select: SelectServicePort,
+    Uniqueness: SelectUniquenessServicePort,
     C: CompareServicePort + Clone + Send + Sync,
     I: Instruments,
     Words: InternServicePort,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
-> KernelsServicePort<Store> for KernelsService<C, I, Words, Ops, Fns>
+> KernelsServicePort<Store> for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 {
     fn kernel<D, P, R>(
         &self,
@@ -224,8 +242,8 @@ impl<
     }
 }
 
-impl<C, I, Ops, Fns, Words: InternServicePort> BindingWordsServicePort
-    for KernelsService<C, I, Words, Ops, Fns>
+impl<Select, Uniqueness, C, I, Ops, Fns, Words: InternServicePort> BindingWordsServicePort
+    for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 {
     type Words = Words;
     fn literals(&self) -> &Words {
@@ -233,8 +251,8 @@ impl<C, I, Ops, Fns, Words: InternServicePort> BindingWordsServicePort
     }
 }
 
-impl<C: CompareServicePort, I, Words, Ops, Fns> KernelBindingServicePort
-    for KernelsService<C, I, Words, Ops, Fns>
+impl<Select, Uniqueness, C: CompareServicePort, I, Words, Ops, Fns> KernelBindingServicePort
+    for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 {
     type Comparison = C;
     fn comparison(&self) -> &C {
@@ -242,14 +260,16 @@ impl<C: CompareServicePort, I, Words, Ops, Fns> KernelBindingServicePort
     }
 }
 
-impl<C, I, Words, Ops, Fns> ScalarBindingsServicePort for KernelsService<C, I, Words, Ops, Fns> {
+impl<Select, Uniqueness, C, I, Words, Ops, Fns> ScalarBindingsServicePort
+    for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+{
     fn selected_functions(&self) -> &Fns {
         &self.items
     }
 }
 
-impl<C: CompareServicePort, I, Words, Ops, Fns> ExpressionBindingServicePort
-    for KernelsService<C, I, Words, Ops, Fns>
+impl<Select, Uniqueness, C: CompareServicePort, I, Words, Ops, Fns> ExpressionBindingServicePort
+    for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 {
     fn bind_expression(
         &self,
@@ -257,6 +277,63 @@ impl<C: CompareServicePort, I, Words, Ops, Fns> ExpressionBindingServicePort
         right: TextBytes<'_>,
     ) -> Result<BoundComparison, OperatorFault> {
         self.compare.bind(function, right)
+    }
+}
+
+impl<
+    C,
+    I: Instruments,
+    Words,
+    Select: SelectServicePort,
+    Uniqueness: SelectUniquenessServicePort,
+    Ops,
+    Fns: ScalarSelectionServicePort,
+> crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort
+    for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
+{
+    fn build_selection(
+        &self,
+        program: &crate::prepare::types::PreparedProgram,
+        node: PlanNodeId,
+        shapes: &[&Shape],
+        condition: crate::compare::types::Scalar,
+        values: Vec<crate::compare::types::Scalar>,
+        admission: Option<Box<OperatorFault>>,
+    ) -> Selection {
+        use crate::kernels::concepts::select::types::{AccessPath, Admission};
+        use crate::kernels::concepts::select_uniqueness::{
+            service::Projection, types::RowDelivery,
+        };
+        use crate::operator_catalog::collections::operators::select::types::Multiplicity;
+        use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
+        let projection = Projection {
+            program,
+            node,
+            shapes,
+            condition: &condition,
+            values: &values,
+        };
+        let multiplicity = match self.uniqueness.select_multiplicity(projection.into()) {
+            RowDelivery::All => Multiplicity::All,
+            RowDelivery::Distinct => Multiplicity::Distinct,
+        };
+        let candidates = self.plan_candidates(&condition, shapes.len().into());
+        let state = if admission.is_some() {
+            Admission::Deferred
+        } else {
+            Admission::Admitted
+        };
+        let candidates = match self.select.build_selection((&candidates).into(), state) {
+            AccessPath::Scan => Candidates::All,
+            AccessPath::Probe => candidates,
+        };
+        Selection {
+            admission,
+            candidates,
+            values,
+            condition,
+            multiplicity,
+        }
     }
 }
 

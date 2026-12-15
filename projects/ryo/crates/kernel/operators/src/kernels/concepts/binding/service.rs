@@ -8,8 +8,10 @@ use crate::compare::schema::{GlobPatternList, PatternBytes};
 use crate::compare::types::{BoundComparison, BoundPredicate, Function, LiteralText};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep};
-use crate::kernels::concepts::select::interface::SelectServicePort as _;
+use crate::kernels::concepts::select::interface::SelectServicePort;
 use crate::kernels::concepts::select::service as select_kernel;
+use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
+use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort as _;
 use crate::kernels::service::KernelsService;
 use crate::kernels::types::KernelRun;
 use crate::operator_catalog::collections::operators::interface::{
@@ -200,12 +202,14 @@ impl<D, S: Tables, P, R> Debug for KernelRun<'_, D, S, P, R> {
 }
 
 impl<
+    Select: SelectServicePort,
+    Uniqueness: SelectUniquenessServicePort,
     C: CompareServicePort + Clone + Send + Sync,
     I: Instruments,
     Ops: OperatorBindings<Call> + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
     Words: InternServicePort,
-> KernelPrepareServicePort for KernelsService<C, I, Words, Ops, Fns>
+> KernelPrepareServicePort for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 {
     fn prepare(
         &self,

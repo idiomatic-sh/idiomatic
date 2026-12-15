@@ -17,6 +17,8 @@ fn check_step_ready_rejects_unprepared_worker_shape() {
         CompareService::new(FunctionItems::all(), Off),
         ryo_symbols::factory::new(Off),
         Off,
+        crate::kernels::concepts::select::factory::new(Off),
+        crate::kernels::concepts::select_uniqueness::factory::new(Off),
     );
     let prepared_step = kernels
         .prepare(
