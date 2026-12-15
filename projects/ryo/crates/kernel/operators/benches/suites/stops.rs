@@ -131,9 +131,13 @@ impl<
             expected: answer,
         })
     }
-    fn run(work: &mut Self::Prepared) -> Self::Output<'_> {
-        work.worker
-            .stopped(&work.plan, work.node, &mut work.input, &mut work.context)
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.worker.stopped(
+            &state.plan,
+            state.node,
+            &mut state.input,
+            &mut state.context,
+        )
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

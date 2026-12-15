@@ -130,9 +130,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<UnionReplay, _>(&run_dir, bind_worker)?;
     suite.run_corpus_matrix_with::<WorkerWriteReplay, _>(&run_dir, |kit| {
         let (kit, words) = fixtures::bind_words(kit);
-        let tree = builder::empty_tree();
-        let services = fixtures::services(instrumentation::Off, &tree, words.clone());
-        (kit, words, tree, services)
+        (kit, words, run::restore_union::<_>)
     })?;
     suite.run_corpus_matrix_with::<BoundItemReplay<true>, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<BoundItemReplay<false>, _>(&run_dir, bind_scan)?;

@@ -6,7 +6,7 @@ use crate::{
     test_operations,
 };
 use instrumentation::Off;
-use ryo_operators::run::interface::WorkerFrameServicePort as _;
+use ryo_operators::run::interface::WorkerFrameServicePort;
 use ryo_operators::{
     NodeTable, OperatorCall, OperatorCatalog as _, OperatorCatalogService, OperatorName, PlanInput,
 };
@@ -91,7 +91,7 @@ pub(super) fn study(study: &Study) -> io::Result<()> {
         }
         let count = usize::from(table.rows());
         drop(std::hint::black_box(answer));
-        work.worker.ended();
+        WorkerFrameServicePort::ended(&mut work.worker);
         Ok(count)
     };
     let mut work = prepare()?;

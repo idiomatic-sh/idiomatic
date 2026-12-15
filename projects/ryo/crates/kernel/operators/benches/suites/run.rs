@@ -854,6 +854,33 @@ impl<Owner: ?Sized> Counterexample<Owner> for PackedAnswer {
     }
 }
 
+/// Restore the original union before measuring its worker's packing loan.
+pub(crate) fn restore_union<Words>(
+    dictionaries: Words,
+    data: fixtures::Invocation,
+) -> Result<
+    (
+        Work<impl TreeReadServicePort, Words, impl RunServicePort<Store>>,
+        Oracle,
+    ),
+    OperatorFault,
+>
+where
+    Words: InternServicePort,
+{
+    let sources = (0..data.shapes.len()).map(|ordinal| PlanInput::Supplied(ordinal.into()));
+    let work = builder::restore(
+        builder::empty_tree(),
+        dictionaries,
+        &data.call,
+        sources,
+        &data.shapes,
+        data.tables,
+        Off,
+    )?;
+    Ok((work, data.oracle))
+}
+
 /// Derived identity transport of each corpus's recorded union. This measures
 /// the loan with the local collaborator. Adapter costs are measured separately
 /// in the store crate's production packing benchmarks.
@@ -862,9 +889,9 @@ pub(crate) struct WorkerWriteReplay;
 impl<
     Words: InternServicePort,
     Tree: TreeReadServicePort,
-    K: KernelPrepareServicePort,
     D: RunServicePort<Store> + 'static,
-> ReplayCase<RecordingKit, (RecordingKit, Words, Tree, Services<K, D>)> for WorkerWriteReplay
+    Bind: FnOnce(Words, fixtures::Invocation) -> Result<(Work<Tree, Words, D>, Oracle), OperatorFault>,
+> ReplayCase<RecordingKit, (RecordingKit, Words, Bind)> for WorkerWriteReplay
 {
     const OPERATION: OperationId = OperationId::new("worker.pack");
     type Prepared = Transfer<D>;
@@ -873,21 +900,10 @@ impl<
 
     fn prepare(
         capture: &Capture,
-        (kit, dictionaries, tree, services): (RecordingKit, Words, Tree, Services<K, D>),
+        (kit, dictionaries, bind): (RecordingKit, Words, Bind),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let data = fixtures::invocation(capture, false, OperationId::new("union"))?;
-        let sources = (0..data.shapes.len()).map(|ordinal| PlanInput::Supplied(ordinal.into()));
-        let mut prepared = fixtures::restore_bound(
-            (tree, services),
-            dictionaries,
-            &data.call,
-            sources,
-            &data.shapes,
-            data.tables,
-            Off,
-        )
-        .map_err(fixtures::err)?;
-        let expected = data.oracle;
+        let (mut prepared, expected) = bind(dictionaries, data).map_err(fixtures::err)?;
         let NodeTable::Materialized(output) =
             builder::execute(&mut prepared).map_err(fixtures::err)?
         else {
