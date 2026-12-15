@@ -224,7 +224,7 @@ fn build_model_with_symbols(
 crate::reads! {
     SymbolModelItem => WorkspaceMember, manifests((FileId, FileId)) |input, symbols|
     model built: InternedModel = (Some(build_model_with_symbols(input, symbols))) {
-        require built.interned != ryo_relations::NO_SYMBOL;
+        require built.interned != ryo_relations::terms::types::Symbol::NO_SYMBOL;
         row {
             workspace: value(built.workspace),
             package: value(built.package),

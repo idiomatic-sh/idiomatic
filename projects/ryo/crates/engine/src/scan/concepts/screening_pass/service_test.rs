@@ -605,7 +605,7 @@ fn run_word_projection(
     crate::screen::types::NonAsciiBareWord,
     Vec<ryo_symbols::lookup::types::TextId>,
 ) {
-    use ryo_language::{FieldNames, NO_SYMBOL, NameText, SymbolTable as _};
+    use ryo_language::{FieldNames, NameText, Symbol, SymbolTable as _};
 
     let pass = ScreeningPassService::<TestPassEnv<_, _, _>>::new(
         RecordingScreen::default(),
@@ -625,7 +625,7 @@ fn run_word_projection(
                 ByteSlice::from(source.as_slice()),
                 NameText::from(*text),
             ),
-            None => NO_SYMBOL,
+            None => Symbol::NO_SYMBOL,
         })
         .collect();
     let tree = ryo_tree::trees::interface::TreesServicePort::empty(

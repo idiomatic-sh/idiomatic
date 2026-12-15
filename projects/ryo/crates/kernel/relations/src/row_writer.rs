@@ -1,6 +1,6 @@
 //! A typed row sink and its location-aware partial records.
 
-pub mod constants;
+mod constants;
 pub mod interface;
 pub mod service;
 pub mod types;

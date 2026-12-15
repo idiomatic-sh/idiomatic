@@ -16,7 +16,7 @@ pub(crate) const CHILD: NameRef<'static> = wrap_name_ref("child");
 /// Shared catalog spelling `code`.
 pub(crate) const CODE: NameRef<'static> = wrap_name_ref("code");
 /// Shared catalog spelling `context`.
-pub const CONTEXT: NameRef<'static> = wrap_name_ref("context");
+pub(super) const CONTEXT: &str = "context";
 /// Shared catalog spelling `conversion`.
 pub(crate) const CONVERSION: NameRef<'static> = wrap_name_ref("conversion");
 /// Shared catalog spelling `datetime`.
@@ -70,7 +70,7 @@ pub(crate) const NAME: NameRef<'static> = wrap_name_ref("name");
 /// Shared catalog spelling `node`.
 pub(crate) const NODE: NameRef<'static> = wrap_name_ref("node");
 /// Shared catalog spelling `number`.
-pub const NUMBER: NameRef<'static> = wrap_name_ref("number");
+pub(super) const NUMBER: &str = "number";
 /// Shared catalog spelling `occurrence`.
 pub(crate) const OCCURRENCE: NameRef<'static> = wrap_name_ref("occurrence");
 /// Shared catalog spelling `ordinal`.
@@ -84,7 +84,7 @@ pub(crate) const OWNER: NameRef<'static> = wrap_name_ref("owner");
 /// Shared catalog spelling `package`.
 pub(crate) const PACKAGE: NameRef<'static> = wrap_name_ref("package");
 /// Shared catalog spelling `parent`.
-pub const PARENT: NameRef<'static> = wrap_name_ref("parent");
+pub(super) const PARENT: &str = "parent";
 /// Shared catalog spelling `parent-ordinal`.
 pub(crate) const PARENT_ORDINAL: NameRef<'static> = wrap_name_ref("parent-ordinal");
 /// Shared catalog spelling `path`.
@@ -116,7 +116,7 @@ pub(crate) const SINCE_MAJOR: NameRef<'static> = wrap_name_ref("since-major");
 /// Shared catalog spelling `since-minor`.
 pub(crate) const SINCE_MINOR: NameRef<'static> = wrap_name_ref("since-minor");
 /// Shared catalog spelling `source`.
-pub const SOURCE: NameRef<'static> = wrap_name_ref("source");
+pub(super) const SOURCE: &str = "source";
 /// Shared catalog spelling `span`.
 pub(crate) const SPAN: NameRef<'static> = wrap_name_ref("span");
 /// Shared catalog spelling `target`.
@@ -124,9 +124,9 @@ pub(crate) const TARGET: NameRef<'static> = wrap_name_ref("target");
 /// Shared catalog spelling `text`.
 pub(crate) const TEXT: NameRef<'static> = wrap_name_ref("text");
 /// Shared catalog spelling `the file could not be parsed`.
-pub const UNPARSED: NameRef<'static> = wrap_name_ref("the file could not be parsed");
+pub(super) const UNPARSED: &str = "the file could not be parsed";
 /// Shared catalog spelling `the file has syntax errors`.
-pub const SYNTAX_ERRORS: NameRef<'static> = wrap_name_ref("the file has syntax errors");
+pub(super) const SYNTAX_ERRORS: &str = "the file has syntax errors";
 /// Shared catalog spelling `value`.
 pub(crate) const VALUE: NameRef<'static> = wrap_name_ref("value");
 /// Shared catalog spelling `width-mode`.

@@ -20,7 +20,7 @@ use crate::domain::tokens::constants::{BLOCK_COMMENT_CLOSE, BLOCK_COMMENT_OPEN, 
 use crate::domain::tokens::types::Token;
 use ryo_language::Integer;
 
-use ryo_language::{Flag, NO_SYMBOL, NameText, Position, Symbol, UnknownReason};
+use ryo_language::{Flag, NameText, Position, Symbol, UnknownReason};
 
 /// The node an expression is a selection or an instantiation of: its operand.
 fn operand(tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
@@ -159,15 +159,17 @@ impl<
         loop {
             match kind(tree, current) {
                 Kind::Node(Node::Ident) => {
-                    return self.name_of(tree, symbols, current).unwrap_or(NO_SYMBOL);
+                    return self
+                        .name_of(tree, symbols, current)
+                        .unwrap_or(Symbol::NO_SYMBOL);
                 }
                 Kind::Node(Node::ParenExpr | Node::StarExpr) => {}
                 Kind::Node(Node::UnaryExpr) if token(tree, current, Token::And).is_some() => {}
-                Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => return NO_SYMBOL,
+                Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => return Symbol::NO_SYMBOL,
             }
             match nodes(tree, current).next() {
                 Some(inner) => current = inner,
-                None => return NO_SYMBOL,
+                None => return Symbol::NO_SYMBOL,
             }
         }
     }

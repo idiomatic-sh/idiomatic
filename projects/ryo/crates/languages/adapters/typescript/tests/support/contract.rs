@@ -93,7 +93,7 @@ pub(crate) fn decoded_collected_with_bytes(
                 && let Some(&first_word) = raw.first()
                 && let Value::File(file_id) =
                     CellsService.decode(CellKind::File, CellWord::from(first_word))
-                && file_id != NO_FILE
+                && file_id != FileId::NO_FILE
                 && let Ok(idx) = usize::try_from(u32::from(file_id))
                 && let Some(bytes) = file_bytes.get(idx)
             {
@@ -169,8 +169,8 @@ pub(crate) fn record_spelled_kinds(
 ) {
     let total = usize::from(ryo_language::FileSummary::from(tree).elements);
     for raw in 0..total {
-        let sym = words.get(raw).copied().unwrap_or(NO_SYMBOL);
-        if sym == NO_SYMBOL {
+        let sym = words.get(raw).copied().unwrap_or(Symbol::NO_SYMBOL);
+        if sym == Symbol::NO_SYMBOL {
             continue;
         }
         let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));

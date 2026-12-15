@@ -692,7 +692,10 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
             .visit(visit, &mut Symbols::default(), &mut |file, _| {
                 visited = true;
                 assert_eq!(file.words.len(), 1);
-                assert_eq!(file.words.first() != Some(&crate::NO_SYMBOL), carries);
+                assert_eq!(
+                    file.words.first() != Some(&crate::Symbol::NO_SYMBOL),
+                    carries
+                );
                 let fixed =
                     dictionaries.intern(file.fact_words, TextBytes::from(expected.as_slice()));
                 assert_eq!(

@@ -33,3 +33,8 @@ impl<I: Instruments> ReportDelivery for RowWriterService<I> {
             });
     }
 }
+
+impl ReportText<'static> {
+    /// A missing source location.
+    pub const UNLOCATED: Self = super::types::wrap_report_text(super::constants::UNLOCATED);
+}

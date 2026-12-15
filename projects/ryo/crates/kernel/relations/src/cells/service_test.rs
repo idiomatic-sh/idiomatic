@@ -1,8 +1,10 @@
 //! Cells regression cases.
 use crate::{
-    CROSS_PLACE, CellsService,
-    cells::interface::Cells as _,
-    cells::types::{Flag, Name, Value},
+    CellsService,
+    cells::{
+        interface::Cells as _,
+        types::{Flag, Name, PlaceNumber, Value},
+    },
 };
 use ryo_table::table::types::{ByteSpan, CellKind};
 
@@ -38,7 +40,7 @@ fn a_cross_file_name_is_equal_ordered_and_hashed_by_its_hash() {
         place: 17_u32.into(),
     };
     let derived = Name {
-        place: CROSS_PLACE,
+        place: PlaceNumber::CROSS_PLACE,
         ..name
     };
     assert_eq!(name, derived);
@@ -76,34 +78,33 @@ fn a_cross_file_name_is_equal_ordered_and_hashed_by_its_hash() {
 #[test]
 fn node_halves_and_reserved_locations_preserve_their_stored_meaning() {
     use super::service::{file_id_from_le_bytes, integer_from_le_bytes};
-    use crate::{
-        CROSS_FILE, DIAGNOSTIC_BASE, NO_FILE,
-        cells::types::{Locatedness, NamePlace, Origin},
-    };
+    use crate::cells::types::{FileId, Locatedness, NamePlace, NodeId, Origin, WorkerNumber};
     let file = file_id_from_le_bytes(42_u32.to_le_bytes());
     let position = 17_u32.into();
     let node = CellsService.node_id(file, position);
     assert_eq!(CellsService.node_file(node), file);
     assert_eq!(CellsService.node_position(node), position);
     let diagnostic = CellsService.diagnostic_id(file, 3_u32.into());
+    assert_eq!(u32::from(NodeId::DIAGNOSTIC_BASE), 0x8000_0000);
+    assert_eq!(u32::from(PlaceNumber::CROSS_PLACE), 0x8000_0000);
     assert_eq!(
         u32::from(CellsService.node_position(diagnostic)),
-        u32::from(DIAGNOSTIC_BASE) + 3
+        u32::from(NodeId::DIAGNOSTIC_BASE) + 3
     );
     assert_eq!(
         i64::from(integer_from_le_bytes((-42_i64).to_le_bytes())),
         -42
     );
-    assert_eq!(u32::from(NO_FILE), u32::MAX);
-    assert_eq!(u32::from(CROSS_FILE), u32::MAX);
+    assert_eq!(u32::from(FileId::NO_FILE), u32::MAX);
+    assert_eq!(u32::from(WorkerNumber::CROSS_FILE), u32::MAX);
     let located = NamePlace {
-        origin: Origin::Derived(CROSS_FILE),
+        origin: Origin::Derived(WorkerNumber::CROSS_FILE),
         file,
         start: 2_u32.into(),
         end: 5_u32.into(),
     };
     assert_eq!(located.file, file);
-    assert_eq!(located.origin, Origin::Derived(CROSS_FILE));
+    assert_eq!(located.origin, Origin::Derived(WorkerNumber::CROSS_FILE));
     assert_eq!(
         CellsService.location(ByteSpan {
             start: located.start,

@@ -338,7 +338,7 @@ impl<
                     expression: self.nodes.node_cell(syntax, at),
                     passes: NameFactsService
                         .passed(expression)
-                        .map_or(ryo_language::NO_SYMBOL, |name| {
+                        .map_or(ryo_language::Symbol::NO_SYMBOL, |name| {
                             self.spelling.word(words, name)
                         }),
                     file: syntax.file,

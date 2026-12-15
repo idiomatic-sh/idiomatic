@@ -20,14 +20,15 @@ use ryo_language::{FileRelation, FileRows, NamedRequest};
 use ryo_operators::FileBuffers;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_relations::{
-    DIAGNOSTIC_BASE,
-    catalog::interface::Catalog,
-    catalog::interface::RelationsItem as _,
-    catalog::types::{
-        Expansions, FactForm, FilesystemExecutable, FilesystemFile, FilesystemLine,
-        FilesystemLineCount, FilesystemReadFailure, NameRef, NodeExtent, Relation, RowScope,
-        TreeReading,
+    catalog::{
+        interface::{Catalog, RelationsItem as _},
+        types::{
+            Expansions, FactForm, FilesystemExecutable, FilesystemFile, FilesystemLine,
+            FilesystemLineCount, FilesystemReadFailure, NameRef, NodeExtent, Relation, RowScope,
+            TreeReading,
+        },
     },
+    cells::types::NodeId,
     description::types::RelationName,
     row_writer::types::Missing,
 };
@@ -267,7 +268,7 @@ where
     let home = u64::from(u32::from(bounds.home));
     let elem_limit = u64::try_from(usize::from(bounds.elements)).unwrap_or(u64::MAX);
     let byte_limit = u64::try_from(usize::from(bounds.bytes)).unwrap_or(u64::MAX);
-    let diag_base = u64::from(u32::from(DIAGNOSTIC_BASE));
+    let diag_base = u64::from(u32::from(NodeId::DIAGNOSTIC_BASE));
     let absent_span = (u64::from(u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.start))
         << 32_u32)
         | u64::from(u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.end));

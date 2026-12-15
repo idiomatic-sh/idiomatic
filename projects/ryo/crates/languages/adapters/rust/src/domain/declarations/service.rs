@@ -242,10 +242,10 @@ fn number(
     // All slots written above are ASCII digits. Never intern an empty field name
     // if an invalid range or encoding is produced.
     let Some(written) = digits.get(digits.len() - used..) else {
-        return ryo_language::NO_SYMBOL;
+        return ryo_language::Symbol::NO_SYMBOL;
     };
     let Ok(text) = std::str::from_utf8(written) else {
-        return ryo_language::NO_SYMBOL;
+        return ryo_language::Symbol::NO_SYMBOL;
     };
     ryo_language::SymbolTable::intern_derived(
         &ryo_language::SymbolTableService,
@@ -426,7 +426,7 @@ impl<
                 let first = parts.next()?;
                 parts.next().is_none().then_some(first)
             })
-            .unwrap_or(ryo_language::NO_SYMBOL);
+            .unwrap_or(ryo_language::Symbol::NO_SYMBOL);
         Some(Implementation {
             contract: before,
             target,

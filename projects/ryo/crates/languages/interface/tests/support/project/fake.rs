@@ -329,7 +329,7 @@ macro_rules! sink_impls {
             }
             fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
                 self.partial_files.push((
-                    ryo_language::NO_FILE,
+                    FileId::NO_FILE,
                     <&str>::from(report).to_owned(),
                     missing,
                 ));

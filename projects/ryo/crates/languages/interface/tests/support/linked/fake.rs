@@ -5,10 +5,10 @@ use ryo_language::author::service::AuthorService;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, DependencyKind, DependencyOrigin, FileId, FilePath, Flag,
-    ManifestName, ManifestReader, NO_FILE, NO_SYMBOL, NameText, ObservedEntries, Optionality,
-    PackageDependency, PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest, Refused,
-    Relation, Resolved, RowWriter, Rows, SourcePath, Support, SymbolTable as _, Symbols,
-    ToolMessage, WorkspaceMember, WorkspaceMemberRow, absent, reads_manifests,
+    ManifestName, ManifestReader, NameText, ObservedEntries, Optionality, PackageDependency,
+    PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest, Refused, Relation, Resolved,
+    RowWriter, Rows, SourcePath, Support, Symbol, SymbolTable as _, Symbols, ToolMessage,
+    WorkspaceMember, WorkspaceMemberRow, absent, reads_manifests,
 };
 
 /// Manifest basenames recognized across the four corpora.
@@ -74,21 +74,21 @@ ryo_language::reads! {
             );
             row {
                 source: value(dep.source),
-                target: value(NO_FILE),
+                target: value(FileId::NO_FILE),
                 binding: value(dep_sym),
                 package: value(dep_sym),
                 kind: value(DependencyKind::Normal),
-                condition: value(NO_SYMBOL),
+                condition: value(Symbol::NO_SYMBOL),
                 optional: value(Optionality::Required),
                 origin: value(DependencyOrigin::Registry),
-                requirement: value(NO_SYMBOL),
+                requirement: value(Symbol::NO_SYMBOL),
                 exact: value(Flag::Lowered),
-                branch: value(NO_SYMBOL),
-                tag: value(NO_SYMBOL),
-                revision: value(NO_SYMBOL),
-                interpreter: value(NO_SYMBOL),
-                catalog: value(NO_SYMBOL),
-                replacement: value(NO_SYMBOL),
+                branch: value(Symbol::NO_SYMBOL),
+                tag: value(Symbol::NO_SYMBOL),
+                revision: value(Symbol::NO_SYMBOL),
+                interpreter: value(Symbol::NO_SYMBOL),
+                catalog: value(Symbol::NO_SYMBOL),
+                replacement: value(Symbol::NO_SYMBOL),
             }
         }
     }

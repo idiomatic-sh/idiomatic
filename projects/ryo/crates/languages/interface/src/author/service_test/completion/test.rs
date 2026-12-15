@@ -14,7 +14,7 @@ use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::SymbolTableService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, Bytes};
-use ryo_relations::{NO_SYMBOL, cells::types::FileId};
+use ryo_relations::{cells::types::FileId, terms::types::Symbol};
 use ryo_table::table::types::{NameText, Offset, Position};
 use ryo_tree::tree_read::types::{FieldCode, KindBits};
 
@@ -84,12 +84,12 @@ fn a_named_kind_is_found_by_its_number() {
         names
             .get(2_usize)
             .copied()
-            .is_some_and(|sym| sym != NO_SYMBOL),
+            .is_some_and(|sym| sym != Symbol::NO_SYMBOL),
         "kind 2 receives a valid symbol"
     );
     assert_eq!(
         names.get(1_usize).copied(),
-        Some(NO_SYMBOL),
+        Some(Symbol::NO_SYMBOL),
         "unnamed kind 1 stays NO_SYMBOL"
     );
     assert_eq!(

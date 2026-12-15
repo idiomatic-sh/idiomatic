@@ -821,15 +821,15 @@ fn verify_python_declared_columns(
     columns: &[ryo_language::DeclaredColumn],
 ) -> usize {
     use ryo_language::{
-        Catalog as _, CatalogService, ColumnNumber, ColumnSet, Demand, FactAnswer, NO_SYMBOL,
-        NameText, Spelling, SymbolTable as _, SymbolTableService, SymbolText, TextId, TextLookup,
+        Catalog as _, CatalogService, ColumnNumber, ColumnSet, Demand, FactAnswer, NameText,
+        Spelling, Symbol, SymbolTable as _, SymbolTableService, SymbolText, TextId, TextLookup,
         WordForm,
     };
     use std::collections::HashSet;
 
     let mut token_words: HashSet<String> = HashSet::new();
     for &sym in file.words {
-        if sym != NO_SYMBOL
+        if sym != Symbol::NO_SYMBOL
             && let SymbolText::Text(name) = SymbolTableService.text_of(syms, src_bytes, sym)
         {
             let _inserted = token_words.insert(<&str>::from(name).to_owned());

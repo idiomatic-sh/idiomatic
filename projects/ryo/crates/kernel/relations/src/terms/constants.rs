@@ -45,5 +45,3 @@ pub(crate) const NOT_YET_READ: NameText<'static> = NameText("not-yet-read");
 
 /// The text of the reason `NoManifests`.
 pub(crate) const NO_MANIFESTS: NameText<'static> = NameText("no-manifests");
-/// The absence of a file symbol.
-pub const NO_SYMBOL: crate::terms::types::Symbol = super::types::wrap_symbol(u32::MAX);

@@ -6,9 +6,8 @@ use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::{SymbolTableService, intern};
 use crate::author::concepts::symbol_table::types::{PlaceLookup, SymbolText, Symbols};
 use crate::author::types::{ByteSlice, Bytes};
-use ryo_relations::{
-    CROSS_FILE, CROSS_PLACE,
-    cells::types::{FileId, Name, NamePlace, Origin, PlaceNumber, TextHash, WorkerNumber},
+use ryo_relations::cells::types::{
+    FileId, Name, NamePlace, Origin, PlaceNumber, TextHash, WorkerNumber,
 };
 use ryo_table::table::types::{Count, NameText, Offset};
 
@@ -36,7 +35,7 @@ fn check_local_pair(
         let start = usize::try_from(u32::from(place.start)).ok()?;
         let end = usize::try_from(u32::from(place.end)).ok()?;
         let bytes = match place.origin {
-            Origin::Derived(worker) if worker == CROSS_FILE => {
+            Origin::Derived(worker) if worker == WorkerNumber::CROSS_FILE => {
                 <&[u8]>::from(NamesService.derived_of(across).as_slice())
             }
             Origin::Derived(_) | Origin::Source => <&[u8]>::from(arena.as_slice()),
@@ -199,7 +198,7 @@ fn local_spelling_collision_cases_and_cross_place_resolution() {
     };
     let cross_bee = Name {
         hash,
-        place: PlaceNumber::from(u32::from(CROSS_PLACE) | u32::from(derived_bee)),
+        place: PlaceNumber::from(u32::from(PlaceNumber::CROSS_PLACE) | u32::from(derived_bee)),
     };
 
     assert_eq!(

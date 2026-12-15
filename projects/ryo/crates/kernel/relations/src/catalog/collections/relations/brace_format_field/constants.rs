@@ -20,7 +20,7 @@ pub(crate) const fn column_name(
     match column {
         BraceFormatFieldColumn::Id => constants::ID,
         BraceFormatFieldColumn::Ordinal => constants::ORDINAL,
-        BraceFormatFieldColumn::Context => constants::CONTEXT,
+        BraceFormatFieldColumn::Context => NameRef::CONTEXT,
         BraceFormatFieldColumn::ParentOrdinal => constants::PARENT_ORDINAL,
         BraceFormatFieldColumn::SelectorKind => wrap_name_ref("selector-kind"),
         BraceFormatFieldColumn::SelectorIndex => wrap_name_ref("selector-index"),

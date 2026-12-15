@@ -14,7 +14,7 @@ use super::tables_fake::{Collect, ColumnSink};
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Catalog as _, CatalogService, Coverage, FieldRequest,
     FileColumns, FileId, FilePath, GivenProjectInventory, Integer, LanguageNaming, ManifestFile,
-    ManifestText, NO_SYMBOL, NameText, NoteRequest, ObservedEntries, Position, ProjectRequest,
+    ManifestText, NameText, NoteRequest, ObservedEntries, Position, ProjectRequest,
     ProjectSearchScope, Recognition, Relation, Repository, RootPath, SourcePath, Symbol,
     SymbolTable as _, SymbolTableService, SymbolText, Symbols, VisitRequest, WalkRequest,
     WordRequest,
@@ -80,8 +80,8 @@ fn project_tree_relation(view: &TreeView<'_>, which: NativeTreeRelation) -> Vec<
                 .get(kind_idx)
                 .map_or("", |name| <&str>::from(*name))
                 .to_owned();
-            let sym = view.words.get(raw).copied().unwrap_or(NO_SYMBOL);
-            let text = if sym == NO_SYMBOL {
+            let sym = view.words.get(raw).copied().unwrap_or(Symbol::NO_SYMBOL);
+            let text = if sym == Symbol::NO_SYMBOL {
                 String::new()
             } else {
                 match SymbolTableService.text_of(view.symbols, ByteSlice::from(view.source), sym) {

@@ -1,7 +1,6 @@
 //! Encode and decode the typed table cells.
 
 use super::types::{FileBytes, IntegerBytes};
-use crate::cells::constants::DIAGNOSTIC_BASE;
 use crate::cells::interface::Cells;
 use crate::cells::types::{FileId, Flag, Integer, Locatedness, NodeId, Value};
 
@@ -52,7 +51,7 @@ impl Cells for CellsService {
     fn diagnostic_id(&self, file: FileId, ordinal: ChildOrdinal) -> NodeId {
         self.node_id(
             file,
-            Position::from(u32::from(DIAGNOSTIC_BASE) + u32::from(ordinal)),
+            Position::from(u32::from(NodeId::DIAGNOSTIC_BASE) + u32::from(ordinal)),
         )
     }
     fn location(&self, span: ByteSpan) -> Locatedness {
@@ -192,4 +191,24 @@ impl<C: Cells> super::interface::EncodeRow for C {
     {
         R::words(row)
     }
+}
+
+impl NodeId {
+    /// First diagnostic ordinal.
+    pub const DIAGNOSTIC_BASE: ChildOrdinal = ChildOrdinal(0x8000_0000_u32);
+}
+
+impl super::types::PlaceNumber {
+    /// High bit of the place of a derived name.
+    pub const CROSS_PLACE: Self = super::types::wrap_place_number(1 << 31);
+}
+
+impl super::types::WorkerNumber {
+    /// Project worker that owns derived names.
+    pub const CROSS_FILE: Self = super::types::wrap_worker_number(u32::MAX);
+}
+
+impl FileId {
+    /// The missing file identifier.
+    pub const NO_FILE: Self = super::types::wrap_file_id(u32::MAX);
 }

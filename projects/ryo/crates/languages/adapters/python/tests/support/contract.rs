@@ -70,8 +70,8 @@ pub(crate) fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>)
                 .get(kind_idx)
                 .map_or("", |name| <&str>::from(*name))
                 .to_owned();
-            let sym = view.words.get(raw).copied().unwrap_or(NO_SYMBOL);
-            let word_text = if sym == NO_SYMBOL {
+            let sym = view.words.get(raw).copied().unwrap_or(Symbol::NO_SYMBOL);
+            let word_text = if sym == Symbol::NO_SYMBOL {
                 String::new()
             } else {
                 match SymbolTableService.text_of(view.symbols, ByteSlice::from(view.source), sym) {

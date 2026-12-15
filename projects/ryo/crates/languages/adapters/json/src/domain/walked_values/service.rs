@@ -12,8 +12,7 @@ use crate::domain::syntax::constants::{
 use crate::domain::syntax::types::{Keyness, Kind, Valueness};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    Dictionary, Flag, FloatBits, FloatBuffer, Integer, MappingKind, NO_SYMBOL, Position, Symbol,
-    ValueKind,
+    Dictionary, Flag, FloatBits, FloatBuffer, Integer, MappingKind, Position, Symbol, ValueKind,
 };
 
 /// Interprets JSON values and builds container ordinals on demand.
@@ -153,9 +152,11 @@ where
         if self.view.kind(syntax, at) == Kind::Token(Token::String) {
             self.view
                 .decoded(syntax, at)
-                .map_or(NO_SYMBOL, |text| self.view.word(words, ElementText(text.0)))
+                .map_or(Symbol::NO_SYMBOL, |text| {
+                    self.view.word(words, ElementText(text.0))
+                })
         } else {
-            NO_SYMBOL
+            Symbol::NO_SYMBOL
         }
     }
 
@@ -180,10 +181,10 @@ where
 
     fn float(&self, syntax: &JsonSyntax<'_>, words: &mut Dictionary, at: Position) -> Symbol {
         if self.value_kind(syntax, at) != Some(ValueKind::Float) {
-            return NO_SYMBOL;
+            return Symbol::NO_SYMBOL;
         }
         let Ok(number) = self.view.written(syntax, at).0.parse::<f64>() else {
-            return NO_SYMBOL;
+            return Symbol::NO_SYMBOL;
         };
         let bits = FloatBits::from_le_bytes(number.to_bits().to_le_bytes());
         let mut buffer = FloatBuffer::default();

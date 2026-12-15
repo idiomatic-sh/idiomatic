@@ -25,7 +25,7 @@ pub(crate) const fn column_name(
         BindingResolutionColumn::Lexical => constants::LEXICAL,
         BindingResolutionColumn::Depth => constants::DEPTH,
         BindingResolutionColumn::Ordinal => constants::ORDINAL,
-        BindingResolutionColumn::Context => constants::CONTEXT,
+        BindingResolutionColumn::Context => NameRef::CONTEXT,
         BindingResolutionColumn::File => constants::FILE,
         BindingResolutionColumn::Span => constants::SPAN,
     }

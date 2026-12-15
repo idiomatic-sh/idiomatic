@@ -238,3 +238,18 @@ where
         self.terms.clone()
     }
 }
+
+impl NameRef<'static> {
+    /// Shared catalog spelling `context`.
+    pub const CONTEXT: Self = Self(super::constants::CONTEXT);
+    /// Shared catalog spelling `number`.
+    pub const NUMBER: Self = Self(super::constants::NUMBER);
+    /// Shared catalog spelling `parent`.
+    pub const PARENT: Self = Self(super::constants::PARENT);
+    /// Shared catalog spelling `source`.
+    pub const SOURCE: Self = Self(super::constants::SOURCE);
+    /// Shared catalog spelling `the file could not be parsed`.
+    pub const UNPARSED: Self = Self(super::constants::UNPARSED);
+    /// Shared catalog spelling `the file has syntax errors`.
+    pub const SYNTAX_ERRORS: Self = Self(super::constants::SYNTAX_ERRORS);
+}

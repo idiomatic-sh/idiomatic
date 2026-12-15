@@ -18,7 +18,7 @@ pub(crate) const fn column_name(
     column: <<Declaration as RelationDeclaration>::Item as RelationsItem>::Column,
 ) -> NameRef<'static> {
     match column {
-        TokenLinkColumn::Source => constants::SOURCE,
+        TokenLinkColumn::Source => NameRef::SOURCE,
         TokenLinkColumn::Target => constants::TARGET,
         TokenLinkColumn::LinkKind => wrap_name_ref("link-kind"),
         TokenLinkColumn::File => constants::FILE,

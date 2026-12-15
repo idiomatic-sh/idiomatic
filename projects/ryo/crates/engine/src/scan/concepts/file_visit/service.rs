@@ -913,7 +913,9 @@ where
         let mut reserved = self.hosts.table.reserved_words(absent_cell);
         self.hosts.table.reserve(
             &mut reserved,
-            CellWord::from(u64::from(u32::from(ryo_relations::NO_SYMBOL))),
+            CellWord::from(u64::from(u32::from(
+                ryo_relations::terms::types::Symbol::NO_SYMBOL,
+            ))),
             absent_cell,
         );
         for declared in self.terms.declared_terms() {

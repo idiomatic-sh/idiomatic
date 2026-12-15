@@ -6,10 +6,10 @@ use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CellWord, Cells as _, CellsService,
     ColumnNumber, ColumnSet, Coverage, Demand, Dictionary, Expansions, FactAnswer, FieldRequest,
     FileColumns, FileId, FileRelation, FileRows, Flag, Instruments, LanguageNaming,
-    MeasurementCount, NO_FILE, NO_SYMBOL, NamedRequest, NoteRequest, OutcomeName, PointName,
-    Position, Recognition, Relation, SourcePath, Symbol, SymbolTable as _, SymbolTableService,
-    Symbols, TableFill, Terms as _, TermsService, TextCarriage, TextId, UnknownName, Value,
-    VisitRequest, WalkEngine, WalkRequest, WordRequest,
+    MeasurementCount, NamedRequest, NoteRequest, OutcomeName, PointName, Position, Recognition,
+    Relation, SourcePath, Symbol, SymbolTable as _, SymbolTableService, Symbols, TableFill,
+    Terms as _, TermsService, TextCarriage, TextId, UnknownName, Value, VisitRequest, WalkEngine,
+    WalkRequest, WordRequest,
 };
 
 use super::table_fill::ColumnSink;
@@ -163,7 +163,7 @@ fn decode_cell(
     match CellsService.decode(kind, bits) {
         Value::Node(node) => Want::Node(u32::from(CellsService.node_position(node))),
         Value::Symbol(symbol) => decode_dict_symbol(symbol, words, terms, unknowns),
-        Value::File(file) if file == NO_FILE => Want::File(String::new()),
+        Value::File(file) if file == FileId::NO_FILE => Want::File(String::new()),
         Value::File(_) => Want::File(shown.to_owned()),
         Value::Span(span) => {
             if span.start == ryo_language::ByteSpan::NO_SPAN.start
@@ -531,7 +531,7 @@ fn tree_and_child_rows(
             .file_words
             .get(at)
             .copied()
-            .filter(|&sym| sym != NO_SYMBOL)
+            .filter(|&sym| sym != Symbol::NO_SYMBOL)
             .and_then(|sym| {
                 match SymbolTableService.text_of(ctx.symbols, ByteSlice::from(ctx.source), sym) {
                     ryo_language::SymbolText::Text(text) => Some(<&str>::from(text).to_owned()),
@@ -615,7 +615,7 @@ fn adapter_digests(
     let mut spelled = Vec::new();
     for at in 0..count {
         if let Some(&sym) = file_words.get(at)
-            && sym != NO_SYMBOL
+            && sym != Symbol::NO_SYMBOL
             && let ryo_language::SymbolText::Text(text) =
                 SymbolTableService.text_of(symbols, ByteSlice::from(source), sym)
         {
@@ -705,7 +705,11 @@ fn check_spelled_coverage(walk: &dyn WalkEngine, samples: &[Sample], exemptions_
                     .iter()
                     .enumerate()
                 {
-                    if file.words.get(at).is_some_and(|&word| word != NO_SYMBOL) {
+                    if file
+                        .words
+                        .get(at)
+                        .is_some_and(|&word| word != Symbol::NO_SYMBOL)
+                    {
                         let _inserted: bool = seen_text.insert(name_of(u16::from(code)));
                     }
                 }

@@ -289,7 +289,7 @@ impl<P: PackagesServicePort, I: ryo_language::Instruments> DependenciesServicePo
                     source: self.packages.file_of(files, &dependency.source)?,
                     target: match &dependency.target {
                         Some(target) => self.packages.file_of(files, target)?,
-                        None => ryo_language::NO_FILE,
+                        None => ryo_language::FileId::NO_FILE,
                     },
                     dependency,
                 })

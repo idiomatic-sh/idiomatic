@@ -10,7 +10,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Kind, kind_name};
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{Integer, NO_SYMBOL};
+use ryo_language::Integer;
 use ryo_language::{NameText, Symbol};
 
 /// Reads patterns with the dependencies selected for this worker.
@@ -77,7 +77,7 @@ where
                         .syntax
                         .derived(&mut words, NameText::from(fact.flags.0.as_str())),
                     outcome: self.syntax.derived(&mut words, NameText::from(outcome)),
-                    error: fact.refusal.as_ref().map_or(NO_SYMBOL, |message| {
+                    error: fact.refusal.as_ref().map_or(Symbol::NO_SYMBOL, |message| {
                         self.syntax
                             .derived(&mut words, NameText::from(message.0.as_str()))
                     }),

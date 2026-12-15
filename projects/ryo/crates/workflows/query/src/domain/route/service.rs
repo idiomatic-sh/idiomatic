@@ -8,7 +8,7 @@ use crate::domain::admit::types::{HostCell, HostRelation};
 use ryo_engine::{FileRefusal, HostTables};
 use ryo_language::{FilePath, ToolMessage};
 use ryo_operators::HostedNumber;
-use ryo_relations::{NO_FILE, NO_SYMBOL, cells::types::FileId, description::types::HostKind};
+use ryo_relations::{cells::types::FileId, description::types::HostKind, terms::types::Symbol};
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::{
     schema::Shape,
@@ -143,7 +143,11 @@ impl HostTables for RequestHosts {
             table.rows.iter().map(move |row| {
                 let word = match (row.cells.get(col_idx), col.kind) {
                     (Some(HostCell::File(path)), HostKind::File) => {
-                        let file_id = self.path_index.get(path).copied().unwrap_or(NO_FILE);
+                        let file_id = self
+                            .path_index
+                            .get(path)
+                            .copied()
+                            .unwrap_or(FileId::NO_FILE);
                         CellWord::from(u64::from(u32::from(file_id)))
                     }
                     (Some(HostCell::Number(number)), HostKind::Number) => {
@@ -154,8 +158,8 @@ impl HostTables for RequestHosts {
                             text.as_ref().as_bytes(),
                         ));
                     }
-                    (_, HostKind::File) => CellWord::from(u64::from(u32::from(NO_FILE))),
-                    (_, HostKind::Text) => CellWord::from(u64::from(u32::from(NO_SYMBOL))),
+                    (_, HostKind::File) => CellWord::from(u64::from(u32::from(FileId::NO_FILE))),
+                    (_, HostKind::Text) => CellWord::from(u64::from(u32::from(Symbol::NO_SYMBOL))),
                     (_, HostKind::Number) => CellWord::from(0_u64),
                 };
                 ryo_engine::HostValue::Word(word)

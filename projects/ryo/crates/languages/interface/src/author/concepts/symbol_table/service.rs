@@ -8,10 +8,12 @@ use hashbrown::hash_table::OccupiedEntry;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use rustc_hash::FxHasher;
 use ryo_relations::{
-    CROSS_FILE, CROSS_PLACE, NO_FILE, NO_SYMBOL, TermsService,
-    cells::types::{Name, NamePlace, Origin, TextHash},
-    terms::interface::Terms as _,
-    terms::types::{Symbol, SymbolMeaning},
+    TermsService,
+    cells::types::{FileId, Name, NamePlace, Origin, PlaceNumber, TextHash, WorkerNumber},
+    terms::{
+        interface::Terms as _,
+        types::{Symbol, SymbolMeaning},
+    },
 };
 use ryo_table::table::types::{ByteSpan, Count, NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;
@@ -114,7 +116,7 @@ impl SymbolTable for SymbolTableService {
 
     fn place_of(&self, name: Name, places: &[NamePlace], across: &Symbols) -> PlaceLookup {
         let number = u32::from(name.place);
-        let cross = u32::from(CROSS_PLACE);
+        let cross = u32::from(PlaceNumber::CROSS_PLACE);
         if number & cross != 0_u32 {
             let at = usize::try_from(number & !cross).unwrap_or(usize::MAX);
             let engine = across.engine();
@@ -125,8 +127,8 @@ impl SymbolTable for SymbolTableService {
                 return PlaceLookup::NoCrossFilePlace;
             };
             return PlaceLookup::Found(NamePlace {
-                origin: Origin::Derived(CROSS_FILE),
-                file: NO_FILE,
+                origin: Origin::Derived(WorkerNumber::CROSS_FILE),
+                file: FileId::NO_FILE,
                 start,
                 end,
             });
@@ -165,13 +167,13 @@ impl SymbolTable for SymbolTableService {
             .vocabulary
             .get(at)
             .copied()
-            .filter(|each| *each != NO_SYMBOL)
+            .filter(|each| *each != Symbol::NO_SYMBOL)
         {
             return known;
         }
         let made = derive(engine, source, text);
         if engine.vocabulary.len() <= at {
-            engine.vocabulary.resize(at + 1_usize, NO_SYMBOL);
+            engine.vocabulary.resize(at + 1_usize, Symbol::NO_SYMBOL);
         }
         if let Some(slot) = engine.vocabulary.get_mut(at) {
             *slot = made;
@@ -245,9 +247,7 @@ pub(crate) fn name_made_across(symbols: &Symbols, symbol: Symbol) -> Option<Name
     }
     Some(Name {
         hash: hash_of_symbol(engine, symbol)?,
-        place: ryo_relations::cells::types::PlaceNumber::from(
-            u32::from(CROSS_PLACE) | u32::from(symbol),
-        ),
+        place: PlaceNumber::from(u32::from(PlaceNumber::CROSS_PLACE) | u32::from(symbol)),
     })
 }
 
@@ -313,7 +313,7 @@ pub(crate) fn intern(
     let start_index = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
     let end_index = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
     let Some(bytes) = <&[u8]>::from(source).get(start_index..end_index) else {
-        return NO_SYMBOL;
+        return Symbol::NO_SYMBOL;
     };
     let text = ByteSlice::from(bytes);
     let hash = hash_of(text);
@@ -383,7 +383,7 @@ impl<S: SymbolTable, I: Instruments> TokenWordsServicePort for TokenWordsService
         words.clear();
         words.reserve(spellings.len());
         for spelling in spellings {
-            words.push(spelling.map_or(NO_SYMBOL, |text| {
+            words.push(spelling.map_or(Symbol::NO_SYMBOL, |text| {
                 self.table.intern_derived(symbols, source, text)
             }));
         }

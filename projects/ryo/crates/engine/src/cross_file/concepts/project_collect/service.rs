@@ -32,13 +32,15 @@ use ryo_language::{
     Refused, Repository, SymbolTable, SymbolText, Symbols,
 };
 use ryo_relations::{
-    NO_FILE, NO_SYMBOL,
-    catalog::interface::Catalog,
-    catalog::interface::RelationsItem as _,
-    catalog::types::Relation,
+    catalog::{
+        interface::{Catalog, RelationsItem as _},
+        types::Relation,
+    },
     cells::types::FileId,
-    row_writer::interface::Rows,
-    row_writer::types::{Missing, ReportText},
+    row_writer::{
+        interface::Rows,
+        types::{Missing, ReportText},
+    },
     terms::types::Symbol,
 };
 use ryo_symbols::{
@@ -312,7 +314,7 @@ where
             return CellWord::from(NULL_WORD);
         };
         let sym = Symbol::from(sym_u32);
-        if sym == NO_SYMBOL {
+        if sym == Symbol::NO_SYMBOL {
             return CellWord::from(NULL_WORD);
         }
         match self.symbols.text_of(symbols, ByteSlice::default(), sym) {
@@ -344,7 +346,7 @@ where
         W: TableFill,
     {
         let at_u64 = u64::from(u32::from(target.inventory_at));
-        let no_file_raw = u64::from(u32::from(NO_FILE));
+        let no_file_raw = u64::from(u32::from(FileId::NO_FILE));
         let target_raw = u64::from(u32::from(target.target_file));
         let mut staged_cols: Vec<Vec<Vec<u64>>> = target
             .visit_rels
@@ -588,7 +590,7 @@ where
     where
         S: Tables,
     {
-        let no_file_raw = u64::from(u32::from(NO_FILE));
+        let no_file_raw = u64::from(u32::from(FileId::NO_FILE));
         let mut word_offset = 0_usize;
         let mut cells = Vec::new();
         for staged in collector.rows {

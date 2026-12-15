@@ -122,10 +122,7 @@ fn every_reason_has_a_name_of_its_own() {
 #[test]
 fn declared_terms_and_reserved_reasons_retain_their_wire_spellings() {
     use super::types::{ReasonName, Symbol, UnknownReason};
-    use crate::{
-        NO_SYMBOL,
-        terms::types::{DeclaredTerm, UnknownName},
-    };
+    use crate::terms::types::{DeclaredTerm, UnknownName};
     let symbol = Symbol(0xffff_0000_u32);
     assert_eq!(
         TermsService.declared_terms().next(),
@@ -143,7 +140,7 @@ fn declared_terms_and_reserved_reasons_retain_their_wire_spellings() {
         u32::from(TermsService.unknown_symbol(reason.reason)),
         0xffff_0503
     );
-    assert_eq!(u32::from(NO_SYMBOL), u32::MAX);
+    assert_eq!(u32::from(Symbol::NO_SYMBOL), u32::MAX);
 }
 
 #[test]

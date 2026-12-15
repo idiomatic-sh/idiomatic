@@ -5,8 +5,8 @@ use super::tables_fake::ColumnSink;
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
     CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Demand, Dictionary,
-    FileColumns, Flag, Instruments, Integer, KindBits, LanguageConnection, MeasurementCount,
-    NO_FILE, NO_SYMBOL, Offset, OutcomeName, PointName, Position, Symbol, Terms as _, TermsService,
+    FileColumns, FileId, Flag, Instruments, Integer, KindBits, LanguageConnection,
+    MeasurementCount, Offset, OutcomeName, PointName, Position, Symbol, Terms as _, TermsService,
     TextCarriage, TextId, UnknownName, Value,
 };
 use std::collections::BTreeSet;
@@ -359,7 +359,7 @@ fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContext<'_>) -> C
         Value::Symbol(symbol) => decode_symbol(symbol, context),
         Value::Name(_) => Cell::Name(String::new()),
         Value::File(file_id) => {
-            if file_id == NO_FILE {
+            if file_id == FileId::NO_FILE {
                 Cell::File(String::new())
             } else {
                 Cell::File(context.shown.to_owned())
@@ -382,7 +382,7 @@ fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContext<'_>) -> C
 
 /// Decodes a `Symbol` into `Cell::Name` or `Cell::Unknown`.
 fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
-    if symbol == NO_SYMBOL {
+    if symbol == Symbol::NO_SYMBOL {
         return Cell::Name(String::new());
     }
     if let Some(term) = TermsService
@@ -442,8 +442,8 @@ pub(crate) fn record_spelled_kinds(
 ) {
     let total = usize::from(ryo_language::FileSummary::from(tree).elements);
     for raw in 0..total {
-        let sym = words.get(raw).copied().unwrap_or(NO_SYMBOL);
-        if sym == NO_SYMBOL {
+        let sym = words.get(raw).copied().unwrap_or(Symbol::NO_SYMBOL);
+        if sym == Symbol::NO_SYMBOL {
             continue;
         }
         let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));

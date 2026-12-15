@@ -1,7 +1,7 @@
 //! Declared words, unknowns and their stable symbols.
 
 pub(crate) mod collections;
-pub mod constants;
+mod constants;
 pub(crate) mod factory;
 pub mod interface;
 pub(crate) mod service;

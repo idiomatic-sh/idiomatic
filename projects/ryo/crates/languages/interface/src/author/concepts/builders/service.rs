@@ -16,7 +16,7 @@ use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::{SymbolTableService, intern};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
-use ryo_relations::{NO_SYMBOL, row_writer::types::ReportText, terms::types::Symbol};
+use ryo_relations::{row_writer::types::ReportText, terms::types::Symbol};
 use ryo_table::table::types::{NameText, Offset, Position};
 use ryo_tree::tree_read::types::{
     ChildOrdinal, DiagnosticMetadata, DiagnosticPhase, Extent, Flags, KindBits, PropertyId,
@@ -130,7 +130,7 @@ impl Builders for BuildersService {
             Flags::from(0_u16),
             start,
             start,
-            NO_SYMBOL,
+            Symbol::NO_SYMBOL,
         );
         engine.elements.inner_mut().engine.open.push(OpenElement {
             position,
@@ -402,7 +402,7 @@ pub(crate) fn enter_implied_node(builder: &mut TableBuilder<'_>, kind: KindBits)
         Flags::IMPLIED,
         ryo_table::table::types::ByteSpan::NO_SPAN.start,
         ryo_table::table::types::ByteSpan::NO_SPAN.end,
-        NO_SYMBOL,
+        Symbol::NO_SYMBOL,
     );
     engine.elements.inner_mut().engine.open.push(OpenElement {
         position,

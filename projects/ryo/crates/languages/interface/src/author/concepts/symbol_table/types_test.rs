@@ -7,8 +7,8 @@ use crate::author::concepts::names::interface::Names as _;
 use crate::author::concepts::names::service::{NamesService, name_of};
 use crate::author::types::{ByteSlice, Bytes};
 use ryo_relations::{
-    CROSS_FILE, CROSS_PLACE, NO_SYMBOL,
     cells::types::{FileId, Name, Origin, PlaceNumber, WorkerNumber},
+    terms::types::Symbol,
 };
 use ryo_table::table::types::{Count, NameText, Offset};
 
@@ -189,7 +189,7 @@ fn cross_file_names_require_derived_storage_and_report_missing_places() {
     );
     let forged = Name {
         hash: hash_of(ByteSlice::from(b"x.A".as_slice())),
-        place: PlaceNumber::from(u32::from(CROSS_PLACE) | u32::from(from_source)),
+        place: PlaceNumber::from(u32::from(PlaceNumber::CROSS_PLACE) | u32::from(from_source)),
     };
     assert_eq!(
         SymbolTableService.place_of(forged, &[], &symbols),
@@ -227,7 +227,7 @@ fn cross_file_names_require_derived_storage_and_report_missing_places() {
     };
     assert_eq!(
         place.origin,
-        Origin::Derived(CROSS_FILE),
+        Origin::Derived(WorkerNumber::CROSS_FILE),
         "cross-file origin"
     );
     let non_utf8 = ByteSlice::from(&[0xff_u8][..]);
@@ -243,7 +243,7 @@ fn cross_file_names_require_derived_storage_and_report_missing_places() {
         "invalid UTF-8 source slice reports NotUtf8"
     );
     assert_eq!(
-        SymbolTableService.text_of(&symbols, source, NO_SYMBOL),
+        SymbolTableService.text_of(&symbols, source, Symbol::NO_SYMBOL),
         SymbolText::NoBytes,
         "NO_SYMBOL reports NoBytes"
     );

@@ -9,7 +9,7 @@ mod tests;
 
 use crate::output::render::interface::CellDisplay;
 use ryo_query::{Cell, NodeFile, RunReport, Slot, Unread};
-use ryo_relations::{UNLOCATED, cells::types::Locatedness};
+use ryo_relations::{cells::types::Locatedness, row_writer::types::ReportText};
 use ryo_table::table::types::RowCount;
 
 use super::RowWriter;
@@ -96,7 +96,7 @@ impl<C: CellDisplay> std::fmt::Display for CellSchema<'_, C> {
                 NodeFile::Unknown => write!(f, "{}", u64::from(node.id)),
             },
             Slot::Value(Cell::Span(span)) if self.cells.location(*span) == Locatedness::Absent => {
-                f.write_str(UNLOCATED.into())
+                f.write_str(ReportText::UNLOCATED.into())
             }
             Slot::Value(Cell::Span(span)) => {
                 write!(f, "{}..{}", u32::from(span.start), u32::from(span.end))

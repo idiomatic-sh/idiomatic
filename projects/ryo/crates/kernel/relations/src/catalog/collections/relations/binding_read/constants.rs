@@ -22,7 +22,7 @@ pub(crate) const fn column_name(
         BindingReadColumn::Name => constants::NAME,
         BindingReadColumn::Scope => constants::SCOPE,
         BindingReadColumn::Phase => constants::PHASE,
-        BindingReadColumn::Context => constants::CONTEXT,
+        BindingReadColumn::Context => NameRef::CONTEXT,
         BindingReadColumn::State => wrap_name_ref("state"),
         BindingReadColumn::SinceMajor => constants::SINCE_MAJOR,
         BindingReadColumn::SinceMinor => constants::SINCE_MINOR,

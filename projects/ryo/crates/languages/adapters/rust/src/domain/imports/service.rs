@@ -197,7 +197,7 @@ impl<I, V: FileViewServicePort, E, C, S, P: ReferencesServicePort, N: ryo_langua
         rooting: Rooting,
         ending: Ending,
     ) -> Option<Imported> {
-        let mut last = prefix.map_or(ryo_language::NO_SYMBOL, |each| each.last);
+        let mut last = prefix.map_or(ryo_language::Symbol::NO_SYMBOL, |each| each.last);
         let from = self.names.begin_name(symbols);
         let mut first = true;
         match (prefix, rooting) {
@@ -259,7 +259,7 @@ impl<I, V: FileViewServicePort, E, C, S, P: ReferencesServicePort, N: ryo_langua
             None
         };
         let path = child(tree, use_tree, Kind::Node(Node::Path));
-        let (mut count, mut only) = (0_i32, ryo_language::NO_SYMBOL);
+        let (mut count, mut only) = (0_i32, ryo_language::Symbol::NO_SYMBOL);
         if let Some(path) = path {
             for segment in self.references.segments(tree, path) {
                 count += 1_i32;

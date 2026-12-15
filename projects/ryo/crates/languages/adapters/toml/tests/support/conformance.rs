@@ -13,9 +13,9 @@ use super::relations::catalog_fixtures;
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     AbsenceCause, ByteSlice, Catalog as _, CatalogService, Coverage, FieldRequest, FileColumns,
-    FileId, Integer, LanguageNaming, NO_SYMBOL, NameText, NoteRequest, Position, Relation,
-    SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, VisitRequest,
-    WalkRequest, WordRequest,
+    FileId, Integer, LanguageNaming, NameText, NoteRequest, Position, Relation, SourcePath, Symbol,
+    SymbolTable as _, SymbolTableService, SymbolText, Symbols, VisitRequest, WalkRequest,
+    WordRequest,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -149,8 +149,8 @@ fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec
                 .get(kind_idx)
                 .map_or("", |name| <&str>::from(*name))
                 .to_owned();
-            let sym = view.words.get(raw).copied().unwrap_or(NO_SYMBOL);
-            let word_text = if sym == NO_SYMBOL {
+            let sym = view.words.get(raw).copied().unwrap_or(Symbol::NO_SYMBOL);
+            let word_text = if sym == Symbol::NO_SYMBOL {
                 String::new()
             } else {
                 match SymbolTableService.text_of(view.symbols, ByteSlice::from(view.source), sym) {

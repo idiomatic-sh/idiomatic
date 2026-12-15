@@ -22,7 +22,7 @@ pub(crate) const fn column_name(
         LookupScopeColumn::Name => constants::NAME,
         LookupScopeColumn::Scope => constants::SCOPE,
         LookupScopeColumn::Depth => constants::DEPTH,
-        LookupScopeColumn::Context => constants::CONTEXT,
+        LookupScopeColumn::Context => NameRef::CONTEXT,
         LookupScopeColumn::File => constants::FILE,
         LookupScopeColumn::Span => constants::SPAN,
     }

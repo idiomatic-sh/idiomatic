@@ -219,7 +219,7 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>) {
     );
     assert_eq!(
         service.said(syntax, &mut words, boolean),
-        ryo_language::NO_SYMBOL
+        ryo_language::Symbol::NO_SYMBOL
     );
     let expected = |spelling: &str| {
         ryo_language::Symbol::from(u32::from(ryo_language::Dictionaries::intern(

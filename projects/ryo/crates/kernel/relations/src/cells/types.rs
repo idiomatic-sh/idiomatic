@@ -134,7 +134,7 @@ pub struct NamePlace {
 }
 
 /// The number of a place in the log a table of names keeps; a name the steps after the files made has the symbol that holds it, with
-/// [`crate::CROSS_PLACE`] set.
+/// [`crate::cells::types::PlaceNumber::CROSS_PLACE`] set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PlaceNumber(u32);
 

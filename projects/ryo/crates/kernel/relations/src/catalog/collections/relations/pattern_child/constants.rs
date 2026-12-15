@@ -18,7 +18,7 @@ pub(crate) const fn column_name(
     column: <<Declaration as RelationDeclaration>::Item as RelationsItem>::Column,
 ) -> NameRef<'static> {
     match column {
-        PatternChildColumn::Parent => constants::PARENT,
+        PatternChildColumn::Parent => NameRef::PARENT,
         PatternChildColumn::Child => constants::CHILD,
         PatternChildColumn::Ordinal => constants::ORDINAL,
         PatternChildColumn::Field => constants::FIELD,

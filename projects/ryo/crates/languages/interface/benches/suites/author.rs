@@ -8,13 +8,13 @@ use ryo_language::author::service::AuthorService;
 use ryo_language::{
     Builders as _, ByteSlice, CellWord, Decoded as _, DecodedText, ElementReads as _, Elements,
     ExpansionId, ExpansionMarks as _, FilesServicePort as _, Flag, FloatBits, FloatBuffer,
-    Flow as _, FlowEdgeKind, FlowStepKind, Keys as _, KindBits, ManifestName, NO_SYMBOL, NameNote,
-    NameText, Names as _, Noted, Notes as _, ObservedEntries, ObservedEntryState, Offset,
-    PlaceLookup, Position, PreparedShapes, PrimaryFileRole, ProjectContextServicePort as _,
+    Flow as _, FlowEdgeKind, FlowStepKind, Keys as _, KindBits, ManifestName, NameNote, NameText,
+    Names as _, Noted, Notes as _, ObservedEntries, ObservedEntryState, Offset, PlaceLookup,
+    Position, PreparedShapes, PrimaryFileRole, ProjectContextServicePort as _,
     ProjectInputsServicePort as _, PropertyId, ReportText, RetainedKeyIndex, ShapeClass,
     ShapeExtent, ShapeIndex, ShapeStep, ShapeWord, Shapes as _, ShapesServicePort as _, SourcePath,
-    SymbolTable as _, SymbolText, Symbols, TableBuilder, TargetReach, Targets as _, Trees as _,
-    WrittenTarget,
+    Symbol, SymbolTable as _, SymbolText, Symbols, TableBuilder, TargetReach, Targets as _,
+    Trees as _, WrittenTarget,
 };
 use ryo_relations::cells::types::{Name, PlaceNumber, TextHash};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -120,7 +120,7 @@ pub(crate) fn index_shapes_and_keys(
                 );
             } else {
                 let text = reads.text_at(elements, child);
-                if text != NO_SYMBOL {
+                if text != Symbol::NO_SYMBOL {
                     shape_svc.push_shape_word(key, ShapeWord::Identifier(text));
                 }
             }
@@ -201,7 +201,7 @@ fn verify_file_elements(elements: &Elements, symbols: &mut Symbols, source: Byte
             "flags_at and first_token_text are deterministic"
         );
         let text = reads.text_at(elements, pos);
-        if text != NO_SYMBOL {
+        if text != Symbol::NO_SYMBOL {
             let start_name = name_svc.begin_name(symbols);
             name_svc.push_name(symbols, source, text);
             name_svc.push_text(symbols, NameText::from("::ref"));
@@ -448,7 +448,8 @@ fn exercise_author_contract_coverage(file: &FixtureFile) {
     name_svc.push_text(&mut scratch_symbols, NameText::from("::span"));
     let span_sym = name_svc.end_name(&mut scratch_symbols, source, start);
     assert_ne!(
-        span_sym, NO_SYMBOL,
+        span_sym,
+        Symbol::NO_SYMBOL,
         "push_span + push_text interns a non-empty derived symbol"
     );
     assert!(

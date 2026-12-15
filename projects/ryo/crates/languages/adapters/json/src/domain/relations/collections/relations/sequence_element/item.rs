@@ -8,7 +8,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
-use ryo_language::{NO_SYMBOL, SequenceElement};
+use ryo_language::{SequenceElement, Symbol};
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct SequenceElementItem<I, V, W> {
@@ -80,7 +80,7 @@ where
                         boolean: self.values.boolean(&syntax, at),
                         integer: self.values.integer(&syntax, at),
                         float: self.values.float(&syntax, words, at),
-                        datetime: NO_SYMBOL,
+                        datetime: Symbol::NO_SYMBOL,
                         radix: self.values.radix(&syntax, at),
                     });
                 }
