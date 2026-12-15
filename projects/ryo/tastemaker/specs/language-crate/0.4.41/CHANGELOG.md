@@ -1,3 +1,7 @@
+## 0.4.41
+
+Require a replay for the actual fill item even when the macro header carries a prefix.
+
 ## 0.4.40
 
 Check that a borrowed reader exercises the selected worker with local scratch and an independent expected answer.
