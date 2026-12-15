@@ -32,6 +32,7 @@ use ryo_ryoql::{CheckEnv, CheckService, QueryView, RyoQlSyntaxEnv, RyoQlSyntaxSe
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 
+/// Count every allocation in the isolated process.
 #[global_allocator]
 static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 
@@ -240,6 +241,7 @@ fn measure_batch(validator: &impl ValidateUseCase, batch: &[ValidateRequest]) ->
     }
 }
 
+/// Compose all lowering services used by the validation workload.
 fn build_alloc_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
     ryo_plan::factory::new(LowerParts {
         sessions: AllocLowerEnv {
@@ -279,10 +281,28 @@ fn build_alloc_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
     .lower()
 }
 
-#[test]
-fn validate_allocations_scale_linearly_n_vs_4n() {
-    let _profiler = dhat::Profiler::builder().testing().build();
+/// Assemble the syntax grammar for the allocation fixture.
+const fn build_alloc_syntax() -> RyoQlSyntaxService<AllocSyntaxEnv> {
+    RyoQlSyntaxService::new(
+        ryo_ryoql::ProgramTextService::new(
+            ryo_ryoql::ProgramLineService::new(
+                ryo_ryoql::QuerySyntaxService::new(
+                    ryo_ryoql::QueryTokensService::new(AllocOff),
+                    AllocOff,
+                ),
+                ryo_ryoql::QueryTokensService::new(AllocOff),
+                AllocOff,
+            ),
+            ryo_ryoql::ProgramIdentityService::new(AllocOff),
+            AllocOff,
+        ),
+        AllocOff,
+    )
+}
 
+/// Validate distinct batches while measuring both retention and total heap traffic.
+fn assert_linear_validation(batch_size: usize) {
+    let _profiler = dhat::Profiler::builder().testing().build();
     let check_svc = CheckService::<AllocCheckEnv>::new(
         build_alloc_syntax(),
         CatalogService,
@@ -315,8 +335,8 @@ fn validate_allocations_scale_linearly_n_vs_4n() {
     drop(warmup);
 
     // Construct both input batches before entering any measured window and keep them alive until after.
-    let small_batch = build_batch(8);
-    let quad_batch = build_batch(32);
+    let small_batch = build_batch(batch_size);
+    let quad_batch = build_batch(batch_size * 4);
 
     let small = measure_batch(&validator, &small_batch);
     let quad = measure_batch(&validator, &quad_batch);
@@ -376,21 +396,12 @@ fn validate_allocations_scale_linearly_n_vs_4n() {
     );
 }
 
-/// Assemble the syntax grammar for the allocation fixture.
-const fn build_alloc_syntax() -> RyoQlSyntaxService<AllocSyntaxEnv> {
-    RyoQlSyntaxService::new(
-        ryo_ryoql::ProgramTextService::new(
-            ryo_ryoql::ProgramLineService::new(
-                ryo_ryoql::QuerySyntaxService::new(
-                    ryo_ryoql::QueryTokensService::new(AllocOff),
-                    AllocOff,
-                ),
-                ryo_ryoql::QueryTokensService::new(AllocOff),
-                AllocOff,
-            ),
-            ryo_ryoql::ProgramIdentityService::new(AllocOff),
-            AllocOff,
-        ),
-        AllocOff,
-    )
+ryo_replay::allocation_cases! {
+    fn validate_allocations_scale_linearly_n_vs_4n() {
+        assert_linear_validation(8);
+    }
+}
+
+fn main() -> std::io::Result<()> {
+    ryo_replay::run_allocations(&[ALLOCATION_CASES])
 }
