@@ -151,7 +151,7 @@ mod with_extras {
 mod without_extras {
     use super::{Node, Plain, Token};
 
-    crate::kinds!(pub(super) Plain { Node(Node), Token(Token) } unknown Plain::Token(Token::Space));
+    crate::kinds!(@codes pub(super) Plain { Node(Node), Token(Token) } unknown Plain::Token(Token::Space));
 }
 
 #[expect(
@@ -187,7 +187,7 @@ fn the_nodes_are_numbered_first_then_the_tokens_then_the_extras_and_each_reads_b
 
 #[test]
 fn a_language_without_extras_numbers_its_nodes_then_its_tokens() {
-    let actual: Vec<String> = without_extras::kinds()
+    let actual: Vec<String> = kinds()
         .map(|kind| {
             let bits = without_extras::kind_bits(kind);
             assert_eq!(
@@ -195,11 +195,7 @@ fn a_language_without_extras_numbers_its_nodes_then_its_tokens() {
                 kind,
                 "plain kind round-trips"
             );
-            format!(
-                "{}:{}",
-                u16::from(bits),
-                <&str>::from(without_extras::kind_name(kind))
-            )
+            format!("{}:{}", u16::from(bits), <&str>::from(kind_name(kind)))
         })
         .collect();
     assert_eq!(
@@ -295,10 +291,7 @@ fn index_kinds_groups_positions_by_kind_in_order() {
 fn vocabulary_batches_preserve_every_kind_in_numeric_order() {
     let kit = instrumentation::Off;
     for (names, expected) in [
-        (
-            without_extras::kind_names(&kit),
-            "document key-value equals word space",
-        ),
+        (kind_names(&kit), "document key-value equals word space"),
         (
             with_extras::kind_names(&kit),
             "document key-value equals word space error",
@@ -370,5 +363,25 @@ fn preparing_vocabulary_does_not_dispatch_a_second_lending_component() {
             .unwrap_or_else(std::sync::PoisonError::into_inner),
         [outer, inner, outer],
         "one selected kind collection inside the provider clock"
+    );
+}
+
+use without_extras::{kind_name, kinds};
+crate::kinds!(@names pub(super));
+
+#[test]
+fn split_vocabulary_runs_once_under_the_collecting_module() {
+    let probe = GrammarProbe::default();
+    let _names = kind_names(&probe);
+    let outer = instrumentation::PointName::from(concat!(module_path!(), "::kind_names"));
+    let inner = instrumentation::PointName::from(
+        "ryo_language::author::concepts::kind_index::service::KindIndexService.collect_names",
+    );
+    assert_eq!(
+        *probe
+            .1
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        [outer, inner, outer]
     );
 }
