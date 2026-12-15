@@ -38,9 +38,11 @@ fn worker_owns_each_backing_and_recycles_fill_buffers() {
         concepts::population::factory::new(Rc::clone(&rooms), Rc::clone(&indexes), probe.clone());
     let columns = concepts::worker_column::factory::new(probe.clone());
     let pool = types_test::pool::new(probe.clone());
+    assert_ne!(probe, types_test::SpanProbe::default());
+    assert_ne!(pool, types_test::pool::new(probe.clone()));
     check(
         &Rc::new(super::factory::new(
-            pool,
+            pool.clone(),
             Clone::clone(&probe),
             rooms,
             indexes,
@@ -48,27 +50,37 @@ fn worker_owns_each_backing_and_recycles_fill_buffers() {
             population,
         )),
         &probe,
+        &pool,
     );
 }
 
-use super::super::kept_indexes::interface::KeptIndexesServicePort as _;
+use super::super::kept_indexes::{interface::KeptIndexesServicePort as _, types::KeptIndexes};
 use super::super::population::interface::PopulationServicePort as _;
 use super::super::worker_column::{interface::WorkerColumnServicePort as _, types::ColumnCache};
 use super::super::worker_room::interface::WorkerRoomServicePort as _;
 use super::types::{FilledInner, TableStorage};
 use instrumentation::{Instruments as _, point_literal};
-use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
+use ryo_table::column_pool::interface::ColumnPoolServicePort;
 use ryo_table::column_pool::types::PoolColumns;
 use ryo_table::row_lookup::types::IndexKey;
+use ryo_table::table::schema::Shape;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::{MatchedRows, RowNumber};
 
-fn check(
+fn check<P>(
     service: &Rc<
-        impl super::interface::WorkerTableServicePort<Kit = crate::tables::types_test::SpanProbe>,
+        impl super::interface::WorkerTableServicePort<
+            Kit = crate::tables::types_test::SpanProbe,
+            Pool = P,
+        >,
     >,
     probe: &crate::tables::types_test::SpanProbe,
-) {
+    selected: &P,
+) where
+    P: ColumnPoolServicePort + Eq + std::fmt::Debug,
+{
+    assert_eq!(service.pool(), selected);
+    assert_eq!(service.instruments(), probe);
     let shape = test_shape(&[("n", CellKind::Number)]);
     assert_eq!(
         service.take_fill_columns(2.into()),
@@ -76,8 +88,9 @@ fn check(
     );
     let vacant_columns = PoolColumns(Vec::new());
     assert_eq!(service.pool().list(1.into()), vacant_columns);
-    let cells = Vec::with_capacity(17);
+    let cells = vec![CellWord::from(11_u64); 17];
     let expected = cells.capacity();
+    let allocation = cells.as_ptr();
     let returned = Some(crate::tables::types_test::row_span(
         point_literal(b"store.pool.give"),
         1,
@@ -86,7 +99,14 @@ fn check(
     assert_ne!(probe.last(), returned);
     service.return_fill_columns(vec![cells]);
     assert_eq!(probe.last(), returned);
-    assert_eq!(service.take_fill_columns(1.into())[0].capacity(), expected);
+    let mut recycled = selected.list(1.into());
+    selected.take(0.into(), 1.into(), &mut recycled);
+    assert_eq!(recycled, PoolColumns(vec![Vec::new()]));
+    assert_eq!(recycled.0[0].as_ptr(), allocation);
+    selected.give(recycled);
+    let acquired = service.take_fill_columns(1.into());
+    assert_eq!(acquired[0].capacity(), expected);
+    assert_eq!(acquired[0].as_ptr(), allocation);
     let point = point_literal(b"store.table.owned");
     let measured = Some((point, Vec::new()));
     assert_ne!(probe.last(), measured);
@@ -114,14 +134,7 @@ fn check(
         ),
         CellWord::from(8_u64)
     );
-    let filled = Rc::new(FilledInner {
-        shape: shape.clone(),
-        rows: 1.into(),
-        columns: vec![vec![8_u64.into()]],
-        word_map: std::cell::OnceCell::new(),
-        cache,
-        indexes: service.indexes().new_kept(1.into()),
-    });
+    let filled = single_fill(&shape, cache, service.indexes().new_kept(1.into()));
     assert_eq!(
         RowCount::from(&service.wrap_filled(Rc::clone(&filled))),
         RowCount::from(1)
@@ -166,6 +179,17 @@ fn check(
         RowCount::from(&service.wrap_population(empty)),
         RowCount::from(0)
     );
+}
+
+fn single_fill(shape: &Shape, cache: ColumnCache, indexes: KeptIndexes) -> Rc<FilledInner> {
+    Rc::new(FilledInner {
+        shape: shape.clone(),
+        rows: 1.into(),
+        columns: vec![vec![8_u64.into()]],
+        word_map: std::cell::OnceCell::new(),
+        cache,
+        indexes,
+    })
 }
 
 fn verify_retained<C>(retained: &super::interface::WorkerTable<C>)

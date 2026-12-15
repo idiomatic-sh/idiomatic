@@ -6,7 +6,7 @@ use ryo_table::tables::types::WorkerShare;
 use std::sync::{Arc, Mutex};
 
 /// Create a pool whose calls are visible to the store's recorder.
-pub(crate) fn new(kit: impl Instruments) -> impl ColumnPoolServicePort {
+pub(crate) fn new(kit: impl Instruments) -> impl ColumnPoolServicePort + Eq + std::fmt::Debug {
     Stack {
         kit,
         spare: Arc::default(),
@@ -20,6 +20,22 @@ struct Stack<I> {
     kit: I,
     /// Cleared on the next acquisition.
     spare: Arc<Mutex<Vec<Vec<CellWord>>>>,
+}
+
+// Clones share the same spare stack. Distinct empty stacks are not interchangeable.
+impl<I> PartialEq for Stack<I> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.spare, &other.spare)
+    }
+}
+impl<I> Eq for Stack<I> {}
+
+impl<I> std::fmt::Debug for Stack<I> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Stack")
+            .field("spare", &Arc::as_ptr(&self.spare))
+            .finish_non_exhaustive()
+    }
 }
 
 /// Record both cardinalities of a batch.
