@@ -223,7 +223,7 @@ mod derived;
 fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
     use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
     use crate::kernels::concepts::traversal::interface::TraversalKernels as _;
-    use crate::run::concepts::writers::service::ensure_shape;
+    use crate::run::concepts::writers::service::ensure_output_slot;
     for (kind, point, shape_fault) in [
         (
             OperatorName::OrderedDfs,
@@ -246,7 +246,7 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
             let expected = if count == 2 {
                 OperatorFault::NotRun
             } else {
-                let _slot = ensure_shape(
+                let _slot = ensure_output_slot(
                     &mut work.worker.store,
                     &mut work.worker.scratch,
                     crate::run::types::WriterSlot::Output(work.node),
