@@ -23,3 +23,5 @@ pub(crate) const SOFT_CAP_TEXT_BYTES: usize = 64 * 1024;
 pub(crate) const SOFT_CAP_SPARSE: usize = 1_024;
 /// Soft capacity retained per field posting bucket between files.
 pub(crate) const SOFT_CAP_FIELD_BUCKET: usize = 4_096;
+/// Stable identifier for the creation of a fresh tree.
+pub(super) const EMPTY: &[u8; 16] = b"tree.trees.empty";

@@ -81,3 +81,29 @@ use crate::{
     tree_reports::interface::TreeReportsServicePort as _,
     trees::interface::TreesServicePort as _,
 };
+
+fn check(service: &impl super::interface::TreeTextServicePort) {
+    let mut columns = FileColumns::default();
+    columns.texts.push_str("first-last");
+    columns
+        .properties
+        .push(crate::tree_read::schema::TextRecord {
+            key: PropertyKey {
+                element: 1.into(),
+                property: 3.into(),
+            },
+            text: 6..10,
+        });
+    assert_eq!(
+        service.property_of(&columns, 1.into(), 3.into()),
+        PropertyText::Recorded("last".into())
+    );
+    assert_eq!(
+        service.property_of(&columns, 2.into(), 3.into()),
+        PropertyText::Unrecorded
+    );
+}
+#[test]
+fn properties_select_only_the_requested_element() {
+    check(&super::factory::new(instrumentation::Off));
+}

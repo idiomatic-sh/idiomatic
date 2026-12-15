@@ -466,6 +466,7 @@ fn cloned_factories_keep_tree_state_separate_and_report_to_the_same_worker() {
     let snapshot = recorder.snapshot().expect("closed tree and index spans");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     for point in [
+        "tree.trees.empty",
         "tree.numbering.postings",
         "tree.write.present",
         "tree.read.offset_index",
@@ -518,3 +519,60 @@ use crate::{
     tree_reports::interface::TreeReportsServicePort as _,
     trees::interface::TreesServicePort,
 };
+
+mod events;
+mod reports;
+mod structure;
+fn check(service: &mut impl super::interface::TreeReadServicePort) {
+    assert_eq!(
+        service
+            .structured_writer(4.into(), &[KindSet::default()])
+            .element_count(),
+        0.into()
+    );
+    service.enter_node(3.into(), 1.into(), 0.into());
+    service.decoded_token(2.into(), 2.into(), 0.into(), 1.into(), "unfinished".into());
+    assert_eq!(service.element_count(), 1.into());
+    assert_eq!(service.writer(4.into()).element_count(), 0.into());
+    let one = ryo_table::table::types::Count::from(1);
+    assert_ne!(service.element_count(), one);
+    service.enter_node(1.into(), FieldCode::NO_FIELD, 0.into());
+    assert_eq!(service.element_count(), one);
+    service.token(2.into(), 3.into(), 0.into(), 1.into());
+    let root = ryo_table::table::types::Position::from(0);
+    let span = ByteSpan {
+        start: 0.into(),
+        end: 1.into(),
+    };
+    assert_ne!(service.span_of(root), span);
+    service.leave_node(1.into());
+    assert_eq!(service.span_of(root), span);
+
+    assert_eq!(service.take_fields(), [0, 3].map(FieldCode::from));
+    let token = 1.into();
+    let assigned = FieldCode::from(1);
+    let classified = vec![FieldCode::NO_FIELD, assigned];
+    assert_ne!(service.field_of(token), assigned);
+    service.publish_fields(classified);
+    assert_eq!(service.field_of(token), assigned);
+    assert_eq!(service.finished().element_count(), 2.into());
+    let empty = ryo_table::table::types::Count::from(0);
+    assert_ne!(service.element_count(), empty);
+    service.clear();
+    assert_eq!(service.element_count(), empty);
+}
+#[test]
+fn new_writer_reclaims_interrupted_staging_and_rebuilds_only_current_rows() {
+    use ryo_table::table::interface::TableServicePort as _;
+    check(&mut super::factory::new(
+        instrumentation::Off,
+        ryo_table::factory::new(
+            instrumentation::Off,
+            ryo_table::row_lookup::types::IndexSpare::default(),
+        )
+        .row_lookup(),
+        crate::numbering::factory::new(instrumentation::Off),
+        crate::tree_text::factory::new(instrumentation::Off),
+        crate::tree_write::factory::new(instrumentation::Off),
+    ));
+}

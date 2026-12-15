@@ -124,10 +124,22 @@ pub(super) fn verify_kind_index(
     actual: &impl TreeReadServicePort,
     checks: &mut OracleChecks,
 ) {
+    use ryo_tree::tree_read::types::{KindBits, Presence};
+    let mask = expected.keys().copied().map(KindBits::from).collect();
+    let overlap = if expected.is_empty() {
+        Presence::Absent
+    } else {
+        Presence::Present
+    };
     check(
         checks,
         "present-kinds",
-        actual.kinds().map(u16::from).eq(expected.keys().copied()),
+        actual.kinds().map(u16::from).eq(expected.keys().copied())
+            && expected
+                .keys()
+                .copied()
+                .all(|kind| actual.presence_of(kind.into()) == Presence::Present)
+            && actual.intersects(&mask) == overlap,
     );
     check(
         checks,

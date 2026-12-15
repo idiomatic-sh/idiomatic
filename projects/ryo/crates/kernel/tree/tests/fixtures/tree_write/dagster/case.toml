@@ -12,6 +12,7 @@ path = "tree.bin"
 roles = ["input", "expected"]
 sha256 = "7060f9f90ec17db86bcdccf0df5616b17301b8c81743946584b6930cc6a82c7f"
 [components]
+"tree.trees.empty" = "src/trees/service.rs"
 "tree.locate.place" = "src/locate/service.rs"
 "tree.read.offset_index" = "src/tree_read/service.rs"
 "tree.numbering.postings" = "src/numbering/service.rs"
@@ -19,6 +20,7 @@ sha256 = "7060f9f90ec17db86bcdccf0df5616b17301b8c81743946584b6930cc6a82c7f"
 "tree.text.property" = "src/tree_text/service.rs"
 
 [operations]
+"tree.trees.empty" = 1
 "tree.tree_write.walk" = 63309
 "tree.tree_read.indexes" = 46761
 "tree.tree_text.read" = 46764
@@ -83,7 +85,14 @@ point = "tree.text.property"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "tree.trees.empty"
+point = "tree.trees.empty"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"tree.trees.empty" = ["empty-file", "restored-kinds", "embedded-state"]
 "tree.tree_write.walk" = ["element-count", "node-count", "syntax-errors", "acceptance"]
 "tree.tree_read.indexes" = ["element-count", "kinds-and-fields", "parents-and-ordinals", "byte-spans-and-subtrees", "token-and-implied-forms", "ordered-children"]
 "tree.tree_text.read" = ["original-and-decoded-token-text", "property-text"]

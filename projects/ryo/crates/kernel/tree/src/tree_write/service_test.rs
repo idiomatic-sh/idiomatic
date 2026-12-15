@@ -356,3 +356,16 @@ use crate::{
     tree_reports::interface::TreeReportsServicePort as _,
     trees::interface::TreesServicePort,
 };
+
+fn check(service: &impl super::interface::TreeWriteServicePort) {
+    let mut columns = FileColumns::default();
+    columns.topology.by_kind.offsets = vec![0, 1, 1, 3];
+    let expected = KindsPresent(vec![MaskWord::from(5), MaskWord::from(0)]);
+    assert_ne!(columns.present, expected);
+    service.present(&mut columns, 65.into());
+    assert_eq!(columns.present, expected);
+}
+#[test]
+fn vocabulary_width_includes_absent_high_kinds() {
+    check(&super::factory::new(instrumentation::Off));
+}

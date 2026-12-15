@@ -10,6 +10,7 @@ pub fn new(
 ) -> impl TreesServicePort {
     let kit = instruments.clone();
     crate::trees::factory::new(
+        instruments.clone(),
         move || {
             tree_read::factory::new(
                 kit.clone(),

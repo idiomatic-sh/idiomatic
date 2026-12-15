@@ -52,3 +52,24 @@ fn arbitrary_offset_order_and_file_changes_preserve_coordinates() {
 }
 
 use crate::locate::{interface::LocateServicePort as _, types::*};
+
+fn check(service: &mut impl super::interface::LocateServicePort) {
+    let first = Place::At {
+        line: 2.into(),
+        column: 1.into(),
+    };
+    let second = Place::At {
+        line: 1.into(),
+        column: 3.into(),
+    };
+    assert_eq!(service.place_of(b"a\nb".as_slice().into(), 2.into()), first);
+    let source = PlaceBytes::from(b"abc".as_slice());
+    let offset = 2.into();
+    assert_ne!(service.place_of(source, offset), second);
+    service.next_file();
+    assert_eq!(service.place_of(source, offset), second);
+}
+#[test]
+fn new_file_discards_line_breaks() {
+    check(&mut super::factory::new(instrumentation::Off));
+}

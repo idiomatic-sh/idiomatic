@@ -351,6 +351,8 @@ pub(crate) struct ReportRecord {
 /// Operations on the file tree with independently measured costs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FileTreePoint {
+    /// Supply one fresh file worker.
+    Empty,
     /// Materialize a span boundary index on first use.
     OffsetIndex,
     /// Build the ordered kind posting lists.

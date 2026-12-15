@@ -32,6 +32,10 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
         &subject_dir,
         |kit: ryo_replay::RecordingKit| trees(kit.at_point("tree.text.property")),
     )?;
+    suite.run_corpus_matrix_with::<suites::trees::EmptyReplay, _>(
+        &subject_dir,
+        |kit: ryo_replay::RecordingKit| trees(kit.at_point("tree.trees.empty")),
+    )?;
     suite.finish()
 }
 

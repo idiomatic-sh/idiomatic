@@ -438,6 +438,7 @@ impl From<FileTreePoint> for instrumentation::PointName {
     fn from(value: FileTreePoint) -> Self {
         use instrumentation::point_literal;
         match value {
+            FileTreePoint::Empty => const { point_literal(super::constants::EMPTY) },
             FileTreePoint::OffsetIndex => const { point_literal(super::constants::OFFSET_INDEX) },
             FileTreePoint::Postings => const { point_literal(super::constants::POSTINGS) },
             FileTreePoint::Property => const { point_literal(super::constants::PROPERTY) },
