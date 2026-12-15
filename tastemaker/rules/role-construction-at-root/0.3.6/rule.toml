@@ -1,5 +1,5 @@
 description = "Only the owning component’s factory constructs a concrete collaborator. Consumers use contracts."
-why = "A crate-visible factory::new may bind a type declared and implemented in a sibling file when its opaque return names the same contract. Use super::module::Type directly or through an import. An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. A type parameter belongs to its declaring item and its associated items. An enum can prove its variant in the same lexical module, through an explicit inline module or a resolved Self type. For explicit imports through crate, super or super::super, require a unique chain of unconditional flat file modules from src/lib.rs to the consumer and to the exact enum. Package layouts with custom library roots or mod.rs need separate evidence. An imported enum proves its own type only at a resolved binding and its values only at exact declared variants. Keep constructor calls, suffix checks, alternate roots, redirects, re-exports and uncertain bindings visible. Local imports can shadow a parameter in their enclosing block. The head of a trait bound names a contract. Check the types supplied to that contract separately, including associated type bindings. A lifetime-bearing associated type may name its local operation when a reciprocal role implementation substitutes its owner for Self. Require both roles to resolve to declarations in the same module. Match the owner’s type tokens in order and require each argument position to forward a declared lifetime, Self or a type parameter. A reverse lifetime must be anonymous or declared on that implementation. Only the same written unary visitor bound on a forwarded parameter can repeat the owner. This checks the written relationship and does not infer borrowing or type equivalence. Treat unresolved associated selections as concrete dependencies. For declared methods, identify receiverless constructors returning Self or the owner directly or inside standard owning wrappers. Custom wrappers and aliases beyond direct imports require compiler evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. Outside these proofs, identical leaf names can still match across crates. This syntax check does not resolve inferred types or macro expansions."
+why = "A crate-visible factory::new may bind a type declared and implemented in a sibling file when its opaque return names the same contract. Use super::module::Type directly or through an import. An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. A type parameter belongs to its declaring item and its associated items. An enum can prove its variant in the same lexical module, through an explicit inline module or a resolved Self type. For explicit imports through crate, super or super::super, require a unique chain of unconditional flat file modules from src/lib.rs to the consumer and to the exact enum. Package layouts with custom library roots or mod.rs need separate evidence. An imported enum proves its own type only at a resolved binding and its values only at exact declared variants. Keep constructor calls, suffix checks, alternate roots, redirects, re-exports and uncertain bindings visible. Local imports can shadow a parameter in their enclosing block. The head of a trait bound names a contract. Check the types supplied to that contract separately, including associated type bindings. A lifetime-bearing associated type may name its local operation when a reciprocal role implementation substitutes its owner for Self. Require both roles to resolve to declarations in the same module. Match the owner’s type tokens in order and require each argument position to forward a declared lifetime, Self or a type parameter. A reverse lifetime must be anonymous or declared on that implementation. Only the same written unary visitor bound on a forwarded parameter can repeat the owner. This checks the written relationship and does not infer borrowing or type equivalence. Treat unresolved associated selections as concrete dependencies. For declared methods, identify receiverless constructors returning Self or the owner directly or inside standard owning wrappers. Custom wrappers and aliases beyond direct imports require compiler evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. A unique unconditional record declared in the source module can supply its own type and value only when every matching role owner resolves to a declaration in a different package. Preserve selections through qualified external names, shadowing imports and the implementation suffixes. Outside these proofs, identical leaf names can still match across crates. This syntax check does not resolve inferred types or macro expansions."
 
 query = '''
 param roles: set<string>;
@@ -452,7 +452,34 @@ let non-suffix = antijoin(left=enum-type-paths, right=named, left-on=["id"], rig
 let hidden-types = axis(from=non-suffix, relation="syntax-child", direction=ancestor, domain=glob-scopes);
 let imported-types-only = antijoin(left=non-suffix, right=hidden-types, left-on=["id"], right-on=["id"]);
 let local-data = union(left=imported-values, right=imported-types-only);
-let findings = antijoin(left=violations, right=local-data, left-on=["id","leaf"], right-on=["id","leaf"]);
+let structs = select id from nodes where kind = "struct";
+let disputed = select l.id as id, l.name as name, l.file as file from file-definitions as l join violations as r on l.name = r.leaf and l.file = r.file;
+let records = select l.id as id, l.file as file, l.name as name from disputed as l join structs as r on l.id = r.id where not glob_any(l.name,"{?*Service,?*Adapter,?*UseCaseImpl}");
+let definite = antijoin(left=records, right=gates, left-on=["id"], right-on=["id"]);
+let unique-records = antijoin(left=definite, right=ambiguous-definitions, left-on=["file","name"], right-on=["file","name"]);
+let unaliased-records = antijoin(left=unique-records, right=written-imports, left-on=["file","name"], right-on=["file","binding"]);
+let located-records = replace(from=unaliased-records, text="file", pattern="(^|/)src/.*$", replacement="", output="package");
+let proven-owners = select l.impl as impl, r.name as leaf from resolved-impls as l join definitions as r on l.declaration = r.id;
+let uncertain-owners = antijoin(left=implementations, right=proven-owners, left-on=["impl","leaf"], right-on=["impl","leaf"]);
+let distinct-records = antijoin(left=located-records, right=uncertain-owners, left-on=["name"], right-on=["leaf"]);
+let passive-records = antijoin(left=distinct-records, right=role-owners, left-on=["package","name"], right-on=["package","leaf"]);
+let resolved-records = select l.occurrence as ty, r.name as leaf from "resolves" as l join passive-records as r on l.definition = r.id;
+let record-paths = select r.child as id, l.leaf as leaf from resolved-records as l join "syntax-child" as r on l.ty = r.parent;
+let record-types = select l.id as id, l.leaf as leaf from record-paths as l join written-types as r on l.id = r.id where r.target = l.leaf or r.target = concat("self::",l.leaf);
+let record-uses = select l.id as id, l.file as file, l.leaf as leaf from violations as l join passive-records as r on l.file = r.file and l.leaf = r.name;
+let record-values = select l.id as id, l.leaf as leaf from record-uses as l join refs as r on l.id = r.id where r.target = l.leaf or r.target = concat("self::",l.leaf);
+let record-owners = select l.id as id, l.leaf as leaf from record-uses as l join unshadowed as r on l.id = r.id where r.owner = l.leaf or r.owner = concat("self::",l.leaf);
+let record-calls = union(left=record-values, right=record-owners);
+let record-sites = union(left=record-calls, right=record-types);
+let nearest-module = axis(from=record-sites, relation="syntax-child", direction=nearest-ancestor, domain=module-scopes);
+let top-sites = select l.id as id, l.leaf as leaf from nearest-module as l join source-files as r on l.related = r.id;
+let enclosing = axis(from=top-sites, relation="syntax-child", direction=ancestor, domain=blocks);
+let obscured = select l.id as id from enclosing as l join block-bindings as r on l.related = r.related and l.leaf = r.name;
+let uncertain-records = select l.id as id from enclosing as l join glob-scopes as r on l.related = r.id;
+let hidden-records = union(left=obscured, right=uncertain-records);
+let local-records = antijoin(left=top-sites, right=hidden-records, left-on=["id"], right-on=["id"]);
+let non-roles = union(left=local-data, right=local-records);
+let findings = antijoin(left=violations, right=non-roles, left-on=["id","leaf"], right-on=["id","leaf"]);
 emit findings subject "file" key("span");
 '''
 
@@ -1684,4 +1711,109 @@ impl<V> ScanUseCase for Cursor<'_, Store, V> where
 '''
 then.findings = [
   { path = "crates/provider/src/service.rs", line = 8 },
+]
+
+[[scenarios]]
+id = "package-identity"
+scenario = "A local record can share a name with an unrelated crate's concrete service."
+given.files.'crates/provider/src/service.rs' = 'pub struct Mineral; impl ClockPort for Mineral {}'
+given.files.'crates/other/src/types.rs' = '''
+pub struct Mineral(u32);
+pub fn mineral() -> Mineral { Mineral(3) }
+impl Mineral { fn new(size: u32) -> Self { Self(size) } }
+pub fn sized() -> Mineral { Mineral::new(4) }
+'''
+then.findings = []
+
+
+[[scenarios]]
+id = "qualified-external-role"
+scenario = "A local type never discharges an explicit dependency on a different package, even through a renamed import or re-export."
+given.files.'crates/provider/src/service.rs' = 'pub struct Mineral; impl ClockPort for Mineral {}'
+given.files.'crates/provider/src/lib.rs' = 'mod service; pub use service::Mineral;'
+given.files.'crates/other/src/types.rs' = """
+pub struct Mineral(u32);
+use provider::Mineral as Exported;
+pub fn local() -> Mineral { Mineral(1) }
+pub fn remote() { let _ = provider::service::Mineral::new(); }
+pub fn alias() { let _ = Exported::new(); }
+pub fn exposed() { let _ = provider::Mineral::new(); }
+"""
+then.findings = [
+  { path = "crates/other/src/types.rs", line = 4 },
+  { path = "crates/other/src/types.rs", line = 5 },
+  { path = "crates/other/src/types.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "local-role-selection"
+scenario = "A real local role, a type implementing the same role in another module and gated declarations cannot be mistaken for data."
+given.files.'crates/provider/src/service.rs' = 'impl ClockPort for Mineral {}'
+given.files.'crates/provider/src/types.rs' = """
+pub struct Mineral;
+pub fn select() { let _ = Mineral::new(); }
+"""
+given.files.'crates/other/src/types.rs' = """
+#[cfg(test)] pub struct Mineral;
+pub fn select() { let _ = Mineral::new(); }
+"""
+then.findings = [
+  { path = "crates/provider/src/types.rs", line = 2 },
+  { path = "crates/other/src/types.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "record-shadowing"
+scenario = "A scoped import or local alias cannot use the enclosing record as evidence. Concrete dependency suffixes keep their separate obligation."
+given.files.'crates/provider/src/lib.rs' = 'pub struct Mineral; impl ClockPort for Mineral {}'
+given.files.'crates/other/src/types.rs' = '''
+pub struct Mineral;
+fn explicit() { use provider::Mineral; let _ = Mineral::new(); }
+fn wildcard() { use provider::*; let _ = Mineral::new(); }
+pub struct AlarmService;
+pub fn alarm() -> AlarmService { AlarmService }
+'''
+then.findings = [
+  { path = "crates/other/src/types.rs", line = 2 },
+  { path = "crates/other/src/types.rs", line = 3 },
+  { path = "crates/other/src/types.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "module-scope-isolation"
+scenario = "A declaration in a nested module or a gated module cannot explain a constructor imported through a file glob."
+given.files.'crates/provider/src/lib.rs' = 'pub struct Mineral; impl ClockPort for Mineral {}'
+given.files.'crates/other/src/types.rs' = '''
+use provider::*;
+mod inner { pub struct Mineral; }
+fn inspect() { let _ = Mineral::new(); }
+'''
+given.files.'crates/other/src/other.rs' = '''
+use provider::*;
+#[cfg(test)] mod optional { pub struct Mineral; }
+fn inspect() { let _ = Mineral::new(); }
+'''
+then.findings = [
+  { path = "crates/other/src/types.rs", line = 3 },
+  { path = "crates/other/src/other.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "foreign-impl"
+scenario = "The package supplying the role can implement its own trait on another crate's record by path or by alias."
+given.files.'crates/provider/src/lib.rs' = '''
+pub trait ClockPort {}
+impl ClockPort for other::Mineral {}
+use other::Element as Stored;
+impl ClockPort for Stored {}
+'''
+given.files.'crates/other/src/lib.rs' = '''
+pub struct Mineral;
+pub struct Element;
+pub fn select() { let _ = Mineral::new(); }
+pub fn construct() { let _ = Element::new(); }
+'''
+then.findings = [
+  { path = "crates/other/src/lib.rs", line = 3 },
+  { path = "crates/other/src/lib.rs", line = 4 },
 ]

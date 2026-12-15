@@ -1,3 +1,7 @@
+## 0.3.6
+
+Resolve unambiguous local records before attributing construction to an unrelated provider. Retain checks on external paths, imports, shadowing and actual role implementations.
+
 ## 0.3.5
 
 Recognize a local operation in a lifetime-bearing associated type, its matching owner in the reverse implementation and the same owner in a forwarded visitor bound. Resolve both roles to declarations in one module and check the argument positions and owner specialization. Continue reporting concrete roles in other signatures, calls and aliases. Include associated type bindings in signature checks.

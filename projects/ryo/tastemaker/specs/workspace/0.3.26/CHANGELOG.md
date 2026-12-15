@@ -1,3 +1,7 @@
+## 0.3.26
+
+Resolve unambiguous local records before attributing construction to an unrelated provider. Retain checks on external paths, imports, shadowing and actual role implementations.
+
 ## 0.3.25
 
 Verify reciprocal associated operations and their visitor bounds without exempting concrete selections.
