@@ -47,7 +47,7 @@ fn subject(source: Input) -> Value {
     let tree = walked(&table, source);
 
     let mut dictionary = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &ryo_language::FrozenDictionary::default(),
     );
     let mut scratch = crate::domain::file_view::types::GoFillScratch::default();

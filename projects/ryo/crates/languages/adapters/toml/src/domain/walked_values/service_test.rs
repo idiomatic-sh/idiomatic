@@ -70,7 +70,11 @@ fn subject((token, raw, decoded): Input) -> Value {
     writer.leave_node(end);
     let table = ryo_language::finished(&mut writer);
     let mut decodings = Decodings::default();
-    let view = file_view::factory::new(QuietKit, ryo_language::CellsService);
+    let view = file_view::factory::new(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_language::CellsService,
+    );
     view.record(
         &mut decodings,
         Offset::from(0_u32),
@@ -145,7 +149,11 @@ where
     I: Instruments,
 {
     use crate::outbound::syntax::fixtures::contract::{read, request};
-    let view = file_view::factory::new(storage.clone(), ryo_language::CellsService);
+    let view = file_view::factory::new(
+        storage.clone(),
+        ryo_language::testing::dictionaries::factory::new(storage.clone()),
+        ryo_language::CellsService,
+    );
     let parser = crate::factory::build_syntax(storage.clone(), view.clone());
     let mut tree =
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(storage.clone()));
@@ -157,7 +165,7 @@ where
     let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
         .open(ryo_language::finished(&mut writer), &request);
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(storage.clone()),
+        &ryo_language::testing::dictionaries::factory::new(storage.clone()),
         &ryo_language::FrozenDictionary::default(),
     );
     let document = reader(storage, view).modelled(&mut file);
@@ -209,12 +217,20 @@ where
 
 #[test]
 fn succeeds() {
-    let view = file_view::factory::new(QuietKit, ryo_language::CellsService);
+    let view = file_view::factory::new(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_language::CellsService,
+    );
     check(&super::factory::new(QuietKit, view), QuietKit);
     let point = ryo_replay::PointProbe::new(
         "ryo_toml::domain::walked_values::service::WalkedValuesService.entry_rows",
     );
-    let measured_view = file_view::factory::new(point.worker(), ryo_language::CellsService);
+    let measured_view = file_view::factory::new(
+        point.worker(),
+        ryo_language::testing::dictionaries::factory::new(point.worker()),
+        ryo_language::CellsService,
+    );
     point
         .verify_once(|| {
             check(

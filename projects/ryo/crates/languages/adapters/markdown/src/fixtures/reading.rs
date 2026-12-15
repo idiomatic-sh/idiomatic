@@ -33,9 +33,17 @@ where
     I: Instruments,
 {
     let language = crate::domain::language::factory::new(worker.clone());
-    let view = crate::factory::build_view(worker.clone());
+    let view = crate::factory::build_view(
+        worker.clone(),
+        ryo_language::testing::dictionaries::factory::new(worker.clone()),
+    );
     Reader {
-        walk: crate::factory::build_worker(worker, language, view),
+        walk: crate::factory::build_worker(
+            worker.clone(),
+            ryo_language::testing::dictionaries::factory::new(worker),
+            language,
+            view,
+        ),
         storage,
     }
 }

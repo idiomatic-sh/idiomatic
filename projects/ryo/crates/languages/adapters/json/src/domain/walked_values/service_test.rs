@@ -11,8 +11,8 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::contract::read;
 use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, FrozenDictionary, Lookup as _, Offset, Position, TextId,
-    TreeWrite as _, finished, share, writer,
+    ByteSlice, Count, FieldCode, FileId, FrozenDictionary, Offset, Position, TextId,
+    TreeWrite as _, finished, writer,
 };
 use std::borrow::Cow;
 
@@ -75,6 +75,7 @@ fn subject((token_kind, raw): Input) -> Value {
         QuietKit,
         crate::domain::file_view::factory::new(
             QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
             crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService),
         ),
         ryo_language::DecodedService,
@@ -104,7 +105,7 @@ fn subject((token_kind, raw): Input) -> Value {
         decodings: &decodings,
     };
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
     );
     let pos = Position::from(1_u32);
@@ -120,8 +121,10 @@ fn subject((token_kind, raw): Input) -> Value {
             return Cow::Borrowed("unexpected");
         }
     };
-    let lookup = share(&words);
-    let bytes = <&[u8]>::from(lookup.text(TextId::from(u32::from(sym))));
+    let lookup = &words;
+    let bytes = <&[u8]>::from(ryo_language::TextBytes::from(
+        &lookup[TextId::from(u32::from(sym))],
+    ));
     let text = std::str::from_utf8(bytes).expect("a valid output word");
     Cow::Owned(text.to_owned())
 }
@@ -157,6 +160,7 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>) {
     let mut scratch = JsonScratch::default();
     let view = crate::domain::file_view::factory::new(
         QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
         crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService),
     );
     let parser = crate::factory::build_syntax(QuietKit, view.clone());
@@ -197,7 +201,7 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>) {
     assert_eq!(service.radix(syntax, integer), Integer::from(10_i64));
     assert_eq!(service.boolean(syntax, boolean), Flag::Raised);
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
     );
     assert_eq!(
@@ -205,7 +209,8 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>) {
         ryo_language::NO_SYMBOL
     );
     let expected = |spelling: &str| {
-        ryo_language::Symbol::from(u32::from(ryo_language::Intern::intern(
+        ryo_language::Symbol::from(u32::from(ryo_language::Dictionaries::intern(
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &mut words,
             ryo_language::TextBytes::from(spelling.as_bytes()),
         )))
@@ -241,6 +246,7 @@ fn succeeds() {
         QuietKit,
         crate::domain::file_view::factory::new(
             QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
             crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService),
         ),
         ryo_language::DecodedService,
@@ -292,6 +298,7 @@ fn uses_the_selected_decoder() {
         QuietKit,
         crate::domain::file_view::factory::new(
             QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
             crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService),
         ),
         decoder.clone(),
@@ -308,6 +315,7 @@ fn measured_places() {
         ryo_replay::PointProbe::new("ryo_json::domain::walked_values::service::FileViews.places");
     let view = crate::domain::file_view::factory::new(
         point.storage(),
+        ryo_language::testing::dictionaries::factory::new(point.storage()),
         crate::domain::syntax::factory::new(point.storage(), ryo_language::CellsService),
     );
     let service = super::factory::new(point.worker(), view.clone(), ryo_language::DecodedService);

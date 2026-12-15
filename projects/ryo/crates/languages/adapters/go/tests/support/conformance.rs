@@ -229,11 +229,11 @@ impl<'a, I: ryo_language::Instruments> FixtureReader<'a, I> {
                             kinds.len(),
                         );
                         assert!(shape.is_ok(), "{shown}: {shape:?}");
-                        let lookup = ryo_language::share(file.fact_words);
+                        let lookup = &*file.fact_words;
                         let decoded = decode_columns(
                             &self.sink.columns,
                             kinds,
-                            &lookup,
+                            lookup,
                             bytes,
                             shown,
                             unknowns,

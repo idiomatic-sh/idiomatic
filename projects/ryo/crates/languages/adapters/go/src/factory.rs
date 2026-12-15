@@ -51,8 +51,7 @@ where
             specs: crate::domain::spec_lookup::factory::new(instruments.clone()),
         };
         build_worker(
-            instruments.clone(),
-            dictionaries.clone(),
+            (instruments.clone(), dictionaries.clone()),
             language(instruments.clone()),
             tokens(instruments.clone()),
             terms.clone(),
@@ -68,8 +67,7 @@ where
 
 /// Builds the concrete Go walk wired with its parser, notes codec, and measuring kit.
 pub(crate) fn build_worker<I, G, N, R, C, H, P, K>(
-    instruments: I,
-    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    (instruments, dictionaries): (I, impl ryo_language::Dictionaries<Instruments = I>),
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     tokens: G,
     terms: N,
@@ -93,7 +91,7 @@ where
 
     let readers = relation_readers(
         &instruments,
-        dictionaries.clone(),
+        dictionaries,
         &tokens,
         terms,
         views.clone(),
@@ -164,18 +162,7 @@ where
 }
 
 /// Select the catalog readers once for this worker.
-pub(crate) fn relation_readers<
-    I,
-    Words: ryo_language::Dictionaries<Instruments = I>,
-    G,
-    N,
-    V,
-    R,
-    C,
-    H,
-    P,
-    K,
->(
+pub(crate) fn relation_readers<I, Words, G, N, V, R, C, H, P, K>(
     instruments: &I,
     dictionaries: Words,
     tokens: &G,
@@ -194,6 +181,7 @@ where
     V: FileViewServicePort<I> + Clone + Send + Sync + 'static,
     G: StringTokenServicePort + Clone + Send + Sync + 'static,
     N: ryo_language::Terms + Clone + Send + Sync + 'static,
+    Words: ryo_language::Dictionaries<Instruments = I>,
 {
     use crate::domain::relations::collections::relations::{
         self, annotates, call_argument, comment, defines, function, parameter, resolves,

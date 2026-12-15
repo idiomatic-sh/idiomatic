@@ -305,8 +305,16 @@ fn annotations(
     crate::domain::string_annotations::factory::new(
         crate::factory::model_builder(&lookups),
         ModelLexicalService,
-        crate::factory::lexical_facts(nodes, &lookups),
-        crate::domain::semantic_syntax::factory::new(nodes, kit.clone()),
+        crate::factory::lexical_facts(crate::fixtures::contracts::spelling(), nodes, &lookups),
+        crate::domain::semantic_syntax::factory::new(
+            crate::domain::model_names::factory::new(
+                crate::domain::model_names::service::ModelNamesService,
+                ryo_language::testing::dictionaries::factory::new(kit.clone()),
+                kit.clone(),
+            ),
+            nodes,
+            kit.clone(),
+        ),
         kit,
     )
 }

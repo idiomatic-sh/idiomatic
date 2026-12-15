@@ -9,9 +9,8 @@ use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::syntax;
 use crate::outbound::syntax::fixtures::contract::read;
 use ryo_language::{
-    ByteSlice, ByteSpan, Count, FieldRequest, FileId, FrozenDictionary, Lookup as _, NameText,
-    NodeId, Offset, Position, SourcePath, Symbol, TextId, TreeRead as _, TreeWrite as _,
-    WalkRequest,
+    ByteSlice, ByteSpan, Count, FieldRequest, FileId, FrozenDictionary, NameText, NodeId, Offset,
+    Position, SourcePath, Symbol, TextId, TreeRead as _, TreeWrite as _, WalkRequest,
 };
 
 type Input = &'static str;
@@ -98,7 +97,7 @@ fn check(service: &impl FileViewServicePort<QuietKit>) {
         NameText::from(" hi ")
     );
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
     );
     assert_eq!(
@@ -114,14 +113,20 @@ fn numbered(file: FileId, at: Position) -> NodeId {
 
 /// Check a dictionary round trip independently of the numeric symbol.
 fn subject(input: Input) -> Value {
-    let view = super::factory::new(QuietKit, numbered);
+    let view = super::factory::new(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        numbered,
+    );
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::testing::dictionaries::factory::new(QuietKit),
         &FrozenDictionary::default(),
     );
     let symbol = view.word(&mut words, NameText::from(input));
-    let frozen = ryo_language::share(&words);
-    let raw = <&[u8]>::from(frozen.text(TextId::from(u32::from(symbol))));
+    let frozen = &words;
+    let raw = <&[u8]>::from(ryo_language::TextBytes::from(
+        &frozen[TextId::from(u32::from(symbol))],
+    ));
     raw == input.as_bytes()
 }
 
@@ -131,7 +136,11 @@ fn succeeds() {
     crate::domain::relations::collections::relations::fixtures::contract::check::<
         ryo_language::Comment,
     >(&answer);
-    check(&super::factory::new(QuietKit, numbered));
+    check(&super::factory::new(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        numbered,
+    ));
     worker_measures_file_completion("html.walk.finished");
     worker_measures_file_completion(concat!(
         env!("CARGO_CRATE_NAME"),

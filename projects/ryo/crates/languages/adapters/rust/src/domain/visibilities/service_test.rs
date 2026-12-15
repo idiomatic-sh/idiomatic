@@ -60,6 +60,9 @@ fn subject(scenario: Input) -> Value {
                         crate::fixtures::contract::QuietKit,
                         crate::factory::file_view(
                             crate::fixtures::contract::QuietKit,
+                            ryo_language::testing::dictionaries::factory::new(
+                                crate::fixtures::contract::QuietKit,
+                            ),
                             ElementReadsService,
                         ),
                         ElementReadsService,

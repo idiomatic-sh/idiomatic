@@ -69,7 +69,7 @@ where
 }
 
 /// Bind the readers shared by every file visited on this worker.
-pub(crate) fn relation_readers<I, Words: ryo_language::Dictionaries<Instruments = I>, V, S, M, K>(
+pub(crate) fn relation_readers<I, Words, V, S, M, K>(
     instruments: &I,
     dictionaries: Words,
     (views, syntax): (V, S),
@@ -82,6 +82,7 @@ where
     M: crate::domain::model::interface::ModelServicePort<Instruments = I>,
     V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     S: crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
+    Words: ryo_language::Dictionaries<Instruments = I>,
 {
     use crate::domain;
     use crate::domain::relations::collections::relations as rows;
@@ -187,7 +188,7 @@ where
             instruments.clone(),
             relation_readers(
                 &instruments,
-                dictionaries.clone(),
+                dictionaries,
                 (views.clone(), syntax_reader.clone()),
                 indexes,
                 keys,

@@ -34,7 +34,11 @@ where
 {
     let language = crate::domain::language::factory::new(worker.clone());
     Reader {
-        walk: crate::factory::build_worker(worker, language),
+        walk: crate::factory::build_worker(
+            worker.clone(),
+            ryo_language::testing::dictionaries::factory::new(worker),
+            language,
+        ),
         storage,
     }
 }

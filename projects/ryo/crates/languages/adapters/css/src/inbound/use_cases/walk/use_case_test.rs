@@ -249,9 +249,17 @@ impl<W: WalkProviderServicePort> ryo_language::ParsedVisitServicePort<W> for NoV
 /// The production walk must balance its syntax measurement before forwarding the error.
 fn failed_parse() -> Result<bool, WalkError> {
     let point = PointProbe::new("css.walk.syntax");
-    let view = crate::factory::build_view(point.worker());
+    let view = crate::factory::build_view(
+        point.worker(),
+        ryo_language::testing::dictionaries::factory::new(point.worker()),
+    );
     let targets = crate::factory::build_targets(point.worker(), view.clone());
-    let readers = crate::factory::build_readers(point.worker(), view.clone(), targets);
+    let readers = crate::factory::build_readers(
+        point.worker(),
+        ryo_language::testing::dictionaries::factory::new(point.worker()),
+        view.clone(),
+        targets,
+    );
     let calls = Arc::new(AtomicUsize::new(0));
     let worker = super::factory::new(
         point.worker(),

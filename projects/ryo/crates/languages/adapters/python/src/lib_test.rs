@@ -92,7 +92,7 @@ fn ordinary_registration_accepts_default_and_custom_settings() {
             files: ryo_language::factory::new(QuietInstruments).files(),
             context: ryo_language::factory::new(QuietInstruments).context(),
         },
-        ryo_language::DictionaryFactory::new(QuietInstruments),
+        ryo_language::testing::dictionaries::factory::new(QuietInstruments),
         &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         Settings::default(),
     )
@@ -106,7 +106,7 @@ fn ordinary_registration_accepts_default_and_custom_settings() {
             files: ryo_language::factory::new(QuietInstruments).files(),
             context: ryo_language::factory::new(QuietInstruments).context(),
         },
-        ryo_language::DictionaryFactory::new(QuietInstruments),
+        ryo_language::testing::dictionaries::factory::new(QuietInstruments),
         &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         settings,
     )
@@ -123,7 +123,7 @@ fn custom_registrar_receives_project_reads_for_both_settings() {
             files: ryo_language::factory::new(QuietInstruments).files(),
             context: ryo_language::factory::new(QuietInstruments).context(),
         },
-        ryo_language::DictionaryFactory::new(QuietInstruments),
+        ryo_language::testing::dictionaries::factory::new(QuietInstruments),
         &mut registrar,
         Settings::default(),
     )
@@ -137,7 +137,7 @@ fn custom_registrar_receives_project_reads_for_both_settings() {
             files: ryo_language::factory::new(QuietInstruments).files(),
             context: ryo_language::factory::new(QuietInstruments).context(),
         },
-        ryo_language::DictionaryFactory::new(QuietInstruments),
+        ryo_language::testing::dictionaries::factory::new(QuietInstruments),
         &mut registrar,
         settings,
     )

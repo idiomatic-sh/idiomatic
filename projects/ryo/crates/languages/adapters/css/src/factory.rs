@@ -15,7 +15,7 @@ pub(crate) fn build_view<I>(
 where
     I: Instruments,
 {
-    file_view::factory::new(instruments, dictionaries.clone(), |file, at| {
+    file_view::factory::new(instruments, dictionaries, |file, at| {
         ryo_language::CellsService.node_id(file, at)
     })
 }
@@ -108,7 +108,7 @@ where
     let targets = build_targets(instruments.clone(), views.clone());
     let readers = build_readers(
         instruments.clone(),
-        dictionaries.clone(),
+        dictionaries,
         views.clone(),
         targets.clone(),
     );

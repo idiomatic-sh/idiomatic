@@ -113,7 +113,11 @@ fn subject(Given(path, text): Input) -> Result<Value, Failure> {
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
     check(&super::factory::new(
-        crate::factory::tree_readers(QuietKit).1,
+        crate::factory::tree_readers(
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
+        )
+        .1,
         QuietKit,
     ));
     check_reader_selection();
@@ -186,19 +190,12 @@ impl<S: SyntaxReadingServicePort> SyntaxReadingServicePort for TracedSyntax<S> {
     fn numeric_literal_rows(
         &self,
         file: &TypeScriptFile<'_, impl Instruments>,
-        words: &mut Dictionary<impl Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
     ) {
         self.reader.numeric_literal_rows(file, words, rows);
     }
-    fn word_sink<'w, K>(
-        &self,
-        words: &'w mut Dictionary<K>,
-        built: &'w mut WordBuffer,
-    ) -> WordSink<'w, K>
-    where
-        K: Instruments,
-    {
+    fn word_sink<'w>(&self, words: &'w mut Dictionary, built: &'w mut WordBuffer) -> WordSink<'w> {
         self.reader.word_sink(words, built)
     }
 
@@ -286,7 +283,7 @@ impl<S: SyntaxReadingServicePort> SyntaxReadingServicePort for TracedSyntax<S> {
     fn spelling(
         &self,
         file: &TypeScriptFile<'_, impl Instruments>,
-        words: &mut WordSink<'_, impl Instruments>,
+        words: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
         self.reader.spelling(file, words, at)
@@ -295,7 +292,7 @@ impl<S: SyntaxReadingServicePort> SyntaxReadingServicePort for TracedSyntax<S> {
     fn kind_symbol(
         &self,
         file: &TypeScriptFile<'_, impl Instruments>,
-        words: &mut WordSink<'_, impl Instruments>,
+        words: &mut WordSink<'_>,
         at: Position,
     ) -> Symbol {
         self.reader.kind_symbol(file, words, at)
@@ -309,15 +306,11 @@ impl<S: SyntaxReadingServicePort> SyntaxReadingServicePort for TracedSyntax<S> {
         self.reader.parameter_kind(file, at)
     }
 
-    fn derived(&self, words: &mut WordSink<'_, impl Instruments>, text: NameText<'_>) -> Symbol {
+    fn derived(&self, words: &mut WordSink<'_>, text: NameText<'_>) -> Symbol {
         self.reader.derived(words, text)
     }
 
-    fn text_of<'a>(
-        &self,
-        words: &'a WordSink<'_, impl Instruments>,
-        symbol: Symbol,
-    ) -> Option<NameText<'a>> {
+    fn text_of<'a>(&self, words: &'a WordSink<'_>, symbol: Symbol) -> Option<NameText<'a>> {
         self.reader.text_of(words, symbol)
     }
 }
@@ -372,9 +365,13 @@ fn check_reader_selection() {
     let observed = Arc::clone(&decodes);
     let traced = crate::factory::build_walk(
         QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
         crate::domain::language::factory::new,
         move |kit| {
-            let (views, reader) = crate::factory::tree_readers(kit);
+            let (views, reader) = crate::factory::tree_readers(
+                kit,
+                ryo_language::testing::dictionaries::factory::new(kit),
+            );
             (
                 views,
                 TracedSyntax {

@@ -9,8 +9,7 @@ use crate::outbound::syntax::fixtures::library::fixture_sources;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     Catalog as _, CatalogService, CellWord, CheckedNames, Connection as _, ConnectionService,
-    Dictionary, FactAnswer, FactSource as _, FixedWord, Intern as _, Lookup as _, Relation,
-    TextBytes, WalkError, clear,
+    Dictionary, FactAnswer, FactSource as _, FixedWord, Relation, TextBytes, WalkError,
 };
 
 /// Checks every declared fixed name is unique and non-empty.
@@ -33,7 +32,7 @@ struct FirstLinkVisitor<'a, W> {
     /// Worker whose parsed model is being exercised.
     worker: &'a W,
     /// Shared words layer.
-    words: &'a mut Dictionary<QuietKit>,
+    words: &'a mut Dictionary,
     /// Captured first link kind cell.
     cell: Option<CellWord>,
 }
@@ -75,8 +74,15 @@ where
     };
     let mut cells = Vec::new();
     for source in ["a = 1\n", "import os\nprint(os.name, [1, 2])\n"] {
-        clear(&mut words);
-        let _own = words.intern(TextBytes::from(source.as_bytes()));
+        ryo_language::Dictionaries::clear(
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &mut words,
+        );
+        let _own = ryo_language::Dictionaries::intern(
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &mut words,
+            TextBytes::from(source.as_bytes()),
+        );
         let mut visitor = FirstLinkVisitor {
             worker: walk,
             words: &mut words,
@@ -122,7 +128,7 @@ where
         ));
     }
     let text_id = ryo_language::TextId::from(u32::try_from(u64::from(first)).unwrap_or(u32::MAX));
-    let text = <&[u8]>::from(words.text(text_id));
+    let text = <&[u8]>::from(TextBytes::from(&words[text_id]));
     if text != NEXT_TOKEN.as_bytes() {
         return Ok(format!("unexpected fixed text: {text:?}"));
     }
@@ -134,7 +140,7 @@ struct AllRelationsVisitor<'a, W> {
     /// Worker whose parsed model is being exercised.
     worker: &'a W,
     /// Shared words layer.
-    words: &'a mut Dictionary<QuietKit>,
+    words: &'a mut Dictionary,
 }
 
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
@@ -167,7 +173,10 @@ pub(in super::super) fn declared() -> Result<String, WalkError> {
         Err(error) => return Ok(format!("walk_words failed: {error}")),
     };
     for (_path, bytes) in fixture_sources().map_err(|_unread| WalkError::Library)? {
-        clear(&mut words);
+        ryo_language::Dictionaries::clear(
+            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &mut words,
+        );
         let mut visitor = AllRelationsVisitor {
             worker: &walk,
             words: &mut words,

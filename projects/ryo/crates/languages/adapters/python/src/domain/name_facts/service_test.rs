@@ -45,8 +45,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
-    let writer =
-        super::service::CallArgumentWriter::new(NodeService, crate::fixtures::contract::QuietKit);
+    let writer = super::service::CallArgumentWriter::new(
+        crate::fixtures::contracts::spelling(),
+        NodeService,
+        crate::fixtures::contract::QuietKit,
+    );
     with_file(source, &mut |file| {
         let mut names = TextBuffer::default();
         for Numbered { id, node } in NodeService.typed_nodes(file) {

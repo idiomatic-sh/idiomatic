@@ -141,18 +141,17 @@ where
     );
     assert_eq!(service.decoded(syntax, token), Some(DecodedString("a\nb")));
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(storage),
+        &ryo_language::testing::dictionaries::factory::new(storage),
         &ryo_language::FrozenDictionary::default(),
     );
     assert_eq!(
         service.word(&mut words, ElementText(decoded_text)),
         ryo_language::Symbol::from(0_u32)
     );
-    let lookup = ryo_language::share(&words);
+    let lookup = &words;
     assert_eq!(
-        <&[u8]>::from(ryo_language::Lookup::text(
-            &lookup,
-            ryo_language::TextId::from(0_u32)
+        <&[u8]>::from(ryo_language::TextBytes::from(
+            &lookup[ryo_language::TextId::from(0_u32)]
         )),
         b"a\nb"
     );
@@ -162,6 +161,7 @@ where
 fn subject(raw: Input) -> Value {
     let service = super::factory::new(
         QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
         crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService),
     );
     let mut scratch = JsonScratch::default();
@@ -193,6 +193,7 @@ fn succeeds() {
     check(
         &super::factory::new(
             QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
             crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService),
         ),
         QuietKit,
@@ -209,6 +210,7 @@ fn measured_open() {
             check(
                 &super::factory::new(
                     point.worker(),
+                    ryo_language::testing::dictionaries::factory::new(point.worker()),
                     crate::domain::syntax::factory::new(point.worker(), ryo_language::CellsService),
                 ),
                 point.storage(),

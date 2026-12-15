@@ -13,7 +13,7 @@ pub(crate) fn linked()
         files: ryo_language::factory::new(kit).files(),
         context: ryo_language::factory::new(kit).context(),
     };
-    let dictionaries = ryo_language::DictionaryFactory::new(kit);
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
     crate::factory::new(
         kit,
         dependencies,
@@ -28,7 +28,11 @@ pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkProviderServiceP
     Instruments = QuietKit,
     Scratch = JsonScratch,
 > {
-    crate::factory::build_worker(QuietKit, crate::domain::language::factory::new(QuietKit))
+    crate::factory::build_worker(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        crate::domain::language::factory::new(QuietKit),
+    )
 }
 
 /// The `project` use case for JSON.
@@ -49,6 +53,7 @@ pub(crate) fn syntax() -> impl SyntaxOutboundPort<QuietKit, Scratch = ParserScra
         QuietKit,
         crate::domain::file_view::factory::new(
             QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
             crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService),
         ),
     )
@@ -72,5 +77,9 @@ pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProvide
     Instruments = QuietKit,
     Scratch = JsonScratch,
 > {
-    crate::factory::build_worker(QuietKit, SelectedFile)
+    crate::factory::build_worker(
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        SelectedFile,
+    )
 }

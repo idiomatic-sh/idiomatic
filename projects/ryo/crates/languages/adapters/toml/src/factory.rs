@@ -102,7 +102,7 @@ where
     let model = crate::domain::model::service::ModelService::new(instruments.clone());
     let readers = build_readers(
         instruments.clone(),
-        dictionaries.clone(),
+        dictionaries,
         views.clone(),
         crate::domain::key_slots::service::KeySlotsService,
         model.clone(),
