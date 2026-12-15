@@ -625,7 +625,7 @@ fn word_request_controls_token_word_population() {
                     }
                     for (&symbol, spelling) in file.words.iter().zip(expected) {
                         match spelling {
-                            None => assert_eq!(symbol, crate::NO_SYMBOL),
+                            None => assert_eq!(symbol, crate::Symbol::NO_SYMBOL),
                             Some(text) => assert_eq!(
                                 SymbolTableService.text_of(arena, request.source, symbol),
                                 crate::SymbolText::Text(NameText::from(*text)),

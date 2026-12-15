@@ -755,14 +755,14 @@ fn verify_rust_declared_columns(
 ) -> usize {
     use crate::fixtures::contract::ColumnSink;
     use ryo_language::{
-        Catalog as _, CatalogService, ColumnNumber, ColumnSet, NO_SYMBOL, NameText, Spelling,
+        Catalog as _, CatalogService, ColumnNumber, ColumnSet, NameText, Spelling,
         SymbolTable as _, SymbolTableService, SymbolText, TextId, TextLookup, WordForm,
     };
     use std::collections::HashSet;
 
     let mut token_words: HashSet<String> = HashSet::new();
     for &sym in file.words {
-        if sym != NO_SYMBOL
+        if sym != Symbol::NO_SYMBOL
             && let SymbolText::Text(name) = SymbolTableService.text_of(syms, src_bytes, sym)
         {
             let _inserted = token_words.insert(<&str>::from(name).to_owned());

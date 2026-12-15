@@ -9,7 +9,7 @@ use crate::domain::modules::interface::Modules as _;
 use crate::domain::modules::service::ModulesService;
 use crate::domain::modules::types::{Wired, Wiring};
 use ryo_language::{
-    DependencyKind, Flag, Missing, NO_SYMBOL, NameText, Optionality, PackageDependency,
+    DependencyKind, Flag, Missing, NameText, Optionality, PackageDependency, Symbol,
 };
 
 /// The reader the `project` contract hands the `package_dependency` relation to, which reads its rows from the repository's manifests.
@@ -34,11 +34,11 @@ ryo_language::reads! {
                 origin: value(wiring.origin),
                 requirement: value(LinksService.named_symbol(symbols, NameText::from(wiring.version.0.as_ref()))),
                 exact: value(Flag::Lowered),
-                branch: value(NO_SYMBOL),
-                tag: value(NO_SYMBOL),
-                revision: value(NO_SYMBOL),
-                interpreter: value(NO_SYMBOL),
-                catalog: value(NO_SYMBOL),
+                branch: value(Symbol::NO_SYMBOL),
+                tag: value(Symbol::NO_SYMBOL),
+                revision: value(Symbol::NO_SYMBOL),
+                interpreter: value(Symbol::NO_SYMBOL),
+                catalog: value(Symbol::NO_SYMBOL),
                 replacement: value(LinksService.named_symbol(
                     symbols,
                     NameText::from(ModulesService.replacement_text(wiring.replacement.as_ref()).0.as_str()),

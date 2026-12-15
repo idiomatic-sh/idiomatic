@@ -9,7 +9,7 @@ use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::{SymbolTableService, hash_of_symbol};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
-use ryo_relations::{NO_SYMBOL, cells::types::FileId};
+use ryo_relations::{cells::types::FileId, terms::types::Symbol};
 use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::{FieldCode, KindBits};
 
@@ -87,7 +87,9 @@ pub(super) fn name_kind(
     let named = hash_of_symbol(engine.symbols.engine(), symbol).map_or(0_u64, u64::from);
     let table = &mut engine.elements.inner_mut().engine;
     if table.names.len() <= at {
-        table.names.resize(at.saturating_add(1_usize), NO_SYMBOL);
+        table
+            .names
+            .resize(at.saturating_add(1_usize), Symbol::NO_SYMBOL);
     }
     if let Some(slot) = table.names.get_mut(at) {
         *slot = symbol;
@@ -113,7 +115,7 @@ pub(super) fn name_field(
     if table.field_names.len() <= at {
         table
             .field_names
-            .resize(at.saturating_add(1_usize), NO_SYMBOL);
+            .resize(at.saturating_add(1_usize), Symbol::NO_SYMBOL);
     }
     if let Some(slot) = table.field_names.get_mut(at) {
         *slot = symbol;

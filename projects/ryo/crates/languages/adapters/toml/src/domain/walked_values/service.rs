@@ -10,7 +10,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::value_kind;
 use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::domain::tokens::types::Token;
-use ryo_language::{Dictionary, Flag, Integer, NO_SYMBOL, NameText, Position, Symbol, ValueKind};
+use ryo_language::{Dictionary, Flag, Integer, NameText, Position, Symbol, ValueKind};
 use ryo_language::{EntryRow, Missing, ReportText, SequenceElementRow, StringLiteralRow};
 
 /// Worker operations for walked values.
@@ -52,7 +52,7 @@ where
             if fact.readability == Readability::Unreadable {
                 rows.partial(ReportText::from(UNREADABLE_VALUE), Missing::Any);
             }
-            let text = value.map_or(NO_SYMBOL, |at| self.spanned(&syntax, words, at));
+            let text = value.map_or(Symbol::NO_SYMBOL, |at| self.spanned(&syntax, words, at));
             rows.write(EntryRow {
                 decoded: self.said(&syntax, words, value),
                 key: self.key_name(&syntax, words, fact.occurrence),
@@ -173,7 +173,7 @@ where
     ) -> Symbol {
         at.filter(|each| value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::String))
             .and_then(|each| self.decoded_name(syntax, words, each))
-            .unwrap_or(NO_SYMBOL)
+            .unwrap_or(Symbol::NO_SYMBOL)
     }
 
     fn boolean(&self, syntax: &TomlSyntax<'_>, at: Option<Position>) -> Flag {
@@ -205,7 +205,7 @@ where
     ) -> Symbol {
         at.filter(|each| value_kind(self.view.kind(syntax, *each)) == Some(wanted))
             .and_then(|each| self.decoded_name(syntax, words, each))
-            .unwrap_or(NO_SYMBOL)
+            .unwrap_or(Symbol::NO_SYMBOL)
     }
 
     fn radix(&self, syntax: &TomlSyntax<'_>, at: Option<Position>) -> Integer {

@@ -5,8 +5,8 @@ use crate::fixtures::reading::SHOWN;
 use crate::inbound::use_cases::walk::fixtures::FillSummary;
 use ryo_language::{
     CatalogMembership, CellKind, CellWord, Cells as _, CellsService, Dictionary, FactAnswer,
-    FillExtent, Flag, NO_FILE, NO_SYMBOL, Offset, RelationsItem, Symbol, Terms as _, TermsService,
-    TextId, Value,
+    FileId, FillExtent, Flag, Offset, RelationsItem, Symbol, Terms as _, TermsService, TextId,
+    Value,
 };
 
 /// The selected item must fully answer the requested columns of its sample.
@@ -79,9 +79,9 @@ impl Source {
             }
             Value::Symbol(symbol) => symbol_cell(symbol, lookup),
             Value::Name(_) => panic!("unexpected name cell in a file relation"),
-            Value::File(NO_FILE) => Cell::File(String::new()),
+            Value::File(FileId::NO_FILE) => Cell::File(String::new()),
             Value::File(id) => {
-                assert_eq!(id, ryo_language::FileId::from(0_u32));
+                assert_eq!(id, FileId::from(0_u32));
                 Cell::File(self.path.to_owned())
             }
             Value::Span(ryo_language::ByteSpan::NO_SPAN) => Cell::Unlocated,
@@ -109,7 +109,7 @@ impl Source {
 
 /// Resolve both catalog terms and file-specific dictionary entries.
 fn symbol_cell(symbol: Symbol, lookup: &Dictionary) -> Cell {
-    if symbol == NO_SYMBOL {
+    if symbol == Symbol::NO_SYMBOL {
         return Cell::Name(String::new());
     }
     if let Some(term) = TermsService

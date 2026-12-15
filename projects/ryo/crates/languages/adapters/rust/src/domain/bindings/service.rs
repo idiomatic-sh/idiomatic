@@ -175,7 +175,7 @@ fn binding_of(tree: &Tree<'_>, parameter: ryo_language::Position) -> Binding {
         Some((id, name)) => Binding { id, name },
         None => Binding {
             id: parameter,
-            name: ryo_language::NO_SYMBOL,
+            name: ryo_language::Symbol::NO_SYMBOL,
         },
     }
 }

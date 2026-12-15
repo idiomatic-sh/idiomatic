@@ -12,7 +12,7 @@ use crate::author::concepts::diagnostics::service::{
 };
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::flow::service::clear_flow;
-use ryo_relations::{NO_SYMBOL, terms::types::Symbol};
+use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::{Count, Offset, Position};
 use ryo_tree::tree_read::types::{
     ChildOrdinal, Diagnostic, Extent, Flags, KindBits, SyntaxAcceptance,
@@ -191,7 +191,7 @@ impl ElementReads for ElementReadsService {
     }
 
     fn text_at(&self, elements: &Elements, at: Position) -> Symbol {
-        number_or(&elements.inner().text, at, NO_SYMBOL)
+        number_or(&elements.inner().text, at, Symbol::NO_SYMBOL)
     }
 }
 

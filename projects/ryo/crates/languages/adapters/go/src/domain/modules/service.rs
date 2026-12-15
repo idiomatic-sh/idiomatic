@@ -19,7 +19,7 @@ use crate::domain::literals::service::LiteralsService;
 use crate::domain::literals::types::{Unquoted, Written as LiteralText};
 use crate::domain::syntax::service::{children, kind, parent, written};
 use crate::domain::syntax::types::Kind;
-use ryo_language::{DependencyOrigin, FileId, FilePath, Integer, MappingKind, NO_FILE, Position};
+use ryo_language::{DependencyOrigin, FileId, FilePath, Integer, MappingKind, Position};
 
 /// Stateless service implementing `Modules`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -194,7 +194,7 @@ impl Modules for ModulesService {
                         Some(target) => target,
                         None => continue,
                     },
-                    None => NO_FILE,
+                    None => FileId::NO_FILE,
                 };
                 rows.push(Wiring {
                     source,

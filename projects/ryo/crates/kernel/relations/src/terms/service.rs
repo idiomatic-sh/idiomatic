@@ -196,3 +196,8 @@ const fn vocabulary_owner(block: WordBlock) -> NameText<'static> {
         WordBlock::Origin => ORIGIN_OWNER,
     }
 }
+
+impl Symbol {
+    /// The absence of a file symbol.
+    pub const NO_SYMBOL: Self = Self(u32::MAX);
+}

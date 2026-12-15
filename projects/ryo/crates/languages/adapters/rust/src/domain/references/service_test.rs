@@ -205,7 +205,7 @@ fn check(service: &impl ReferencesServicePort) {
         empty
     );
     assert_eq!(service.passed(&tree, pos(23)), argument);
-    assert_eq!(service.passed(&tree, pos(11)), ryo_language::NO_SYMBOL);
+    assert_eq!(service.passed(&tree, pos(11)), Symbol::NO_SYMBOL);
     let mut words = ryo_language::testing::dictionaries::factory::new(QuietKit)
         .layer(&FrozenDictionary::default());
     let [attr, target, arg, blank] = ["x", "a::b", "y", ""].map(|text| {

@@ -12,7 +12,7 @@ use crate::domain::modules::service::ModulesService;
 use crate::domain::syntax::service::{node_cell, span_of, written};
 use crate::domain::syntax::types::{Kind, kind_bits};
 use ryo_language::FillItem;
-use ryo_language::{Entry, Flag, Integer, NO_SYMBOL, NameText, RelationsItem, ValueKind};
+use ryo_language::{Entry, Flag, Integer, NameText, RelationsItem, Symbol, ValueKind};
 
 /// The reader the `parse` contract hands the `entry` relation to, which reads its rows from a file's tree.
 pub(super) struct EntryItem<I, V, R> {
@@ -60,13 +60,13 @@ impl<
                     &words,
                     NameText::from(ModulesService.word_text(&tree, line.path).0.as_ref()),
                 );
-                let version = line.version.map_or(NO_SYMBOL, |ver| {
+                let version = line.version.map_or(Symbol::NO_SYMBOL, |ver| {
                     self.reader.named(
                         &words,
                         NameText::from(ModulesService.word_text(&tree, ver).0.as_ref()),
                     )
                 });
-                let spelled = line.version.map_or(NO_SYMBOL, |ver| {
+                let spelled = line.version.map_or(Symbol::NO_SYMBOL, |ver| {
                     self.reader.named(&words, NameText::from(written(&tree, ver).0))
                 });
                 rows.write(Row {
@@ -81,8 +81,8 @@ impl<
                     text: spelled,
                     boolean: Flag::Lowered,
                     integer: Integer::from(0),
-                    float: NO_SYMBOL,
-                    datetime: NO_SYMBOL,
+                    float: Symbol::NO_SYMBOL,
+                    datetime: Symbol::NO_SYMBOL,
                     radix: Integer::from(0),
                 });
             }

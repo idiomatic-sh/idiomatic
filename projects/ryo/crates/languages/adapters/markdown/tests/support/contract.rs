@@ -5,8 +5,8 @@ use super::tables_fake::ColumnSink;
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
     CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Demand, Dictionary,
-    FileColumns, Flag, Instruments, Integer, KindBits, LanguageConnection, MeasurementCount,
-    NO_FILE, NO_SYMBOL, Offset, OutcomeName, PointName, Position, Symbol, Terms as _, TermsService,
+    FileColumns, FileId, Flag, Instruments, Integer, KindBits, LanguageConnection,
+    MeasurementCount, Offset, OutcomeName, PointName, Position, Symbol, Terms as _, TermsService,
     TextCarriage, TextId, UnknownName, Value,
 };
 use std::collections::BTreeSet;
@@ -336,7 +336,7 @@ pub(crate) fn offset_to_point(bytes: &[u8], offset: Offset) -> Point {
 
 /// Decodes a `Symbol` into `Cell::Name` or `Cell::Unknown`.
 fn decode_symbol(symbol: Symbol, lookup: &Dictionary, unknowns: &[UnknownName]) -> Cell {
-    if symbol == NO_SYMBOL {
+    if symbol == Symbol::NO_SYMBOL {
         return Cell::Name(String::new());
     }
     if let Some(term) = TermsService
@@ -370,7 +370,7 @@ fn decode_word(
         Value::Symbol(symbol) => decode_symbol(symbol, lookup, unknowns),
         Value::Name(_) => Cell::Name(String::new()),
         Value::File(file_id) => {
-            if file_id == NO_FILE {
+            if file_id == FileId::NO_FILE {
                 Cell::File(String::new())
             } else {
                 Cell::File(shown.to_owned())

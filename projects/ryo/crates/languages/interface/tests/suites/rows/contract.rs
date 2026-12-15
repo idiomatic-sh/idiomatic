@@ -3,9 +3,9 @@
 use crate::recorder::PointLog;
 use crate::subject::{
     ByteSlice, Catalog as _, CatalogService, CellKind, FactSource, FieldRequest, FileId,
-    Fillers as _, KindBits, LanguageNaming, NO_SYMBOL, NameText, NoteRequest, NumberedConsumer,
-    NumberedFile, NumberedWalk, Position, Relation, SourcePath, Symbols, TextCarriage,
-    TypedReader as _, VisitRequest, WalkRequest, WordRequest,
+    Fillers as _, KindBits, LanguageNaming, NameText, NoteRequest, NumberedConsumer, NumberedFile,
+    NumberedWalk, Position, Relation, SourcePath, Symbol, Symbols, TextCarriage, TypedReader as _,
+    VisitRequest, WalkRequest, WordRequest,
 };
 use crate::walk_fixture::FixtureWalk;
 use sha2::{Digest as _, Sha256};
@@ -27,7 +27,10 @@ impl NumberedConsumer for WordCollector<'_> {
         for pos in 0..usize::from(ryo_language::FileSummary::from(file.tree).elements) {
             let at = Position::from(u32::try_from(pos).expect("pos fits u32"));
             let kind = usize::from(u16::from(ryo_language::Element::from((file.tree, at)).kind));
-            if file.words.get(pos).is_some_and(|&word| word != NO_SYMBOL)
+            if file
+                .words
+                .get(pos)
+                .is_some_and(|&word| word != Symbol::NO_SYMBOL)
                 && let Some(name) = self.kinds.get(kind)
             {
                 let _inserted = self.observed.insert(<&str>::from(*name).to_owned());

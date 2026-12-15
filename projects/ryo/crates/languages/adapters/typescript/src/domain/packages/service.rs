@@ -11,8 +11,8 @@ use super::types::{
     Stage, Version,
 };
 use ryo_language::{
-    DependencyKind, DependencyOrigin, FileId, FilePackageRow, FilePath, NO_FILE, Optionality,
-    Refused, ToolMessage, WorkspaceMemberRow,
+    DependencyKind, DependencyOrigin, FileId, FilePackageRow, FilePath, Optionality, Refused,
+    ToolMessage, WorkspaceMemberRow,
 };
 
 /// Assemble declarations using the policy selected by the project.
@@ -199,7 +199,7 @@ impl From<PackageView<'_>> for PackageProjection<Dependency> {
                     let Some(target) = found else {
                         rows.push(Dependency {
                             source,
-                            target: NO_FILE,
+                            target: FileId::NO_FILE,
                             requirement: requirement.clone(),
                             replacement,
                         });

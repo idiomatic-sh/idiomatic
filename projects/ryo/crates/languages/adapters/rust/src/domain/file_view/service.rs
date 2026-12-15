@@ -3,8 +3,8 @@
 use super::interface::{FileViewServicePort, RelationScopeServicePort};
 use super::types::{FileParts, RustFile, VisitScope};
 use ryo_language::{
-    ByteSlice, Dictionary, ElementReads, Elements, Instruments, NO_SYMBOL, Position, Symbol,
-    SymbolTable, SymbolText, Symbols, TextBytes, Tree,
+    ByteSlice, Dictionary, ElementReads, Elements, Instruments, Position, Symbol, SymbolTable,
+    SymbolText, Symbols, TextBytes, Tree,
 };
 
 /// Walked-file access shared by all readers on a worker.
@@ -89,7 +89,7 @@ impl<D: ryo_language::Dictionaries, I: Instruments, E: ElementReads, S: SymbolTa
                     .intern(words, TextBytes::from(<&str>::from(text).as_bytes()));
                 Symbol::from(u32::from(id))
             }
-            SymbolText::NoBytes | SymbolText::NotUtf8 => NO_SYMBOL,
+            SymbolText::NoBytes | SymbolText::NotUtf8 => Symbol::NO_SYMBOL,
         }
     }
 

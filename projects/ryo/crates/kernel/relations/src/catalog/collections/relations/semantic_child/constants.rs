@@ -18,7 +18,7 @@ pub(crate) const fn column_name(
     column: <<Declaration as RelationDeclaration>::Item as RelationsItem>::Column,
 ) -> NameRef<'static> {
     match column {
-        SemanticChildColumn::Parent => constants::PARENT,
+        SemanticChildColumn::Parent => NameRef::PARENT,
         SemanticChildColumn::Child => constants::CHILD,
         SemanticChildColumn::Ordinal => constants::ORDINAL,
         SemanticChildColumn::Field => constants::FIELD,

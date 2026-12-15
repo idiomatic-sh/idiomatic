@@ -28,13 +28,13 @@ impl NumberedConsumer for Sink<'_> {
         let source = ByteSlice::from(&b"one"[..]);
         for (&word, &expected) in file.words.iter().zip(self.1) {
             if let Some(text) = expected {
-                assert_ne!(word, ryo_relations::NO_SYMBOL);
+                assert_ne!(word, Symbol::NO_SYMBOL);
                 assert_eq!(
                     SymbolTableService.text_of(symbols, source, word),
                     SymbolText::Text(NameText::from(text))
                 );
             } else {
-                assert_eq!(word, ryo_relations::NO_SYMBOL);
+                assert_eq!(word, Symbol::NO_SYMBOL);
             }
         }
         assert_eq!(file.fields.0, [NameText::from("child")]);

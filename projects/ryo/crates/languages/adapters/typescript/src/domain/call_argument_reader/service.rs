@@ -10,7 +10,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{NO_SYMBOL, Position, Symbol};
+use ryo_language::{Position, Symbol};
 
 /// Reads call argument reader with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
@@ -107,13 +107,13 @@ where
         while self.syntax.kind(tree, current) == Kind::Node(Node::SpreadElement) {
             match self.names.nodes(tree, current).next() {
                 Some(inner) => current = inner,
-                None => return NO_SYMBOL,
+                None => return Symbol::NO_SYMBOL,
             }
         }
         if self.syntax.kind(tree, current) == Kind::Node(Node::Identifier) {
             self.names.identifier(tree, symbols, current)
         } else {
-            NO_SYMBOL
+            Symbol::NO_SYMBOL
         }
     }
 }

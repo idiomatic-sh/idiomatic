@@ -23,17 +23,17 @@ ryo_language::reads! {
                 binding: value(SymbolTableService.intern_derived(symbols, ByteSlice::from(&[][..]), NameText::from(dependency.requirement.binding.0.as_ref()))),
                 package: value(SymbolTableService.intern_derived(symbols, ByteSlice::from(&[][..]), NameText::from(dependency.requirement.package.0.as_ref()))),
                 kind: value(dependency.requirement.kind),
-                condition: value(ryo_language::NO_SYMBOL),
+                condition: value(ryo_language::Symbol::NO_SYMBOL),
                 optional: value(dependency.requirement.optional),
                 origin: value(dependency.requirement.origin),
                 requirement: value(SymbolTableService.intern_derived(symbols, ByteSlice::from(&[][..]), NameText::from(dependency.requirement.spec.0.as_ref()))),
                 exact: value(CatalogsService.exactness(&dependency.requirement.spec)),
                 // A package.json git spec names a commit-ish, not said to be a branch or a tag: it is the `revision`.
-                branch: value(ryo_language::NO_SYMBOL),
-                tag: value(ryo_language::NO_SYMBOL),
+                branch: value(ryo_language::Symbol::NO_SYMBOL),
+                tag: value(ryo_language::Symbol::NO_SYMBOL),
                 revision: value(SymbolTableService.intern_derived(symbols, ByteSlice::from(&[][..]), NameText::from(CatalogsService.revision_of(&dependency.requirement.spec, dependency.requirement.origin).0))),
                 // A package.json dependency names no version of Node: `engines` is the package's own.
-                interpreter: value(ryo_language::NO_SYMBOL),
+                interpreter: value(ryo_language::Symbol::NO_SYMBOL),
                 catalog: value(SymbolTableService.intern_derived(symbols, ByteSlice::from(&[][..]), NameText::from(dependency.requirement.written_catalog.0.as_ref()))),
                 replacement: value(SymbolTableService.intern_derived(symbols, ByteSlice::from(&[][..]), NameText::from(dependency.replacement.0.as_ref()))),
             }

@@ -1,6 +1,5 @@
 //! Delivery uses the selected recorder and retains file and row specificity.
 
-use super::constants::UNLOCATED;
 use super::interface::ReportDelivery as _;
 use super::service::RowWriterService;
 use super::types::{Missing, ReportScope, ReportText};
@@ -35,7 +34,12 @@ fn delivery_preserves_the_affected_rows_and_location() {
     let writer = RowWriterService::new(kit.clone());
     let mut sink = Reports::default();
     let scope = ReportScope::File(FileId::from(13));
-    writer.deliver(&mut sink, scope, UNLOCATED, Missing::Kind("token".into()));
+    writer.deliver(
+        &mut sink,
+        scope,
+        ReportText::UNLOCATED,
+        Missing::Kind("token".into()),
+    );
     writer.deliver(
         &mut sink,
         ReportScope::Project,

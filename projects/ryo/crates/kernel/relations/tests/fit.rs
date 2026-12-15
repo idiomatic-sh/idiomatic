@@ -35,7 +35,7 @@ impl<Row> Rows<Row> for FileSink {
 
 fn submit(writer: &mut impl RowWriter, row: SyntaxChildRow, file: FileId, missing: Missing) {
     Rows::<SyntaxChildRow>::write(writer, row);
-    Rows::<SyntaxChildRow>::partial_at(writer, file, ryo_relations::UNLOCATED, missing);
+    Rows::<SyntaxChildRow>::partial_at(writer, file, ReportText::UNLOCATED, missing);
 }
 
 #[test]

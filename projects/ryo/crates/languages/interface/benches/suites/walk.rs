@@ -6,10 +6,9 @@ use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_language::{
     ByteSlice, Catalog as _, ColumnNumber, ColumnSet, Demand, FactAnswer, FactSource, FieldRequest,
-    FileCompleteness, FileId, LanguageNaming, NO_SYMBOL, NoteRequest, NumberedConsumer,
-    NumberedFile, NumberedWalk, Position, Relation, SourcePath, Symbol, Symbols,
-    SyntaxCompleteness, TypedReader as _, VisitRequest, WalkEngine as _, WalkError, WalkRequest,
-    WordRequest,
+    FileCompleteness, FileId, LanguageNaming, NoteRequest, NumberedConsumer, NumberedFile,
+    NumberedWalk, Position, Relation, SourcePath, Symbol, Symbols, SyntaxCompleteness,
+    TypedReader as _, VisitRequest, WalkEngine as _, WalkError, WalkRequest, WordRequest,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_table::{
@@ -75,7 +74,11 @@ impl NumberedConsumer for StoreWalkConsumer<'_> {
         ))
         .unwrap_or(u64::MAX);
         self.observed.elements = self.observed.elements.saturating_add(elems);
-        let non_empty = file.words.iter().filter(|&&word| word != NO_SYMBOL).count();
+        let non_empty = file
+            .words
+            .iter()
+            .filter(|&&word| word != Symbol::NO_SYMBOL)
+            .count();
         self.observed.token_words = self
             .observed
             .token_words
@@ -497,7 +500,7 @@ impl<D: ryo_language::Dictionaries<Instruments = ComponentKit>, T: ryo_language:
                     .rows
                     .get(index)
                     .ok_or_else(|| ReplayError::new("word vector exceeds element count"))?;
-                let spelling = if word == NO_SYMBOL {
+                let spelling = if word == Symbol::NO_SYMBOL {
                     "-".to_owned()
                 } else {
                     let SymbolText::Text(text) =

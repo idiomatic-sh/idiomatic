@@ -412,12 +412,21 @@ fn is_key_equals_the_twelve_columns_it_replaces() {
 
 #[test]
 fn catalog_protocol_spellings_match_exported_values() {
-    use crate::{NUMBER, SYNTAX_ERRORS, UNPARSED};
-    const NUMBER_LITERAL: crate::catalog::types::NameRef<'static> = super::types::NameRef("number");
-    assert_eq!(<&str>::from(NUMBER), "number");
-    assert_eq!(NUMBER_LITERAL, NUMBER);
-    assert_eq!(<&str>::from(SYNTAX_ERRORS), "the file has syntax errors");
-    assert_eq!(<&str>::from(UNPARSED), "the file could not be parsed");
+    use crate::catalog::types::NameRef;
+    const NUMBER_LITERAL: NameRef<'static> = NameRef("number");
+    assert_eq!(<&str>::from(NameRef::NUMBER), "number");
+    assert_eq!(NUMBER_LITERAL, NameRef::NUMBER);
+    assert_eq!(<&str>::from(NameRef::SOURCE), "source");
+    assert_eq!(<&str>::from(NameRef::PARENT), "parent");
+    assert_eq!(<&str>::from(NameRef::CONTEXT), "context");
+    assert_eq!(
+        <&str>::from(NameRef::SYNTAX_ERRORS),
+        "the file has syntax errors"
+    );
+    assert_eq!(
+        <&str>::from(NameRef::UNPARSED),
+        "the file could not be parsed"
+    );
 }
 
 #[test]

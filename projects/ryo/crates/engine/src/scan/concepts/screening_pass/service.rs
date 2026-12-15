@@ -33,7 +33,7 @@ use ryo_language::{
 };
 use ryo_operators::FieldWords;
 use ryo_plan::{lower::types::BindingNumber, partition::types::RuleCut};
-use ryo_relations::{NO_SYMBOL, description::types::LanguageName};
+use ryo_relations::{description::types::LanguageName, terms::types::Symbol};
 use ryo_symbols::{
     intern::{interface::InternServicePort as _, types::Dictionary},
     lookup::{
@@ -317,7 +317,7 @@ where
         let mut has_non_ascii_bare = NonAsciiBareWord::Absent;
         out.reserve(walk.words.len());
         for &sym in walk.words {
-            if sym == NO_SYMBOL {
+            if sym == Symbol::NO_SYMBOL {
                 out.push(zero);
                 continue;
             }

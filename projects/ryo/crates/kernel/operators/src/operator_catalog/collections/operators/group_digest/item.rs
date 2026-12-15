@@ -76,7 +76,12 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                         CellKind::Number => hash.write_i64(value.cast_signed()),
                         CellKind::Node => hash.write_u64((u64::from(file) << 32) | value),
                         CellKind::Span if value == u64::MAX => {
-                            hash.write(<&str>::from(ryo_relations::UNLOCATED).as_bytes());
+                            hash.write(
+                                <&str>::from(
+                                    ryo_relations::row_writer::types::ReportText::UNLOCATED,
+                                )
+                                .as_bytes(),
+                            );
                         }
                         CellKind::Span => hash.write_i64((value >> u32::BITS).cast_signed()),
                     }

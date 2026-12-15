@@ -11,10 +11,12 @@ use crate::author::concepts::names::service::{NamesService, name_of};
 use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::author::types::{ByteSlice, Bytes};
 use ryo_relations::{
-    CROSS_FILE, TermsService,
+    TermsService,
     cells::types::{FileId, Name, NamePlace, Origin, TextHash, WorkerNumber},
-    terms::interface::Terms as _,
-    terms::types::{DeclarationKind, Symbol},
+    terms::{
+        interface::Terms as _,
+        types::{DeclarationKind, Symbol},
+    },
 };
 use ryo_table::table::types::{ByteSpan, Count, NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;
@@ -65,7 +67,7 @@ fn a_name_made_after_the_files_were_read_keeps_its_text_where_it_was_made() {
     };
     assert_eq!(
         place.origin,
-        Origin::Derived(CROSS_FILE),
+        Origin::Derived(WorkerNumber::CROSS_FILE),
         "cross-file origin should be CROSS_FILE"
     );
     let start = usize::try_from(u32::from(place.start)).unwrap_or(usize::MAX);
@@ -381,14 +383,10 @@ fn intern_returns_no_symbol_for_invalid_or_out_of_bounds_ranges() {
         Offset::from(0_u32),
         Offset::from(99_u32),
     );
-    assert_eq!(
-        inverted,
-        ryo_relations::NO_SYMBOL,
-        "start > end returns NO_SYMBOL"
-    );
+    assert_eq!(inverted, Symbol::NO_SYMBOL, "start > end returns NO_SYMBOL");
     assert_eq!(
         past_end,
-        ryo_relations::NO_SYMBOL,
+        Symbol::NO_SYMBOL,
         "end > source.len() returns NO_SYMBOL"
     );
     assert_eq!(
@@ -470,7 +468,7 @@ fn check(worker: &impl TokenWordsServicePort) {
     let batch = worker.collect_words(&mut symbols, source, spellings.into_iter(), &mut words);
     let expected = [
         Symbol::from(1_u32),
-        ryo_relations::NO_SYMBOL,
+        Symbol::NO_SYMBOL,
         Symbol::from(0_u32),
         Symbol::from(1_u32),
     ];
@@ -479,7 +477,7 @@ fn check(worker: &impl TokenWordsServicePort) {
     let [second, omitted, original, again] = words.as_slice() else {
         panic!("expected four slots")
     };
-    assert_eq!(*omitted, ryo_relations::NO_SYMBOL);
+    assert_eq!(*omitted, Symbol::NO_SYMBOL);
     assert_eq!(*original, first);
     assert_eq!(second, again);
     assert_eq!(

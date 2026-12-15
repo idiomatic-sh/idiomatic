@@ -207,22 +207,24 @@ impl<
             match kind(tree, current) {
                 Kind::Node(Node::PathExpr) => {
                     let Some(path) = child(tree, current, Kind::Node(Node::Path)) else {
-                        return ryo_language::NO_SYMBOL;
+                        return Symbol::NO_SYMBOL;
                     };
                     let mut parts = self.segments(tree, path);
                     return match (parts.next(), parts.next()) {
                         (Some(only), None) => only,
-                        _ => ryo_language::NO_SYMBOL,
+                        _ => Symbol::NO_SYMBOL,
                     };
                 }
                 Kind::Node(Node::RefExpr | Node::ParenExpr) => {}
                 Kind::Node(Node::PrefixExpr)
                     if child(tree, current, Kind::Token(Token::Star)).is_some() => {}
-                Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => return ryo_language::NO_SYMBOL,
+                Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => {
+                    return Symbol::NO_SYMBOL;
+                }
             }
             match first_body(tree, current) {
                 Some(inner) => current = inner,
-                None => return ryo_language::NO_SYMBOL,
+                None => return Symbol::NO_SYMBOL,
             }
         }
     }

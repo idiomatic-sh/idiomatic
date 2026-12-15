@@ -20,7 +20,7 @@ pub(crate) const fn column_name(
     match column {
         EmbeddedExpressionColumn::Root => constants::ROOT,
         EmbeddedExpressionColumn::Host => wrap_name_ref("host"),
-        EmbeddedExpressionColumn::Context => constants::CONTEXT,
+        EmbeddedExpressionColumn::Context => NameRef::CONTEXT,
         EmbeddedExpressionColumn::Mapping => constants::MAPPING,
         EmbeddedExpressionColumn::File => constants::FILE,
         EmbeddedExpressionColumn::Span => constants::SPAN,

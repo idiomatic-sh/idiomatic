@@ -1,8 +1,8 @@
 // Shared by unit tests and the independent integration runner.
 use ryo_language::{
-    ByteSlice, CellKind, CellWord, Cells as _, CellsService, Dictionary, FileColumns, Flag,
-    Integer, NO_FILE, NO_SYMBOL, Offset, Position, Symbol, SymbolTable as _, SymbolTableService,
-    SymbolText, Symbols, Terms as _, TermsService, TextId, UnknownName, Value,
+    ByteSlice, CellKind, CellWord, Cells as _, CellsService, Dictionary, FileColumns, FileId, Flag,
+    Integer, Offset, Position, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
+    Terms as _, TermsService, TextId, UnknownName, Value,
 };
 
 /// One-based line and column coordinate matching build-139 `Want` debug formatting.
@@ -74,7 +74,7 @@ struct DecodeContext<'a> {
 
 /// Decodes a `Symbol` cell using declared terms, unknown reasons, dictionary, or symbol arena.
 fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
-    if symbol == NO_SYMBOL {
+    if symbol == Symbol::NO_SYMBOL {
         return Cell::Name(String::new());
     }
     if let Some(term) = TermsService
@@ -111,7 +111,7 @@ fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContext<'_>) -> C
         Value::Symbol(symbol) => decode_symbol(symbol, context),
         Value::Name(_) => Cell::Name(String::new()),
         Value::File(file_id) => {
-            if file_id == NO_FILE {
+            if file_id == FileId::NO_FILE {
                 Cell::File(String::new())
             } else if context.files.is_empty() {
                 Cell::File(context.shown.to_owned())

@@ -22,7 +22,7 @@ pub(crate) const fn column_name(
         BindingUseColumn::Binding => constants::BINDING,
         BindingUseColumn::Scope => constants::SCOPE,
         BindingUseColumn::Phase => constants::PHASE,
-        BindingUseColumn::Context => constants::CONTEXT,
+        BindingUseColumn::Context => NameRef::CONTEXT,
         BindingUseColumn::Certainty => wrap_name_ref("certainty"),
         BindingUseColumn::File => constants::FILE,
         BindingUseColumn::Span => constants::SPAN,

@@ -8,7 +8,7 @@ use crate::domain::syntax::types::{Keyness, Kind};
 use crate::domain::tokens::types::Token;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
-use ryo_language::{Entry, NO_SYMBOL};
+use ryo_language::{Entry, Symbol};
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct EntryItem<I, V, W> {
@@ -76,7 +76,7 @@ where
                     boolean: self.values.boolean(&syntax, value),
                     integer: self.values.integer(&syntax, value),
                     float: self.values.float(&syntax, words, value),
-                    datetime: NO_SYMBOL,
+                    datetime: Symbol::NO_SYMBOL,
                     radix: self.values.radix(&syntax, value),
                 });
             }

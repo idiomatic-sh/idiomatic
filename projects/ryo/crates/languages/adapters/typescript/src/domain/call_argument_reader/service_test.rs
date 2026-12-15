@@ -11,8 +11,7 @@ use crate::domain::syntax_reading::interface::SyntaxReadingServicePort as _;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::{contract::QuietKit, contracts as fixture};
 use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, FrozenDictionary, NO_SYMBOL, Offset, Position,
-    TreeWrite as _,
+    ByteSlice, Count, FieldCode, FileId, FrozenDictionary, Offset, Position, Symbol, TreeWrite as _,
 };
 use strum::EnumCount as _;
 
@@ -65,7 +64,7 @@ fn subject(service: &impl CallArgumentReaderServicePort, (): ()) -> usize {
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
     assert_eq!(
         service.passed(&file, &mut sink, Position::from(0_u32)),
-        NO_SYMBOL
+        Symbol::NO_SYMBOL
     );
     service.arguments_of(&file, Position::from(0_u32)).count()
 }

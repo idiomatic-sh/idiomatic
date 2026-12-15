@@ -18,7 +18,7 @@ pub(crate) const fn column_name(
     column: <<Declaration as RelationDeclaration>::Item as RelationsItem>::Column,
 ) -> NameRef<'static> {
     match column {
-        FlowEdgeColumn::Source => constants::SOURCE,
+        FlowEdgeColumn::Source => NameRef::SOURCE,
         FlowEdgeColumn::Target => constants::TARGET,
         FlowEdgeColumn::EdgeKind => wrap_name_ref("edge-kind"),
         FlowEdgeColumn::Ordinal => constants::ORDINAL,

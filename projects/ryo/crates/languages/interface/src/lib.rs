@@ -197,7 +197,7 @@ pub use ryo_relations::catalog::types::{
 };
 pub use ryo_relations::cells::service::{file_id_from_le_bytes, integer_from_le_bytes};
 pub use ryo_relations::{
-    CatalogService, CellsService, NO_FILE, NO_SYMBOL, TermsService,
+    CatalogService, CellsService, TermsService,
     catalog::interface::Catalog,
     catalog::interface::RelationsItem,
     catalog::types::{

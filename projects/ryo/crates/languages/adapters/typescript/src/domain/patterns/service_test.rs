@@ -117,7 +117,7 @@ fn check(service: &impl PatternsServicePort) {
         carrier: 1_u64.into(),
         flags: 0_u32.into(),
         outcome: 1_u32.into(),
-        error: ryo_language::NO_SYMBOL,
+        error: ryo_language::Symbol::NO_SYMBOL,
         span: span(0, 8),
     }]);
     assert_ne!(pattern_parse_out, pattern_parse_expected);

@@ -7,7 +7,7 @@ use crate::domain::model::types::ReadIndexes;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::script::table_of;
 use crate::outbound::syntax::fixtures::trees::tree_of;
-use ryo_language::{ByteSlice, FileId, NO_SYMBOL, Symbol, Symbols};
+use ryo_language::{ByteSlice, FileId, Symbol, Symbols};
 
 /// Scenarios exercising `FileViewService`.
 #[derive(Clone, Copy)]
@@ -77,7 +77,7 @@ fn subject(scenario: Scenario) -> &'static str {
                 ByteSlice::from(&b"fn f() {}"[..]),
                 &mut words,
             );
-            if out_of_range == NO_SYMBOL {
+            if out_of_range == Symbol::NO_SYMBOL {
                 "null"
             } else {
                 "leaked"
@@ -128,7 +128,7 @@ fn check(service: &impl FileViewServicePort) {
         ryo_language::SymbolText::Text(ryo_language::NameText::from("hello"))
     );
     let cell = service.cell(name, parts.symbols, parts.tree.source, &mut words);
-    assert_ne!(cell, NO_SYMBOL);
+    assert_ne!(cell, Symbol::NO_SYMBOL);
     assert_eq!(
         service.cell(derived, parts.symbols, parts.tree.source, &mut words),
         cell
@@ -140,7 +140,7 @@ fn check(service: &impl FileViewServicePort) {
             parts.tree.source,
             &mut words
         ),
-        NO_SYMBOL
+        Symbol::NO_SYMBOL
     );
 }
 

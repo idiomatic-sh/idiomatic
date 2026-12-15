@@ -420,7 +420,10 @@ where
 fn row_links<'t, P, R>(source: R, shape: &Shape) -> Result<Links<'t, P, R>, OperatorFault> {
     Ok(Links::Rows {
         source,
-        parent: borrowed_ordinal(shape, <&str>::from(ryo_relations::PARENT).into())?,
+        parent: borrowed_ordinal(
+            shape,
+            <&str>::from(ryo_relations::catalog::types::NameRef::PARENT).into(),
+        )?,
         child: borrowed_ordinal(shape, AXIS_CHILD)?,
     })
 }

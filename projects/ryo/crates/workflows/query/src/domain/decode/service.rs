@@ -13,7 +13,10 @@ use ryo_engine::{
 };
 use ryo_language::FilePath;
 use ryo_plan::lower::types::{PlanEmit, RuleId};
-use ryo_relations::{NO_FILE, NO_SYMBOL, cells::types::NodeId};
+use ryo_relations::{
+    cells::types::{FileId, NodeId},
+    terms::types::Symbol,
+};
 use ryo_table::{
     stored_read::interface::StoredReadServicePort as StoredRead,
     table::{
@@ -36,7 +39,7 @@ fn decode_cell(kind: CellKind, word: CellWord, words: &AnswerWordsRead<'_>) -> S
         | u64::from(u32::from(ByteSpan::NO_SPAN.end));
     match kind {
         CellKind::File => {
-            if raw == NULL_CELL_WORD || raw == u64::from(u32::from(NO_FILE)) {
+            if raw == NULL_CELL_WORD || raw == u64::from(u32::from(FileId::NO_FILE)) {
                 return Slot::Nothing;
             }
             match words.path(word) {
@@ -47,7 +50,7 @@ fn decode_cell(kind: CellKind, word: CellWord, words: &AnswerWordsRead<'_>) -> S
             }
         }
         CellKind::Symbol => {
-            if raw == NULL_CELL_WORD || raw == u64::from(u32::from(NO_SYMBOL)) {
+            if raw == NULL_CELL_WORD || raw == u64::from(u32::from(Symbol::NO_SYMBOL)) {
                 return Slot::Nothing;
             }
             match words.text(word) {

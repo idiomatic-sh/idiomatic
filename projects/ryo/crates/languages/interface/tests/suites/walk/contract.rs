@@ -11,7 +11,7 @@ use crate::subject::{
     NumberedWalk, Offset, Position, Relation, RowNumber, SourcePath, Symbols, TextId, ToolMessage,
     TypedReader, Value, VisitRequest, WalkError, WalkRequest, WordRequest,
 };
-use crate::subject::{NO_SYMBOL, Symbol, SymbolTable, SymbolTableService};
+use crate::subject::{Symbol, SymbolTable, SymbolTableService};
 use crate::walk_fixture::{FixtureWalk, fixture_tag, named_shape};
 use instrumentation::{Off, outcome_literal, point_literal};
 use ryo_table::{
@@ -432,7 +432,7 @@ fn check_registered_table(table: impl SymbolTable + Clone + Send + Sync + 'stati
         assert_eq!(
             batch.0,
             [
-                NO_SYMBOL,
+                Symbol::NO_SYMBOL,
                 Symbol::from(0_u32),
                 Symbol::from(1_u32),
                 Symbol::from(0_u32)

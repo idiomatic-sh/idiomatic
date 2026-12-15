@@ -213,7 +213,7 @@ fn answer(question: Input) -> String {
                 .rows
                 .iter()
                 .map(|each| {
-                    let target = if each.target == ryo_language::NO_FILE {
+                    let target = if each.target == ryo_language::FileId::NO_FILE {
                         "-".to_owned()
                     } else {
                         u32::from(each.target).to_string()

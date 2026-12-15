@@ -35,7 +35,7 @@ ryo_language::reads! {
             given source = listed.get(&dependency.source).copied()?;
             given target = (match &dependency.target {
                 Some(target) => listed.get(target).copied(),
-                None => Some(ryo_language::NO_FILE),
+                None => Some(ryo_language::FileId::NO_FILE),
             })?;
             row {
                 source: value(source),
@@ -52,7 +52,7 @@ ryo_language::reads! {
                 tag: value(PackagesService.named(symbols, DependenciesService.revision_text(&dependency.checkout.tag))),
                 revision: value(PackagesService.named(symbols, DependenciesService.revision_text(&dependency.checkout.rev))),
                 // A Cargo dependency names no version of Rust: `rust-version` is the package's own.
-                interpreter: value(ryo_language::NO_SYMBOL),
+                interpreter: value(ryo_language::Symbol::NO_SYMBOL),
                 catalog: value(PackagesService.named(symbols, DependenciesService.catalog_text(dependency.inheritance))),
                 replacement: value(PackagesService.named(symbols, DependenciesService.replacement_text(&dependency.replacement))),
             }

@@ -1,8 +1,7 @@
 // Typed expectations and decoding shared by relation unit tests and provider conformance.
 use ryo_language::{
-    CellKind, CellWord, Cells as _, CellsService, Dictionary, FileColumns, Flag, Integer, NO_FILE,
-    NO_SYMBOL, Offset, Position, Relation, Symbol, Terms as _, TermsService, TextId, UnknownName,
-    Value,
+    CellKind, CellWord, Cells as _, CellsService, Dictionary, FileColumns, FileId, Flag, Integer,
+    Offset, Position, Relation, Symbol, Terms as _, TermsService, TextId, UnknownName, Value,
 };
 use std::collections::BTreeMap;
 
@@ -316,7 +315,7 @@ pub(crate) fn offset_to_point(bytes: &[u8], offset: Offset) -> Point {
 
 /// Decodes a `Symbol` from `lookup` into `Cell::Name` or `Cell::Unknown`.
 fn decode_symbol(symbol: Symbol, lookup: &Dictionary, unknowns: &[UnknownName]) -> Cell {
-    if symbol == NO_SYMBOL {
+    if symbol == Symbol::NO_SYMBOL {
         return Cell::Name(String::new());
     }
     if let Some(term) = TermsService
@@ -351,7 +350,7 @@ fn decode_word(
         // File-local columns decode names as symbols. Global names have no local text.
         Value::Name(_) => Cell::Name(String::new()),
         Value::File(file_id) => {
-            if file_id == NO_FILE {
+            if file_id == FileId::NO_FILE {
                 Cell::File(String::new())
             } else {
                 Cell::File(shown.to_owned())

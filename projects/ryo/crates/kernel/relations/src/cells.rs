@@ -1,6 +1,6 @@
 //! Typed values and stored words.
 
-pub mod constants;
+mod constants;
 pub mod interface;
 pub mod service;
 pub mod types;

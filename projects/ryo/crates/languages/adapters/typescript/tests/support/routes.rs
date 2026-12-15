@@ -10,7 +10,7 @@ use super::tables_fake::ColumnSink;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, Cells as _, CellsService, Coverage, Expansions,
     FactAnswer, FieldRequest, FileColumns, FileId, Integer, LanguageConnection, LanguageNaming,
-    NO_SYMBOL, NameText, NodeId, NoteRequest, Position, Recognition, Relation, SourcePath, Symbol,
+    NameText, NodeId, NoteRequest, Position, Recognition, Relation, SourcePath, Symbol,
     SymbolTable as _, SymbolTableService, SymbolText, Symbols, TextId, VisitRequest, WalkRequest,
     WordRequest,
 };
@@ -333,8 +333,8 @@ fn check_adapter_digests(view: &AdapterView<'_>, entries: &[(String, usize, Stri
         if label == "words" {
             let mut spelled = Vec::new();
             for raw in 0..total {
-                let sym = view.words.get(raw).copied().unwrap_or(NO_SYMBOL);
-                if sym == NO_SYMBOL {
+                let sym = view.words.get(raw).copied().unwrap_or(Symbol::NO_SYMBOL);
+                if sym == Symbol::NO_SYMBOL {
                     continue;
                 }
                 let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
@@ -390,8 +390,8 @@ fn render_tree_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
             )))
             .map_or("", |name| <&str>::from(*name))
             .to_owned();
-        let sym = view.words.get(raw).copied().unwrap_or(NO_SYMBOL);
-        let word_text = if sym == NO_SYMBOL {
+        let sym = view.words.get(raw).copied().unwrap_or(Symbol::NO_SYMBOL);
+        let word_text = if sym == Symbol::NO_SYMBOL {
             String::new()
         } else {
             match SymbolTableService.text_of(view.symbols, ByteSlice::from(view.bytes), sym) {

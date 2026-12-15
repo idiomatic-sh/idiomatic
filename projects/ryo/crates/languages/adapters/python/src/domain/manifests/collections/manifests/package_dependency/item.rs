@@ -39,7 +39,7 @@ ryo_language::reads! {
                 revision: value(symbols.intern_manifest(ryo_language::NameText::from(wiring.dependency.checkout.revision.0.as_ref()))),
                 interpreter: value(symbols.intern_manifest(ryo_language::NameText::from(wiring.dependency.interpreter.0.as_ref()))),
                 // No Python manifest takes a requirement from a shared table: uv's `workspace = true` is where the package comes from.
-                catalog: value(ryo_language::NO_SYMBOL),
+                catalog: value(ryo_language::Symbol::NO_SYMBOL),
                 replacement: value(symbols.intern_manifest(ryo_language::NameText::from(wiring.dependency.replacement.0.as_ref()))),
             }
         }
