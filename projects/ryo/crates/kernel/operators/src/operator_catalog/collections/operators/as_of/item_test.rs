@@ -1,7 +1,7 @@
 //! Bounds over the original scan's word order and restricted right-hand file scopes.
 use super::super::ordered_match::{item_test::outcomes, types::Pairing};
 use crate::AsOfBound;
-use ryo_table::CellKind;
+use ryo_table::table::types::CellKind;
 
 #[test]
 fn scenario_as_of_pairs_each_probe_with_the_latest_event_before_it() {

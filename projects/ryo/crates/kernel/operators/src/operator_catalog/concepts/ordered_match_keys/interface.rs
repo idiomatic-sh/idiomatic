@@ -1,7 +1,7 @@
 //! Match two sorted key streams.
 use crate::operator_catalog::collections::operators::ordered_match::types::OrderedKey;
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::RowNumber;
+use ryo_table::table::types::RowNumber;
 
 /// Pair strictly later rows of each key, consuming each right-side row at most once.
 pub(crate) trait OrderedMerge {

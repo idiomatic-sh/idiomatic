@@ -10,21 +10,23 @@ use crate::{
     PlanInputs, RelationInput, RowsArguments, Run as _, RunPhase, TextCarriage,
 };
 use instrumentation::Off;
-use ryo_table::{CellWord, Shape};
+use ryo_table::table::{schema::Shape, types::CellWord};
 use std::cell::Cell;
 const HELD: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/held_rows/test.rs";
 const VALUE: &str =
     "crates/ryo/crates/operators/src/domain/physical_plan/types/held_rows/value_test.rs";
 
-pub(super) struct Host<'a, const COUNTED: bool = false> {
-    pub original: &'a mut test_worker::Inputs<COUNTED>,
+pub(super) struct Host<'a, Tree, const COUNTED: bool = false> {
+    pub original: &'a mut test_worker::Inputs<Tree, COUNTED>,
     pub calls: Cell<usize>,
     pub frontier: HeldRows<TestTable>,
 }
-impl<const COUNTED: bool> PlanInputs<Store<COUNTED>> for Host<'_, COUNTED> {
+impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort, const COUNTED: bool>
+    PlanInputs<Store<COUNTED>> for Host<'_, Tree, COUNTED>
+{
     type Instruments = Off;
-    type Tree = ryo_tree::FileTree<Off>;
+    type Tree = Tree;
     fn hosted(&self, number: HostedNumber) -> HeldRows<TestTable> {
         self.calls.set(self.calls.get() + 1);
         self.original.hosted(number)
@@ -82,6 +84,7 @@ fn hosted_rows() {
     let original = TestTable::from_rows(&shape, &[&[2], &[1]]);
     let plain = all_selected();
     let mut worker = test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&plain, &[PlanInput::Hosted(0.into())]),
@@ -129,6 +132,7 @@ fn frontier(held: HeldRows<TestTable>, shape: &Shape) -> Result<Vec<Vec<u64>>, O
         input: 0.into(),
     };
     let mut worker = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &all_selected(),
         [PlanInput::Frontier(place)],
@@ -222,6 +226,7 @@ fn rows_by_key() {
     );
     let literal = OperatorCall::Rows(shared);
     let mut worker = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &literal,
         [],
@@ -231,8 +236,7 @@ fn rows_by_key() {
     )
     .unwrap();
     worker.input.closed = true;
-    let declared =
-        ryo_table::table::service::columns(crate::prepare::service::shape(&worker.plan, 0.into()));
+    let declared = crate::prepare::service::shape(&worker.plan, 0.into()).as_ref();
     assert_eq!(
         declared
             .iter()
@@ -289,6 +293,7 @@ fn scans_only_the_requested_source() -> Result<(), OperatorFault> {
         ),
     ] {
         let mut worker = test_worker::restore(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &scan,
             [source],
@@ -346,6 +351,7 @@ fn verify_seeded(
     let append = extend(vec![("new", number(8))]);
     for (call, expected) in [(&scan, rows), (&append, vec![vec![5, 8], vec![2, 8]])] {
         let mut worker = test_worker::restore_graph(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &[
                 (&scan, &[PlanInput::Relation(0.into())]),

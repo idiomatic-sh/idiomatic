@@ -2,7 +2,7 @@
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SelectArguments;
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &SelectArguments) -> StepInputs {
@@ -26,7 +26,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         scan: impl FnOnce() -> Result<(), OperatorFault>,
     ) -> Result<(), OperatorFault>
     where
-        T: ryo_table::TableRead,
+        T: ryo_table::table_read::interface::TableReadServicePort,
     {
         use instrumentation::Instruments as _;
         self.operation_observer()

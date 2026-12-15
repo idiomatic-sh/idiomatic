@@ -6,7 +6,13 @@ use crate::{
     OperatorFault, PlanInput, test_dispatch, test_streams, test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_table::{TableColumns as _, TableRead as _};
+use ryo_table::{
+    row_lookup::interface::RowLookupServicePort as _, table::interface::TableServicePort as _,
+};
+use ryo_table::{
+    table_columns::interface::TableColumnsServicePort as _,
+    table_read::interface::TableReadServicePort as _,
+};
 use std::hash::Hasher as _;
 
 const EQUALITY: &str = "crates/ryo/crates/derived/src/domain/equality/service_test.rs";
@@ -62,6 +68,7 @@ fn absent_column_is_refused() {
     let shape = test_dispatch::numeric_shape(1);
     let projection = test_streams::project(&["4"]);
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &projection,
         [PlanInput::Relation(0.into())],
@@ -84,10 +91,11 @@ fn absent_column_is_refused() {
 
 #[test]
 fn word_keys() -> Result<(), OperatorFault> {
-    use ryo_table::ColumnRead as _;
+    use ryo_table::column_read::interface::ColumnReadServicePort as _;
     let shape = test_dispatch::numeric_shape(1);
     let table = TestTable::from_rows(&shape, &[&[1]]);
     let mut worker = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &test_streams::extend(vec![("signed", test_streams::number(-1))]),
         [PlanInput::Relation(0.into())],
@@ -106,7 +114,9 @@ fn word_keys() -> Result<(), OperatorFault> {
         &u64::MAX,
         &u64::from(signed),
     );
-    let one = || crate::compare::types::Scalar::Value(ryo_table::CellKind::Number, 1.into());
+    let one = || {
+        crate::compare::types::Scalar::Value(ryo_table::table::types::CellKind::Number, 1.into())
+    };
     let equal = crate::compare::types::Scalar::Compare(
         crate::Comparator::Equal,
         Box::new(one()),
@@ -146,10 +156,13 @@ fn word_keys() -> Result<(), OperatorFault> {
     );
     // A zero-width key has no words. A present all-ones word remains distinct from zero.
     let empty = &all[..0];
-    let zero = ryo_table::row_lookup::service::key_of(std::iter::empty());
+
+    let lookup = ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default())
+        .row_lookup();
+    let zero = lookup.key_of(std::iter::empty());
     assert_ne!(
         u64::from(zero),
-        u64::from(ryo_table::row_lookup::service::key_of([signed].into_iter()))
+        u64::from(lookup.key_of([signed].into_iter()))
     );
     crate::cases::check(
         KEYS,

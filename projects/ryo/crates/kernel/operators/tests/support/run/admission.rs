@@ -5,7 +5,7 @@ use instrumentation::Off;
 use ryo_operators::{self as ops, OperatorCall, OperatorFault, PlanInput, Prepare as _};
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, table::service::columns};
+use ryo_table::table::{schema::Shape, types::CellKind};
 
 pub(crate) const ORIGINAL: &str = "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/admission_order/test.rs";
 
@@ -147,7 +147,8 @@ pub(crate) fn held_rows(
         .iter()
         .map(|schema| {
             let rows = [1, 2].map(|position| {
-                columns(schema)
+                schema
+                    .as_ref()
                     .iter()
                     .map(|field| u64::from(field.kind == CellKind::Node) * position)
                     .collect::<Vec<_>>()
@@ -157,6 +158,7 @@ pub(crate) fn held_rows(
         .collect();
     let inputs = sources(&relations);
     let mut work = test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&operation, &inputs)],
         &shapes,

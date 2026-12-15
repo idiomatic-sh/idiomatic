@@ -10,7 +10,7 @@ fn inputs(arguments: &WorklistArguments) -> StepInputs {
 
 use crate::operator_catalog::concepts::columns::service::{by_step, field, named, pick};
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{CellKind, Shape};
+use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &WorklistArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let source = by_step(&arguments.written_inputs, shapes, arguments.from)?;
@@ -55,7 +55,12 @@ use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::concepts::columns::service::{
     bind_columns, open_column, opened_columns, ordinal, row_numbers,
 };
-use ryo_table::{ColumnNumber, ColumnRead as _, RowNumber, TableColumns, TableWrite};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as _,
+    table::{schema::ColumnNumber, types::RowNumber},
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+    table_write::interface::TableWriteServicePort as TableWrite,
+};
 
 use crate::operator_catalog::concepts::worklist_lattice::schema::{
     BoundRow, Bounds, Lattice, Order, Reach, StateId,
@@ -67,9 +72,9 @@ use crate::operator_catalog::concepts::worklist_traversal::schema::{
 };
 
 /// Resolve a bound directly through the original cursor.
-fn bound_word<C>(bounds: &Bounds<C>, source: BoundRow) -> ryo_table::CellWord
+fn bound_word<C>(bounds: &Bounds<C>, source: BoundRow) -> ryo_table::table::types::CellWord
 where
-    C: ryo_table::ColumnRead,
+    C: ryo_table::column_read::interface::ColumnReadServicePort,
 {
     match source {
         BoundRow::Lower(row) => bounds.lower.at(row),
@@ -81,10 +86,10 @@ where
 fn bound_id<C>(
     bounds: &Bounds<C>,
     states: &[BoundRow],
-    word: ryo_table::CellWord,
+    word: ryo_table::table::types::CellWord,
 ) -> Result<StateId, OperatorFault>
 where
-    C: ryo_table::ColumnRead,
+    C: ryo_table::column_read::interface::ColumnReadServicePort,
 {
     states
         .binary_search_by_key(&word, |&at| bound_word(bounds, at))
@@ -100,10 +105,10 @@ pub(super) const fn bottom<C>(order: &Order<'_, C>) -> StateId {
 /// Resolve a state supplied by a root or transition.
 pub(super) fn state_id<C>(
     order: &Order<'_, C>,
-    word: ryo_table::CellWord,
+    word: ryo_table::table::types::CellWord,
 ) -> Result<StateId, OperatorFault>
 where
-    C: ryo_table::ColumnRead,
+    C: ryo_table::column_read::interface::ColumnReadServicePort,
 {
     bound_id(&order.bounds, &order.lattice.states, word)
 }
@@ -112,9 +117,9 @@ where
 pub(super) fn state_word<C>(
     order: &Order<'_, C>,
     state: StateId,
-) -> Result<ryo_table::CellWord, OperatorFault>
+) -> Result<ryo_table::table::types::CellWord, OperatorFault>
 where
-    C: ryo_table::ColumnRead,
+    C: ryo_table::column_read::interface::ColumnReadServicePort,
 {
     let Some(&at) = order.lattice.states.get(state.0) else {
         return Err(OperatorFault::NotALattice);
@@ -139,7 +144,10 @@ pub(super) fn join_states<C>(
 }
 
 /// Propagate each pivot's known successors to all states which can reach it.
-fn close_order(order: &mut [Reach], states: ryo_table::Count) -> Result<(), OperatorFault> {
+fn close_order(
+    order: &mut [Reach],
+    states: ryo_table::table::types::Count,
+) -> Result<(), OperatorFault> {
     let size = usize::from(states);
     for via in 0..size {
         let (before, rest) = order
@@ -163,7 +171,10 @@ fn close_order(order: &mut [Reach], states: ryo_table::Count) -> Result<(), Oper
 }
 
 /// Validate antisymmetry and find a least upper bound for every pair of states.
-fn fill_joins(lattice: &mut Lattice, states: ryo_table::Count) -> Result<StateId, OperatorFault> {
+fn fill_joins(
+    lattice: &mut Lattice,
+    states: ryo_table::table::types::Count,
+) -> Result<StateId, OperatorFault> {
     let size = usize::from(states);
     let rows = lattice.above.chunks_exact(size);
     for (index, row) in rows.clone().enumerate() {
@@ -179,11 +190,9 @@ fn fill_joins(lattice: &mut Lattice, states: ryo_table::Count) -> Result<StateId
         }
     }
     lattice.counts.clear();
-    lattice.counts.extend(
-        rows.clone().map(|row| {
-            ryo_table::Count::from(row.iter().filter(|&&up| up == Reach::Present).count())
-        }),
-    );
+    lattice.counts.extend(rows.clone().map(|row| {
+        ryo_table::table::types::Count::from(row.iter().filter(|&&up| up == Reach::Present).count())
+    }));
     let bottom = lattice
         .counts
         .iter()
@@ -276,7 +285,7 @@ where
 pub(super) fn start(
     traversal: &mut Traversal,
     first: RowNumber,
-    origin: ryo_table::CellWord,
+    origin: ryo_table::table::types::CellWord,
     state: StateId,
 ) {
     traversal.held.clear();
@@ -294,7 +303,7 @@ pub(super) fn next(traversal: &mut Traversal) -> Option<Scheduled> {
 /// Every queued vertex has an active state.
 pub(super) fn state(
     traversal: &Traversal,
-    from: ryo_table::CellWord,
+    from: ryo_table::table::types::CellWord,
 ) -> Result<StateId, OperatorFault> {
     let Some(&held) = traversal.held.get(&from) else {
         return Err(OperatorFault::NotALattice);
@@ -305,10 +314,10 @@ pub(super) fn state(
 /// Schedule an increased state and report each physical transition at that state once.
 pub(super) fn reach(
     traversal: &mut Traversal,
-    lattice: &Order<'_, impl ryo_table::ColumnRead>,
+    lattice: &Order<'_, impl ryo_table::column_read::interface::ColumnReadServicePort>,
     edge: RowNumber,
-    to: ryo_table::CellWord,
-    after: ryo_table::CellWord,
+    to: ryo_table::table::types::CellWord,
+    after: ryo_table::table::types::CellWord,
 ) -> Result<Option<StateId>, OperatorFault> {
     let old = traversal.held.entry(to).or_insert(bottom(lattice));
     let reached = join_states(lattice, *old, state_id(lattice, after)?)?;
@@ -327,7 +336,7 @@ pub(super) fn emit(
     writer: &mut impl TableWrite,
     kinds: &[CellKind],
     first: RowNumber,
-    keys: &[impl ryo_table::ColumnRead],
+    keys: &[impl ryo_table::column_read::interface::ColumnReadServicePort],
     row: &TransitionOutput,
 ) {
     let prefix = keys.len();
@@ -367,7 +376,7 @@ use super::types::WorkQueue;
 /// Validate every transition, then order the reusable relation index for lookup.
 fn order_edges(
     ordered: &mut Vec<RowNumber>,
-    rows: ryo_table::RowCount,
+    rows: ryo_table::table::types::RowCount,
     validate: impl Fn(RowNumber) -> Result<(), OperatorFault>,
     compare: impl Fn(&RowNumber, &RowNumber) -> std::cmp::Ordering,
 ) -> Result<(), OperatorFault> {
@@ -390,7 +399,7 @@ fn order_edges(
 fn select_keys(
     target: &mut Vec<ColumnNumber>,
     shape: &Shape,
-    names: &[ryo_table::ColumnName],
+    names: &[ryo_table::table::types::ColumnName],
 ) -> Result<(), OperatorFault> {
     target.clear();
     for name in names {
@@ -402,7 +411,7 @@ fn select_keys(
 /// Sort row ordinals in partition and root order without copying table cells.
 fn sort_roots(
     target: &mut Vec<RowNumber>,
-    rows: ryo_table::RowCount,
+    rows: ryo_table::table::types::RowCount,
     compare: impl Fn(&RowNumber, &RowNumber) -> std::cmp::Ordering,
 ) -> Result<(), OperatorFault> {
     target.clear();
@@ -413,8 +422,8 @@ fn sort_roots(
 
 /// An empty lattice supports only an empty traversal.
 fn empty_lattice(
-    roots: ryo_table::RowCount,
-    edges: ryo_table::RowCount,
+    roots: ryo_table::table::types::RowCount,
+    edges: ryo_table::table::types::RowCount,
 ) -> Result<(), OperatorFault> {
     if usize::from(roots) == 0 && usize::from(edges) == 0 {
         Ok(())
@@ -442,14 +451,14 @@ fn index_edges<'a, E, C>(
     arguments: &WorklistArguments,
     edges: &'a E,
     edge_shape: &Shape,
-    edge_keys: &[impl ryo_table::ColumnRead],
+    edge_keys: &[impl ryo_table::column_read::interface::ColumnReadServicePort],
     opened: &mut OpenedColumns<E::Cursor<'a>>,
     lattice: &Order<'_, C>,
     ordered: &mut Vec<RowNumber>,
 ) -> Result<EdgeColumns<E::Cursor<'a>>, OperatorFault>
 where
     E: TableColumns,
-    C: ryo_table::ColumnRead,
+    C: ryo_table::column_read::interface::ColumnReadServicePort,
 {
     let edge_part = |row| edge_keys.iter().map(move |cursor| cursor.at(row));
     let source = open_column(opened, edges, ordinal(edge_shape, &arguments.source)?);

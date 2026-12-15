@@ -5,7 +5,13 @@ use crate::compare::service::{MembershipHit, symbol_set_contains, verdict};
 use crate::compare::types::{Comparator, Membership, PredicateOutcome, Scalar, WholeNumber};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::steps::types::SourceOrdinal;
-use ryo_table::{CellKind, ColumnNumber, ColumnRead, RowNumber};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    table::{
+        schema::ColumnNumber,
+        types::{CellKind, RowNumber},
+    },
+};
 use std::cmp::Ordering;
 
 /// Reverse an ordering comparator when swapping its operands.
@@ -48,14 +54,14 @@ where
     };
     let bound = columns.get(usize::from(source))?.get(col_idx)?;
     Some(match bound.direct_slice() {
-        ryo_table::DirectSlice::Contiguous(slice) => FlatCol::Slice(slice),
-        ryo_table::DirectSlice::Translated => FlatCol::Cursor(bound),
+        ryo_table::table::types::DirectSlice::Contiguous(slice) => FlatCol::Slice(slice),
+        ryo_table::table::types::DirectSlice::Translated => FlatCol::Cursor(bound),
     })
 }
 
 /// Read one cell word from a hoisted `FlatCol` accessor.
 #[inline]
-fn read_flat<C>(col: FlatCol<'_, C>, row: RowNumber) -> ryo_table::CellWord
+fn read_flat<C>(col: FlatCol<'_, C>, row: RowNumber) -> ryo_table::table::types::CellWord
 where
     C: ColumnRead,
 {
@@ -439,7 +445,7 @@ pub(crate) fn eval_proj<C>(
     proj: &FlatProj<'_, C>,
     rows: &[RowNumber],
     eval: &mut impl FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
-) -> Result<ryo_table::CellWord, OperatorFault>
+) -> Result<ryo_table::table::types::CellWord, OperatorFault>
 where
     C: ColumnRead,
 {

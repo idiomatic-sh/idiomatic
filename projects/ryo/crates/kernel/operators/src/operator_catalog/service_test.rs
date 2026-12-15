@@ -5,8 +5,11 @@ use crate::{
     WorklistArguments,
 };
 use instrumentation::Off;
-use ryo_table::table::service::columns;
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ColumnName, ShapeColumn},
+};
 
 fn column(spelling: &str) -> ColumnName {
     spelling.to_owned().into()
@@ -112,7 +115,7 @@ fn shape_from_inputs_only() {
         ("before", Number),
         ("reached", Number),
     ]);
-    assert_eq!(columns(&actual), columns(&expected));
+    assert_eq!(actual.as_ref(), expected.as_ref());
     assert!(matches!(
         catalog.shape(&call, &[&lattice, &roots]),
         Err(crate::OperatorFault::MissingInput)

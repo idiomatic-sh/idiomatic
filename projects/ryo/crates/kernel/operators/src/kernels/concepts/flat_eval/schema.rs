@@ -1,7 +1,7 @@
 //! Pre-bound zero-recursion inner-loop check and projection instructions.
 use crate::compare::types::{Comparator, Scalar, SymbolSet, WholeNumber};
 use crate::steps::types::SourceOrdinal;
-use ryo_table::CellWord;
+use ryo_table::table::types::CellWord;
 
 /// Outcome of evaluating a flat compiled check slice against a row tuple.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

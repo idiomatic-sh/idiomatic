@@ -30,8 +30,11 @@ use crate::prepare::types::{
 };
 use crate::steps::types::RelationInput;
 use crate::steps::types::SourceOrdinal;
-use ryo_table::{CellKind, ColumnNumber, Shape};
-use ryo_tree::Presence;
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::CellKind,
+};
+use ryo_tree::tree_read::types::Presence;
 
 /// Find the next unused outgoing link from `cur` to an unvisited register inside `rhs`.
 fn next_linear_probe_step(

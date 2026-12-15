@@ -15,7 +15,7 @@ use crate::operator_catalog::concepts::columns::service::{
     append, cursors, field, first, ordinal, ordinals, row_numbers,
 };
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{CellKind, Shape};
+use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &OrderArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(append(
@@ -74,7 +74,7 @@ fn prepared(
     resources: &mut impl Resources,
     kind: CellKind,
     how: OrderKind,
-    word: ryo_table::CellWord,
+    word: ryo_table::table::types::CellWord,
 ) -> Key {
     let number = u64::from(word);
     if number == u64::MAX {
@@ -116,16 +116,16 @@ fn prepared(
 /// Rank and change from the previous physical position within the same partition.
 struct Ranking {
     /// Zero-based sort rank.
-    rank: std::cell::Cell<ryo_table::CellWord>,
+    rank: std::cell::Cell<ryo_table::table::types::CellWord>,
     /// Less, equal or greater encoded as 0, 1 or 2 respectively.
-    step: std::cell::Cell<ryo_table::CellWord>,
+    step: std::cell::Cell<ryo_table::table::types::CellWord>,
 }
 
 /// Sort one row using the comparison cache and write ordinal values back to original input order.
 #[derive(Clone, Copy)]
 struct Entry<'a> {
     /// Actual row in the borrowed table.
-    row: ryo_table::RowNumber,
+    row: ryo_table::table::types::RowNumber,
     /// One lazily resolved operand per comparison column.
     cached: &'a [std::cell::OnceCell<Key>],
     /// Destination slots borrowed from the output ranks array.
@@ -140,16 +140,16 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     fn order(
         &self,
         arguments: &OrderArguments,
-        input: &impl ryo_table::TableColumns,
+        input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         resources: &mut impl Resources,
-        writer: &mut impl ryo_table::TableWrite,
+        writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
                 use crate::run::concepts::row_groups::schema::Groups;
-                use ryo_table::ColumnRead as _;
+                use ryo_table::column_read::interface::ColumnReadServicePort as _;
                 let keys = cursors(input, &ordinals(shape, &arguments.keys)?);
                 let position = input.column(ordinal(shape, &arguments.position)?);
                 let mut comparisons = Vec::with_capacity(arguments.by.len());
@@ -234,7 +234,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                         );
                     }
                 }
-                writer.append(input);
+                RowWrite::append(writer, input);
                 writer.column(rankings.iter().map(|result| result.rank.get()).collect());
                 writer.column(
                     rankings
@@ -248,3 +248,5 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
 }
 
 item!(OrderItem, Order, OrderArguments);
+
+use crate::operator_catalog::concepts::columns::interface::RowWrite;

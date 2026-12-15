@@ -6,7 +6,10 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 const TEXT: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/text/test.rs";
@@ -59,6 +62,7 @@ fn output(
         Vec::new()
     };
     let mut worker = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(call, &[PlanInput::Relation(0.into())])],
         &[shape],

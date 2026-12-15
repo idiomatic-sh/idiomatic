@@ -6,17 +6,19 @@ pub(crate) enum Supply {
     Refuse(crate::RelationInput),
 }
 /// Observe actual reads of external populations without changing the worker or backing tables.
-pub(crate) struct Observed<'a> {
-    pub input: &'a mut crate::test_worker::Inputs,
+pub(crate) struct Observed<'a, Tree> {
+    pub input: &'a mut crate::test_worker::Inputs<Tree>,
     pub reads: std::cell::RefCell<Vec<u32>>,
     pub fills: Vec<u32>,
     pub supply: Supply,
     pub external: std::cell::Cell<usize>,
 }
 
-impl crate::PlanInputs<crate::test_tables::Store> for Observed<'_> {
+impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort>
+    crate::PlanInputs<crate::test_tables::Store> for Observed<'_, Tree>
+{
     type Instruments = instrumentation::Off;
-    type Tree = ryo_tree::FileTree<instrumentation::Off>;
+    type Tree = Tree;
     fn facts(
         &self,
         relation: crate::RelationInput,
@@ -71,7 +73,7 @@ impl crate::PlanInputs<crate::test_tables::Store> for Observed<'_> {
     fn phase(&self) -> crate::RunPhase<'_> {
         self.input.phase()
     }
-    fn kind_words(&self) -> &[ryo_table::CellWord] {
+    fn kind_words(&self) -> &[ryo_table::table::types::CellWord] {
         self.input.kind_words()
     }
     fn field_words(&self) -> crate::FieldWords<'_> {

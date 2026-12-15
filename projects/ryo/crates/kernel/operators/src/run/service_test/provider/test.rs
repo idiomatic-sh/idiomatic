@@ -8,7 +8,10 @@ use crate::{
     StepInputs, UnionArguments,
 };
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 const SOURCE: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/provider/test.rs";
@@ -45,6 +48,7 @@ fn observe(
     ];
     let kept = project(&["file"]);
     let mut work = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&kept, &[PlanInput::Relation(0.into())]),
@@ -176,6 +180,7 @@ fn fill_survives_lending_and_width_errors() -> Result<(), OperatorFault> {
     let valid = TestTable::from_rows(&shape, &[&[1, 0, 0, 1]]);
     let short = TestTable::from_rows(&declared(&[("node", CellKind::Node)]), &[&[1]]);
     let mut work = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(&project(&["file"]), &[PlanInput::Relation(relation)])],
         &[shape],
@@ -189,7 +194,7 @@ fn fill_survives_lending_and_width_errors() -> Result<(), OperatorFault> {
         supply: Supply::Refuse(relation),
         external: std::cell::Cell::default(),
     };
-    let mut ask = |provider: &mut Observed<'_>, buffers: &mut _| {
+    let mut ask = |provider: &mut Observed<'_, _>, buffers: &mut _| {
         work.driver
             .run(&work.plan, work.node, buffers, provider, &mut work.context)
     };

@@ -26,9 +26,21 @@ use crate::run::types::{
 use crate::steps::types::PlanNodeId;
 
 use ryo_table::{
-    CellWord, ColumnNumber, Count, Position, RowCount, StoredRead as _, TableWrite as _, Tables,
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::ColumnNumber,
+        types::{CellWord, Count, Position, RowCount},
+    },
+    table_write::interface::TableWriteServicePort as _,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-use ryo_tree::{Presence, TokenText, TreeRead as _, TreeText as _};
+use ryo_tree::{
+    tree_read::{
+        interface::TreeReadServicePort as _,
+        types::{Presence, TokenText},
+    },
+    tree_reports::interface::TreeReportsServicePort as _,
+};
 
 /// Slice sorted tree positions to the visible extent (`Own` vs `Whole`).
 pub(crate) fn slice_for_extent(
@@ -52,7 +64,7 @@ pub(crate) fn validate_text_span<T>(
     at: Position,
 ) -> Result<(), OperatorFault>
 where
-    T: ryo_tree::TreeRead,
+    T: ryo_tree::tree_read::interface::TreeReadServicePort,
 {
     let kind = usize::from(u16::from(tree.kind_of(at)));
     if text_kinds.get(kind) == Some(&TextCarriage::Carries)
@@ -375,10 +387,11 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
                     spec.shape,
                     row_count.into(),
                 )?;
-                let mut fields: Vec<_> =
-                    std::iter::repeat_with(|| ryo_table::TableFill::take(&mut out))
-                        .take(spec.output.len())
-                        .collect();
+                let mut fields: Vec<_> = std::iter::repeat_with(|| {
+                    ryo_table::table_fill::interface::TableFillServicePort::take(&mut out)
+                })
+                .take(spec.output.len())
+                .collect();
                 let written = (|| -> Result<(), OperatorFault> {
                     for tuple in positions.chunks_exact(stride) {
                         if spec.validate_base_text == Presence::Present
@@ -406,7 +419,7 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
                     if written.is_err() {
                         field.clear();
                     }
-                    ryo_table::TableFill::column(&mut out, field);
+                    ryo_table::table_fill::interface::TableFillServicePort::column(&mut out, field);
                 }
                 let raw_table = out.finish();
                 if let Err(fault) = written {

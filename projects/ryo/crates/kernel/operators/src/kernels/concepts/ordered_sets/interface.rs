@@ -8,8 +8,8 @@ use crate::operator_catalog::types::AsOfArguments;
 use crate::operator_catalog::types::OrderedMatchArguments;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::resources::interface::Resources;
-use ryo_table::TableRead;
-use ryo_table::Tables;
+use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Run set operators against the current row store.
 pub(crate) trait SetKernels {
     /// Combine two or more non-empty inputs with aligned column names in a single deduplicating pass.
@@ -42,7 +42,7 @@ pub(crate) trait SetKernels {
         step: &StepRecipe,
         left: &S::Reader<'_>,
         right: &S::Reader<'_>,
-        expected: ryo_table::RowHit,
+        expected: ryo_table::table::types::RowHit,
     ) -> Result<(), OperatorFault>
     where
         S: Tables;

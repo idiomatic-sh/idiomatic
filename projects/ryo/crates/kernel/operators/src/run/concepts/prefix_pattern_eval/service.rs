@@ -18,8 +18,11 @@ use crate::run::concepts::prefix_pattern_walk::service::{
     validate_text_buckets, walk_axis,
 };
 use crate::run::types::PrefixPassInput;
-use ryo_table::{Count, Position};
-use ryo_tree::{KindBits, Presence, TreeRead};
+use ryo_table::table::types::{Count, Position};
+use ryo_tree::tree_read::{
+    interface::TreeReadServicePort as TreeRead,
+    types::{KindBits, Presence},
+};
 use std::ops::ControlFlow;
 
 /// Maximum anchor posting-list count evaluated eagerly inside `StopsService::known` to kill rules early.
@@ -297,9 +300,8 @@ where
             WalkOutcome::Done
         }
         AnchorSource::KindCodes => {
-            let present = ctx.input.tree.kinds_present();
             for &kind in anchor_codes {
-                if ryo_tree::tree_read::service::presence_of(present, kind) == Presence::Absent {
+                if ctx.input.tree.presence_of(kind) == Presence::Absent {
                     continue;
                 }
                 let slice = slice_for_extent(
@@ -382,7 +384,6 @@ fn pattern_proved_empty<T>(
 where
     T: TreeRead,
 {
-    let present = ctx.input.tree.kinds_present();
     for (reg_idx, node) in pattern.nodes.iter().enumerate() {
         match inspect_seed(node.seed, states, ctx.file_epoch, ctx.is_own) {
             SeedStatus::Empty => return Presence::Present,
@@ -397,7 +398,7 @@ where
         };
         let reg_codes = pattern_node_codes(pat_dispatch, mid, PrefixReg(raw));
         let any_present = reg_codes.iter().any(|&kind| {
-            ryo_tree::tree_read::service::presence_of(present, kind) == Presence::Present
+            ctx.input.tree.presence_of(kind) == Presence::Present
                 && (ctx.has_embedded == Presence::Absent
                     || ctx.is_own == Presence::Absent
                     || !slice_for_extent(

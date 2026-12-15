@@ -3,8 +3,11 @@
 
 use super::service::{edges_source_chain, output_determines_all_regs};
 use crate::prepare::concepts::prefix::types::{PrefixOutCol, PrefixPhysicalCol, PrefixReg};
-use ryo_table::{CellKind, ColumnName, ColumnNumber, Shape, ShapeColumn};
-use ryo_tree::Presence;
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{CellKind, ColumnName, ShapeColumn},
+};
+use ryo_tree::tree_read::types::Presence;
 
 fn edges_shape() -> Shape {
     Shape::from(vec![
@@ -84,6 +87,7 @@ fn resolve_pair_inputs_declines_either_non_tree_source_and_preserves_order() {
     });
     let attempt = |inputs| {
         let work = crate::test_worker::restore(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(instrumentation::Off),
             &union,
             inputs,

@@ -8,9 +8,13 @@ use crate::{
     TreeForm, TreeInput, test_worker,
 };
 use instrumentation::Off;
-use ryo_table::{CellKind, CellWord, Shape, ShapeColumn, StoredRead as _};
-use ryo_tree::TreeWrite as _;
-use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::Shape,
+        types::{CellKind, CellWord, ShapeColumn},
+    },
+};
 const ORIGIN: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/kinds/test.rs";
 
@@ -50,7 +54,11 @@ fn both(left: PlanExpression, right: PlanExpression) -> PlanExpression {
 fn prepared(
     condition: PlanExpression,
     kept: &[&str],
-) -> test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
+) -> test_worker::Work<
+    Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
+    impl ryo_symbols::intern::interface::InternServicePort + use<>,
+> {
     let fields = [
         ("id", CellKind::Node),
         ("kind", CellKind::Symbol),
@@ -92,6 +100,7 @@ fn prepared(
         columns: &[],
     };
     test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &select,
         [PlanInput::Tree(input)],
@@ -104,22 +113,26 @@ fn prepared(
 
 /// Provide the language-specific kind names and the exact original source bytes for a new file.
 fn file(
-    work: &mut test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+    work: &mut test_worker::Work<
+        Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
     names: &[&str],
     tokens: &[u16],
 ) {
     crate::run::service::ended(&mut work.worker);
     work.input.extent = NativeExtent::Whole;
     work.context.bytes = b"abcd".to_vec();
-    work.input.tree = FileTreeFactory::new(Off).empty();
-    let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 4.into());
+    work.input.tree.clear();
+    let writer = work.input.tree.writer(4.into());
     writer.enter_node(1.into(), 0.into(), 0.into());
     for (at, &kind) in tokens.iter().enumerate() {
         let at = u32::try_from(at).expect("original file offset");
         writer.token(kind.into(), 0.into(), at.into(), (at + 1).into());
     }
     writer.leave_node(4.into());
-    let _tree = ryo_tree::tree_write::service::finished(&mut writer);
+    let _tree = writer.finished();
     work.input.grammar_kinds =
         crate::test_tables::TestTable::vocabulary(names.iter().map(|name| {
             CellWord::from(u64::from(u32::from(
@@ -138,7 +151,11 @@ fn file(
 }
 
 fn ids(
-    work: &mut test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+    work: &mut test_worker::Work<
+        Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
 ) -> Vec<u64> {
     match test_worker::execute(work).expect("valid kind predicate") {
         NodeTable::Materialized(table) => table
@@ -201,7 +218,9 @@ fn kinds_succeeds() {
         file(&mut work, &["", "file", "word"], &[2]);
         let expected_kinds = [CellKind::Node, CellKind::Symbol, CellKind::Node];
         // Empty results may use the worker's distinguished Empty handle. Its shape remains in the prepared plan.
-        let plan_kinds = ryo_table::table::service::columns(&work.plan.as_ref().nodes[0].shape)
+        let plan_kinds = work.plan.as_ref().nodes[0]
+            .shape
+            .as_ref()
             .iter()
             .map(|column| column.kind)
             .collect::<Vec<_>>();

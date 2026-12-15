@@ -12,7 +12,7 @@ fn inputs(arguments: &ReplaceArguments) -> StepInputs {
 
 use crate::operator_catalog::concepts::columns::service::{append, field, first};
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{CellKind, Shape};
+use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &ReplaceArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(append(
@@ -39,17 +39,17 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         &self,
         arguments: &ReplaceArguments,
         pattern: &Result<regex::bytes::Regex, OperatorFault>,
-        input: &impl ryo_table::TableColumns,
+        input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         resources: &mut impl Resources,
-        writer: &mut impl ryo_table::TableWrite,
+        writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
                 use crate::operator_catalog::concepts::columns::service::{ordinal, row_numbers};
 
-                use ryo_table::ColumnRead as _;
+                use ryo_table::column_read::interface::ColumnReadServicePort as _;
                 let column = ordinal(shape, &arguments.text)?;
                 let text = input.column(column);
 

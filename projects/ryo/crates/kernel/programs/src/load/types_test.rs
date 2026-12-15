@@ -1,7 +1,7 @@
 //! Behavior proofs for [`Programs`] value conversions and projections.
 
 use super::types::{Programs, ProgramsState, SharedPrograms};
-use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_symbols::{FrozenDictionary, TextId};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

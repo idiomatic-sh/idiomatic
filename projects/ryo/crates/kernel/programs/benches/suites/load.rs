@@ -1,14 +1,16 @@
 //! Replay and growth benchmarks for [`ryo_programs::LoadService`].
 
 use crate::fixtures::{
-    CorpusInputs, build_loader, expected_lines, format_cut, generate_rules, load_inputs,
-    matches_rows, run_corpus_load,
+    BenchLoadEnv, CorpusInputs, build_loader, expected_lines, format_cut, generate_rules,
+    load_inputs, matches_rows, run_corpus_load,
 };
 use instrumentation::{Instruments, Off};
 use ryo_operators::RuleOrdinal;
 use ryo_plan::lower::types::BindingSlice;
+use ryo_programs::ProgramSnapshots as _;
 use ryo_programs::load::service::{
-    absent_word, admission, bases, coverage, cut as load_cut, emit as load_emit, hosted,
+    LoadService, absent_word, admission, bases, coverage, cut as load_cut, emit as load_emit,
+    hosted,
 };
 use ryo_programs::{HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadedRules};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -29,9 +31,9 @@ pub(crate) fn load_rules(bencher: divan::Bencher<'_, '_>, size: u32) -> Result<(
 pub(crate) struct LoadReplay<I>(PhantomData<I>);
 
 /// Prepared state for one [`LoadReplay`] invocation.
-pub(crate) struct LoadState<L> {
+pub(crate) struct LoadState<I: Instruments> {
     /// Service under replay bound to the active measuring kit.
-    loader: L,
+    loader: LoadService<BenchLoadEnv<I>>,
     /// Restored corpus inputs.
     inputs: CorpusInputs,
 }
@@ -53,9 +55,9 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for LoadExpected {
     }
 }
 
-impl<L: ryo_programs::Load + 'static> ReplayCase<ryo_replay::RecordingKit, L> for LoadReplay<L> {
+impl<I: Instruments> ReplayCase<I> for LoadReplay<I> {
     const OPERATION: OperationId = OperationId::new("programs.load");
-    type Prepared = LoadState<L>;
+    type Prepared = LoadState<I>;
     type Expected = LoadExpected;
     type Output<'a>
         = LoadedRules
@@ -64,12 +66,12 @@ impl<L: ryo_programs::Load + 'static> ReplayCase<ryo_replay::RecordingKit, L> fo
 
     fn prepare(
         capture: &Capture,
-        kit: L,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (inputs, expected) = load_case(capture, Self::OPERATION)?;
         Ok(Preparation {
             prepared: LoadState {
-                loader: kit,
+                loader: build_loader(kit),
                 inputs,
             },
             expected,
@@ -84,83 +86,77 @@ impl<L: ryo_programs::Load + 'static> ReplayCase<ryo_replay::RecordingKit, L> fo
     where
         Self::Prepared: 'a,
     {
-        verify_load(expected, &actual, checks);
-    }
-}
-
-/// Verify loaded rows against the captured rule oracle.
-fn verify_load(expected: &LoadExpected, actual: &LoadedRules, checks: &mut OracleChecks) {
-    let admitted = expected
-        .rule_names
-        .len()
-        .saturating_sub(actual.refused.len());
-    let summary_found = vec![format!(
-        "LOAD_SUMMARY\tadmitted={admitted}\trefused={}\tabsent={}",
-        actual.refused.len(),
-        u32::from(absent_word(&actual.programs)),
-    )];
-    let mut rules_found = Vec::with_capacity(expected.rule_names.len());
-    for (index, name) in expected.rule_names.iter().enumerate() {
-        let ordinal = RuleOrdinal::from(u32::try_from(index).unwrap_or(u32::MAX));
-        if let Some(refused) = actual.refused.iter().find(|item| item.rule == ordinal) {
+        let admitted = expected
+            .rule_names
+            .len()
+            .saturating_sub(actual.refused.len());
+        let summary_found = vec![format!(
+            "LOAD_SUMMARY\tadmitted={admitted}\trefused={}\tabsent={}",
+            actual.refused.len(),
+            u32::from(absent_word(&actual.programs)),
+        )];
+        let mut rules_found = Vec::with_capacity(expected.rule_names.len());
+        for (index, name) in expected.rule_names.iter().enumerate() {
+            let ordinal = RuleOrdinal::from(u32::try_from(index).unwrap_or(u32::MAX));
+            if let Some(refused) = actual.refused.iter().find(|item| item.rule == ordinal) {
+                rules_found.push(format!(
+                    "LOAD_RULE\t{index}\t{name}\trefused={}",
+                    refused.refusal
+                ));
+                continue;
+            }
+            let adm = admission(&actual.programs, ordinal);
+            let em = load_emit(&actual.programs, ordinal);
+            let reads = coverage(&actual.programs, ordinal, BindingSlice::Ordinary)
+                .reads
+                .iter()
+                .map(AsRef::as_ref)
+                .collect::<Vec<_>>()
+                .join(",");
+            let fc = if adm.file_cells == HostFiles::Keyed {
+                "keyed"
+            } else {
+                "unkeyed"
+            };
+            let sh = if adm.sliced_host == HostSlicing::Sliced {
+                "sliced"
+            } else {
+                "unsliced"
+            };
+            let inv = if adm.file_inventory == InventoryNeed::Needed {
+                "needed"
+            } else {
+                "unneeded"
+            };
+            let lay = if adm.layout == LayoutUse::Proved {
+                "proved"
+            } else {
+                "unproved"
+            };
+            let Ok(step) = u32::try_from(usize::from(em.step)) else {
+                checks.check(
+                    "load-emit-target",
+                    Err(ReplayError::new(format!(
+                        "{name}: emit step exceeds the prepared node range"
+                    ))),
+                );
+                return;
+            };
+            let plan = ryo_programs::load::service::plan(&actual.programs, ordinal);
+            let shape =
+                ryo_operators::prepare::service::shape(plan, ryo_operators::PlanNodeId::from(step));
+            let columns = ryo_table::table::service::columns(shape)
+                .iter()
+                .map(|column| format!("{}={:?}", column.name.as_ref(), column.kind))
+                .collect::<Vec<_>>()
+                .join(",");
+            let keys = em
+                .key
+                .iter()
+                .map(AsRef::as_ref)
+                .collect::<Vec<&str>>()
+                .join(",");
             rules_found.push(format!(
-                "LOAD_RULE\t{index}\t{name}\trefused={}",
-                refused.refusal
-            ));
-            continue;
-        }
-        let adm = admission(&actual.programs, ordinal);
-        let em = load_emit(&actual.programs, ordinal);
-        let reads = coverage(&actual.programs, ordinal, BindingSlice::Ordinary)
-            .reads
-            .iter()
-            .map(AsRef::as_ref)
-            .collect::<Vec<_>>()
-            .join(",");
-        let fc = if adm.file_cells == HostFiles::Keyed {
-            "keyed"
-        } else {
-            "unkeyed"
-        };
-        let sh = if adm.sliced_host == HostSlicing::Sliced {
-            "sliced"
-        } else {
-            "unsliced"
-        };
-        let inv = if adm.file_inventory == InventoryNeed::Needed {
-            "needed"
-        } else {
-            "unneeded"
-        };
-        let lay = if adm.layout == LayoutUse::Proved {
-            "proved"
-        } else {
-            "unproved"
-        };
-        let Ok(step) = u32::try_from(usize::from(em.step)) else {
-            checks.check(
-                "load-emit-target",
-                Err(ReplayError::new(format!(
-                    "{name}: emit step exceeds the prepared node range"
-                ))),
-            );
-            return;
-        };
-        let plan = ryo_programs::load::service::plan(&actual.programs, ordinal);
-        let shape =
-            ryo_operators::prepare::service::shape(plan, ryo_operators::PlanNodeId::from(step));
-        let columns = ryo_table::table::service::columns(shape)
-            .iter()
-            .map(|column| format!("{}={:?}", column.name.as_ref(), column.kind))
-            .collect::<Vec<_>>()
-            .join(",");
-        let keys = em
-            .key
-            .iter()
-            .map(AsRef::as_ref)
-            .collect::<Vec<&str>>()
-            .join(",");
-        rules_found.push(format!(
                 "LOAD_RULE\t{index}\t{name}\tbases={}\thosted={}\tcut={}\tfile_cells={fc}\tsliced_host={sh}\tinventory={inv}\tlayout={lay}\temit_step={step}\temit_column={}\temit_key={keys}\temit_shape={columns}\temit_subject={}\treads={reads}",
                 bases(&actual.programs, ordinal).len(),
                 hosted(&actual.programs, ordinal).len(),
@@ -168,9 +164,10 @@ fn verify_load(expected: &LoadExpected, actual: &LoadedRules, checks: &mut Oracl
                 u32::from(em.subject_column),
                 em.subject.as_ref(),
             ));
+        }
+        matches_rows(checks, "load-summary", &expected.summary, &summary_found);
+        matches_rows(checks, "load-admitted-rules", &expected.rules, &rules_found);
     }
-    matches_rows(checks, "load-summary", &expected.summary, &summary_found);
-    matches_rows(checks, "load-admitted-rules", &expected.rules, &rules_found);
 }
 
 /// Restore the captured inputs and independent expected rule rows.
@@ -190,22 +187,26 @@ fn load_case(
     Ok((inputs, expected))
 }
 
+/// The same format checks the captured plan outside the measured operation.
+type ReplaySnapshots<I> = ryo_programs::ProgramSnapshotService<PreparedSnapshotGraph<I>, I>;
 /// Extract the refusal-free program pool and verify the restored rule projections.
-pub(crate) struct SnapshotReplay<S, V>(PhantomData<(S, V)>);
+pub(crate) struct SnapshotReplay;
 
-impl<S: ryo_programs::ProgramSnapshots + 'static, V: ryo_programs::ProgramSnapshots + 'static>
-    ReplayCase<ryo_replay::RecordingKit, (S, V)> for SnapshotReplay<S, V>
-{
+impl ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay {
     const OPERATION: OperationId = OperationId::new("programs.snapshot");
-    type Prepared = (ryo_programs::Programs, S, V);
+    type Prepared = (
+        ryo_programs::Programs,
+        ReplaySnapshots<ryo_replay::ComponentKit>,
+        ReplaySnapshots<Off>,
+    );
     type Expected = LoadExpected;
     type Output<'a> = (
         Result<ryo_programs::ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault>,
-        &'a V,
+        &'a ReplaySnapshots<Off>,
     );
     fn prepare(
         capture: &Capture,
-        (service, verifier): (S, V),
+        kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (inputs, expected) = load_case(capture, Self::OPERATION)?;
         let loaded = run_corpus_load(&build_loader(Off), &inputs);
@@ -214,8 +215,16 @@ impl<S: ryo_programs::ProgramSnapshots + 'static, V: ryo_programs::ProgramSnapsh
                 "captured rules must all load before snapshot",
             ));
         }
+        let kit =
+            kit.at_point("ryo_programs::load::concepts::snapshot::service::snapshot_programs");
+        let service =
+            ryo_programs::ProgramSnapshotService::new(prepared_snapshots(kit.clone()), kit);
         Ok(Preparation {
-            prepared: (loaded.programs, service, verifier),
+            prepared: (
+                loaded.programs,
+                service,
+                ryo_programs::ProgramSnapshotService::new(prepared_snapshots(Off), Off),
+            ),
             expected,
         })
     }
@@ -261,9 +270,9 @@ impl<S: ryo_programs::ProgramSnapshots + 'static, V: ryo_programs::ProgramSnapsh
             }
         };
         checks.check("shared-plan-pool", Ok(()));
-        verify_load(
+        LoadReplay::<Off>::verify(
             expected,
-            &LoadedRules {
+            LoadedRules {
                 programs,
                 refused: Vec::new(),
             },
@@ -281,23 +290,21 @@ pub(crate) trait LoadTarget {
 }
 
 /// Run the production load with one selected entry.
-pub(crate) struct LoadStageReplay<T, L>(PhantomData<(T, L)>);
-impl<T: LoadTarget, L: ryo_programs::Load + 'static> ReplayCase<ryo_replay::RecordingKit, L>
-    for LoadStageReplay<T, L>
-{
+pub(crate) struct LoadStageReplay<T>(PhantomData<T>);
+impl<T: LoadTarget> ReplayCase<ryo_replay::RecordingKit> for LoadStageReplay<T> {
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = LoadState<L>;
+    type Prepared = LoadState<ryo_replay::ComponentKit>;
     type Expected = LoadExpected;
     type Output<'a> = LoadedRules;
 
     fn prepare(
         capture: &Capture,
-        kit: L,
+        kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (inputs, expected) = load_case(capture, Self::OPERATION)?;
         Ok(Preparation {
             prepared: LoadState {
-                loader: kit,
+                loader: build_loader(kit.at_point(T::POINT)),
                 inputs,
             },
             expected,
@@ -310,7 +317,7 @@ impl<T: LoadTarget, L: ryo_programs::Load + 'static> ReplayCase<ryo_replay::Reco
     where
         Self::Prepared: 'a,
     {
-        verify_load(expected, &actual, checks);
+        LoadReplay::<Off>::verify(expected, actual, checks);
     }
 }
 
@@ -358,25 +365,3 @@ type PreparedSnapshotGraph<I> = ryo_operators::PreparedSnapshotService<
     >,
     I,
 >;
-
-/// Bind the measured encoder and an independent verifier before restoring inputs.
-pub(crate) fn snapshots(
-    kit: &ryo_replay::RecordingKit,
-) -> (
-    impl ryo_programs::ProgramSnapshots + use<>,
-    impl ryo_programs::ProgramSnapshots + use<>,
-) {
-    let kit = kit.at_point("ryo_programs::load::concepts::snapshot::service::snapshot_programs");
-    (
-        ryo_programs::ProgramSnapshotService::new(
-            prepared_snapshots(kit.clone()),
-            ryo_symbols::factory::new(kit.clone()),
-            kit,
-        ),
-        ryo_programs::ProgramSnapshotService::new(
-            prepared_snapshots(Off),
-            ryo_symbols::factory::new(Off),
-            Off,
-        ),
-    )
-}

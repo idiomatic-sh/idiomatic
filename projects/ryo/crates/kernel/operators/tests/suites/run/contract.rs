@@ -3,7 +3,10 @@ use crate::{builder, tables::TestTable};
 use instrumentation::{Instruments, Off, recording::Recorder};
 use ops::{Compare as _, OperatorCatalog as _};
 use ryo_operators as ops;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -64,6 +67,7 @@ fn observe(kit: &impl Instruments) {
     });
     let relation = ops::PlanInput::Relation;
     let mut seed = builder::restore_graph(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&graph, &[relation(1.into())]),
@@ -98,6 +102,7 @@ fn observe(kit: &impl Instruments) {
         "catalog shape of the probed select"
     );
     let mut probed = builder::restore(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &probed,
         [relation(0.into()), relation(1.into())],
@@ -121,6 +126,7 @@ fn observe(kit: &impl Instruments) {
         right_on: vec!["parent".to_owned().into()],
     });
     let mut anti = builder::restore(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &anti,
         [relation(0.into()), relation(1.into())],
@@ -146,6 +152,7 @@ fn observe_render(kit: &impl Instruments, inputs: &[Shape], tables: Vec<TestTabl
         output: "text".to_owned().into(),
     });
     let mut render = builder::restore(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &render,
         [ops::PlanInput::Relation(0.into())],
@@ -233,6 +240,7 @@ fn run_enters_its_points() {
     });
     let relation = ops::PlanInput::Relation;
     let mut work = builder::restore_graph(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&graph, &[relation(1.into())]),
@@ -559,7 +567,12 @@ fn scalar_work<Fns>(
     subject: ops::PlanExpression,
     right: ops::PlanExpression,
     items: Fns,
-) -> builder::Work<Off, impl ryo_symbols::intern::interface::InternServicePort, Fns>
+) -> builder::Work<
+    Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort,
+    impl ryo_symbols::intern::interface::InternServicePort,
+    Fns,
+>
 where
     Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
 {
@@ -571,7 +584,12 @@ fn predicate_work<Fns>(
     subject: ops::PlanExpression,
     right: ops::PlanExpression,
     items: Fns,
-) -> builder::Work<Off, impl ryo_symbols::intern::interface::InternServicePort, Fns>
+) -> builder::Work<
+    Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort,
+    impl ryo_symbols::intern::interface::InternServicePort,
+    Fns,
+>
 where
     Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
 {
@@ -602,7 +620,7 @@ where
     ));
     let table = TestTable::from_rows(&shape, &[&[word]]);
     builder::with_selection(
-        ryo_symbols::factory::new(Off),
+        (builder::empty_tree(), ryo_symbols::factory::new(Off)),
         &[(&call, &[ops::PlanInput::Relation(0.into())])],
         &[shape],
         vec![table],

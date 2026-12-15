@@ -4,8 +4,8 @@
 use crate::compare::types::Comparator;
 use crate::operands::types::ExistsMark;
 use crate::steps::types::RelationInput;
-use ryo_table::{CellKind, CellWord};
-use ryo_tree::Presence;
+use ryo_table::table::types::{CellKind, CellWord};
+use ryo_tree::tree_read::types::Presence;
 
 /// Dense index into [`crate::PreparedSnapshot::regexes`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

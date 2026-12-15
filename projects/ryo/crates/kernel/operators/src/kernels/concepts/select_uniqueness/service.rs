@@ -9,7 +9,10 @@ use crate::prepare::types::{
 };
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::SourceOrdinal;
-use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape};
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{CellKind, ColumnName, Count},
+};
 
 /// Whether a projection preserves uniqueness or may introduce duplicate rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,7 +31,7 @@ fn tree_physical_column(
 ) -> Option<ColumnNumber> {
     if columns.is_empty() {
         let idx = usize::try_from(u32::from(physical)).unwrap_or(usize::MAX);
-        (idx < ryo_table::table::service::columns(shape).len()).then_some(physical)
+        (idx < shape.as_ref().len()).then_some(physical)
     } else {
         let pos = columns.iter().position(|&col| col == physical)?;
         let Ok(col) = u32::try_from(pos) else {
@@ -64,7 +67,8 @@ fn single_group_key(shape: &Shape, keys: &[ColumnName]) -> Option<ColumnNumber> 
     let [key_name] = keys else {
         return None;
     };
-    let pos = ryo_table::table::service::columns(shape)
+    let pos = shape
+        .as_ref()
         .iter()
         .position(|col| &col.name == key_name)?;
     let Ok(col) = u32::try_from(pos) else {
@@ -319,7 +323,7 @@ fn keeps_all_columns(
     let Some(shape) = node.source_shapes.get(ord_idx) else {
         return KeyUniqueness::NonUnique;
     };
-    let width = ryo_table::table::service::columns(shape).len();
+    let width = shape.as_ref().len();
     if width == 0 {
         return KeyUniqueness::NonUnique;
     }
@@ -556,7 +560,7 @@ fn drops_join_witness(
         if side_key_kept {
             continue;
         }
-        for (col_idx, col) in ryo_table::table::service::columns(shape).iter().enumerate() {
+        for (col_idx, col) in shape.as_ref().iter().enumerate() {
             if col.kind != CellKind::Node {
                 continue;
             }
@@ -589,7 +593,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
             let all_direct_cols = values
                 .iter()
                 .all(|value| matches!(value, Scalar::Column(..)));
-            let single_distinct = matches!(shapes, [source] if values.len() < ryo_table::table::service::columns(source).len())
+            let single_distinct = matches!(shapes, [source] if values.len() < source.as_ref().len())
                 && all_direct_cols
                 && preserves_unique_key(program, node, values) == KeyUniqueness::NonUnique;
             let multi_distinct = shapes.len() > 1
@@ -606,7 +610,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 && values.len()
                     < shapes
                         .iter()
-                        .map(|shape| ryo_table::table::service::columns(shape).len())
+                        .map(|shape| shape.as_ref().len())
                         .sum::<usize>()
                 && drops_join_witness(program, node, shapes, condition, values)
                     == KeyUniqueness::NonUnique

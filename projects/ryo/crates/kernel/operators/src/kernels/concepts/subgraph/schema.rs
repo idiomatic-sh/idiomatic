@@ -3,7 +3,7 @@ use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::BoundNode;
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::SourceOrdinal;
-use ryo_table::ColumnNumber;
+use ryo_table::table::schema::ColumnNumber;
 
 /// Whether the physical frame slots mapped to a subgraph are all currently vacant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

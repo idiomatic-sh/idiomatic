@@ -12,8 +12,15 @@ use crate::run::types::{
 };
 use crate::steps::types::PlanNodeId;
 use ryo_table::{
-    CellWord, PackTables, PackedColumn, PopulationEquality, RowCount, Shape, StoredRead,
-    TableColumns, TableError, Tables, WordMap,
+    pack_tables::interface::PackTablesServicePort as PackTables,
+    stored_read::interface::StoredReadServicePort as StoredRead,
+    table::{
+        errors::TableError,
+        schema::Shape,
+        types::{CellWord, PackedColumn, PopulationEquality, RowCount, WordMap},
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
 };
 
 impl<S: Tables> From<S> for FileBuffers<S> {
@@ -142,7 +149,7 @@ where
 }
 /// Shrink `vec` back to `cap` (clearing first) only when its capacity exceeds `cap`.
 #[inline]
-fn shrink_vec<T>(vec: &mut Vec<T>, cap: ryo_table::Count) {
+fn shrink_vec<T>(vec: &mut Vec<T>, cap: ryo_table::table::types::Count) {
     let limit = usize::from(cap);
     if vec.capacity() > limit {
         vec.clear();
@@ -168,25 +175,31 @@ where
     state.empty_fills_mask = crate::run::types::EmptyRelationMask(0);
     state.empty_fills_overflow = crate::run::types::OverflowEpoch(0);
     state.lines.clear();
-    shrink_vec(&mut state.lines, ryo_table::Count::from(SOFT_CAP_LINES));
+    shrink_vec(
+        &mut state.lines,
+        ryo_table::table::types::Count::from(SOFT_CAP_LINES),
+    );
     state.spelling.0.clear();
     shrink_vec(
         &mut state.spelling.0,
-        ryo_table::Count::from(SOFT_CAP_SPELLING_BYTES),
+        ryo_table::table::types::Count::from(SOFT_CAP_SPELLING_BYTES),
     );
     state.numbers.clear();
-    shrink_vec(&mut state.numbers, ryo_table::Count::from(SOFT_CAP_NUMBERS));
+    shrink_vec(
+        &mut state.numbers,
+        ryo_table::table::types::Count::from(SOFT_CAP_NUMBERS),
+    );
     shrink_vec(
         &mut state.frame_dirty,
-        ryo_table::Count::from(SOFT_CAP_FRAME_DIRTY),
+        ryo_table::table::types::Count::from(SOFT_CAP_FRAME_DIRTY),
     );
     shrink_vec(
         &mut state.temporaries,
-        ryo_table::Count::from(SOFT_CAP_TEMPORARIES),
+        ryo_table::table::types::Count::from(SOFT_CAP_TEMPORARIES),
     );
     crate::run::concepts::resources::service::clear(&mut state.projected);
     crate::run::concepts::resources::service::shrink_graph_scratch(&mut state.graph);
-    let graph_cap = ryo_table::Count::from(SOFT_CAP_GRAPH);
+    let graph_cap = ryo_table::table::types::Count::from(SOFT_CAP_GRAPH);
     shrink_worklist(&mut state.worklist, graph_cap);
     shrink_ordered_dfs(&mut state.ordered_walk, graph_cap);
     clear_known(&mut state.known, &mut state.known_epoch);
@@ -385,7 +398,10 @@ pub fn write_prefix<S>(
 where
     S: Tables,
 {
-    buffers.as_mut().store.write_prefix(shape, source)
+    buffers
+        .as_mut()
+        .store
+        .write_prefix(shape, source.width(), source.rows())
 }
 /// Open the store's raw provider fill.
 pub fn write_filled<S>(buffers: &mut FileBuffers<S>, shape: &S::Prepared) -> S::Filler
@@ -399,13 +415,13 @@ where
 /// # Errors
 /// Returns the store error if filled columns do not agree with their prepared schema.
 pub fn filled<S>(
-    buffers: &mut FileBuffers<S>,
+    _buffers: &mut FileBuffers<S>,
     filler: S::Filler,
 ) -> Result<S::Validated, TableError>
 where
     S: Tables,
 {
-    buffers.as_mut().store.filled(filler)
+    ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler)
 }
 /// Borrow untranslated sequential columns from a validated fill.
 pub fn raw<'t, Store>(
@@ -426,7 +442,9 @@ pub fn bind_words<S>(
 ) where
     S: Tables,
 {
-    buffers.as_mut().store.bind_words(slot, make);
+    if buffers.as_ref().store.words_bound(slot) == ryo_table::table::types::WordBinding::Unbound {
+        buffers.as_mut().store.bind_words(slot, make());
+    }
 }
 /// Return the translated table handle.
 pub fn bound<S>(buffers: &FileBuffers<S>, slot: &S::Validated) -> S::Table
@@ -494,6 +512,12 @@ use instrumentation::Instruments;
 impl<S: Tables> PackTables for FileBuffers<S> {
     type Table = S::Table;
     type Packed = S::Packed;
+    fn packed<'a>(&self, packed: &'a Self::Packed) -> impl StoredRead + 'a + use<'a, S>
+    where
+        Self: 'a,
+    {
+        self.as_ref().store.packed(packed)
+    }
     fn columns<'t>(&self, table: &'t S::Table) -> impl TableColumns + Copy + 't + use<'t, S>
     where
         Self: 't,
@@ -789,7 +813,7 @@ pub(crate) fn publish_optional<D, S, P, R>(
 /// Shrink oversized DFS scratch buffers back to `cap` at file boundaries; small files do no work.
 fn shrink_ordered_dfs(
     walk: &mut crate::operator_catalog::collections::operators::ordered_dfs::types::Walk,
-    cap: ryo_table::Count,
+    cap: ryo_table::table::types::Count,
 ) {
     let limit = usize::from(cap);
     shrink_vec(&mut walk.ordered, cap);
@@ -811,7 +835,7 @@ fn shrink_ordered_dfs(
 }
 
 /// Shrink oversized worklist scratch buffers back to `cap` at file boundaries; small files do no work.
-fn shrink_worklist(queue: &mut WorkQueue, cap: ryo_table::Count) {
+fn shrink_worklist(queue: &mut WorkQueue, cap: ryo_table::table::types::Count) {
     let limit = usize::from(cap);
     shrink_vec(&mut queue.roots, cap);
     shrink_vec(&mut queue.edges, cap);

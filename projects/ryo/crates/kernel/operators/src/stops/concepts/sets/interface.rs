@@ -4,7 +4,7 @@ use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::interface::PlanInputs;
 use crate::run::types::FileBuffers;
 use crate::stops::types::StopAnswer;
-use ryo_table::Tables;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Rule out positive syntax-kind tests using the current file's vocabulary.
 pub(in crate::stops) trait KindExclusion {

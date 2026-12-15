@@ -5,7 +5,13 @@ use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedP
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{OperatorFault, OutputColumn, Side};
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::{CellKind, CellWord, ColumnName, Shape, ShapeColumn, TableWrite as _};
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{CellKind, CellWord, ColumnName, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+};
 
 /// Exercise the actual two-sided join over public column readers and a separate writer.
 pub(crate) fn outcomes(

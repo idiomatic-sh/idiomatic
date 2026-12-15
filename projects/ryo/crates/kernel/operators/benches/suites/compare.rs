@@ -269,11 +269,14 @@ impl<T: ScalarCase> ReplayCase<RecordingKit> for PredicateReplay<T> {
 use crate::projection::ProjectionKit;
 /// Restore one real select projection on materialized symbol columns so the kernel calls its text writer.
 struct TextReplay<T>(PhantomData<T>);
-impl<Words: ryo_symbols::intern::interface::InternServicePort, T: ScalarCase>
-    ReplayCase<RecordingKit, (RecordingKit, Words)> for TextReplay<T>
+impl<
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
+    Words: ryo_symbols::intern::interface::InternServicePort,
+    T: ScalarCase,
+> ReplayCase<RecordingKit, (RecordingKit, Words, Tree)> for TextReplay<T>
 {
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = (builder::Work<ProjectionKit, Words>, ProjectionKit);
+    type Prepared = (builder::Work<ProjectionKit, Tree, Words>, ProjectionKit);
     type Expected = String;
     type Output<'a> = (
         Result<
@@ -287,9 +290,9 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, T: ScalarCase>
     );
     fn prepare(
         capture: &Capture,
-        kit: (RecordingKit, Words),
+        kit: (RecordingKit, Words, Tree),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries) = kit;
+        let (kit, dictionaries, file_tree) = kit;
         let operands: Vec<String> =
             serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
         let expected: String =
@@ -300,10 +303,10 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, T: ScalarCase>
         let mut row = Vec::new();
         let mut arguments = Vec::new();
         for (index, operand) in operands.iter().enumerate() {
-            let name: ryo_table::ColumnName = format!("operand{index}").into();
-            columns.push(ryo_table::ShapeColumn {
+            let name: ryo_table::table::types::ColumnName = format!("operand{index}").into();
+            columns.push(ryo_table::table::types::ShapeColumn {
                 name: name.clone(),
-                kind: ryo_table::CellKind::Symbol,
+                kind: ryo_table::table::types::CellKind::Symbol,
             });
             row.push(u64::from(u32::from(
                 dictionaries.intern(&mut dictionary, operand.as_bytes().into()),
@@ -313,7 +316,7 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, T: ScalarCase>
                 column: name,
             }));
         }
-        let shape = ryo_table::Shape::from(columns);
+        let shape = ryo_table::table::schema::Shape::from(columns);
         let table = TestTable::from_rows(&shape, &[&row]);
         let call = op::OperatorCall::Select(op::SelectArguments {
             sources: vec![op::SelectSource {
@@ -336,6 +339,7 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, T: ScalarCase>
         });
         let observer = ProjectionKit::new(&kit);
         let prepared = builder::using_dictionary(
+            file_tree,
             dictionaries.clone(),
             &[(&call, &[op::PlanInput::Supplied(0.into())])],
             &[shape],
@@ -400,7 +404,7 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort, T: ScalarCase>
 /// Select the fixture storage for projections and keep pure predicates independent.
 macro_rules! scalar_case {
     ($suite:ident,TextReplay,$case:ident,$manifest:expr) => {
-        $suite.run_with::<TextReplay<$case>, _>($manifest, crate::fixtures::bind_words)
+        $suite.run_with::<TextReplay<$case>, _>($manifest, crate::fixtures::bind_worker)
     };
     ($suite:ident,PredicateReplay,$case:ident,$manifest:expr) => {
         $suite.run::<PredicateReplay<$case>>($manifest)

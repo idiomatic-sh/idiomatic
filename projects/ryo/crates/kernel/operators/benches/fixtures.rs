@@ -3,8 +3,13 @@ use crate::{builder, tables::TestTable};
 use instrumentation::Instruments;
 use ryo_operators::{self as op, NodeTable, ScalarBindings as _};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayError};
-use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _};
-use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    },
+};
 /// Inputs recorded at the original projection callback.
 #[derive(serde::Deserialize)]
 struct ProjectSource {
@@ -266,27 +271,31 @@ pub(crate) fn invocation(
 }
 
 /// Build one worker over the captured source tables.
-pub(crate) fn prepare<I, Words>(
+pub(crate) fn prepare<Tree, I, Words>(
+    file_tree: Tree,
     dictionaries: Words,
     cap: &Capture,
     kit: I,
     project: bool,
     op: OperationId,
-) -> Result<Preparation<builder::Work<I, Words>, Oracle>, ReplayError>
+) -> Result<Preparation<builder::Work<I, Tree, Words>, Oracle>, ReplayError>
 where
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     I: Instruments,
     Words: ryo_symbols::intern::interface::InternServicePort,
 {
-    prepare_invocation(dictionaries, invocation(cap, project, op)?, kit)
+    prepare_invocation(file_tree, dictionaries, invocation(cap, project, op)?, kit)
 }
 
 /// Restore a decoded worker with one supplied source per captured table.
-pub(crate) fn prepare_invocation<I, Words>(
+pub(crate) fn prepare_invocation<Tree, I, Words>(
+    file_tree: Tree,
     dictionaries: Words,
     data: Invocation,
     kit: I,
-) -> Result<Preparation<builder::Work<I, Words>, Oracle>, ReplayError>
+) -> Result<Preparation<builder::Work<I, Tree, Words>, Oracle>, ReplayError>
 where
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     I: Instruments,
     Words: ryo_symbols::intern::interface::InternServicePort,
 {
@@ -298,8 +307,16 @@ where
     } = data;
     let sources = (0..shapes.len()).map(|ordinal| op::PlanInput::Supplied(ordinal.into()));
     Ok(Preparation {
-        prepared: builder::restore(dictionaries, &call, sources, &shapes, tables, kit)
-            .map_err(err)?,
+        prepared: builder::restore(
+            file_tree,
+            dictionaries,
+            &call,
+            sources,
+            &shapes,
+            tables,
+            kit,
+        )
+        .map_err(err)?,
         expected: oracle,
     })
 }
@@ -313,7 +330,8 @@ pub(crate) fn verify_shape(
     checks.check(
         "ordered-output-names",
         result.map_err(err).and_then(|shape| {
-            if ryo_table::table::service::columns(&shape)
+            if shape
+                .as_ref()
                 .iter()
                 .map(|column| column.name.as_ref())
                 .eq(oracle.names.iter().map(String::as_str))
@@ -554,12 +572,14 @@ fn partition_steps(
 }
 
 /// Restore and bind all supplied relations before the measured probe.
-pub(crate) fn partition_work<Words>(
+pub(crate) fn partition_work<Tree, Words>(
+    file_tree: Tree,
     dictionaries: Words,
     input: PartitionInput,
     kit: ryo_replay::ComponentKit,
-) -> Result<builder::Work<ryo_replay::ComponentKit, Words>, ReplayError>
+) -> Result<builder::Work<ryo_replay::ComponentKit, Tree, Words>, ReplayError>
 where
+    Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     Words: ryo_symbols::intern::interface::InternServicePort,
 {
     use op::{Prepare as _, prepare::service as plan};
@@ -614,7 +634,7 @@ where
             closed: false,
             file: 0.into(),
             fail_next_fill: false,
-            tree: FileTreeFactory::new(instrumentation::Off).empty(),
+            tree: file_tree,
             grammar_kinds: TestTable::vocabulary([]),
             grammar_fields: TestTable::vocabulary([]),
             text_policy: Vec::new(),
@@ -658,13 +678,15 @@ impl<K: op::KernelPrepare> op::KernelPrepare for DirectKernel<K> {
         program: &op::PreparedProgram,
         node: op::PlanNodeId,
         inputs: &[&Shape],
-        kind_words: &[ryo_table::CellWord],
+        kind_words: &[ryo_table::table::types::CellWord],
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<op::kernels::types::PreparedStep, op::OperatorFault> {
         self.0.prepare(program, node, inputs, kind_words, symbols)
     }
 }
-impl<S: ryo_table::Tables, K: op::Kernels<S>> op::Kernels<S> for DirectKernel<K> {
+impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort, K: op::Kernels<S>>
+    op::Kernels<S> for DirectKernel<K>
+{
     fn kernel<N, T, M, P, R>(
         &self,
         step: &op::kernels::types::PreparedStep,
@@ -682,6 +704,21 @@ impl<S: ryo_table::Tables, K: op::Kernels<S>> op::Kernels<S> for DirectKernel<K>
 }
 
 /// Prepare a recording kit and the fixture storage before each sample.
+pub(crate) fn bind_worker(
+    kit: ryo_replay::RecordingKit,
+) -> (
+    ryo_replay::RecordingKit,
+    impl ryo_symbols::intern::interface::InternServicePort,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort,
+) {
+    (
+        kit,
+        ryo_symbols::factory::new(instrumentation::Off),
+        builder::empty_tree(),
+    )
+}
+
+/// Prepare just the symbol service for programs without a file.
 pub(crate) fn bind_words(
     kit: ryo_replay::RecordingKit,
 ) -> (

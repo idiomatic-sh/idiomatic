@@ -8,7 +8,9 @@ use crate::prepare::concepts::subgraph::service::SHARED_PROBE_MAX_DRIVER_ROWS;
 use crate::prepare::types::{Consumers, PartitionTarget, PreparedProgram};
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase};
 use crate::steps::types::PlanNodeId;
-use ryo_table::{ColumnNumber, Tables};
+use ryo_table::{
+    table::schema::ColumnNumber, worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// Check that every node in `nodes` maps to a vacant physical frame slot so no live data is evicted.
 pub(crate) fn subgraph_slots_availability<S>(
@@ -42,7 +44,7 @@ pub(crate) fn lookup_partition_subgraph_entry<'a, S>(
     phase: &RunPhase<'_>,
     target_id: PlanNodeId,
     target_col: ColumnNumber,
-    driver_rows: ryo_table::RowCount,
+    driver_rows: ryo_table::table::types::RowCount,
 ) -> Option<PartitionEntry<'a>>
 where
     S: Tables,
@@ -96,7 +98,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         &self,
         buffers: &mut FileBuffers<S>,
         entry: &PartitionEntry<'_>,
-        source: &impl ryo_table::TableRead,
+        source: &impl ryo_table::table_read::interface::TableReadServicePort,
         keys: S::DistinctKeys,
         policy: NullKeyPolicy,
     ) -> Result<NodeTable<S::Table>, OperatorFault>
@@ -104,7 +106,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         S: Tables,
     {
         use instrumentation::Instruments as _;
-        use ryo_table::StoredRead as _;
+        use ryo_table::stored_read::interface::StoredReadServicePort as _;
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::restrict_source)).into();
         let start = kit.enter(point);

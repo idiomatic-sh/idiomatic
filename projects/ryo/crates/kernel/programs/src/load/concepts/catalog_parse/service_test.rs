@@ -99,14 +99,12 @@ impl Parse for MockParse {
 }
 
 /// Test [`LoadEnv`] wired with [`MockParse`] and [`MockLower`].
-struct ParseTestEnv<D>(std::marker::PhantomData<D>);
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> LoadEnv
-    for ParseTestEnv<D>
-{
-    type Dictionaries = D;
+struct ParseTestEnv;
+impl LoadEnv for ParseTestEnv {
+    type Dictionaries = ryo_symbols::DictionaryFactory<Self::Instruments>;
     type Parse = MockParse;
     type Lower = MockLower;
-    type Prepare = crate::cases::Scripted<D>;
+    type Prepare = MockPrepare;
     type Terms = TermsService;
     type Instruments = Off;
 }
@@ -122,12 +120,12 @@ struct ParseCapture {
 /// Execute `request` through real [`LoadService`] and capture the parsed packs forwarded to `Lower`.
 fn run_parse(parse: &MockParse, request: LoadRequest<'_>) -> ParseCapture {
     let lower = MockLower::empty();
-    let service = LoadService::<ParseTestEnv<_>>::new(
+    let service = LoadService::<ParseTestEnv>::new(
         parse.clone(),
         lower.clone(),
-        MockPrepare::default().bind(ryo_symbols::factory::new(Off)),
+        MockPrepare::default(),
         TermsService,
-        ryo_symbols::factory::new(Off),
+        ryo_symbols::DictionaryFactory::new(Off),
         Off,
     );
     let loaded = service.load(request);

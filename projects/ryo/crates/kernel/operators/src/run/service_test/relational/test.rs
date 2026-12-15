@@ -5,18 +5,21 @@ use crate::test_tables::TestTable;
 use crate::test_worker as builder;
 use crate::{NodeTable, OperatorCall, PlanInput};
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 #[derive(Clone, Copy)]
 struct CountingGroupCursor<'a>(&'a std::cell::Cell<u32>);
 
-impl ryo_table::ColumnRead for CountingGroupCursor<'_> {
-    fn at(&self, row: ryo_table::RowNumber) -> ryo_table::CellWord {
+impl ryo_table::column_read::interface::ColumnReadServicePort for CountingGroupCursor<'_> {
+    fn at(&self, row: ryo_table::table::types::RowNumber) -> ryo_table::table::types::CellWord {
         self.0.set(self.0.get() + 1);
         u64::from(u32::from(row) % 7).into()
     }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
+    fn direct_slice(&self) -> ryo_table::table::types::DirectSlice<'_> {
+        ryo_table::table::types::DirectSlice::Translated
     }
 }
 
@@ -121,6 +124,7 @@ fn groups_answer_as_the_tip() {
         ),
     ] {
         let mut work = builder::restore(
+            builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &operation,
             [PlanInput::Relation(0.into())],

@@ -1,7 +1,7 @@
 //! The evaluator must see a row-dependent expression and preserve all bound literal identities.
 use super::service::{fork, matcher};
 use super::types::{AnswerScope, BoundComparison, BoundPredicate, Scalar};
-use ryo_table::CellKind;
+use ryo_table::table::types::CellKind;
 #[test]
 fn finds_a_nested_literal_without_claiming_a_plain_column() {
     let column = Scalar::Column(1.into(), 3.into(), CellKind::Symbol);

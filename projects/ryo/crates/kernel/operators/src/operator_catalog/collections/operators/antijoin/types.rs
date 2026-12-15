@@ -1,7 +1,10 @@
 //! Internal data types and execution context for the antijoin operator.
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::operands::types::FileDomain;
-use ryo_table::{CellKind, ColumnNumber, KeyReach, RowNumber};
+use ryo_table::table::{
+    schema::ColumnNumber,
+    types::{CellKind, KeyReach, RowNumber},
+};
 
 /// Precomputed composite Fx hash over all antijoin key columns.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -125,7 +128,7 @@ pub(super) enum ScanDecision {
 #[derive(Clone, Copy)]
 pub(crate) struct AntijoinShapes<'a> {
     /// Shape of the left input.
-    pub left: &'a ryo_table::Shape,
+    pub left: &'a ryo_table::table::schema::Shape,
     /// Shape of the right input.
-    pub right: &'a ryo_table::Shape,
+    pub right: &'a ryo_table::table::schema::Shape,
 }

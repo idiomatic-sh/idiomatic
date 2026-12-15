@@ -1,5 +1,5 @@
 //! Data contracts for the finite worklist order and its least-upper-bound table.
-use ryo_table::{Count, RowNumber};
+use ryo_table::table::types::{Count, RowNumber};
 
 /// Dense ordinals index the reflexive, transitive order and its least-upper-bound table.
 #[derive(Default, Debug)]

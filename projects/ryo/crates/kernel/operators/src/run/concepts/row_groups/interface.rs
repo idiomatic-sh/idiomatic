@@ -1,6 +1,8 @@
 //! Retain the first row for each distinct projected key.
 use super::schema::DistinctRows;
-use ryo_table::{ColumnRead, RowNumber};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as ColumnRead, table::types::RowNumber,
+};
 
 /// Stable duplicate removal over worker-local buffers.
 pub(crate) trait DistinctProjection {

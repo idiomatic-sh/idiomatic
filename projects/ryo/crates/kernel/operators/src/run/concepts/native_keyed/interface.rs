@@ -5,7 +5,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::steps::types::SourceOrdinal;
-use ryo_table::Tables;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Select syntax rows through kind or field postings.
 pub(crate) trait BucketSelection {

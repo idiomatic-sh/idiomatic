@@ -3,7 +3,7 @@ use super::schema::PartitionEntry;
 use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::types::{FileBuffers, NodeTable};
-use ryo_table::Tables;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Gather only requested partition keys while preserving source row order.
 pub(crate) trait PartitionRestriction {
@@ -12,7 +12,7 @@ pub(crate) trait PartitionRestriction {
         &self,
         buffers: &mut FileBuffers<S>,
         entry: &PartitionEntry<'_>,
-        source: &impl ryo_table::TableRead,
+        source: &impl ryo_table::table_read::interface::TableReadServicePort,
         keys: S::DistinctKeys,
         policy: NullKeyPolicy,
     ) -> Result<NodeTable<S::Table>, OperatorFault>

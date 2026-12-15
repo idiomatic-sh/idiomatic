@@ -18,8 +18,11 @@ use crate::run::concepts::prefix_match::service::{
     eval_pattern_guards, resolve_text,
 };
 use crate::run::types::{PrefixPassInput, TextCarriage};
-use ryo_table::{CellWord, Count, Position};
-use ryo_tree::{FieldCode, KindBits, Presence, TreeRead};
+use ryo_table::table::types::{CellWord, Count, Position};
+use ryo_tree::tree_read::{
+    interface::TreeReadServicePort as TreeRead,
+    types::{FieldCode, KindBits, Presence},
+};
 use std::ops::ControlFlow;
 
 /// Signal returned from recursive pattern/probe traversal when an invalid span forces fallback.
@@ -618,10 +621,9 @@ pub(crate) fn count_codes_postings<T>(ctx: &PatternEvalCtx<'_, T>, codes: &[Kind
 where
     T: TreeRead,
 {
-    let present = ctx.input.tree.kinds_present();
     let mut total = 0_usize;
     for &kind in codes {
-        if ryo_tree::tree_read::service::presence_of(present, kind) == Presence::Absent {
+        if ctx.input.tree.presence_of(kind) == Presence::Absent {
             continue;
         }
         let slice = slice_for_extent(
@@ -710,7 +712,7 @@ where
     if invalid_epoch == ctx.file_epoch {
         return WalkOutcome::Fallback;
     }
-    for kind in ryo_tree::tree_read::service::kinds(ctx.input.tree.kinds_present()) {
+    for kind in ctx.input.tree.kinds() {
         if validate_kind_spans(ctx, kind, scratch) == WalkOutcome::Fallback {
             if ctx.is_own == Presence::Present {
                 scratch.all_spans_invalid_own = ctx.file_epoch;

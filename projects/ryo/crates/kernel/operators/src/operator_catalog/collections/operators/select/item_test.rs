@@ -8,6 +8,7 @@ use instrumentation::{Off, recording::Recorder};
 fn selected(call: OperatorCall, expected_rows: &[u64]) -> Result<(bool, usize), OperatorFault> {
     let recorder = Recorder::default();
     let mut work = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[(call, vec![relation()])],
         &["alpha", "beta"],
@@ -92,6 +93,7 @@ fn domain_equality_join_service_test_succeeds() -> Result<(), OperatorFault> {
     let view = project(&["2", "5"]);
     let joined = join("0", "2", &[("origin", "l", "0"), ("value", "r", "5")]);
     let mut work = test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&view, &[PlanInput::Relation(1.into())]),
@@ -108,6 +110,7 @@ fn domain_equality_join_service_test_succeeds() -> Result<(), OperatorFault> {
         &output(&mut work, 1)?,
     );
     let mut unprojected = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &join("1", "3", &[("ref", "r", "0")]),
         [relation(), PlanInput::Relation(1.into())],
@@ -123,6 +126,7 @@ fn domain_equality_join_service_test_succeeds() -> Result<(), OperatorFault> {
     );
     let recorder = Recorder::default();
     let mut unseeded = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &join("0", "1", &[("origin", "l", "0"), ("right", "r", "0")]),
         [relation(), PlanInput::Relation(1.into())],
@@ -196,6 +200,7 @@ fn numeric_selection(
     let width = values.first().expect("original number table").len();
     let shape = crate::test_dispatch::numeric_shape(width);
     let mut worker = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &OperatorCall::Select(select),
         [PlanInput::Hosted(0.into())],
@@ -282,11 +287,11 @@ fn text_selections() -> Result<(), OperatorFault> {
         use ryo_symbols::intern::interface::InternServicePort as _;
         let mut dictionary =
             fixture_words.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
-        let shape = ryo_table::Shape::from(
+        let shape = ryo_table::table::schema::Shape::from(
             ["class", "package"]
-                .map(|spelling| ryo_table::ShapeColumn {
+                .map(|spelling| ryo_table::table::types::ShapeColumn {
                     name: spelling.to_owned().into(),
-                    kind: ryo_table::CellKind::Symbol,
+                    kind: ryo_table::table::types::CellKind::Symbol,
                 })
                 .to_vec(),
         );
@@ -299,6 +304,7 @@ fn text_selections() -> Result<(), OperatorFault> {
         });
         let table = TestTable::from_rows(&shape, &rows.each_ref().map(<[_; 2]>::as_slice));
         let mut worker = test_worker::using_dictionary(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &[(
                 &crate::test_streams::select(expression),

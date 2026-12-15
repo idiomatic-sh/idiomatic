@@ -16,8 +16,8 @@ pub trait KernelPrepare:
         &self,
         program: &crate::prepare::types::PreparedProgram,
         node: crate::steps::types::PlanNodeId,
-        inputs: &[&ryo_table::Shape],
-        kind_words: &[ryo_table::CellWord],
+        inputs: &[&ryo_table::table::schema::Shape],
+        kind_words: &[ryo_table::table::types::CellWord],
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<
         crate::kernels::concepts::recipe::types::PreparedStep,

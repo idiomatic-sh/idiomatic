@@ -12,8 +12,12 @@ use crate::operator_catalog::concepts::columns::service::field;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SelectArguments;
 use ryo_table::{
-    CellKind, ColumnNumber, ColumnRead as _, Count, RowCount, RowHit, RowNumber, Shape, TableRead,
-    table::service::columns,
+    column_read::interface::ColumnReadServicePort as _,
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, Count, RowCount, RowHit, RowNumber},
+    },
+    table_read::interface::TableReadServicePort as TableRead,
 };
 
 /// Whether a two-source indexed equijoin drives from source 0 or source 1.
@@ -70,7 +74,7 @@ pub(crate) enum CandidateScan<'a, S: TableRead> {
         /// Column cursor scanned linearly.
         column: S::Cursor<'a>,
         /// Required non-null literal key.
-        key: ryo_table::CellWord,
+        key: ryo_table::table::types::CellWord,
         /// Next unread row ordinal.
         row: RowNumber,
         /// Total row count of the source.
@@ -152,7 +156,7 @@ pub(crate) enum CandidateScan<'a, S: TableRead> {
         /// Next partner row ordinal to inspect for the active driving row.
         partner_row: RowNumber,
         /// Non-null join key of the active driving row.
-        active_key: ryo_table::CellWord,
+        active_key: ryo_table::table::types::CellWord,
         /// Two-element row tuple yielded by reference.
         current: [RowNumber; 2],
     },
@@ -177,7 +181,7 @@ fn open_member<'a, S>(
     source: &'a S,
     column: ColumnNumber,
     keys: &[crate::compare::types::LiteralWord],
-    reach: ryo_table::KeyReach,
+    reach: ryo_table::table::types::KeyReach,
     phase: crate::kernels::concepts::band::schema::PairPhase,
 ) -> CandidateScan<'a, S>
 where
@@ -187,7 +191,7 @@ where
     if total <= SMALL_SINGLE_SCAN_LIMIT {
         let cursor = source.column(column);
         match cursor.direct_slice() {
-            ryo_table::DirectSlice::Contiguous(slice) => {
+            ryo_table::table::types::DirectSlice::Contiguous(slice) => {
                 let mut matched = Vec::new();
                 for (idx, &cell) in slice.iter().take(total).enumerate() {
                     let word = u64::from(cell);
@@ -204,7 +208,7 @@ where
                     current: [RowNumber::from(0)],
                 };
             }
-            ryo_table::DirectSlice::Translated
+            ryo_table::table::types::DirectSlice::Translated
                 if phase == crate::kernels::concepts::band::schema::PairPhase::CrossFile =>
             {
                 let mut matched = Vec::new();
@@ -225,16 +229,13 @@ where
                     current: [RowNumber::from(0)],
                 };
             }
-            ryo_table::DirectSlice::Translated => {}
+            ryo_table::table::types::DirectSlice::Translated => {}
         }
     }
-    if reach == ryo_table::KeyReach::FilePieces {
+    if reach == ryo_table::table::types::KeyReach::FilePieces {
         let mut rows = Vec::new();
         for &key in keys {
-            let _hit = source.find(column, key.0.into(), |row| {
-                rows.push(row);
-                RowHit::Miss
-            });
+            rows.extend(source.find(column, key.0.into()));
         }
         rows.sort_unstable();
         rows.dedup();
@@ -287,7 +288,7 @@ fn open_pair_candidates<'a, S>(
     columns: [ColumnNumber; 2],
     probe_mode: ProbeMode,
     probe_direction: PairDirection,
-    reaches: [ryo_table::KeyReach; 2],
+    reaches: [ryo_table::table::types::KeyReach; 2],
     phase: crate::kernels::concepts::band::schema::PairPhase,
 ) -> Result<CandidateScan<'a, S>, OperatorFault>
 where
@@ -315,7 +316,7 @@ where
         if phase == crate::kernels::concepts::band::schema::PairPhase::CrossFile
             || matches!(
                 partner_key.direct_slice(),
-                ryo_table::DirectSlice::Contiguous(_)
+                ryo_table::table::types::DirectSlice::Contiguous(_)
             )
         {
             let partner_end =
@@ -329,12 +330,12 @@ where
                 driver_row: RowNumber::from(0),
                 driver_len: driver.rows(),
                 partner_row: RowNumber::from(partner_end),
-                active_key: ryo_table::CellWord::from(u64::MAX),
+                active_key: ryo_table::table::types::CellWord::from(u64::MAX),
                 current: [RowNumber::from(0); 2],
             });
         }
     }
-    if partner_reach == ryo_table::KeyReach::FilePieces {
+    if partner_reach == ryo_table::table::types::KeyReach::FilePieces {
         return Ok(CandidateScan::MatchingPair {
             driving_key: driver.column(driving_column),
             partner,
@@ -365,16 +366,16 @@ where
 /// Find the next matching row in a linear literal column scan.
 fn next_linear_literal<C>(
     column: &C,
-    key: ryo_table::CellWord,
+    key: ryo_table::table::types::CellWord,
     row: &mut RowNumber,
     len: RowCount,
 ) -> Option<RowNumber>
 where
-    C: ryo_table::ColumnRead,
+    C: ryo_table::column_read::interface::ColumnReadServicePort,
 {
     let limit = usize::from(len);
     let mut idx = usize::try_from(u32::from(*row)).unwrap_or(usize::MAX);
-    if let ryo_table::DirectSlice::Contiguous(slice) = column.direct_slice() {
+    if let ryo_table::table::types::DirectSlice::Contiguous(slice) = column.direct_slice() {
         let bound = limit.min(slice.len());
         while idx < bound {
             let found_idx = idx;
@@ -407,13 +408,13 @@ fn next_linear_driver<C>(
     driving_key: &C,
     driver_row: &mut RowNumber,
     driver_len: RowCount,
-) -> Option<ryo_table::CellWord>
+) -> Option<ryo_table::table::types::CellWord>
 where
-    C: ryo_table::ColumnRead,
+    C: ryo_table::column_read::interface::ColumnReadServicePort,
 {
     let limit = usize::from(driver_len);
     let mut idx = usize::try_from(u32::from(*driver_row)).unwrap_or(usize::MAX);
-    if let ryo_table::DirectSlice::Contiguous(slice) = driving_key.direct_slice() {
+    if let ryo_table::table::types::DirectSlice::Contiguous(slice) = driving_key.direct_slice() {
         let bound = limit.min(slice.len());
         while idx < bound {
             let key = slice.get(idx).copied().unwrap_or_else(|| u64::MAX.into());
@@ -444,7 +445,7 @@ pub(crate) fn open_candidates_with_reach<'a, S>(
     candidates: &Candidates,
     probe: &ProbeMark,
     inputs: &'a [S],
-    reaches: [ryo_table::KeyReach; 2],
+    reaches: [ryo_table::table::types::KeyReach; 2],
     phase: crate::kernels::concepts::band::schema::PairPhase,
 ) -> Result<CandidateScan<'a, S>, OperatorFault>
 where
@@ -469,7 +470,10 @@ where
             if usize::from(source.rows()) <= SMALL_SINGLE_SCAN_LIMIT {
                 let col = source.column(*column);
                 if phase == crate::kernels::concepts::band::schema::PairPhase::CrossFile
-                    || matches!(col.direct_slice(), ryo_table::DirectSlice::Contiguous(_))
+                    || matches!(
+                        col.direct_slice(),
+                        ryo_table::table::types::DirectSlice::Contiguous(_)
+                    )
                 {
                     return Ok(CandidateScan::LinearLiteral {
                         column: col,
@@ -480,7 +484,7 @@ where
                     });
                 }
             }
-            if reaches[0] == ryo_table::KeyReach::FilePieces {
+            if reaches[0] == ryo_table::table::types::KeyReach::FilePieces {
                 let mut rows = Vec::new();
                 source.matching(*column, *key, &mut rows);
                 return Ok(CandidateScan::OwnedLiteral {
@@ -550,7 +554,7 @@ where
         candidates,
         probe,
         inputs,
-        [ryo_table::KeyReach::EveryPiece; 2],
+        [ryo_table::table::types::KeyReach::EveryPiece; 2],
         crate::kernels::concepts::band::schema::PairPhase::SingleFile,
     )
 }
@@ -585,7 +589,7 @@ where
     S: TableRead,
 {
     let limit = usize::from(driver_len);
-    if let ryo_table::DirectSlice::Contiguous(slice) = driving_key.direct_slice() {
+    if let ryo_table::table::types::DirectSlice::Contiguous(slice) = driving_key.direct_slice() {
         let mut idx = usize::try_from(u32::from(*driver_row)).unwrap_or(usize::MAX);
         while idx < limit {
             let key = slice.get(idx).copied().unwrap_or_else(|| u64::MAX.into());
@@ -626,7 +630,7 @@ fn fill_matching_bucket<'a, S>(
     driver_row: &mut RowNumber,
     driver_len: RowCount,
     buf: &mut Vec<RowNumber>,
-) -> ryo_tree::Presence
+) -> ryo_tree::tree_read::types::Presence
 where
     S: TableRead,
 {
@@ -640,10 +644,10 @@ where
         }
         partner.matching(partner_column, key, buf);
         if !buf.is_empty() {
-            return ryo_tree::Presence::Present;
+            return ryo_tree::tree_read::types::Presence::Present;
         }
     }
-    ryo_tree::Presence::Absent
+    ryo_tree::tree_read::types::Presence::Absent
 }
 
 /// Advance a `CandidateScan::MatchingPair` to its next matched tuple.
@@ -691,7 +695,7 @@ where
             driver_row,
             *driver_len,
             partner_rows,
-        ) == ryo_tree::Presence::Absent
+        ) == ryo_tree::tree_read::types::Presence::Absent
         {
             return None;
         }
@@ -1003,7 +1007,8 @@ pub(crate) fn projected(
                 continue;
             }
             matched_source = Some(*shape);
-            if let Some(column) = columns(shape)
+            if let Some(column) = shape
+                .as_ref()
                 .iter()
                 .find(|column| column.name == reference.column)
             {
@@ -1026,10 +1031,10 @@ pub(crate) fn projected(
     let projection = match &select.columns {
         SelectedColumns::All => {
             let mut output = Vec::new();
-            for column in inputs.iter().flat_map(|shape| columns(shape)) {
+            for column in inputs.iter().flat_map(AsRef::as_ref) {
                 if !output
                     .iter()
-                    .any(|prior: &ryo_table::ShapeColumn| prior.name == column.name)
+                    .any(|prior: &ryo_table::table::types::ShapeColumn| prior.name == column.name)
                 {
                     output.push(column.clone());
                 }

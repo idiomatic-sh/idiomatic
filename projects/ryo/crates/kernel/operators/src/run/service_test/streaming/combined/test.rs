@@ -166,6 +166,7 @@ fn large_file_then_small_file() {
         (extend(vec![("one", number(1))]), vec![node(1)]),
     ];
     let mut w = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &calls,
         &names,
@@ -174,6 +175,7 @@ fn large_file_then_small_file() {
     )
     .unwrap();
     let mut next = file(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &calls,
         &names,

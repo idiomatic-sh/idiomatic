@@ -13,15 +13,16 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::concepts::prefix_fields::service::{
     TextBucketSink, and_field, collect_chain_text_buckets, field_is_false, promote_rhs_to_upstream,
 };
-use crate::prepare::concepts::prefix_patterns::interface::PatternBinding as _;
-use crate::prepare::concepts::prefix_patterns::service::{finalize_multiplicity, resolve_out_col};
+use crate::prepare::concepts::prefix_patterns::service::{
+    apply_one_conjunct, finalize_multiplicity, resolve_out_col,
+};
 use crate::prepare::concepts::prefix_predicates::service::{and_expr, extract_kinds};
 use crate::prepare::concepts::prefix_probes::interface::SiblingBinding as _;
 use crate::prepare::concepts::prefix_probes::schema::SiblingSide;
 use crate::prepare::concepts::prefix_probes::service::chain_to_existential_check;
 use crate::steps::types::SourceOrdinal;
 
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 /// Partitioned conjuncts of a `ProbeMark::Probed` semijoin.
 struct ProbedConjuncts<'a> {
@@ -256,10 +257,8 @@ fn record_probed_upstream_buckets(
     }
 }
 
-impl<
-    Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments
-        + crate::compare::concepts::binding::interface::LiteralBinding,
-> super::interface::ProbedJoin for Owner
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::ProbedJoin for Owner
 {
     fn unify_single_reg_probed(
         &self,
@@ -320,11 +319,11 @@ impl<
         next.elements_rel = spec.elements_rel;
         next.edges_rel = spec.edges_rel;
         for conjunct in split.kept {
-            self.apply_one_conjunct(&mut next, conjunct, kept_map, symbols, compiler)?;
+            apply_one_conjunct(&mut next, conjunct, kept_map, symbols, compiler)?;
         }
         let mut probed_copy = probed.clone();
         for conjunct in split.probed {
-            self.apply_one_conjunct(&mut probed_copy, conjunct, probed_map, symbols, compiler)?;
+            apply_one_conjunct(&mut probed_copy, conjunct, probed_map, symbols, compiler)?;
         }
 
         if !split.cross.is_empty() {

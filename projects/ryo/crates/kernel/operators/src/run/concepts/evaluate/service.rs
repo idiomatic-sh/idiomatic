@@ -16,7 +16,11 @@ use crate::steps::types::PlanNodeId;
 use crate::stops::interface::Stops;
 use crate::stops::types::StopAnswer;
 use instrumentation::{Instruments, MeasurementCount};
-use ryo_table::{CellWord, Count, RowCount, StoredRead as _, Tables};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::types::{CellWord, Count, RowCount},
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 use std::sync::Arc;
 
 /// Look up the bound node metadata for `node`.
@@ -303,9 +307,10 @@ macro_rules! evaluate_demanded {
                             source,
                             &frame_slots[0],
                         );
-                        let rows_filled = filled
-                            .as_ref()
-                            .map_or(RowCount::from(0), ryo_table::StoredRead::rows);
+                        let rows_filled = filled.as_ref().map_or(
+                            RowCount::from(0),
+                            ryo_table::stored_read::interface::StoredReadServicePort::rows,
+                        );
                         instruments_of($self).leave(fill, &rows_out_count(rows_filled));
                         filled?
                     }

@@ -1,7 +1,10 @@
 //! Physical join keys and the positions they order.
 use crate::operands::types::AsOfBound;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::{CellWord, ColumnName, RowNumber, Shape};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellWord, ColumnName, RowNumber},
+};
 
 /// A word of the pinned as-of key hashing algorithm.
 #[derive(Clone, Copy)]

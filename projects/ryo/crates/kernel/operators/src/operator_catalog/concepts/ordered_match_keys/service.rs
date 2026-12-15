@@ -5,7 +5,10 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
 };
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::{CellKind, CellWord, ColumnRead, RowNumber};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    table::types::{CellKind, CellWord, RowNumber},
+};
 use std::cmp::Ordering;
 
 /// Borrow the semantic value of an already validated cell.

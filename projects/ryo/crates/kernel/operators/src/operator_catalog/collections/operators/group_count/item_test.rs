@@ -93,8 +93,8 @@ fn operator_contract() {
         crate::OperatorName::GroupCount,
         &[0],
         crate::cases::projected(&[
-            ("key", ryo_table::CellKind::Number),
-            ("count", ryo_table::CellKind::Number),
+            ("key", ryo_table::table::types::CellKind::Number),
+            ("count", ryo_table::table::types::CellKind::Number),
         ]),
         crate::cases::Recipe::Read,
     );

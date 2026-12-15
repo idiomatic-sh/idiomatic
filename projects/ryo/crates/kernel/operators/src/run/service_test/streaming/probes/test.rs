@@ -6,13 +6,20 @@ use crate::test_tables::TestTable;
 use crate::test_worker as builder;
 use crate::{NodeRows, NodeTable, OperatorCall, PlanInput};
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 pub(in crate::run::service_test::streaming) fn anti_fixture(
     right: &OperatorCall,
     right_inputs: &[PlanInput<'_>],
     left_rows: &[&[u64]],
-) -> builder::Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
+) -> builder::Work<
+    Off,
+    impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
+    impl ryo_symbols::intern::interface::InternServicePort + use<>,
+> {
     let schema = Shape::from(vec![
         ShapeColumn {
             name: String::from("key").into(),
@@ -44,6 +51,7 @@ pub(in crate::run::service_test::streaming) fn anti_fixture(
         right_on: names(),
     });
     builder::restore_graph(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (right, right_inputs),
@@ -74,7 +82,7 @@ fn keyed_antijoin_does_not_make_its_right_whole() {
         ),
     ] {
         use crate::PlanInputs as _;
-        use ryo_table::Tables as _;
+        use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
         let mut work = anti_fixture(
             &all_selected(),
             &[PlanInput::Relation(1.into())],
@@ -288,6 +296,7 @@ fn one_large_match() {
         (extend(vec![("one", number(1))]), vec![node(1)]),
     ];
     let mut worker = file(
+        builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &calls,
         &["x", "y"],
@@ -379,6 +388,7 @@ fn ordered_refusals() {
             })
         };
         let mut work = file(
+            builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &calls,
             columns,
@@ -399,6 +409,7 @@ fn ordered_refusals() {
         if span_fault {
             crate::cases::check(SOURCE, label, &OperatorFault::InvalidSpan, &refusal);
             let mut fixed = file(
+                builder::empty_tree(),
                 ryo_symbols::factory::new(Off),
                 &calls,
                 columns,

@@ -10,7 +10,10 @@ use crate::{
     test_worker,
 };
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 fn shape(fields: &[(&str, CellKind)]) -> Shape {
     fields
@@ -41,10 +44,13 @@ fn elements() -> PlanInput<'static> {
     })
 }
 fn open(
-    work: &mut test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+    work: &mut test_worker::Work<
+        Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
 ) -> [u32; 4] {
-    let (tree, ids) = hierarchy();
-    work.input.tree = tree;
+    let ids = hierarchy(&mut work.input.tree);
     work.input.extent = crate::NativeExtent::Whole;
     work.input.grammar_kinds = TestTable::vocabulary([0.into(); 4]);
     work.input.text_policy = vec![
@@ -97,6 +103,7 @@ fn span_join_succeeds() -> Result<(), OperatorFault> {
         );
         let call = OperatorCall::Select(select);
         let mut work = test_worker::restore_graph(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &[(&call, &[PlanInput::Relation(0.into()), elements()])],
             &[driver.clone(), element_shape()],
@@ -123,9 +130,7 @@ fn span_join_succeeds() -> Result<(), OperatorFault> {
             return Err(OperatorFault::NotRun);
         };
         assert_eq!(*input.reads.borrow(), [0]);
-        let kinds = ryo_table::table::service::columns(crate::prepare::service::shape(
-            &work.plan, work.node,
-        ));
+        let kinds = crate::prepare::service::shape(&work.plan, work.node).as_ref();
         assert_eq!(kinds.len(), 1);
         assert_eq!(kinds[0].kind, CellKind::Node);
         let expected = [2_usize, 3, 0].map(|at| vec![u64::from(ids[at])]).to_vec();
@@ -170,6 +175,7 @@ fn tree_join_succeeds() -> Result<(), OperatorFault> {
             &[("id", tree_side, "id"), ("text", tree_side, "text")],
         );
         let mut work = test_worker::restore_graph(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &[(&tokens, &[elements()]), (&joined, &[left, right])],
             &[element_shape(), element_shape()],

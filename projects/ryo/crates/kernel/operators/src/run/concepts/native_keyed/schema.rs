@@ -1,5 +1,7 @@
 //! Observed native select inputs.
-use ryo_table::{ColumnNumber, Tables};
+use ryo_table::{
+    table::schema::ColumnNumber, worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// Bucket-scanned reader paired with the logical column already filtered by the tree bucket index.
 pub(crate) struct BucketedReader<'t, S: Tables + 't> {

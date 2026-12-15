@@ -8,8 +8,8 @@ use super::service::{
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::test_tables::Store;
-use ryo_table::Position;
-use ryo_tree::Presence;
+use ryo_table::table::types::Position;
+use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
@@ -40,11 +40,12 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
     };
     use crate::{NodeTable, OperatorFault, TextCarriage};
-    use ryo_tree::TreeWrite as _;
+    use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
     let kit = instrumentation::recording::Recorder::default();
     let owner =
         crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
     let mut work = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &[(
             &crate::OperatorCall::Base(0.into()),
@@ -59,11 +60,11 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
     work.input.text_policy = vec![TextCarriage::Omitted, TextCarriage::Carries];
     work.context.bytes.clear();
     {
-        let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 2.into());
+        let writer = work.input.tree.writer(2.into());
         writer.enter_node(0.into(), 0.into(), 0.into());
         writer.token(1.into(), 0.into(), 0.into(), 1.into());
         writer.leave_node(1.into());
-        let _root = ryo_tree::tree_write::service::finished(&mut writer);
+        let _root = writer.finished();
     }
     let scratch = work.worker.as_mut().prefix_mut();
     scratch.hit_positions.push(1.into());
@@ -73,7 +74,7 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         hit_end: PrefixHitOffset(1),
         ..Default::default()
     });
-    let attempt = |state: &mut crate::test_worker::Work<instrumentation::Off, _>| {
+    let attempt = |state: &mut crate::test_worker::Work<instrumentation::Off, _, _>| {
         owner.try_materialize(
             &state.plan,
             state.node,
@@ -117,3 +118,5 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         assert_eq!(point.outcomes[name], 1);
     }
 }
+
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;

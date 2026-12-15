@@ -7,7 +7,10 @@ use crate::{
     test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ColumnName, ShapeColumn},
+};
 
 const ORIGINAL: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/graphs/test.rs";
@@ -47,7 +50,11 @@ fn table(shape: &Shape, edges: &[[u64; 3]]) -> TestTable {
     )
 }
 fn output(
-    work: &mut test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+    work: &mut test_worker::Work<
+        Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     match test_worker::execute(work)? {
         NodeTable::Materialized(table) => Ok(table.rows_as_words()),
@@ -62,6 +69,7 @@ pub(in crate::run::service_test) fn complete(
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     let schema = shape();
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &closure(partitioned),
         [PlanInput::Relation(0.into())],
@@ -141,11 +149,16 @@ pub(in crate::run::service_test) fn joined(
     residual: bool,
     protect: bool,
 ) -> Result<
-    test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>>,
+    test_worker::Work<
+        Off,
+        impl ryo_tree::tree_read::interface::TreeReadServicePort + use<>,
+        impl ryo_symbols::intern::interface::InternServicePort + use<>,
+    >,
     OperatorFault,
 > {
     let schema = shape();
     let mut work = test_worker::restore_graph(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&closure(false), &[PlanInput::Relation(1.into())]),
@@ -308,6 +321,7 @@ fn check_graph_fault_order() -> Result<(), OperatorFault> {
     let closed = closure(false);
     let select = join("node", false);
     let mut work = test_worker::using_dictionary(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &[
             (&driver_filter, &[PlanInput::Relation(0.into())]),
@@ -357,6 +371,7 @@ fn empty_ordinary_join_skips_its_refusing_partner() -> Result<(), OperatorFault>
     let shape = shape();
     for seeds in [Vec::new(), vec![[1, 2, 0]]] {
         let mut run = test_worker::restore(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(Off),
             &join("parent", false),
             [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],

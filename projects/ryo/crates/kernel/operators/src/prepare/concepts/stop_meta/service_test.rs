@@ -4,7 +4,7 @@ use super::interface::StopMetadata as _;
 use super::service::has_stop_flag;
 use crate::prepare::constants::{STOP_FLAG_FILE, STOP_FLAG_KIND};
 use crate::prepare::types::{PreparedProgram, StopFlags};
-use ryo_tree::Presence;
+use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn has_stop_flag_checks_bitmask_membership_and_handles_empty_graph() {

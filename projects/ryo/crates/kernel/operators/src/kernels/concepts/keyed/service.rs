@@ -20,7 +20,11 @@ use crate::run::concepts::writers::service::{
 use crate::run::types::{FileBuffers, NodeRows, RunPhase, WriterSlot};
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::SourceOrdinal;
-use ryo_table::{ColumnNumber, StoredRead as _, TableRead, Tables};
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _, table::schema::ColumnNumber,
+    table_read::interface::TableReadServicePort as TableRead,
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
 
 /// Resolve a key column through supported producer shapes.
 fn form<'a>(
@@ -300,7 +304,7 @@ where
 pub(crate) fn pair_equijoin_columns(
     selection: &select::types::Selection,
     partner: SourceOrdinal,
-    source_shapes: &[ryo_table::Shape],
+    source_shapes: &[ryo_table::table::schema::Shape],
 ) -> Option<PairEquijoinColumns> {
     let select::types::Candidates::Pair { left, right } = selection.candidates else {
         return None;
@@ -313,18 +317,20 @@ pub(crate) fn pair_equijoin_columns(
     let kept_kind = source_shapes
         .get(kept_ord)
         .and_then(|shape| {
-            ryo_table::table::service::columns(shape)
+            shape
+                .as_ref()
                 .get(usize::try_from(u32::from(kept_col)).unwrap_or(usize::MAX))
         })
         .map(|col| col.kind)?;
     let partner_kind = source_shapes
         .get(usize::from(partner))
         .and_then(|shape| {
-            ryo_table::table::service::columns(shape)
+            shape
+                .as_ref()
                 .get(usize::try_from(u32::from(partner_col)).unwrap_or(usize::MAX))
         })
         .map(|col| col.kind)?;
-    if kept_kind != partner_kind || kept_kind == ryo_table::CellKind::File {
+    if kept_kind != partner_kind || kept_kind == ryo_table::table::types::CellKind::File {
         return None;
     }
     Some(PairEquijoinColumns {
@@ -340,7 +346,7 @@ pub(crate) fn pair_probe_target<'a, S>(
     phase: &RunPhase<'_>,
     target_id: PlanNodeId,
     target_col: ColumnNumber,
-    driver_rows: ryo_table::RowCount,
+    driver_rows: ryo_table::table::types::RowCount,
 ) -> Result<Option<PairTarget<'a>>, OperatorFault>
 where
     S: Tables,
@@ -403,7 +409,7 @@ fn probe_decision<S>(
     phase: &RunPhase<'_>,
     target_id: PlanNodeId,
     target_col: ColumnNumber,
-    driver_rows: ryo_table::RowCount,
+    driver_rows: ryo_table::table::types::RowCount,
 ) -> Result<ProbeEligibility, OperatorFault>
 where
     S: Tables,
@@ -453,12 +459,12 @@ where
 pub(crate) fn empty_table_of<S>(
     buffers: &mut FileBuffers<S>,
     id: PlanNodeId,
-    shape: &ryo_table::Shape,
+    shape: &ryo_table::table::schema::Shape,
 ) -> Result<S::Table, OperatorFault>
 where
     S: Tables,
 {
-    use ryo_table::TableWrite as _;
+    use ryo_table::table_write::interface::TableWriteServicePort as _;
     Ok(temporary_writer(buffers, WriterSlot::Output(id), shape, 0.into())?.finish())
 }
 
@@ -489,7 +495,7 @@ impl<Owner: OperationInstruments> KeyedKernels for Owner {
         phase: &RunPhase<'_>,
         target_id: PlanNodeId,
         target_col: ColumnNumber,
-        driver_rows: ryo_table::RowCount,
+        driver_rows: ryo_table::table::types::RowCount,
     ) -> Result<ProbeEligibility, OperatorFault>
     where
         S: Tables,

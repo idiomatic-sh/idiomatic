@@ -2,7 +2,13 @@
 use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::test_tables::{TestTable, TestWriter};
-use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+};
 
 /// Build the input schema in the order used by the source control.
 fn shape() -> Shape {
@@ -148,6 +154,7 @@ fn cycles_succeeds() {
     for &(name, edges, expected) in examples {
         let shape = shape();
         let mut work = restore(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(instrumentation::Off),
             &crate::OperatorCall::Cycles(arguments()),
             [crate::PlanInput::Hosted(0.into())],
@@ -175,6 +182,7 @@ fn cycles_succeeds() {
 fn cycles_refuses() {
     use crate::test_worker::{execute, restore};
     let mut work = restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(instrumentation::Off),
         &crate::OperatorCall::Cycles(arguments()),
         [crate::PlanInput::Relation(0.into())],
@@ -200,7 +208,8 @@ fn domain_cycles_service_test_succeeds() {
     let result = super::factory::new(&args)
         .shape(&[&input])
         .expect("named endpoints");
-    let names = ryo_table::table::service::columns(&result)
+    let names = result
+        .as_ref()
         .iter()
         .map(|column| column.name.as_ref())
         .collect::<Vec<_>>();

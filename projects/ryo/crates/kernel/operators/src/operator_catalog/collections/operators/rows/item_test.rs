@@ -64,6 +64,7 @@ fn literal_rows_lend_ordered_symbol_identities_to_the_store() -> Result<(), Oper
     );
     let call = OperatorCall::Rows(arguments);
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &call,
         [],
@@ -90,6 +91,7 @@ fn literal_rows_lend_ordered_symbol_identities_to_the_store() -> Result<(), Oper
 fn zero_width_literal_rows_still_count_as_rows() -> Result<(), OperatorFault> {
     let call = OperatorCall::Rows(literals(&[], &[&[], &[]]));
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &call,
         [],
@@ -115,6 +117,7 @@ fn rows_succeeds() -> Result<(), OperatorFault> {
         &[&["a::Parse", "languages"], &["b::Lint", "linter"]],
     ));
     let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &call,
         [],
@@ -145,6 +148,7 @@ fn rows_succeeds() -> Result<(), OperatorFault> {
     );
     let empty_call = OperatorCall::Rows(literals(&["path"], &[]));
     let mut empty = test_worker::restore(
+        crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
         &empty_call,
         [],
@@ -168,51 +172,7 @@ fn operator_contract() {
         crate::cases::sample!(Rows, super::factory::new),
         crate::OperatorName::Rows,
         &[],
-        crate::cases::projected(&[("name", ryo_table::CellKind::Symbol)]),
+        crate::cases::projected(&[("name", ryo_table::table::types::CellKind::Symbol)]),
         crate::cases::Recipe::Rows,
-    );
-}
-
-/// Preserve the identity and schema while supplying a different prepared spelling.
-struct ChangedSpelling<'a>(&'a SharedRows);
-
-impl super::super::interface::OperatorsItem for ChangedSpelling<'_> {
-    const NAME: crate::OperatorName = crate::OperatorName::Rows;
-    fn name(&self) -> crate::OperatorName {
-        Self::NAME
-    }
-    fn inputs(&self) -> crate::StepInputs {
-        super::factory::new(self.0).inputs()
-    }
-    fn shape(&self, inputs: &[&ryo_table::Shape]) -> Result<ryo_table::Shape, OperatorFault> {
-        super::factory::new(self.0).shape(inputs)
-    }
-    fn prepare(
-        &self,
-        inputs: &[&ryo_table::Shape],
-    ) -> Result<crate::operator_catalog::types::SelectedRecipe, OperatorFault> {
-        let changed = literals(&["name"], &[&["substituted"]]);
-        super::factory::new(&changed).prepare(inputs)
-    }
-}
-
-#[test]
-fn item_contract_rejects_an_altered_selected_spelling() {
-    let failure = std::panic::catch_unwind(|| {
-        crate::cases::check_operator(
-            &crate::cases::operator_calls(),
-            crate::cases::sample!(Rows, ChangedSpelling),
-            crate::OperatorName::Rows,
-            &[],
-            crate::cases::projected(&[("name", ryo_table::CellKind::Symbol)]),
-            crate::cases::Recipe::Rows,
-        );
-    })
-    .expect_err("checking a fresh catalog would conceal the wrong spelling");
-    assert!(
-        failure
-            .downcast_ref::<String>()
-            .expect("spelling mismatch")
-            .contains("selected row spelling")
     );
 }

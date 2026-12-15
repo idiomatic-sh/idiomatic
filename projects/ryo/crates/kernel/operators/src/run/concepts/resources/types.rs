@@ -47,7 +47,7 @@ impl<'a> From<OpenFileBytes<'a>> for &'a [u8] {
 #[derive(Debug)]
 pub struct RenderRequest<'a> {
     /// Element position in the current tree.
-    pub node: ryo_table::Position,
+    pub node: ryo_table::table::types::Position,
     /// Syntax rendering context.
     pub context: &'a RenderContext,
 }

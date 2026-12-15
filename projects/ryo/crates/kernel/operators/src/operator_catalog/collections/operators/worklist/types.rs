@@ -1,7 +1,10 @@
 //! Scratch storage for a single worker's worklist.
 use crate::operator_catalog::concepts::worklist_lattice::schema::Lattice;
 use crate::operator_catalog::concepts::worklist_traversal::schema::Traversal;
-use ryo_table::{CellKind, ColumnNumber, RowNumber};
+use ryo_table::table::{
+    schema::ColumnNumber,
+    types::{CellKind, RowNumber},
+};
 
 /// State retained by one worker between graph runs, including its validated transition index.
 #[derive(Default, Debug)]

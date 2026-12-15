@@ -12,7 +12,7 @@ fn inputs(arguments: &GroupOrderArguments) -> StepInputs {
 use crate::operator_catalog::concepts::columns::service::first;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::Groups;
-use ryo_table::Shape;
+use ryo_table::table::schema::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(_: &GroupOrderArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(first(shapes)?.clone())
@@ -27,7 +27,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     /// Retain every row tied for the minimum signed order in its group.
     fn group_min(
         &self,
-        source: &impl ryo_table::TableColumns,
+        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         arguments: &GroupOrderArguments,
         file_domain: crate::operands::types::FileDomain,
@@ -49,7 +49,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     /// Retain all rows tied for the group's extreme signed order value, in encounter order.
     fn extreme(
         &self,
-        source: &impl ryo_table::TableColumns,
+        source: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
         arguments: &GroupOrderArguments,
         order_by: SortDirection,
@@ -59,10 +59,12 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         use crate::operator_catalog::concepts::columns::service::{
             cursors, ordinal, ordinals, row_numbers,
         };
-        use ryo_table::{CellKind, ColumnRead as _};
+        use ryo_table::{
+            column_read::interface::ColumnReadServicePort as _, table::types::CellKind,
+        };
         let key_ords = ordinals(shape, &arguments.keys)?;
-        let shape_cols = ryo_table::table::service::columns(shape);
-        let non_file: Vec<ryo_table::ColumnNumber> = if file_domain
+        let shape_cols = shape.as_ref();
+        let non_file: Vec<ryo_table::table::schema::ColumnNumber> = if file_domain
             == crate::operands::types::FileDomain::SingleFileClean
             && key_ords.len() >= 2
         {
@@ -87,7 +89,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         let columns = (0..usize::from(source.width()))
             .map(|n| {
                 u32::try_from(n)
-                    .map(ryo_table::ColumnNumber::from)
+                    .map(ryo_table::table::schema::ColumnNumber::from)
                     .map_err(|_overflow| OperatorFault::ShapeMismatch)
             })
             .collect::<Result<Vec<_>, _>>()?;

@@ -6,7 +6,10 @@ use crate::{
 };
 use crate::{test_tables::TestTable, test_worker};
 use instrumentation::Off;
-use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_table::table::{
+    schema::Shape,
+    types::{CellKind, ShapeColumn},
+};
 
 const ORIGIN: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/axis_tree/test.rs";
@@ -30,7 +33,8 @@ fn file_axis(
             })
             .to_vec(),
     );
-    let (tree, ids) = hierarchy();
+    let mut tree = crate::builder::empty_tree();
+    let ids = hierarchy(&mut tree);
     let from = TestTable::from_rows(&id, &[&[u64::from(ids[start])]]);
     let domain = admitted
         .iter()
@@ -69,6 +73,7 @@ fn file_axis(
         steps.push((&projection, input.as_slice()));
     }
     let mut job = test_worker::restore_graph(
+        tree,
         ryo_symbols::factory::new(Off),
         &steps,
         &[id.clone(), edges, id],
@@ -78,7 +83,7 @@ fn file_axis(
     .expect("valid file traversal");
     job.input.hosted = vec![from.clone(), from, domain];
     job.context.bytes = b"abcd".to_vec();
-    job.input.tree = tree;
+
     job.input.extent = NativeExtent::Whole;
     let out = test_worker::execute(&mut job).expect("valid file traversal");
     (out, ids)
@@ -248,7 +253,8 @@ fn the_selected_element_domain_controls_the_native_walk() {
     let (starts, edges, elements) = walk_shapes();
     let mut outcomes = Vec::new();
     for filter in [true, false] {
-        let (tree, ids) = hierarchy();
+        let mut tree = crate::builder::empty_tree();
+        let ids = hierarchy(&mut tree);
         let selected = domain_select(filter);
         let axis = OperatorCall::Axis(AxisArguments {
             from: 0.into(),
@@ -267,6 +273,7 @@ fn the_selected_element_domain_controls_the_native_walk() {
             })
         };
         let mut work = test_worker::restore_graph(
+            tree,
             ryo_symbols::factory::new(Off),
             &[
                 (
@@ -297,7 +304,7 @@ fn the_selected_element_domain_controls_the_native_walk() {
         .expect("valid filtered tree walk");
         work.input.hosted = vec![TestTable::from_rows(&starts, &[&[u64::from(ids[0])]])];
         work.context.bytes = b"abcd".to_vec();
-        work.input.tree = tree;
+
         work.input.extent = NativeExtent::Whole;
         work.input.grammar_kinds = TestTable::vocabulary([0.into(); 4]);
         work.input.text_policy = vec![

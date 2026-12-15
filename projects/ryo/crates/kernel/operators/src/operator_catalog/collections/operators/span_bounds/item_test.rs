@@ -1,11 +1,17 @@
 //! Original named span contracts, executed through the destination’s column writer.
 use crate::OperatorFault;
 use crate::test_tables::{TestTable, TestWriter};
-use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
+use ryo_table::{
+    table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    },
+    table_write::interface::TableWriteServicePort as _,
+};
 const ORIGIN: &str = "crates/ryo/crates/operators/src/domain/span_bounds/service_test.rs";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cell {
-    /// A stretch of a file, in bytes, as the engine holds it: `NO_SPAN` when the parser gave none.
+    /// A stretch of a file, in bytes, as the engine holds it: `ryo_table::table::types::ByteSpan::NO_SPAN` when the parser gave none.
     Span(u32, u32),
     /// A whole number.
     Number(u64),
@@ -142,6 +148,7 @@ fn physical_text_map_dispatch() {
     for (label, point, call, row) in calls {
         let recorder = instrumentation::recording::Recorder::default();
         let mut worker = crate::test_worker::restore(
+            crate::builder::empty_tree(),
             ryo_symbols::factory::new(instrumentation::Off),
             &call,
             [PlanInput::Relation(0.into())],

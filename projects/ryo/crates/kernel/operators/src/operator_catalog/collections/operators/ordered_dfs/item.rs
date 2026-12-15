@@ -11,7 +11,7 @@ fn inputs(arguments: &OrderedDfsArguments) -> StepInputs {
 
 use crate::operator_catalog::concepts::columns::service::{field, named, pick};
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::{CellKind, Shape};
+use ryo_table::table::{schema::Shape, types::CellKind};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &OrderedDfsArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let [roots, edges] = shapes else {
@@ -27,7 +27,15 @@ fn shape(arguments: &OrderedDfsArguments, shapes: &[&Shape]) -> Result<Shape, Op
 }
 
 use super::types::{EdgeRange, EdgeRun, VertexHash};
-use ryo_table::{CellWord, ColumnNumber, ColumnRead, RowNumber, TableColumns, TableWrite};
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort as ColumnRead,
+    table::{
+        schema::ColumnNumber,
+        types::{CellWord, RowNumber},
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+    table_write::interface::TableWriteServicePort as TableWrite,
+};
 use std::hash::Hasher as _;
 
 use super::types::Walk;
@@ -82,14 +90,14 @@ fn edge_range(
     groups: &hashbrown::HashTable<EdgeRun>,
     ordered: &[RowNumber],
     hash: VertexHash,
-    accepts: impl Fn(RowNumber) -> ryo_table::RowHit,
+    accepts: impl Fn(RowNumber) -> ryo_table::table::types::RowHit,
 ) -> EdgeRange {
     groups
         .find(hash.0, |group| {
             group.hash == hash
                 && ordered
                     .get(group.rows.0.start)
-                    .is_some_and(|&first| accepts(first) == ryo_table::RowHit::Hit)
+                    .is_some_and(|&first| accepts(first) == ryo_table::table::types::RowHit::Hit)
         })
         .map_or_else(EdgeRange::default, |group| group.rows.clone())
 }
@@ -98,7 +106,7 @@ fn edge_range(
 fn sort_edges(
     ordered: &mut Vec<RowNumber>,
     outgoing: &mut hashbrown::HashTable<EdgeRun>,
-    count: ryo_table::RowCount,
+    count: ryo_table::table::types::RowCount,
     partitions: &[impl ColumnRead],
     source: &impl ColumnRead,
     rank: &impl ColumnRead,
@@ -158,16 +166,16 @@ fn matches_source(
     root_columns: &[impl ColumnRead],
     root: RowNumber,
     source: std::cmp::Ordering,
-) -> ryo_table::RowHit {
+) -> ryo_table::table::types::RowHit {
     if source.is_eq()
         && edge_columns
             .iter()
             .zip(root_columns)
             .all(|(&edge_col, &root_col)| edge_col.at(first) == root_col.at(root))
     {
-        ryo_table::RowHit::Hit
+        ryo_table::table::types::RowHit::Hit
     } else {
-        ryo_table::RowHit::Miss
+        ryo_table::table::types::RowHit::Miss
     }
 }
 

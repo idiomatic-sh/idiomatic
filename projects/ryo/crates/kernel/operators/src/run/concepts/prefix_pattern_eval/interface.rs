@@ -2,8 +2,8 @@
 use crate::prepare::concepts::prefix::types::{PrefixMatcherId, SyntaxPrefixProgram};
 use crate::run::concepts::prefix::types::PrefixScratch;
 use crate::run::types::PrefixPassInput;
-use ryo_table::{Count, Position};
-use ryo_tree::{Presence, TreeRead};
+use ryo_table::table::types::{Count, Position};
+use ryo_tree::tree_read::{interface::TreeReadServicePort as TreeRead, types::Presence};
 
 /// Evaluate a deferred matcher in the current file.
 pub(crate) trait PatternEvaluation {
