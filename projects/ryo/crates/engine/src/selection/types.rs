@@ -19,7 +19,7 @@ where
 {
     /// Two-pass file screening driver.
     pub pass: Pass,
-    /// Selected completeness policy owning the runner and operator catalog.
+    /// Runner, operator catalog and absence classifier selected for this scan.
     pub completeness: CompletenessParts<E::Run, Policy, E::Operators>,
     /// Table store factory.
     pub stores: E::Stores,

@@ -20,10 +20,13 @@
 //! select `.cross_file()`. This replaces `ProjectPopulationFactory` and its
 //! implicit builder selection.
 //!
-//! Pass the worker kit in `CompletenessInputs` to `factory::new` and select `.completeness()`
-//! instead of constructing `CompletenessService`. Pair that classifier or
-//! another `CompletenessServicePort` with the chosen runner and catalog in `CompletenessParts`
-//! for both `ScanParts` and `CrossFileParts`.
+//! To migrate from `CompletenessService`, supply the worker kit in
+//! `ryo_engine::completeness::types::CompletenessInputs` to `factory::new` and select
+//! `.completeness()`. Move `run` and `operators` into `ryo_engine::CompletenessParts`
+//! as `runner` and `operators`. Its `classifier` accepts the selected service or any
+//! `CompletenessServicePort`. The catalog resolves operator names before classification.
+//! The third parameter in `ScanParts::<E, _, _>` and `CrossFileParts::<E, _, _>`
+//! is the classifier type.
 //!
 //! Pattern memoization, witness compilation and root finalization consume private
 //! engine state. Their contracts are selectable inside the engine at its composition

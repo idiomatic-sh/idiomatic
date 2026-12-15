@@ -2,9 +2,9 @@
 use crate::{corpus, programs};
 use ryo_engine::completeness::types::CompletenessInputs;
 use ryo_engine::selection::interface::SelectionServicePort as _;
-use ryo_operators::OperatorName;
 use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_operators::completeness::types::AbsenceSensitivity;
+use ryo_operators::{OperatorCatalog, OperatorCatalogService, OperatorItems, OperatorName};
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
@@ -13,16 +13,24 @@ use ryo_replay::{
 pub(crate) struct CompletenessReplay;
 
 impl CompletenessReplay {
-    /// Select the actual production recorder before preparing the plan.
-    pub(crate) fn bind(kit: &RecordingKit) -> impl CompletenessServicePort + use<> {
+    /// Bind the worker catalog and record only classification at the selected point.
+    pub(crate) fn bind(
+        kit: &RecordingKit,
+    ) -> (
+        impl CompletenessServicePort + use<>,
+        impl OperatorCatalog + use<>,
+    ) {
         let instruments = kit.at_point("engine.completeness.sensitivity_of");
-        ryo_engine::factory::new(CompletenessInputs { instruments }).completeness()
+        let policy = ryo_engine::factory::new(CompletenessInputs { instruments }).completeness();
+        let operators = OperatorCatalogService::new(OperatorItems::all(), kit.clone());
+        (policy, operators)
     }
 }
 
-impl<P> ReplayCase<RecordingKit, P> for CompletenessReplay
+impl<P, O> ReplayCase<RecordingKit, (P, O)> for CompletenessReplay
 where
     P: CompletenessServicePort + 'static,
+    O: OperatorCatalog + 'static,
 {
     const OPERATION: OperationId = OperationId::new("engine.completeness.sensitivity_of");
     type Prepared = (P, OperatorName);
@@ -34,12 +42,16 @@ where
 
     fn prepare(
         capture: &Capture,
-        policy: P,
+        (policy, operators): (P, O),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        corpus::check_ops(capture, <Self as ReplayCase<RecordingKit, P>>::OPERATION, 1)?;
+        corpus::check_ops(
+            capture,
+            <Self as ReplayCase<RecordingKit, (P, O)>>::OPERATION,
+            1,
+        )?;
         let fixture = corpus::decode_capture(capture)?;
         let programs = programs::build_engine_programs(&fixture.present_word);
-        let name = super::cross_file::closed_emit(&programs)?;
+        let name = super::cross_file::closed_emit(&programs, &operators)?;
         // The captured rule joins positive evidence only, so missing inputs cannot remove answers.
         Ok(Preparation {
             prepared: (policy, name),

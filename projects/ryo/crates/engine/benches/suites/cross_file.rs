@@ -28,7 +28,7 @@ use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_operators::completeness::types::AbsenceSensitivity;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCall, OperatorCatalogService, OperatorItems,
+    CompareService, KernelsService, OperatorCatalog, OperatorCatalogService, OperatorItems,
     OperatorName, PlanNodeId, RuleOrdinal, RunService, StopsService,
 };
 use ryo_plan::lower::types::BindingSlice;
@@ -267,15 +267,19 @@ fn verify_join<const REQUESTS: usize>(
 }
 
 /// Identify the captured join step for the coordinator preflight and the classifier replay.
-pub(super) fn closed_emit(programs: &Programs) -> Result<OperatorName, ReplayError> {
+pub(super) fn closed_emit(
+    programs: &Programs,
+    operators: &impl OperatorCatalog,
+) -> Result<OperatorName, ReplayError> {
     let rule = RuleOrdinal::from(2);
     let plan = ryo_programs::program_plan(programs, rule);
     let step = ryo_programs::program_emit(programs, rule).step;
     let index = u32::try_from(usize::from(step))
         .map_err(|error| ReplayError::new(format!("closed emit step overflow: {error}")))?;
     let call = ryo_operators::prepare::service::call(plan, PlanNodeId::from(index));
-    if matches!(call, OperatorCall::Select(_)) {
-        Ok(OperatorName::Select)
+    let name = operators.name(call);
+    if name == OperatorName::Select {
+        Ok(name)
     } else {
         Err(ReplayError::new(
             "expected a two-source select in the closed rule",
@@ -286,9 +290,8 @@ pub(super) fn closed_emit(programs: &Programs) -> Result<OperatorName, ReplayErr
 /// The fixture joins positive evidence. No missing input may turn it into a negative test.
 fn check_completeness(
     policy: &impl CompletenessServicePort,
-    programs: &Programs,
+    name: OperatorName,
 ) -> Result<(), ReplayError> {
-    let name = closed_emit(programs)?;
     if policy.sensitivity_of(name) != AbsenceSensitivity::Monotonic {
         return Err(ReplayError::new(
             "the closed join must use a monotonic two-source select",
@@ -465,13 +468,14 @@ where
             instruments: kit.clone(),
         })
         .completeness();
-        check_completeness(&classifier, &programs)?;
+        let operators = OperatorCatalogService::new(OperatorItems::all(), Off);
+        check_completeness(&classifier, closed_emit(&programs, &operators)?)?;
         CrossFileParts::<BenchCrossFileEnv<I, D, O, T, Prefix, B>, _, _> {
             population,
             trees: trees.clone(),
             completeness: CompletenessParts {
                 runner: screening::build_run_service(unmeasured.clone(), prefix),
-                operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+                operators,
                 classifier,
             },
             locate: trees.locate(),
