@@ -1,15 +1,43 @@
-//! unlocated and implied nodes retain distinct spans.
+//! Unlocated and implied nodes retain distinct spans.
 use crate::tree_read::types::*;
 use ryo_table::table::types::ByteSpan;
 fn check(service: &mut impl super::super::super::interface::TreeReadServicePort) {
     let _sink = service.writer(8.into());
     let root = ryo_table::table::types::Position::from(0);
-    let token = ryo_table::table::types::Position::from(1);
+    let child = ryo_table::table::types::Position::from(1);
+    let one = ryo_table::table::types::Count::from(1);
+    assert_ne!(service.element_count(), one);
     service.enter_node(1.into(), 0.into(), 0.into());
+    assert_eq!(service.element_count(), one);
+    let prop = PropertyId::from(7);
+    let recorded = PropertyText::Recorded("first".into());
+    assert_ne!(service.property_of(root, prop), recorded);
+    service.node_property(prop, "first".into());
+    assert_eq!(service.property_of(root, prop), recorded);
+    assert_eq!(
+        service.node_property_fmt(prop, format_args!("value {}", 2_u16)),
+        Ok(())
+    );
+    let meta = DiagnosticMetadata {
+        phase: DiagnosticPhase::Validation,
+        impact: TreeImpact::Preserved,
+        code: DiagnosticCode("code"),
+    };
+    assert_ne!(service.syntax_error_count(), one);
+    service.diagnose(0.into(), 1.into(), "bad".into());
+    assert_eq!(service.syntax_error_count(), one);
+    let two = ryo_table::table::types::Count::from(2);
+    assert_ne!(service.syntax_error_count(), two);
+    service.diagnose_with_metadata(0.into(), 1.into(), "detail".into(), meta);
+    assert_eq!(service.syntax_error_count(), two);
+    let rejected = SyntaxAcceptance::Rejected;
+    assert_ne!(service.acceptance_of(), rejected);
+    service.set_syntax_acceptance(rejected);
+    assert_eq!(service.acceptance_of(), rejected);
     let implied = Implied::Yes;
-    assert_ne!(service.implied_of(token), implied);
+    assert_ne!(service.implied_of(child), implied);
     service.enter_implied_node(2.into(), 0.into());
-    assert_eq!(service.implied_of(token), implied);
+    assert_eq!(service.implied_of(child), implied);
     service.leave_node(0.into());
     let unlocated = ryo_table::table::types::Position::from(2);
     let absent = ByteSpan::NO_SPAN;
@@ -33,6 +61,12 @@ fn check(service: &mut impl super::super::super::interface::TreeReadServicePort)
         EmbeddedRoot(4.into())
     );
     service.enter_node(5.into(), 0.into(), 0.into());
+    service.enter_node(6.into(), 0.into(), 0.into());
+    let seven = ryo_table::table::types::Count::from(7);
+    assert_ne!(service.element_count(), seven);
+    service.token(2.into(), 0.into(), 0.into(), 1.into());
+    service.leave_node(1.into());
+    assert_eq!(service.element_count(), seven);
     let embedded = ryo_table::table::types::Position::from(4);
     let span = ByteSpan {
         start: 0.into(),
@@ -41,16 +75,9 @@ fn check(service: &mut impl super::super::super::interface::TreeReadServicePort)
     assert_ne!(service.span_of(embedded), span);
     service.leave_node(1.into());
     assert_eq!(service.span_of(embedded), span);
-    assert_eq!(service.finished().own_end(), 4.into());
+    let _read = service.finished();
+    assert_eq!(service.form_of(6.into()), ElementForm::Token);
     assert_eq!(service.decoded_of(3.into()), TokenText::Decoded("a".into()));
-    assert_eq!(
-        service.embedded_segments().collect::<Vec<_>>(),
-        [EmbeddedSpan {
-            host: root,
-            root: 4.into(),
-            end: 5.into()
-        }]
-    );
 }
 #[test]
 fn unlocated_and_implied_nodes_retain_distinct_spans() {

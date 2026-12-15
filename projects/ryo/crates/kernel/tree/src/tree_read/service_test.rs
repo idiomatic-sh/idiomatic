@@ -522,7 +522,6 @@ use crate::{
 
 mod events;
 mod reports;
-mod structure;
 fn check(service: &mut impl super::interface::TreeReadServicePort) {
     assert_eq!(
         service
@@ -534,17 +533,9 @@ fn check(service: &mut impl super::interface::TreeReadServicePort) {
     service.decoded_token(2.into(), 2.into(), 0.into(), 1.into(), "unfinished".into());
     assert_eq!(service.element_count(), 1.into());
     assert_eq!(service.writer(4.into()).element_count(), 0.into());
-    let one = ryo_table::table::types::Count::from(1);
-    assert_ne!(service.element_count(), one);
     service.enter_node(1.into(), FieldCode::NO_FIELD, 0.into());
-    assert_eq!(service.element_count(), one);
-    let two = ryo_table::table::types::Count::from(2);
-    assert_ne!(service.element_count(), two);
     service.token(2.into(), 3.into(), 0.into(), 1.into());
     service.leave_node(1.into());
-    assert_eq!(service.element_count(), two);
-    assert_eq!(service.form_of(1.into()), ElementForm::Token);
-    assert_eq!(service.kind_of(1.into()), 2.into());
     assert_eq!(service.take_fields(), [0, 3].map(FieldCode::from));
     let token = 1.into();
     let assigned = FieldCode::from(1);
@@ -553,6 +544,65 @@ fn check(service: &mut impl super::interface::TreeReadServicePort) {
     service.publish_fields(classified);
     assert_eq!(service.field_of(token), assigned);
     assert_eq!(service.finished().element_count(), 2.into());
+    let root = ryo_table::table::types::Position::from(0);
+    assert_eq!(
+        (service.kind_of(root), service.implied_of(root)),
+        (1.into(), Implied::No)
+    );
+    assert_eq!(service.kind_codes(), [1, 2].map(KindBits::from));
+    assert_eq!(
+        (service.node_count(), service.own_end()),
+        (1.into(), 2.into())
+    );
+    assert_eq!(
+        (service.subtree_end_of(root), service.form_of(token)),
+        (1.into(), ElementForm::Token)
+    );
+    assert_eq!(
+        (service.parent_of(token), service.ordinal_of(token)),
+        (0.into(), 0.into())
+    );
+    assert_eq!(
+        service.span_of(1.into()),
+        ByteSpan {
+            start: 0.into(),
+            end: 1.into()
+        }
+    );
+    let leaves = [token];
+    let nodes = [root];
+    assert_eq!(
+        (
+            service.ids_of_field(1.into()),
+            service.ids_of_kind(1.into())
+        ),
+        (leaves.as_slice(), nodes.as_slice())
+    );
+    assert_eq!(service.children_of(0.into()), [1.into()]);
+    assert_eq!(service.child_rows(0.into()).collect::<Vec<_>>(), [1.into()]);
+
+    assert_eq!(
+        service.starting_at(0.into()).collect::<Vec<_>>(),
+        [0.into(), 1.into()]
+    );
+    assert_eq!(
+        service.ending_at(1.into()).collect::<Vec<_>>(),
+        [0.into(), 1.into()]
+    );
+    assert_eq!(
+        service.kinds().collect::<Vec<_>>(),
+        [1, 2].map(KindBits::from)
+    );
+    let expected: KindsPresent = [1, 2].map(KindBits::from).into_iter().collect();
+    assert_eq!(service.kinds_present(), &expected);
+    assert_eq!(
+        (service.presence_of(3.into()), service.intersects(&expected)),
+        (Presence::Absent, Presence::Present)
+    );
+    assert_eq!(
+        (service.has_embedded_segments(), service.attached_roots()),
+        (Presence::Absent, [].as_slice())
+    );
     let empty = ryo_table::table::types::Count::from(0);
     assert_ne!(service.element_count(), empty);
     service.clear();

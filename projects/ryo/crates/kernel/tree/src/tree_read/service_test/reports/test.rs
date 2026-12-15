@@ -1,12 +1,8 @@
-//! properties and diagnostics retain their producer.
+//! Properties and diagnostics retain their producer.
 use crate::tree_read::types::*;
 
-fn check(
-    service: &mut (
-             impl crate::tree_events::interface::TreeEventsServicePort
-             + crate::tree_reports::interface::TreeReportsServicePort
-         ),
-) {
+fn check(service: &mut impl super::super::super::interface::TreeReadServicePort) {
+    let _sink = service.writer(8.into());
     let root = ryo_table::table::types::Position::from(0);
     let one = ryo_table::table::types::Count::from(1);
     service.enter_node(1.into(), 0.into(), 0.into());
@@ -39,6 +35,14 @@ fn check(
     assert_ne!(service.acceptance_of(), rejected);
     service.set_syntax_acceptance(rejected);
     assert_eq!(service.acceptance_of(), rejected);
+    service.decoded_token(2.into(), 0.into(), 0.into(), 1.into(), "x".into());
+    service.leave_node(1.into());
+    let _read = service.finished();
+    assert_eq!(service.decoded_of(1.into()), TokenText::Decoded("x".into()));
+    assert_eq!(
+        service.embedded_segments().collect::<Vec<_>>(),
+        Vec::<EmbeddedSpan>::new()
+    );
     assert_eq!(
         service.diagnostics().collect::<Vec<_>>(),
         [
