@@ -8,7 +8,7 @@ use super::concepts::compile::types::{
     CompileTarget, FactAvailability, ScopeTag, ScreenDomain, TargetOffer, WitnessProgram,
 };
 use super::concepts::cost::interface::CostServicePort;
-use super::concepts::exact::interface::ExactAnalysis;
+use super::concepts::exact::interface::ExactServicePort;
 use super::concepts::patterns::types::PatternText;
 use super::concepts::roots::service::{
     AdmittedBinding, ExactCertificates, collect_word_intern_bindings,
@@ -52,7 +52,7 @@ where
     C: ClausesServicePort,
     W: WitnessRunServicePort,
     M: CompareServicePort + Send + Sync + 'static,
-    A: ExactAnalysis + Send + Sync,
+    A: ExactServicePort + Send + Sync,
     R: Description + Send + Sync,
     I: Instruments,
 {
@@ -81,7 +81,7 @@ where
     C: ClausesServicePort,
     W: WitnessRunServicePort,
     M: CompareServicePort + Send + Sync + 'static,
-    A: ExactAnalysis + Send + Sync,
+    A: ExactServicePort + Send + Sync,
     R: Description + Send + Sync,
     I: Instruments,
     P: core::fmt::Debug,
@@ -110,7 +110,7 @@ where
     C: ClausesServicePort,
     W: WitnessRunServicePort,
     M: CompareServicePort + Send + Sync + 'static,
-    A: ExactAnalysis + Send + Sync,
+    A: ExactServicePort + Send + Sync,
     R: Description + Send + Sync,
     I: Instruments,
 {
@@ -235,7 +235,7 @@ where
     C: ClausesServicePort,
     W: WitnessRunServicePort,
     M: CompareServicePort + Send + Sync + 'static,
-    A: ExactAnalysis + Send + Sync,
+    A: ExactServicePort + Send + Sync,
     R: Description + Send + Sync,
     I: Instruments,
 {

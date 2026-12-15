@@ -1,0 +1,16 @@
+//! Bind the evidence required to certify a compiled witness.
+use super::interface::ExactServicePort;
+use crate::screen::concepts::column_mapping::interface::ColumnMappingServicePort;
+use crate::screen::concepts::rule_clauses::interface::RuleClausesServicePort;
+use instrumentation::Instruments;
+use ryo_operators::OperatorCatalog;
+use ryo_relations::catalog::interface::Catalog;
+
+/// Select the caller's catalogs for both column analysis and rule clauses.
+pub(crate) fn new(
+    catalog: impl Catalog + Send + Sync,
+    operators: impl OperatorCatalog + Send + Sync,
+    instruments: impl Instruments,
+) -> impl ExactServicePort + ColumnMappingServicePort + RuleClausesServicePort + Send + Sync {
+    super::service::ExactService::new(catalog, operators, instruments)
+}

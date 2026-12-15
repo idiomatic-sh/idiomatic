@@ -8,7 +8,7 @@ use super::types::{
 };
 use crate::screen::concepts::clause_algebra::interface::ClauseAlgebra as _;
 use crate::screen::concepts::compile::types::WitnessProgram;
-use crate::screen::concepts::exact::service::ExactService;
+use crate::screen::concepts::rule_clauses::interface::RuleClausesServicePort as _;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
@@ -316,20 +316,24 @@ fn prepare_chain(
 
 fn clause_count(calls: &[(&OperatorCall, &[usize])]) -> usize {
     let (plan, root, dict) = prepare_chain(calls);
-    let analyzer = ExactService::new(
+    let analyzer = crate::screen::concepts::exact::factory::new(
         CatalogService,
         ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         Off,
     );
     analyzer
-        .collect_word_clauses(
-            &plan,
+        .collect_rule_clauses(
+            crate::screen::concepts::compile::types::ClauseCollectionInput {
+                plan: &plan,
+                symbols: &dict,
+                offers: &FxHashMap::default(),
+                source_words: ryo_language::SourceWords::Undeclared,
+            },
             root,
-            &dict,
-            &FxHashMap::default(),
             &mut FxHashMap::default(),
             &mut FxHashSet::default(),
         )
+        .words
         .items
         .len()
 }

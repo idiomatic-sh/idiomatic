@@ -4,7 +4,7 @@ use crate::workers::Workers;
 use instrumentation::{Instruments, Off};
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    Availability, ExactService, Numbering, Offered, RelationOffer, ScreenLanguage, ScreenParts,
+    Availability, ExactServicePort, Numbering, Offered, RelationOffer, ScreenLanguage, ScreenParts,
     ScreenServicePort,
 };
 use ryo_language::{IdentifierTest, LanguageNumber, NameText, SourceWords, WordForm};
@@ -195,24 +195,23 @@ impl IdentifierTest for AllIdentifiers {
 static ALL_IDENTIFIERS: AllIdentifiers = AllIdentifiers;
 
 /// Select the catalog-backed policy for every screening workload.
-pub(crate) fn build_exact_service<I>(
-    kit: I,
-) -> ExactService<CatalogService, OperatorCatalogService<Off>, I>
+pub(crate) fn build_exact_service<I>(kit: I) -> impl ExactServicePort + Send + Sync
 where
     I: Instruments,
 {
-    ExactService::new(
-        CatalogService,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        kit,
-    )
+    ryo_engine::factory::new(ryo_engine::screen::types::ExactInputs {
+        catalog: CatalogService,
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        instruments: kit,
+    })
+    .exact()
 }
 
 /// Builds the production [`ScreenServicePort`] over measuring adapter `kit`.
 pub(crate) fn build_screen_service<I, D>(
     dictionaries: D,
     kit: I,
-    exact: ExactService<CatalogService, OperatorCatalogService<Off>, I>,
+    exact: impl ExactServicePort + Send + Sync,
 ) -> impl ScreenServicePort
 where
     D: Words<Instruments = I>,

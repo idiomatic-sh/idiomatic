@@ -16,11 +16,14 @@ use crate::screen::concepts::compact::interface::CompactServicePort;
 use crate::screen::concepts::cost::interface::CostServicePort;
 use crate::screen::interface::ScreenServicePort;
 use crate::screen::types::CostInputs;
+use crate::screen::types::ExactInputs;
 use crate::screen::types::ScreenParts;
 use crate::selection::types::WitnessRunInputs;
-use crate::{ClausesServicePort, ExactAnalysis, WitnessFamily, WitnessRunServicePort};
+use crate::{ClausesServicePort, ExactServicePort, WitnessFamily, WitnessRunServicePort};
 use instrumentation::Instruments;
 use ryo_operators::CompareServicePort;
+use ryo_operators::OperatorCatalog;
+use ryo_relations::catalog::interface::Catalog;
 use ryo_relations::description::interface::Description;
 use ryo_table::table::types::Count;
 
@@ -56,7 +59,7 @@ pub trait SelectionServicePort {
         C: ClausesServicePort,
         W: WitnessRunServicePort,
         M: CompareServicePort + Send + Sync + 'static,
-        A: ExactAnalysis + Send + Sync,
+        A: ExactServicePort + Send + Sync,
         R: Description + Send + Sync,
         I: Instruments;
     /// Bind content clauses to the supplied recorder.
@@ -75,5 +78,13 @@ pub trait SelectionServicePort {
     where
         Self::Inputs: Into<WitnessRunInputs<G, I>>,
         G: ProbeServicePort,
+        I: Instruments;
+    /// Certify only the projections supported by the selected catalogs.
+    #[must_use = "use the exact analyzer during screen preparation"]
+    fn exact<C, O, I>(self) -> impl ExactServicePort + Send + Sync
+    where
+        Self::Inputs: Into<ExactInputs<C, O, I>>,
+        C: Catalog + Send + Sync,
+        O: OperatorCatalog + Send + Sync,
         I: Instruments;
 }

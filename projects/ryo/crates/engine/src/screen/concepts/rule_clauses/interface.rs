@@ -9,7 +9,7 @@ use ryo_operators::{PlanNodeId, RuleOrdinal};
 use ryo_programs::Programs;
 use ryo_symbols::lookup::types::FrozenDictionary;
 /// Rule-level clause collection and caching.
-pub(crate) trait RuleClauses: WordClauses {
+pub(crate) trait RuleClausesServicePort: WordClausesServicePort {
     /// Looks up or computes file requirements for `rule` under `target` using a per-program lock.
     fn cached_rule_requirements(
         &self,
@@ -29,7 +29,7 @@ pub(crate) trait RuleClauses: WordClauses {
 }
 
 /// Derive word clauses from literals in the program dictionary.
-pub(crate) trait WordClauses {
+pub(crate) trait WordClausesServicePort {
     /// Builds one word clause from `GlobAny` `literals` using `spelling`, allowing prefix `*`/`?`
     /// wildcards ahead of the final separator for `Spelling::LastSegment` when the last segment is exact.
     fn plain_spelled_clause(

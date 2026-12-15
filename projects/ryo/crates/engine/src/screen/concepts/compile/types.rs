@@ -420,7 +420,7 @@ pub(crate) struct GuardWitness {
 }
 
 /// Intermediate exact-row provenance for one prepared node.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExactRowState {
     /// Node domain equal to this step's exact anchor positions.
     pub nodes: DomainId,

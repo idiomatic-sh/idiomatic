@@ -437,3 +437,14 @@ pub struct CostInputs<C, P, I> {
     /// Recorder for this preparation pass.
     pub instruments: I,
 }
+
+/// Sources of relation metadata and operator semantics for screen certification.
+#[derive(Debug)]
+pub struct ExactInputs<C, O, I> {
+    /// Relation shapes and scopes.
+    pub catalog: C,
+    /// Resolves calls to operator identities.
+    pub operators: O,
+    /// Recorder used during clause derivation.
+    pub instruments: I,
+}

@@ -2,7 +2,7 @@
 
 use crate::screen::concepts::clauses::interface::ClausesServicePort;
 use crate::screen::concepts::cost::interface::CostServicePort;
-use crate::screen::concepts::exact::interface::ExactAnalysis;
+use crate::screen::concepts::exact::interface::ExactServicePort;
 use crate::screen::concepts::witness_run::interface::WitnessRunServicePort;
 use crate::screen::interface::ScreenServicePort;
 use crate::screen::types::ScreenParts;
@@ -20,7 +20,7 @@ where
     C: ClausesServicePort,
     W: WitnessRunServicePort,
     M: CompareServicePort + Send + Sync + 'static,
-    A: ExactAnalysis + Send + Sync,
+    A: ExactServicePort + Send + Sync,
     R: Description + Send + Sync,
     I: Instruments,
 {

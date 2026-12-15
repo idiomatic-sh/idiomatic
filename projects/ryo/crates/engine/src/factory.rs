@@ -7,11 +7,14 @@ use crate::screen::concepts::cost::interface::CostServicePort;
 use crate::screen::concepts::{clauses, compact, cost, probe, witness_run};
 use crate::screen::interface::ScreenServicePort;
 use crate::screen::types::CostInputs;
+use crate::screen::types::ExactInputs;
 use crate::screen::types::ScreenParts;
 use crate::selection::types::WitnessRunInputs;
-use crate::{ClausesServicePort, ExactAnalysis, WitnessFamily, WitnessRunServicePort};
+use crate::{ClausesServicePort, ExactServicePort, WitnessFamily, WitnessRunServicePort};
 use instrumentation::Instruments;
 use ryo_operators::CompareServicePort;
+use ryo_operators::OperatorCatalog;
+use ryo_relations::catalog::interface::Catalog;
 use ryo_relations::description::interface::Description;
 use ryo_table::table::types::Count;
 
@@ -64,7 +67,7 @@ impl<T> SelectionServicePort for SelectionService<T> {
         C: ClausesServicePort,
         W: WitnessRunServicePort,
         M: CompareServicePort + Send + Sync + 'static,
-        A: ExactAnalysis + Send + Sync,
+        A: ExactServicePort + Send + Sync,
         R: Description + Send + Sync,
         I: Instruments,
     {
@@ -94,5 +97,19 @@ impl<T> SelectionServicePort for SelectionService<T> {
         } = self.inputs.into();
         let words = crate::screen::concepts::fact_words::factory::new(instruments.clone());
         witness_run::factory::new(guards, words, instruments)
+    }
+    fn exact<C, O, I>(self) -> impl ExactServicePort + Send + Sync
+    where
+        T: Into<ExactInputs<C, O, I>>,
+        C: Catalog + Send + Sync,
+        O: OperatorCatalog + Send + Sync,
+        I: Instruments,
+    {
+        let ExactInputs {
+            catalog,
+            operators,
+            instruments,
+        } = self.inputs.into();
+        crate::screen::concepts::exact::factory::new(catalog, operators, instruments)
     }
 }

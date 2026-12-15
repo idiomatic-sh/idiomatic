@@ -8,7 +8,6 @@ use super::types::{
 };
 use crate::screen::concepts::cost::interface::CostServicePort as _;
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::exact::service::ExactService;
 use crate::screen::concepts::{compact, cost};
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
@@ -390,7 +389,7 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
     };
     let compiler = WitnessCompiler::new(
         CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        ExactService::new(
+        crate::screen::concepts::exact::factory::new(
             CatalogService,
             ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
@@ -526,7 +525,7 @@ fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_fl
     };
     let compiler = WitnessCompiler::new(
         CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        ExactService::new(
+        crate::screen::concepts::exact::factory::new(
             CatalogService,
             ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
@@ -726,7 +725,7 @@ fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
     };
     let compiler = WitnessCompiler::new(
         CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        ExactService::new(
+        crate::screen::concepts::exact::factory::new(
             CatalogService,
             ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
@@ -977,7 +976,7 @@ fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed
     };
     let compiler = WitnessCompiler::new(
         CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        ExactService::new(
+        crate::screen::concepts::exact::factory::new(
             CatalogService,
             ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
@@ -1043,7 +1042,7 @@ fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed
 /// Treat one file relation as project-scoped to distinguish the injected metadata from the catalog.
 struct ProjectFacts(Relation);
 
-impl crate::screen::concepts::exact::interface::RelationFacts for ProjectFacts {
+impl crate::screen::concepts::exact::interface::RelationFactsServicePort for ProjectFacts {
     fn scope_of(&self, relation: Relation) -> ryo_relations::catalog::types::RowScope {
         if relation == self.0 {
             ryo_relations::catalog::types::RowScope::Project
@@ -1060,7 +1059,7 @@ impl crate::screen::concepts::exact::interface::RelationFacts for ProjectFacts {
 #[test]
 fn compiler_uses_injected_scope_for_provider_fills() {
     let relation = Relation::CallArgument;
-    let exact = ExactService::new(
+    let exact = crate::screen::concepts::exact::factory::new(
         CatalogService,
         crate::scan::service_test::test_catalog(),
         Off,

@@ -11,7 +11,7 @@ use super::types::{
 };
 use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::exact::interface::{ExactAnalysis, RelationFacts};
+use crate::screen::concepts::exact::interface::{ExactServicePort, RelationFactsServicePort};
 use crate::screen::concepts::exact::types::{
     ColumnProvenance, DomainColumnAlignment, ExactField, FactKeyColumn, LocationColumn, Proof,
     RowDerivation, TreeDepth,
@@ -674,7 +674,7 @@ pub(crate) struct WitnessCompiler<C, A, Desc, I> {
 impl<C, A, Desc, I: Instruments> WitnessCompiler<C, A, Desc, I>
 where
     C: CompareServicePort,
-    A: RelationFacts,
+    A: RelationFactsServicePort,
     Desc: Description,
 {
     /// Constructs a witness compiler owning its injected preparation collaborators.
@@ -704,7 +704,7 @@ where
 impl<C, A, Desc, I: Instruments> WitnessCompiler<C, A, Desc, I>
 where
     C: CompareServicePort,
-    A: ExactAnalysis,
+    A: ExactServicePort,
     Desc: Description,
 {
     /// Derives and caches unbound prerequisite clauses for all admitted bindings.
@@ -3664,7 +3664,7 @@ fn guard_uses_only_provider_facts(program: &WitnessProgram, guard: &GuardWitness
     }
 }
 
-/// Extracts [`PlainLiteralColumn`] when `expr` is an exact `GlobAny`/`Compare(Equal)`/`In`/same-column `Or`
+/// Extracts [`PlainLiteralColumn`] when `expr` is an exact `GlobAny`/`CompareServicePort(Equal)`/`In`/same-column `Or`
 /// matching `ryo_operators`'s `StepTest` extraction contract.
 fn extract_plain_literal_column(expr: &PlanExpression) -> Option<PlainLiteralColumn<'_>> {
     match expr {
