@@ -6,8 +6,7 @@ use crate::terms::collections::vocabularies::interface::{
 use crate::terms::interface::{Term, Terms};
 use crate::terms::types::{
     AbsenceCause, DeclarationKind, DeclaredTerm, DependencyKind, DependencyOrigin, MappingKind,
-    ParameterKind, ReasonName, Symbol, SymbolMeaning, UnknownReason, ValueKind, WordBlock,
-    Wordness,
+    ParameterKind, Symbol, SymbolMeaning, UnknownReason, ValueKind, WordBlock, Wordness,
 };
 
 use super::constants::{
@@ -15,7 +14,6 @@ use super::constants::{
     NO_SUCH_CONSTRUCT, NOT_A_DOCUMENT, NOT_A_KEYED_DOCUMENT, NOT_CODE, NOT_YET_READ, ORIGIN_OWNER,
     PARAMETER_OWNER, TERM_BASE, UNKNOWN_OWNER, VALUE_OWNER,
 };
-use super::types::{ReasonBytes, ReasonTextBytes, SymbolBytes};
 use ryo_table::table::types::NameText;
 /// Resolves each closed term to its declared text and number.
 #[derive(Clone, Copy, Debug, Default)]
@@ -138,26 +136,6 @@ impl Terms for TermsService {
         }
     }
 }
-/// Decodes the symbol from its little-endian representation.
-#[must_use = "use the decoded symbol"]
-pub const fn symbol_from_le_bytes(bytes: SymbolBytes) -> Symbol {
-    super::types::wrap_symbol(u32::from_le_bytes(bytes))
-}
-/// Decodes the unknown reason from its little-endian representation.
-#[must_use = "use the decoded unknown reason"]
-pub const fn unknown_reason_from_le_bytes(bytes: ReasonBytes) -> UnknownReason {
-    super::types::wrap_unknown_reason(u8::from_le_bytes(bytes))
-}
-/// Constructs a reason name from UTF-8 bytes.
-///
-/// # Panics
-///
-/// Invalid UTF-8 cannot name a catalog entry.
-#[must_use = "use the decoded catalog spelling"]
-pub const fn reason_name_literal<const N: usize>(bytes: &'static ReasonTextBytes<N>) -> ReasonName {
-    super::types::wrap_reason_name(crate::catalog::service::checked_spelling(bytes))
-}
-
 impl From<VocabularyPoint> for instrumentation::PointName {
     fn from(value: VocabularyPoint) -> Self {
         Self::from(<&'static str>::from(value))

@@ -117,7 +117,7 @@ fn local_name(
         id: occurrence,
         path: ryo_language::Terms::unknown_symbol(
             &ryo_language::TermsService,
-            ryo_language::unknown_reason_from_le_bytes([23]),
+            ryo_language::UnknownReason(23),
         ),
         provenance: 3.into(),
         since_major: 0.into(),

@@ -16,8 +16,7 @@ use crate::domain::tokens::types::Token;
 use crate::domain::word_assembly::interface::WordAssemblyServicePort;
 use ryo_language::Integer;
 use ryo_language::{
-    DeclarationKind, NameText, Position, Symbol, Terms as _, TermsService,
-    unknown_reason_from_le_bytes,
+    DeclarationKind, NameText, Position, Symbol, Terms as _, TermsService, UnknownReason,
 };
 
 /// Reads name facts with the dependencies selected for this worker.
@@ -105,7 +104,7 @@ where
     }
 
     fn unknown(&self) -> Symbol {
-        TermsService.unknown_symbol(unknown_reason_from_le_bytes((0_u8).to_le_bytes()))
+        TermsService.unknown_symbol(UnknownReason(0_u8))
     }
 
     fn identifier(

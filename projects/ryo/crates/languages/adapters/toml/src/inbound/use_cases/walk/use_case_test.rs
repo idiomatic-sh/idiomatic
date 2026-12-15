@@ -332,7 +332,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::UnsupportedNamed => probe_unsupported_named(
             &instance,
             FileRelation {
-                name: ryo_language::name_ref_literal(b"not-a-toml-relation"),
+                name: ryo_language::NameRef("not-a-toml-relation"),
                 columns: &[],
             },
         ),

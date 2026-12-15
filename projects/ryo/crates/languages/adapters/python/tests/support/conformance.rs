@@ -21,13 +21,13 @@ use ryo_language::{
     ColumnSet, Coverage, Demand, EntryObservation, FactAnswer, FieldRequest, FileId,
     FilePackageRow, FilePath, FileRelation, FileRows, GivenProjectInventory, Instruments,
     LanguageNaming, LanguageRegistration, ManifestDiagnosticRow, ManifestFile, ManifestText,
-    MeasurementCount, Missing, ModuleIdentityRow, NamedRequest, NoteRequest, NumberedWalk,
+    MeasurementCount, Missing, ModuleIdentityRow, NameRef, NamedRequest, NoteRequest, NumberedWalk,
     ObservedEntries, ObservedEntryState, OutcomeName, PackageDependencyRow, PointName,
     ProjectEntries, ProjectInventoryCompleteness, ProjectNamespaceMembershipRow, ProjectRequest,
     ProjectSearchScope, ProjectUse, Recognition, Relation, ReportText, Repository, RootPath, Rows,
     SourceDependencyRow, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
     Symbols, TableFill, VisitRequest, WalkFactoryServicePort, WalkRequest, WordRequest,
-    WorkspaceMemberRow, name_ref_literal,
+    WorkspaceMemberRow,
 };
 use ryo_python::settings::{PythonTargetVersion, Settings};
 use std::collections::{BTreeMap, BTreeSet};
@@ -539,7 +539,7 @@ pub(super) fn read_indent_region_fixture(
         .ok_or_else(|| "missing indent-region declaration".to_owned())?;
     assert_eq!(
         indent_decl.name,
-        name_ref_literal(b"indent-region"),
+        NameRef("indent-region"),
         "python's named relation must be `indent-region`"
     );
     let col_kinds: Vec<CellKind> = indent_decl.columns.iter().map(|col| col.kind).collect();

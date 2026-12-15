@@ -46,13 +46,13 @@ fn vocabulary_wrappers_round_trip() {
     assert_eq!(char::from(sep), ':', "SegmentSeparator round-trips char");
 
     let whole = DeclaredColumn {
-        relation: ryo_relations::catalog::service::name_ref_literal(b"defines"),
-        column: ryo_relations::catalog::service::name_ref_literal(b"name"),
+        relation: ryo_relations::catalog::types::NameRef("defines"),
+        column: ryo_relations::catalog::types::NameRef("name"),
         spelling: Spelling::Whole,
     };
     let qualified = DeclaredColumn {
-        relation: ryo_relations::catalog::service::name_ref_literal(b"reference"),
-        column: ryo_relations::catalog::service::name_ref_literal(b"target"),
+        relation: ryo_relations::catalog::types::NameRef("reference"),
+        column: ryo_relations::catalog::types::NameRef("target"),
         spelling: Spelling::LastSegment(sep),
     };
     assert_eq!(

@@ -6,8 +6,8 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::ColumnSink;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, FileRows, LanguageNaming, NoteRequest, SourcePath, Symbols,
-    TableFill, VisitRequest, WalkRequest, name_ref_literal,
+    ByteSlice, FieldRequest, FileId, FileRows, LanguageNaming, NameRef, NoteRequest, SourcePath,
+    Symbols, TableFill, VisitRequest, WalkRequest,
 };
 
 /// Source snippet fed into the `indent-region` named relation test.
@@ -58,7 +58,7 @@ fn subject(input: Input) -> Value {
     let Input::Walk(source) = input else {
         return reused();
     };
-    assert_eq!(INDENT_REGION.name, name_ref_literal(b"indent-region"));
+    assert_eq!(INDENT_REGION.name, NameRef("indent-region"));
     assert_eq!(INDENT_REGION.columns.len(), 7_usize);
 
     let connection = match crate::fixtures::contracts::linked(QuietKit, QuietKit) {

@@ -228,12 +228,6 @@ pub enum ValueKind {
 type SymbolBits = u32;
 /// Stored representation of the public unknown-reason identifier.
 type ReasonNumber = u8;
-/// Little-endian bytes of a symbol identity.
-pub(super) type SymbolBytes = [u8; 4];
-/// Single-byte reason identity in its wire representation.
-pub(super) type ReasonBytes = [u8; 1];
-/// UTF-8 bytes of a fixed reason supplied by a language.
-pub(super) type ReasonTextBytes<const N: usize> = [u8; N];
 /// A statically declared spelling of a reason.
 pub(super) type ReasonSpelling = &'static str;
 
@@ -299,7 +293,7 @@ pub enum Wordness {
 
 /// What a reason for an unknown value is called.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ReasonName(&'static str);
+pub struct ReasonName(pub ReasonSpelling);
 
 impl From<&'static str> for ReasonName {
     fn from(value: &'static str) -> Self {
@@ -311,11 +305,6 @@ impl From<ReasonName> for &'static str {
         value.0
     }
 }
-/// Attach the checked reason name representation.
-pub(super) const fn wrap_reason_name(value: ReasonSpelling) -> ReasonName {
-    ReasonName(value)
-}
-
 /// A reason a language declares for a value it cannot resolve statically: its number, which is unique among the languages linked
 /// together (each language has a range of its own, in `docs/language-contract.md`), and its name, `wildcard-import`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -329,7 +318,7 @@ pub struct UnknownName {
 /// Why a language cannot say a value of a column: the number of a reason in the closed list the language declares, within the range
 /// the language has of the block of reasons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct UnknownReason(u8);
+pub struct UnknownReason(pub ReasonNumber);
 
 impl From<u8> for UnknownReason {
     fn from(value: u8) -> Self {
@@ -341,11 +330,6 @@ impl From<UnknownReason> for u8 {
         value.0
     }
 }
-/// Attach the checked unknown reason representation.
-pub(super) const fn wrap_unknown_reason(value: ReasonNumber) -> UnknownReason {
-    UnknownReason(value)
-}
-
 /// Declared term in the terms contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeclaredTerm {
@@ -357,7 +341,7 @@ pub struct DeclaredTerm {
 
 /// A name, interned once: the same text is the same symbol everywhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Symbol(u32);
+pub struct Symbol(pub SymbolBits);
 
 impl From<u32> for Symbol {
     fn from(value: u32) -> Self {

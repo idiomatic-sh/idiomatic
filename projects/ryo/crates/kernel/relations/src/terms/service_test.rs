@@ -121,12 +121,12 @@ fn every_reason_has_a_name_of_its_own() {
 
 #[test]
 fn declared_terms_and_reserved_reasons_retain_their_wire_spellings() {
-    use super::service::{reason_name_literal, symbol_from_le_bytes, unknown_reason_from_le_bytes};
+    use super::types::{ReasonName, Symbol, UnknownReason};
     use crate::{
         NO_SYMBOL,
         terms::types::{DeclaredTerm, UnknownName},
     };
-    let symbol = symbol_from_le_bytes(0xffff_0000_u32.to_le_bytes());
+    let symbol = Symbol(0xffff_0000_u32);
     assert_eq!(
         TermsService.declared_terms().next(),
         Some(DeclaredTerm {
@@ -135,8 +135,8 @@ fn declared_terms_and_reserved_reasons_retain_their_wire_spellings() {
         })
     );
     let reason = UnknownName {
-        reason: unknown_reason_from_le_bytes([3]),
-        text: reason_name_literal(b"wildcard-import"),
+        reason: UnknownReason(3),
+        text: ReasonName("wildcard-import"),
     };
     assert_eq!(<&str>::from(reason.text), "wildcard-import");
     assert_eq!(

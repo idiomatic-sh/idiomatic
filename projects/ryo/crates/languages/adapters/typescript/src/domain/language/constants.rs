@@ -44,8 +44,8 @@ pub(crate) const NAME: &str = "typescript";
 pub(crate) const TYPESCRIPT_SYNTAX: &str = "typescript.syntax";
 /// Names requiring evaluation or an anonymous binding have no static name.
 pub(crate) const UNKNOWN_REASONS: &[ryo_language::UnknownName] = &[ryo_language::UnknownName {
-    reason: ryo_language::unknown_reason_from_le_bytes((0_u8).to_le_bytes()),
-    text: ryo_language::reason_name_literal(b"dynamic-or-anonymous"),
+    reason: ryo_language::UnknownReason(0_u8),
+    text: ryo_language::ReasonName("dynamic-or-anonymous"),
 }];
 
 /// All manifest basenames claimed across the four TypeScript manifest adapters (sorted).

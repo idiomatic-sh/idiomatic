@@ -1,88 +1,88 @@
 //! Static catalog columns declared for Python source-word screening.
 
-use ryo_language::{DeclaredColumn, SegmentSeparator, Spelling, name_ref_literal};
+use ryo_language::{DeclaredColumn, NameRef, SegmentSeparator, Spelling};
 
 /// Catalog columns whose identifier spellings are guaranteed to appear in Python's token words
 /// (modulo PEP 3131 NFKC normalization on files carrying bare non-ASCII identifier tokens).
 pub(super) const PYTHON_SOURCE_WORD_COLUMNS: &[DeclaredColumn] = &[
     DeclaredColumn {
-        relation: name_ref_literal(b"identifier"),
-        column: name_ref_literal(b"name"),
+        relation: NameRef("identifier"),
+        column: NameRef("name"),
         spelling: Spelling::Whole,
     },
     DeclaredColumn {
-        relation: name_ref_literal(b"function"),
-        column: name_ref_literal(b"name"),
+        relation: NameRef("function"),
+        column: NameRef("name"),
         spelling: Spelling::Whole,
     },
     DeclaredColumn {
-        relation: name_ref_literal(b"parameter"),
-        column: name_ref_literal(b"name"),
+        relation: NameRef("parameter"),
+        column: NameRef("name"),
         spelling: Spelling::Whole,
     },
     DeclaredColumn {
-        relation: name_ref_literal(b"defines"),
-        column: name_ref_literal(b"name"),
+        relation: NameRef("defines"),
+        column: NameRef("name"),
         spelling: Spelling::Whole,
     },
     DeclaredColumn {
-        relation: name_ref_literal(b"binding-event"),
-        column: name_ref_literal(b"name"),
+        relation: NameRef("binding-event"),
+        column: NameRef("name"),
         spelling: Spelling::Whole,
     },
     DeclaredColumn {
-        relation: name_ref_literal(b"binding-read"),
-        column: name_ref_literal(b"name"),
+        relation: NameRef("binding-read"),
+        column: NameRef("name"),
         spelling: Spelling::Whole,
     },
     DeclaredColumn {
-        relation: name_ref_literal(b"lookup-scope"),
-        column: name_ref_literal(b"name"),
+        relation: NameRef("lookup-scope"),
+        column: NameRef("name"),
         spelling: Spelling::Whole,
     },
     DeclaredColumn {
-        relation: name_ref_literal(b"resolves"),
-        column: name_ref_literal(b"name"),
+        relation: NameRef("resolves"),
+        column: NameRef("name"),
         spelling: Spelling::Whole,
     },
     DeclaredColumn {
-        relation: name_ref_literal(b"static-import"),
-        column: name_ref_literal(b"binding"),
+        relation: NameRef("static-import"),
+        column: NameRef("binding"),
         spelling: Spelling::Whole,
     },
     DeclaredColumn {
-        relation: name_ref_literal(b"qualified-name"),
-        column: name_ref_literal(b"path"),
+        relation: NameRef("qualified-name"),
+        column: NameRef("path"),
         spelling: Spelling::LastSegment(SegmentSeparator::DOT),
     },
     DeclaredColumn {
-        relation: name_ref_literal(b"static-call"),
-        column: name_ref_literal(b"target"),
+        relation: NameRef("static-call"),
+        column: NameRef("target"),
         spelling: Spelling::LastSegment(SegmentSeparator::DOT),
     },
     DeclaredColumn {
-        relation: name_ref_literal(b"static-import"),
-        column: name_ref_literal(b"target"),
+        relation: NameRef("static-import"),
+        column: NameRef("target"),
         spelling: Spelling::LastSegment(SegmentSeparator::DOT),
     },
     DeclaredColumn {
-        relation: name_ref_literal(b"standard-library-import"),
-        column: name_ref_literal(b"target"),
+        relation: NameRef("standard-library-import"),
+        column: NameRef("target"),
         spelling: Spelling::LastSegment(SegmentSeparator::DOT),
     },
     DeclaredColumn {
-        relation: name_ref_literal(b"decorates"),
-        column: name_ref_literal(b"target"),
+        relation: NameRef("decorates"),
+        column: NameRef("target"),
         spelling: Spelling::LastSegment(SegmentSeparator::DOT),
     },
     DeclaredColumn {
-        relation: name_ref_literal(b"inherits"),
-        column: name_ref_literal(b"target"),
+        relation: NameRef("inherits"),
+        column: NameRef("target"),
         spelling: Spelling::LastSegment(SegmentSeparator::DOT),
     },
     DeclaredColumn {
-        relation: name_ref_literal(b"reference"),
-        column: name_ref_literal(b"target"),
+        relation: NameRef("reference"),
+        column: NameRef("target"),
         spelling: Spelling::LastSegment(SegmentSeparator::DOT),
     },
 ];

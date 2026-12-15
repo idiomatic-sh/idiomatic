@@ -124,16 +124,6 @@ macro_rules! catalog {
     };
 }
 each_relation!(catalog);
-/// Constructs a name ref from UTF-8 bytes.
-///
-/// # Panics
-///
-/// Invalid UTF-8 cannot name a catalog entry.
-#[must_use = "use the decoded catalog spelling"]
-pub const fn name_ref_literal<const N: usize>(bytes: &super::types::NameBytes<N>) -> NameRef<'_> {
-    super::types::wrap_name_ref(checked_spelling(bytes))
-}
-
 impl core::fmt::Display for crate::catalog::types::Folder {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         core::fmt::Display::fmt(<&str>::from(*self), f)
@@ -149,22 +139,6 @@ impl core::fmt::Display for NameRef<'_> {
 impl AsRef<std::path::Path> for crate::catalog::types::Folder {
     fn as_ref(&self) -> &std::path::Path {
         std::path::Path::new(<&str>::from(*self))
-    }
-}
-
-/// Decode the shared UTF-8 representation of a catalog, row-kind or reason spelling.
-///
-/// # Panics
-///
-/// An invalid UTF-8 literal cannot name any of these schema elements.
-pub(crate) const fn checked_spelling<const N: usize>(
-    bytes: &super::types::NameBytes<N>,
-) -> super::types::NameSpelling<'_> {
-    let parsed = str::from_utf8(bytes);
-    assert!(parsed.is_ok(), "catalog spellings must be UTF-8");
-    match parsed {
-        Ok(text) => text,
-        Err(_) => super::constants::EMPTY_NAME,
     }
 }
 

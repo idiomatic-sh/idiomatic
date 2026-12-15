@@ -9,9 +9,6 @@ use ryo_table::table::types::ByteSpan;
 
 /// Borrowed spelling at the catalog source boundary.
 pub(super) type NameSpelling<'a> = &'a str;
-/// UTF-8 bytes of a catalog spelling supplied at compile time.
-pub(super) type NameBytes<const N: usize> = [u8; N];
-
 /// What a relation is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Class {
@@ -270,7 +267,7 @@ impl From<Folder> for &'static str {
 
 /// The name a relation or a column is called in the query language, borrowed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NameRef<'a>(&'a str);
+pub struct NameRef<'a>(pub NameSpelling<'a>);
 
 impl<'a> From<&'a str> for NameRef<'a> {
     fn from(value: &'a str) -> Self {

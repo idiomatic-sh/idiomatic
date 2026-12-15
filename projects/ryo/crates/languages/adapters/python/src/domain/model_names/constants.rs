@@ -5,7 +5,7 @@ use super::types::{NameCode, NameHash};
 use ryo_language::Symbol;
 
 /// The word of the empty text: word 0 of every run, by the facts contract, and no fixed name's.
-pub(crate) const EMPTY_WORD: Symbol = ryo_language::symbol_from_le_bytes(0_u32.to_le_bytes());
+pub(crate) const EMPTY_WORD: Symbol = Symbol(0_u32);
 
 /// The code of no name: a node that carries none.
 pub(crate) const NO_NAME: NameCode = NameCode(u32::MAX);

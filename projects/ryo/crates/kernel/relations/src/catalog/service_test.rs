@@ -414,8 +414,7 @@ fn is_key_equals_the_twelve_columns_it_replaces() {
 #[test]
 fn catalog_protocol_spellings_match_exported_values() {
     use crate::{NUMBER, SYNTAX_ERRORS, UNPARSED};
-    const NUMBER_LITERAL: crate::catalog::types::NameRef<'static> =
-        super::service::name_ref_literal(b"number");
+    const NUMBER_LITERAL: crate::catalog::types::NameRef<'static> = super::types::NameRef("number");
     assert_eq!(<&str>::from(NUMBER), "number");
     assert_eq!(NUMBER_LITERAL, NUMBER);
     assert_eq!(<&str>::from(SYNTAX_ERRORS), "the file has syntax errors");

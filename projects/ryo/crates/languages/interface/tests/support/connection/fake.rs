@@ -19,22 +19,22 @@ use ryo_table::table::types::Count;
 /// Declared columns for the benchmark named file-scope relation.
 static NAMED_COLUMNS: &[FileColumn] = &[
     FileColumn {
-        name: ryo_relations::catalog::service::name_ref_literal(b"label"),
+        name: ryo_relations::catalog::types::NameRef("label"),
         kind: CellKind::Symbol,
     },
     FileColumn {
-        name: ryo_relations::catalog::service::name_ref_literal(b"file"),
+        name: ryo_relations::catalog::types::NameRef("file"),
         kind: CellKind::File,
     },
     FileColumn {
-        name: ryo_relations::catalog::service::name_ref_literal(b"rank"),
+        name: ryo_relations::catalog::types::NameRef("rank"),
         kind: CellKind::Number,
     },
 ];
 
 /// Benchmark named file-scope relation schema.
 pub(crate) static NAMED_SCHEMA: FileRelation = FileRelation {
-    name: ryo_relations::catalog::service::name_ref_literal(b"bench_items"),
+    name: ryo_relations::catalog::types::NameRef("bench_items"),
     columns: NAMED_COLUMNS,
 };
 
