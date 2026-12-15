@@ -63,6 +63,19 @@ fn request_file_closed_rule_and_partial_structures() {
         file: FileId::from(2_u32),
         path: SourcePath::from("c.txt"),
     };
+    let disk = RequestFile::OnDisk {
+        file: FileId::from(3_u32),
+        path: SourcePath::from("d.txt"),
+    };
+    for (request, id, name) in [
+        (&read, 0_u32, "a.txt"),
+        (&unread, 1_u32, "b.txt"),
+        (&absent, 2_u32, "c.txt"),
+        (&disk, 3_u32, "d.txt"),
+    ] {
+        assert_eq!(request.as_ref(), &FileId::from(id));
+        assert_eq!(SourcePath::from(request).as_ref(), name);
+    }
     assert_ne!(read, unread);
     assert_ne!(unread, absent);
 

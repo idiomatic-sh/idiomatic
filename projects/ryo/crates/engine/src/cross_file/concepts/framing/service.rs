@@ -15,9 +15,7 @@ use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
 
 use crate::cross_file::concepts::last_reader::types::ReaderItem;
 use crate::cross_file::concepts::population::types::ProjectPopulationSlot;
-use crate::cross_file::concepts::readiness::service::{
-    request_file_id, request_file_path, resolve_admitted_paths,
-};
+
 use crate::cross_file::concepts::repeats::types::{
     CarriedMemoTable, HostedMemoTable, ProjectMemoTable,
 };
@@ -28,7 +26,7 @@ use crate::scan::errors::FileRefusal;
 use crate::scan::types::ScanBinding;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::FilePath;
+use ryo_language::{FilePath, SourcePath};
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{FileBuffers, HostedNumber, PlanNodeId, RelationInput, RuleOrdinal};
 use ryo_plan::partition::types::RuleCut;
@@ -146,9 +144,9 @@ fn filter_skipped_files<'a>(
 ) -> Vec<RequestFile<'a>> {
     files
         .iter()
-        .filter(|req_file| {
+        .filter(|&req_file| {
             skipped
-                .binary_search_by(|skip| skip.as_ref().cmp(request_file_path(req_file).as_ref()))
+                .binary_search_by(|skip| skip.as_ref().cmp(SourcePath::from(req_file).as_ref()))
                 .is_err()
         })
         .cloned()
@@ -425,10 +423,10 @@ where
             request_paths.push(
                 req.files
                     .iter()
-                    .map(|req_file| FilePath::from(request_file_path(req_file).as_ref().to_owned()))
+                    .map(|req_file| FilePath::from(SourcePath::from(req_file).as_ref().to_owned()))
                     .collect(),
             );
-            request_file_ids.push(req.files.iter().map(request_file_id).collect());
+            request_file_ids.push(req.files.iter().map(AsRef::as_ref).copied().collect());
             for closed_rule in req.rules {
                 let load_key = run
                     .bindings
@@ -712,8 +710,11 @@ where
             filtered_accepted = filter_skipped_files(input.req.files, input.skipped);
             &filtered_accepted
         };
-        let admitted_files =
-            resolve_admitted_paths(accepted, input.req.inputs.inventory, &inv_numbers)?;
+        let admitted_files = self.readiness.resolve_admitted_paths(
+            accepted,
+            input.req.inputs.inventory,
+            &inv_numbers,
+        )?;
         let host_req = HostBindRequest {
             request_index: input.entry.request_index,
             binding: input.binding,
@@ -728,7 +729,7 @@ where
         )?;
         let frontiers = match input.cut {
             RuleCut::Split(split_cut) => {
-                let file_ids: Vec<FileId> = accepted.iter().map(request_file_id).collect();
+                let file_ids: Vec<FileId> = accepted.iter().map(AsRef::as_ref).copied().collect();
                 build_joined_frontiers(
                     split_cut,
                     &file_ids,

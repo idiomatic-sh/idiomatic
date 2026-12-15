@@ -2,15 +2,30 @@
 
 use super::types::ReadinessRequest;
 use super::types::ReadinessVerdict;
+use crate::cross_file::types::RequestFile;
 use crate::scan::concepts::completeness::types::IncompleteRead;
 use crate::scan::errors::FileRefusal;
 use rustc_hash::FxHashSet;
+use ryo_language::FilePath;
 use ryo_operators::PlanNodeId;
 use ryo_operators::PreparedProgram;
+use ryo_relations::cells::types::FileId;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Operations available to the cross-file coordinator.
 pub(crate) trait ReadinessServicePort: Send + Sync {
+    /// Validates admitted request paths in order against the sorted project inventory, rejecting
+    /// unknown paths (`undeclared path {p}`) and duplicates (`duplicate admitted path`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FileRefusal::Project`] on an undeclared or duplicate admitted path.
+    fn resolve_admitted_paths(
+        &self,
+        files: &[RequestFile<'_>],
+        inventory: &[FilePath],
+        inventory_numbers: &[FileId],
+    ) -> Result<Vec<FileId>, FileRefusal>;
     /// Validates every demanded non-carried operator step in `plan` for cross-file scope safety.
     ///
     /// # Errors

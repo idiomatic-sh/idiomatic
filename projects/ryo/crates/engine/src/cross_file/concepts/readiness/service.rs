@@ -307,65 +307,12 @@ fn subject_file_of(subj_kind: Option<CellKind>, subj_word: CellWord) -> Option<F
     }
 }
 
-/// Extracts the path of any [`RequestFile`] variant.
-#[must_use = "Use the file path to match inventory entries and report diagnostics."]
-pub(crate) fn request_file_path<'r>(file: &'r RequestFile<'r>) -> SourcePath<'r> {
-    match file {
-        RequestFile::Read { path, .. }
-        | RequestFile::OnDisk { path, .. }
-        | RequestFile::Absent { path, .. } => *path,
-        RequestFile::Unread { refused, .. } => SourcePath::from(refused.path.as_ref()),
-    }
-}
-
-/// Extracts the [`FileId`] of any [`RequestFile`] variant.
-#[must_use = "Use the FileId to address frontiers and file bytes."]
-pub(crate) const fn request_file_id(file: &RequestFile<'_>) -> FileId {
-    match *file {
-        RequestFile::Read { file, .. }
-        | RequestFile::OnDisk { file, .. }
-        | RequestFile::Unread { file, .. }
-        | RequestFile::Absent { file, .. } => file,
-    }
-}
-
 /// Formats the undeclared-path refusal using the path string itself.
 fn undeclared_path_refusal(path: SourcePath<'_>) -> FileRefusal {
     let text = path.as_ref();
     FileRefusal::Project(ProjectRefusal::from(format!(
         "{MSG_UNDECLARED_PATH_PREFIX}{text}"
     )))
-}
-
-/// Validates admitted request paths in order against the sorted project inventory, rejecting
-/// unknown paths (`undeclared path {p}`) and duplicates (`duplicate admitted path`).
-///
-/// # Errors
-///
-/// Returns [`FileRefusal::Project`] on an undeclared or duplicate admitted path.
-pub(crate) fn resolve_admitted_paths(
-    files: &[RequestFile<'_>],
-    inventory: &[FilePath],
-    inventory_numbers: &[FileId],
-) -> Result<Vec<FileId>, FileRefusal> {
-    let mut admitted = Vec::with_capacity(files.len());
-    let mut seen = BTreeSet::new();
-    for file in files {
-        let path = request_file_path(file);
-        let Ok(slot) = inventory.binary_search_by(|inv| inv.as_ref().cmp(path.as_ref())) else {
-            return Err(undeclared_path_refusal(path));
-        };
-        let Some(&num) = inventory_numbers.get(slot) else {
-            return Err(undeclared_path_refusal(path));
-        };
-        if !seen.insert(num) {
-            return Err(FileRefusal::Project(ProjectRefusal::from(
-                MSG_DUPLICATE_ADMITTED_PATH.to_owned(),
-            )));
-        }
-        admitted.push(num);
-    }
-    Ok(admitted)
 }
 
 /// Whether an operator step depends on any incomplete input during closed plan validation.
@@ -533,7 +480,7 @@ where
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             for req_file in files {
-                let file_id = request_file_id(req_file);
+                let file_id = *req_file.as_ref();
                 let key = FrontierSlotKey {
                     file: file_id,
                     binding,
@@ -553,7 +500,7 @@ where
                         if file_parts.is_empty() {
                             continue;
                         }
-                        let path = FilePath::from(request_file_path(req_file).as_ref().to_owned());
+                        let path = FilePath::from(SourcePath::from(req_file).as_ref().to_owned());
                         let scope = joined
                             .path_ids
                             .get(&path)
@@ -580,7 +527,7 @@ where
                     }
                     OwnedCutFrontier::SyntaxRejected => {
                         skipped.push(FilePath::from(
-                            request_file_path(req_file).as_ref().to_owned(),
+                            SourcePath::from(req_file).as_ref().to_owned(),
                         ));
                     }
                     OwnedCutFrontier::Refused(refusal) => return Err(refusal.clone()),
@@ -594,7 +541,7 @@ where
             && files.iter().all(|req_file| {
                 skipped
                     .binary_search_by(|skip_path| {
-                        skip_path.as_ref().cmp(request_file_path(req_file).as_ref())
+                        skip_path.as_ref().cmp(SourcePath::from(req_file).as_ref())
                     })
                     .is_ok()
             }) {
@@ -624,6 +571,32 @@ where
     Cat: Catalog + Send + Sync,
     Op: OperatorCatalog + Send + Sync,
 {
+    fn resolve_admitted_paths(
+        &self,
+        files: &[RequestFile<'_>],
+        inventory: &[FilePath],
+        inventory_numbers: &[FileId],
+    ) -> Result<Vec<FileId>, FileRefusal> {
+        let mut admitted = Vec::with_capacity(files.len());
+        let mut seen = BTreeSet::new();
+        for file in files {
+            let path = SourcePath::from(file);
+            let Ok(slot) = inventory.binary_search_by(|inv| inv.as_ref().cmp(path.as_ref())) else {
+                return Err(undeclared_path_refusal(path));
+            };
+            let Some(&num) = inventory_numbers.get(slot) else {
+                return Err(undeclared_path_refusal(path));
+            };
+            if !seen.insert(num) {
+                return Err(FileRefusal::Project(ProjectRefusal::from(
+                    MSG_DUPLICATE_ADMITTED_PATH.to_owned(),
+                )));
+            }
+            admitted.push(num);
+        }
+        Ok(admitted)
+    }
+
     fn validate_closed_plan(
         &self,
         plan: &PreparedProgram,

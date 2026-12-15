@@ -119,7 +119,7 @@ impl FileProject for EmptyObs {
 }
 
 /// Unavailable roots and empty inventory must never start in-visit reads.
-fn check<P>(svc: &impl PopulationServicePort<Instruments = Off, Population = P>) -> P
+fn refused_population<P>(svc: &impl PopulationServicePort<Instruments = Off, Population = P>) -> P
 where
     P: crate::scan::concepts::crossing_origins::interface::ProjectTables<Off>,
 {
@@ -174,7 +174,7 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
             Off,
         ),
     });
-    let pop = check(&svc);
+    let pop = refused_population(&svc);
     assert_eq!(
         pop.per_file(RuleOrdinal::from(0_u32)),
         ProjectReach::WholeProject
@@ -736,11 +736,15 @@ fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() 
             Off,
         ),
     });
-    let refused = check(&svc);
+    let refused = refused_population(&svc);
     assert_eq!(
         refused.per_file(RuleOrdinal::from(0_u32)),
         ProjectReach::WholeProject
     );
+    check(&svc);
+}
+
+fn check(svc: &impl PopulationServicePort<Instruments = Off>) {
     let files = [FilePath::from("a.py".to_owned())];
     assert_eq!(
         svc.supports_in_visit(&files, &[Relation::ProjectNamespaceMembership]),

@@ -1,7 +1,6 @@
 //! Unit tests for `ReadinessService`, path admission checks, and Decision 22 span placement.
 
 use super::interface::ReadinessServicePort;
-use super::service::resolve_admitted_paths;
 use super::types::{CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict};
 use crate::cross_file::concepts::framing::types::FileSource;
 use crate::cross_file::concepts::joined::types::{
@@ -102,43 +101,8 @@ impl CrossFileSource for LazyReadObserver {
     }
 }
 
-#[test]
-fn resolve_admitted_paths_rejects_undeclared_and_duplicate_paths() {
-    let inv = [
-        FilePath::from("a.txt".to_owned()),
-        FilePath::from("b.txt".to_owned()),
-    ];
-    let nums = [FileId::from(10_u32), FileId::from(20_u32)];
-
-    let ok_files = [RequestFile::Absent {
-        file: FileId::from(0_u32),
-        path: SourcePath::from("b.txt"),
-    }];
-    assert_eq!(
-        resolve_admitted_paths(&ok_files, &inv, &nums),
-        Ok(vec![FileId::from(20_u32)])
-    );
-
-    let missing = [RequestFile::Absent {
-        file: FileId::from(0_u32),
-        path: SourcePath::from("z.txt"),
-    }];
-    let err = resolve_admitted_paths(&missing, &inv, &nums).expect_err("refused");
-    assert!(matches!(err, FileRefusal::Project(msg) if msg.as_ref() == "undeclared path z.txt"));
-
-    let dup = [
-        RequestFile::Absent {
-            file: FileId::from(0_u32),
-            path: SourcePath::from("a.txt"),
-        },
-        RequestFile::Absent {
-            file: FileId::from(1_u32),
-            path: SourcePath::from("a.txt"),
-        },
-    ];
-    let err2 = resolve_admitted_paths(&dup, &inv, &nums).expect_err("refused");
-    assert!(matches!(err2, FileRefusal::Project(msg) if msg.as_ref() == "duplicate admitted path"));
-}
+#[cfg(test)]
+mod admission;
 
 #[test]
 fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {

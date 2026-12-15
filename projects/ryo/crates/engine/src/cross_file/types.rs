@@ -337,6 +337,27 @@ pub enum RequestFile<'r> {
     },
 }
 
+impl<'r> From<&'r RequestFile<'_>> for SourcePath<'r> {
+    fn from(file: &'r RequestFile<'_>) -> Self {
+        match file {
+            RequestFile::Read { path, .. }
+            | RequestFile::OnDisk { path, .. }
+            | RequestFile::Absent { path, .. } => *path,
+            RequestFile::Unread { refused, .. } => SourcePath::from(refused.path.as_ref()),
+        }
+    }
+}
+impl AsRef<FileId> for RequestFile<'_> {
+    fn as_ref(&self) -> &FileId {
+        match self {
+            RequestFile::Read { file, .. }
+            | RequestFile::OnDisk { file, .. }
+            | RequestFile::Unread { file, .. }
+            | RequestFile::Absent { file, .. } => file,
+        }
+    }
+}
+
 /// One request inside a call's cross-file run.
 pub struct CrossFileRequest<'r, H, O> {
     /// Loaded programs resolving `ClosedRule::rule` ordinals.
