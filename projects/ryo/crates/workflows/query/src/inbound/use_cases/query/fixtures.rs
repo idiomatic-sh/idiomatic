@@ -804,6 +804,7 @@ pub(crate) fn build_use_case(
         },
         rec,
     ))
+    .bind_pipeline()
     .query();
     QueryHarness {
         use_case,

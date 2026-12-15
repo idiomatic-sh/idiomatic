@@ -772,7 +772,9 @@ where
     S: SchedulerOutboundPort + 'static,
 {
     let ports = build_ports(settings, registered, pool)?;
-    Ok(ryo_query::factory::new((ports, registered.kit.clone())).rows())
+    Ok(ryo_query::factory::new((ports, registered.kit.clone()))
+        .bind_pipeline()
+        .rows())
 }
 
 /// Builds a fresh Rayon worker pool and wires one [`RowsUseCase`] for `query run`.

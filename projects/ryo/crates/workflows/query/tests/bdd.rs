@@ -1107,6 +1107,7 @@ fn bdd_query_run(world: &mut Behavior) {
         },
         kit,
     ))
+    .bind_pipeline()
     .query();
     world.query_results = uc.query(world.query_requests.clone());
     world.last_load_calls = loads.load(Ordering::SeqCst);
@@ -1170,6 +1171,7 @@ fn bdd_rows_run(world: &mut Behavior) {
         },
         kit,
     ))
+    .bind_pipeline()
     .rows();
     world.rows_result = Some(uc.rows(RunRequest {
         root: PathBuf::from("/repo"),

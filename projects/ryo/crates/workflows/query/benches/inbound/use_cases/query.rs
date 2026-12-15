@@ -136,6 +136,7 @@ where
         },
         kit.clone(),
     ))
+    .bind_pipeline()
     .query()
 }
 
@@ -409,6 +410,7 @@ pub(crate) fn query_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result
         },
         InnerOff,
     ))
+    .bind_pipeline()
     .query();
     bencher
         .with_inputs(|| request.clone())

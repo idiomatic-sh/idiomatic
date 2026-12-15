@@ -772,6 +772,7 @@ fn query_allocations_scale_linearly_n_vs_4n_and_session_cache_stays_bounded() {
         },
         AllocOff,
     ))
+    .bind_pipeline()
     .query();
 
     // Warm up SessionCache entries for both scaling shapes and any one-time allocator setup.

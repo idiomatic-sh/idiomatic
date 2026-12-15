@@ -490,6 +490,7 @@ fn run_rayon_determinism_scenario() -> Result<OutcomeSummary, QueryError> {
             },
             rec,
         ))
+        .bind_pipeline()
         .query();
         let pairs: Vec<(&str, &str)> = files
             .iter()
@@ -619,6 +620,7 @@ fn run_scheduler_failure_scenario() -> Result<OutcomeSummary, QueryError> {
         },
         rec,
     ))
+    .bind_pipeline()
     .query();
     let report = uc
         .query(vec![single_rule_request(vec![("a.txt", "hi")])])
@@ -1008,6 +1010,7 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
         },
         kit.clone(),
     ))
+    .bind_pipeline()
     .query();
     let broken = full_disk_query_request(root, "broken", broken_query());
     let mut unknown = full_disk_query_request(root, "unknown", line_count_query());
@@ -1089,6 +1092,7 @@ fn run_project_only_filesystem_file_scenario() -> Result<OutcomeSummary, QueryEr
         },
         instrumentation::Off,
     ))
+    .bind_pipeline()
     .query();
     let report = uc
         .query(vec![full_disk_query_request(
@@ -1164,6 +1168,7 @@ fn run_mixed_claimed_and_unclaimed_scenario() -> Result<OutcomeSummary, QueryErr
         },
         instrumentation::Off,
     ))
+    .bind_pipeline()
     .query();
     let report = uc
         .query(vec![full_disk_query_request(
@@ -1209,7 +1214,7 @@ fn run_injected_refusal() -> Result<OutcomeSummary, QueryError> {
     let calls = AtomicUsize::new(0);
     let recorder = Recorder::default();
     let operation =
-        super::factory::new(super::fixtures::RefusingPipeline(&calls), recorder.clone());
+        crate::factory::new((super::fixtures::RefusingPipeline(&calls), recorder.clone())).query();
     let mut first = single_rule_request(vec![("a.txt", "hi")]);
     first.root = PathBuf::from("/bad");
     let mut second = single_rule_request(vec![("b.txt", "there")]);

@@ -169,7 +169,7 @@ pub trait QueryEnv: Send + Sync {
     type Instruments: Instruments + Clone;
 }
 
-/// Concrete collaborator ports supplied to [`Query::query`].
+/// Caller-selected ports for the standard findings pipeline.
 pub struct QueryPorts<E: QueryEnv> {
     /// Per-file scan engine.
     pub scan: E::Scan,
@@ -215,9 +215,9 @@ impl<E: QueryEnv> PipelineEnv for QueryPorts<E> {
 }
 
 impl<E: QueryEnv> Query<(QueryPorts<E>, E::Instruments)> {
-    /// Bind the query operation to a reusable query pipeline.
-    #[must_use = "invoke the constructed query use case"]
-    pub fn query(self) -> impl QueryUseCase {
+    /// Build the findings pipeline with one row per key and ignore unclaimed files.
+    #[must_use = "bind the resulting pipeline to the query use case"]
+    pub fn bind_pipeline(self) -> Query<(impl PipelineServicePort, E::Instruments)> {
         let (ports, instruments) = self.inputs;
         let dependencies = PipelineParts::<QueryPorts<E>> {
             scan: ports.scan,
@@ -234,6 +234,15 @@ impl<E: QueryEnv> Query<(QueryPorts<E>, E::Instruments)> {
         };
         let pipeline =
             new((dependencies, RowKeeping::OnePerKey, UnclaimedPolicy::Ignore)).pipeline();
+        new((pipeline, instruments))
+    }
+}
+
+impl<P: PipelineServicePort, I: Instruments> Query<(P, I)> {
+    /// Execute queries with the supplied pipeline and recorder.
+    #[must_use = "invoke the constructed query use case"]
+    pub fn query(self) -> impl QueryUseCase {
+        let (pipeline, instruments) = self.inputs;
         query::factory::new(pipeline, instruments)
     }
 }
@@ -279,7 +288,7 @@ pub trait RowsEnv: Send + Sync {
     type Instruments: Instruments + Clone;
 }
 
-/// Concrete collaborator ports supplied to [`Query::rows`].
+/// Caller-selected ports for the standard rows pipeline.
 pub struct RowsPorts<E: RowsEnv> {
     /// Per-file scan engine.
     pub scan: E::Scan,
@@ -329,9 +338,16 @@ impl<E: RowsEnv> PipelineEnv for RowsPorts<E> {
 }
 
 impl<E: RowsEnv> Query<(RowsPorts<E>, E::Instruments)> {
-    /// Bind the rows operation to a reusable query pipeline.
-    #[must_use = "invoke the constructed rows use case"]
-    pub fn rows(self) -> impl RowsUseCase {
+    /// Build the table pipeline with every row retained and unclaimed files reported.
+    #[must_use = "bind the resulting pipeline to the rows use case"]
+    pub fn bind_pipeline(
+        self,
+    ) -> Query<(
+        impl PipelineServicePort,
+        E::Memory,
+        E::Headings,
+        E::Instruments,
+    )> {
         let (ports, instruments) = self.inputs;
         let dependencies = PipelineParts::<RowsPorts<E>> {
             scan: ports.scan,
@@ -348,14 +364,23 @@ impl<E: RowsEnv> Query<(RowsPorts<E>, E::Instruments)> {
         };
         let pipeline =
             new((dependencies, RowKeeping::EveryRow, UnclaimedPolicy::Report)).pipeline();
+        new((pipeline, ports.memory, ports.headings, instruments))
+    }
+}
+
+impl<P, M, H, I> Query<(P, M, H, I)>
+where
+    P: PipelineServicePort,
+    M: MemoryOutboundPort,
+    H: QueryHeadingsOutboundPort,
+    I: Instruments,
+{
+    /// Bind the supplied pipeline to memory checks and table projection.
+    #[must_use = "invoke the constructed rows use case"]
+    pub fn rows(self) -> impl RowsUseCase {
+        let (pipeline, memory, headings, instruments) = self.inputs;
         let projector = RowProjector::new(instruments.clone());
-        rows::factory::new(
-            pipeline,
-            ports.memory,
-            ports.headings,
-            projector,
-            instruments,
-        )
+        rows::factory::new(pipeline, memory, headings, projector, instruments)
     }
 }
 

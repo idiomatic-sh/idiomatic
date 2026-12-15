@@ -40,6 +40,8 @@ use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, Load, LoadEntry,
     LoadRequest, LoadedRules, RefusedRule, RuleCoverage, RuleRefusal, programs,
 };
+use ryo_query::application::pipeline::errors::PipelineError;
+use ryo_query::application::pipeline::types::CheckedBatchResult;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
 use ryo_query::outbound::cache::factory::file as file_cache;
@@ -92,6 +94,96 @@ impl<U: QueryUseCase> QueryUseCase for Measured<U> {
     fn query(&self, requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, QueryError>> {
         self.0.query(requests)
     }
+}
+
+/// A caller-owned pipeline that reports an unavailable file for every requested root.
+struct OfflinePipeline<'a>(&'a str);
+
+impl ryo_query::PipelineServicePort for OfflinePipeline<'_> {
+    fn execute(&self, requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, PipelineError>> {
+        requests
+            .into_iter()
+            .map(|request| {
+                Ok(QueryReport {
+                    unread: vec![ryo_query::Unread {
+                        path: FilePath::from(self.0.to_owned()),
+                        reason: ryo_query::ReadFailure::from(format!(
+                            "{} offline",
+                            request.root.display()
+                        )),
+                    }],
+                    ..QueryReport::default()
+                })
+            })
+            .collect()
+    }
+
+    fn execute_checked<G, E>(
+        &self,
+        requests: Vec<QueryRequest>,
+        before_publish: G,
+    ) -> CheckedBatchResult<E>
+    where
+        G: FnOnce() -> Result<(), E> + Send,
+        E: Send,
+    {
+        CheckedBatchResult {
+            results: self.execute(requests),
+            publish_gate: before_publish(),
+        }
+    }
+}
+
+#[test]
+fn both_workflows_use_the_callers_pipeline_and_recorder() {
+    let kit = TestInstruments::default();
+    let root = Path::new("mirror");
+    let query = make_query(
+        r#"let rows = select lines from "filesystem.line-count"; emit rows subject lines key(lines);"#,
+    );
+    let rules = BTreeMap::from([(
+        RuleId::try_from(WrittenText::from("local".to_owned())).expect("id"),
+        named(query.clone()),
+    )]);
+    let expected = vec![ryo_query::Unread {
+        path: FilePath::from("missing.rs".to_owned()),
+        reason: ryo_query::ReadFailure::from("mirror offline".to_owned()),
+    }];
+    let file = String::from("missing.rs");
+    let findings = ryo_query::factory::new((OfflinePipeline(&file), kit.clone())).query();
+    assert_eq!(
+        findings.query(vec![disk_request(root, rules)]),
+        vec![Ok(QueryReport {
+            unread: expected.clone(),
+            ..QueryReport::default()
+        })],
+    );
+
+    let table = ryo_query::factory::new((
+        OfflinePipeline(&file),
+        sysinfo_memory(MemoryBudget::Unbounded, kit.clone()),
+        empty_headings(kit.clone()),
+        kit.clone(),
+    ))
+    .rows();
+    let report = table
+        .rows(RunRequest {
+            root: root.to_path_buf(),
+            queries: vec![query],
+            limit: RowLimit::from(2_usize),
+        })
+        .expect("rows with one unread file");
+    assert_eq!(report.unread, expected);
+
+    let events = kit.snapshot();
+    let calls = |name: &'static str| {
+        let entered = RecordedEvent::Entered(PointName::from(name));
+        events.iter().filter(|event| **event == entered).count()
+    };
+    assert_eq!(calls("query.call"), 1);
+    assert_eq!(calls("query.rows"), 1);
+    // Budget lookup, pre-run check and the gate passed to execute_checked.
+    assert_eq!(calls("query.rows.memory"), 3);
 }
 
 /// Recorded instrumentation event.
@@ -880,6 +972,7 @@ fn build_query_use_case(
         },
         kit.clone(),
     ))
+    .bind_pipeline()
     .query();
     Measured(uc)
 }
@@ -1028,6 +1121,7 @@ fn exercise_rows_points(
         },
         kit.clone(),
     ))
+    .bind_pipeline()
     .rows();
     let rows_ok = rows_uc.rows(RunRequest {
         root: repo_dir.to_path_buf(),
@@ -1064,6 +1158,7 @@ fn exercise_rows_points(
         },
         kit.clone(),
     ))
+    .bind_pipeline()
     .rows();
     let over_err = rows_over.rows(RunRequest {
         root: repo_dir.to_path_buf(),

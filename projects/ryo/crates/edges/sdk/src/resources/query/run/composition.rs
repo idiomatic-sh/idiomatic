@@ -1157,6 +1157,7 @@ impl<K: Instruments> RunComposer<K> {
             },
             self.kit.clone(),
         ))
+        .bind_pipeline()
         .query()
     }
 
@@ -1486,6 +1487,7 @@ where
             },
             self.kit.clone(),
         ))
+        .bind_pipeline()
         .rows();
         rows.rows(request)
     }

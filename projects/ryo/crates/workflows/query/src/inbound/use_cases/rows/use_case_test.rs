@@ -691,6 +691,7 @@ fn build_rows_with_cache(
         },
         recorder,
     ))
+    .bind_pipeline()
     .rows()
 }
 
@@ -1241,6 +1242,7 @@ fn project_only_filesystem_file_query_returns_exact_paths_through_rows_use_case(
         },
         instrumentation::Off,
     ))
+    .bind_pipeline()
     .rows();
     let report = uc
         .rows(RunRequest {
@@ -1314,6 +1316,7 @@ fn mixed_claimed_and_unclaimed_repo_runs_language_filled_query_through_rows_use_
         },
         instrumentation::Off,
     ))
+    .bind_pipeline()
     .rows();
     let report = uc
         .rows(RunRequest {

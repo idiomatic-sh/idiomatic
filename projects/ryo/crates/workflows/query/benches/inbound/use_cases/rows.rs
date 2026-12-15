@@ -122,6 +122,7 @@ where
         },
         kit,
     ))
+    .bind_pipeline()
     .rows()
 }
 
@@ -292,6 +293,7 @@ pub(crate) fn rows_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<
         },
         InnerOff,
     ))
+    .bind_pipeline()
     .rows();
     let request = RunRequest {
         root: dir.path().to_path_buf(),
