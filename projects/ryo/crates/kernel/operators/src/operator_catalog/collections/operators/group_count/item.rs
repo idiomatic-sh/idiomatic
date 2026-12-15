@@ -92,7 +92,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                     value: count,
                 } in groups::ordered(groups)
                 {
-                    groups::write_numbers(
+                    crate::operator_catalog::concepts::columns::service::write_numbers(
                         source,
                         first,
                         &columns,

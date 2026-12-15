@@ -34,11 +34,11 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         order: &[ryo_table::table::schema::ColumnNumber],
         writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
-        use super::super::interface::DifferenceKernelServicePort as _;
+        use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                self.members(
+                self.copy_matching(
                     left,
                     right,
                     order,

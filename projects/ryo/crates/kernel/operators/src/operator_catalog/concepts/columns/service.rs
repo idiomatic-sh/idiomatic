@@ -307,6 +307,33 @@ pub(crate) fn append_row(
     writer.append(&Row { width, kind, value });
 }
 
+/// Publish a group's first key row and its computed number fields in the aggregate's declared order.
+pub(crate) fn write_numbers(
+    source: &impl StoredRead,
+    first: RowNumber,
+    keys: &[ColumnNumber],
+    cursors: &[impl ColumnRead],
+    numbers: &[CellWord],
+    writer: &mut impl RowWriteServicePort,
+) {
+    let index = |column: ColumnNumber| usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+    append_row(
+        writer,
+        (keys.len() + numbers.len()).into(),
+        |field| {
+            keys.get(index(field))
+                .map_or(CellKind::Number, |&column| source.kind(column))
+        },
+        |field| {
+            let at = index(field);
+            match cursors.get(at) {
+                Some(column) => column.at(first),
+                None => *core::ops::Index::index(numbers, at - keys.len()),
+            }
+        },
+    );
+}
+
 /// Forward an original row directly to the store, including its zero-column multiplicity.
 pub(crate) fn selected(
     writer: &mut impl RowWriteServicePort,
@@ -474,18 +501,30 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
 {
     fn copy_matching(
         &self,
-        source: &impl StoredRead,
-        columns: &[impl ColumnRead],
+        left: &impl TableColumns,
+        right: &impl TableColumns,
+        order: &[ColumnNumber],
+        expected: ryo_table::table::types::RowHit,
         writer: &mut impl RowWriteServicePort,
-        mut keep: impl FnMut(RowNumber) -> ryo_table::table::types::RowHit,
     ) -> Result<(), OperatorFault> {
+        use crate::run::concepts::resources::service::{first as insert_row, membership};
+        use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
         use instrumentation::Instruments as _;
+        let right_columns = cursors(right, order);
+        let left_columns = all_columns(left)?;
+        let mut members = DistinctRows::default();
+        for row in row_numbers(right.rows())? {
+            let _new_member = insert_row(&mut members, &right_columns, row);
+        }
+        let mut emitted = DistinctRows::default();
         self.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::copy_matching)).into(),
             || {
-                for row in row_numbers(source.rows())? {
-                    if keep(row) == ryo_table::table::types::RowHit::Hit {
-                        selected(writer, source, columns, row);
+                for row in row_numbers(left.rows())? {
+                    if membership(&members, &right_columns, &left_columns, row) == expected
+                        && insert_row(&mut emitted, &left_columns, row) == Occurrence::First
+                    {
+                        selected(writer, left, &left_columns, row);
                     }
                 }
                 Ok(())

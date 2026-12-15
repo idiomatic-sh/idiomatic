@@ -127,7 +127,7 @@ pub(super) fn write_digest(
     count: ryo_table::table::types::RowCount,
     writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
 ) {
-    groups::write_numbers(
+    crate::operator_catalog::concepts::columns::service::write_numbers(
         source,
         first,
         columns,

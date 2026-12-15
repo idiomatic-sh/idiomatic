@@ -111,23 +111,17 @@ const fn pair_selectivity_rank(kind: PairKind, file_domain: FileDomain) -> Selec
     }
 }
 
-/// Index the right-hand composite keys and emit every non-matching left-hand row from `start_row`.
-fn run_composite_right_indexed_from<L, R>(
-    left: &L,
-    right: &R,
-    lhs: &[L::Cursor<'_>],
-    rhs: &[R::Cursor<'_>],
-    output_columns: &[L::Cursor<'_>],
+/// Index the right-hand composite keys and stream the unmatched left suffix.
+fn unmatched_against_right(
+    left_rows: RowCount,
+    right_rows: RowCount,
+    lhs: &[impl ColumnRead],
+    rhs: &[impl ColumnRead],
     start_row: RowNumber,
-    writer: &mut impl RowWriteServicePort,
-) -> Result<(), OperatorFault>
-where
-    L: TableColumns,
-    R: TableColumns,
-{
+) -> Result<impl Iterator<Item = RowNumber>, OperatorFault> {
     let mut table: hashbrown::HashTable<RightKeyEntry> =
-        hashbrown::HashTable::with_capacity(usize::from(right.rows()));
-    for row in row_numbers(right.rows())? {
+        hashbrown::HashTable::with_capacity(usize::from(right_rows));
+    for row in row_numbers(right_rows)? {
         let hash = composite_hash(rhs, row);
         let _entry = table
             .entry(
@@ -141,45 +135,34 @@ where
             .or_insert(RightKeyEntry { hash, row });
     }
     let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(usize::MAX);
-    for number in row_numbers(left.rows())?.skip(start_idx) {
-        let hash = composite_hash(lhs, number);
-        let hit = table
-            .find(hash.0, |entry| {
-                entry.hash == hash
-                    && composite_equal(lhs, number, rhs, entry.row) == KeyEquality::Same
-            })
-            .is_some();
-        if !hit {
-            selected(writer, left, output_columns, number);
-        }
-    }
-    Ok(())
+    Ok(row_numbers(left_rows)?
+        .skip(start_idx)
+        .filter(move |&number| {
+            let hash = composite_hash(lhs, number);
+            table
+                .find(hash.0, |entry| {
+                    entry.hash == hash
+                        && composite_equal(lhs, number, rhs, entry.row) == KeyEquality::Same
+                })
+                .is_none()
+        }))
 }
 
-/// Index the smaller remaining left-hand composite keys from `start_row`, scan right with early exit, and emit unmatched rows.
-fn run_composite_left_indexed_from<L, R>(
-    left: &L,
-    right: &R,
-    lhs: &[L::Cursor<'_>],
-    rhs: &[R::Cursor<'_>],
-    output_columns: &[L::Cursor<'_>],
+/// Index distinct keys from the left suffix, and stop scanning as soon as every group matched.
+fn unmatched_left_groups(
+    left_rows: RowCount,
+    right_rows: RowCount,
+    lhs: &[impl ColumnRead],
+    rhs: &[impl ColumnRead],
     start_row: RowNumber,
-    writer: &mut impl RowWriteServicePort,
-) -> Result<(), OperatorFault>
-where
-    L: TableColumns,
-    R: TableColumns,
-{
+) -> Result<impl Iterator<Item = RowNumber>, OperatorFault> {
     let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(usize::MAX);
-    let remaining_left = usize::from(left.rows()).saturating_sub(start_idx);
-    if remaining_left == 0 {
-        return Ok(());
-    }
+    let remaining_left = usize::from(left_rows).saturating_sub(start_idx);
     let mut table: hashbrown::HashTable<LeftKeyEntry> =
         hashbrown::HashTable::with_capacity(remaining_left);
     let mut row_groups: Vec<KeyGroup> = Vec::with_capacity(remaining_left);
     let mut distinct_count = 0_u32;
-    for row in row_numbers(left.rows())?.skip(start_idx) {
+    for row in row_numbers(left_rows)?.skip(start_idx) {
         let hash = composite_hash(lhs, row);
         let entry = table
             .entry(
@@ -197,10 +180,11 @@ where
             });
         row_groups.push(entry.get().group);
     }
-    let group_total = usize::try_from(distinct_count).unwrap_or(0_usize);
+    let group_total =
+        usize::try_from(distinct_count).map_err(|_overflow| OperatorFault::ShapeMismatch)?;
     let mut matched = vec![KeyMatch::Unmatched; group_total];
     let mut remaining = group_total;
-    for right_row in row_numbers(right.rows())? {
+    for right_row in row_numbers(right_rows)? {
         let hash = composite_hash(rhs, right_row);
         if let Some(entry) = table.find(hash.0, |existing| {
             existing.hash == hash
@@ -217,15 +201,16 @@ where
         }
     }
     if remaining == 0 {
-        return Ok(());
+        row_groups.clear();
     }
-    for (number, &group) in row_numbers(left.rows())?.skip(start_idx).zip(&row_groups) {
-        if matched.get(usize::try_from(group.0).unwrap_or(usize::MAX)) == Some(&KeyMatch::Unmatched)
-        {
-            selected(writer, left, output_columns, number);
-        }
-    }
-    Ok(())
+    Ok(row_numbers(left_rows)?
+        .skip(start_idx)
+        .zip(row_groups)
+        .filter_map(move |(number, group)| {
+            usize::try_from(group.0)
+                .is_ok_and(|index| matched.get(index) == Some(&KeyMatch::Unmatched))
+                .then_some(number)
+        }))
 }
 
 /// Dispatch the remaining left rows from `start_row` to the smaller-side composite hash table.
@@ -245,10 +230,15 @@ where
     let (left_len, right_len) = (usize::from(left.rows()), usize::from(right.rows()));
     let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(left_len);
     if right_len <= left_len.saturating_sub(start_idx) {
-        run_composite_right_indexed_from(left, right, lhs, rhs, output_columns, start_row, writer)
+        for number in unmatched_against_right(left.rows(), right.rows(), lhs, rhs, start_row)? {
+            selected(writer, left, output_columns, number);
+        }
     } else {
-        run_composite_left_indexed_from(left, right, lhs, rhs, output_columns, start_row, writer)
+        for number in unmatched_left_groups(left.rows(), right.rows(), lhs, rhs, start_row)? {
+            selected(writer, left, output_columns, number);
+        }
     }
+    Ok(())
 }
 
 /// Maximum right-side row count scanned linearly before building a postings index via `right.find`.
@@ -260,139 +250,37 @@ const SMALL_SCAN_PRODUCT_LIMIT: usize = 64;
 /// Minimum `EveryPiece` cross-file right-side row count required to flip to build-left / scan-right.
 const ASYMMETRIC_SCAN_MIN_RIGHT: usize = 4_096;
 
-/// Index the smaller left-hand single key, stream-scan `right` with early exit, and emit unmatched
-/// left rows in original ascending order (preserving `u64::MAX == u64::MAX`).
-fn run_single_key_left_indexed<L, R>(
-    left: &L,
-    right: &R,
-    left_col: L::Cursor<'_>,
-    right_ord: ColumnNumber,
-    output_columns: &[L::Cursor<'_>],
-    writer: &mut impl RowWriteServicePort,
-) -> Result<(), OperatorFault>
-where
-    L: TableColumns,
-    R: TableColumns,
-{
-    let left_len = usize::from(left.rows());
+/// Stream the right column until every distinct left key is matched, including null words.
+fn unmatched_single_keys(
+    left_rows: RowCount,
+    right_rows: RowCount,
+    left_col: impl ColumnRead,
+    right_col: impl ColumnRead,
+) -> Result<impl Iterator<Item = RowNumber>, OperatorFault> {
+    let left_len = usize::from(left_rows);
     let mut keys: rustc_hash::FxHashMap<CellWord, KeyMatch> =
         rustc_hash::FxHashMap::with_capacity_and_hasher(left_len, rustc_hash::FxBuildHasher);
-    for number in row_numbers(left.rows())? {
+    for number in row_numbers(left_rows)? {
         let _entry = keys
             .entry(left_col.at(number))
             .or_insert(KeyMatch::Unmatched);
     }
-    let (mut remaining, right_col) = (keys.len(), right.column(right_ord));
-    if remaining == 0 {
-        return Ok(());
-    }
-    for right_row in row_numbers(right.rows())? {
+    let mut remaining = keys.len();
+    for right_row in row_numbers(right_rows)? {
         if let Some(slot) = keys.get_mut(&right_col.at(right_row))
             && *slot == KeyMatch::Unmatched
         {
             *slot = KeyMatch::Matched;
             remaining = remaining.saturating_sub(1);
             if remaining == 0 {
-                return Ok(());
-            }
-        }
-    }
-    for number in row_numbers(left.rows())? {
-        if keys.get(&left_col.at(number)) == Some(&KeyMatch::Unmatched) {
-            selected(writer, left, output_columns, number);
-        }
-    }
-    Ok(())
-}
-
-/// Linearly scan a tiny translated right-hand single-key cursor without materializing or indexing.
-fn run_single_key_linear_cursor<L, R>(
-    left: &L,
-    right: &R,
-    left_col: L::Cursor<'_>,
-    right_col: R::Cursor<'_>,
-    output_columns: &[L::Cursor<'_>],
-    writer: &mut impl RowWriteServicePort,
-) -> Result<(), OperatorFault>
-where
-    L: TableColumns,
-    R: TableColumns,
-{
-    let right_len = usize::from(right.rows());
-    if right_len <= SMALL_SCAN_RIGHT_LIMIT {
-        let mut tiny = [CellWord::from(u64::MAX); SMALL_SCAN_RIGHT_LIMIT];
-        for (slot, right_row) in tiny.iter_mut().zip(row_numbers(right.rows())?) {
-            *slot = right_col.at(right_row);
-        }
-        return run_single_key_linear(
-            left,
-            left_col,
-            tiny.get(..right_len).unwrap_or(&tiny),
-            output_columns,
-            writer,
-        );
-    }
-    for number in row_numbers(left.rows())? {
-        let key = left_col.at(number);
-        let mut matched = false;
-        for right_row in row_numbers(right.rows())? {
-            if right_col.at(right_row) == key {
-                matched = true;
                 break;
             }
         }
-        if !matched {
-            selected(writer, left, output_columns, number);
-        }
     }
-    Ok(())
-}
-
-/// Linearly scan a tiny contiguous right-hand single-key slice without building a postings index.
-fn run_single_key_linear<L>(
-    left: &L,
-    left_col: L::Cursor<'_>,
-    right_slice: &[CellWord],
-    output_columns: &[L::Cursor<'_>],
-    writer: &mut impl RowWriteServicePort,
-) -> Result<(), OperatorFault>
-where
-    L: TableColumns,
-{
-    for number in row_numbers(left.rows())? {
-        if !right_slice.contains(&left_col.at(number)) {
-            selected(writer, left, output_columns, number);
-        }
-    }
-    Ok(())
-}
-
-/// Linearly scan a tiny right-hand multi-key table without building a postings index or hash table.
-fn run_multi_key_linear<L, R>(
-    left: &L,
-    right: &R,
-    lhs: &[L::Cursor<'_>],
-    rhs: &[R::Cursor<'_>],
-    output_columns: &[L::Cursor<'_>],
-    writer: &mut impl RowWriteServicePort,
-) -> Result<(), OperatorFault>
-where
-    L: TableColumns,
-    R: TableColumns,
-{
-    for number in row_numbers(left.rows())? {
-        let mut matched = false;
-        for right_row in row_numbers(right.rows())? {
-            if composite_equal(lhs, number, rhs, right_row) == KeyEquality::Same {
-                matched = true;
-                break;
-            }
-        }
-        if !matched {
-            selected(writer, left, output_columns, number);
-        }
-    }
-    Ok(())
+    let pending = if remaining == 0 { 0 } else { left_len };
+    Ok(row_numbers(left_rows)?
+        .take(pending)
+        .filter(move |&number| keys.get(&left_col.at(number)) == Some(&KeyMatch::Unmatched)))
 }
 
 /// Decide whether to flip an asymmetric cross-file `EveryPiece` antijoin to build-left / scan-right.
@@ -436,21 +324,19 @@ where
                 .iter()
                 .all(|col| matches!(col.direct_slice(), DirectSlice::Contiguous(_))))
     {
-        return run_multi_key_linear(left, right, lhs, &rhs, output_columns, writer);
-    }
-    if scan_decision(policy, left.rows(), right.rows()) == ScanDecision::BuildLeftScanRight {
-        return run_composite_left_indexed_from(
-            left,
-            right,
-            lhs,
-            &rhs,
-            output_columns,
-            0_u32.into(),
-            writer,
-        );
+        for number in row_numbers(left.rows())? {
+            let matched = row_numbers(right.rows())?
+                .any(|row| composite_equal(lhs, number, &rhs, row) == KeyEquality::Same);
+            if !matched {
+                selected(writer, left, output_columns, number);
+            }
+        }
+        return Ok(());
     }
     let low_card_primary = matches!(policy.kind, PairKind::Same(CellKind::Flag));
-    if low_card_primary && left_len > 32 && right_len > 32 {
+    if scan_decision(policy, left.rows(), right.rows()) == ScanDecision::BuildLeftScanRight
+        || (low_card_primary && left_len > 32 && right_len > 32)
+    {
         return run_composite_from(left, right, lhs, &rhs, output_columns, 0_u32.into(), writer);
     }
     let (Some(primary_left), Some(&primary_right), Some(rest_left), Some(rest_right)) = (
@@ -526,33 +412,42 @@ where
         || left_len.saturating_mul(right_len) <= SMALL_SCAN_PRODUCT_LIMIT
     {
         let right_col = right.column(right_ord);
-        match right_col.direct_slice() {
-            DirectSlice::Contiguous(slice) => {
-                let right_slice = slice.get(..right_len).unwrap_or(slice);
-                return run_single_key_linear(left, left_col, right_slice, output_columns, writer);
-            }
+        let mut tiny = [CellWord::from(u64::MAX); SMALL_SCAN_RIGHT_LIMIT];
+        let contiguous = match right_col.direct_slice() {
+            DirectSlice::Contiguous(slice) => Some(slice.get(..right_len).unwrap_or(slice)),
             DirectSlice::Translated if policy.phase == PairPhase::CrossFile => {
-                return run_single_key_linear_cursor(
-                    left,
-                    right,
-                    left_col,
-                    right_col,
-                    output_columns,
-                    writer,
-                );
+                if right_len > SMALL_SCAN_RIGHT_LIMIT {
+                    for number in row_numbers(left.rows())? {
+                        let key = left_col.at(number);
+                        if !row_numbers(right.rows())?.any(|row| right_col.at(row) == key) {
+                            selected(writer, left, output_columns, number);
+                        }
+                    }
+                    return Ok(());
+                }
+                for (slot, row) in tiny.iter_mut().zip(row_numbers(right.rows())?) {
+                    *slot = right_col.at(row);
+                }
+                tiny.get(..right_len)
             }
-            DirectSlice::Translated => {}
+            DirectSlice::Translated => None,
+        };
+        if let Some(slice) = contiguous {
+            for number in row_numbers(left.rows())? {
+                if !slice.contains(&left_col.at(number)) {
+                    selected(writer, left, output_columns, number);
+                }
+            }
+            return Ok(());
         }
     }
     if scan_decision(policy, left.rows(), right.rows()) == ScanDecision::BuildLeftScanRight {
-        return run_single_key_left_indexed(
-            left,
-            right,
-            left_col,
-            right_ord,
-            output_columns,
-            writer,
-        );
+        for number in
+            unmatched_single_keys(left.rows(), right.rows(), left_col, right.column(right_ord))?
+        {
+            selected(writer, left, output_columns, number);
+        }
+        return Ok(());
     }
     for number in row_numbers(left.rows())? {
         if right.find(right_ord, left_col.at(number)).next().is_none() {
@@ -621,60 +516,9 @@ item!(AntijoinItem, Antijoin, AntijoinArguments);
 
 impl<Owner: ObservationServicePort> AntijoinKernelServicePort for Owner {
     type Arguments = AntijoinArguments;
-    /// Exclude a left row when the right-hand store finds its complete key.
-    fn antijoin(
-        &self,
-        arguments: &AntijoinArguments,
-        left: &impl TableColumns,
-        right: &impl TableRead,
-        left_shape: &Shape,
-        right_shape: &Shape,
-        writer: &mut impl RowWriteServicePort,
-    ) -> Result<(), OperatorFault> {
-        self.antijoin_with_elision(
-            arguments,
-            left,
-            right,
-            crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes {
-                left: left_shape,
-                right: right_shape,
-            },
-            FileDomain::General,
-            writer,
-        )
-    }
-    /// Exclude a left row when the right-hand store finds its complete key, with optional `File` elision.
-    fn antijoin_with_elision(
-        &self,
-        arguments: &AntijoinArguments,
-        left: &impl TableColumns,
-        right: &impl TableRead,
-        shapes: crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes<
-            '_,
-        >,
-        file_domain: FileDomain,
-        writer: &mut impl RowWriteServicePort,
-    ) -> Result<(), OperatorFault> {
-        let phase = match file_domain {
-            FileDomain::SingleFileClean => PairPhase::SingleFileClean,
-            FileDomain::General => PairPhase::SingleFile,
-        };
-        self.antijoin_with_context(
-            arguments,
-            left,
-            right,
-            shapes,
-            AntijoinContext {
-                file_domain,
-                phase,
-                right_reaches: &[],
-            },
-            writer,
-        )
-    }
     /// Exclude a left row when the right-hand store finds its complete key, honoring cross-file
     /// `KeyReach` metadata to flip asymmetric `EveryPiece` probes to build-left / stream-scan-right.
-    fn antijoin_with_context(
+    fn antijoin(
         &self,
         arguments: &AntijoinArguments,
         left: &impl TableColumns,
