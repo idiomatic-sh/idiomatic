@@ -1,6 +1,6 @@
 //! Typed operator calls and their spelling in a query.
 use crate::compare::types::{LiteralText, PlanConstant, WholeNumber};
-use crate::kernels::concepts::recipe::types::PreparedStep;
+use crate::kernels::types::PreparedStep;
 use crate::operands::types::{
     AsOfBound, CaptureSeparator, CapturedText, ConstantRow, CountMark, CountedRows, Direction,
     EdgeKeys, ExistsMark, ExtendedValue, OptionalColumn, OrderComparison, OutputColumn, ProbeMark,

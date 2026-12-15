@@ -9,9 +9,10 @@ use crate::compare::types::{
     AnswerScope, BoundBytes, BoundComparison, BoundFinite, BoundNumeric, BoundPredicate,
     BoundSuccessor, LiteralWord, Membership, NumericValue, Scalar, SuccessorInteger, SymbolSet,
 };
-use crate::kernels::concepts::recipe::types::{
-    BoundOperation, PreparedStep, RecipeScope, StepRecipe,
-};
+use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::kernels::concepts::recipe::types::RecipeScope;
+use crate::kernels::concepts::recipe::types::StepRecipe;
+use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::collections::operators::rank::types::{RankLayers, RankSpelling};
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,

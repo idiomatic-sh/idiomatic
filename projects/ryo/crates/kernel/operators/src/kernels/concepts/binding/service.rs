@@ -7,14 +7,15 @@ use crate::compare::interface::CompareServicePort;
 use crate::compare::schema::{GlobPatternList, PatternBytes};
 use crate::compare::types::{BoundComparison, BoundPredicate, Function, LiteralText, Scalar};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
-use crate::kernels::concepts::recipe::types::{
-    BoundOperation, PreparedStep, RecipeScope, StepRecipe,
-};
+use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::kernels::concepts::recipe::types::RecipeScope;
+use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::kernels::concepts::select::interface::SelectServicePort;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort as _;
 use crate::kernels::service::KernelsService;
 use crate::kernels::types::KernelRun;
+use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::collections::operators::interface::{
     OperatorBindings, OperatorRecipeServicePort as _,
 };

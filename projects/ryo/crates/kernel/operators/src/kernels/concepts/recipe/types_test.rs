@@ -1,5 +1,8 @@
 //! Verify prepared step wrapper conversions.
-use super::types::{BoundOperation, PreparedStep, RecipeScope, StepRecipe};
+use super::types::BoundOperation;
+use super::types::RecipeScope;
+use super::types::StepRecipe;
+use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::types::OperatorName;
 
 #[test]

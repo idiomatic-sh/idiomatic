@@ -1,5 +1,5 @@
 //! Prepared ordinals and the live loans for evaluating one operator.
-pub use crate::kernels::concepts::recipe::types::PreparedStep;
+use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::{FileBuffers, NodeTable, TableHandle};
@@ -8,6 +8,42 @@ use instrumentation::CountAmount;
 use ryo_table::table::types::CellWord;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
+
+/// Immutable operator-specific record shared through the prepared graph.
+///
+/// The recipe's constructor belongs to the kernel that prepared it.
+///
+/// ```compile_fail,E0423
+/// use ryo_operators::kernels::types::PreparedStep;
+/// fn forged() -> PreparedStep { PreparedStep(todo!()) }
+/// ```
+///
+/// Borrowing a recipe for a read cannot replace the owner's value.
+///
+/// ```compile_fail,E0594
+/// use ryo_operators::kernels::types::PreparedStep;
+/// fn overwrite(view: &PreparedStep, other: PreparedStep) { *view = other; }
+/// ```
+#[derive(Debug)]
+pub struct PreparedStep(StepRecipe);
+
+impl AsRef<StepRecipe> for PreparedStep {
+    fn as_ref(&self) -> &StepRecipe {
+        &self.0
+    }
+}
+
+impl AsMut<StepRecipe> for PreparedStep {
+    fn as_mut(&mut self) -> &mut StepRecipe {
+        &mut self.0
+    }
+}
+
+impl From<StepRecipe> for PreparedStep {
+    fn from(value: StepRecipe) -> Self {
+        Self(value)
+    }
+}
 
 /// One operation's plan, data loans, and output state.
 pub struct KernelRun<'r, S: Tables> {

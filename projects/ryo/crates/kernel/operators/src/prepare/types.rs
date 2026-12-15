@@ -1,7 +1,7 @@
 //! Typed positions and scope in a logical operator graph.
 use crate::compare::schema::PatternCache;
 use crate::compare::types::Function;
-use crate::kernels::concepts::recipe::types::PreparedStep;
+use crate::kernels::types::PreparedStep;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};

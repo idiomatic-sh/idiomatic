@@ -1,5 +1,5 @@
 //! Calls on each catalog item and its own typed arguments.
-use crate::kernels::concepts::recipe::types::PreparedStep;
+use crate::kernels::types::PreparedStep;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorName, SelectedRecipe};

@@ -1,5 +1,5 @@
 //! Persist completed outputs in their declared scope.
-use crate::kernels::concepts::recipe::types::PreparedStep;
+use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
 use crate::prepare::types::StepScope;

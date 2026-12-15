@@ -24,24 +24,6 @@ pub(crate) enum BoundOperation {
     Rows(Box<[Box<[TextId]>]>),
 }
 
-/// Immutable operator-specific record shared through the prepared graph.
-///
-/// The recipe's constructor belongs to the kernel that prepared it.
-///
-/// ```compile_fail,E0423
-/// use ryo_operators::kernels::types::PreparedStep;
-/// fn forged() -> PreparedStep { PreparedStep(todo!()) }
-/// ```
-///
-/// Borrowing a recipe for a read cannot replace the owner's value.
-///
-/// ```compile_fail,E0594
-/// use ryo_operators::kernels::types::PreparedStep;
-/// fn overwrite(view: &PreparedStep, other: PreparedStep) { *view = other; }
-/// ```
-#[derive(Debug)]
-pub struct PreparedStep(StepRecipe);
-
 /// Prepared kernel state shared by planning and the worker.
 #[derive(Debug)]
 pub(crate) struct StepRecipe {
@@ -51,24 +33,6 @@ pub(crate) struct StepRecipe {
     pub data: BoundOperation,
     /// Workers fork compiled matcher state once, on their first request.
     pub scope: RecipeScope,
-}
-
-impl AsRef<StepRecipe> for PreparedStep {
-    fn as_ref(&self) -> &StepRecipe {
-        &self.0
-    }
-}
-
-impl AsMut<StepRecipe> for PreparedStep {
-    fn as_mut(&mut self) -> &mut StepRecipe {
-        &mut self.0
-    }
-}
-
-impl From<StepRecipe> for PreparedStep {
-    fn from(value: StepRecipe) -> Self {
-        Self(value)
-    }
 }
 
 /// Which owner retains this prepared step.
