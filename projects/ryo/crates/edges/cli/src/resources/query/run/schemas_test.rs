@@ -1,7 +1,7 @@
 //! What the schemas of this command accept and refuse, one row of `CASES` for each input.
 
 use super::super::interface::RunArguments;
-use super::RunRefusal;
+use super::RunSchemaError;
 use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
 use crate::output::progress::ProgressSlot;
 use crate::output::render::factory::render;
@@ -32,7 +32,7 @@ type Input = Given;
 /// What the schemas answer.
 type Value = Answered;
 /// Why the schemas refused or failed.
-type Failure = RunRefusal;
+type Failure = RunSchemaError;
 
 /// Reads a command line into this command's arguments.
 #[derive(clap::Parser)]
@@ -69,13 +69,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_blank_value_is_refused"),
         word: Word::Refuses,
         input: || Given::Line(vec!["--text", " "]),
-        expect: Expect::Error(RunRefusal::BlankText),
+        expect: Expect::Error(RunSchemaError::BlankText),
     },
     Case {
         name: CaseName("a_blank_value_among_several_is_refused"),
         word: Word::Refuses,
         input: || Given::Line(vec!["--text", "x", "--text", " "]),
-        expect: Expect::Error(RunRefusal::BlankText),
+        expect: Expect::Error(RunSchemaError::BlankText),
     },
     Case {
         name: CaseName("a_closed_stream_ends_the_json_answer_as_closed"),
@@ -88,11 +88,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Fails,
         input: || Given::Stream(std::io::ErrorKind::StorageFull),
         expect: Expect::Refusal(|error| match error {
-            RunRefusal::Output(reason) if !reason.is_empty() => Selection::Matches,
-            RunRefusal::BlankText
-            | RunRefusal::Failed(_)
-            | RunRefusal::OutputClosed
-            | RunRefusal::Output(_) => Selection::Differs,
+            RunSchemaError::Output(reason) if !reason.is_empty() => Selection::Matches,
+            RunSchemaError::BlankText
+            | RunSchemaError::Failed(_)
+            | RunSchemaError::OutputClosed
+            | RunSchemaError::Output(_) => Selection::Differs,
         }),
     },
 ];
@@ -108,16 +108,15 @@ fn subject(input: Input) -> Result<Value, Failure> {
 fn requested(line: Vec<&'static str>) -> Result<Value, Failure> {
     let parsed = <Line as clap::Parser>::try_parse_from(std::iter::once("ryo").chain(line))
         .expect("the row's command line is well formed");
-    super::request(
-        parsed.root.unwrap_or_else(|| ".".to_owned()),
-        &parsed.arguments.text,
-        parsed.arguments.limit,
-    )
-    .map(|request| {
-        let limit = usize::from(request.limit);
-        let named = request.queries.len();
-        Answered::Request(limit, named)
-    })
+    parsed
+        .arguments
+        .checked(parsed.root.unwrap_or_else(|| ".".to_owned()))
+        .map(|checked| {
+            let request = checked.request;
+            let limit = usize::from(request.limit);
+            let named = request.queries.len();
+            Answered::Request(limit, named)
+        })
 }
 
 #[test]
@@ -149,7 +148,7 @@ impl std::io::Write for Refusing {
 }
 
 /// How the run ends when its whole JSON answer is written onto a refusing stream.
-fn json_ended_by(kind: std::io::ErrorKind) -> Result<(), RunRefusal> {
+fn json_ended_by(kind: std::io::ErrorKind) -> Result<(), RunSchemaError> {
     let json_render = render(
         Format::Json,
         ProgressSlot::default(),

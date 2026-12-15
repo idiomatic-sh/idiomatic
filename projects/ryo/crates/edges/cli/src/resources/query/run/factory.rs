@@ -5,6 +5,7 @@ use crate::output::render::interface::{Render, ReportWriter};
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 
 /// Bind the caller's selections for one run.
+#[must_use = "run the selected command"]
 pub(crate) fn new(
     operation: impl RowsUseCase,
     writer: impl ReportWriter,

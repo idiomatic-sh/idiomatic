@@ -20,8 +20,8 @@ enum CaseInput {
 }
 /// Row input for the command case table.
 type Input = CaseInput;
-/// How many lines the command prints when it succeeds.
-type Value = usize;
+/// Exact terminal answer for the command or no output for the grammar check.
+type Value = std::borrow::Cow<'static, str>;
 /// How the command ends when it does not succeed.
 type Failure = Outcome;
 
@@ -51,13 +51,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("the_command_recorder_reaches_root_and_module_grammar_stages"),
         word: Word::Succeeds,
         input: || Input::Grammar,
-        expect: Expect::Value(0_usize),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("")),
     },
     Case {
         name: CaseName("prints_ok_for_valid_text"),
         word: Word::Succeeds,
         input: || Input::Line(vec!["--text", VALID]),
-        expect: Expect::Value(3_usize),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "ok\nrelations: function\noperators: select\n",
+        )),
     },
     Case {
         name: CaseName("prints_the_error_with_its_span"),
@@ -89,7 +91,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(input: Input) -> Result<Value, Failure> {
     let Input::Line(line) = input else {
         crate::cases::check_grammar(crate::factory::syntax);
-        return Ok(0);
+        return Ok(std::borrow::Cow::Borrowed(""));
     };
     let parsed = <Line as clap::Parser>::try_parse_from(std::iter::once("ryo").chain(line))
         .map_err(|_refused| Outcome::Error)?;
@@ -127,8 +129,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
         assert!(answer.is_empty(), "refusal wrote a success answer");
         return Err(outcome);
     }
-    assert_eq!(answer, "ok\nrelations: function\noperators: select\n");
-    Ok(answer.lines().count())
+    Ok(std::borrow::Cow::Owned(answer))
 }
 
 /// The `succeeds` rows: the command line is accepted and the printed answer has three lines.

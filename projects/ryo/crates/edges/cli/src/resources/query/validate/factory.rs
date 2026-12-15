@@ -8,6 +8,7 @@ use ryo_operators::operator_catalog::interface::OperatorCatalog;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 
 /// Construct the command with the supplied collaborators.
+#[must_use = "run the selected command"]
 pub(crate) fn new(
     operation: impl ValidateUseCase,
     operators: impl OperatorCatalog,

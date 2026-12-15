@@ -56,9 +56,8 @@ use crate::outcome::Outcome;
 use crate::output::PresentationServicePort as _;
 use crate::output::render::interface::Render;
 use crate::resources;
-use crate::resources::query::run::interface::{
-    CheckedRun, RunCommandServicePort as _, RunInput, RunRefusal,
-};
+use crate::resources::query::run::interface::RunCommandServicePort as _;
+use crate::resources::query::run::schemas::RunSchemaError as RunRefusal;
 use crate::resources::query::validate::interface::ValidateCommandServicePort;
 use crate::resources::query::{QueryCommand, run, validate};
 use ryo_language::ProjectInputsServicePort as _;
@@ -122,10 +121,7 @@ where
 {
     let kit = edge.kit.clone();
     kit.measure(crate::edge::CommandPoint::Run.into(), || {
-        let checked = match CheckedRun::try_from(RunInput {
-            root: edge.start.as_ref().to_owned(),
-            arguments,
-        }) {
+        let checked = match arguments.checked(edge.start.as_ref().to_owned()) {
             Ok(checked) => checked,
             Err(error) => return edge.render.fail(&error, Outcome::Failure),
         };
@@ -154,10 +150,10 @@ where
 {
     let scheduler = Arc::new(ryo_query::outbound::scheduler::factory::rayon(
         WorkersAsked::from(u32::from(edge.machine).max(1_u32)),
-        edge.kit.clone(),
+        edge.registered.kit.clone(),
     ));
     let ports = query_ports(edge, memory, scheduler)?;
-    Ok(ryo_query::factory::new((ports, edge.kit.clone())).bind_rows())
+    Ok(ryo_query::factory::new((ports, edge.registered.kit.clone())).bind_rows())
 }
 
 /// Project rows and report partials through the same worker kit.

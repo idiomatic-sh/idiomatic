@@ -1,7 +1,7 @@
 //! `query run`: execute a checked query and present its report.
 
 use super::interface::RunCommandServicePort;
-use super::interface::RunRefusal;
+use super::schemas::RunSchemaError as RunRefusal;
 use crate::outcome::Outcome;
 use crate::output::{PresentationServicePort as _, render::interface::Render};
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
@@ -9,7 +9,7 @@ use ryo_query::inbound::use_cases::rows::types::{RunReport, RunRequest};
 
 /// Composed `query run` executor owning its pre-wired [`RowsUseCase`], report writer and selected render adapter.
 pub(super) struct RunCommandService<U, W, R> {
-    /// Pre-wired rows use case constructed once from composition settings and collaborators.
+    /// The rows workflow selected for this invocation.
     rows_use_case: U,
     /// The report encoder bound to this invocation.
     writer: W,

@@ -410,28 +410,26 @@ fn subject(input: Input) -> Result<Value, Failure> {
     let (resolved_root, _guard) = resolve_root(parsed.root.as_deref());
     let format = parsed.output.format();
     let edge = edge_of(resolved_root, format, Off);
-    let request = super::schemas::request(
-        edge.start.as_ref().to_owned(),
-        &parsed.arguments.text,
-        parsed.arguments.limit,
-    )
-    .map_err(|_refused| Outcome::Failure)?;
+    let checked = parsed
+        .arguments
+        .checked(edge.start.as_ref().to_owned())
+        .map_err(|_refused| Outcome::Failure)?;
     let printed = Arc::new(Mutex::new(Vec::new()));
     let out = Shared(Arc::clone(&printed));
-    let ran = super::composition::build(
-        crate::factory::rows(
-            &edge,
-            super::schemas::memory(parsed.arguments.memory_budget),
-        )
-        .map_err(|_failed| Outcome::Error)?,
-        report_writer(edge.render.document(), Off),
-        edge.render,
-    )
-    .answer(request, out)
-    .map_err(|_failed| Outcome::Error);
+    let ran = crate::factory::rows(&edge, checked.memory)
+        .map_err(|_failed| Outcome::Error)
+        .and_then(|operation| {
+            super::composition::build(
+                operation,
+                report_writer(edge.render.document(), Off),
+                edge.render,
+            )
+            .answer(checked.request, out)
+            .map_err(|_failed| Outcome::Error)
+        });
     if matches!(ran, Err(Outcome::Error)) && format == Format::Json {
         assert!(
-            printed.lock().map_or(true, |bytes| bytes.is_empty()),
+            printed.lock().expect("captured output").is_empty(),
             "a failed run printed a prefix"
         );
     }
@@ -472,25 +470,18 @@ fn printed(line: &[&'static str]) -> Printed {
     let (resolved_root, _guard) = resolve_root(parsed.root.as_deref());
     let format = parsed.output.format();
     let edge = edge_of(resolved_root, format, Off);
-    let limit = parsed.arguments.limit;
     let bytes = Arc::new(Mutex::new(Vec::new()));
     let out = Shared(Arc::clone(&bytes));
-    let request = super::schemas::request(
-        edge.start.as_ref().to_owned(),
-        &parsed.arguments.text,
-        limit,
-    )
-    .map_err(|refused| refused.to_string())?;
+    let checked = parsed
+        .arguments
+        .checked(edge.start.as_ref().to_owned())
+        .map_err(|refused| refused.to_string())?;
     super::composition::build(
-        crate::factory::rows(
-            &edge,
-            super::schemas::memory(parsed.arguments.memory_budget),
-        )
-        .map_err(|error| error.to_string())?,
+        crate::factory::rows(&edge, checked.memory).map_err(|error| error.to_string())?,
         report_writer(edge.render.document(), Off),
         edge.render,
     )
-    .answer(request, out)
+    .answer(checked.request, out)
     .map_err(|error| error.to_string())?;
     let text = bytes
         .lock()
@@ -1051,7 +1042,7 @@ impl std::io::Write for FailedOutput {
 
 /// The command distinguishes downstream closure from a real output failure in both modes.
 fn query_run_preserves_output_errors() {
-    use super::interface::RunRefusal;
+    use super::schemas::RunSchemaError as RunRefusal;
     use std::io::ErrorKind;
 
     let request = RunRequest {
