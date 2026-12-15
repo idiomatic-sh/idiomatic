@@ -118,7 +118,22 @@ impl<P> WalkProviderService<P> {
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E, R, D, P, T, U> {
+pub(crate) struct WalkPorts<
+    S,
+    N,
+    I: Instruments,
+    B,
+    F,
+    L,
+    A,
+    E,
+    R,
+    D,
+    P,
+    T,
+    U,
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+> {
     /// Worker projection for formats.
     pub(crate) formats: D,
     /// Worker projection for raw fields.
@@ -126,23 +141,15 @@ pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E, R, D, P, T, U> 
     /// Worker projection for literal parses.
     pub(crate) literal_parses: T,
     /// Interpolation rows for the standard format grammar.
-    pub(crate) fstrings: <PythonSemantics as SemanticProvider<I>>::FStrings,
+    pub(crate) spelling: Voc,
+    /// Worker interpolation projection.
+    pub(crate) fstrings: <PythonSemantics as SemanticProvider<I>>::FStrings<Voc>,
     /// Readers shared by direct and lazy file views.
-    pub(crate) direct: PythonWalk<I, R, U>,
+    pub(crate) direct: PythonWalk<I, R, U, Voc>,
     /// Lazy semantic stages selected by the provider.
     pub(crate) builder: <PythonSemantics as SemanticProvider<I>>::Builder,
-    /// File-level terminals writer.
-    pub(crate) terminals: crate::domain::terminal_facts::service::TerminalFactsService<
-        I,
-        <PythonSemantics as SemanticProvider<I>>::Nodes,
-    >,
-    /// Whole-file expression shapes.
-    pub(crate) shapes: crate::domain::shape_facts::service::ShapeFactsService<
-        I,
-        <PythonSemantics as SemanticProvider<I>>::Nodes,
-    >,
     /// Renderer for individual syntax requests.
-    pub(crate) renderer: crate::domain::rendering::service::RenderingService<I>,
+    pub(crate) renderer: crate::domain::rendering::service::RenderingService<I, Voc>,
     /// Whole-file expression types.
     pub(crate) types: crate::domain::type_facts::service::TypeFactsService<
         I,
@@ -299,7 +306,9 @@ impl<
         + Send
         + Sync
         + 'static,
-> WalkProviderServicePort for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U>>
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -501,11 +510,12 @@ impl<
         + Sync
         + 'static,
     V,
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
 > WalkUseCase
     for WalkUseCaseImpl<
         '_,
         '_,
-        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U>>,
+        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc>>,
         V,
     >
 where
@@ -518,7 +528,7 @@ where
     F: FormatSyntaxOutboundPort,
     L: LiteralExpressionOutboundPort,
     V: ParsedVisitServicePort<
-        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U>>,
+        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc>>,
     >,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -565,8 +575,6 @@ where
                 nodes: &provider.ports.direct.nodes,
                 typed: std::cell::OnceCell::new(),
                 builder: &provider.ports.builder,
-                terminals: &provider.ports.terminals,
-                shapes: &provider.ports.shapes,
                 renderer: &provider.ports.renderer,
                 types: &provider.ports.types,
                 indentation: &provider.ports.direct.indentation,
@@ -691,7 +699,7 @@ impl<I: Instruments> Drop for IndexedGuard<'_, I> {
     }
 }
 
-impl<'a, N, B, F, L, I, U>
+impl<'a, N, B, F, L, I, U, Voc: crate::domain::model_names::interface::NameBatchServicePort>
     From<
         &'a mut PythonWalkFile<
             '_,
@@ -703,6 +711,7 @@ impl<'a, N, B, F, L, I, U>
             <PythonSemantics as SemanticProvider<I>>::Builder,
             <PythonSemantics as SemanticProvider<I>>::Nodes,
             U,
+            Voc,
         >,
     > for IndexedGuard<'a, I>
 where
@@ -719,6 +728,7 @@ where
             <PythonSemantics as SemanticProvider<I>>::Builder,
             <PythonSemantics as SemanticProvider<I>>::Nodes,
             U,
+            Voc,
         >,
     ) -> Self {
         let index = source
@@ -733,9 +743,6 @@ where
             });
         let file = PythonFile {
             builder: source.builder,
-            terminals: source.terminals,
-            shapes: source.shapes,
-            renderer: source.renderer,
             types: source.types,
             syntax: SyntaxFile {
                 table: source.table,
@@ -773,7 +780,7 @@ macro_rules! forward {
             fn $module(
                 &self,
                 file: &mut Self::File<'_>,
-                words: &mut Dictionary<I>,
+                words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
@@ -790,7 +797,7 @@ macro_rules! absent {
             fn $module(
                 &self,
                 _file: &mut Self::File<'_>,
-                _words: &mut Dictionary<I>,
+                _words: &mut Dictionary,
                 _demand: &Demand,
                 _rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
@@ -903,62 +910,91 @@ fn vocabulary_of(
 }
 
 /// Indexed data and the worker's named reader for static file callbacks.
-pub(crate) struct DirectFile<'f, I: Instruments, U> {
+pub(crate) struct DirectFile<'f, I: Instruments, U, Voc> {
+    /// Renderer selected by the worker.
+    pub(crate) renderer: &'f crate::domain::rendering::service::RenderingService<I, Voc>,
     /// Materialized file used by ordinary relation readers.
     pub(crate) indexed: IndexedFile<'f, I>,
     /// Worker reader for the named indentation relation.
     pub(crate) indentation: &'f U,
 }
 
-impl<'a, 'f, I: Instruments, U> From<&'a mut DirectFile<'f, I, U>> for &'a mut IndexedFile<'f, I> {
-    fn from(file: &'a mut DirectFile<'f, I, U>) -> Self {
+impl<'a, 'f, I: Instruments, U, Voc: crate::domain::model_names::interface::NameBatchServicePort>
+    From<&'a mut DirectFile<'f, I, U, Voc>> for &'a mut IndexedFile<'f, I>
+{
+    fn from(file: &'a mut DirectFile<'f, I, U, Voc>) -> Self {
         &mut file.indexed
     }
 }
 
-impl<I: Instruments, R: FillsServicePort<I>, U: IndentRegionServicePort + Send + Sync + 'static>
-    PythonWalk<I, R, U>
+impl<
+    I: Instruments,
+    R: FillsServicePort<I>,
+    U: IndentRegionServicePort + Send + Sync + 'static,
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+> PythonWalk<I, R, U, Voc>
 {
     /// Direct readers also serve already indexed views.
     const fn direct(&self) -> &Self {
         self
     }
 }
-impl<S, N, I: Instruments, B, F, L, A, E, R, D, P, T, U>
-    WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U>>
+impl<
+    S,
+    N,
+    I: Instruments,
+    B,
+    F,
+    L,
+    A,
+    E,
+    R,
+    D,
+    P,
+    T,
+    U,
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+> WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc>>
 {
     /// Readers shared by lazy and direct views.
-    const fn direct(&self) -> &PythonWalk<I, R, U> {
+    const fn direct(&self) -> &PythonWalk<I, R, U, Voc> {
         &self.ports.direct
     }
 }
 
-impl<I: Instruments, R: FillsServicePort<I>, U: IndentRegionServicePort + Send + Sync + 'static>
-    ryo_language::SyntaxRenderer<PythonWalk<I, R, U>> for PythonWalk<I, R, U>
+impl<
+    I: Instruments,
+    R: FillsServicePort<I>,
+    U: IndentRegionServicePort + Send + Sync + 'static,
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+> ryo_language::SyntaxRenderer<PythonWalk<I, R, U, Voc>> for PythonWalk<I, R, U, Voc>
 {
     const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
 
     fn render(
-        file: &mut DirectFile<'_, I, U>,
+        file: &mut DirectFile<'_, I, U, Voc>,
         request: RenderRequest<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
         Ok(file
-            .indexed
             .renderer
             .render_file(&file.indexed.syntax, &request, words))
     }
 }
 
-impl<I: Instruments, R: FillsServicePort<I>, U: IndentRegionServicePort + Send + Sync + 'static>
-    Fillers for PythonWalk<I, R, U>
+impl<
+    I: Instruments,
+    R: FillsServicePort<I>,
+    U: IndentRegionServicePort + Send + Sync + 'static,
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+> Fillers for PythonWalk<I, R, U, Voc>
 {
     type Instruments = I;
     fn instruments(&self) -> &Self::Instruments {
         &self.instruments
     }
     type File<'f>
-        = DirectFile<'f, I, U>
+        = DirectFile<'f, I, U, Voc>
     where
         Self: 'f;
 
@@ -1070,10 +1106,11 @@ impl<
         + Send
         + Sync
         + 'static,
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
 >
     ryo_language::SyntaxRenderer<
-        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U>>,
-    > for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U>>
+        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc>>,
+    > for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -1097,12 +1134,14 @@ where
             <PythonSemantics as SemanticProvider<I>>::Builder,
             <PythonSemantics as SemanticProvider<I>>::Nodes,
             U,
+            Voc,
         >,
         request: RenderRequest<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
+        let renderer = file.renderer;
         let target = IndexedGuard::from(file);
-        Ok(target.renderer.render_file(&target.syntax, &request, words))
+        Ok(renderer.render_file(&target.syntax, &request, words))
     }
 }
 
@@ -1129,7 +1168,8 @@ impl<
         + Send
         + Sync
         + 'static,
-> Fillers for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U>>
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+> Fillers for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, Voc>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -1155,6 +1195,7 @@ where
         <PythonSemantics as SemanticProvider<I>>::Builder,
         <PythonSemantics as SemanticProvider<I>>::Nodes,
         U,
+        Voc,
     >
     where
         Self: 'f;
@@ -1167,12 +1208,13 @@ where
     fn brace_format_parse(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::BraceFormatParse as RelationsItem>::Row>,
     ) -> Fill {
         let port = file.brace_format;
         BraceFormatReader {
+            spelling: &self.ports.spelling,
             port,
             nodes: &self.direct().nodes,
         }
@@ -1183,12 +1225,13 @@ where
     fn brace_format_field(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::BraceFormatField as RelationsItem>::Row>,
     ) -> Fill {
         let port = file.brace_format;
         BraceFormatReader {
+            spelling: &self.ports.spelling,
             port,
             nodes: &self.direct().nodes,
         }
@@ -1199,7 +1242,7 @@ where
     fn format_parse(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::FormatParse as RelationsItem>::Row>,
     ) -> Fill {
@@ -1215,7 +1258,7 @@ where
     fn format_field(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::FormatField as RelationsItem>::Row>,
     ) -> Fill {
@@ -1231,12 +1274,13 @@ where
     fn format_specification(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::FormatSpecification as RelationsItem>::Row>,
     ) -> Fill {
         let port = file.brace_format;
         FormatSpecificationReader {
+            spelling: &self.ports.spelling,
             nodes: &self.direct().nodes,
             port,
             writer: &self.ports.fstrings,
@@ -1248,7 +1292,7 @@ where
     fn literal_expression_parse(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::LiteralExpressionParse as RelationsItem>::Row>,
     ) -> Fill {
@@ -1265,12 +1309,13 @@ where
     fn raw_format_segment(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<<ryo_language::RawFormatSegment as RelationsItem>::Row>,
     ) -> Fill {
         let port = file.format_syntax;
         RawFormatReader {
+            spelling: &self.ports.spelling,
             writer: &self.ports.raw_fields,
             port,
             nodes: &self.direct().nodes,
@@ -1282,12 +1327,13 @@ where
     fn raw_format_field(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::RawFormatField as RelationsItem>::Row>,
     ) -> Fill {
         let port = file.format_syntax;
         RawFormatReader {
+            spelling: &self.ports.spelling,
             nodes: &self.direct().nodes,
             literals: &self.direct().literals,
             port,

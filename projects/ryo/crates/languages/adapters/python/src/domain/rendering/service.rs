@@ -8,9 +8,7 @@ use super::types::{RenderRead, RenderRole, RenderedText};
 use crate::domain::node::types::SyntaxFile;
 use ruff_python_ast::{ExprContext, ExprRef};
 use ruff_text_size::Ranged as _;
-use ryo_language::{
-    Dictionary, Flag, Intern as _, NameText, RenderOutcome, RenderReason, RenderRequest, TextBytes,
-};
+use ryo_language::{Dictionary, Flag, NameText, RenderOutcome, RenderReason, RenderRequest};
 
 /// The source text an expression spans.
 fn source_slice<'a>(expr: ExprRef<'_>, source: NameText<'a>) -> Option<NameText<'a>> {
@@ -60,27 +58,34 @@ fn render_list(list: &ruff_python_ast::ExprList, source: NameText<'_>) -> Option
 
 /// The `rendering` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct RenderingService<I> {
+pub(crate) struct RenderingService<I, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Kit selected once for all render requests.
     instruments: I,
 }
 
-impl<I> RenderingService<I> {
+impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I> RenderingService<I, Voc> {
     /// Bind the provider kit before the walk.
     #[must_use = "returns the expression renderer"]
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(spelling: Voc, instruments: I) -> Self {
+        Self {
+            spelling,
+            instruments,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments> Rendering for RenderingService<I> {
+impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I: ryo_language::Instruments>
+    Rendering for RenderingService<I, Voc>
+{
     type Instruments = I;
 
     fn render_file(
         &self,
         syntax: &SyntaxFile<'_, I>,
         request: &RenderRequest<'_>,
-        words: &mut Dictionary<I>,
+        words: &mut Dictionary,
     ) -> RenderOutcome {
         let RenderRead::Role(role) = RenderRead::from(request.context) else {
             return RenderOutcome::Unsupported(RenderReason::from(UNRENDERED));
@@ -93,7 +98,9 @@ impl<I: ryo_language::Instruments> Rendering for RenderingService<I> {
             return RenderOutcome::NotApplicable;
         }
         match self.render(expr, role, syntax.text) {
-            Some(text) => RenderOutcome::Rendered(words.intern(TextBytes::from(text.0.as_bytes()))),
+            Some(text) => RenderOutcome::Rendered(ryo_language::TextId::from(u32::from(
+                self.spelling.word(words, NameText::from(text.0.as_str())),
+            ))),
             None => RenderOutcome::Unsupported(RenderReason::from(UNRENDERED)),
         }
     }

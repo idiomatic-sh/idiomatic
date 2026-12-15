@@ -2,8 +2,6 @@
 
 use super::constants::INCOMPLETE;
 use crate::domain::annotation_evaluation::interface::AnnotationEvaluationServicePort;
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
 
 use crate::types::IndexedFile;
 
@@ -12,17 +10,22 @@ use crate::domain::syntax::constants::MODULE_FUTURE_ANNOTATIONS;
 use ryo_language::{Position, TreeText as _};
 
 /// Reads when each element of an annotation is evaluated.
-pub(super) struct AnnotationEvaluationItem<I, E> {
+pub(super) struct AnnotationEvaluationItem<I, E, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Recorder selected by the worker.
     instruments: I,
     /// Evaluation policy and traversal bound to this reader.
     evaluations: E,
 }
 
-impl<I, E> AnnotationEvaluationItem<I, E> {
+impl<Voc: crate::domain::model_names::interface::NameBatchServicePort, I, E>
+    AnnotationEvaluationItem<I, E, Voc>
+{
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, evaluations: E) -> Self {
+    pub(super) const fn new(spelling: Voc, instruments: I, evaluations: E) -> Self {
         Self {
+            spelling,
             instruments,
             evaluations,
         }
@@ -30,8 +33,11 @@ impl<I, E> AnnotationEvaluationItem<I, E> {
 }
 
 // The engine fills `annotation-evaluation` from the walked file: every row of the file, once.
-impl<I: ryo_language::Instruments, E: AnnotationEvaluationServicePort> ryo_language::FillItem
-    for AnnotationEvaluationItem<I, E>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    E: AnnotationEvaluationServicePort,
+> ryo_language::FillItem for AnnotationEvaluationItem<I, E, Voc>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
@@ -41,7 +47,7 @@ impl<I: ryo_language::Instruments, E: AnnotationEvaluationServicePort> ryo_langu
         method AnnotationEvaluationItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary<I>,
+            words: &mut ryo_language::Dictionary,
             rows_out: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
         ) {
             /// One row of the relation.
@@ -62,8 +68,8 @@ impl<I: ryo_language::Instruments, E: AnnotationEvaluationServicePort> ryo_langu
                     rows_out.write(Out {
                         id: ryo_language::Cells::node_id(&ryo_language::CellsService, number, answer.id),
                         root: ryo_language::Cells::node_id(&ryo_language::CellsService, number, answer.root),
-                        evaluation: ModelNamesService.fixed_word(words, memo, answer.evaluation),
-                        mode: ModelNamesService.fixed_word(words, memo, answer.mode),
+                        evaluation: self.spelling.fixed_word(words, memo, answer.evaluation),
+                        mode: self.spelling.fixed_word(words, memo, answer.mode),
                         file: number,
                     });
                 }

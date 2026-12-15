@@ -41,7 +41,7 @@ impl<I: ryo_language::Instruments, W: LexicalFactsServicePort, K: KeyedRowsServi
         method ScopeItem, self, kit = &self.instruments;
         fn fill(
             file: &mut Self::File<'_>,
-            _words: &mut ryo_language::Dictionary<I>,
+            _words: &mut ryo_language::Dictionary,
             rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
         ) {
             self.lexical.scope_rows(file, rows);

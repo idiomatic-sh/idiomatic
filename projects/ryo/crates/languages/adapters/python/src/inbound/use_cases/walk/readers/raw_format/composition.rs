@@ -4,8 +4,6 @@ use crate::domain::format_syntax::types::{ErrorParts, Summarized};
 use crate::domain::literal_facts::interface::WriteLiteralFacts;
 use crate::domain::raw_format::interface::RawFormatServicePort;
 
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::NodeServicePort;
 
 use crate::domain::raw_format::types::{RawSegment, SegmentOrdinal};
@@ -32,11 +30,13 @@ use ryo_language::{
 };
 
 /// Fills `raw-format-segment` and `raw-format-field` rows through an injected `FormatSyntaxOutboundPort`.
-pub(crate) struct RawFormatReader<'p, F, W, G, T> {
+pub(crate) struct RawFormatReader<'p, F, W, G, T, Voc> {
     /// Completeness and row projection for raw tokens.
     pub(crate) writer: &'p W,
     /// Selected syntax reader.
     pub(crate) nodes: &'p G,
+    /// Worker name encoder.
+    pub(crate) spelling: &'p Voc,
     /// Source string projection.
     pub(crate) literals: &'p T,
 
@@ -55,7 +55,13 @@ struct SegmentRead<'m> {
     parses: &'m mut Vec<Option<FormatParseResult>>,
 }
 
-impl<F, W, G: NodeServicePort, T: WriteLiteralFacts> RawFormatReader<'_, F, W, G, T>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    F,
+    W,
+    G: NodeServicePort,
+    T: WriteLiteralFacts,
+> RawFormatReader<'_, F, W, G, T, Voc>
 where
     W: RawFormatServicePort<Nodes = G>,
     F: FormatSyntaxOutboundPort,
@@ -88,7 +94,7 @@ where
     fn segment_rows(
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         read: &mut SegmentRead<'_>,
         Numbered { id, node }: Numbered<'_>,
         rows: &mut impl Rows<RawFormatSegmentRow>,
@@ -111,15 +117,15 @@ where
                 segment_ordinal: ryo_language::Integer::from(
                     i64::try_from(ordinal).unwrap_or(i64::MAX),
                 ),
-                dialect: ModelNamesService.fixed_word(
+                dialect: self.spelling.fixed_word(
                     words,
                     read.memo,
                     ryo_language::NameText::from(PERCENT_STRING),
                 ),
-                outcome: ModelNamesService.fixed_word(words, read.memo, summary.outcome),
-                error_category: ModelNamesService.fixed_word(words, read.memo, errors.category),
+                outcome: self.spelling.fixed_word(words, read.memo, summary.outcome),
+                error_category: self.spelling.fixed_word(words, read.memo, errors.category),
                 error_character: self
-                    .nodes
+                    .spelling
                     .word(words, ryo_language::NameText::from(character)),
                 error_index: errors.index,
                 positional_consumption: ryo_language::Integer::from(
@@ -144,7 +150,7 @@ where
             impl crate::domain::model_view::interface::BuildModel,
             impl NodeServicePort,
         >,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<RawFormatSegmentRow>,
     ) -> Fill {
@@ -216,7 +222,7 @@ where
             impl crate::domain::model_view::interface::BuildModel,
             impl NodeServicePort,
         >,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary,
         rows: &mut impl Rows<RawFormatFieldRow>,
     ) {
         let syntax = file.syntax;

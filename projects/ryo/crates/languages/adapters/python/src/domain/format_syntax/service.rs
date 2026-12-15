@@ -13,8 +13,6 @@ use super::types::{
     PercentOutcome, Summarized,
 };
 use super::types::{FormatErrorKind, FormatSummary};
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
@@ -155,22 +153,36 @@ fn read_whole(
 }
 
 /// Write rows with the syntax reader and recorder selected for this worker.
-pub(super) struct FormatSyntaxService<I, N> {
+pub(super) struct FormatSyntaxService<I, N, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Worker recorder.
     instruments: I,
     /// Syntax reader selected at composition.
     nodes: N,
 }
 
-impl<I: ryo_language::Instruments, N: NodeServicePort> FormatSyntaxService<I, N> {
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    N: NodeServicePort,
+> FormatSyntaxService<I, N, Voc>
+{
     /// Bind the node reader and recorder for this worker.
-    pub(super) const fn new(nodes: N, instruments: I) -> Self {
-        Self { instruments, nodes }
+    pub(super) const fn new(spelling: Voc, nodes: N, instruments: I) -> Self {
+        Self {
+            spelling,
+            instruments,
+            nodes,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::FormatSyntaxServicePort
-    for FormatSyntaxService<I, N>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    N: NodeServicePort,
+> super::interface::FormatSyntaxServicePort for FormatSyntaxService<I, N, Voc>
 {
     type Nodes = N;
 
@@ -178,7 +190,7 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::FormatS
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         outcomes: impl Iterator<Item = PercentOutcome>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatParseRow>,
     ) {
@@ -204,20 +216,20 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::FormatS
             }
             rows.write(ryo_language::FormatParseRow {
                 id: self.nodes.node_cell(syntax, id),
-                dialect: ModelNamesService.fixed_word(
+                dialect: self.spelling.fixed_word(
                     words,
                     memo,
                     ryo_language::NameText::from(PERCENT_STRING),
                 ),
-                representation: ModelNamesService.fixed_word(
+                representation: self.spelling.fixed_word(
                     words,
                     memo,
                     ryo_language::NameText::from(DECODED_PERCENT_STRING),
                 ),
-                outcome: ModelNamesService.fixed_word(words, memo, summary.outcome),
-                error_category: ModelNamesService.fixed_word(words, memo, error.category),
+                outcome: self.spelling.fixed_word(words, memo, summary.outcome),
+                error_category: self.spelling.fixed_word(words, memo, error.category),
                 error_character: self
-                    .nodes
+                    .spelling
                     .word(words, ryo_language::NameText::from(character)),
                 error_index: error.index,
                 positional_consumption: ryo_language::Integer::from(
@@ -242,7 +254,7 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::FormatS
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         outcomes: impl Iterator<Item = PercentOutcome>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatFieldRow>,
     ) {
@@ -271,17 +283,17 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::FormatS
                     ordinal: ryo_language::Integer::from(
                         i64::try_from(field.ordinal.0).unwrap_or(i64::MAX),
                     ),
-                    argument_kind: ModelNamesService.fixed_word(words, memo, selection.kind),
-                    mapping_key: self.nodes.word(words, selection.key),
+                    argument_kind: self.spelling.fixed_word(words, memo, selection.kind),
+                    mapping_key: self.spelling.word(words, selection.key),
                     conversion: self
-                        .nodes
+                        .spelling
                         .word(words, ryo_language::NameText::from(conversion)),
-                    width_mode: ModelNamesService.fixed_word(
+                    width_mode: self.spelling.fixed_word(
                         words,
                         memo,
                         ryo_language::NameText::from(field.width),
                     ),
-                    precision_mode: ModelNamesService.fixed_word(
+                    precision_mode: self.spelling.fixed_word(
                         words,
                         memo,
                         ryo_language::NameText::from(field.precision),

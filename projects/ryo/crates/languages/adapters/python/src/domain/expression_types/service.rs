@@ -1,6 +1,5 @@
 //! Project inferred basic types into whole-file and keyed relation rows.
 
-use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
@@ -8,32 +7,44 @@ use crate::domain::nodes::types::Category;
 use crate::domain::syntax::service::{category_of, kind_of};
 use ryo_language::TreeRead as _;
 
-use crate::domain::model_names::service::ModelNamesService;
-
 use crate::domain::expression_types::types::Resolution;
 
 /// Write rows with the syntax reader and recorder selected for this worker.
-pub(super) struct ExpressionTypesService<I, N> {
+pub(super) struct ExpressionTypesService<I, N, Voc> {
+    /// Worker-selected spelling operations.
+    spelling: Voc,
     /// Worker recorder.
     instruments: I,
     /// Syntax reader selected at composition.
     nodes: N,
 }
 
-impl<I: ryo_language::Instruments, N: NodeServicePort> ExpressionTypesService<I, N> {
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    N: NodeServicePort,
+> ExpressionTypesService<I, N, Voc>
+{
     /// Bind the node reader and recorder for this worker.
-    pub(super) const fn new(nodes: N, instruments: I) -> Self {
-        Self { instruments, nodes }
+    pub(super) const fn new(spelling: Voc, nodes: N, instruments: I) -> Self {
+        Self {
+            spelling,
+            instruments,
+            nodes,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::ExpressionTypesServicePort
-    for ExpressionTypesService<I, N>
+impl<
+    Voc: crate::domain::model_names::interface::NameBatchServicePort,
+    I: ryo_language::Instruments,
+    N: NodeServicePort,
+> super::interface::ExpressionTypesServicePort for ExpressionTypesService<I, N, Voc>
 {
     fn type_rows(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,
         id: ryo_language::Position,
         found: &Resolution,
@@ -46,8 +57,8 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::Express
                          kind: ryo_language::NameText<'static>| {
             rows.write(ryo_language::ExpressionTypeRow {
                 id: self.nodes.node_cell(file, id),
-                resolution: ModelNamesService.fixed_word(words, memo, resolution),
-                type_: ModelNamesService.fixed_word(words, memo, kind),
+                resolution: self.spelling.fixed_word(words, memo, resolution),
+                type_: self.spelling.fixed_word(words, memo, kind),
                 file: file.file,
                 span: self.nodes.span_at(file, id),
             });
@@ -74,7 +85,7 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::Express
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         key: ryo_language::CellWord,
         types: &[Resolution],
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
     ) {
@@ -91,7 +102,7 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::Express
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         types: &[Resolution],
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary,
         memo: &mut FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
     ) {

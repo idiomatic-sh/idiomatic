@@ -45,7 +45,7 @@ pub(crate) struct CatalogName {
 }
 
 /// Project the versioned catalog into implicit symbols for one module.
-pub(crate) struct ImplicitBuiltins<'a, R, I, N> {
+pub(crate) struct ImplicitBuiltins<'a, R, N> {
     /// Vocabulary for interned catalog names.
     pub(crate) names: &'a N,
     /// The file's top-level scope.
@@ -55,7 +55,7 @@ pub(crate) struct ImplicitBuiltins<'a, R, I, N> {
     /// Interned builtin label.
     pub(crate) kind: Symbol,
     /// Dictionary shared with the remaining implicit entries.
-    pub(crate) words: &'a mut ryo_language::Dictionary<I>,
+    pub(crate) words: &'a mut ryo_language::Dictionary,
     /// Symbols retained by this worker.
     pub(crate) held: &'a mut crate::domain::model_names::types::FixedWords,
     /// The actual implicit symbol output.
