@@ -27,6 +27,12 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Owned worker and forwarded reader checks.** The integrated full scan at `251fbcdef` includes [#1036](https://github.com/idiomatic-sh/idiomatic/pull/1036). Compared with `e96ae25f6`, it removed 15 store service checks and added none. The table now shows 9,992 active and 30 suppressed. Store has 19 active. Multi-step column reads, terminal publication and external ownership without visible bounds remain open.
+
+**Evidence.** An initial attempt to treat every owned constructor like a borrowed input admitted invalid selectors and shadowed workers. That draft was discarded. Require the direct factory subject and check each result independently. Replacing the before observation, mutation or after observation with another writer, or inserting an unrelated statement, restored the missing proof. All 395 definitions passed. Service contract 0.1.12 passed 314 scenarios, including assignment, closure and duplicate implementation controls. Opus asked about a matching port in an unrelated helper. The additional native check rejected that substitution. Repository checks passed locally.
+
+**Remote and next steps.** [#1031](https://github.com/idiomatic-sh/idiomatic/pull/1031) passed CI. [#1027](https://github.com/idiomatic-sh/idiomatic/pull/1027) failed all four public boundary checks and the timing gate reported 27 regressions across 1,596 captures. Its patch changed assets and documentation only. Investigate the comparison before attributing these timings to a code change. No limit was changed. TM still flags real exposure across language and workflow boundaries. The JSON provider and validation workflow are under focused review. Hold performance work.
+
 **Store contract checks.** Built on [#1035](https://github.com/idiomatic-sh/idiomatic/pull/1035). Verify full answer entries and independent location, word and release results. Compare packing with a wrapped fixture and separately with worker-produced data. The public AnswerLocation value now derives Eq and PartialEq. The private located answer also supports equality. Opus review caught an ambiguous fixture. Its origin is now 1 and its words are 3, 2 and 3. The suite rejected substituting the origin for a stored word, mutating each of word, line or column and dropping a table without invoking release.
 
 **Local evidence.** The first pass ran 169 table and store tests, 17 doctests and 80 replay captures with wrong-answer controls. The revised fixture passed all 71 store tests, formatting and strict Clippy. The focused checker reported 26 store service findings, down from 33 on that baseline. Keep these separate from the integrated workspace count. The remaining checks include owned outputs, forwarded readers and terminal operations. Remote checks are pending.
@@ -141,7 +147,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 |---|---|---:|---:|
 | Adapters | `engine` | 1,389 | 9 |
 | Adapters | `languages/interface` | 801 | 10 |
-| Adapters | `kernel/table/adapters/store` | 34 | 0 |
+| Adapters | `kernel/table/adapters/store` | 19 | 0 |
 | Adapters | `kernel/table/adapters/column_pool` | 0 | 0 |
 | Edges | `edges/sdk` | 579 | 3 |
 | Edges | `edges/cli` | 346 | 2 |
@@ -164,7 +170,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/json` | 19 | 0 |
 | Workflows | `workflows/query` | 558 | 1 |
 | Workflows | `workflows/validate` | 36 | 0 |
-| **Total** | **21 crates with remaining work** | **10,007** | **30** |
+| **Total** | **21 crates with remaining work** | **9,992** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
