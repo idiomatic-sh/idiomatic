@@ -527,6 +527,12 @@ pub enum PreparedRestoreFault {
     InvalidPoolIndex,
     /// A `PlanNodeId` referenced a node outside `0..nodes.len()`.
     InvalidNodeIndex,
+    /// A partition key names a missing input or a column outside its bound shape.
+    InvalidPartitionKey,
+    /// Two partition entries claim the same target node and column.
+    DuplicatePartitionTarget,
+    /// A rule has more than one demand record.
+    DuplicateRuleDemand,
     /// A pooled regex or glob pattern failed compilation.
     InvalidPatternCompilation,
     /// An interpreted glob's required literal byte offsets were out of bounds or not UTF-8 boundaries.

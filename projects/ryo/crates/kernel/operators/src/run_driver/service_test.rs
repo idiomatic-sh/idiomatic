@@ -53,6 +53,17 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
     assert_eq!(
         driver.as_of_excluding(
             &work.plan,
+            u32::MAX.into(),
+            &[],
+            frame,
+            &mut work.input,
+            &mut work.context
+        ),
+        Err(OperatorFault::NotRun)
+    );
+    assert_eq!(
+        driver.as_of_excluding(
+            &work.plan,
             work.node,
             &[],
             frame,

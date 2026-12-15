@@ -157,7 +157,7 @@ impl<S: StepSnapshotServicePort, P: PrefixSnapshotServicePort, I: Instruments> S
                     FxHashMap::with_capacity_and_hasher(snapshot.rule_demands.len(), FxBuildHasher);
                 for entry in snapshot.rule_demands {
                     if rule_demands.insert(entry.rule, entry.demands).is_some() {
-                        return Err(PreparedRestoreFault::InvalidNodeIndex);
+                        return Err(PreparedRestoreFault::DuplicateRuleDemand);
                     }
                 }
 
@@ -196,25 +196,31 @@ fn restore_partition_subgraphs(
     entries: Vec<PartitionSubgraphSnapshot>,
     nodes: &[BoundNode],
 ) -> Result<FxHashMap<PartitionTarget, StaticPartitionEntry>, PreparedRestoreFault> {
-    let check_node = |id: PlanNodeId| {
-        let idx = usize::try_from(u32::from(id))
-            .map_err(|_err| PreparedRestoreFault::InvalidNodeIndex)?;
-        if idx >= nodes.len() {
-            return Err(PreparedRestoreFault::InvalidNodeIndex);
-        }
-        Ok(id)
+    let lookup = |id: PlanNodeId| {
+        usize::try_from(u32::from(id))
+            .ok()
+            .and_then(|index| nodes.get(index))
+            .ok_or(PreparedRestoreFault::InvalidNodeIndex)
     };
+    let check_node = |id| lookup(id).map(|_| id);
     let mut map = FxHashMap::with_capacity_and_hasher(entries.len(), FxBuildHasher);
     for entry in entries {
-        let target_node = check_node(entry.target_node)?;
-        let entry_id = check_node(entry.entry_id)?;
-        let entry_idx = usize::try_from(u32::from(entry_id))
-            .map_err(|_err| PreparedRestoreFault::InvalidNodeIndex)?;
-        if let Some(entry_node) = nodes.get(entry_idx)
-            && !entry_node.sources.is_empty()
-            && usize::from(entry.keyed_source) >= entry_node.sources.len()
+        let target_node = entry.target_node;
+        let entry_id = entry.entry_id;
+        let target = lookup(target_node)?;
+        let boundary = lookup(entry_id)?;
+        let ordinal = usize::from(entry.keyed_source);
+        let source = boundary
+            .source_shapes
+            .get(ordinal)
+            .ok_or(PreparedRestoreFault::InvalidPartitionKey)?;
+        if ordinal >= boundary.sources.len()
+            || usize::try_from(u32::from(entry.keyed_col))
+                .map_or(true, |col| col >= source.as_ref().len())
+            || usize::try_from(u32::from(entry.target_column))
+                .map_or(true, |col| col >= target.shape.as_ref().len())
         {
-            return Err(PreparedRestoreFault::InvalidNodeIndex);
+            return Err(PreparedRestoreFault::InvalidPartitionKey);
         }
         let external_nodes = entry
             .external_nodes
@@ -240,7 +246,7 @@ fn restore_partition_subgraphs(
             },
         );
         if inserted.is_some() {
-            return Err(PreparedRestoreFault::InvalidNodeIndex);
+            return Err(PreparedRestoreFault::DuplicatePartitionTarget);
         }
     }
     Ok(map)

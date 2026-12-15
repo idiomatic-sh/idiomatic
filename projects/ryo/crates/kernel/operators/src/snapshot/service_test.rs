@@ -5,11 +5,12 @@ use super::types::{
     CandidatesSnapshot, ConsumersSnapshot, EmissionModeSnapshot, FaultRiskSnapshot,
     FileDomainSnapshot, FloatBitPattern, GlobByteOffset, GlobPoolEntry, InterpretedGlobSnapshot,
     MultiplicityBlindnessSnapshot, MultiplicitySnapshot, NodeProfileSnapshot, OptionalAdmission,
-    OptionalFloatBits, OptionalNodeFault, OptionalPreparedStep, PatternString,
-    PreparedRestoreFault, PreparedSnapshot, PreparedStepSnapshot, ProbeReachabilitySnapshot,
-    ProducerSnapshot, RecipeScopeSnapshot, RelationDepsMask, RelationOverflowSnapshot,
-    RuleDemandSnapshot, ScalarSnapshot, ScanSelectivitySnapshot, SelectionSnapshot, ShapePoolId,
-    StopDepsSnapshot, StopFlagsBits, SubgraphWeightValue, TraversalCostSnapshot,
+    OptionalFloatBits, OptionalNodeFault, OptionalPreparedStep, PartitionSubgraphSnapshot,
+    PatternString, PreparedRestoreFault, PreparedSnapshot, PreparedStepSnapshot,
+    ProbeReachabilitySnapshot, ProducerSnapshot, RecipeScopeSnapshot, RelationDepsMask,
+    RelationOverflowSnapshot, RuleDemandSnapshot, ScalarSnapshot, ScanSelectivitySnapshot,
+    SelectionSnapshot, ShapePoolId, StopDepsSnapshot, StopFlagsBits, SubgraphWeightValue,
+    TraversalCostSnapshot,
 };
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, LiteralText,
@@ -635,7 +636,77 @@ fn restore_prepared_rejects_cycles_arity_mismatches_and_duplicates() {
     ];
     assert_eq!(
         selected.restore_prepared(dup_demands).unwrap_err(),
-        PreparedRestoreFault::InvalidNodeIndex
+        PreparedRestoreFault::DuplicateRuleDemand
+    );
+}
+
+/// A select with a real input boundary, followed by isolated corruptions of that boundary.
+#[test]
+fn partition_restore_checks_both_shapes_and_requires_an_entry_source() {
+    let selected = plan_snapshots(Off);
+    let mut snapshot = empty_snapshot();
+    snapshot.shapes = vec![elements_shape()];
+    snapshot.calls = vec![sample_filter_call()];
+    let mut node = nan_finite_bound_node();
+    node.step_binding = OptionalPreparedStep::Absent;
+    node.node_sources = vec![BoundSource::Catalog {
+        relation: Relation::SyntaxTree,
+        slot: Count::from(0_usize),
+    }];
+    node.node_producers = vec![ProducerSnapshot::Relation(RelationInput::from(0_u32))];
+    node.input_shapes = vec![ShapePoolId(0_u32)];
+    snapshot.nodes.push(node);
+    let partition = PartitionSubgraphSnapshot {
+        target_node: 0_u32.into(),
+        target_column: 0_u32.into(),
+        entry_id: 0_u32.into(),
+        keyed_source: 0_usize.into(),
+        keyed_col: 0_u32.into(),
+        subgraph_nodes: vec![0_u32.into()],
+        external_nodes: Vec::new(),
+    };
+    snapshot.partition_subgraphs.push(partition.clone());
+    let valid = selected
+        .restore_prepared(snapshot.clone())
+        .expect("valid partition");
+    assert_eq!(
+        selected.snapshot_prepared(&valid).partition_subgraphs,
+        snapshot.partition_subgraphs
+    );
+    for bad in [
+        PartitionSubgraphSnapshot {
+            target_column: u32::MAX.into(),
+            ..partition.clone()
+        },
+        PartitionSubgraphSnapshot {
+            keyed_col: u32::MAX.into(),
+            ..partition.clone()
+        },
+        PartitionSubgraphSnapshot {
+            keyed_source: 1_usize.into(),
+            ..partition.clone()
+        },
+    ] {
+        let mut corrupt = snapshot.clone();
+        corrupt.partition_subgraphs = vec![bad];
+        assert_eq!(
+            selected.restore_prepared(corrupt).unwrap_err(),
+            PreparedRestoreFault::InvalidPartitionKey
+        );
+    }
+    let mut duplicate = snapshot.clone();
+    duplicate.partition_subgraphs.push(partition);
+    assert_eq!(
+        selected.restore_prepared(duplicate).unwrap_err(),
+        PreparedRestoreFault::DuplicatePartitionTarget
+    );
+    let entry = snapshot.nodes.first_mut().expect("entry");
+    entry.node_sources.clear();
+    entry.node_producers.clear();
+    entry.input_shapes.clear();
+    assert_eq!(
+        selected.restore_prepared(snapshot).unwrap_err(),
+        PreparedRestoreFault::InvalidPartitionKey
     );
 }
 

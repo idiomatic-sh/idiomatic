@@ -8,7 +8,6 @@ use crate::kernels::types::KernelRun;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort as _;
-use crate::prepare::types::PreparedNode;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{Consumers, EmissionMode, PreparedProgram};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
@@ -369,7 +368,9 @@ where
         resources: &mut impl FileResourcesServicePort,
     ) -> Result<(), OperatorFault> {
         if !matches!(
-            PreparedNode::from((program, node)).call,
+            bound_node(program, node)
+                .map_err(|_err| OperatorFault::NotRun)?
+                .call,
             crate::operator_catalog::types::OperatorCall::AsOf(_)
         ) {
             return Err(OperatorFault::WrongOperation);
