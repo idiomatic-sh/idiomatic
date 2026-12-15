@@ -27,6 +27,12 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Tree worker verification.** The integrated scan at `ff2ae3e7b` confirmed that [#1034](https://github.com/idiomatic-sh/idiomatic/pull/1034) removed 11 findings with no additions. It left 10,023 active. The table now records `e96ae25f6`, with 10,007 active and 30 suppressed across 21 crates with remaining work. Tree is clean. The tree changes removed 31 findings and added 15, including renamed language-side diagnostics. Existing TypeScript helper selection still needs migration.
+
+**Breaking API change.** Language clients using `ryo_language::TreesService` must use `ryo_language::LosslessTreesService`. This distinguishes the author helper from the kernel worker implementation. Workspace users were updated. The language trait and kernel worker contract remain unchanged.
+
+**Local evidence.** The tree checker records the ordered token history through an injected observer before publication and checks the published content. Opus reviewed the rename, staging history and documentation. All 129 tree and 599 language and consumer tests passed, plus strict Clippy. A combined development snapshot including the operator changes passed 3,215 tests and doctests. The subsequent worker loan changes still need combined verification. Remote Ryo checks remain pending.
+
 **Construction checks for names shared by data and services.** The local full scans at `38269d00e` and `74b096bed` used the same Rust sources. The rule change removed 11 false positives with no new findings. Six were block-local projected records in Python and five were declared enum variants across Python and operators. This comparison predates the exact-size stream proof and the allocation harness. Keep those counts separate until the next integrated scan.
 
 **Evidence.** Opus identified that an unrelated public unit could mask a similarly named service. The rule now keeps external unit findings, verifies each linked variant and preserves the source-file constraint for ordinary records. The final 79 native scenarios include guarded and nested declarations, external aliases, re-exports, ambiguous owners and true service constructions. All 395 definitions passed locally. Remote CI and integrated counts remain pending.
@@ -128,22 +134,22 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Area | Crate path under `crates/` | Active | Suppressed |
 |---|---|---:|---:|
 | Adapters | `engine` | 1,389 | 9 |
-| Adapters | `languages/interface` | 810 | 10 |
+| Adapters | `languages/interface` | 801 | 10 |
 | Adapters | `kernel/table/adapters/store` | 34 | 0 |
 | Adapters | `kernel/table/adapters/column_pool` | 0 | 0 |
 | Edges | `edges/sdk` | 579 | 3 |
 | Edges | `edges/cli` | 346 | 2 |
-| Kernel | `kernel/operators` | 2,492 | 5 |
+| Kernel | `kernel/operators` | 2,488 | 5 |
 | Kernel | `kernel/plan` | 590 | 0 |
 | Kernel | `kernel/ryoql` | 313 | 0 |
 | Kernel | `kernel/programs` | 169 | 0 |
 | Kernel | `kernel/relations` | 163 | 0 |
 | Kernel | `kernel/table/interface` | 0 | 0 |
-| Kernel | `kernel/tree` | 3 | 0 |
+| Kernel | `kernel/tree` | 0 | 0 |
 | Kernel | `kernel/symbols` | 0 | 0 |
-| Providers | `languages/adapters/python` | 1,017 | 0 |
+| Providers | `languages/adapters/python` | 1,010 | 0 |
 | Providers | `languages/adapters/rust` | 591 | 0 |
-| Providers | `languages/adapters/typescript` | 331 | 0 |
+| Providers | `languages/adapters/typescript` | 327 | 0 |
 | Providers | `languages/adapters/go` | 265 | 0 |
 | Providers | `languages/adapters/toml` | 93 | 0 |
 | Providers | `languages/adapters/html` | 90 | 0 |
@@ -152,7 +158,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/json` | 19 | 0 |
 | Workflows | `workflows/query` | 558 | 1 |
 | Workflows | `workflows/validate` | 36 | 0 |
-| **Total** | **22 crates with remaining work** | **10,034** | **30** |
+| **Total** | **21 crates with remaining work** | **10,007** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
