@@ -126,15 +126,19 @@ impl<Owner: ?Sized> Counterexample<Owner> for () {
 }
 
 /// Restore clean inputs independently. Only the verifier receives the edited value.
-pub(crate) fn challenge<C>(capture: &Capture, baseline: &C::Expected) -> Result<String, ReplayError>
+pub(crate) fn challenge<C, Input>(
+    capture: &Capture,
+    baseline: &C::Expected,
+    bind: &impl Fn(RecordingKit) -> Input,
+) -> Result<String, ReplayError>
 where
-    C: ReplayCase<RecordingKit>,
+    C: ReplayCase<RecordingKit, Input>,
 {
     let kit = RecordingKit::for_replay();
     let Preparation {
         mut prepared,
         mut expected,
-    } = C::prepare(capture, kit.clone())?;
+    } = C::prepare(capture, bind(kit.clone()))?;
     if &expected != baseline {
         return Err(ReplayError::new(
             "prepared reference differs from the verified baseline",

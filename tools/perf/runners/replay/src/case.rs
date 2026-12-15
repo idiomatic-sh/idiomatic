@@ -13,7 +13,11 @@ pub struct Preparation<State, Oracle> {
 }
 
 /// One repeatable production workload with a separately checked answer.
-pub trait ReplayCase<I: Instruments> {
+///
+/// `Input` is the state supplied by the composition root before timing. The
+/// default passes the recorder directly. A caller can instead bind its concrete
+/// services to the same recorder and supply the inferred service type.
+pub trait ReplayCase<I: Instruments, Input = I> {
     /// Name used for selection and comparison.
     const OPERATION: OperationId;
     /// Inputs and mutable state restored before each sample.
@@ -33,7 +37,7 @@ pub trait ReplayCase<I: Instruments> {
     /// Reports an unreadable capture or incompatible starting state.
     fn prepare(
         capture: &Capture,
-        kit: I,
+        input: Input,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError>;
     /// Execute the production work.
     fn run(state: &mut Self::Prepared) -> Self::Output<'_>;

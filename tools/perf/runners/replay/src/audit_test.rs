@@ -104,8 +104,9 @@ fn a_different_reference_on_restoration_cannot_supply_negative_evidence() {
         .join("tests/fixtures/typed-point/case.toml");
     let capture = Capture::load(&path).expect("reference");
     let earlier = Answer(b"previous reference".to_vec());
-    let error = crate::audit::challenge::<Reader<EXACT>>(&capture, &earlier)
-        .expect_err("the restored answer must match the earlier reference");
+    let error =
+        crate::audit::challenge::<Reader<EXACT>, _>(&capture, &earlier, &std::convert::identity)
+            .expect_err("the restored answer must match the earlier reference");
     assert!(
         error
             .to_string()
