@@ -269,8 +269,14 @@ fn probe_accepts_named() -> Result<&'static str, WalkError> {
 fn probe_error_closes_span() -> &'static str {
     let kit = CountingKit::default();
     let bad = failing_walk_with(kit.clone());
-    let storage=CountingKit::default();
-    let result = FillProbe::new(&bad, storage.clone(),ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(storage.clone())))
+    let storage = CountingKit::default();
+    let result = FillProbe::new(
+        &bad,
+        storage.clone(),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+            storage.clone(),
+        )),
+    )
     .fill(
         SourcePath::from("sample.rs"),
         ByteSlice::from(b"fn f() {}".as_slice()),
@@ -279,7 +285,12 @@ fn probe_error_closes_span() -> &'static str {
     );
     let enters = kit.enters.load(Ordering::Relaxed);
     let leaves = kit.leaves.load(Ordering::Relaxed);
-    if matches!(result, Err(WalkError::Library)) && enters == 1 && leaves == 1 && storage.enters.load(Ordering::Relaxed)==1 && storage.leaves.load(Ordering::Relaxed)==1 {
+    if matches!(result, Err(WalkError::Library))
+        && enters == 1
+        && leaves == 1
+        && storage.enters.load(Ordering::Relaxed) == 1
+        && storage.leaves.load(Ordering::Relaxed) == 1
+    {
         "balanced"
     } else {
         "unbalanced"

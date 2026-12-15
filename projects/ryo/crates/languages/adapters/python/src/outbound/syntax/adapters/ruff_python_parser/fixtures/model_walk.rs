@@ -63,7 +63,6 @@ impl<'a, T: ryo_language::TreeRead> SourceOrderVisitor<'a> for Walker<'_, 'a, T>
     }
 }
 
-
 /// Keep the parsed module alive while a contract borrows its semantic view.
 pub(crate) fn parsed(source: &str, settings: Settings) -> ruff_python_parser::Parsed<Mod> {
     parse_unchecked(source, options(PythonSourceKind::Python, settings))
