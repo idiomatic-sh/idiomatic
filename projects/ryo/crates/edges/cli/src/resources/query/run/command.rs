@@ -117,7 +117,7 @@ impl<
         self.write_finished(&report, out)
     }
 
-    fn run(&self, input: super::interface::RunInput) -> Outcome {
+    fn run(self, input: super::interface::RunInput) -> Outcome {
         self.kit.measure(crate::edge::CommandPoint::Run.into(), || {
             match input.checked(self.start.as_ref().to_owned()) {
                 Ok(request) => self.deliver(request),

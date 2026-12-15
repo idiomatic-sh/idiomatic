@@ -107,7 +107,7 @@ where
     }
 }
 
-/// Reject invalid text before opening any query resources.
+/// Bind the command so it rejects blank text before opening workers.
 pub(crate) fn run_query<I, R, Words, Trees>(
     edge: crate::edge::Edge<I, R, Words, Trees>,
     arguments: run::interface::RunArguments,

@@ -5,7 +5,7 @@ use crate::outcome::Outcome;
 use crate::output::RowWriter;
 use crate::output::progress::ProgressSlot;
 use crate::output::render::adapters::quiet::adapter::QuietRender;
-use crate::output::render::types::Document;
+use crate::output::render::interface::Render as _;
 use instrumentation::recording::Recorder;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::{Message, RowsError, RunReport, RunRequest};
@@ -39,10 +39,11 @@ struct Fixture {
 /// Supply the same request, encoding and destination to both workflows.
 fn fixture(answer: Result<RunReport, RowsError>) -> Fixture {
     let kit = Recorder::default();
+    let render = QuietRender::new(kit.clone(), ProgressSlot::default());
     Fixture {
         operation: SelectedRows(answer),
-        writer: RowWriter::new(ryo_relations::CellsService, Document::Lines, kit.clone()),
-        render: QuietRender::new(kit.clone(), ProgressSlot::default()),
+        writer: RowWriter::new(ryo_relations::CellsService, render.document(), kit.clone()),
+        render,
         kit,
         start: ryo_language::RootPath::from("project".to_owned()),
         request: super::interface::RunArguments {
@@ -87,15 +88,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Call the same build and command as production.
 fn subject(input: Input) -> Result<Value, Failure> {
+    let observer = input.kit.clone();
     let command = super::composition::build(
         input.operation,
         input.writer,
         input.render,
         input.start,
-        input.kit.clone(),
+        input.kit,
     );
     let outcome = command.run(input.request);
-    let snapshot = input.kit.snapshot()?;
+    let snapshot = observer.snapshot()?;
     let calls = snapshot
         .threads
         .values()

@@ -28,7 +28,7 @@ pub(crate) struct RunArguments {
 /// A query with its row provider, report writer and destination already selected.
 pub(crate) trait RunCommandServicePort {
     /// Check and deliver a query, opening the destination only after rows succeed.
-    fn run(&self, input: RunInput) -> Outcome;
+    fn run(self, input: RunInput) -> Outcome;
 
     /// Exercise the selected provider and encoder with a fallible test stream.
     #[cfg(test)]
