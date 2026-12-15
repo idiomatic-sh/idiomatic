@@ -3,6 +3,7 @@
 use super::types::WriteSpec;
 use crate::compare::types::LiteralWord;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prepare::concepts::prefix::types::{ChildCountSpec, PrefixOutCol};
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix::types::MatcherFileState;
 use crate::run::concepts::resources::interface::Resources;
@@ -12,6 +13,7 @@ use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::TableHandle;
 use crate::steps::types::PlanNodeId;
+use ryo_table::table::types::CellWord;
 use ryo_table::table::types::Position;
 use ryo_table::table::types::RowCount;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -85,4 +87,31 @@ pub(crate) trait PrefixTables {
     ) -> Result<Option<NodeTable<TableHandle<S::Table>>>, OperatorFault>
     where
         S: Tables;
+    /// Evaluate the visible child count for one matched register.
+    fn child_count_word(
+        &self,
+        spec: &WriteSpec<'_>,
+        at: Position,
+        count_spec: &ChildCountSpec,
+        input: &crate::run::types::PrefixPassInput<'_>,
+    ) -> Result<CellWord, OperatorFault>;
+
+    /// Check base text even if the output omits the token.
+    fn validate_hit(
+        &self,
+        spec: &WriteSpec<'_>,
+        tuple: &[Position],
+        columns: &super::types::HitColumns<'_>,
+        source: crate::run::concepts::resources::types::OpenFileBytes<'_>,
+    ) -> Result<(), OperatorFault>;
+    /// Decode a matched value without mutating the file dictionary.
+    fn project_hit<'a>(
+        &self,
+        spec: &WriteSpec<'a>,
+        col: PrefixOutCol,
+        tuple: &[Position],
+        columns: &super::types::HitColumns<'a>,
+        source: crate::run::concepts::resources::types::OpenFileBytes<'_>,
+        spelling: &'a mut crate::run::types::SourceSpelling,
+    ) -> Result<super::types::ProjectedWord<'a>, OperatorFault>;
 }

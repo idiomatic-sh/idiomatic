@@ -3,7 +3,7 @@
 use super::types::WriteSpec;
 use crate::compare::types::LiteralWord;
 use crate::operator_catalog::collections::operators::interface::ProjectKernel as _;
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix::types::{
@@ -12,10 +12,11 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix::types::{MatcherEvalStatus, MatcherFileState};
-use crate::run::concepts::prefix_match::service::{
-    ChildCountOutcome, GuardEvalCtx, count_matching_children,
-};
+use crate::run::concepts::prefix_match::interface::AnchorSelection as _;
+use crate::run::concepts::prefix_match::service::PrefixPass;
+use crate::run::concepts::prefix_match::types::{ChildCountOutcome, GuardEvalCtx};
 use crate::run::concepts::prefix_materialize::interface::PrefixTables;
+use crate::run::concepts::prefix_materialize::types::{HitColumns, ProjectedWord};
 use crate::run::concepts::prefix_pattern_eval::interface::PatternEvaluation as _;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
@@ -24,6 +25,8 @@ use crate::run::types::{
     WriterSlot,
 };
 use crate::steps::types::PlanNodeId;
+use ryo_tree::tree_read::types::Element;
+use ryo_tree::tree_read::types::FileSummary;
 
 use ryo_table::{
     stored_read::interface::StoredReadServicePort as _,
@@ -50,210 +53,6 @@ pub(crate) fn slice_for_extent(
     slice.get(..end).unwrap_or(slice)
 }
 
-/// Validate that a `Carries + AsWritten` element span lies inside `source` (`InvalidSpan` otherwise).
-pub(crate) fn validate_text_span<T>(
-    tree: &ryo_tree::tree_read::types::FileColumns,
-    reader: &T,
-    source: crate::run::concepts::resources::types::OpenFileBytes<'_>,
-    text_kinds: &[TextCarriage],
-    at: Position,
-) -> Result<(), OperatorFault>
-where
-    T: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-{
-    let kind = usize::from(u16::from(
-        ryo_tree::tree_read::types::Element::from((tree, at)).kind,
-    ));
-    if text_kinds.get(kind) == Some(&TextCarriage::Carries)
-        && matches!(reader.decoded_of(tree, at), TokenText::AsWritten)
-    {
-        let range = ryo_tree::tree_read::types::Element::from((tree, at)).span;
-        let start =
-            usize::try_from(u32::from(range.start)).map_err(|_ovf| OperatorFault::InvalidSpan)?;
-        let end =
-            usize::try_from(u32::from(range.end)).map_err(|_ovf| OperatorFault::InvalidSpan)?;
-        if <&[u8]>::from(source).get(start..end).is_none() {
-            return Err(OperatorFault::InvalidSpan);
-        }
-    }
-    Ok(())
-}
-
-/// Evaluate one `ChildCount` output column on matched position `at`.
-fn child_count_word<S>(
-    spec: &WriteSpec<'_>,
-    at: Position,
-    count_spec: &ChildCountSpec,
-    inputs: &impl PlanInputs<S>,
-    resources: &impl Resources,
-) -> Result<CellWord, OperatorFault>
-where
-    S: Tables,
-{
-    let tree = inputs.tree();
-    let own_end = ryo_tree::tree_read::types::FileSummary::from(tree).own_end;
-    let elem_limit = Position::from(
-        u32::try_from(usize::from(
-            ryo_tree::tree_read::types::FileSummary::from(tree).elements,
-        ))
-        .unwrap_or(u32::MAX),
-    );
-    let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
-        < usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements)
-    {
-        Presence::Present
-    } else {
-        Presence::Absent
-    };
-    let (is_own, limit) = if matches!(spec.extent, NativeExtent::Own) {
-        (Presence::Present, own_end)
-    } else {
-        (Presence::Absent, elem_limit)
-    };
-    let field_words = match inputs.field_words() {
-        FieldWords::Fixed(words) | FieldWords::File(words) => words,
-    };
-    let pass_in = crate::run::types::PrefixPassInput {
-        tree,
-        source: resources.source(),
-        kind_words: inputs.kind_words(),
-        field_words,
-        text_kinds: inputs.text_kinds(),
-    };
-    let pass_in = crate::run::concepts::prefix::service::Scan {
-        file: &pass_in,
-        reader: inputs.tree_reader(),
-    };
-    let guard_ctx = GuardEvalCtx {
-        predicates: &spec.program.predicates,
-        input: &pass_in,
-        is_own,
-        limit,
-        has_embedded,
-    };
-    match count_matching_children(&guard_ctx, at, count_spec) {
-        ChildCountOutcome::Count(count) => {
-            Ok(crate::run::concepts::resources::service::count_word(
-                RowCount::from(usize::from(count)),
-            ))
-        }
-        ChildCountOutcome::Fallback => Err(OperatorFault::InvalidSpan),
-    }
-}
-
-/// Decode one [`PrefixOutCol`] from a matched hit tuple `tuple`, interning `Text`/`Field` only on demand.
-pub(crate) fn out_word<S>(
-    spec: &WriteSpec<'_>,
-    col: PrefixOutCol,
-    tuple: &[Position],
-    buffers: &mut FileBuffers<S>,
-    inputs: &impl PlanInputs<S>,
-    resources: &mut impl Resources,
-) -> Result<CellWord, OperatorFault>
-where
-    S: Tables,
-{
-    match col {
-        PrefixOutCol::Const(_, word) => return Ok(word),
-        PrefixOutCol::ConstText(text_id) => {
-            let Some(bytes) = spec
-                .program
-                .texts
-                .get(usize::try_from(text_id.0).unwrap_or(usize::MAX))
-            else {
-                return Err(OperatorFault::ShapeMismatch);
-            };
-            let id = resources.intern_word(bytes.0.as_ref().into());
-            return Ok(u64::from(u32::from(id)).into());
-        }
-        PrefixOutCol::ChildCount(slot_reg, spec_idx) => {
-            let (Some(&at), Some(count_spec)) = (
-                tuple.get(usize::from(slot_reg.0)),
-                spec.child_counts.get(usize::from(spec_idx.0)),
-            ) else {
-                return Err(OperatorFault::ShapeMismatch);
-            };
-            return child_count_word(spec, at, count_spec, inputs, resources);
-        }
-        PrefixOutCol::Tree(..) => {}
-    }
-    let PrefixOutCol::Tree(slot_reg, phys) = col else {
-        return Err(OperatorFault::ShapeMismatch);
-    };
-    let Some(&at) = tuple.get(usize::from(slot_reg.0)) else {
-        return Err(OperatorFault::ShapeMismatch);
-    };
-    let tree = inputs.tree();
-    match phys {
-        PrefixPhysicalCol::Id => Ok(u64::from(u32::from(at)).into()),
-        PrefixPhysicalCol::Kind => inputs
-            .kind_words()
-            .get(usize::from(u16::from(
-                ryo_tree::tree_read::types::Element::from((tree, at)).kind,
-            )))
-            .copied()
-            .ok_or(OperatorFault::Unbound),
-        PrefixPhysicalCol::File => Ok(spec.file),
-        PrefixPhysicalCol::Span => {
-            let range = ryo_tree::tree_read::types::Element::from((tree, at)).span;
-            Ok(
-                ((u64::from(u32::from(range.start)) << u32::BITS)
-                    | u64::from(u32::from(range.end)))
-                .into(),
-            )
-        }
-        PrefixPhysicalCol::Ordinal => Ok(u64::from(u32::from(
-            ryo_tree::tree_read::types::Element::from((tree, at)).ordinal,
-        ))
-        .into()),
-        PrefixPhysicalCol::Field => {
-            let fields = match inputs.field_words() {
-                FieldWords::Fixed(words) | FieldWords::File(words) => words,
-            };
-            Ok(fields
-                .get(usize::from(u16::from(
-                    ryo_tree::tree_read::types::Element::from((tree, at)).field,
-                )))
-                .copied()
-                .unwrap_or_else(|| {
-                    let id = resources.intern_word([].as_slice().into());
-                    u64::from(u32::from(id)).into()
-                }))
-        }
-        PrefixPhysicalCol::Text => {
-            let kind = usize::from(u16::from(
-                ryo_tree::tree_read::types::Element::from((tree, at)).kind,
-            ));
-            if inputs.text_kinds().get(kind) == Some(&TextCarriage::Carries) {
-                match inputs.tree_reader().decoded_of(tree, at) {
-                    TokenText::Decoded(text) => {
-                        let id = resources.intern_word(<&str>::from(text).as_bytes().into());
-                        Ok(u64::from(u32::from(id)).into())
-                    }
-                    TokenText::AsWritten => {
-                        let range = ryo_tree::tree_read::types::Element::from((tree, at)).span;
-                        let start = usize::try_from(u32::from(range.start))
-                            .map_err(|_ovf| OperatorFault::InvalidSpan)?;
-                        let end = usize::try_from(u32::from(range.end))
-                            .map_err(|_ovf| OperatorFault::InvalidSpan)?;
-                        let Some(bytes) = <&[u8]>::from(resources.source()).get(start..end) else {
-                            return Err(OperatorFault::InvalidSpan);
-                        };
-                        buffers.scratch.spelling.0.clear();
-                        buffers.scratch.spelling.0.extend_from_slice(bytes);
-                        let id =
-                            resources.intern_word(buffers.scratch.spelling.0.as_slice().into());
-                        Ok(u64::from(u32::from(id)).into())
-                    }
-                }
-            } else {
-                let id = resources.intern_word([].as_slice().into());
-                Ok(u64::from(u32::from(id)).into())
-            }
-        }
-    }
-}
-
 /// Number of `Position` words stored per hit in `PrefixScratch::hit_positions`.
 pub(crate) fn matcher_hit_stride(
     matcher: &crate::prepare::concepts::prefix::types::PrefixMatcher,
@@ -275,7 +74,154 @@ pub(crate) fn matcher_child_counts(
     }
 }
 
-impl<Owner: OperationInstruments> PrefixTables for Owner {
+impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
+    PrefixTables for PrefixPass<'_, I, T>
+{
+    fn child_count_word(
+        &self,
+        spec: &WriteSpec<'_>,
+        at: Position,
+        count_spec: &ChildCountSpec,
+        input: &crate::run::types::PrefixPassInput<'_>,
+    ) -> Result<CellWord, OperatorFault> {
+        let summary = FileSummary::from(input.tree);
+        let own_end = summary.own_end;
+        let elem_limit =
+            Position::from(u32::try_from(usize::from(summary.elements)).unwrap_or(u32::MAX));
+        let has_embedded = if own_end < elem_limit {
+            Presence::Present
+        } else {
+            Presence::Absent
+        };
+        let (is_own, limit) = if matches!(spec.extent, NativeExtent::Own) {
+            (Presence::Present, own_end)
+        } else {
+            (Presence::Absent, elem_limit)
+        };
+        let guard_ctx = GuardEvalCtx {
+            predicates: &spec.program.predicates,
+            input,
+            is_own,
+            limit,
+            has_embedded,
+        };
+        match self.count_matching_children(&guard_ctx, at, count_spec) {
+            ChildCountOutcome::Count(count) => {
+                Ok(crate::run::concepts::resources::service::count_word(
+                    RowCount::from(usize::from(count)),
+                ))
+            }
+            ChildCountOutcome::Fallback => Err(OperatorFault::InvalidSpan),
+        }
+    }
+
+    /// Check base text even if the output omits the token.
+    fn validate_hit(
+        &self,
+        spec: &WriteSpec<'_>,
+        tuple: &[Position],
+        columns: &HitColumns<'_>,
+        source: crate::run::concepts::resources::types::OpenFileBytes<'_>,
+    ) -> Result<(), OperatorFault> {
+        if spec.validate_base_text == Presence::Present
+            && let Some(&first) = tuple.first()
+        {
+            self.validate_text_span(columns.tree, source, columns.text_kinds, first)?;
+        }
+        Ok(())
+    }
+    fn project_hit<'a>(
+        &self,
+        spec: &WriteSpec<'a>,
+        col: PrefixOutCol,
+        tuple: &[Position],
+        columns: &HitColumns<'a>,
+        source: crate::run::concepts::resources::types::OpenFileBytes<'_>,
+        spelling: &'a mut crate::run::types::SourceSpelling,
+    ) -> Result<ProjectedWord<'a>, OperatorFault> {
+        let (reg, phys) = match col {
+            PrefixOutCol::Const(_, word) => return Ok(ProjectedWord::Ready(word)),
+            PrefixOutCol::ConstText(text_id) => {
+                let bytes = spec
+                    .program
+                    .texts
+                    .get(usize::try_from(text_id.0).unwrap_or(usize::MAX))
+                    .ok_or(OperatorFault::ShapeMismatch)?;
+                return Ok(ProjectedWord::Text(bytes.0.as_ref().into()));
+            }
+            PrefixOutCol::ChildCount(reg, spec_idx) => {
+                let at = *tuple
+                    .get(usize::from(reg.0))
+                    .ok_or(OperatorFault::ShapeMismatch)?;
+                let count = spec
+                    .child_counts
+                    .get(usize::from(spec_idx.0))
+                    .ok_or(OperatorFault::ShapeMismatch)?;
+                let input = crate::run::types::PrefixPassInput {
+                    tree: columns.tree,
+                    source,
+                    kind_words: columns.kind_words,
+                    field_words: columns.field_words,
+                    text_kinds: columns.text_kinds,
+                };
+                return self
+                    .child_count_word(spec, at, count, &input)
+                    .map(ProjectedWord::Ready);
+            }
+            PrefixOutCol::Tree(reg, phys) => (reg, phys),
+        };
+        let at = *tuple
+            .get(usize::from(reg.0))
+            .ok_or(OperatorFault::ShapeMismatch)?;
+        let row = Element::from((columns.tree, at));
+        let kind = usize::from(u16::from(row.kind));
+        Ok(match phys {
+            PrefixPhysicalCol::Id => ProjectedWord::Ready(u64::from(u32::from(at)).into()),
+            PrefixPhysicalCol::Kind => {
+                ProjectedWord::Ready(*columns.kind_words.get(kind).ok_or(OperatorFault::Unbound)?)
+            }
+            PrefixPhysicalCol::File => ProjectedWord::Ready(spec.file),
+            PrefixPhysicalCol::Span => ProjectedWord::Ready(
+                ((u64::from(u32::from(row.span.start)) << u32::BITS)
+                    | u64::from(u32::from(row.span.end)))
+                .into(),
+            ),
+            PrefixPhysicalCol::Ordinal => {
+                ProjectedWord::Ready(u64::from(u32::from(row.ordinal)).into())
+            }
+            PrefixPhysicalCol::Field => columns
+                .field_words
+                .get(usize::from(u16::from(row.field)))
+                .copied()
+                .map_or(
+                    ProjectedWord::Text([].as_slice().into()),
+                    ProjectedWord::Ready,
+                ),
+            PrefixPhysicalCol::Text
+                if columns.text_kinds.get(kind) == Some(&TextCarriage::Carries) =>
+            {
+                match self.reader().decoded_of(columns.tree, at) {
+                    TokenText::Decoded(text) => {
+                        ProjectedWord::Text(<&str>::from(text).as_bytes().into())
+                    }
+                    TokenText::AsWritten => {
+                        let start = usize::try_from(u32::from(row.span.start))
+                            .map_err(|_ovf| OperatorFault::InvalidSpan)?;
+                        let end = usize::try_from(u32::from(row.span.end))
+                            .map_err(|_ovf| OperatorFault::InvalidSpan)?;
+                        let bytes = <&[u8]>::from(source)
+                            .get(start..end)
+                            .ok_or(OperatorFault::InvalidSpan)?;
+                        spelling.0.clear();
+                        spelling.0.extend_from_slice(bytes);
+                        ProjectedWord::Text(spelling.0.as_slice().into())
+                    }
+                }
+            }
+            PrefixPhysicalCol::Text => ProjectedWord::Text([].as_slice().into()),
+        })
+    }
+
     /// Evaluate a deferred `Pending*` tree-pattern matcher on first demand and return its updated state.
     fn resolve_pending_state<S>(
         &self,
@@ -308,11 +254,7 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
                 field_words,
                 text_kinds: inputs.text_kinds(),
             };
-            crate::run::concepts::prefix::service::PendingScan::new(
-                self.operation_observer(),
-                inputs.tree_reader(),
-            )
-            .eval_pending_matcher(
+            self.eval_pending_matcher(
                 program,
                 matcher_id,
                 &pass_in,
@@ -381,7 +323,6 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
     where
         S: Tables,
     {
-        use instrumentation::Instruments as _;
         self.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::write_hit_tuples)).into(),
             || {
@@ -411,24 +352,34 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
                 .take(spec.output.len())
                 .collect();
                 let written = (|| -> Result<(), OperatorFault> {
+                    let columns = HitColumns {
+                        tree: inputs.tree(),
+                        kind_words: inputs.kind_words(),
+                        text_kinds: inputs.text_kinds(),
+                        field_words: match inputs.field_words() {
+                            FieldWords::Fixed(words) | FieldWords::File(words) => words,
+                        },
+                    };
                     for tuple in positions.chunks_exact(stride) {
-                        if spec.validate_base_text == Presence::Present
-                            && let Some(&first) = tuple.first()
-                        {
-                            validate_text_span(
-                                inputs.tree(),
-                                inputs.tree_reader(),
-                                resources.source(),
-                                inputs.text_kinds(),
-                                first,
-                            )?;
-                        }
+                        self.validate_hit(spec, tuple, &columns, resources.source())?;
                         if fields.is_empty() {
                             out.row(&[]);
                             continue;
                         }
                         for (field, &col) in fields.iter_mut().zip(spec.output) {
-                            let word = out_word(spec, col, tuple, buffers, inputs, resources)?;
+                            let word = match self.project_hit(
+                                spec,
+                                col,
+                                tuple,
+                                &columns,
+                                resources.source(),
+                                &mut buffers.scratch.spelling,
+                            )? {
+                                ProjectedWord::Ready(word) => word,
+                                ProjectedWord::Text(text) => {
+                                    u64::from(u32::from(resources.intern_word(text))).into()
+                                }
+                            };
                             field.push(word);
                         }
                     }
@@ -467,9 +418,9 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
     {
         let tree = inputs.tree();
         let kind_words = inputs.kind_words();
-        let own_end = ryo_tree::tree_read::types::FileSummary::from(tree).own_end;
+        let own_end = FileSummary::from(tree).own_end;
         let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
-            < usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements)
+            < usize::from(FileSummary::from(tree).elements)
         {
             Presence::Present
         } else {
@@ -681,5 +632,3 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
         self.materialize_resolved_state(matcher, state, &spec, buffers, inputs, resources)
     }
 }
-
-use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;

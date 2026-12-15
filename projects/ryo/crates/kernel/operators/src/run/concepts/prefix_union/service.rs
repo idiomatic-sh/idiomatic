@@ -2,31 +2,39 @@
 
 use super::types::{ResolvedUnion, UnionMaterialize};
 use crate::compare::types::LiteralWord;
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments as _;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prepare::concepts::prefix::types::PrefixMatcherId;
 use crate::prepare::concepts::prefix::types::{
-    MatcherPlan, PrefixDedup, PrefixMatcher, PrefixMatcherId, PrefixOutCol, PrefixPhysicalCol,
-    SyntaxPrefixProgram, UnionBranch,
+    MatcherPlan, PrefixDedup, PrefixMatcher, PrefixOutCol, PrefixPhysicalCol, SyntaxPrefixProgram,
+    UnionBranch,
 };
 use crate::run::concepts::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixScratch};
+use crate::run::concepts::prefix_pattern_eval::interface::PatternEvaluation as _;
+use crate::run::types::PrefixPassInput;
+
+use crate::run::concepts::prefix_match::service::PrefixPass;
 use crate::run::concepts::prefix_materialize::interface::PrefixTables as _;
 use crate::run::concepts::prefix_materialize::service::{
-    matcher_child_counts, matcher_hit_stride, out_word, slice_for_extent, validate_text_span,
+    matcher_child_counts, matcher_hit_stride, slice_for_extent,
 };
 use crate::run::concepts::prefix_materialize::types::WriteSpec;
-use crate::run::concepts::prefix_pattern_eval::interface::PatternEvaluation as _;
+use crate::run::concepts::prefix_materialize::types::{HitColumns, ProjectedWord};
 use crate::run::concepts::prefix_union::interface::PrefixUnion;
 use crate::run::concepts::resources::interface::Resources;
+use crate::run::concepts::writers::service::temporary_writer;
 use crate::run::interface::PlanInputs;
 use crate::run::types::{
-    FileBuffers, NativeExtent, NodeTable, PrefixPassInput, TableHandle, WriterSlot,
+    FieldWords, FileBuffers, NativeExtent, NodeTable, TableHandle, WriterSlot,
 };
 use crate::steps::types::RelationInput;
+use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::{
     table::types::{Count, Position},
     table_write::interface::TableWriteServicePort as _,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
+use ryo_tree::tree_read::types::FileSummary;
 use ryo_tree::tree_read::types::Presence;
 
 /// Resolve the agreed native extent (`Own` or `Whole`) for one `(elements, edges)` pair.
@@ -155,9 +163,9 @@ where
 {
     let tree = inputs.tree();
     let kind_words = inputs.kind_words();
-    let own_end = ryo_tree::tree_read::types::FileSummary::from(tree).own_end;
+    let own_end = FileSummary::from(tree).own_end;
     let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
-        < usize::from(ryo_tree::tree_read::types::FileSummary::from(tree).elements)
+        < usize::from(FileSummary::from(tree).elements)
     {
         Presence::Present
     } else {
@@ -270,7 +278,9 @@ fn unique_branch(resolved: &ResolvedUnion) -> Presence {
     }
 }
 
-impl<Owner: OperationInstruments> PrefixUnion for Owner {
+impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
+    PrefixUnion for PrefixPass<'_, I, T>
+{
     /// Resolve all pending branch matchers of a union node, returning `None` if any branch falls back.
     fn resolve_union_branches<S>(
         &self,
@@ -355,13 +365,19 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
         shape: &ryo_table::table::schema::Shape,
         buffers: &mut FileBuffers<S>,
         raw_table: S::Table,
-        rows_emitted: Count,
+        rows_emitted: Result<Count, OperatorFault>,
         skip_dedup: Presence,
     ) -> Result<NodeTable<TableHandle<S::Table>>, OperatorFault>
     where
         S: Tables,
     {
-        let count = usize::from(rows_emitted);
+        let count = match rows_emitted {
+            Ok(count) => usize::from(count),
+            Err(fault) => {
+                buffers.store.release(raw_table);
+                return Err(fault);
+            }
+        };
         if count == 0 {
             buffers.store.release(raw_table);
             return Ok(NodeTable::Empty);
@@ -397,7 +413,6 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
     where
         S: Tables,
     {
-        use instrumentation::Instruments as _;
         let Some(resolved) = self.resolve_union_branches(ctx, buffers, inputs, resources) else {
             return Ok(None);
         };
@@ -410,7 +425,7 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
                 let skip_dedup = unique_branch(&resolved);
                 let bound = crate::prepare::service::bound_node(ctx.program, ctx.node);
                 let prefix = &ctx.program.as_ref().prefix;
-                let width = bound.shape.as_ref().len();
+
                 let slot = if skip_dedup == Presence::Present {
                     WriterSlot::Output(ctx.node)
                 } else {
@@ -419,11 +434,20 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
                 let mut out = temporary_writer(buffers, slot, &bound.shape, 0_usize.into())?;
                 let mut fields: Vec<_> =
                     std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
-                        .take(width)
+                        .take(bound.shape.as_ref().len())
                         .collect();
                 let mut rows_emitted = 0_usize;
                 let mut kind_scratch: Vec<Position> = Vec::new();
                 let hit_positions = std::mem::take(&mut buffers.scratch.prefix_mut().hit_positions);
+
+                let columns = HitColumns {
+                    tree: inputs.tree(),
+                    kind_words: inputs.kind_words(),
+                    text_kinds: inputs.text_kinds(),
+                    field_words: match inputs.field_words() {
+                        FieldWords::Fixed(words) | FieldWords::File(words) => words,
+                    },
+                };
                 let written = (|| -> Result<(), OperatorFault> {
                     for (branch, &state) in ctx.branches.iter().zip(&resolved.states) {
                         let b_mid = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
@@ -444,24 +468,22 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
                             &mut kind_scratch,
                         );
                         for tuple in tuples.chunks_exact(stride) {
-                            if spec.validate_base_text == Presence::Present
-                                && let Some(&first) = tuple.first()
-                            {
-                                validate_text_span(
-                                    inputs.tree(),
-                                    inputs.tree_reader(),
-                                    resources.source(),
-                                    inputs.text_kinds(),
-                                    first,
-                                )?;
-                            }
+                            self.validate_hit(&spec, tuple, &columns, resources.source())?;
                             if fields.is_empty() {
                                 out.row(&[]);
                             } else {
                                 for (field, &col) in fields.iter_mut().zip(spec.output) {
-                                    field.push(out_word(
-                                        &spec, col, tuple, buffers, inputs, resources,
-                                    )?);
+                                    let source = resources.source();
+                                    let spelling = &mut buffers.scratch.spelling;
+                                    let value = self.project_hit(
+                                        &spec, col, tuple, &columns, source, spelling,
+                                    )?;
+                                    field.push(match value {
+                                        ProjectedWord::Ready(word) => word,
+                                        ProjectedWord::Text(text) => {
+                                            u64::from(u32::from(resources.intern_word(text))).into()
+                                        }
+                                    });
                                 }
                             }
                             rows_emitted += 1;
@@ -477,16 +499,12 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
                     TableFillServicePort::column(&mut out, field);
                 }
                 let raw_table = out.finish();
-                if let Err(fault) = written {
-                    buffers.store.release(raw_table);
-                    return Err(fault);
-                }
                 self.finish_union_table(
                     ctx,
                     &bound.shape,
                     buffers,
                     raw_table,
-                    Count::from(rows_emitted),
+                    written.map(|()| Count::from(rows_emitted)),
                     skip_dedup,
                 )
                 .map(Some)
@@ -495,13 +513,8 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
     }
 }
 
-use ryo_table::table_fill::interface::TableFillServicePort;
-
-use crate::run::concepts::writers::service::temporary_writer;
-
 impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
-    super::interface::PendingUnion
-    for crate::run::concepts::prefix::service::PendingScan<'_, I, T>
+    super::interface::PendingUnion for PrefixPass<'_, I, T>
 {
     /// Lazily resolve `Pending*` branches of a `Union` matcher inside `StopsService::known`,
     /// short-circuiting immediately as soon as any branch proves non-empty or falls back.
