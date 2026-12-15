@@ -7790,3 +7790,61 @@ fn check(reader: &impl ReadServicePort) {
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "direct-method-value-input"
+scenario = "A same-named value passed directly to the method still depends on the service result."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let map = reader.read(5);
+    let expected = fixture.map(map);
+    assert_eq!(reader.read(5), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "generic-method-receiver-input"
+scenario = "A generic method still observes its same-named receiver."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> [u8; 1] { [n + 1] } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let map = reader.read(5);
+    let expected = map.map::<u8, _>(|n| n);
+    assert_eq!(reader.read(5), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "trait-call-value-input"
+scenario = "A trait-qualified call reads the value passed to it."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let sample = reader.read(5);
+    let alias = <Source as Fixture>::sample(sample);
+    let expected = alias;
+    assert_eq!(reader.read(5), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "nested-module-value-input"
+scenario = "A nested module path leaves a same-named argument visible."
+given.files.'src/read/service.rs' = 'impl ReadServicePort for ReadService { fn read(&self, n: u8) -> u8 { n + 1 } }'
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReadServicePort) {
+    let sample = reader.read(5);
+    let alias = fixtures::values::sample(sample);
+    let expected = alias;
+    assert_eq!(reader.read(5), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
