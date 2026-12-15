@@ -31,9 +31,9 @@ where
     };
     LanguageSelection {
         kit,
-        project: move |kit| {
+        project: move |recorder| {
             crate::project::concepts::inputs::factory::new(
-                kit,
+                recorder,
                 files::factory::new,
                 project_context::factory::new,
                 shapes::factory::new,
@@ -45,7 +45,9 @@ where
 
 /// A single-use selection. Only the selected service takes the recorder.
 struct LanguageSelection<I, F> {
+    /// Recorder supplied by the composition root.
     kit: I,
+    /// Defer the project graph until its caller selects it.
     project: F,
 }
 
