@@ -25,7 +25,7 @@ use super::types::{
     ByteSlice, FilePath, ManifestName, ObservedEntries, ObservedEntryState, PrimaryFileRole,
     SourcePath,
 };
-use crate::{Dictionaries as _, DictionaryFactory};
+use crate::Dictionaries as _;
 use crate::{ProjectInputsServicePort as _, Shapes as _, ShapesServicePort as _};
 use ryo_relations::terms::types::Symbol;
 use ryo_table::{CellWord, NameText, Offset, Position};
@@ -156,24 +156,22 @@ fn const_kind_helpers_round_trip() {
 
 #[test]
 fn fixed_vocabulary_preserves_empty_slot_and_declaration_order_for_both_layers() {
-    use ryo_symbols::{Lookup as _, TextBytes, TextId, TextLookup};
+    use ryo_symbols::lookup::{
+        interface::LookupServicePort as _,
+        types::{TextBytes, TextId, TextLookup},
+    };
     let names = [NameText::from("zeta"), NameText::from("alpha")];
     let checked = super::types::CheckedNames::try_from(names.as_slice()).expect("distinct names");
-    let base = super::service::FixedVocabulary::new(
-        &DictionaryFactory::new(instrumentation::Off),
-        &instrumentation::Off,
-    )
-    .freeze(checked);
-    for layer in [
-        DictionaryFactory::new(instrumentation::Off).layer(&base),
-        DictionaryFactory::new(instrumentation::Off).layer(&base),
-    ] {
-        assert_eq!(u64::from(layer.count()), 3);
+    let dictionaries = ryo_symbols::factory::new(instrumentation::Off);
+    let base =
+        super::service::FixedVocabulary::new(&dictionaries, &instrumentation::Off).freeze(checked);
+    for layer in [dictionaries.layer(&base), dictionaries.layer(&base)] {
+        assert_eq!(u64::from(dictionaries.count(&layer)), 3);
         for (slot, spelling) in (0_u32..).zip(["", "zeta", "alpha"]) {
             let id = TextId::from(slot);
             let text = TextBytes::from(spelling.as_bytes());
-            assert_eq!(layer.text(id), text);
-            assert_eq!(layer.find(text), TextLookup::Found(id));
+            assert_eq!(dictionaries.text(&layer, id), text);
+            assert_eq!(dictionaries.find(&layer, text), TextLookup::Found(id));
         }
     }
 }

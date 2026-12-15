@@ -18,7 +18,6 @@ use crate::subject::{
 };
 use crate::{blocks, isolated, live_bytes};
 use instrumentation::Off;
-use ryo_language::DictionaryFactory;
 use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_table::{RowCount, StoredRead as _, TableColumns as _, Tables};
 
@@ -151,10 +150,10 @@ impl Fillers for PooledFillWalk {
     }
 
     compact_methods! {
-        fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
+        fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
             ryo_language::FillDispatch::filled(&PooledFunctionItem { instruments: Off }, file, words, demand, rows)
         }
-        fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
+        fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
             ryo_language::KeyedFillDispatch::filled_keyed(&PooledTokenLinkItem { instruments: Off }, file, words, demand, rows)
         }
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
@@ -402,7 +401,7 @@ fn a_second_files_fill_allocates_no_column() {
 
     let numbered = NumberedWalk::try_from((
         || PooledFillWalk,
-        DictionaryFactory::new(Off),
+        ryo_symbols::factory::new(Off),
         || ryo_language::SymbolTableService,
         Off,
     ))

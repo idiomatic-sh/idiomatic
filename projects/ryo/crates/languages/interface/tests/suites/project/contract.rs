@@ -110,9 +110,9 @@ fn project_refused_and_readable_manifests_across_languages() {
 
     let first = ryo_language::link!(
         "primary",
-        walk: FixtureWalk::factory(kit.clone()),
+        walk: FixtureWalk::factory(kit.clone(),ryo_symbols::factory::new(kit.clone())),
         project: proj_one,
-        dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
         register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
@@ -121,7 +121,7 @@ fn project_refused_and_readable_manifests_across_languages() {
         "secondary",
         walk: SecondWalk::factory(kit.clone()),
         project: proj_two,
-        dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
         register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
@@ -197,9 +197,9 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
 
     let lang_a = ryo_language::link!(
         "a",
-        walk: FixtureWalk::factory(kit.clone()),
+        walk: FixtureWalk::factory(kit.clone(),ryo_symbols::factory::new(kit.clone())),
         project: FixtureProject::primary(ProjectMode::Unlisted(FilePath::from("a.toml".to_owned()))),
-        dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
         register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
@@ -208,7 +208,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         "b",
         walk: SecondWalk::factory(kit.clone()),
         project: FixtureProject::secondary(ProjectMode::Unlisted(FilePath::from("b.toml".to_owned()))),
-        dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
         register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
@@ -227,9 +227,9 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
 
     let receipt_lang = ryo_language::link!(
         "tamper",
-        walk: FixtureWalk::factory(kit.clone()),
+        walk: FixtureWalk::factory(kit.clone(),ryo_symbols::factory::new(kit.clone())),
         project: FixtureProject::primary(ProjectMode::MutateReceipt),
-        dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
         register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
@@ -248,9 +248,9 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
 
     let err_lang = ryo_language::link!(
         "failing",
-        walk: FixtureWalk::factory(kit.clone()),
+        walk: FixtureWalk::factory(kit.clone(),ryo_symbols::factory::new(kit.clone())),
         project: FixtureProject::primary(ProjectMode::FailManifest),
-        dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+        dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
         register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
