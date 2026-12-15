@@ -327,7 +327,7 @@ impl<I: Instruments> HistoryServicePort for HistoryService<I> {
 
 /// Read a sealed ordinary slot's fingerprint. Slot zero retains its intern-time hash.
 fn indexed_hash(words: &SymbolSlots, slot: TextId) -> SpellingHash {
-    let stored = || SpellingHash::from(TextBytes::from((&words.bytes, &words.boundaries, slot)));
+    let stored = || SpellingHash::from(TextBytes::from(&words.bytes[(&words.boundaries, slot)]));
     if u32::from(slot) != 0 {
         return stored();
     }
@@ -466,11 +466,8 @@ fn segment_for(hist: &FragmentHistory, id: TextId) -> Option<&Arc<SymbolSlots>> 
 /// Read the requested slot from its historical segment.
 fn historical_text(history: &FragmentHistory, id: TextId) -> TextBytes<'_> {
     segment_for(history, id).map_or(TextBytes::from(&[][..]), |part| {
-        TextBytes::from((
-            &part.bytes,
-            &part.boundaries,
-            TextId::from(u32::from(id) - u32::from(part.first)),
-        ))
+        let slot = TextId::from(u32::from(id) - u32::from(part.first));
+        TextBytes::from(&part.bytes[(&part.boundaries, slot)])
     })
 }
 
