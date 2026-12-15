@@ -55,8 +55,7 @@ impl<I: Instruments> RowLookupService<I> {
                 },
                 MeasurementCount {
                     name: IndexCounter::Postings.into(),
-                    value: u64::from(u32::from(posting_count(index.as_ref().rows.len().into())))
-                        .into(),
+                    value: u64::from(u32::from(posting_count(index.0.rows.len().into()))).into(),
                 },
             ],
         );
@@ -81,7 +80,7 @@ impl<I: Instruments> RowLookupServicePort for RowLookupService<I> {
         self.publish(buffers, input)
     }
     fn get<'a>(&self, index: &'a ColumnIndex, key: IndexKey) -> MatchedRows<'a> {
-        let index = index.as_ref();
+        let index = &index.0;
         let range = if index.offsets.is_empty() {
             let Some(posting) = index.spans.get(&key) else {
                 return MatchedRows(&[]);
@@ -146,11 +145,11 @@ impl<I: Instruments> RowLookupServicePort for RowLookupService<I> {
 
 /// Retain only within the original allocation budget.
 fn recycle(spare: &mut IndexSpare, index: ColumnIndex) -> Count {
-    let index = PostingStorage::from(index);
+    let index = index.0;
     retain_buffer(spare, index.offsets);
     retain_buffer(spare, index.rows);
     retain_map(spare, index.spans);
-    spare.as_ref().cells
+    spare.cells
 }
 
 /// Prepared keys with a validated posting count.
@@ -181,7 +180,7 @@ fn prepare_keys(
 ) -> PostingInput {
     let count = keys.len();
     let input_rows = posting_count(count.into());
-    let scratch = &mut spare.as_mut().keys;
+    let scratch = &mut spare.keys;
     if scratch.capacity() < count.max(1) {
         // Collecting a fresh Vec::IntoIter can transfer its allocation directly.
         *scratch = Vec::new();
@@ -215,15 +214,14 @@ struct DenseLayout {
 /// Selects the dense CSR or sparse hash postings representation for the input words.
 fn postings(keys: &[IndexKey], input_rows: Half, spare: &mut IndexSpare) -> ColumnIndex {
     if keys.is_empty() {
-        return PostingStorage {
+        return ColumnIndex(PostingStorage {
             base: IndexKey::from(0),
             present_buckets: Count::from(0),
             null_bucket: NullBucket::Absent,
             offsets: Vec::new(),
             spans: FxHashMap::default(),
             rows: Vec::new(),
-        }
-        .into();
+        });
     }
     let mut lo = u64::MAX;
     let mut hi = 0_u64;
@@ -349,15 +347,14 @@ fn dense(keys: &[IndexKey], layout: DenseLayout, spare: &mut IndexSpare) -> Colu
             1
         },
     ));
-    PostingStorage {
+    ColumnIndex(PostingStorage {
         base: layout.base,
         present_buckets,
         null_bucket: layout.null_bucket,
         offsets,
         spans: FxHashMap::default(),
         rows,
-    }
-    .into()
+    })
 }
 
 /// Estimates initial hash capacity for an oversized (`> SCRATCH_CAPACITY`) sparse index using a
@@ -432,8 +429,7 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
     rows.resize(keys.len(), RowNumber::from(0));
     let mut offset = 0_u32;
     let mut unfilled = rows.as_mut_slice();
-    for ((key, &first_link), ordinal) in numbered_rows(keys.iter().zip(spare.as_ref().order.iter()))
-    {
+    for ((key, &first_link), ordinal) in numbered_rows(keys.iter().zip(spare.order.iter())) {
         // A key's first source row links to itself. Lay out its group exactly once.
         if first_link != ordinal {
             continue;
@@ -450,7 +446,7 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
                 *only = row;
             }
         } else {
-            let order_slice = spare.as_ref().order.as_slice();
+            let order_slice = spare.order.as_slice();
             for output in posting.iter_mut().rev() {
                 *output = row;
                 if let Some(&previous) = order_slice.get(usize::from(Half::from(u32::from(row)))) {
@@ -461,37 +457,33 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
         span.start = offset.into();
         offset += length;
     }
-    if spare.as_ref().order.capacity() > SCRATCH_CAPACITY {
-        spare.as_mut().order = Vec::new();
+    if spare.order.capacity() > SCRATCH_CAPACITY {
+        spare.order = Vec::new();
     }
-    PostingStorage {
+    ColumnIndex(PostingStorage {
         base: IndexKey::from(0),
         present_buckets: Count::from(0),
         null_bucket: NullBucket::Absent,
         offsets: Vec::new(),
         spans,
         rows,
-    }
-    .into()
+    })
 }
 
 /// Reuses the scatter cursors for a dense build.
 fn take_cursors(spare: &mut IndexSpare) -> &mut Vec<RowNumber> {
-    let spare = spare.as_mut();
     spare.fill.clear();
     &mut spare.fill
 }
 
 /// Reuses the per-row predecessor links for a sparse build.
 fn take_order(spare: &mut IndexSpare) -> &mut Vec<RowNumber> {
-    let spare = spare.as_mut();
     spare.order.clear();
     &mut spare.order
 }
 
 /// Returns all fitting scratch together; a large build frees the entire scratch set.
 fn return_scratch(spare: &mut IndexSpare, keys: Vec<IndexKey>) {
-    let spare = spare.as_mut();
     if keys.capacity() <= SCRATCH_CAPACITY
         && spare.order.capacity() <= SCRATCH_CAPACITY
         && spare.fill.capacity() <= SCRATCH_CAPACITY
@@ -509,7 +501,7 @@ fn return_scratch(spare: &mut IndexSpare, keys: Vec<IndexKey>) {
 fn take_map(spare: &mut IndexSpare, count: Count) -> FxHashMap<IndexKey, PostingRange> {
     let need = usize::from(count);
     let mut map = if need <= MAP_CAPACITY {
-        spare.as_mut().maps.pop().unwrap_or_default()
+        spare.maps.pop().unwrap_or_default()
     } else {
         FxHashMap::default()
     };
@@ -521,7 +513,6 @@ fn take_map(spare: &mut IndexSpare, count: Count) -> FxHashMap<IndexKey, Posting
 /// preferring a buffer that already has enough capacity to avoid reallocation while preventing
 /// tiny live tables from pinning oversized buffers retained by earlier large builds.
 fn take_fitting_buffer(spare: &mut IndexSpare, needed: Count) -> Vec<RowNumber> {
-    let spare = spare.as_mut();
     let need = usize::from(needed);
     let max_cap = need.saturating_mul(4).max(REUSE_MIN_CAP);
     let pos = spare
@@ -545,7 +536,6 @@ fn take_fitting_buffer(spare: &mut IndexSpare, needed: Count) -> Vec<RowNumber> 
 
 /// Returns a row or offset buffer if the worker has room to keep it.
 fn retain_buffer(spare: &mut IndexSpare, mut buffer: Vec<RowNumber>) {
-    let spare = spare.as_mut();
     let room = buffer.capacity();
     if room > 0 && room <= IX_CELLS - usize::from(spare.cells) {
         buffer.clear();
@@ -556,7 +546,6 @@ fn retain_buffer(spare: &mut IndexSpare, mut buffer: Vec<RowNumber>) {
 
 /// Keeps a fitting sparse map for a subsequent index.
 fn retain_map(spare: &mut IndexSpare, mut map: FxHashMap<IndexKey, PostingRange>) {
-    let spare = spare.as_mut();
     if map.capacity() > 0 && map.capacity() <= MAP_CAPACITY && spare.maps.len() < MAP_COUNT {
         map.clear();
         spare.maps.push(map);
@@ -565,7 +554,7 @@ fn retain_map(spare: &mut IndexSpare, mut map: FxHashMap<IndexKey, PostingRange>
 
 impl core::fmt::Debug for ColumnIndex {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let data = self.as_ref();
+        let data = &self.0;
         f.debug_struct(stringify!(ColumnIndex))
             .field(stringify!(offsets), &data.offsets)
             .field(stringify!(spans), &data.spans)
@@ -584,20 +573,19 @@ impl Clone for IndexSpare {
 
 impl core::fmt::Debug for IndexSpare {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let data = self.as_ref();
         let cursors = core::fmt::from_fn(|output| {
             output
                 .debug_list()
-                .entries(data.fill.iter().copied().map(u32::from))
+                .entries(self.fill.iter().copied().map(u32::from))
                 .finish()
         });
         f.debug_struct(stringify!(IndexSpare))
-            .field(stringify!(keys), &data.keys)
+            .field(stringify!(keys), &self.keys)
             .field(stringify!(fill), &cursors)
-            .field(stringify!(order), &data.order)
-            .field(stringify!(buffers), &data.buffers)
-            .field(stringify!(maps), &data.maps)
-            .field(stringify!(cells), &usize::from(data.cells))
+            .field(stringify!(order), &self.order)
+            .field(stringify!(buffers), &self.buffers)
+            .field(stringify!(maps), &self.maps)
+            .field(stringify!(cells), &usize::from(self.cells))
             .finish()
     }
 }

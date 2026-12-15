@@ -18,19 +18,7 @@ pub(super) enum Storage {
 
 /// A row key holding up to four words inline.
 #[derive(Clone, Debug)]
-pub struct InlineKey(Storage);
-
-impl From<Storage> for InlineKey {
-    fn from(storage: Storage) -> Self {
-        Self(storage)
-    }
-}
-
-impl AsRef<Storage> for InlineKey {
-    fn as_ref(&self) -> &Storage {
-        &self.0
-    }
-}
+pub struct InlineKey(pub(super) Storage);
 
 /// Work performed on collections of row keys.
 #[derive(strum::IntoStaticStr)]

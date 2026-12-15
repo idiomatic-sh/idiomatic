@@ -58,7 +58,7 @@ pub(super) enum NullBucket {
 
 /// The ordered rows for each key, in one array of row ordinals.
 #[derive(PartialEq, Eq)]
-pub struct ColumnIndex(PostingStorage);
+pub struct ColumnIndex(pub(super) PostingStorage);
 
 /// Internal representation of the column index buffers.
 #[derive(Debug, PartialEq, Eq)]
@@ -77,54 +77,20 @@ pub(super) struct PostingStorage {
     pub rows: Vec<RowNumber>,
 }
 
-impl From<PostingStorage> for ColumnIndex {
-    fn from(storage: PostingStorage) -> Self {
-        Self(storage)
-    }
-}
-
-impl From<ColumnIndex> for PostingStorage {
-    fn from(value: ColumnIndex) -> Self {
-        value.0
-    }
-}
-
-impl AsRef<PostingStorage> for ColumnIndex {
-    fn as_ref(&self) -> &PostingStorage {
-        &self.0
-    }
-}
-
 /// Working memory shared across index builds by one worker.
 /// A clone starts a separate worker without borrowing or charging the original buffers.
 #[derive(Default)]
-pub struct IndexSpare(PostingBuffers);
-
-/// Internal representation of the reusable index buffers.
-#[derive(Default, Debug)]
-pub(super) struct PostingBuffers {
+pub struct IndexSpare {
     /// Input keys retained after a fitting build.
-    pub keys: Vec<IndexKey>,
+    pub(super) keys: Vec<IndexKey>,
     /// Dense scatter cursor for every key.
-    pub fill: Vec<RowNumber>,
+    pub(super) fill: Vec<RowNumber>,
     /// Previous source row for the same sparse key, reused across builds.
-    pub order: Vec<RowNumber>,
+    pub(super) order: Vec<RowNumber>,
     /// Free row and offset buffers sharing one capacity budget.
-    pub buffers: Vec<Vec<RowNumber>>,
+    pub(super) buffers: Vec<Vec<RowNumber>>,
     /// Empty maps from earlier sparse indexes.
-    pub maps: Vec<FxHashMap<IndexKey, PostingRange>>,
+    pub(super) maps: Vec<FxHashMap<IndexKey, PostingRange>>,
     /// Total capacity in free row and offset buffers.
-    pub cells: Count,
-}
-
-impl AsMut<PostingBuffers> for IndexSpare {
-    fn as_mut(&mut self) -> &mut PostingBuffers {
-        &mut self.0
-    }
-}
-
-impl AsRef<PostingBuffers> for IndexSpare {
-    fn as_ref(&self) -> &PostingBuffers {
-        &self.0
-    }
+    pub(super) cells: Count,
 }

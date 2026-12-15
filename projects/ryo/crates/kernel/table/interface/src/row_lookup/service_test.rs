@@ -102,7 +102,7 @@ fn a_given_back_index_lends_its_buffers_to_the_next() {
         let _retained_after_index = indexes.give_back(index);
         // For dense keys 0..=62, the 64 offsets and 64 rows fit either buffer.
         let dense_buffers = (base == 0).then(|| {
-            let buffers = &indexes.as_ref().as_ref().buffers;
+            let buffers = &indexes.as_ref().buffers;
             let row_buffer = &buffers[1];
             let offset_buffer = &buffers[0];
             assert_eq!(row_buffer.as_ptr(), postings, "retained dense rows");
@@ -110,25 +110,25 @@ fn a_given_back_index_lends_its_buffers_to_the_next() {
             [row_buffer.as_ptr(), offset_buffer.as_ptr()]
         });
         assert_eq!(
-            indexes.as_ref().as_ref().keys.as_ptr(),
+            indexes.as_ref().keys.as_ptr(),
             address,
             "fitting owned input was retained"
         );
         let reused = indexes
             .build((0_u32..64).map(|ordinal| IndexKey::from(base + u64::from(ordinal % 63))));
         assert_eq!(
-            indexes.as_ref().as_ref().keys.as_ptr(),
+            indexes.as_ref().keys.as_ptr(),
             address,
             "generated keys reused the same allocation"
         );
         if let Some(addresses) = dense_buffers {
             assert_eq!(
-                indexes.as_ref().as_ref().buffers.len(),
+                indexes.as_ref().buffers.len(),
                 0,
                 "warm dense build took both buffers"
             );
             let _retained_after_reused = indexes.give_back(reused);
-            let buffers = &indexes.as_ref().as_ref().buffers;
+            let buffers = &indexes.as_ref().buffers;
             let rows = &buffers[1];
             let offsets = &buffers[0];
             assert_ne!(rows.as_ptr(), offsets.as_ptr(), "independent dense buffers");
@@ -154,7 +154,7 @@ fn a_given_back_index_lends_its_buffers_to_the_next() {
     let finished = indexes.build(keys.into_iter());
     let _retained_after_finished = indexes.give_back(finished);
     assert_eq!(
-        indexes.as_ref().as_ref().keys.capacity(),
+        indexes.as_ref().keys.capacity(),
         0,
         "oversized scratch is released"
     );
@@ -168,7 +168,7 @@ fn interrupted_key_generation_keeps_the_workers_warm_buffer() {
     let input = [IndexKey::from(7); 3];
     let finished = indexes.build(input.into_iter());
     let _retained_after_finished = indexes.give_back(finished);
-    let original = indexes.as_ref().as_ref().keys.as_ptr();
+    let original = indexes.as_ref().keys.as_ptr();
     let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let keys = input.into_iter().enumerate().map(|(pos, key)| {
             assert_ne!(pos, 1, "interrupt after emitting one key");
@@ -182,7 +182,7 @@ fn interrupted_key_generation_keeps_the_workers_warm_buffer() {
         2,
         "an interrupted iterator never enters a postings span"
     );
-    assert_eq!(indexes.as_ref().as_ref().keys.as_ptr(), original);
+    assert_eq!(indexes.as_ref().keys.as_ptr(), original);
     let complete = indexes.build(input.into_iter());
     assert_eq!(
         indexes.get(&complete, 7.into()).0,
@@ -193,14 +193,14 @@ fn interrupted_key_generation_keeps_the_workers_warm_buffer() {
 #[test]
 fn retained_buffers_obey_each_source_capacity_bound() {
     let mut held = IndexSpare::default();
-    held.as_mut().order.reserve(65_537);
-    held.as_mut().fill.reserve(65_537);
+    held.order.reserve(65_537);
+    held.fill.reserve(65_537);
     {
         let mut indexes = super::factory::new(instrumentation::Off, held);
         let built = indexes.build(std::iter::once(0.into()));
         let _retained_after_built = indexes.give_back(built);
-        assert_eq!(indexes.as_ref().as_ref().order.capacity(), 0);
-        assert_eq!(indexes.as_ref().as_ref().fill.capacity(), 0);
+        assert_eq!(indexes.as_ref().order.capacity(), 0);
+        assert_eq!(indexes.as_ref().fill.capacity(), 0);
     }
     let mut indexes = super::factory::new(instrumentation::Off, IndexSpare::default());
     for capacity in [1 << 20_u32, 1, (1 << 20_u32) + 1] {
@@ -212,9 +212,12 @@ fn retained_buffers_obey_each_source_capacity_bound() {
             present_buckets: 0.into(),
             null_bucket: super::types::NullBucket::Absent,
         };
-        assert_eq!(indexes.give_back(index.into()), (1_usize << 20_u32).into());
+        assert_eq!(
+            indexes.give_back(super::types::ColumnIndex(index)),
+            (1_usize << 20_u32).into()
+        );
     }
-    assert_eq!(indexes.as_ref().as_ref().buffers.len(), 1);
+    assert_eq!(indexes.as_ref().buffers.len(), 1);
     for capacity in std::iter::once(4097).chain(std::iter::repeat_n(2, 65)) {
         let mut spans = rustc_hash::FxHashMap::default();
         spans.reserve(capacity);
@@ -226,9 +229,9 @@ fn retained_buffers_obey_each_source_capacity_bound() {
             present_buckets: 0.into(),
             null_bucket: super::types::NullBucket::Absent,
         };
-        let _retained_after_index = indexes.give_back(index.into());
+        let _retained_after_index = indexes.give_back(super::types::ColumnIndex(index));
     }
-    let maps = &indexes.as_ref().as_ref().maps;
+    let maps = &indexes.as_ref().maps;
     assert_eq!(maps.len(), 64);
     assert!(maps.iter().all(|map| map.capacity() <= 4096));
 }
@@ -309,7 +312,7 @@ fn non_zero_based_and_nullable_dense_keys_use_offset_csr() {
     }
     let built = indexes.build(keys.iter().copied());
     assert!(
-        !built.as_ref().offsets.is_empty() && built.as_ref().spans.is_empty(),
+        !built.0.offsets.is_empty() && built.0.spans.is_empty(),
         "offset-based dense CSR must be selected for clustered high-base keys with NULLs"
     );
     // Verify present keys, NULL key, below-base key, and max+1 (must never alias NULL bucket).
@@ -332,7 +335,7 @@ fn dense_layout_handles_large_sequential_keys_above_zero_dense_max_span() {
     let keys: Vec<_> = (0..count).map(IndexKey::from).collect();
     let built = indexes.build(keys.into_iter());
     assert!(
-        !built.as_ref().offsets.is_empty() && built.as_ref().spans.is_empty(),
+        !built.0.offsets.is_empty() && built.0.spans.is_empty(),
         "dense sequential keys above ZERO_DENSE_MAX_SPAN must select dense CSR when span < key_count"
     );
     assert_eq!(
@@ -353,7 +356,7 @@ fn dense_layout_handles_large_sequential_keys_above_zero_dense_max_span() {
     let sparse_keys = [0_u64, 1_000_000_u64].map(IndexKey::from);
     let sparse_built = indexes.build(sparse_keys.into_iter());
     assert!(
-        sparse_built.as_ref().offsets.is_empty() && !sparse_built.as_ref().spans.is_empty(),
+        sparse_built.0.offsets.is_empty() && !sparse_built.0.spans.is_empty(),
         "wide low-density keys must remain on the sparse layout"
     );
     assert_eq!(
@@ -378,11 +381,7 @@ fn sparse_index_handles_empty_duplicates_high_cardinality_and_collision_edges() 
     let small_sparse = [0_u64, 1_u64 << 40_u32, 0_u64].map(IndexKey::from);
     let finished = indexes.build(small_sparse.into_iter());
     let _retained_after_finished = indexes.give_back(finished);
-    assert_eq!(
-        indexes.as_ref().as_ref().maps.len(),
-        1_usize,
-        "small map pooled"
-    );
+    assert_eq!(indexes.as_ref().maps.len(), 1_usize, "small map pooled");
 
     let count = 5_000_usize;
     let mut keys = Vec::with_capacity(count);
@@ -401,11 +400,11 @@ fn sparse_index_handles_empty_duplicates_high_cardinality_and_collision_edges() 
     }
     let built = indexes.build(keys.iter().copied());
     assert!(
-        built.as_ref().offsets.is_empty() && !built.as_ref().spans.is_empty(),
+        built.0.offsets.is_empty() && !built.0.spans.is_empty(),
         "high-bit wide keys must use the sparse layout"
     );
     assert_eq!(
-        indexes.as_ref().as_ref().maps.len(),
+        indexes.as_ref().maps.len(),
         1_usize,
         "oversized sparse build must not evict pooled small map"
     );
@@ -460,7 +459,7 @@ fn large_sparse_index_handles_high_and_low_cardinality_and_frees_oversized_order
         .collect();
     let high_index = indexes.build(high_keys.into_iter());
     assert_eq!(
-        indexes.as_ref().as_ref().order.capacity(),
+        indexes.as_ref().order.capacity(),
         0,
         "oversized sparse order scratch must be freed promptly"
     );
@@ -489,7 +488,7 @@ fn large_sparse_index_handles_high_and_low_cardinality_and_frees_oversized_order
         total / 4
     );
     assert!(
-        low_index.as_ref().spans.capacity() <= 512,
+        low_index.0.spans.capacity() <= 512,
         "low-cardinality oversized sparse index must not over-reserve millions of buckets"
     );
     let _retained_after_low_index = indexes.give_back(low_index);
@@ -504,7 +503,7 @@ fn dense_and_sparse_postings_keep_distinct_high_and_null_keys_across_reuse() {
         let next = if base == 0 { u64::MAX - 1 } else { base + 1 };
         let keys = [next, base, u64::MAX, base, next, next, u64::MAX].map(IndexKey::from);
         let index = indexes.build(keys.into_iter());
-        let storage = index.as_ref();
+        let storage = &index.0;
         assert_eq!(
             storage.offsets.is_empty(),
             base == 0,
@@ -536,7 +535,7 @@ fn dense_and_sparse_postings_keep_distinct_high_and_null_keys_across_reuse() {
 fn oversized_postings_fail_before_borrowing_scratch_or_starting_measurement() {
     let kit = Recorder::default();
     let mut initial = IndexSpare::default();
-    initial.as_mut().keys.push(IndexKey::from(91));
+    initial.keys.push(IndexKey::from(91));
     let mut indexes = super::factory::new(kit.clone(), initial);
     let count = usize::try_from(u32::MAX).expect("native width") + 1;
     let oversized = std::iter::repeat_n(IndexKey::from(7), count);
@@ -549,13 +548,13 @@ fn oversized_postings_fail_before_borrowing_scratch_or_starting_measurement() {
             .downcast_ref::<String>()
             .is_some_and(|message| message.contains("posting offsets exceed the row number range"))
     );
-    assert_eq!(indexes.as_ref().as_ref().keys, [IndexKey::from(91)]);
+    assert_eq!(indexes.as_ref().keys, [IndexKey::from(91)]);
     assert_eq!(kit.0.lock().expect("events").len(), 0);
 }
 
 fn check(service: &mut impl super::interface::RowLookupServicePort) {
     use super::types::{ColumnIndex, NullBucket, PostingStorage};
-    let expected = ColumnIndex::from(PostingStorage {
+    let expected = ColumnIndex(PostingStorage {
         base: 3.into(),
         present_buckets: 2.into(),
         null_bucket: NullBucket::Absent,
@@ -577,7 +576,7 @@ fn check(service: &mut impl super::interface::RowLookupServicePort) {
         service.build_in(&mut file, [3, 4, 3].map(IndexKey::from).into_iter()),
         expected
     );
-    let returned = ColumnIndex::from(PostingStorage {
+    let returned = ColumnIndex(PostingStorage {
         base: 3.into(),
         present_buckets: 2.into(),
         null_bucket: NullBucket::Absent,
@@ -607,8 +606,8 @@ fn cloning_a_warm_lookup_starts_an_independent_worker_budget() {
     let next = worker.build(keys.into_iter());
     assert_eq!(worker.get(&next, 1.into()).0, &[0.into(), 2.into()]);
     assert_eq!(worker.give_back(next), retained);
-    assert_eq!(original.as_ref().as_ref().cells, retained);
-    let buffers = &worker.as_ref().as_ref().buffers;
+    assert_eq!(original.as_ref().cells, retained);
+    let buffers = &worker.as_ref().buffers;
     assert_eq!(
         buffers.iter().map(Vec::capacity).sum::<usize>(),
         usize::from(retained)

@@ -193,41 +193,41 @@ fn check(
     use crate::row_key::interface::RowKeyServicePort as _;
     use crate::row_lookup::interface::RowLookupServicePort as _;
     use std::sync::Arc;
-    let prefix = table::WordMap::from(table::FileDictionary {
+    let prefix = table::WordMap {
         prefix: vec![11.into()],
-        reserved: table::ReservedWords::from(table::ReservedDictionary {
+        reserved: table::ReservedWords {
             absent: 9.into(),
             words: Arc::default(),
-        }),
-    });
-    let appended = table::WordMap::from(table::FileDictionary {
+        },
+    };
+    let appended = table::WordMap {
         prefix: vec![11.into(), 17.into()],
-        reserved: table::ReservedWords::from(table::ReservedDictionary {
+        reserved: table::ReservedWords {
             absent: 9.into(),
             words: Arc::default(),
-        }),
-    });
+        },
+    };
     let mut dictionary = prefix;
     assert_ne!(dictionary, appended);
     service.own(&mut dictionary, 1.into(), 17.into());
     assert_eq!(dictionary, appended);
-    let empty = table::ReservedWords::from(table::ReservedDictionary {
+    let empty = table::ReservedWords {
         absent: 9.into(),
         words: Arc::default(),
-    });
+    };
     assert_eq!(service.reserved_words(9.into()), empty);
-    let expected = table::ReservedWords::from(table::ReservedDictionary {
+    let expected = table::ReservedWords {
         absent: 9.into(),
         words: Arc::new([(7.into(), 13.into())].into_iter().collect()),
-    });
+    };
     let mut reserved = empty;
     assert_ne!(reserved, expected);
     service.reserve(&mut reserved, 7.into(), 13.into());
     assert_eq!(reserved, expected);
-    let initial = table::WordMap::from(table::FileDictionary {
+    let initial = table::WordMap {
         prefix: vec![11.into()],
         reserved: expected.clone(),
-    });
+    };
     assert_eq!(
         service.word_map(WordRenumbering(&[11.into()]), reserved),
         initial
