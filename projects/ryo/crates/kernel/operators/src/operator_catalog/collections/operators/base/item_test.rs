@@ -9,7 +9,6 @@ use ryo_relations::{
     catalog::interface::Catalog as _,
     catalog::types::{FactForm, Relation},
 };
-use ryo_symbols::Intern as _;
 use ryo_table::{CellKind, CellWord, ColumnNumber, Shape, ShapeColumn};
 use ryo_tree::TreeWrite as _;
 
@@ -61,6 +60,7 @@ fn read_ab(form: TreeForm, projection: &[ColumnNumber]) -> Result<Vec<Vec<u64>>,
         columns: projection,
     });
     let mut work = test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[(&OperatorCall::Base(0.into()), &[source])],
         &[shape],
         vec![],
@@ -69,11 +69,8 @@ fn read_ab(form: TreeForm, projection: &[ColumnNumber]) -> Result<Vec<Vec<u64>>,
     work.context.bytes = b"ab".to_vec();
     work.input.file = 3.into();
     work.input.extent = NativeExtent::Own;
-    let mut atom = |bytes: &[u8]| {
-        CellWord::from(u64::from(u32::from(
-            work.context.symbols().intern(bytes.into()),
-        )))
-    };
+    let mut atom =
+        |bytes: &[u8]| CellWord::from(u64::from(u32::from(work.context.intern_word(bytes.into()))));
     let _a = atom(b"a");
     let _b = atom(b"b");
     let file = atom(b"file");

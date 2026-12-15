@@ -1,11 +1,11 @@
 //! Exercise compiled rank layers through the physical worker and its actual symbol dictionary.
 use crate::{
-    NodeTable, OperatorCall, OperatorFault, PlanConstant, PlanInput, RankArguments, Resources as _,
+    NodeTable, OperatorCall, OperatorFault, PlanConstant, PlanInput, RankArguments,
     test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{Intern as _, Lookup as _};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 const EXEC: &str =
@@ -21,8 +21,9 @@ fn layers(sets: &[&[&str]]) -> PlanConstant {
     )
 }
 fn ranked(values: &[&str], sets: PlanConstant) -> Result<Vec<(String, u64)>, OperatorFault> {
-    let mut dictionary =
-        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
+    let fixture_words = ryo_symbols::factory::new(Off);
+    let mut dictionary = ryo_symbols::factory::new(Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let shape = Shape::from(vec![ShapeColumn {
         name: "value".to_owned().into(),
         kind: CellKind::Symbol,
@@ -31,7 +32,7 @@ fn ranked(values: &[&str], sets: PlanConstant) -> Result<Vec<(String, u64)>, Ope
         .iter()
         .map(|value| {
             [u64::from(u32::from(
-                dictionary.intern(value.as_bytes().into()),
+                fixture_words.intern(&mut dictionary, value.as_bytes().into()),
             ))]
         })
         .collect::<Vec<_>>();
@@ -46,6 +47,7 @@ fn ranked(values: &[&str], sets: PlanConstant) -> Result<Vec<(String, u64)>, Ope
         output: "rank".to_owned().into(),
     });
     let mut work = test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
         vec![table],
@@ -60,11 +62,9 @@ fn ranked(values: &[&str], sets: PlanConstant) -> Result<Vec<(String, u64)>, Ope
                 let [id, rank] = row.as_slice() else {
                     panic!("expected the spelling and rank")
                 };
-                let bytes = <&[u8]>::from(
-                    work.context
-                        .symbols()
-                        .text(u32::try_from(*id).unwrap().into()),
-                );
+                let bytes = <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(
+                    &work.context.dictionary[u32::try_from(*id).unwrap().into()],
+                ));
                 (str::from_utf8(bytes).unwrap().to_owned(), *rank)
             })
             .collect()),

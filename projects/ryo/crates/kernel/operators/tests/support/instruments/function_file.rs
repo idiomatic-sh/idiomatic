@@ -3,8 +3,8 @@ use crate::{builder, tables::TestTable};
 use instrumentation::Instruments;
 use ryo_operators as ops;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError, Suite};
-use ryo_symbols::Intern as _;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 /// Register the historical profile under its original operation name.
@@ -84,11 +84,12 @@ pub(crate) struct FunctionFacts {
     /// One row for each source function.
     source: TestTable,
     /// Function spellings in encounter order.
-    symbols: ryo_symbols::Dictionary<instrumentation::Off>,
+    symbols: ryo_symbols::intern::types::Dictionary,
 }
 
 /// Reconstruct the historical facts from the authenticated file.
 pub(crate) fn decode(text: &[u8]) -> Result<FunctionFacts, ops::OperatorFault> {
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     // build 139's Function fixture records node, name, file and span for all four rows.
     let shape = Shape::from(
         [
@@ -117,8 +118,8 @@ pub(crate) fn decode(text: &[u8]) -> Result<FunctionFacts, ops::OperatorFault> {
         u64::try_from(prefix.iter().map(|prior| prior.len()).sum::<usize>() + column - 1)
             .map_err(|_overflow| ops::OperatorFault::InvalidSpan)
     };
-    let mut symbols = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
+    let mut symbols = ryo_symbols::factory::new(instrumentation::Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let rows = [
         (1, "outer", 1, 1, 29),
         (14, "inner", 1, 14, 27),
@@ -129,7 +130,9 @@ pub(crate) fn decode(text: &[u8]) -> Result<FunctionFacts, ops::OperatorFault> {
     .map(|(node, name, line, start, end)| {
         Ok([
             node,
-            u64::from(u32::from(symbols.intern(name.as_bytes().into()))),
+            u64::from(u32::from(
+                fixture_words.intern(&mut symbols, name.as_bytes().into()),
+            )),
             0,
             (absolute(line, start)? << u32::BITS) | absolute(line, end)?,
         ])
@@ -181,6 +184,7 @@ where
         symbols,
     } = facts;
     let mut worker = builder::using_dictionary(
+        ryo_symbols::factory::new(instrumentation::Off),
         &[(&call, &[ops::PlanInput::Relation(0.into())])],
         &[shape],
         vec![source],

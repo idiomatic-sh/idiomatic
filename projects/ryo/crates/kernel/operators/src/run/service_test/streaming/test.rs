@@ -17,6 +17,7 @@ fn capture_reader() {
         (project(&["name", "b"]), vec![node(1)]),
     ];
     let mut w = file(
+        ryo_symbols::factory::new(Off),
         &calls,
         &names,
         names[..4].iter().map(|spelling| (*spelling, 0)),
@@ -66,6 +67,7 @@ fn names_minted_across_rows() {
         right: Box::new(predicate(Function::EndsWith, "b", "b")),
     }));
     let mut w = file(
+        ryo_symbols::factory::new(Off),
         &[(capture(), vec![relation()]), (select, vec![node(0)])],
         &names,
         names.iter().map(|spelling| (*spelling, 0)),
@@ -106,6 +108,7 @@ fn expanding_capture() {
         (equals("a", "x"), vec![node(0)]),
     ];
     let mut w = file(
+        ryo_symbols::factory::new(Off),
         &calls,
         &[&name, "x"],
         std::iter::repeat_n((name.as_str(), 0), 200),
@@ -162,6 +165,7 @@ fn fanout_of_one_left_row() {
         ),
     ];
     let mut w = file(
+        ryo_symbols::factory::new(Off),
         &calls,
         &["x", "y"],
         std::iter::repeat_n(("x", 1), 20_000).chain([("y", 1)]),
@@ -213,6 +217,7 @@ fn short(shape: &ryo_table::Shape) -> crate::test_tables::TestTable {
 fn short_projection_head() {
     let shape = defines_shape();
     let mut w = crate::test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &project(&["id"]),
         [relation()],
         std::slice::from_ref(&shape),
@@ -246,6 +251,7 @@ fn short_probe_right() {
     let incomplete = short(&comment);
     let right = crate::PlanInput::Relation(1.into());
     let mut w = crate::test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (&crate::run::service_test::all_selected(), &[relation()]),
             (

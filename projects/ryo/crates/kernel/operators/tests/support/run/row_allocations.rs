@@ -2,7 +2,7 @@
 use super::{builder, tables::TestTable};
 use instrumentation::Off;
 use ryo_operators as ops;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn, StoredRead as _};
 
 pub(crate) fn name(text: &str) -> ColumnName {
@@ -19,7 +19,9 @@ pub(crate) fn shape(names: &[&str]) -> Shape {
         .into()
 }
 /// Count only allocations between entering and returning from the real public Run call.
-fn read(work: &mut builder::Work<Off>) -> (u64, usize, Vec<Vec<u64>>) {
+fn read(
+    work: &mut builder::Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+) -> (u64, usize, Vec<Vec<u64>>) {
     let before = dhat::HeapStats::get().total_blocks;
     let result = builder::execute(work).expect("operator fixture must execute");
     let blocks = dhat::HeapStats::get().total_blocks - before;
@@ -47,7 +49,15 @@ pub(crate) fn rounds(
 ) -> [u64; 2] {
     let inputs = (0..shapes.len())
         .map(|index| ops::PlanInput::Relation(u32::try_from(index).unwrap().into()));
-    let mut work = builder::restore(op, inputs, shapes, data, Off).expect("admitted graph");
+    let mut work = builder::restore(
+        ryo_symbols::factory::new(Off),
+        op,
+        inputs,
+        shapes,
+        data,
+        Off,
+    )
+    .expect("admitted graph");
     let [cold, warm] = [read(&mut work), read(&mut work)];
     assert_eq!([cold.1, warm.1], [expected, expected], "{op:?}");
     assert_eq!(cold.2, warm.2, "warm output words or order changed: {op:?}");
@@ -55,9 +65,12 @@ pub(crate) fn rounds(
 }
 
 pub(crate) fn keyed(size: usize, answering: bool) -> u64 {
-    use ryo_symbols::Intern as _;
+    let fixture_words = ryo_symbols::factory::new(Off);
+
     let (schema, data, mut dictionary) = defines(size, false);
-    let n1 = u64::from(u32::from(dictionary.intern(b"n1".as_slice().into())));
+    let n1 = u64::from(u32::from(
+        fixture_words.intern(&mut dictionary, b"n1".as_slice().into()),
+    ));
     let rows = data.rows_as_words();
     let expr = ops::PlanExpression::Compare(ops::RowComparison {
         comparator: ops::Comparator::Equal,
@@ -81,6 +94,7 @@ pub(crate) fn keyed(size: usize, answering: bool) -> u64 {
     });
     let input = [ops::PlanInput::Relation(0.into())];
     let mut work = builder::using_dictionary(
+        ryo_symbols::factory::new(Off),
         &[(&select, &input), (&select, &input)],
         &[schema],
         vec![data.clone()],
@@ -137,8 +151,12 @@ pub(crate) fn keyed(size: usize, answering: bool) -> u64 {
     blocks
 }
 /// Reproduce the original seven-column Defines relation and its load dictionary.
-fn defines(size: usize, repeat: bool) -> (Shape, TestTable, ryo_symbols::Dictionary<Off>) {
-    use ryo_symbols::Intern as _;
+fn defines(
+    size: usize,
+    repeat: bool,
+) -> (Shape, TestTable, ryo_symbols::intern::types::Dictionary) {
+    use ryo_symbols::intern::interface::InternServicePort as _;
+    let fixture_words = ryo_symbols::factory::new(Off);
     let schema = [
         ("node", CellKind::Node),
         ("kind", CellKind::Symbol),
@@ -155,10 +173,13 @@ fn defines(size: usize, repeat: bool) -> (Shape, TestTable, ryo_symbols::Diction
     .into_iter()
     .collect::<Vec<_>>()
     .into();
-    let mut dictionary =
-        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let [kind, n0, n1, n2, n3, _] = ["kind", "n0", "n1", "n2", "n3", "absent"]
-        .map(|text| u64::from(u32::from(dictionary.intern(text.as_bytes().into()))));
+    let mut dictionary = ryo_symbols::factory::new(Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let [kind, n0, n1, n2, n3, _] = ["kind", "n0", "n1", "n2", "n3", "absent"].map(|text| {
+        u64::from(u32::from(
+            fixture_words.intern(&mut dictionary, text.as_bytes().into()),
+        ))
+    });
     let rows = (0..size)
         .zip([n0, n1, n2, n3].into_iter().cycle())
         .map(|(at, id)| {
@@ -175,7 +196,7 @@ fn defines(size: usize, repeat: bool) -> (Shape, TestTable, ryo_symbols::Diction
 
 /// Observe every emitted node, then return both the warm block and byte count.
 pub(crate) fn all_emitted(
-    work: &mut builder::Work<Off>,
+    work: &mut builder::Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
     row_counts: &[usize],
     mut check: impl FnMut(usize, &TestTable),
 ) -> (u64, u64) {
@@ -242,6 +263,7 @@ pub(crate) fn sets(size: usize, answering: bool) -> u64 {
     let one = [ops::PlanInput::Relation(0.into())];
     let both = [one[0], one[0]];
     let mut work = builder::using_dictionary(
+        ryo_symbols::factory::new(Off),
         &[(&union, &both), (&intersect, &both), (&project, &one)],
         &[schema],
         vec![data.clone()],
@@ -298,9 +320,15 @@ pub(crate) fn intervals(size: usize, words: bool) -> u64 {
     } else {
         vec![(&bounds, one.as_slice()), (&between, one.as_slice())]
     };
-    let mut work =
-        builder::using_dictionary(&calls, &[schema], vec![data.clone()], Off, dictionary)
-            .expect("span programs bind");
+    let mut work = builder::using_dictionary(
+        ryo_symbols::factory::new(Off),
+        &calls,
+        &[schema],
+        vec![data.clone()],
+        Off,
+        dictionary,
+    )
+    .expect("span programs bind");
     all_emitted(&mut work, &vec![size; calls.len()], |node, table| {
         let input = data.reader();
         let output = table.reader();

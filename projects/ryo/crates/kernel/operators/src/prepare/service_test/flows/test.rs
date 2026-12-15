@@ -36,8 +36,14 @@ fn count() -> OperatorCall {
     })
 }
 
-fn worker(steps: &[Step]) -> Result<crate::test_worker::Work<Off>, OperatorFault> {
+fn worker(
+    steps: &[Step],
+) -> Result<
+    crate::test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>>,
+    OperatorFault,
+> {
     file(
+        ryo_symbols::factory::new(Off),
         steps,
         &["alpha", "beta"],
         [("alpha", 4), ("beta", 5), ("alpha", 6)],
@@ -59,7 +65,13 @@ fn result(steps: &[Step], ordinal: u32) -> Result<Vec<Vec<u64>>, OperatorFault> 
 }
 
 /// Exercise an actual rule emission and both sides of a shared intermediate.
-fn emitted(steps: &[Step], roots: &[u32]) -> Result<crate::test_worker::Work<Off>, OperatorFault> {
+fn emitted(
+    steps: &[Step],
+    roots: &[u32],
+) -> Result<
+    crate::test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>>,
+    OperatorFault,
+> {
     let mut work = worker(steps)?;
     let mut logical = preparing::logical_program();
     preparing::input(&mut logical, relation(), defines_shape());
@@ -76,11 +88,12 @@ fn emitted(steps: &[Step], roots: &[u32]) -> Result<crate::test_worker::Work<Off
     for (rule, &root) in (0_u32..).zip(roots) {
         preparing::emit(&mut logical, rule.into(), root.into(), 0.into());
     }
-    work.plan = crate::PrepareService::new(crate::test_worker::kernels(Off), Off).prepare(
-        &logical,
-        &[],
-        work.context.symbols(),
-    )?;
+    work.plan = crate::PrepareService::new(
+        crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
+    )
+    .prepare(&logical, &[], work.context.symbols())?;
     for rule in 0..u32::try_from(roots.len()).unwrap() {
         assert!(
             !preparing::rule_demands(&work.plan, rule.into()).is_empty(),

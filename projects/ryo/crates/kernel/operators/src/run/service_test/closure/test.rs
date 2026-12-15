@@ -66,6 +66,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     let kernels = KernelsService::new(
         &crate::OperatorCatalogService::new(crate::OperatorItems::all(), instrumentation::Off),
         crate::CompareService::new(crate::FunctionItems::all(), instrumentation::Off),
+        ryo_symbols::factory::new(instrumentation::Off),
         instrumentation::Off,
     );
     let prepared = kernels.prepare(

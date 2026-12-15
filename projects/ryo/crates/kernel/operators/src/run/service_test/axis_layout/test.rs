@@ -10,8 +10,8 @@ use crate::{
     test_worker::{self, Work},
 };
 use instrumentation::Off;
-use ryo_symbols::Intern as _;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/axis_layout/test.rs";
@@ -50,7 +50,10 @@ fn axis(inputs: [u32; 3]) -> Step {
         inputs.map(node).to_vec(),
     )
 }
-fn prepared(calls: &[Step]) -> Work<Off> {
+fn prepared(
+    calls: &[Step],
+) -> Work<Off, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
+    let fixture_words = ryo_symbols::factory::new(Off);
     let shape = Shape::from(
         [
             ("parent", CellKind::Node),
@@ -65,9 +68,11 @@ fn prepared(calls: &[Step]) -> Work<Off> {
         })
         .to_vec(),
     );
-    let mut dictionary =
-        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let field = u64::from(u32::from(dictionary.intern(b"f".as_slice().into())));
+    let mut dictionary = ryo_symbols::factory::new(Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let field = u64::from(u32::from(
+        fixture_words.intern(&mut dictionary, b"f".as_slice().into()),
+    ));
     let physical = [
         [1, 2, 0, field, 0],
         [1, 3, 0, field, 0],
@@ -79,7 +84,15 @@ fn prepared(calls: &[Step]) -> Work<Off> {
         .iter()
         .map(|(call, inputs)| (call, inputs.as_slice()))
         .collect::<Vec<_>>();
-    test_worker::using_dictionary(&graph, &[shape], vec![data], Off, dictionary).unwrap()
+    test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
+        &graph,
+        &[shape],
+        vec![data],
+        Off,
+        dictionary,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -145,7 +158,10 @@ fn empty_graph() -> Vec<Step> {
         axis([1, 2, 3]),
     ]
 }
-fn shape(work: &Work<Off>, n: u32) -> Vec<CellKind> {
+fn shape(
+    work: &Work<Off, impl ryo_symbols::intern::interface::InternServicePort>,
+    n: u32,
+) -> Vec<CellKind> {
     ryo_table::table::service::columns(crate::prepare::service::shape(&work.plan, n.into()))
         .iter()
         .map(|column| column.kind)

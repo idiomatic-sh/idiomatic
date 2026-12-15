@@ -16,7 +16,7 @@ use crate::{
     SelectedColumns, SourceAlias,
 };
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 #[test]
@@ -148,11 +148,15 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
         },
     );
     preparing::emit(&mut logical, 0.into(), join_id, 0.into());
-    let mut dictionary =
-        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let plan = PrepareService::new(test_worker::kernels(Off), Off)
-        .prepare(&logical, &[], &mut dictionary)
-        .expect("prepare self-join graph");
+    let mut dictionary = ryo_symbols::factory::new(Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let plan = PrepareService::new(
+        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
+    )
+    .prepare(&logical, &[], &mut dictionary)
+    .expect("prepare self-join graph");
     let entry = compute_static_partition_entry(&plan, join_id, 0.into())
         .expect("self-join root forms a single-entry partition subgraph");
     assert_eq!(entry.entry_id, join_id);
@@ -173,7 +177,7 @@ fn restrict_source_preserves_order_and_distinguishes_empty_skipped_and_missing()
     use crate::test_tables::TestTable;
     use ryo_table::Tables as _;
     let kit = instrumentation::recording::Recorder::default();
-    let owner = test_worker::kernels(kit.clone());
+    let owner = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let mut work = workload(OperatorName::Select, 128, Off).expect("select workload");
     let node = preparing::bound_node(&work.plan, work.node);
     let OperatorCall::Select(arguments) = &node.call else {

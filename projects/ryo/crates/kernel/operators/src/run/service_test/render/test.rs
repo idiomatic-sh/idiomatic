@@ -7,15 +7,18 @@ use crate::{
     RenderRequest, RenderRows, RenderSyntaxArguments, Resources, Run as _,
 };
 use instrumentation::Off;
-use ryo_symbols::{Dictionary, Intern as _, TextBytes, TextId};
+use ryo_symbols::{
+    intern::{interface::InternServicePort as _, types::Dictionary},
+    lookup::types::{TextBytes, TextId},
+};
 use ryo_table::{CellKind, CellWord, Shape, ShapeColumn};
 
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/render/test.rs";
 
 /// Only rendering is replaced. Dictionary lookups and interning retain the worker's actual state.
-struct File<'a> {
-    context: &'a mut Context,
+struct File<'a, Words> {
+    context: &'a mut Context<Words>,
     script: Script<'a>,
     acquisitions: usize,
     batches: Vec<Vec<(u32, String)>>,
@@ -25,7 +28,7 @@ enum Script<'a> {
     RefuseAt { at: u32, message: &'a str },
     UnsupportedAt(u32),
 }
-impl RenderRows for &mut File<'_> {
+impl<Words: ryo_symbols::intern::interface::InternServicePort> RenderRows for &mut File<'_, Words> {
     fn render<'a>(
         &mut self,
         requests: impl Iterator<Item = RenderRequest<'a>>,
@@ -49,9 +52,7 @@ impl RenderRows for &mut File<'_> {
                     RenderOutcome::NotApplicable
                 }
                 Script::RefuseAt { .. } | Script::UnsupportedAt(_) => RenderOutcome::Rendered(
-                    self.context
-                        .symbols()
-                        .intern(node.to_string().as_bytes().into()),
+                    self.context.intern_word(node.to_string().as_bytes().into()),
                 ),
             };
             each(answer)
@@ -60,7 +61,21 @@ impl RenderRows for &mut File<'_> {
         result
     }
 }
-impl Resources for File<'_> {
+impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for File<'_, Words> {
+    fn find_word(&self, text: TextBytes<'_>) -> ryo_symbols::lookup::types::TextLookup {
+        self.context
+            .dictionaries
+            .find(&self.context.dictionary, text)
+    }
+    fn intern_word(&mut self, text: TextBytes<'_>) -> TextId {
+        self.context
+            .dictionaries
+            .intern(&mut self.context.dictionary, text)
+    }
+    fn words(&self) -> &Dictionary {
+        &self.context.dictionary
+    }
+
     type Instruments = Off;
     type Render<'a>
         = &'a mut Self
@@ -82,7 +97,7 @@ impl Resources for File<'_> {
     fn source(&self) -> OpenFileBytes<'_> {
         self.context.source()
     }
-    fn symbols(&mut self) -> &mut Dictionary<Self::Instruments> {
+    fn symbols(&mut self) -> &mut Dictionary {
         self.context.symbols()
     }
 }
@@ -137,14 +152,15 @@ fn observed(mode: Batch) -> Result<(), OperatorFault> {
     let shape = source_shape();
     let call = render_call();
     let mut work = test_worker::restore(
+        ryo_symbols::factory::new(Off),
         &call,
         [PlanInput::Hosted(0.into())],
         std::slice::from_ref(&shape),
         vec![],
         Off,
     )?;
-    let x = work.context.symbols().intern(b"x".as_slice().into());
-    let z = work.context.symbols().intern(b"z".as_slice().into());
+    let x = work.context.intern_word(b"x".as_slice().into());
+    let z = work.context.intern_word(b"z".as_slice().into());
     let rows = &[
         &[40, 41, 42, 43, 0][..],
         &[44, 45, 46, 47, 1][..],
@@ -236,7 +252,6 @@ fn render_succeeds() -> Result<(), OperatorFault> {
 /// At each failure the dictionary contains the preceding rendered words and the provider has seen no later request.
 #[test]
 fn render_preserves_provider_errors_and_stops_the_stream() -> Result<(), OperatorFault> {
-    use ryo_symbols::Lookup as _;
     for size in [8_u32, 32] {
         let at = size / 2;
         for (script, message) in [
@@ -268,6 +283,7 @@ fn render_preserves_provider_errors_and_stops_the_stream() -> Result<(), Operato
         ] {
             let shape = source_shape();
             let mut work = test_worker::restore(
+                ryo_symbols::factory::new(Off),
                 &render_call(),
                 [PlanInput::Hosted(0.into())],
                 std::slice::from_ref(&shape),
@@ -298,10 +314,8 @@ fn render_preserves_provider_errors_and_stops_the_stream() -> Result<(), Operato
             for node in 0..size {
                 assert_eq!(
                     matches!(
-                        file.context
-                            .symbols()
-                            .find(node.to_string().as_bytes().into()),
-                        ryo_symbols::TextLookup::Found(_)
+                        file.context.find_word(node.to_string().as_bytes().into()),
+                        ryo_symbols::lookup::types::TextLookup::Found(_)
                     ),
                     node < at && node % 3 != 0,
                     "node {node} of {size}: {message}"

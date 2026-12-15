@@ -10,8 +10,8 @@ use crate::{
     SelectSource, SelectedColumns, SourceAlias,
 };
 use instrumentation::Off;
-use ryo_symbols::Intern as _;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 const PREPARED: &str =
     "crates/ryo/crates/operators/src/domain/patterns/types/prepared/value_test.rs";
@@ -21,9 +21,7 @@ fn joined_filter_keeps_its_owner_pattern_before_workers_start() {
     let mut work = prepared_select(&["αα", "ordinary"], "α+", Function::Matches, true);
     assert!(work.plan.as_ref().nodes[0].binding.is_some());
     assert!(work.worker.as_ref().steps.is_empty());
-    let id = u64::from(u32::from(
-        work.context.symbols().intern("αα".as_bytes().into()),
-    ));
+    let id = u64::from(u32::from(work.context.intern_word("αα".as_bytes().into())));
     let rows = kept(&mut work);
     crate::cases::check(
         PREPARED,
@@ -49,6 +47,7 @@ fn replacement_owns_the_compiled_pattern_before_workers_start() {
         output: "out".to_owned().into(),
     });
     let mut work = test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
         vec![input],
@@ -65,9 +64,8 @@ fn replacement_owns_the_compiled_pattern_before_workers_start() {
     };
     assert!(pattern.is_match("αα".as_bytes()));
     assert!(work.worker.as_ref().steps.is_empty());
-    let literal_replacement = u64::from(u32::from(
-        work.context.symbols().intern(b"$1".as_slice().into()),
-    ));
+    let literal_replacement =
+        u64::from(u32::from(work.context.intern_word(b"$1".as_slice().into())));
     let rows = kept(&mut work);
     crate::cases::check(
         PREPARED,
@@ -118,8 +116,11 @@ fn bad_shared_pattern_is_reported_only_by_workers_that_reach_it() {
 fn regex_and_glob_bindings_repeat_across_files_and_remain_separate() {
     let build = |function: Function, pattern: &str| {
         let (words, ids) = dictionary(&["é\u{2003}雪", "a.rs"]);
-        let base = ryo_symbols::intern::service::freeze(words);
-        let layered = DictionaryFactory::new(Off).layer(&base);
+        let base = ryo_symbols::intern::interface::InternServicePort::freeze(
+            &ryo_symbols::factory::new(Off),
+            words,
+        );
+        let layered = ryo_symbols::factory::new(Off).layer(&base);
         let shape = Shape::from(vec![ShapeColumn {
             name: String::from("text").into(),
             kind: CellKind::Symbol,
@@ -149,6 +150,7 @@ fn regex_and_glob_bindings_repeat_across_files_and_remain_separate() {
             count: CountMark::Unmarked,
         });
         test_worker::using_dictionary(
+            ryo_symbols::factory::new(Off),
             &[(&call, &[PlanInput::Relation(0.into())])],
             &[shape],
             vec![table],
@@ -160,13 +162,10 @@ fn regex_and_glob_bindings_repeat_across_files_and_remain_separate() {
     let mut regex = build(Function::Matches, r"\s+");
     let mut glob = build(Function::GlobAny, "*.rs");
     let unicode = u64::from(u32::from(
-        regex
-            .context
-            .symbols()
-            .intern("é\u{2003}雪".as_bytes().into()),
+        regex.context.intern_word("é\u{2003}雪".as_bytes().into()),
     ));
     let path = u64::from(u32::from(
-        glob.context.symbols().intern(b"a.rs".as_slice().into()),
+        glob.context.intern_word(b"a.rs".as_slice().into()),
     ));
     for _file in 0_u8..3 {
         assert_eq!(kept(&mut regex), vec![vec![unicode]]);
@@ -240,6 +239,7 @@ fn text_glob_polarity_and_regex_family_keep_their_own_meanings() {
         count: CountMark::Unmarked,
     });
     let mut work = test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
         &[(&negative, &[PlanInput::Relation(0.into())])],
         &[text],
         vec![source],
@@ -287,9 +287,7 @@ fn concurrent_literal_users_initialize_one_slot() {
                 else {
                     panic!("one actual match")
                 };
-                let id = u64::from(u32::from(
-                    work.context.symbols().intern("αα".as_bytes().into()),
-                ));
+                let id = u64::from(u32::from(work.context.intern_word("αα".as_bytes().into())));
                 assert_eq!(data.rows_as_words(), vec![vec![id]]);
                 Arc::clone(work.worker.as_ref().steps[0].as_ref().unwrap())
             })
@@ -368,6 +366,7 @@ fn axis_reads_the_domain_filtered_by_its_prepared_regex() {
         exists: crate::ExistsMark::Unmarked,
     });
     let mut work = test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
         &[
             (&filter, &[PlanInput::Relation(2.into())]),
             (

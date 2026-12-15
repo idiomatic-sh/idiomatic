@@ -2,7 +2,7 @@
 use super::schema::Key;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
 use crate::test_tables::{PortCall, TestTable};
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, CellWord, ColumnNumber, Shape, ShapeColumn};
 use std::hash::{BuildHasher as _, BuildHasherDefault};
 
@@ -78,8 +78,8 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
     let output_shape =
         crate::operator_catalog::concepts::columns::service::sided(&[&shape, &shape], &output)
             .expect("valid projection");
-    let dictionary = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
+    let dictionary = ryo_symbols::factory::new(instrumentation::Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let store = Store::<true>::default();
     for count in [1_u64, 64] {
         let make_table = |offset| {
@@ -96,30 +96,33 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
         let right = make_table(1);
         for pairing in [
             Pairing::Consume(&dictionary),
-            Pairing::<instrumentation::Off>::Nearest(AsOfBound::After),
+            Pairing::Nearest(AsOfBound::After),
         ] {
             let mut writer = TestWriter::new(&output_shape);
             let _old = PORTS.replace(Some(Vec::new()));
-            crate::test_worker::kernels(instrumentation::Off)
-                .pair_rows(
-                    &Input {
-                        rows: &store.read(&left),
-                        shape: &shape,
-                        keys: &keys,
-                        order: &order,
-                    },
-                    &Input {
-                        rows: &store.read(&right),
-                        shape: &shape,
-                        keys: &keys,
-                        order: &order,
-                    },
-                    &output,
-                    pairing,
-                    None,
-                    &mut writer,
-                )
-                .expect("paired every group");
+            crate::test_worker::kernels(
+                ryo_symbols::factory::new(instrumentation::Off),
+                instrumentation::Off,
+            )
+            .pair_rows(
+                &Input {
+                    rows: &store.read(&left),
+                    shape: &shape,
+                    keys: &keys,
+                    order: &order,
+                },
+                &Input {
+                    rows: &store.read(&right),
+                    shape: &shape,
+                    keys: &keys,
+                    order: &order,
+                },
+                &output,
+                pairing,
+                None,
+                &mut writer,
+            )
+            .expect("paired every group");
             let calls = PORTS.take().expect("trace started");
             let mut rows = writer.finish().rows_as_words();
             rows.sort_unstable_by_key(|row| row[2]);
@@ -142,13 +145,18 @@ fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
     use crate::operator_catalog::collections::operators::ordered_match::types::Pairing;
     use crate::test_tables::{PORTS, Store, TestWriter};
     use crate::{OutputColumn, Side};
-    use ryo_symbols::Intern as _;
+    use ryo_symbols::intern::interface::InternServicePort as _;
     use ryo_table::{TableWrite as _, Tables as _};
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
 
-    let mut dictionary = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
-    let alpha = u64::from(u32::from(dictionary.intern(b"alpha".as_slice().into())));
-    let beta = u64::from(u32::from(dictionary.intern(b"beta".as_slice().into())));
+    let mut dictionary = ryo_symbols::factory::new(instrumentation::Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let alpha = u64::from(u32::from(
+        fixture_words.intern(&mut dictionary, b"alpha".as_slice().into()),
+    ));
+    let beta = u64::from(u32::from(
+        fixture_words.intern(&mut dictionary, b"beta".as_slice().into()),
+    ));
     let shape: Shape = [
         ("word", CellKind::Symbol),
         ("first", CellKind::Number),
@@ -198,26 +206,29 @@ fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
                 .expect("valid projection");
         let mut writer = TestWriter::new(&output_shape);
         let _old = PORTS.replace(Some(Vec::new()));
-        crate::test_worker::kernels(instrumentation::Off)
-            .pair_rows(
-                &Input {
-                    rows: &store.read(&left),
-                    shape: &shape,
-                    keys: &keys,
-                    order: &order,
-                },
-                &Input {
-                    rows: &store.read(&right),
-                    shape: &shape,
-                    keys: &keys,
-                    order: &order,
-                },
-                &output,
-                Pairing::Consume(&dictionary),
-                None,
-                &mut writer,
-            )
-            .expect("specialized match succeeds");
+        crate::test_worker::kernels(
+            ryo_symbols::factory::new(instrumentation::Off),
+            instrumentation::Off,
+        )
+        .pair_rows(
+            &Input {
+                rows: &store.read(&left),
+                shape: &shape,
+                keys: &keys,
+                order: &order,
+            },
+            &Input {
+                rows: &store.read(&right),
+                shape: &shape,
+                keys: &keys,
+                order: &order,
+            },
+            &output,
+            Pairing::Consume(&dictionary),
+            None,
+            &mut writer,
+        )
+        .expect("specialized match succeeds");
         let calls = PORTS.take().expect("trace started");
         let expected: Vec<_> = [([alpha, 1, 10, 0], 1), ([beta, 2, 20, 2], 3)]
             .into_iter()
@@ -301,26 +312,29 @@ fn as_of_with_excluded_files_binds_each_column_once() {
     let excluded = [CellWord::from(1)];
     let mut writer = TestWriter::new(&output_shape);
     let _old = PORTS.replace(Some(Vec::new()));
-    crate::test_worker::kernels(instrumentation::Off)
-        .pair_rows(
-            &Input {
-                rows: &store.read(&left),
-                shape: &file_shape,
-                keys: &keys,
-                order: &order,
-            },
-            &Input {
-                rows: &store.read(&right),
-                shape: &file_shape,
-                keys: &keys,
-                order: &order,
-            },
-            &output,
-            Pairing::<instrumentation::Off>::Nearest(AsOfBound::After),
-            Some(&excluded),
-            &mut writer,
-        )
-        .expect("excluded as-of succeeds");
+    crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .pair_rows(
+        &Input {
+            rows: &store.read(&left),
+            shape: &file_shape,
+            keys: &keys,
+            order: &order,
+        },
+        &Input {
+            rows: &store.read(&right),
+            shape: &file_shape,
+            keys: &keys,
+            order: &order,
+        },
+        &output,
+        Pairing::Nearest(AsOfBound::After),
+        Some(&excluded),
+        &mut writer,
+    )
+    .expect("excluded as-of succeeds");
     let calls = PORTS.take().expect("trace started");
     assert_eq!(writer.finish().rows_as_words(), vec![vec![2, 25]]);
     assert_bindings(&left, &calls, &[0, 1]);
@@ -362,26 +376,29 @@ fn as_of_with_excluded_files_and_no_file_key_returns_empty() {
     let excluded = [CellWord::from(1)];
     let mut n_writer = TestWriter::new(&n_out_shape);
     let _old = PORTS.replace(Some(Vec::new()));
-    crate::test_worker::kernels(instrumentation::Off)
-        .pair_rows(
-            &Input {
-                rows: &store.read(&n_left),
-                shape: &numeric_shape,
-                keys: &n_keys,
-                order: &order,
-            },
-            &Input {
-                rows: &store.read(&n_right),
-                shape: &numeric_shape,
-                keys: &n_keys,
-                order: &order,
-            },
-            &n_output,
-            Pairing::<instrumentation::Off>::Nearest(AsOfBound::After),
-            Some(&excluded),
-            &mut n_writer,
-        )
-        .expect("unscoped excluded as-of returns empty");
+    crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .pair_rows(
+        &Input {
+            rows: &store.read(&n_left),
+            shape: &numeric_shape,
+            keys: &n_keys,
+            order: &order,
+        },
+        &Input {
+            rows: &store.read(&n_right),
+            shape: &numeric_shape,
+            keys: &n_keys,
+            order: &order,
+        },
+        &n_output,
+        Pairing::Nearest(AsOfBound::After),
+        Some(&excluded),
+        &mut n_writer,
+    )
+    .expect("unscoped excluded as-of returns empty");
     let n_calls = PORTS.take().expect("trace started");
     assert_eq!(n_writer.finish().rows_as_words(), Vec::<Vec<u64>>::new());
     assert_bindings(&n_left, &n_calls, &[0, 1]);

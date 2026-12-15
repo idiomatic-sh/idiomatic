@@ -64,6 +64,7 @@ fn observe(kit: &impl Instruments) {
     });
     let relation = ops::PlanInput::Relation;
     let mut seed = builder::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (&graph, &[relation(1.into())]),
             (
@@ -97,6 +98,7 @@ fn observe(kit: &impl Instruments) {
         "catalog shape of the probed select"
     );
     let mut probed = builder::restore(
+        ryo_symbols::factory::new(Off),
         &probed,
         [relation(0.into()), relation(1.into())],
         &inputs,
@@ -119,6 +121,7 @@ fn observe(kit: &impl Instruments) {
         right_on: vec!["parent".to_owned().into()],
     });
     let mut anti = builder::restore(
+        ryo_symbols::factory::new(Off),
         &anti,
         [relation(0.into()), relation(1.into())],
         &inputs,
@@ -143,6 +146,7 @@ fn observe_render(kit: &impl Instruments, inputs: &[Shape], tables: Vec<TestTabl
         output: "text".to_owned().into(),
     });
     let mut render = builder::restore(
+        ryo_symbols::factory::new(Off),
         &render,
         [ops::PlanInput::Relation(0.into())],
         inputs,
@@ -229,6 +233,7 @@ fn run_enters_its_points() {
     });
     let relation = ops::PlanInput::Relation;
     let mut work = builder::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (&graph, &[relation(1.into())]),
             (
@@ -348,7 +353,7 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
     let prepare = |substitute| {
         let catalog = ops::OperatorCatalogService::new(ReplacementOperators(Some(substitute)), Off);
         let compare = ops::CompareService::new(ops::FunctionItems::all(), Off);
-        ops::KernelsService::new(&catalog, compare, Off)
+        ops::KernelsService::new(&catalog, compare, ryo_symbols::factory::new(Off), Off)
     };
     let valid = prepare(ops::OperatorCall::Rows(
         ops::RowsArguments {
@@ -403,12 +408,11 @@ impl ops::OperatorBindings<ops::OperatorCall> for ReplacementOperators {
         &self,
         call: &ops::OperatorCall,
         inputs: &[&Shape],
-        symbols: &mut impl ryo_symbols::Intern,
-    ) -> Result<ops::PreparedStep, ops::OperatorFault> {
+    ) -> Result<ops::operator_catalog::types::SelectedRecipe, ops::OperatorFault> {
         assert!(matches!(call, ops::OperatorCall::Rows(_)));
         assert_eq!(inputs.len(), 0);
         let operation = self.0.as_ref().ok_or(ops::OperatorFault::NotRun)?;
-        ops::OperatorItems::all().bind_item(operation, inputs, symbols)
+        ops::OperatorItems::all().bind_item(operation, inputs)
     }
 }
 
@@ -429,9 +433,10 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     let mut work = crate::operations::workload(ops::OperatorName::Rows, 1, Off).unwrap();
     let functions = ops::FunctionItems::all();
     let compare = ops::CompareService::new(functions.clone(), Off);
-    let kernels = ops::KernelsService::new(&catalog, compare, Off);
-    let swapped = builder::kernels(Off).with(ops::OperatorName::Rows, kernels.clone());
-    let prepare = ops::PrepareService::new(swapped, Off);
+    let kernels = ops::KernelsService::new(&catalog, compare, ryo_symbols::factory::new(Off), Off);
+    let swapped = builder::kernels(ryo_symbols::factory::new(Off), Off)
+        .with(ops::OperatorName::Rows, kernels.clone());
+    let prepare = ops::PrepareService::new(swapped, ryo_symbols::factory::new(Off), Off);
     let mut logical = ops::logical_program();
     let node = ops::node(
         &mut logical,
@@ -554,7 +559,7 @@ fn scalar_work<Fns>(
     subject: ops::PlanExpression,
     right: ops::PlanExpression,
     items: Fns,
-) -> builder::Work<Off, Fns>
+) -> builder::Work<Off, impl ryo_symbols::intern::interface::InternServicePort, Fns>
 where
     Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
 {
@@ -566,11 +571,12 @@ fn predicate_work<Fns>(
     subject: ops::PlanExpression,
     right: ops::PlanExpression,
     items: Fns,
-) -> builder::Work<Off, Fns>
+) -> builder::Work<Off, impl ryo_symbols::intern::interface::InternServicePort, Fns>
 where
     Fns: ops::ScalarSelectionServicePort + Clone + Send + Sync,
 {
-    use ryo_symbols::{Dictionaries as _, DictionaryFactory, FrozenDictionary, Intern as _};
+    use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
+    let fixture_words = ryo_symbols::factory::new(Off);
     let condition = ops::PlanExpression::Call(ops::FunctionCall {
         function,
         arguments: vec![subject, right],
@@ -589,10 +595,13 @@ where
         name: "name".to_owned().into(),
         kind: CellKind::Symbol,
     }]);
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
-    let word = u64::from(u32::from(dict.intern(b"aZ".as_slice().into())));
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let word = u64::from(u32::from(
+        fixture_words.intern(&mut dict, b"aZ".as_slice().into()),
+    ));
     let table = TestTable::from_rows(&shape, &[&[word]]);
     builder::with_selection(
+        ryo_symbols::factory::new(Off),
         &[(&call, &[ops::PlanInput::Relation(0.into())])],
         &[shape],
         vec![table],
@@ -704,6 +713,7 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
     let kernels = ops::KernelsService::new(
         &ops::OperatorCatalogService::new(ops::OperatorItems::all(), Off),
         compare,
+        ryo_symbols::factory::new(Off),
         Off,
     );
     let shape = Shape::from(vec![ShapeColumn {

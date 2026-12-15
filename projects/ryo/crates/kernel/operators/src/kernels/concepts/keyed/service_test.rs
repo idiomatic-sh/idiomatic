@@ -5,7 +5,7 @@ use crate::test_operations::workload;
 use crate::test_worker::execute;
 use crate::{NodeTable, OperatorName};
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 
 #[test]
@@ -99,7 +99,7 @@ fn prepare_probed_antijoin_plan(
         crate::PreparedProgram,
         crate::PlanNodeId,
         crate::PlanNodeId,
-        ryo_symbols::Dictionary<Off>,
+        ryo_symbols::intern::types::Dictionary,
     ),
     crate::OperatorFault,
 > {
@@ -145,13 +145,14 @@ fn prepare_probed_antijoin_plan(
         },
     );
     preparing::emit(&mut logical, 0.into(), outer_id, 0.into());
-    let mut dictionary =
-        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let plan = PrepareService::new(crate::test_worker::kernels(Off), Off).prepare(
-        &logical,
-        &[],
-        &mut dictionary,
-    )?;
+    let mut dictionary = ryo_symbols::factory::new(Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let plan = PrepareService::new(
+        crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
+    )
+    .prepare(&logical, &[], &mut dictionary)?;
     Ok((plan, inner_id, outer_id, dictionary))
 }
 
@@ -159,9 +160,9 @@ fn open_probed_work(
     plan: crate::PreparedProgram,
     node: crate::PlanNodeId,
     tables: Vec<crate::test_tables::TestTable>,
-    dictionary: ryo_symbols::Dictionary<Off>,
-) -> crate::test_worker::Work<Off> {
-    let kernels = crate::test_worker::kernels(Off);
+    dictionary: ryo_symbols::intern::types::Dictionary,
+) -> crate::test_worker::Work<Off, impl ryo_symbols::intern::interface::InternServicePort> {
+    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     crate::test_worker::Work {
         driver: crate::run::service::RunService::new(
             kernels,
@@ -183,6 +184,7 @@ fn open_probed_work(
             extent: crate::NativeExtent::Filled,
         },
         context: crate::test_worker::Context {
+            dictionaries: ryo_symbols::factory::new(Off),
             rendered: std::collections::BTreeMap::new(),
             dictionary,
             bytes: Vec::new(),
@@ -261,7 +263,7 @@ fn pair_probe_eligibility_reports_missing_nodes_and_skips_oversized_drivers() {
     use super::interface::KeyedKernels as _;
     use super::schema::ProbeEligibility;
     let kit = instrumentation::recording::Recorder::default();
-    let service = crate::test_worker::kernels(kit.clone());
+    let service = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let plan = crate::PreparedProgram::default();
     let buffers = crate::FileBuffers::from(crate::test_tables::Store::<false>::default());
     let decide = |rows: usize| {

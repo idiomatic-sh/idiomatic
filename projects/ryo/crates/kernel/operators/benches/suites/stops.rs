@@ -26,6 +26,7 @@ pub(crate) fn stopped(bencher: divan::Bencher<'_, '_>, size: u32, empty: bool) {
     let node = [ops::PlanInput::Node(0.into())];
     let mut work = crate::fixtures::checked(
         crate::builder::restore_graph(
+            ryo_symbols::factory::new(instrumentation::Off),
             &[(&call, &ext), (&call, &node)],
             &[schema],
             vec![data],
@@ -72,9 +73,14 @@ use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, Re
 
 /// The original projection produced fifteen rows, so its source must pass admission.
 pub(crate) struct StopsReplay;
-impl<I: Instruments> ReplayCase<I> for StopsReplay {
+impl<Words: ryo_symbols::intern::interface::InternServicePort, I: Instruments>
+    ReplayCase<I, (I, Words)> for StopsReplay
+{
     const OPERATION: OperationId = OperationId::new("stop-project");
-    type Prepared = (ryo_operators::StopsService<I>, crate::builder::Work<I>);
+    type Prepared = (
+        ryo_operators::StopsService<I>,
+        crate::builder::Work<I, Words>,
+    );
     type Expected = ryo_operators::StopAnswer;
     type Output<'a>
         = ryo_operators::StopAnswer
@@ -82,13 +88,15 @@ impl<I: Instruments> ReplayCase<I> for StopsReplay {
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: (I, Words),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (kit, dictionaries) = kit;
         let result = crate::fixtures::prepare(
+            dictionaries.clone(),
             capture,
             kit.clone(),
             true,
-            <Self as ReplayCase<I>>::OPERATION,
+            <Self as ReplayCase<I, (I, Words)>>::OPERATION,
         )?;
         let answer = if result.expected.rows == 0 {
             return Err(crate::fixtures::err(

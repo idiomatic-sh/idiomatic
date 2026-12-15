@@ -37,7 +37,7 @@ fn run_filled_reports_malformed_inputs_and_tree_only_directions() {
     };
     let tables = &work.input.tables;
     let kit = instrumentation::recording::Recorder::default();
-    let kernels = test_worker::kernels(kit.clone());
+    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let run = |direction, shapes: &[ryo_table::Shape]| {
         let mut call = *args;
         call.direction = direction;

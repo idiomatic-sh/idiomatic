@@ -8,6 +8,7 @@ use crate::run::types::RunPhase;
 use instrumentation::Instruments as _;
 
 use ryo_table::{column_read::interface::ColumnReadServicePort as _, table::types::CellWord};
+use ryo_symbols::lookup::types::{TextBytes, TextCount};
 
 use crate::operator_catalog::types::CaptureArguments;
 

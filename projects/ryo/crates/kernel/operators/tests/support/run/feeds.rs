@@ -5,8 +5,8 @@ use crate::test_tables::TestTable;
 use crate::test_worker::{self, Work};
 use crate::{OperatorCall as Call, PlanConstant, PlanInput};
 use instrumentation::recording::Recorder;
-use ryo_symbols::Intern as _;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 type Steps = Vec<(Call, Vec<PlanInput<'static>>)>;
 fn name(value: &str) -> ColumnName {
@@ -240,10 +240,19 @@ fn text_steps() -> Steps {
     ]
 }
 /// Physical byte/cell fixtures from the three-row fed case or six-row combined case, with small tree and ordered edges.
-pub(crate) fn prepared(steps: &Steps, spellings: &[&str], recorder: Recorder) -> Work<Recorder> {
-    let mut dict = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
-    let mut id = |word: &str| u64::from(u32::from(dict.intern(word.as_bytes().into())));
+pub(crate) fn prepared(
+    steps: &Steps,
+    spellings: &[&str],
+    recorder: Recorder,
+) -> Work<Recorder, impl ryo_symbols::intern::interface::InternServicePort + use<>> {
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
+    let mut dict = ryo_symbols::factory::new(instrumentation::Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let mut id = |word: &str| {
+        u64::from(u32::from(
+            fixture_words.intern(&mut dict, word.as_bytes().into()),
+        ))
+    };
     let defs = spellings
         .iter()
         .enumerate()
@@ -321,7 +330,15 @@ pub(crate) fn prepared(steps: &Steps, spellings: &[&str], recorder: Recorder) ->
         .iter()
         .map(|(call, inputs)| (call, inputs.as_slice()))
         .collect::<Vec<_>>();
-    let mut work = test_worker::using_dictionary(&refs, &shapes, tables, recorder, dict).unwrap();
+    let mut work = test_worker::using_dictionary(
+        ryo_symbols::factory::new(instrumentation::Off),
+        &refs,
+        &shapes,
+        tables,
+        recorder,
+        dict,
+    )
+    .unwrap();
     work.context.bytes = b"abc".to_vec();
     work
 }

@@ -7,35 +7,43 @@ use instrumentation::Off;
 
 #[test]
 fn runs_ordered_and_set_kernels_end_to_end() {
-    type Eval<'a> = crate::kernels::types::Evaluation<
-        'a,
-        crate::RunService<
-            crate::KernelsService<crate::CompareService<Off>, Off>,
-            crate::StopsService<Off>,
-            Off,
-        >,
-        crate::test_tables::Store,
-        crate::test_worker::Inputs,
-        crate::test_worker::Context,
-    >;
-    assert_ne!(
-        std::any::type_name_of_val(&|run: &mut Eval<'_>, node, step, sources| {
-            crate::test_worker::kernels(Off).union_many(run, node, step, sources)
-        }),
-        ""
-    );
-    assert_ne!(
-        std::any::type_name_of_val(
-            &|run: &mut Eval<'_>,
-              node,
-              args,
-              left: &crate::test_tables::TestReader<'_>,
-              right: &crate::test_tables::TestReader<'_>| {
-                crate::test_worker::kernels(Off).finish_antijoin(run, node, args, left, right, None)
-            }
-        ),
-        ""
-    );
+    fn check_types<Words>(_: Words)
+    where
+        Words: ryo_symbols::intern::interface::InternServicePort,
+    {
+        type Eval<'a, D> = crate::kernels::types::Evaluation<
+            'a,
+            crate::RunService<
+                crate::KernelsService<crate::CompareService<Off>, Off, D>,
+                crate::StopsService<Off>,
+                Off,
+            >,
+            crate::test_tables::Store,
+            crate::test_worker::Inputs,
+            crate::test_worker::Context<D>,
+        >;
+        assert_ne!(
+            std::any::type_name_of_val(&|run: &mut Eval<'_, Words>, node, step, sources| {
+                crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+                    .union_many(run, node, step, sources)
+            }),
+            ""
+        );
+        assert_ne!(
+            std::any::type_name_of_val(
+                &|run: &mut Eval<'_, Words>,
+                  node,
+                  args,
+                  left: &crate::test_tables::TestReader<'_>,
+                  right: &crate::test_tables::TestReader<'_>| {
+                    crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off)
+                        .finish_antijoin(run, node, args, left, right, None)
+                }
+            ),
+            ""
+        );
+    }
+    check_types(ryo_symbols::factory::new(Off));
     for name in [
         OperatorName::Union,
         OperatorName::Antijoin,

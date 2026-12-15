@@ -39,6 +39,7 @@ use ryo_table::table::{
     types::CellWord,
 };
 use ryo_tree::tree_read::types::Presence;
+use ryo_symbols::lookup::{interface::LookupServicePort as _, types::TextLookup};
 
 /// Whether `chain` is a pure Wave C3b single-register `Elements` chain with no multi-hop structure.
 fn is_pure_single_node(chain: &ChainState) -> Presence {

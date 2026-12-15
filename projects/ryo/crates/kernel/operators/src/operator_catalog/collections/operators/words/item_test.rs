@@ -5,8 +5,8 @@ use crate::{
     Resources as _, WordsArguments, test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{Intern as _, Lookup as _};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 const TEXT: &str =
@@ -39,14 +39,20 @@ fn output(
     texts: &[&str],
     provided: bool,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
+    let fixture_words = ryo_symbols::factory::new(Off);
     let shape = Shape::from(vec![ShapeColumn {
         name: "text".to_owned().into(),
         kind: CellKind::Symbol,
     }]);
-    let mut symbols = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
+    let mut symbols = ryo_symbols::factory::new(Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let ids = texts
         .iter()
-        .map(|text| [u64::from(u32::from(symbols.intern(text.as_bytes().into())))])
+        .map(|text| {
+            [u64::from(u32::from(
+                fixture_words.intern(&mut symbols, text.as_bytes().into()),
+            ))]
+        })
         .collect::<Vec<_>>();
     let rows = ids.iter().map(<[_; 1]>::as_slice).collect::<Vec<_>>();
     let tables = if provided {
@@ -55,6 +61,7 @@ fn output(
         Vec::new()
     };
     let mut worker = test_worker::using_dictionary(
+        ryo_symbols::factory::new(Off),
         &[(call, &[PlanInput::Relation(0.into())])],
         &[shape],
         tables,
@@ -72,9 +79,10 @@ fn output(
         .map(|row| {
             row.into_iter()
                 .map(|id| {
-                    let bytes: &[u8] = output_symbols
-                        .text(u32::try_from(id).expect("native word ID").into())
-                        .into();
+                    let bytes: &[u8] = ryo_symbols::lookup::types::TextBytes::from(
+                        &output_symbols[u32::try_from(id).expect("native word ID").into()],
+                    )
+                    .into();
                     std::str::from_utf8(bytes)
                         .expect("authored UTF-8 word")
                         .to_owned()

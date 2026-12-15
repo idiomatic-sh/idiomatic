@@ -1,5 +1,6 @@
 //! Compare actual UTF-8 ranges and slash policy with the original capture cases.
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
 #[test]
 fn domain_capture_service_test_succeeds() {
     use super::types::{PathFragment, PatternFragment};
@@ -77,17 +78,18 @@ fn capture_resident_dictionary() {
         CaptureArguments, CaptureSeparator, NodeTable, OperatorCall, PlanInput, Resources as _,
     };
     use crate::{test_tables::TestTable, test_worker};
-    use ryo_symbols::{Intern as _, Lookup as _};
+    use ryo_symbols::intern::interface::InternServicePort as _;
     use ryo_table::{CellKind, Shape, ShapeColumn};
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
     let shape: Shape = vec![ShapeColumn {
         name: "path".to_owned().into(),
         kind: CellKind::Symbol,
     }]
     .into();
-    let mut dictionary = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dictionary = ryo_symbols::factory::new(instrumentation::Off)
+        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let resident = vec![b'r'; 1024 * 1024];
-    let seed = dictionary.reserve(resident.as_slice().into());
+    let seed = fixture_words.reserve(&mut dictionary, resident.as_slice().into());
     let archived = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/run/django/case.toml"
@@ -98,7 +100,7 @@ fn capture_resident_dictionary() {
     let sources = [archived, "django/β/δ.rs", archived];
     let ids = sources.map(|word| {
         [u64::from(u32::from(
-            dictionary.intern(word.as_bytes().into()),
+            fixture_words.intern(&mut dictionary, word.as_bytes().into()),
         ))]
     });
     let data = TestTable::from_rows(&shape, &ids.each_ref().map(<[_; 1]>::as_slice));
@@ -110,6 +112,7 @@ fn capture_resident_dictionary() {
         separator: CaptureSeparator::Written("/".to_owned().into()),
     });
     let mut work = test_worker::using_dictionary(
+        ryo_symbols::factory::new(instrumentation::Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
         vec![data],
@@ -129,16 +132,19 @@ fn capture_resident_dictionary() {
         assert_eq!(row.len(), 3);
         for (id, piece) in row[1..].iter().zip(expected) {
             let id = u32::try_from(*id).unwrap().into();
-            let actual: &[u8] = words.text(id).into();
+            let actual: &[u8] = ryo_symbols::lookup::types::TextBytes::from(&words[id]).into();
             assert_eq!(actual, piece.as_bytes());
             assert_eq!(
-                words.find(piece.as_bytes().into()),
-                ryo_symbols::TextLookup::Found(id)
+                fixture_words.find(&*words, piece.as_bytes().into()),
+                ryo_symbols::lookup::types::TextLookup::Found(id)
             );
         }
     }
     assert_eq!(output.rows_as_words().len(), 3);
-    assert_eq!(<&[u8]>::from(words.text(seed)), resident.as_slice());
+    assert_eq!(
+        <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(&words[seed])),
+        resident.as_slice()
+    );
 }
 
 #[test]

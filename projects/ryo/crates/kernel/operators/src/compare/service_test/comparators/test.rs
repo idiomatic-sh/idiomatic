@@ -4,7 +4,6 @@ use super::fixtures::{Unread, Worker};
 use crate::compare::{service::CompareService, types::Scalar};
 use crate::{Comparator, Function, Resources as _};
 use instrumentation::Off;
-use ryo_symbols::Intern as _;
 use ryo_table::CellKind;
 
 /// Original operand type before the caller interns and binds it.
@@ -17,17 +16,23 @@ pub(super) enum Cell<'a> {
     /// Boolean cell.
     Flag(bool),
 }
-pub(super) fn operand(cell: Cell<'_>, worker: &mut Worker) -> Scalar {
+pub(super) fn operand(
+    cell: Cell<'_>,
+    worker: &mut Worker<impl ryo_symbols::intern::interface::InternServicePort>,
+) -> Scalar {
     match cell {
         Text(text) => Scalar::Value(
             CellKind::Symbol,
-            u64::from(u32::from(worker.symbols().intern(text.as_bytes().into()))).into(),
+            u64::from(u32::from(worker.intern_word(text.as_bytes().into()))).into(),
         ),
         Whole(number) => Scalar::Value(CellKind::Number, number.cast_unsigned().into()),
         Flag(state) => Scalar::Value(CellKind::Flag, u64::from(state).into()),
     }
 }
-pub(super) fn verdict(expr: &Scalar, worker: &mut Worker) -> bool {
+pub(super) fn verdict(
+    expr: &Scalar,
+    worker: &mut Worker<impl ryo_symbols::intern::interface::InternServicePort>,
+) -> bool {
     crate::compare::service::ScalarFunctions::new(crate::FunctionItems::all(), Off)
         .selected_pure::<Unread>(expr, &[], &[], worker)
         .expect("valid scalar operands")
@@ -149,7 +154,7 @@ const EXAMPLES: &[Example] = &[
 ];
 #[test]
 fn original_equality_order_and_membership() {
-    let mut worker = Worker::empty();
+    let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
     for &(source, label, op, left, right, expected) in EXAMPLES {
         let expr = Scalar::Compare(
             op,
@@ -177,7 +182,7 @@ fn original_equality_order_and_membership() {
 
 #[test]
 fn integer_successor_crosses_the_whole_number_range() {
-    let mut worker = Worker::empty();
+    let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
     let mut observations = Vec::new();
     for (number, text) in [
         (i64::MAX, "9223372036854775808"),
@@ -218,10 +223,10 @@ impl ryo_table::ColumnRead for Words<'_> {
 #[test]
 fn compares_with_the_current_rows_pattern() {
     const SOURCE: &str = "crates/ryo/crates/operators/src/domain/comparing/service_test.rs";
-    let mut worker = Worker::empty();
+    let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
     let [main, glob_m, glob_o, bracket] = ["main", "m*", "o*", "["].map(|text| {
         ryo_table::CellWord::from(u64::from(u32::from(
-            worker.symbols().intern(text.as_bytes().into()),
+            worker.intern_word(text.as_bytes().into()),
         )))
     });
     let column = |index: u32| Scalar::Column(0.into(), index.into(), CellKind::Symbol);
@@ -265,10 +270,10 @@ fn compares_with_the_current_rows_pattern() {
 fn compares_a_fixed_name_to_the_original_three_rows() {
     const SOURCE: &str =
         "crates/ryo/crates/operators/src/domain/comparing/service_test/names_test.rs";
-    let mut worker = Worker::empty();
+    let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
     let words = ["main", "maiX", "other"].map(|text| {
         ryo_table::CellWord::from(u64::from(u32::from(
-            worker.symbols().intern(text.as_bytes().into()),
+            worker.intern_word(text.as_bytes().into()),
         )))
     });
     let rows = [vec![Words(&words)]];
@@ -297,19 +302,22 @@ fn compares_a_fixed_name_to_the_original_three_rows() {
 
 #[test]
 fn a_number_the_query_wrote_is_that_number() {
-    let mut worker = Worker::empty();
+    let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
     let authored = crate::PlanExpression::Literal(crate::PlanConstant::Number(
         crate::PlanNumber::Whole(7.into()),
     ));
-    let bound = crate::compare::concepts::binding::service::PureBinder::new(Off)
-        .bind_pure(
-            &authored,
-            &[],
-            std::iter::empty(),
-            worker.symbols(),
-            &mut None,
-        )
-        .expect("literal number binds");
+    let bound = crate::compare::concepts::binding::service::PureBinder::new(
+        ryo_symbols::factory::new(Off),
+        Off,
+    )
+    .bind_pure(
+        &authored,
+        &[],
+        std::iter::empty(),
+        worker.symbols(),
+        &mut None,
+    )
+    .expect("literal number binds");
     let value = crate::compare::service::ScalarFunctions::new(crate::FunctionItems::all(), Off)
         .projected_pure::<Unread>(&bound, &[], &[], &mut worker)
         .expect("literal number projects");
@@ -325,7 +333,7 @@ fn a_number_the_query_wrote_is_that_number() {
 #[test]
 fn finite_text_keeps_the_original_cell_domains() {
     use crate::Compare as _;
-    let mut worker = Worker::empty();
+    let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
     let compare = CompareService::new(crate::FunctionItems::all(), Off);
     for (left, right, expected) in [
         (Text("2"), Text("1"), true),

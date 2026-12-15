@@ -10,6 +10,7 @@ const SOURCE: &str =
 fn succeeds() {
     let names = ["abc", "ab", "xab", "abab"];
     let mut work = file(
+        ryo_symbols::factory::new(Off),
         &[
             (capture(), vec![relation()]),
             (equals("a", "a"), vec![node(0)]),
@@ -46,6 +47,7 @@ fn succeeds() {
         &spellings(&mut work, second).as_slice(),
     );
     let mut emitted = file(
+        ryo_symbols::factory::new(Off),
         &[
             (capture(), vec![relation()]),
             (equals("a", "a"), vec![node(0)]),
@@ -228,6 +230,7 @@ fn nested_restricted_union_aligns_columns_and_returns_both_private_results()
         .map(|table| std::sync::Arc::as_ptr(table.as_ref()).addr())
         .collect::<Vec<_>>();
     let mut work = test_worker::restore_graph(
+        ryo_symbols::factory::new(Off),
         &[
             (
                 &union,

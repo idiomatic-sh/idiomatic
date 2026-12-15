@@ -50,7 +50,8 @@ fn copy_matching_accepts_hits_in_input_order() {
     use crate::test_tables::{TestTable, TestWriter};
     use ryo_table::{RowHit, TableWrite as _};
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::test_worker::kernels(kit.clone());
+    let owner =
+        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
     let shape = Shape::from(vec![ShapeColumn {
         name: "value".to_owned().into(),
         kind: CellKind::Number,
@@ -102,7 +103,8 @@ fn copy_matching_rejects_unaddressable_rows_before_filtering() {
     use crate::test_tables::{TestTable, TestWriter};
     use ryo_table::TableWrite as _;
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::test_worker::kernels(kit.clone());
+    let owner =
+        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
     let shape = Shape::from(Vec::new());
     let table = TestTable::from_rows(&shape, &[]);
     let reader = table.reader();

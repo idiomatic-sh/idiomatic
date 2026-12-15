@@ -2,8 +2,8 @@
 use super::schema::Key;
 use super::service::{checked_semantic_key, part};
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{FrozenDictionary, Intern as _};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::FrozenDictionary};
 use ryo_table::{CellKind, CellWord, ColumnRead, RowNumber};
 
 #[derive(Clone, Copy)]
@@ -20,12 +20,14 @@ impl ColumnRead for SliceColumn<'_> {
 
 #[test]
 fn orders_symbols_lexically_and_numbers_signed() {
-    let mut dict = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let fixture_words = ryo_symbols::factory::new(instrumentation::Off);
+    let mut dict =
+        ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let zebra = CellWord::from(u64::from(u32::from(
-        dict.intern(b"zebra".as_slice().into()),
+        fixture_words.intern(&mut dict, b"zebra".as_slice().into()),
     )));
     let alpha = CellWord::from(u64::from(u32::from(
-        dict.intern(b"alpha".as_slice().into()),
+        fixture_words.intern(&mut dict, b"alpha".as_slice().into()),
     )));
     assert!(part(&dict, CellKind::Symbol, alpha) < part(&dict, CellKind::Symbol, zebra));
 
@@ -77,7 +79,8 @@ fn merge_keys_rejects_duplicate_orders_before_emitting_from_either_input() {
     use super::interface::OrderedMerge as _;
     use crate::operator_catalog::collections::operators::ordered_match::types::OrderedKey;
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::test_worker::kernels(kit.clone());
+    let owner =
+        crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
     let entry = |row: u32, order| OrderedKey {
         key: 7_i64,
         point: (order, row.into()),

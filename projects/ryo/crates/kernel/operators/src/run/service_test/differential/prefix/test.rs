@@ -39,8 +39,14 @@ use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::{
+    intern::{interface::InternServicePort as _, types::Dictionary},
+    lookup::{
+        interface::LookupServicePort as _,
+        types::{FrozenDictionary, TextBytes},
+    },
+};
 use ryo_table::{CellKind, CellWord, ColumnName, ColumnNumber, Count, Offset, Shape, ShapeColumn};
 use ryo_tree::{EmbeddedMapping, EmbeddedText, FileTree, Presence, TreeWrite as _};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
@@ -115,17 +121,29 @@ impl RenderRows for NoopRender {
 }
 
 /// Minimal `Resources` wrapper holding a synthetic source buffer and dictionary.
-struct SynthResources {
+struct SynthResources<Words> {
+    /// Injected word operations.
+    dictionaries: Words,
     /// Raw UTF-8 source bytes.
     source: Vec<u8>,
     /// Mutable symbol dictionary.
-    symbols: Dictionary<Off>,
+    symbols: Dictionary,
 }
 
-impl Resources for SynthResources {
+impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for SynthResources<Words> {
+    fn find_word(&self, text: TextBytes<'_>) -> ryo_symbols::lookup::types::TextLookup {
+        self.dictionaries.find(&self.symbols, text)
+    }
+    fn intern_word(&mut self, text: TextBytes<'_>) -> ryo_symbols::lookup::types::TextId {
+        self.dictionaries.intern(&mut self.symbols, text)
+    }
+    fn words(&self) -> &Dictionary {
+        &self.symbols
+    }
+
     type Instruments = Off;
     type Render<'a> = NoopRender;
-    fn symbols(&mut self) -> &mut Dictionary<Self::Instruments> {
+    fn symbols(&mut self) -> &mut Dictionary {
         &mut self.symbols
     }
     fn path(&self, _file: CellWord) -> TextBytes<'_> {
@@ -136,8 +154,8 @@ impl Resources for SynthResources {
             "sample.src",
         ))))
     }
-    fn absent_word(&self) -> ryo_symbols::TextId {
-        ryo_symbols::TextId::from(0_u32)
+    fn absent_word(&self) -> ryo_symbols::lookup::types::TextId {
+        ryo_symbols::lookup::types::TextId::from(0_u32)
     }
     fn source(&self) -> OpenFileBytes<'_> {
         self.source.as_slice().into()
@@ -193,7 +211,7 @@ impl PlanInputs<Store> for SynthInputs<'_> {
         _relation: crate::RelationInput,
         _demand: &crate::Demand,
         _buffers: &mut crate::FileBuffers<Store>,
-        _symbols: &mut Dictionary<Off>,
+        _symbols: &mut Dictionary,
     ) -> Result<(), OperatorFault> {
         Ok(())
     }
@@ -312,12 +330,13 @@ fn elements_no_text_shape() -> Shape {
 }
 
 /// Intern fixed synthetic kind words into `dict` and return a store-backed vocabulary table.
-fn intern_kind_words(dict: &mut Dictionary<Off>) -> TestTable {
-    TestTable::vocabulary(
-        KINDS
-            .iter()
-            .map(|&name| CellWord::from(u64::from(u32::from(dict.intern(name.as_bytes().into()))))),
-    )
+fn intern_kind_words(dict: &mut Dictionary) -> TestTable {
+    let fixture_words = ryo_symbols::factory::new(Off);
+    TestTable::vocabulary(KINDS.iter().map(|&name| {
+        CellWord::from(u64::from(u32::from(
+            fixture_words.intern(dict, name.as_bytes().into()),
+        )))
+    }))
 }
 
 /// Build a synthetic `FileTree` + UTF-8 source buffer with optional decoded tokens, embedded
@@ -534,7 +553,7 @@ fn random_condition(rng: &mut Rng, kind_pool: &[&str]) -> PlanExpression {
 fn extract_decoded_rows(
     table_val: NodeTable<TestTable>,
     shape: &Shape,
-    dict: &Dictionary<Off>,
+    dict: &Dictionary,
 ) -> Vec<Vec<String>> {
     let NodeTable::Materialized(tbl) = table_val else {
         return Vec::new();
@@ -548,7 +567,7 @@ fn extract_decoded_rows(
                 .map(|(word, field)| match field.kind {
                     CellKind::Symbol if word != u64::MAX => {
                         let id = u32::try_from(word).unwrap();
-                        let bytes: &[u8] = dict.text(id.into()).into();
+                        let bytes: &[u8] = TextBytes::from(&dict[id.into()]).into();
                         format!("S:{}", String::from_utf8_lossy(bytes))
                     }
                     CellKind::Symbol
@@ -566,7 +585,7 @@ fn extract_decoded_rows(
 /// Execute `run.root` with prefix ON vs OFF and assert bit-for-bit identical rows or faults.
 fn assert_prefix_parity(run: &ParityRun<'_>) -> Result<Vec<Vec<String>>, OperatorFault> {
     let runner = RunService::new(
-        builder::kernels(Off),
+        builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(crate::FunctionItems::all(), Off),
         Off,
     );
@@ -578,8 +597,9 @@ fn assert_prefix_parity(run: &ParityRun<'_>) -> Result<Vec<Vec<String>>, Operato
 
     let mut buf_on = crate::FileBuffers::from(Store::<false>::default());
     let mut res_on = SynthResources {
+        dictionaries: ryo_symbols::factory::new(Off),
         source: run.source.to_vec(),
-        symbols: DictionaryFactory::new(Off).layer(run.base_dict),
+        symbols: ryo_symbols::factory::new(Off).layer(run.base_dict),
     };
     let mut in_on = SynthInputs {
         tree: run.tree,
@@ -615,8 +635,9 @@ fn assert_prefix_parity(run: &ParityRun<'_>) -> Result<Vec<Vec<String>>, Operato
 
     let mut buf_off = crate::FileBuffers::from(Store::<false>::default());
     let mut res_off = SynthResources {
+        dictionaries: ryo_symbols::factory::new(Off),
         source: run.source.to_vec(),
-        symbols: DictionaryFactory::new(Off).layer(run.base_dict),
+        symbols: ryo_symbols::factory::new(Off).layer(run.base_dict),
     };
     let mut in_off = SynthInputs {
         tree: run.tree,
@@ -831,7 +852,15 @@ fn prepare_differential_case(
     rng: &mut Rng,
     frozen: &FrozenDictionary,
     kind_words: &[CellWord],
-    prep: &PrepareService<crate::KernelsService<crate::CompareService<Off>, Off>, Off>,
+    prep: &PrepareService<
+        crate::KernelsService<
+            crate::CompareService<Off>,
+            Off,
+            impl ryo_symbols::intern::interface::InternServicePort,
+        >,
+        Off,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
     coverage: &mut OracleCoverage,
 ) -> (
     PreparedProgram,
@@ -920,7 +949,7 @@ fn prepare_differential_case(
     };
     preparing::emit(&mut logical, 0.into(), root_id, ColumnNumber::from(0_u32));
 
-    let mut prep_dict = DictionaryFactory::new(Off).layer(frozen);
+    let mut prep_dict = ryo_symbols::factory::new(Off).layer(frozen);
     let prep_kinds = if case_idx.is_multiple_of(2) {
         &[][..]
     } else {
@@ -929,7 +958,10 @@ fn prepare_differential_case(
     let program = prep
         .prepare(&logical, prep_kinds, &mut prep_dict)
         .expect("prepare synthetic prefix plan");
-    let prep_frozen = ryo_symbols::intern::service::freeze(prep_dict);
+    let prep_frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
+        &ryo_symbols::factory::new(Off),
+        prep_dict,
+    );
     (program, root_id, prep_frozen, antijoin_table)
 }
 
@@ -939,7 +971,15 @@ fn run_differential_case(
     rng: &mut Rng,
     frozen: &FrozenDictionary,
     kind_words: &[CellWord],
-    prep: &PrepareService<crate::KernelsService<crate::CompareService<Off>, Off>, Off>,
+    prep: &PrepareService<
+        crate::KernelsService<
+            crate::CompareService<Off>,
+            Off,
+            impl ryo_symbols::intern::interface::InternServicePort,
+        >,
+        Off,
+        impl ryo_symbols::intern::interface::InternServicePort,
+    >,
     coverage: &mut OracleCoverage,
 ) {
     let with_embedded = case_idx.is_multiple_of(3);
@@ -1003,15 +1043,23 @@ fn run_differential_case(
 
 #[test]
 fn shield_a_prefix_differential_oracle_300_plans() {
+    let fixture_words = ryo_symbols::factory::new(Off);
     let mut rng = Rng(SEED);
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kind_vocab = intern_kind_words(&mut dict);
     let kind_words = kind_vocab.vocabulary_words();
     for &sp in SPELLINGS {
-        let _id = dict.intern(sp.as_bytes().into());
+        let _id = fixture_words.intern(&mut dict, sp.as_bytes().into());
     }
-    let frozen = ryo_symbols::intern::service::freeze(dict);
-    let prep = PrepareService::new(builder::kernels(Off), Off);
+    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
+        &ryo_symbols::factory::new(Off),
+        dict,
+    );
+    let prep = PrepareService::new(
+        builder::kernels(ryo_symbols::factory::new(Off), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
+    );
     let mut coverage = OracleCoverage::default();
     for case_idx in 0_usize..300_usize {
         run_differential_case(
@@ -1106,9 +1154,7 @@ fn build_direct_reference_tree(source: &[u8]) -> FileTree<Off> {
 }
 
 /// Prepare the three-node `(omitted_hit, omitted_miss, decoded)` program for direct reference testing.
-fn prepare_direct_reference_program(
-    dict: &mut Dictionary<Off>,
-) -> (PreparedProgram, [PlanNodeId; 3]) {
+fn prepare_direct_reference_program(dict: &mut Dictionary) -> (PreparedProgram, [PlanNodeId; 3]) {
     let cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let tree_in = PlanInput::Tree(TreeInput {
         relation: 0.into(),
@@ -1156,16 +1202,20 @@ fn prepare_direct_reference_program(
         preparing::emit(&mut logical, idx.into(), node, 0.into());
         node
     });
-    let program = PrepareService::new(builder::kernels(Off), Off)
-        .prepare(&logical, &[], dict)
-        .expect("prepare");
+    let program = PrepareService::new(
+        builder::kernels(ryo_symbols::factory::new(Off), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
+    )
+    .prepare(&logical, &[], dict)
+    .expect("prepare");
     (program, nodes)
 }
 
 #[test]
 fn prefix_direct_reference_oracle_decoded_omitted_embedded_and_faults() {
     let source = b"raw_text MARK_hit".to_vec();
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kind_vocab = intern_kind_words(&mut dict);
     let kind_words = kind_vocab.vocabulary_words();
     let tree = build_direct_reference_tree(&source);
@@ -1183,7 +1233,10 @@ fn prefix_direct_reference_oracle_decoded_omitted_embedded_and_faults() {
     ];
     let (program, [node_omitted_hit, node_omitted_miss, node_decoded]) =
         prepare_direct_reference_program(&mut dict);
-    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
+        &ryo_symbols::factory::new(Off),
+        dict,
+    );
     let run_query = |root, extent| {
         assert_prefix_parity(&ParityRun {
             program: &program,
@@ -1244,7 +1297,7 @@ fn make_id_pair_select(kind_name: &str, text_val: &str) -> OperatorCall {
 /// Prepare the 2-node program used to test frame coloring, restricted frame, and shrink caps.
 fn prepare_coloring_test_program(
     kind_words: &[CellWord],
-    dict: &mut Dictionary<Off>,
+    dict: &mut Dictionary,
 ) -> (PreparedProgram, PlanNodeId, PlanNodeId) {
     let cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let tree_in = PlanInput::Tree(TreeInput {
@@ -1287,15 +1340,19 @@ fn prepare_coloring_test_program(
     );
     preparing::emit(&mut logical, 0.into(), first_node, 0.into());
     preparing::emit(&mut logical, 1.into(), second_node, 0.into());
-    let program = PrepareService::new(builder::kernels(Off), Off)
-        .prepare(&logical, kind_words, dict)
-        .expect("prepare");
+    let program = PrepareService::new(
+        builder::kernels(ryo_symbols::factory::new(Off), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
+    )
+    .prepare(&logical, kind_words, dict)
+    .expect("prepare");
     (program, first_node, second_node)
 }
 
 #[test]
 fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kind_vocab = intern_kind_words(&mut dict);
     let kind_words = kind_vocab.vocabulary_words();
     let text_kinds = [TextCarriage::Carries; 6];
@@ -1311,9 +1368,12 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     let _done = ryo_tree::tree_write::service::finished(&mut sink);
 
     let (program, first_node, second_node) = prepare_coloring_test_program(kind_words, &mut dict);
-    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
+        &ryo_symbols::factory::new(Off),
+        dict,
+    );
     let runner = RunService::new(
-        builder::kernels(Off),
+        builder::kernels(ryo_symbols::factory::new(Off), Off),
         StopsService::new(crate::FunctionItems::all(), Off),
         Off,
     );
@@ -1353,8 +1413,9 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     );
 
     let mut res = SynthResources {
+        dictionaries: ryo_symbols::factory::new(Off),
         source: source.clone(),
-        symbols: DictionaryFactory::new(Off).layer(&frozen),
+        symbols: ryo_symbols::factory::new(Off).layer(&frozen),
     };
     let mut inputs = SynthInputs {
         tree: &tree,
@@ -1404,10 +1465,13 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
 
 #[test]
 fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
-    let root_word = CellWord::from(u64::from(u32::from(dict.intern(b"root".as_slice().into()))));
+    let fixture_words = ryo_symbols::factory::new(Off);
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let root_word = CellWord::from(u64::from(u32::from(
+        fixture_words.intern(&mut dict, b"root".as_slice().into()),
+    )));
     let shared_word = CellWord::from(u64::from(u32::from(
-        dict.intern(b"ident".as_slice().into()),
+        fixture_words.intern(&mut dict, b"ident".as_slice().into()),
     )));
     let kind_vocab = TestTable::vocabulary([root_word, shared_word, shared_word, shared_word]);
     let kind_words = kind_vocab.vocabulary_words();
@@ -1458,10 +1522,17 @@ fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
         },
     );
     preparing::emit(&mut logical, 0.into(), sel_id, 0.into());
-    let program = PrepareService::new(builder::kernels(Off), Off)
-        .prepare(&logical, kind_words, &mut dict)
-        .expect("prepare");
-    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let program = PrepareService::new(
+        builder::kernels(ryo_symbols::factory::new(Off), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
+    )
+    .prepare(&logical, kind_words, &mut dict)
+    .expect("prepare");
+    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
+        &ryo_symbols::factory::new(Off),
+        dict,
+    );
     let rows_out = assert_prefix_parity(&ParityRun {
         program: &program,
         root: sel_id,
@@ -1504,7 +1575,7 @@ fn build_invalid_invoke_span_tree() -> (FileTree<Off>, Vec<u8>) {
 
 #[test]
 fn prefix_chained_select_narrowing_preserves_invalid_span_fault() {
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kind_vocab = intern_kind_words(&mut dict);
     let kind_words = kind_vocab.vocabulary_words();
     let text_kinds = [TextCarriage::Carries; 6];
@@ -1566,10 +1637,17 @@ fn prefix_chained_select_narrowing_preserves_invalid_span_fault() {
         },
     );
     preparing::emit(&mut logical, 0.into(), second_id, 0.into());
-    let program = PrepareService::new(builder::kernels(Off), Off)
-        .prepare(&logical, kind_words, &mut dict)
-        .expect("prepare");
-    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let program = PrepareService::new(
+        builder::kernels(ryo_symbols::factory::new(Off), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
+    )
+    .prepare(&logical, kind_words, &mut dict)
+    .expect("prepare");
+    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
+        &ryo_symbols::factory::new(Off),
+        dict,
+    );
     let outcome = assert_prefix_parity(&ParityRun {
         program: &program,
         root: second_id,
@@ -1586,7 +1664,7 @@ fn prefix_chained_select_narrowing_preserves_invalid_span_fault() {
 
 #[test]
 fn prefix_negated_kind_and_false_or_preserve_invalid_span_fault() {
-    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kind_vocab = intern_kind_words(&mut dict);
     let kind_words = kind_vocab.vocabulary_words();
     let text_kinds = [TextCarriage::Carries; 6];
@@ -1662,10 +1740,17 @@ fn prefix_negated_kind_and_false_or_preserve_invalid_span_fault() {
     preparing::emit(&mut logical, 0.into(), not_ne_id, 0.into());
     preparing::emit(&mut logical, 1.into(), false_or_id, 0.into());
     preparing::emit(&mut logical, 2.into(), true_and_or_id, 0.into());
-    let program = PrepareService::new(builder::kernels(Off), Off)
-        .prepare(&logical, kind_words, &mut dict)
-        .expect("prepare");
-    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let program = PrepareService::new(
+        builder::kernels(ryo_symbols::factory::new(Off), Off),
+        ryo_symbols::factory::new(Off),
+        Off,
+    )
+    .prepare(&logical, kind_words, &mut dict)
+    .expect("prepare");
+    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
+        &ryo_symbols::factory::new(Off),
+        dict,
+    );
     for root in [not_ne_id, false_or_id, true_and_or_id] {
         let outcome = assert_prefix_parity(&ParityRun {
             program: &program,
