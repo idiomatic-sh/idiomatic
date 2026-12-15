@@ -538,16 +538,13 @@ fn check(service: &mut impl super::interface::TreeReadServicePort) {
     assert_ne!(service.element_count(), one);
     service.enter_node(1.into(), FieldCode::NO_FIELD, 0.into());
     assert_eq!(service.element_count(), one);
+    let two = ryo_table::table::types::Count::from(2);
+    assert_ne!(service.element_count(), two);
     service.token(2.into(), 3.into(), 0.into(), 1.into());
-    let root = ryo_table::table::types::Position::from(0);
-    let span = ByteSpan {
-        start: 0.into(),
-        end: 1.into(),
-    };
-    assert_ne!(service.span_of(root), span);
     service.leave_node(1.into());
-    assert_eq!(service.span_of(root), span);
-
+    assert_eq!(service.element_count(), two);
+    assert_eq!(service.form_of(1.into()), ElementForm::Token);
+    assert_eq!(service.kind_of(1.into()), 2.into());
     assert_eq!(service.take_fields(), [0, 3].map(FieldCode::from));
     let token = 1.into();
     let assigned = FieldCode::from(1);

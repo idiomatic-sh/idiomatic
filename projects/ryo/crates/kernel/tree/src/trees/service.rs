@@ -33,11 +33,11 @@ where
 {
     type File = T;
     type Locate = L;
-    fn empty(&self) -> T {
+    fn empty(&self) -> Self::File {
         self.instruments
             .measure(FileTreePoint::Empty.into(), &self.read)
     }
-    fn locate(&self) -> L {
+    fn locate(&self) -> Self::Locate {
         (self.locate)()
     }
 }
