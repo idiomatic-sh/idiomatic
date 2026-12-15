@@ -1,0 +1,44 @@
+description = "Register syntax and every additional provider port."
+why = "The parser is always present. Every additional port needs a module declaration so its adapters and contract tests are compiled."
+content = '''
+//! The {{ lang }} language's outbound ports: the parser library it reads with.
+
+pub(crate) mod syntax;
+{% for name in captures.port | default([]) if name != "syntax" -%}
+pub(crate) mod {{ name }};
+{% endfor -%}
+'''
+
+[params]
+lang = { type = "identifier", from = "directory-name", description = "The language, its directory's name." }
+
+[given]
+file = 'src/outbound.rs'
+params = { lang = 'demo' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'src/outbound.rs' = '''
+//! The demo language's outbound ports: the parser library it reads with.
+
+pub(crate) mod syntax;
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'src/outbound.rs' = '''
+//! The demo language's outbound ports: the parser library it reads with.
+
+pub(crate) mod syntax;
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-outbound#count', path = '.' },
+]

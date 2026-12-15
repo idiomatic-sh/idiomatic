@@ -27,6 +27,42 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Provider adapters and migration inventory.** Three provider selections now generate all four files and preserve edits. Both direct and parent selections passed. The 25 non-syntax adapters contain 56 active methods. Of these, 29 measure work, nine return constant metadata, and 18 in 16 adapters still need measurement. Python accounts for seven, TypeScript for six and Rust for five. Opus review prompted the per-method check and a regression with a measured sibling.
+
+TM 0.1.7 validated 395 packages after two specialized specs were replaced by the common provider spec. Six fresh designs preserved all 280 files on a second generation. Asymptote 0.2.4 passed the four scoped repository checks. [#1013](https://github.com/idiomatic-sh/idiomatic/pull/1013) has 9,953 active findings and 30 suppressed. The following counts use the local integrated provider assets.
+
+| Area | Crate path under `crates/` | Active | Suppressed |
+|---|---|---:|---:|
+| Adapters | `engine` | 1,218 | 9 |
+| Adapters | `languages/interface` | 796 | 10 |
+| Adapters | `kernel/table/adapters/store` | 373 | 0 |
+| Edges | `edges/sdk` | 599 | 3 |
+| Edges | `edges/cli` | 352 | 2 |
+| Kernel | `kernel/operators` | 1,956 | 5 |
+| Kernel | `kernel/plan` | 590 | 0 |
+| Kernel | `kernel/ryoql` | 315 | 0 |
+| Kernel | `kernel/programs` | 167 | 0 |
+| Kernel | `kernel/relations` | 165 | 0 |
+| Kernel | `kernel/table/interface` | 129 | 0 |
+| Kernel | `kernel/tree` | 110 | 0 |
+| Kernel | `kernel/symbols` | 81 | 0 |
+| Providers | `languages/adapters/python` | 1,039 | 0 |
+| Providers | `languages/adapters/rust` | 588 | 0 |
+| Providers | `languages/adapters/typescript` | 325 | 0 |
+| Providers | `languages/adapters/go` | 265 | 0 |
+| Providers | `languages/adapters/toml` | 92 | 0 |
+| Providers | `languages/adapters/html` | 89 | 0 |
+| Providers | `languages/adapters/css` | 80 | 0 |
+| Providers | `languages/adapters/markdown` | 64 | 0 |
+| Providers | `languages/adapters/json` | 18 | 0 |
+| Workflows | `workflows/query` | 524 | 1 |
+| Workflows | `workflows/validate` | 36 | 0 |
+| **Total** | **24 crates with remaining work** | **9,971** | **30** |
+
+The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,623 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
+
+Keep the production refactor paused until the released binaries pass the reproductions and the remaining asset verification is complete. Then migrate shared contracts and factories first, split independent owners across agents, and compare each scan against its immediate parent. Keep the full workspace and suppression gates.
+
 **Provider syntax comparisons.** A comment-only comparison file and a comparator discarding both inputs previously passed. TM now requires the canonical oracle declaration and checks that the comparator uses both inputs. Opus review prompted tests for shadowing and nested helper reads. The combined rule and template rejected all three unconditional-success production helpers (Markdown, Python and TypeScript). HTML compares against a pinned reference under the name `against`. Its only new finding is the canonical name. Retain its independent comparison when renaming the function and updating the caller.
 
 All 397 packages validated locally. Ryo moved from 9,949 to 9,953 active findings with 30 suppressed. Across six fresh designs the second generation preserved all 280 files, including edits to 20 factories. Asymptote passed the four scoped repository checks. [#1012](https://github.com/idiomatic-sh/idiomatic/pull/1012) passed its repository, pull request, Tastemaker and Asymptote jobs. Its Ryo Linux job was still running at the checkpoint. Neither engine patch has been published. The production migration remains paused.

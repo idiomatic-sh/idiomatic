@@ -205,7 +205,7 @@ mod paths;
 include!("../../../tests/fixtures/relations/paths/expected.rs");
 ```
 
-The [registry rule](../../../../projects/ryo/tastemaker/specs/language/0.5.56/rules/external-oracles/rule.toml) rejects inline modules and redirects through `path` or `cfg_attr`. Keep the fixture folder as the key. Two fixtures can exercise one catalog relation. Rust's `extern_crate` input exercises `Defines` and has its own row set. During fixture updates, the bundle omits pinned rows. Unit cases still compile the typed answers and require valid source files.
+The [registry rule](../../../../projects/ryo/tastemaker/specs/language/0.5.57/rules/external-oracles/rule.toml) rejects inline modules and redirects through `path` or `cfg_attr`. Keep the fixture folder as the key. Two fixtures can exercise one catalog relation. Rust's `extern_crate` input exercises `Defines` and has its own row set. During fixture updates, the bundle omits pinned rows. Unit cases still compile the typed answers and require valid source files.
 
 The local proof exercises the collection contract and checks the member's expected rows. The production replay and its independent oracle remain separate obligations. An unknown sibling, a missing local proof and a constructor returning the concrete item fail separate checks.
 
@@ -256,7 +256,7 @@ Each directory has `factory.rs`, `item.rs` and `item_test.rs`. These names illus
 
 ### Comparing syntax rows
 
-Each parser adapter implements `fixtures/oracle.rs`. Its [template](../../../../projects/ryo/tastemaker/specs/language/0.5.56/templates/language-outbound-syntax-adapters-library-fixtures-oracle/template.toml) requires the same function in the completed adapter. The provider can choose the independent reference and row representations.
+Each parser adapter implements `fixtures/oracle.rs`. Its [template](../../../../projects/ryo/tastemaker/specs/language/0.5.57/templates/language-outbound-syntax-adapters-library-fixtures-oracle/template.toml) requires the same function in the completed adapter. The provider can choose the independent reference and row representations.
 
 ```rust
 pub(crate) fn oracle(text: &str, rows: &OracleRows) -> Vec<String> {
@@ -265,13 +265,17 @@ pub(crate) fn oracle(text: &str, rows: &OracleRows) -> Vec<String> {
 }
 ```
 
-The [input check](../../../../projects/ryo/tastemaker/specs/language/0.5.56/rules/oracle-inputs/rule.toml) looks for two distinct unshadowed inputs in this function. It rejects discarding them together and simple unconditional empty results. Check a known match and a deliberately incorrect row through the real comparator. Only the latter demonstrates that the comparison can report a difference.
+The [input check](../../../../projects/ryo/tastemaker/specs/language/0.5.57/rules/oracle-inputs/rule.toml) looks for two distinct unshadowed inputs in this function. It rejects discarding them together and simple unconditional empty results. Check a known match and a deliberately incorrect row through the real comparator. Only the latter demonstrates that the comparison can report a difference.
 
 ### Outbound ports and test ownership
 
 Across nine providers, 26 outbound ports have 34 adapter implementations. Each implementation needs a local constructor. The shared syntax contract lives in the language interface. Each additional port declares its own interface. An adapter and its fake both run that port's shared cases.
 
-The [port](../../../../projects/ryo/tastemaker/specs/provider-port/0.1.1/spec.toml) discovers each adapter module and checks its registry. The [ordinary implementation](../../../../projects/ryo/tastemaker/specs/provider-implementation/0.1.3/spec.toml) owns its factory, adapter and contract test. The [manifest](../../../../projects/ryo/tastemaker/specs/provider-manifest-port/0.1.2/spec.toml) and [embedded](../../../../projects/ryo/tastemaker/specs/provider-embedded-port/0.1.2/spec.toml) templates contribute the same files at port scope so their format-specific code and schema tests stay visible. The [layout rule](../../../../tastemaker/rules/port-layout/0.1.2/rule.toml) checks every implementation independently. Moving a factory up to the port or keeping only a sibling's constructor fails.
+The [port](../../../../projects/ryo/tastemaker/specs/provider-port/0.1.2/spec.toml) discovers each adapter module and checks its registry. The [implementation](../../../../projects/ryo/tastemaker/specs/provider-implementation/0.1.4/spec.toml) owns its factory, adapter and contract test. This applies equally to an archive, a manifest reader and an embedded parser. Choosing the port and its implementation generates the module, factory, adapter and test together. Rerunning leaves edits intact. The provider supplies its operation names, inputs, outputs and contract cases.
+
+The [operation check](../../../../projects/ryo/tastemaker/specs/provider-implementation/0.1.4/rules/measured-operation/rule.toml) requires each active method of the owning outbound interface to measure its own work. A direct constant or field getter taking only the receiver may omit measurement. An implementation consisting entirely of getters still fails. A measurement in another method, an unused closure or a disabled block cannot cover an operation. The rule checks source structure. Use recorded production calls to establish execution and balanced timing.
+
+The [layout rule](../../../../tastemaker/rules/port-layout/0.1.2/rule.toml) checks every implementation independently. Moving a factory up to the port or keeping only a sibling's constructor fails.
 
 
 ```text
@@ -387,7 +391,7 @@ The [implementation](../../../../projects/ryo/crates/languages/adapters/json/src
 
 Providers that read manifests bind additional collaborators at the same boundary. Their factory can expose a constraint such as `impl ProjectUseCase<Derived = Linked>` so the compiler can check the selected manifest readers against the provider’s model. The concrete use case stays private. The nine existing replays retain the historical `ProjectContract.primary_role` clock name so comparisons across the rename keep the same measurement.
 
-The [project forwarding rule](../../../../projects/ryo/tastemaker/specs/language/0.5.56/rules/project-construction/rule.toml) rejects a discarded or substituted input. The Rust contract requires a borrowed receipt even when no requested relation needs resolution.
+The [project forwarding rule](../../../../projects/ryo/tastemaker/specs/language/0.5.57/rules/project-construction/rule.toml) rejects a discarded or substituted input. The Rust contract requires a borrowed receipt even when no requested relation needs resolution.
 
 ```rust
 // Inside the project use case
@@ -418,7 +422,7 @@ let connection = ryo_python::factory::new(
 )?;
 ```
 
-A fixed grammar needs no settings file. When a provider has a real configuration choice, scaffold `provider-settings` at the provider root. Declare `pub mod settings;` in `src/lib.rs`. The only new file is `src/settings.rs`. The [record rule](../../../../projects/ryo/tastemaker/specs/language/0.5.56/rules/provider-settings/rule.toml) requires a public `Settings` struct with typed fields and a derived default. The [input rule](../../../../projects/ryo/tastemaker/specs/language/0.5.56/rules/settings-input/rule.toml) checks that the factory receives `settings: crate::settings::Settings` as its fifth argument. The CLI generator discovers this file and passes the provider’s default. Other callers can select a different value.
+A fixed grammar needs no settings file. When a provider has a real configuration choice, scaffold `provider-settings` at the provider root. Declare `pub mod settings;` in `src/lib.rs`. The only new file is `src/settings.rs`. The [record rule](../../../../projects/ryo/tastemaker/specs/language/0.5.57/rules/provider-settings/rule.toml) requires a public `Settings` struct with typed fields and a derived default. The [input rule](../../../../projects/ryo/tastemaker/specs/language/0.5.57/rules/settings-input/rule.toml) checks that the factory receives `settings: crate::settings::Settings` as its fifth argument. The CLI generator discovers this file and passes the provider’s default. Other callers can select a different value.
 
 The caller chooses the symbol table through the registrar. A custom `LanguageRegistration` supplies its `Table` through `symbol_table(&self)`. The same provider factory accepts either registrar. The worker uses the selected table when the query requests token spellings.
 
@@ -446,7 +450,7 @@ pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo
 }
 ```
 
-The [fixture rule](../../../../projects/ryo/tastemaker/specs/language/0.5.56/rules/fixture-registration/rule.toml) requires the returned connection to come from the provider factory. A different registrar is allowed. Dropping the factory result and returning a separate connection fails.
+The [fixture rule](../../../../projects/ryo/tastemaker/specs/language/0.5.57/rules/fixture-registration/rule.toml) requires the returned connection to come from the provider factory. A different registrar is allowed. Dropping the factory result and returning a separate connection fails.
 
 ### Checked worker construction
 
