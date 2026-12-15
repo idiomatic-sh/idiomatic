@@ -1,8 +1,8 @@
 //! Byte offsets map to one-based character positions at UTF-8 and file boundaries.
-use crate::{Locate as _, LocateService, Place};
+
 #[test]
 fn finding_columns_count_characters_and_accept_an_eof_span() {
-    let mut locate = LocateService::new(instrumentation::Off);
+    let mut locate = super::factory::new(instrumentation::Off);
     let bytes = "é\nx".as_bytes().into();
     assert_eq!(
         locate.place_of(bytes, 2.into()),
@@ -23,7 +23,7 @@ fn finding_columns_count_characters_and_accept_an_eof_span() {
 
 #[test]
 fn arbitrary_offset_order_and_file_changes_preserve_coordinates() {
-    let mut locate = LocateService::new(instrumentation::Off);
+    let mut locate = super::factory::new(instrumentation::Off);
     let bytes = "a\nb\nç\nd\ne".as_bytes();
     for (offset, line, column) in [
         (9, 5, 1),
@@ -50,3 +50,5 @@ fn arbitrary_offset_order_and_file_changes_preserve_coordinates() {
         }
     );
 }
+
+use crate::locate::{interface::LocateServicePort as _, types::*};

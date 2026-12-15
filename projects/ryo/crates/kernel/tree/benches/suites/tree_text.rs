@@ -1,14 +1,12 @@
 //! Resolve captured Django token and property text through the released public readers.
 use crate::builder::{Trace, check, restored};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_tree::FileTrees;
-use ryo_tree::{FileTree, PropertyText, TokenText, TreeText as _};
 
 /// Read the original tokens and their property text.
 pub(crate) struct TextReplay;
-impl<F: FileTrees> ReplayCase<ryo_replay::RecordingKit, F> for TextReplay {
+impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for TextReplay {
     const OPERATION: OperationId = OperationId::new("tree.tree_text.read");
-    type Prepared = (FileTree<F::Instruments, F::Lookup>, u32, Vec<(u32, u16)>);
+    type Prepared = (F::File, u32, Vec<(u32, u16)>);
     type Expected = (Vec<Option<String>>, Vec<String>);
     type Output<'a> = (Vec<TokenText<'a>>, Vec<PropertyText<'a>>);
     fn prepare(
@@ -86,9 +84,9 @@ impl<F: FileTrees> ReplayCase<ryo_replay::RecordingKit, F> for TextReplay {
 
 /// Resolve a known parser property from a populated file.
 pub(crate) struct PropertyReplay;
-impl<F: FileTrees> ReplayCase<ryo_replay::RecordingKit, F> for PropertyReplay {
+impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for PropertyReplay {
     const OPERATION: OperationId = OperationId::new("tree.text.property");
-    type Prepared = (FileTree<F::Instruments, F::Lookup>, u32, u16);
+    type Prepared = (F::File, u32, u16);
     type Expected = String;
     type Output<'a> = PropertyText<'a>;
     fn prepare(
@@ -126,3 +124,9 @@ impl<F: FileTrees> ReplayCase<ryo_replay::RecordingKit, F> for PropertyReplay {
         );
     }
 }
+
+use ryo_tree::{
+    tree_read::types::{PropertyText, TokenText},
+    tree_reports::interface::TreeReportsServicePort as _,
+    trees::interface::TreesServicePort,
+};

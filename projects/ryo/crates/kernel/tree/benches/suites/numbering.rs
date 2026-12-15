@@ -1,13 +1,12 @@
 //! Read the preorder node numbers against the parser's independently captured tree.
 use crate::builder::{Trace, check, restored};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_tree::FileTrees;
-use ryo_tree::{FileTree, TreeRead as _};
+
 /// Read parser node ordinals and parents.
 pub(crate) struct NumberingReplay;
-impl<F: FileTrees> ReplayCase<ryo_replay::RecordingKit, F> for NumberingReplay {
+impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for NumberingReplay {
     const OPERATION: OperationId = OperationId::new("tree.numbering.place");
-    type Prepared = (FileTree<F::Instruments, F::Lookup>, u32, Vec<(u32, u32)>);
+    type Prepared = (F::File, u32, Vec<(u32, u32)>);
     type Expected = Vec<(u32, u32)>;
     type Output<'a> = &'a [(u32, u32)];
     fn prepare(
@@ -54,15 +53,11 @@ impl<F: FileTrees> ReplayCase<ryo_replay::RecordingKit, F> for NumberingReplay {
 
 /// Check the completed index against independently captured element kinds.
 pub(crate) struct PostingsReplay;
-impl<F: FileTrees> ReplayCase<ryo_replay::RecordingKit, F> for PostingsReplay {
+impl<F: TreesServicePort> ReplayCase<ryo_replay::RecordingKit, F> for PostingsReplay {
     const OPERATION: OperationId = OperationId::new("tree.numbering.postings");
-    type Prepared = (
-        FileTree<F::Instruments, F::Lookup>,
-        usize,
-        Vec<crate::builder::Event>,
-    );
+    type Prepared = (F::File, usize, Vec<crate::builder::Event>);
     type Expected = BTreeMap<u16, Vec<u32>>;
-    type Output<'a> = &'a FileTree<F::Instruments, F::Lookup>;
+    type Output<'a> = &'a F::File;
     fn prepare(
         capture: &Capture,
         kit: F,
@@ -80,9 +75,13 @@ impl<F: FileTrees> ReplayCase<ryo_replay::RecordingKit, F> for PostingsReplay {
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let mut sink = state.0.writer(state.1.into());
-        crate::builder::emit(&mut sink, &state.2);
-        sink.classify_written_fields(|read, id| u16::from(read.kind_of(id)).into());
+        let sink = state.0.writer(state.1.into());
+        crate::builder::emit(sink, &state.2);
+        let mut fields = sink.take_fields();
+        for (index, field) in (0_u32..).zip(&mut fields) {
+            *field = u16::from(sink.kind_of(index.into())).into();
+        }
+        sink.publish_fields(fields);
         let _tree = sink.finished();
         &state.0
     }
@@ -122,18 +121,13 @@ pub(super) fn kind_positions(trace: &Trace) -> Result<BTreeMap<u16, Vec<u32>>, R
 /// Check both representations of the completed kind index outside the measured operation.
 pub(super) fn verify_kind_index(
     expected: &BTreeMap<u16, Vec<u32>>,
-    actual: &FileTree<
-        impl instrumentation::Instruments,
-        impl ryo_table::row_lookup::interface::RowLookupServicePort,
-    >,
+    actual: &impl TreeReadServicePort,
     checks: &mut OracleChecks,
 ) {
     check(
         checks,
         "present-kinds",
-        ryo_tree::tree_read::service::kinds(actual.kinds_present())
-            .map(u16::from)
-            .eq(expected.keys().copied()),
+        actual.kinds().map(u16::from).eq(expected.keys().copied()),
     );
     check(
         checks,
@@ -149,4 +143,4 @@ pub(super) fn verify_kind_index(
     );
 }
 
-use ryo_tree::tree_write::interface::{TreePublication as _, TreeWriteServicePort as _};
+use ryo_tree::{tree_read::interface::TreeReadServicePort, trees::interface::TreesServicePort};

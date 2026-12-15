@@ -10,7 +10,7 @@ pub(super) enum TreePoint {
 
 /// One-based line number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Line(LineStorage);
+pub struct Line(pub LineStorage);
 
 impl From<u32> for Line {
     fn from(value: u32) -> Self {
@@ -22,14 +22,10 @@ impl From<Line> for u32 {
         value.0
     }
 }
-/// Construct a position from its decoded storage word.
-pub(super) const fn wrap_line(value: LineStorage) -> Line {
-    Line(value)
-}
 
 /// One-based character position within a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct LineColumn(LineColumnStorage);
+pub struct LineColumn(pub LineColumnStorage);
 
 impl From<u32> for LineColumn {
     fn from(value: u32) -> Self {
@@ -40,10 +36,6 @@ impl From<LineColumn> for u32 {
     fn from(value: LineColumn) -> Self {
         value.0
     }
-}
-/// Construct a position from its decoded storage word.
-pub(super) const fn wrap_column(value: LineColumnStorage) -> LineColumn {
-    LineColumn(value)
 }
 
 /// A file's source bytes borrowed while placing an offset.
@@ -75,12 +67,6 @@ pub enum Place {
     /// The offset is past the end of the file.
     Missing,
 }
-
-/// Little-endian storage for a line.
-pub(super) type EncodedLine = [u8; 4];
-
-/// Little-endian storage for a line column.
-pub(super) type EncodedColumn = [u8; 4];
 
 /// Native storage of the one-based coordinate.
 type LineStorage = u32;

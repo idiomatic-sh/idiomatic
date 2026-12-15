@@ -80,17 +80,6 @@ pub(crate) struct ImpliedPositions {
 /// Native representation of one static diagnostic spelling.
 pub(crate) type DiagnosticCodeStorage = &'static str;
 
-/// Little-endian storage for a child ordinal.
-pub(crate) type EncodedOrdinal = [u8; 4];
-
-/// Little-endian storage for a kind bits.
-pub(crate) type EncodedKind = [u8; 2];
-
-/// Little-endian storage for a field code.
-pub(crate) type EncodedField = [u8; 2];
-
-/// Little-endian storage for a property id.
-pub(crate) type EncodedProperty = [u8; 2];
 /// Numbering boundaries for an embedded segment.
 pub(crate) struct SegmentRange {
     /// Position of the host in the outer tree.
@@ -122,6 +111,3 @@ pub(crate) struct DecodedTokens {
     /// Relative token positions in the single segment currently being written.
     pub pending: Vec<TextRecord<Position>>,
 }
-
-/// Checked UTF-8 bytes of one static parser diagnostic identifier.
-pub(crate) type EncodedCode<const N: usize> = [u8; N];

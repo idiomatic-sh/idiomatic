@@ -1,5 +1,4 @@
 use crate::builder::{read, token_file};
-use ryo_tree::{FileTree, FileTrees as _, TreeRead as _, TreeWrite as _};
 
 #[test]
 fn tree_reads_cross_no_owned_cell() {
@@ -27,15 +26,11 @@ const CSR_FOUR_N: u32 = 4 * CSR_BASE_N;
 
 /// Write a single-root file with `elements` nodes and tokens spread across `CSR_KINDS` kinds,
 /// stopping right before `finished` builds the per-kind CSR.
-fn write_multi_kind_body<I, L>(
-    tree: &mut FileTree<I, L>,
-    elements: u32,
-) -> ryo_tree::FileTreeWriter<'_, I, L>
+fn write_multi_kind_body<T>(tree: &mut T, elements: u32) -> &mut T
 where
-    I: instrumentation::Instruments,
-    L: ryo_table::row_lookup::interface::RowLookupServicePort,
+    T: TreeReadServicePort,
 {
-    let mut sink = tree.writer(usize::from(CSR_KINDS).into());
+    let sink = tree.writer(usize::from(CSR_KINDS).into());
     sink.enter_node(0_u16.into(), 0_u16.into(), 0_u32.into());
     for index in 1_u32..elements {
         let kind = u16::try_from(index % u32::from(CSR_KINDS)).unwrap();
@@ -51,15 +46,9 @@ where
 }
 
 /// Measure cold CSR build allocations, live bytes, and zero-allocation lookups for `elements`.
-fn measure_cold_csr(
-    elements: u32,
-) -> (
-    FileTree<instrumentation::Off, impl ryo_table::row_lookup::interface::RowLookupServicePort>,
-    u64,
-    usize,
-) {
+fn measure_cold_csr(elements: u32) -> (impl TreeReadServicePort, u64, usize) {
     let mut tree = crate::trees(instrumentation::Off).empty();
-    let mut sink = write_multi_kind_body(&mut tree, elements);
+    let sink = write_multi_kind_body(&mut tree, elements);
 
     let before_blocks = crate::blocks();
     let before_live = crate::live_bytes();
@@ -127,7 +116,7 @@ fn kind_csr_build_scales_linearly_with_constant_blocks() {
     );
 
     // Reusing the warmed FileTree for a second file must perform zero CSR allocations.
-    let mut sink = write_multi_kind_body(&mut large_tree, CSR_BASE_N);
+    let sink = write_multi_kind_body(&mut large_tree, CSR_BASE_N);
     let reuse_blocks_before = crate::blocks();
     let reuse_live_before = crate::live_bytes();
     let reused = sink.finished();
@@ -147,4 +136,6 @@ fn kind_csr_build_scales_linearly_with_constant_blocks() {
     );
 }
 
-use ryo_tree::tree_write::interface::{TreePublication as _, TreeWriteServicePort as _};
+use ryo_tree::{
+    tree_read::interface::TreeReadServicePort, trees::interface::TreesServicePort as _,
+};

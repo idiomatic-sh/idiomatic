@@ -15,7 +15,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix_with::<suites::tree_read::IndexesReplay, _>(&subject_dir, trees)?;
     suite.run_corpus_matrix_with::<suites::tree_text::TextReplay, _>(&subject_dir, trees)?;
     suite.run_corpus_matrix_with::<suites::numbering::NumberingReplay, _>(&subject_dir, trees)?;
-    suite.run_corpus_matrix::<suites::locate::LocateReplay>(&subject_dir)?;
+    suite.run_corpus_matrix_with::<suites::locate::LocateReplay, _>(&subject_dir, trees)?;
     suite.run_corpus_matrix_with::<suites::tree_read::OffsetReplay, _>(
         &subject_dir,
         |kit: ryo_replay::RecordingKit| trees(kit.at_point("tree.read.offset_index")),
@@ -99,7 +99,6 @@ fn tree_write(bench: Bencher<'_, '_>, size: u32) {
 /// Measure tree read.
 #[divan::bench(name="tree/read",args=[SIZE,4*SIZE])]
 fn tree_read(bench: Bencher<'_, '_>, size: u32) {
-    use ryo_tree::{TreeRead as _, TreeText as _};
     let tree = suites::tree_write::token_tree(size);
     bench.bench_local(|| {
         for index in 0..size {
@@ -382,3 +381,8 @@ fn main() -> io::Result<()> {
     }
     Ok(())
 }
+
+use ryo_tree::{
+    tree_read::interface::TreeReadServicePort as _,
+    tree_reports::interface::TreeReportsServicePort as _,
+};

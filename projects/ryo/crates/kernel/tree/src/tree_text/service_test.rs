@@ -1,5 +1,5 @@
 //! Updating formatted properties is transactional.
-use crate::*;
+
 use std::fmt;
 struct Failing;
 impl fmt::Display for Failing {
@@ -10,8 +10,8 @@ impl fmt::Display for Failing {
 }
 #[test]
 fn property_replaces_only_on_success() {
-    let mut tree = tree_write::service_test::trees(instrumentation::Off).empty();
-    let mut writer_state = tree.writer(2.into());
+    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
+    let writer_state = tree.writer(2.into());
     writer_state
         .node_property_fmt(1.into(), format_args!("{Failing}"))
         .expect("a property with no open node is ignored");
@@ -30,8 +30,8 @@ fn property_replaces_only_on_success() {
 
 #[test]
 fn diagnostics_borrow_the_original_span_metadata_and_message() {
-    let mut tree = tree_write::service_test::trees(instrumentation::Off).empty();
-    let mut sink = tree.writer(2.into());
+    let mut tree = crate::tree_write::service_test::trees(instrumentation::Off).empty();
+    let sink = tree.writer(2.into());
     let metadata = DiagnosticMetadata {
         phase: DiagnosticPhase::Validation,
         impact: TreeImpact::Preserved,
@@ -51,12 +51,12 @@ fn diagnostics_borrow_the_original_span_metadata_and_message() {
 #[test]
 fn only_populated_property_tables_need_a_search() {
     let recorder = instrumentation::recording::Recorder::default();
-    let mut tree = tree_write::service_test::trees(recorder.clone()).empty();
+    let mut tree = crate::tree_write::service_test::trees(recorder.clone()).empty();
     assert_eq!(
         tree.property_of(0.into(), 1.into()),
         PropertyText::Unrecorded
     );
-    let mut sink = tree.writer(2.into());
+    let sink = tree.writer(2.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     sink.node_property(1.into(), "recorded".into());
     let read = sink.finished();
@@ -75,4 +75,9 @@ fn only_populated_property_tables_need_a_search() {
     );
 }
 
-use crate::tree_write::interface::{TreePublication as _, TreeWriteServicePort as _};
+use crate::{
+    tree_events::interface::TreeEventsServicePort as _,
+    tree_read::{interface::TreeReadServicePort as _, types::*},
+    tree_reports::interface::TreeReportsServicePort as _,
+    trees::interface::TreesServicePort as _,
+};

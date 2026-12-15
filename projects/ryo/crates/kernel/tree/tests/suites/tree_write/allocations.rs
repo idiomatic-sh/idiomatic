@@ -1,5 +1,5 @@
 use crate::builder::{read, token_file};
-use ryo_tree::{FileTrees as _, TreeWrite as _};
+
 /// Each row records the element count and the allocation requests observed at that size.
 #[derive(serde::Deserialize)]
 struct Sample {
@@ -63,7 +63,7 @@ fn constant_file_allocations() {
     let _prof = dhat::Profiler::builder().testing().build();
     let mut tree = crate::trees(instrumentation::Off).empty();
     let mut file = |n: u32| {
-        let mut writer_state = tree.writer(1.into());
+        let writer_state = tree.writer(1.into());
         for i in 0..n {
             writer_state.enter_node(0.into(), 0.into(), i.into());
             writer_state.leave_node((i + 1).into());
@@ -85,4 +85,7 @@ fn constant_file_allocations() {
     assert_eq!(costs[0], costs[1]);
 }
 
-use ryo_tree::tree_write::interface::{TreePublication as _, TreeWriteServicePort as _};
+use ryo_tree::{
+    tree_events::interface::TreeEventsServicePort as _,
+    tree_read::interface::TreeReadServicePort as _, trees::interface::TreesServicePort as _,
+};

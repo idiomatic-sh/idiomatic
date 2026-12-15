@@ -6,7 +6,7 @@ mod recorder;
 mod suites;
 
 /// Bind the tree and both lazy offset indexes to one test worker.
-pub(crate) fn trees<I>(kit: I) -> impl ryo_tree::FileTrees<Instruments = I>
+pub(crate) fn trees<I>(kit: I) -> impl TreesServicePort
 where
     I: instrumentation::Instruments,
 {
@@ -15,5 +15,7 @@ where
         kit.clone(),
         ryo_table::row_lookup::types::IndexSpare::default(),
     );
-    ryo_tree::FileTreeFactory::new(kit, service.row_lookup())
+    ryo_tree::factory::new(kit, service.row_lookup())
 }
+
+use ryo_tree::trees::interface::TreesServicePort;

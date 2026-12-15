@@ -1,9 +1,9 @@
 //! Public caller exercises each writer operation on a complete file.
-use ryo_tree::*;
+
 #[test]
 fn tree_write_conforms() {
     let mut tree = crate::trees(instrumentation::Off).empty();
-    let mut writer_state = tree.writer(5.into());
+    let writer_state = tree.writer(5.into());
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.node_property(7.into(), "old".into());
     writer_state
@@ -55,4 +55,9 @@ fn tree_write_conforms() {
     assert_eq!(read.embedded_segments().next().unwrap().host, 0.into());
 }
 
-use ryo_tree::tree_write::interface::{TreePublication as _, TreeWriteServicePort as _};
+use ryo_tree::{
+    tree_events::interface::TreeEventsServicePort as _,
+    tree_read::{interface::TreeReadServicePort as _, types::*},
+    tree_reports::interface::TreeReportsServicePort as _,
+    trees::interface::TreesServicePort as _,
+};

@@ -1,80 +1,35 @@
 //! Traverse finished columns and lazily build offset indexes.
 
 use super::schema::AttachedChild;
-use super::schema::EncodedKind;
-use super::schema::EncodedOrdinal;
-use super::schema::EncodedProperty;
-use super::schema::{EncodedCode, EncodedField};
 /// Native address of an item within a contiguous storage column.
 type StorageIndex = usize;
-use super::types::{
-    AttachedRoot, ChildOrdinal, DiagnosticCode, ElementForm, FieldCode, FileColumns, FileTree,
-    Implied, KindBits, KindsPresent, MaskWord, Presence, PropertyId, wrap_child_ordinal,
-    wrap_diagnostic_code, wrap_field_code, wrap_kind_bits, wrap_property_id,
-};
 use instrumentation::Instruments;
 use ryo_table::row_lookup::{
     interface::RowLookupServicePort,
     types::{ColumnIndex, IndexKey},
 };
 
-/// Bind file trees and their lazy offset indexes to a single worker kit.
-///
-/// ```
-/// use ryo_tree::{FileTreeFactory, FileTrees as _, TreeRead as _};
-/// # use ryo_tree::tree_write::interface::{TreeWriteServicePort as _,TreePublication as _};
-/// # use ryo_table::table::interface::TableServicePort as _;
-/// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-/// let trees = FileTreeFactory::new(instrumentation::Off, lookup);
-/// let tree = trees.empty();
-/// assert_eq!(usize::from(tree.element_count()), 0);
-/// ```
-#[derive(Clone, Debug)]
-pub struct FileTreeFactory<I, L> {
-    /// Instruments selected by the composition root.
-    instruments: I,
-    /// Reusable lookup configuration for new workers.
-    indexes: L,
+/// Retire the lazy indexes before editing the published tree.
+fn clear_probes(columns: &mut FileColumns) -> [Option<ColumnIndex>; 2] {
+    drop(columns.topology.attached.take());
+    drop(columns.roots.take());
+    [
+        columns.topology.by_start.take(),
+        columns.topology.by_end.take(),
+    ]
 }
-
-impl<I: Instruments, L: RowLookupServicePort + 'static> FileTreeFactory<I, L> {
-    /// Retain the kit for every tree created by this factory.
-    #[must_use = "supply the factory to the workers that create file trees"]
-    pub const fn new(instruments: I, indexes: L) -> Self {
-        Self {
-            instruments,
-            indexes,
-        }
-    }
-}
-
-impl<I: Instruments, L: RowLookupServicePort + 'static> FileTrees for FileTreeFactory<I, L> {
-    type Instruments = I;
-    type Lookup = L;
-
-    fn empty(&self) -> FileTree<I, L> {
-        let instruments = self.instruments.clone();
-        FileTree {
-            columns: FileColumns::default(),
-            indexes: self.indexes.clone(),
-            builder: std::sync::Mutex::new(self.indexes.clone()),
-            instruments,
-        }
-    }
-}
-
 /// Convert a stored element position to its column index.
-pub(crate) fn slot(id: Position) -> StorageIndex {
+fn slot(id: Position) -> StorageIndex {
     usize::try_from(u32::from(id)).unwrap_or(usize::MAX)
 }
 
 /// Saturating grammar position assigned to an element slot.
-pub(crate) fn position(index: StorageIndex) -> Position {
+fn position(index: StorageIndex) -> Position {
     Position::from(u32::try_from(index).unwrap_or(u32::MAX))
 }
 
 /// Borrow the source-order children of one element directly from tree columns.
-pub(crate) fn children_of_columns(columns: &FileColumns, at: Position) -> &[Position] {
+fn children_of_columns(columns: &FileColumns, at: Position) -> &[Position] {
     columns
         .topology
         .child_range
@@ -89,7 +44,7 @@ pub(crate) fn children_of_columns(columns: &FileColumns, at: Position) -> &[Posi
 }
 
 /// Borrow the original source byte span of one element directly from tree columns.
-pub(crate) fn span_of_columns(columns: &FileColumns, at: Position) -> ByteSpan {
+fn span_of_columns(columns: &FileColumns, at: Position) -> ByteSpan {
     columns
         .topology
         .span
@@ -101,55 +56,53 @@ pub(crate) fn span_of_columns(columns: &FileColumns, at: Position) -> ByteSpan {
         })
 }
 
-/// Decode a little-endian zero-based position of an element among its parent’s children.
-#[must_use = "use the decoded value to address its tree entry"]
-pub const fn child_ordinal_from_le_bytes(value: EncodedOrdinal) -> ChildOrdinal {
-    wrap_child_ordinal(u32::from_le_bytes(value))
-}
+impl<I: Instruments, L, N, T, P> TreeReadService<I, L, N, T, P> {
+    /// Bind index storage to this tree and initialize empty staging buffers.
+    pub(super) fn new(instruments: I, indexes: L, numbering: N, text: T, publication: P) -> Self
+    where
+        L: RowLookupServicePort,
+    {
+        Self {
+            columns: FileColumns::default(),
+            instruments,
+            publication,
+            numbering,
+            text,
+            builder: std::sync::Mutex::new(indexes.clone()),
+            indexes,
+            staging: Staging {
+                kinds: Count::default(),
+                open: Vec::new(),
+                written: Vec::new(),
+                pending: Vec::new(),
+                segment: Segment::File,
+                segment_start: Position::from(0),
+                cursor: Offset::from(0),
+                state: Completion::Open,
+                logical: String::new(),
+                mode: Structure::Plain,
+            },
+        }
+    }
 
-/// Decode a little-endian grammar code naming the field an element fills.
-#[must_use = "use the decoded value to address its tree entry"]
-pub const fn field_code_from_le_bytes(value: EncodedField) -> FieldCode {
-    wrap_field_code(u16::from_le_bytes(value))
-}
-
-/// Decode a little-endian numeric grammar kind of a node or token.
-#[must_use = "use the decoded value to address its tree entry"]
-pub const fn kind_bits_from_le_bytes(value: EncodedKind) -> KindBits {
-    wrap_kind_bits(u16::from_le_bytes(value))
-}
-
-/// Decode a little-endian parser vocabulary code for a scalar node property.
-#[must_use = "use the decoded value to address its tree entry"]
-pub const fn property_id_from_le_bytes(value: EncodedProperty) -> PropertyId {
-    wrap_property_id(u16::from_le_bytes(value))
-}
-
-use super::constants::{EMPTY_CODE, NO_FIELD};
-use super::interface::{FileTrees, TreeRead};
-use ryo_table::table::types::{ByteSpan, Count, Offset, Position};
-
-/// Decode a parser report's static UTF-8 identifier.
-///
-/// # Panics
-///
-/// Invalid UTF-8 cannot identify a diagnostic.
-#[must_use = "the code identifies a parser diagnostic"]
-pub const fn diagnostic_code_literal<const N: usize>(
-    bytes: &'static EncodedCode<N>,
-) -> DiagnosticCode {
-    let decoded = str::from_utf8(bytes);
-    assert!(decoded.is_ok(), "diagnostic codes must be UTF-8");
-    let code = match decoded {
-        Ok(text) => text,
-        Err(_) => EMPTY_CODE,
-    };
-    wrap_diagnostic_code(code)
-}
-
-impl<I, L> FileTree<I, L> {
+    /// Recycle released posting buffers without locking an ordinary warm probe.
+    fn recycle(&self, stale: [Option<ColumnIndex>; 2])
+    where
+        L: RowLookupServicePort,
+    {
+        if stale.iter().all(Option::is_none) {
+            return;
+        }
+        let mut builder = self
+            .builder
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for index in stale.into_iter().flatten() {
+            let _retained = builder.give_back(index);
+        }
+    }
     /// Build a previously unrequested offset index, reusing this tree's spare capacity.
-    fn offset_index(&self, offset: impl Fn(&ByteSpan) -> Offset) -> ColumnIndex
+    fn offset_index(&self, side: Boundary) -> ColumnIndex
     where
         I: Instruments,
         L: RowLookupServicePort,
@@ -160,12 +113,12 @@ impl<I, L> FileTree<I, L> {
                 .builder
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            builder.build(
-                topology
-                    .span
-                    .iter()
-                    .map(|span| IndexKey::from(u64::from(u32::from(offset(span))))),
-            )
+            builder.build(topology.span.iter().map(|span| {
+                IndexKey::from(u64::from(u32::from(match side {
+                    Boundary::Start => span.start,
+                    Boundary::End => span.end,
+                })))
+            }))
         };
         self.instruments
             .measure(FileTreePoint::OffsetIndex.into(), build)
@@ -188,7 +141,7 @@ impl<I, L> FileTree<I, L> {
     }
 }
 /// The parser records inferred positions in ascending order.
-pub(crate) fn implied(positions: &super::schema::ImpliedPositions, at: Position) -> Implied {
+fn implied(positions: &super::schema::ImpliedPositions, at: Position) -> Implied {
     if positions.latest.is_some_and(|latest| {
         at == latest || (at < latest && positions.previous.binary_search(&at).is_ok())
     }) {
@@ -198,7 +151,111 @@ pub(crate) fn implied(positions: &super::schema::ImpliedPositions, at: Position)
     }
 }
 
-impl<I: Instruments, L: RowLookupServicePort> TreeRead for FileTree<I, L> {
+impl<
+    I: Instruments,
+    L: RowLookupServicePort + 'static,
+    N: NumberingServicePort,
+    T: TreeTextServicePort,
+    P: crate::tree_write::interface::TreeWriteServicePort,
+> TreeReadServicePort for TreeReadService<I, L, N, T, P>
+{
+    fn clear(&mut self) {
+        let oversized_tree = self.columns.kind.capacity() > SOFT_CAP_ELEMENTS;
+        let stale = clear_probes(&mut self.columns);
+        self.recycle(stale);
+        self.numbering.reset(&mut self.columns);
+        let columns = &mut self.columns;
+        if oversized_tree {
+            *self
+                .builder
+                .get_mut()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = self.indexes.clone();
+        }
+        self.numbering.trim(&mut self.staging, columns);
+    }
+    fn writer(&mut self, kinds: Count) -> &mut Self {
+        let stale = clear_probes(&mut self.columns);
+        self.recycle(stale);
+        self.numbering.reset(&mut self.columns);
+        let decoded = &mut self.columns.decoded;
+        // Reuse last file's actual text record storage during this parse.
+        if decoded.ready.capacity() > decoded.pending.capacity() {
+            std::mem::swap(&mut decoded.ready, &mut decoded.pending);
+        }
+        self.staging.kinds = kinds;
+        self.staging.open.clear();
+        self.staging.written.clear();
+        self.staging.pending.clear();
+        self.staging.segment = Segment::File;
+        self.staging.segment_start = Position::from(0);
+        self.staging.cursor = Offset::from(0);
+        self.staging.state = Completion::Open;
+        self.staging.logical.clear();
+        self.staging.mode = Structure::Plain;
+        self
+    }
+    fn structured_writer(&mut self, kinds: Count, sets: &[KindSet]) -> &mut Self {
+        let writer_state = self.writer(kinds);
+        writer_state.staging.mode = Structure::Structured;
+        let columns = &mut writer_state.columns;
+        columns.enclosing_sets.extend_from_slice(sets);
+        if columns.topology.enclosing.len() < sets.len() {
+            columns.topology.enclosing.resize_with(sets.len(), Vec::new);
+        }
+        writer_state
+    }
+
+    fn finished(&mut self) -> &Self {
+        if self.staging.state == Completion::Open {
+            let _published = self.numbering.publish(&mut self.staging, &mut self.columns);
+            self.publication
+                .present(&mut self.columns, self.staging.kinds);
+            self.staging.state = Completion::Finished;
+        }
+        self
+    }
+    fn take_fields(&mut self) -> Vec<FieldCode> {
+        if self.staging.state == Completion::Finished {
+            return Vec::new();
+        }
+        let _published = self.numbering.publish(&mut self.staging, &mut self.columns);
+        let fields = std::mem::take(&mut self.columns.field);
+        self.columns
+            .topology
+            .by_field
+            .iter_mut()
+            .for_each(Vec::clear);
+        fields
+    }
+    fn publish_fields(&mut self, fields: Vec<FieldCode>) {
+        if self.staging.state == Completion::Finished {
+            return;
+        }
+        assert_eq!(
+            fields.len(),
+            self.columns.kind.len(),
+            "one field per element"
+        );
+        let stale = clear_probes(&mut self.columns);
+        self.recycle(stale);
+        for (index, field) in fields.iter().copied().enumerate() {
+            list(
+                &mut self.columns.topology.by_field,
+                usize::from(u16::from(field)),
+                position(index),
+            );
+        }
+        self.columns.field = fields;
+    }
+    fn kinds(&self) -> impl Iterator<Item = KindBits> + '_ {
+        self.numbering.kinds(&self.columns.present)
+    }
+    fn presence_of(&self, kind: KindBits) -> Presence {
+        self.numbering.presence_of(&self.columns.present, kind)
+    }
+    fn intersects(&self, clause: &KindsPresent) -> Presence {
+        self.numbering.intersects(&self.columns.present, clause)
+    }
     fn kind_codes(&self) -> &[KindBits] {
         &self.columns.kind
     }
@@ -229,7 +286,7 @@ impl<I: Instruments, L: RowLookupServicePort> TreeRead for FileTree<I, L> {
             .field
             .get(slot(at))
             .copied()
-            .unwrap_or(NO_FIELD)
+            .unwrap_or(FieldCode::NO_FIELD)
     }
     fn ordinal_of(&self, at: Position) -> ChildOrdinal {
         self.columns
@@ -338,7 +395,7 @@ impl<I: Instruments, L: RowLookupServicePort> TreeRead for FileTree<I, L> {
             .columns
             .topology
             .by_start
-            .get_or_init(|| self.offset_index(|span| span.start));
+            .get_or_init(|| self.offset_index(Boundary::Start));
         self.positions_at(index, at)
     }
     fn ending_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_ {
@@ -346,7 +403,7 @@ impl<I: Instruments, L: RowLookupServicePort> TreeRead for FileTree<I, L> {
             .columns
             .topology
             .by_end
-            .get_or_init(|| self.offset_index(|span| span.end));
+            .get_or_init(|| self.offset_index(Boundary::End));
         self.positions_at(index, at)
     }
     fn kinds_present(&self) -> &KindsPresent {
@@ -367,76 +424,8 @@ impl<I: Instruments, L: RowLookupServicePort> TreeRead for FileTree<I, L> {
     }
 }
 
-/// Enumerate the grammar kinds present in ascending code order.
-///
-/// ```
-/// let present = [7.into(),1.into(),7.into()].into_iter().collect();
-/// assert!(ryo_tree::tree_read::service::kinds(&present).eq([1.into(),7.into()]));
-/// ```
-pub fn kinds(set: &KindsPresent) -> impl Iterator<Item = KindBits> + '_ {
-    set.0.iter().enumerate().flat_map(|(word, mask)| {
-        let mut value = u64::from(*mask);
-        std::iter::from_fn(move || {
-            if value == 0 {
-                return None;
-            }
-            let bit = value.trailing_zeros();
-            value &= value - 1;
-            let Ok(index) = usize::try_from(bit) else {
-                return None;
-            };
-            let raw = word.checked_mul(64)?.checked_add(index)?;
-            match u16::try_from(raw) {
-                Ok(code) => Some(KindBits::from(code)),
-                Err(_) => None,
-            }
-        })
-    })
-}
-
-/// Test one grammar vocabulary bit.
-#[must_use = "the result identifies whether a grammar kind occurs in this file"]
-///
-/// ```
-/// let set = [329.into()].into_iter().collect();
-/// assert_eq!(ryo_tree::tree_read::service::presence_of(&set,329.into()),ryo_tree::Presence::Present);
-/// ```
-pub fn presence_of(set: &KindsPresent, kind: KindBits) -> Presence {
-    let code = usize::from(u16::from(kind));
-    if set
-        .0
-        .get(code / 64)
-        .is_some_and(|mask| u64::from(*mask) & (1 << (code % 64)) != 0)
-    {
-        Presence::Present
-    } else {
-        Presence::Absent
-    }
-}
-
-/// Stop after the first word that both sets contain.
-#[must_use = "a present intersection identifies a matching clause candidate"]
-///
-/// ```
-/// let file = [3.into(),9.into()].into_iter().collect();
-/// let clause = [9.into()].into_iter().collect();
-/// assert_eq!(ryo_tree::tree_read::service::intersects(&file,&clause),ryo_tree::Presence::Present);
-/// ```
-pub fn intersects(file: &KindsPresent, clause: &KindsPresent) -> Presence {
-    if file
-        .0
-        .iter()
-        .zip(&clause.0)
-        .any(|(file_word, clause_word)| u64::from(*file_word) & u64::from(*clause_word) != 0)
-    {
-        Presence::Present
-    } else {
-        Presence::Absent
-    }
-}
-
-impl<I, L> std::fmt::Debug for FileTree<I, L> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<I, L, N, T, P> fmt::Debug for TreeReadService<I, L, N, T, P> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let columns = &self.columns;
         f.debug_tuple(std::any::type_name::<Self>())
             .field(&columns.kind.len())
@@ -445,28 +434,6 @@ impl<I, L> std::fmt::Debug for FileTree<I, L> {
     }
 }
 
-impl FromIterator<KindBits> for KindsPresent {
-    fn from_iter<I>(iter: I) -> Self
-    where
-        I: IntoIterator<Item = KindBits>,
-    {
-        let mut set = Self::default();
-        let words = &mut set.0;
-        for kind in iter {
-            let code = usize::from(u16::from(kind));
-            let word = code / 64;
-            if words.len() <= word {
-                words.resize(word + 1, MaskWord::default());
-            }
-            if let Some(mask) = words.get_mut(word) {
-                *mask = MaskWord::from(u64::from(*mask) | (1 << (code % 64)));
-            }
-        }
-        set
-    }
-}
-
-use super::types::FileTreePoint;
 impl From<FileTreePoint> for instrumentation::PointName {
     fn from(value: FileTreePoint) -> Self {
         use instrumentation::point_literal;
@@ -476,5 +443,329 @@ impl From<FileTreePoint> for instrumentation::PointName {
             FileTreePoint::Property => const { point_literal(super::constants::PROPERTY) },
             FileTreePoint::Present => const { point_literal(super::constants::PRESENT) },
         }
+    }
+}
+
+use super::constants::{SOFT_CAP_ELEMENTS, UNSPECIFIED};
+use super::interface::TreeReadServicePort;
+use super::schema::{Spelling, TextRecord};
+use super::types::{
+    AttachedRoot, ChildOrdinal, Completion, Diagnostic, DiagnosticMetadata, DiagnosticPhase,
+    ElementForm, EmbeddedRoot, EmbeddedSpan, EmbeddedText, FieldCode, FileColumns, FileTreePoint,
+    Implied, KindBits, KindSet, KindsPresent, Presence, PropertyId, PropertyKey, PropertyText,
+    ReportRecord, Segment, Staging, Structure, SyntaxAcceptance, TokenText, TreeImpact,
+};
+use crate::numbering::interface::NumberingServicePort;
+use crate::tree_events::interface::TreeEventsServicePort;
+use crate::tree_reports::interface::TreeReportsServicePort;
+use crate::tree_text::interface::TreeTextServicePort;
+use ryo_table::table::types::{ByteSpan, Count, NameText, Offset, Position};
+use std::fmt::{self, Write as _};
+
+/// One lazy lookup boundary.
+#[derive(Clone, Copy)]
+enum Boundary {
+    /// First byte.
+    Start,
+    /// Exclusive upper bound.
+    End,
+}
+/// A reusable, measured tree shared by its read and write projections.
+pub(super) struct TreeReadService<I, L, N, T, P> {
+    /// Reusable storage and derived indexes for one file.
+    columns: FileColumns,
+    /// Worker kit shared with the offset index builder.
+    instruments: I,
+    /// Worker numbering and posting publication.
+    numbering: N,
+    /// Publish the completed grammar summary.
+    publication: P,
+    /// Worker text observations.
+    text: T,
+    /// The index service chosen when the worker is composed.
+    indexes: L,
+    /// Shared posting buffers for both lazily built offset indexes.
+    builder: std::sync::Mutex<L>,
+    /// Parser state retained while lending the tree to a writer.
+    staging: Staging,
+}
+
+impl<
+    I: Instruments,
+    L,
+    N,
+    T: TreeTextServicePort,
+    P: crate::tree_write::interface::TreeWriteServicePort,
+> TreeReportsServicePort for TreeReadService<I, L, N, T, P>
+{
+    fn decoded_of(&self, at: Position) -> TokenText<'_> {
+        let columns = &self.columns;
+        let records = &columns.decoded.ready;
+        let Ok(index) = records.binary_search_by_key(&at, |entry| entry.key) else {
+            return TokenText::AsWritten;
+        };
+        records
+            .get(index)
+            .and_then(|entry| columns.texts.get(entry.text.clone()))
+            .map_or(TokenText::AsWritten, |text| {
+                TokenText::Decoded(NameText::from(text))
+            })
+    }
+    fn property_of(&self, at: Position, property: PropertyId) -> PropertyText<'_> {
+        self.text.property_of(&self.columns, at, property)
+    }
+    fn diagnostics(&self) -> impl Iterator<Item = Diagnostic<'_>> + '_ {
+        let columns = &self.columns;
+        columns.diagnostics.iter().map(|entry| Diagnostic {
+            start: entry.key.span.start,
+            end: entry.key.span.end,
+            metadata: entry.key.metadata,
+            message: NameText::from(columns.texts.get(entry.text.clone()).unwrap_or_default()),
+        })
+    }
+    fn embedded_segments(&self) -> impl Iterator<Item = EmbeddedSpan> + '_ {
+        self.columns.segments.iter().map(|segment| EmbeddedSpan {
+            host: segment.host,
+            root: segment.root,
+            end: segment.end,
+        })
+    }
+    fn acceptance_of(&self) -> SyntaxAcceptance {
+        self.columns.acceptance
+    }
+    fn syntax_error_count(&self) -> Count {
+        Count::from(self.columns.diagnostics.len())
+    }
+}
+
+/// Offset in a posting list.
+type Bucket = usize;
+/// Append an element to a grammar posting list, extending the vocabulary if necessary.
+fn list(buckets: &mut Vec<Vec<Position>>, code: Bucket, id: Position) {
+    if buckets.len() <= code {
+        buckets.resize_with(code + 1, Vec::new);
+    }
+    if let Some(bucket) = buckets.get_mut(code) {
+        bucket.push(id);
+    }
+}
+
+/// Owned buffer for one file’s decoded text.
+type TextArena = String;
+/// Byte offset within the arena.
+type ByteIndex = usize;
+
+/// Append one spelling to the file text arena and return its byte range.
+fn append_text(arena: &mut TextArena, text: Spelling<'_>) -> std::ops::Range<ByteIndex> {
+    let start = arena.len();
+    arena.push_str(text);
+    start..arena.len()
+}
+
+impl<
+    I: Instruments,
+    L: RowLookupServicePort + 'static,
+    N: NumberingServicePort,
+    T: TreeTextServicePort,
+    P: crate::tree_write::interface::TreeWriteServicePort,
+> TreeEventsServicePort for TreeReadService<I, L, N, T, P>
+{
+    fn enter_node(&mut self, kind: KindBits, field: FieldCode, start: Offset) {
+        if self.staging.state == Completion::Finished {
+            let stale = clear_probes(&mut self.columns);
+            self.recycle(stale);
+            self.staging.state = Completion::Open;
+        }
+        self.numbering
+            .attach(&mut self.staging, &mut self.columns, kind, field, start);
+    }
+    fn enter_implied_node(&mut self, kind: KindBits, field: FieldCode) {
+        let id = position(self.columns.kind.len());
+        let cursor = self.staging.cursor;
+        if self.staging.state == Completion::Finished {
+            let stale = clear_probes(&mut self.columns);
+            self.recycle(stale);
+            self.staging.state = Completion::Open;
+        }
+        self.numbering
+            .attach(&mut self.staging, &mut self.columns, kind, field, cursor);
+        let implied = &mut self.columns.topology.implied;
+        if let Some(previous) = implied.latest.replace(id) {
+            implied.previous.push(previous);
+        }
+    }
+    fn enter_unlocated_node(&mut self, kind: KindBits, field: FieldCode) {
+        self.enter_implied_node(kind, field);
+        if let Some(span) = self.columns.topology.span.last_mut() {
+            *span = ByteSpan::NO_SPAN;
+        }
+    }
+    fn leave_node(&mut self, end: Offset) {
+        if self.staging.state == Completion::Finished {
+            let stale = clear_probes(&mut self.columns);
+            self.recycle(stale);
+            self.staging.state = Completion::Open;
+        }
+        self.numbering
+            .close(&mut self.staging, &mut self.columns, end);
+    }
+    fn token(&mut self, kind: KindBits, field: FieldCode, start: Offset, end: Offset) {
+        let pending = self.numbering.stage(
+            &mut self.staging,
+            &mut self.columns,
+            kind,
+            field,
+            start,
+            end,
+        );
+        if let Segment::Embedded(..) = self.staging.segment
+            && let crate::numbering::types::StagedToken::Pending(key) = pending
+        {
+            let from = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
+            let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
+            if from <= to && to <= self.staging.logical.len() {
+                // The historical byte reader records an empty spelling for an
+                // existing range that splits a character. An absent range has no record.
+                let text = self.staging.logical.get(from..to).unwrap_or_default();
+                let columns = &mut self.columns;
+                let text = append_text(&mut columns.texts, text);
+                columns.decoded.pending.push(TextRecord { key, text });
+            }
+        }
+    }
+    fn decoded_token(
+        &mut self,
+        kind: KindBits,
+        field: FieldCode,
+        start: Offset,
+        end: Offset,
+        text: NameText<'_>,
+    ) {
+        if let crate::numbering::types::StagedToken::Pending(key) = self.numbering.stage(
+            &mut self.staging,
+            &mut self.columns,
+            kind,
+            field,
+            start,
+            end,
+        ) {
+            let columns = &mut self.columns;
+            let text = append_text(&mut columns.texts, <&str>::from(text));
+            columns.decoded.pending.push(TextRecord { key, text });
+        }
+    }
+    fn node_property(&mut self, property: PropertyId, text: NameText<'_>) {
+        let wrote = self.node_property_fmt(property, format_args!("{}", <&str>::from(text)));
+        debug_assert!(wrote.is_ok(), "appending literal parser text cannot fail");
+    }
+    fn node_property_fmt(&mut self, property: PropertyId, text: fmt::Arguments<'_>) -> fmt::Result {
+        let Some(node) = self.staging.open.last() else {
+            return Ok(());
+        };
+        let element = node.position;
+        let columns = &mut self.columns;
+        let checkpoint = columns.texts.len();
+        if let Err(error) = columns.texts.write_fmt(text) {
+            columns.texts.truncate(checkpoint);
+            return Err(error);
+        }
+        let key = PropertyKey { element, property };
+        let record = TextRecord {
+            key,
+            text: checkpoint..columns.texts.len(),
+        };
+        match columns
+            .properties
+            .binary_search_by_key(&key, |existing| existing.key)
+        {
+            Ok(idx) => {
+                if let Some(existing) = columns.properties.get_mut(idx) {
+                    *existing = record;
+                }
+            }
+            Err(idx) => columns.properties.insert(idx, record),
+        }
+        Ok(())
+    }
+    fn diagnose(&mut self, start: Offset, end: Offset, message: NameText<'_>) {
+        self.diagnose_with_metadata(
+            start,
+            end,
+            message,
+            DiagnosticMetadata {
+                phase: DiagnosticPhase::Parse,
+                impact: TreeImpact::Incomplete,
+                code: UNSPECIFIED,
+            },
+        );
+    }
+    fn diagnose_with_metadata(
+        &mut self,
+        start: Offset,
+        end: Offset,
+        message: NameText<'_>,
+        metadata: DiagnosticMetadata,
+    ) {
+        let columns = &mut self.columns;
+        let text = append_text(&mut columns.texts, <&str>::from(message));
+        columns.diagnostics.push(TextRecord {
+            key: ReportRecord {
+                span: ByteSpan { start, end },
+                metadata,
+            },
+            text,
+        });
+    }
+    fn set_syntax_acceptance(&mut self, acceptance: SyntaxAcceptance) {
+        self.columns.acceptance = acceptance;
+    }
+    fn embed(&mut self, host: Position, text: EmbeddedText<'_>) -> EmbeddedRoot {
+        debug_assert!(
+            self.staging.open.is_empty(),
+            "an embedded segment starts after its host closes"
+        );
+        let root = position(self.columns.kind.len());
+        self.staging.segment = Segment::Embedded(host, text.mapping);
+        self.staging.segment_start = root;
+        self.staging.logical.clear();
+        self.staging.logical.push_str(<&str>::from(text.text));
+        EmbeddedRoot(root)
+    }
+}
+
+impl FieldCode {
+    /// A field absent from the grammar.
+    pub const NO_FIELD: Self = Self(0);
+}
+impl super::types::Flags {
+    /// A written token.
+    pub const TOKEN: Self = Self(1);
+    /// An implied node.
+    pub const IMPLIED: Self = Self(2);
+}
+impl KindBits {
+    /// Initial parser vocabulary budget.
+    pub const KIND_LIMIT: Count = Count(1024);
+}
+impl fmt::Debug for FileColumns {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple(std::any::type_name::<Self>())
+            .field(&self.kind.len())
+            .finish()
+    }
+}
+
+impl fmt::Debug for Staging {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple(std::any::type_name::<Self>())
+            .field(&self.open.len())
+            .field(&self.pending.len())
+            .finish()
+    }
+}
+
+impl<I, L, N, T, P> AsRef<FileColumns> for TreeReadService<I, L, N, T, P> {
+    fn as_ref(&self) -> &FileColumns {
+        &self.columns
     }
 }
