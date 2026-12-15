@@ -1,5 +1,5 @@
 //! Literal predicate binding for plans that examine many words.
-use crate::compare::types::{BoundComparison, Function, LiteralText};
+use crate::compare::types::{BoundComparison, Function, LiteralText, PredicateOutcome};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::lookup::types::TextBytes;
 /// Compile the constant operand once for repeated tests.
@@ -48,4 +48,7 @@ pub trait CompareServicePort {
     /// # Errors
     /// Returns a binding fault if the comparison cannot be prepared.
     fn bind_globs(&self, patterns: &[LiteralText]) -> Result<BoundComparison, OperatorFault>;
+    /// Evaluate a compiled comparison without binding the pattern again.
+    #[must_use = "the verdict determines whether the row is retained"]
+    fn holds(&self, comparison: &BoundComparison, text: TextBytes<'_>) -> PredicateOutcome;
 }

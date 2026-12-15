@@ -18,6 +18,7 @@ use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServiceP
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::compare::types::FunctionItems;
+use crate::compare::types::PredicateOutcome;
 use crate::compare::types::Scalar;
 use crate::compare::types::{BoundComparison, Function};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
@@ -282,6 +283,13 @@ impl<Select, Uniqueness, C: CompareServicePort, I, Words, Ops, Fns> ExpressionBi
         right: TextBytes<'_>,
     ) -> Result<BoundComparison, OperatorFault> {
         self.compare.bind(function, right)
+    }
+    fn evaluate_bound(
+        &self,
+        comparison: &BoundComparison,
+        text: TextBytes<'_>,
+    ) -> PredicateOutcome {
+        self.compare.holds(comparison, text)
     }
 }
 

@@ -207,6 +207,9 @@ impl<C: CompareServicePort> CompareServicePort for CountingCompare<C> {
         let _prev = self.glob_calls.fetch_add(1, Ordering::Relaxed);
         self.inner.bind_globs(patterns)
     }
+    fn holds(&self, comparison: &BoundComparison, text: TextBytes<'_>) -> PredicateOutcome {
+        self.inner.holds(comparison, text)
+    }
 }
 
 #[test]

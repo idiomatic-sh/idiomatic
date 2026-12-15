@@ -204,7 +204,7 @@ fn observe_compare(kit: &impl Instruments) {
         .bind(Function::StartsWith, b"d".as_slice().into())
         .unwrap();
     assert_eq!(
-        ops::compare::service::holds(&starts, b"django".as_slice().into()),
+        compare.holds(&starts, b"django".as_slice().into()),
         ops::compare::types::PredicateOutcome::Holds,
         "the bound prefix matches the input"
     );
@@ -552,7 +552,7 @@ fn selected_scalar_implementation_changes_the_predicate_result() {
     let predicate = compare
         .bind(Function::StartsWith, b"z".as_slice().into())
         .unwrap();
-    let evaluate = |word: &[u8]| ops::compare::service::holds(&predicate, word.into());
+    let evaluate = |word: &[u8]| compare.holds(&predicate, word.into());
     assert_eq!(
         evaluate(b"az"),
         ops::compare::types::PredicateOutcome::Holds

@@ -1,5 +1,5 @@
 //! Choose the predicate binder used while interpreting one expression.
-use crate::compare::types::{BoundComparison, Function};
+use crate::compare::types::{BoundComparison, Function, PredicateOutcome};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::lookup::types::TextBytes;
 
@@ -11,4 +11,8 @@ pub(crate) trait ExpressionBindingServicePort {
         function: Function,
         right: TextBytes<'_>,
     ) -> Result<BoundComparison, OperatorFault>;
+    /// Evaluate a compiled comparison without binding the pattern again.
+    #[must_use = "the verdict determines whether the row is retained"]
+    fn evaluate_bound(&self, comparison: &BoundComparison, text: TextBytes<'_>)
+    -> PredicateOutcome;
 }

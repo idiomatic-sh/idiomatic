@@ -9,7 +9,6 @@ use instrumentation::Off;
 use op::match_binding::interface::MatchBindingServicePort;
 use op::scalar_match::interface::ScalarMatchServicePort as _;
 use ryo_operators as op;
-use ryo_operators::compare::service as compare;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
@@ -89,10 +88,9 @@ pub(crate) fn compare_holds(bencher: Bencher<'_, '_>, size: u32) {
     ];
     bencher.bench_local(|| {
         for (text, _) in paths.iter().cycle().zip(0..size) {
-            let _answer = hint::black_box(compare::holds(
-                hint::black_box(&bound),
-                hint::black_box(*text).into(),
-            ));
+            let _answer = hint::black_box(
+                service.holds(hint::black_box(&bound), hint::black_box(*text).into()),
+            );
         }
     });
 }
@@ -170,7 +168,7 @@ impl<C: CompareServicePort + 'static> ReplayCase<RecordingKit, C> for CompareRep
                 let bound = service.bind(Function::StartsWith, right.as_bytes().into())?;
                 Ok((
                     name.clone(),
-                    compare::holds(&bound, left.as_bytes().into()) == PredicateOutcome::Holds,
+                    service.holds(&bound, left.as_bytes().into()) == PredicateOutcome::Holds,
                 ))
             })
             .collect()
@@ -274,7 +272,7 @@ impl<T: ScalarCase, C: CompareServicePort + 'static> ReplayCase<RecordingKit, C>
         Ok(input
             .subjects
             .iter()
-            .map(|value| compare::holds(&bound, value.as_bytes().into()) == PredicateOutcome::Holds)
+            .map(|value| service.holds(&bound, value.as_bytes().into()) == PredicateOutcome::Holds)
             .collect())
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

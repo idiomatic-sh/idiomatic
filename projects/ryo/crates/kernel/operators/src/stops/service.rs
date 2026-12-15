@@ -6,6 +6,7 @@ use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServiceP
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
+use crate::compare::types::PredicateOutcome;
 use crate::compare::types::{BoundComparison, Comparator, Function, Membership, Scalar, SymbolSet};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
@@ -763,5 +764,12 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
         right: TextBytes<'_>,
     ) -> Result<BoundComparison, OperatorFault> {
         self.bind_literal(function, right)
+    }
+    fn evaluate_bound(
+        &self,
+        comparison: &BoundComparison,
+        text: TextBytes<'_>,
+    ) -> PredicateOutcome {
+        crate::compare::service::holds(comparison, text)
     }
 }

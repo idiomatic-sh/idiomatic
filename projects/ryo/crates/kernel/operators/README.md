@@ -41,7 +41,7 @@ impl ScalarSelectionServicePort for UseSuffix {
 let compare = ryo_operators::compare::factory::new(UseSuffix, instrumentation::Off);
 let test = compare.bind(Function::StartsWith, b".rs".as_slice().into()).unwrap();
 assert_eq!(
-    ryo_operators::compare::service::holds(&test, b"lib.rs".as_slice().into()),
+    compare.holds(&test, b"lib.rs".as_slice().into()),
     PredicateOutcome::Holds
 );
 

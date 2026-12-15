@@ -24,7 +24,6 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::scalar_match::interface::ScalarMatchServicePort;
 use instrumentation::Instruments;
-use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::schema::ColumnNumber;
@@ -440,14 +439,18 @@ impl<
                 let Some(pages) = bank.matchers.get_mut(slot.0) else {
                     return ScalarCell::from(self.matched(value.0, value.1, test));
                 };
+                let evaluate = || {
+                    self.binder
+                        .evaluate_bound(test, TextBytes::from(&dictionary[id]))
+                };
                 let lookup = if raw_id < base_count {
                     let offset = SymbolOffset(usize::try_from(raw_id).unwrap_or(usize::MAX));
-                    lookup_slab(&mut pages.base, offset, test, dictionary, id)
+                    lookup_slab(&mut pages.base, offset, evaluate)
                 } else {
                     let was_clean = pages.local.slots.is_empty() && pages.last_file.is_none();
                     let offset =
                         SymbolOffset(usize::try_from(raw_id - base_count).unwrap_or(usize::MAX));
-                    let result = lookup_slab(&mut pages.local, offset, test, dictionary, id);
+                    let result = lookup_slab(&mut pages.local, offset, evaluate);
                     if was_clean {
                         bank.dirty_local.push(slot);
                     }
@@ -470,7 +473,7 @@ impl<
                     return ScalarCell::from(prev.outcome == PredicateOutcome::Holds);
                 }
                 let was_clean = pages.local.slots.is_empty() && pages.last_file.is_none();
-                let outcome = compare::holds(test, self.words.path(value.1));
+                let outcome = self.binder.evaluate_bound(test, self.words.path(value.1));
                 pages.last_file = Some(FileVerdict {
                     file: value.1,
                     outcome,
@@ -530,7 +533,9 @@ impl<
                 return Some(ScalarCell::from(prev.outcome == PredicateOutcome::Holds));
             }
             let was_clean = cached.last_file.is_none();
-            let outcome = compare::holds(&cached.compiled, self.words.path(left.1));
+            let outcome = self
+                .binder
+                .evaluate_bound(&cached.compiled, self.words.path(left.1));
             cached.last_file = Some(FileVerdict {
                 file: left.1,
                 outcome,
@@ -629,11 +634,8 @@ struct LookupVerdict {
 fn lookup_slab(
     slab: &mut PageSlab,
     id: SymbolOffset,
-    predicate: &BoundComparison,
-    dictionary: &Dictionary,
-    symbol: TextId,
+    test: impl FnOnce() -> PredicateOutcome,
 ) -> LookupVerdict {
-    let test = || compare::holds(predicate, TextBytes::from(&dictionary[symbol]));
     let page = id.0 / 512;
     let word = (id.0 % 512) / 64;
     let bit = 1_u64 << (id.0 % 64);
@@ -762,7 +764,8 @@ impl<
                 {
                     return PredicateOutcome::Fails;
                 }
-                compare::holds(test, self.spelling(value).0.as_ref().into())
+                self.binder
+                    .evaluate_bound(test, self.spelling(value).0.as_ref().into())
             },
         )
     }

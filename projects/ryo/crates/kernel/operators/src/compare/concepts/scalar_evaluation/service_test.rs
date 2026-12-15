@@ -267,6 +267,34 @@ impl ExpressionBindingServicePort for RejectPrefix {
         self.0.set(self.0.get() + 1);
         Err(WrongBinding)
     }
+    fn evaluate_bound(
+        &self,
+        comparison: &BoundComparison,
+        text: TextBytes<'_>,
+    ) -> PredicateOutcome {
+        crate::compare::service::holds(comparison, text)
+    }
+}
+
+/// Bind normally but give a deliberately different answer for every subject.
+struct RejectVerdict<'a, B>(&'a B);
+
+impl<B: ExpressionBindingServicePort> ExpressionBindingServicePort for RejectVerdict<'_, B> {
+    fn bind_expression(
+        &self,
+        function: Function,
+        right: TextBytes<'_>,
+    ) -> Result<BoundComparison, OperatorFault> {
+        self.0.bind_expression(function, right)
+    }
+
+    fn evaluate_bound(
+        &self,
+        _comparison: &BoundComparison,
+        _text: TextBytes<'_>,
+    ) -> PredicateOutcome {
+        PredicateOutcome::Fails
+    }
 }
 
 #[test]
@@ -305,6 +333,16 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
         );
     }
     assert_eq!(binder.0.get(), 2);
+    {
+        let overridden = RejectVerdict(&worker);
+        let mut rejecting = super::factory::new(&Off, &items, &overridden, &mut words);
+        let no = ScalarCell(CellKind::Flag, 0_u64.into());
+        assert_eq!(
+            rejecting.evaluate_row(&predicate, columns, &[], &mut answers),
+            Ok(no)
+        );
+        assert_eq!(rejecting.evaluate_file(&predicate, 1_u64.into()), Ok(no));
+    }
     let mut accepting = super::factory::new(&Off, &items, &worker, &mut words);
     assert_eq!(
         accepting.evaluate_row(&predicate, columns, &[], &mut answers),

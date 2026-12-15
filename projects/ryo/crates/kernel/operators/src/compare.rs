@@ -5,7 +5,7 @@ pub(crate) mod constants;
 pub mod factory;
 pub mod interface;
 pub(crate) mod schema;
-pub mod service;
+pub(crate) mod service;
 #[cfg(test)]
 pub(crate) mod service_test;
 pub mod types;

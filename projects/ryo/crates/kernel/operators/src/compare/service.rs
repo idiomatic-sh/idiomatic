@@ -243,11 +243,14 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareServicePort
                 self.prepare_predicate(item, PredicateInput::Alternatives(patterns))
             })
     }
+    fn holds(&self, comparison: &BoundComparison, text: TextBytes<'_>) -> PredicateOutcome {
+        holds(comparison, text)
+    }
 }
 
 /// Compare one subject to the pre-bound literal without recompiling a pattern.
 #[must_use = "the verdict determines whether the row is retained"]
-pub fn holds(comparison: &BoundComparison, text: TextBytes<'_>) -> PredicateOutcome {
+pub(crate) fn holds(comparison: &BoundComparison, text: TextBytes<'_>) -> PredicateOutcome {
     let bytes = <&[u8]>::from(text);
     let answer = match comparison.as_ref() {
         BoundPredicate::Prefix(right) => bytes.starts_with(&right.0),
@@ -583,5 +586,12 @@ impl<C: CompareServicePort> ExpressionBindingServicePort for C {
         right: TextBytes<'_>,
     ) -> Result<BoundComparison, OperatorFault> {
         self.bind(function, right)
+    }
+    fn evaluate_bound(
+        &self,
+        comparison: &BoundComparison,
+        text: TextBytes<'_>,
+    ) -> PredicateOutcome {
+        self.holds(comparison, text)
     }
 }

@@ -3,7 +3,6 @@ use crate::builder::Context;
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::compare::service as compare;
 use ryo_operators::match_binding::interface::MatchBindingServicePort as _;
 use ryo_operators::scalar_match::interface::ScalarMatchServicePort as _;
 use ryo_operators::{
@@ -43,7 +42,7 @@ fn compiled_and_interpreted_alternatives_reuse_the_worker_program() {
     );
     let workload = || {
         [b"src/file.rs".as_slice(), b"case3", b"case4"]
-            .map(|path| compare::holds(hint::black_box(&program), hint::black_box(path).into()))
+            .map(|path| compare.holds(hint::black_box(&program), hint::black_box(path).into()))
     };
     let expected = [
         PredicateOutcome::Holds,
