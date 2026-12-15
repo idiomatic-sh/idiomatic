@@ -7,12 +7,12 @@ use crate::test_streams::{column, literal};
 use crate::test_tables::{PORTS, PortCall, TestTable};
 use crate::test_worker::Inputs;
 use crate::{
-    PrepareService, cases, compare::types::Function, compare::types::FunctionCall,
-    compare::types::PlanExpression, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorCall, operator_catalog::types::UnionArguments,
-    prepare::interface::Prepare as _, prepare::types::LogicalNode, prepare::types::PlanInput,
-    prepare::types::PlanInputList, prepare::types::StepScope, run::interface::Resources as _,
-    run::types::NodeTable, test_streams, test_worker,
+    cases, compare::types::Function, compare::types::FunctionCall, compare::types::PlanExpression,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::UnionArguments, prepare::interface::PrepareServicePort as _,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::StepScope, run::interface::Resources as _, run::types::NodeTable, test_streams,
+    test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -139,7 +139,7 @@ fn authored_rule_ordinals_reach_only_their_roots() {
     for ordinal in [4_u32, 5, u32::MAX] {
         preparing::emit(&mut authored, ordinal.into(), root, 0.into());
     }
-    let plan = PrepareService::new(
+    let plan = crate::prepare::factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

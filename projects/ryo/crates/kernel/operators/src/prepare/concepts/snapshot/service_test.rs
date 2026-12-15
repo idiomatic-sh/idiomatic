@@ -29,7 +29,7 @@ use crate::prepare::concepts::prefix_snapshot::types::{
     SnapshotWord, SyntaxPrefixSnapshot, TreePatternSnapshot, UnionBranchSnapshot,
 };
 use crate::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, step_snapshot};
-use crate::prepare::interface::Prepare as _;
+use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::service as prepare;
 use crate::prepare::service::PrepareService;
 use crate::prepare::types::{

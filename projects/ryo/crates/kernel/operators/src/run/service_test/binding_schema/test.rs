@@ -4,13 +4,14 @@ use crate::prepare::service;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::test_tables::TestTable;
 use crate::{
-    PrepareService, cases, compare::types::Comparator, compare::types::ExpressionColumn,
+    cases, compare::types::Comparator, compare::types::ExpressionColumn,
     compare::types::ExpressionPair, compare::types::Function, compare::types::FunctionCall,
     compare::types::PlanExpression, compare::types::RowComparison, compare::types::SourceAlias,
     operands::types::RowCondition, operator_catalog::errors::InvalidPatternFault,
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
-    prepare::interface::Prepare as _, prepare::types::LogicalNode, prepare::types::PlanInputList,
-    prepare::types::StepScope, run::types::NodeTable, test_dispatch, test_streams, test_worker,
+    prepare::interface::PrepareServicePort as _, prepare::types::LogicalNode,
+    prepare::types::PlanInputList, prepare::types::StepScope, run::types::NodeTable, test_dispatch,
+    test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -153,7 +154,7 @@ fn first_invalid_operand_owns_the_emitted_diagnostic() {
         );
         service::emit(&mut logical, 7.into(), id, 0.into());
         let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-        let plan = PrepareService::new(
+        let plan = crate::prepare::factory::new(
             test_worker::kernels(ryo_symbols::factory::new(Off), Off),
             ryo_symbols::factory::new(Off),
             crate::builder::relation_catalog(Off),

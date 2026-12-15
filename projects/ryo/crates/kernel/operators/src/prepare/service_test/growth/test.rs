@@ -1,13 +1,12 @@
 //! The source planning control uses three nodes per rule and compares 100 with 400 rules.
 #![cfg(test)]
 use crate::prepare::service;
-use crate::prepare::service::PrepareService;
 use crate::{
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanExpression,
     compare::types::RowComparison, compare::types::SourceAlias, operands::types::CountMark,
     operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectSource,
     operands::types::SelectedColumns, operator_catalog::types::OperatorCall,
-    operator_catalog::types::SelectArguments, prepare::interface::Prepare as _,
+    operator_catalog::types::SelectArguments, prepare::interface::PrepareServicePort as _,
     prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
     prepare::types::StepScope, test_worker,
 };
@@ -104,7 +103,7 @@ fn trial(rules: u32, repetitions: usize) -> Elapsed {
         );
     }
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let prepare = PrepareService::new(
+    let prepare = crate::prepare::factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

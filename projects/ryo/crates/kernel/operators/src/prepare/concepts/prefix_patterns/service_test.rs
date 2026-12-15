@@ -5,8 +5,9 @@ use super::service;
 use super::service::output_determines_all_regs;
 use crate::prepare::concepts::prefix::types::{PrefixOutCol, PrefixPhysicalCol, PrefixReg};
 use crate::{
-    PrepareService, operator_catalog::types::OperatorCall, operator_catalog::types::UnionArguments,
-    prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
+    operator_catalog::types::OperatorCall, operator_catalog::types::UnionArguments,
+    prepare::service::PrepareService, prepare::types::PlanInput, prepare::types::TreeForm,
+    prepare::types::TreeInput,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

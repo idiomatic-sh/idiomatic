@@ -16,9 +16,8 @@ use crate::compare::types::{
 };
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
-use crate::prepare::interface::Prepare as _;
+use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::service as prepare;
-use crate::prepare::service::PrepareService;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::{
     FunctionItems, OperatorItems, compare::collections::functions::interface::ScalarFamily,
@@ -218,7 +217,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
         bind_calls: Arc::clone(&bind_calls),
         glob_calls: Arc::clone(&glob_calls),
     };
-    let prepare = PrepareService::new(
+    let prepare = crate::prepare::factory::new(
         crate::kernels::service::KernelsService::new(
             &crate::operator_catalog::factory::new(OperatorItems::all(), Off),
             counting,

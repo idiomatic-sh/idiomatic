@@ -1,7 +1,6 @@
 //! Unit proofs for `prefix_anchors::service` multi-anchor plan construction and hop ordering.
 #![cfg(test)]
 use super::interface::PrefixAnchorsServicePort as _;
-use crate::PrepareService;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, CompiledExpr, RegState};
 use crate::prepare::concepts::prefix::types::{
@@ -9,6 +8,7 @@ use crate::prepare::concepts::prefix::types::{
     PrefixReg,
 };
 use crate::prepare::concepts::prefix_fields::service::field_always;
+use crate::prepare::service::PrepareService;
 use instrumentation::Off;
 use ryo_tree::tree_read::types::Presence;
 

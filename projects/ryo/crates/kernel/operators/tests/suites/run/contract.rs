@@ -7,7 +7,8 @@ use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ops::{
     compare::interface::CompareServicePort as _, compare::types::Function,
-    operator_catalog::interface::OperatorCatalogServicePort as _, prepare::interface::Prepare as _,
+    operator_catalog::interface::OperatorCatalogServicePort as _,
+    prepare::interface::PrepareServicePort as _,
 };
 use ryo_operators as ops;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort as _;
@@ -15,7 +16,7 @@ use ryo_operators::operator_catalog::types::SelectedRecipe;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    FunctionItems, OperatorItems, PrepareService,
+    FunctionItems, OperatorItems,
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::FunctionCall,
     compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
@@ -478,14 +479,14 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         OperatorName::Rows,
         kernels.clone(),
     );
-    let prepare = PrepareService::new(
+    let prepare = ryo_operators::prepare::factory::new(
         swapped,
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),
         Off,
     );
-    let mut logical = ops::logical_program();
-    let node = ops::node(
+    let mut logical = ops::prepare::service::logical_program();
+    let node = ops::prepare::service::node(
         &mut logical,
         LogicalNode {
             call: &call,
@@ -493,7 +494,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
             scope: StepScope::PerFile,
         },
     );
-    ops::emit(&mut logical, 0.into(), node, 0.into());
+    ops::prepare::service::emit(&mut logical, 0.into(), node, 0.into());
     let plan = prepare
         .prepare(&logical, &[], &mut work.context.dictionary)
         .unwrap();

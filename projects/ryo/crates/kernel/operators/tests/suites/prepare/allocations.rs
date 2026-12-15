@@ -4,7 +4,7 @@ use instrumentation::Off;
 use ryo_operators as ops;
 use ryo_operators::prepare::service as plan;
 use ryo_operators::{
-    PrepareService, operator_catalog::types::OperatorCall, prepare::interface::Prepare as _,
+    operator_catalog::types::OperatorCall, prepare::interface::PrepareServicePort as _,
     prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
     prepare::types::StepScope,
 };
@@ -21,7 +21,7 @@ fn forward_reference_fails_before_graph_allocation() {
     }
     let words = ryo_symbols::factory::new(Off);
     let mut dictionary = words.layer(&FrozenDictionary::default());
-    let prepare = PrepareService::new(
+    let prepare = ryo_operators::prepare::factory::new(
         crate::builder::kernels(words.clone(), Off),
         words,
         crate::builder::relation_catalog(Off),

@@ -8,7 +8,6 @@ use ::std::io::{Result as IoResult, Write as _};
 use ::std::path::{Path, PathBuf};
 use instrumentation::Off;
 use ryo_operators::prepare::service;
-use ryo_operators::prepare::service::PrepareService;
 use ryo_operators::{
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanExpression,
     compare::types::PlanNumber, compare::types::RowComparison, compare::types::SourceAlias,
@@ -16,8 +15,9 @@ use ryo_operators::{
     operands::types::SelectSource, operands::types::SelectedColumns,
     operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
     operator_catalog::types::RowsArguments, operator_catalog::types::SelectArguments,
-    prepare::interface::Prepare as _, prepare::types::LogicalNode, prepare::types::PlanInput,
-    prepare::types::PlanInputList, prepare::types::StepScope, run::types::NodeTable,
+    prepare::interface::PrepareServicePort as _, prepare::types::LogicalNode,
+    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::StepScope,
+    run::types::NodeTable,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -256,7 +256,7 @@ fn plan(input: &str) -> String {
         },
     );
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    match PrepareService::new(
+    match ryo_operators::prepare::factory::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),

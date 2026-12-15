@@ -12,10 +12,10 @@ use crate::run::types::{NodeRows, NodeTable, RunPhase};
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs};
 use crate::{
-    FunctionItems, PrepareService, operator_catalog::types::OperatorName,
-    prepare::interface::Prepare as _, prepare::types::PreparedProgram, prepare::types::StepScope,
-    run::interface::Resources as _, run::types::NativeExtent, steps::types::PlanNodeId,
-    test_operations, test_worker,
+    FunctionItems, operator_catalog::types::OperatorName,
+    prepare::interface::PrepareServicePort as _, prepare::types::PreparedProgram,
+    prepare::types::StepScope, run::interface::Resources as _, run::types::NativeExtent,
+    steps::types::PlanNodeId, test_operations, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -107,7 +107,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
         bytes: Vec::new(),
     };
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
-    let plan = PrepareService::new(
+    let plan = crate::prepare::factory::new(
         kernels.clone(),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
@@ -204,7 +204,7 @@ where
         },
     );
     preparing::emit(&mut logical, 0.into(), n2, 0.into());
-    let plan = PrepareService::new(
+    let plan = crate::prepare::factory::new(
         kernels,
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

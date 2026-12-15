@@ -6,7 +6,6 @@ use ops::operator_catalog::collections::operators::interface::OperatorSelection;
 use ops::operator_catalog::interface::OperatorCatalogServicePort;
 use ops::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, snapshot, step_snapshot};
 use ops::prepare::service as preparing;
-use ops::prepare::service::PrepareService;
 use ops::run::concepts::{
     prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
     prefix_union,
@@ -21,7 +20,7 @@ use ryo_operators::{
     FunctionItems, OperatorItems,
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
-    prepare::interface::Prepare as _, prepare::types::BoundObservationPlace,
+    prepare::interface::PrepareServicePort as _, prepare::types::BoundObservationPlace,
     prepare::types::Demand, prepare::types::FrontierPlace, prepare::types::HostedNumber,
     prepare::types::InputNumber, prepare::types::LogicalNode, prepare::types::PlanInput,
     prepare::types::PlanInputList, prepare::types::PreparedProgram, prepare::types::StepScope,
@@ -492,8 +491,13 @@ where
         dictionary,
         bytes: b"fixture text".to_vec(),
     };
-    let plan = PrepareService::new(kernels, dictionaries, relation_catalog(kit.clone()), kit)
-        .prepare(&logical, &[], context.symbols())?;
+    let plan = ryo_operators::prepare::factory::new(
+        kernels,
+        dictionaries,
+        relation_catalog(kit.clone()),
+        kit,
+    )
+    .prepare(&logical, &[], context.symbols())?;
     Ok(Work {
         worker: driver,
         plan,

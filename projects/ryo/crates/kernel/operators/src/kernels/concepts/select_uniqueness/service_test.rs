@@ -9,9 +9,8 @@ use crate::operands::types::{
     SelectSource, SelectedColumns, SharedItems,
 };
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-use crate::prepare::interface::Prepare as _;
+use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::service as preparing;
-use crate::prepare::service::PrepareService;
 use crate::prepare::types::{
     LogicalNode, MultiplicityBlindness, PlanInput, PlanInputList, StepScope, TreeForm, TreeInput,
 };
@@ -267,7 +266,7 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once() -> Result
     preparing::emit(&mut logical, 0.into(), cnt_id, 0.into());
 
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
-    let prepare = PrepareService::new(
+    let prepare = crate::prepare::factory::new(
         kernels,
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
@@ -405,7 +404,7 @@ fn build_group_min_pair_plan(
     preparing::emit(&mut logical, 0.into(), anti_id, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
-    let prepare = PrepareService::new(
+    let prepare = crate::prepare::factory::new(
         kernels,
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

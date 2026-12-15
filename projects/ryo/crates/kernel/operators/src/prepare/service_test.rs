@@ -1,12 +1,11 @@
 //! Check the actual owner and worker lifetimes of the immutable graph.
 use crate::prepare::service;
-use crate::prepare::service::PrepareService;
 use crate::prepare::types::LogicalCapacity;
 use crate::run::interface::{FrameAccess as _, RunServicePort as _, WorkerFrameServicePort as _};
 use crate::test_tables::{Store, TestTable};
 use crate::{
     FunctionItems, operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
-    operator_catalog::types::ProjectArguments, prepare::interface::Prepare as _,
+    operator_catalog::types::ProjectArguments, prepare::interface::PrepareServicePort as _,
     prepare::types::BoundObservationPlace, prepare::types::BoundSource,
     prepare::types::FrontierPlace, prepare::types::Gate, prepare::types::LogicalNode,
     prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::PreparedProgram,
@@ -28,7 +27,7 @@ fn prepared_program_is_send_sync() {
     {
     }
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let plan = PrepareService::new(
+    let plan = crate::prepare::factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
@@ -63,7 +62,7 @@ fn empty_prepared_program_reads_empty() {
     let captured = service::capture_logical(&logical);
     let lists = service::borrow_owned_lists(&captured);
     let borrowed = service::build_borrowed_logical(&captured, &lists);
-    let plan = PrepareService::new(
+    let plan = crate::prepare::factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
@@ -177,7 +176,7 @@ fn planned(read: u32, emit: u32) -> Result<PreparedProgram, OperatorFault> {
     }
     service::emit(&mut logical, u32::MAX.into(), emit.into(), 0.into());
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    PrepareService::new(
+    crate::prepare::factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
@@ -298,7 +297,7 @@ fn domain_physical_plan_types_frontier_place_value_test_succeeds() {
 fn succeeds() {
     let mut empty = service::logical_program();
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let observer = PrepareService::new(
+    let observer = crate::prepare::factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

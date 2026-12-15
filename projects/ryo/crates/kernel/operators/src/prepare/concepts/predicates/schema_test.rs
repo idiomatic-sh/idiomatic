@@ -1,5 +1,4 @@
 //! Verify literal step predicate extraction and source column resolution.
-use crate::PrepareService;
 use crate::compare::types::{
     ExpressionColumn, Function, FunctionCall, PlanConstant, PlanExpression, SourceAlias,
 };
@@ -8,6 +7,7 @@ use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
 use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::demands::service::read_column;
+use crate::prepare::service::PrepareService;
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;

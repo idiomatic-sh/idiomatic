@@ -8,15 +8,15 @@ use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::prepare::service as plan;
 use ryo_operators::run::interface::{RunServicePort as _, WorkerFrameServicePort as _};
 use ryo_operators::{
-    FunctionItems, PrepareService, compare::types::Comparator, compare::types::ExpressionColumn,
+    FunctionItems, compare::types::Comparator, compare::types::ExpressionColumn,
     compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
     compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
     operands::types::RowCondition, operands::types::SelectedColumns,
     operator_catalog::types::OperatorCall, operator_catalog::types::SelectArguments,
-    prepare::interface::Prepare as _, prepare::types::LogicalNode, prepare::types::PlanInput,
-    prepare::types::PlanInputList, prepare::types::PreparedProgram, prepare::types::StepScope,
-    prepare::types::TreeForm, prepare::types::TreeInput, run::types::NativeExtent,
-    run::types::PrefixPassInput, steps::types::PlanNodeId,
+    prepare::interface::PrepareServicePort as _, prepare::types::LogicalNode,
+    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::PreparedProgram,
+    prepare::types::StepScope, prepare::types::TreeForm, prepare::types::TreeInput,
+    run::types::NativeExtent, run::types::PrefixPassInput, steps::types::PlanNodeId,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -101,7 +101,7 @@ where
     );
     plan::emit(&mut logical, 0.into(), node, 0.into());
     let words = context.dictionaries.clone();
-    let plan = PrepareService::new(
+    let plan = ryo_operators::prepare::factory::new(
         builder::kernels(words.clone(), Off),
         words,
         builder::relation_catalog(Off),

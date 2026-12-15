@@ -8,12 +8,12 @@ use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_patterns::service::is_connected;
 use crate::prepare::service as plan;
 use crate::{
-    PrepareService, compare::types::SourceAlias, operands::types::CountMark,
-    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectedColumns,
+    compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
+    operands::types::RowCondition, operands::types::SelectedColumns,
     operator_catalog::types::OperatorCall, operator_catalog::types::SelectArguments,
-    prepare::interface::Prepare as _, prepare::types::LogicalNode, prepare::types::PlanInput,
-    prepare::types::PlanInputList, prepare::types::StepScope, prepare::types::TreeForm,
-    prepare::types::TreeInput,
+    prepare::interface::PrepareServicePort as _, prepare::service::PrepareService,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::StepScope, prepare::types::TreeForm, prepare::types::TreeInput,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

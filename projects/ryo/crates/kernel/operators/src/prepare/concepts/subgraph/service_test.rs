@@ -5,7 +5,7 @@ use crate::operands::types::{
     CountMark, OrderComparison, OrderKind, ProbeMark, RowCondition, SelectSource, SelectedColumns,
     SortDirection,
 };
-use crate::prepare::interface::Prepare as _;
+use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::service as preparing;
 use crate::prepare::service::{PrepareService, bound_node};
 use crate::prepare::types::{

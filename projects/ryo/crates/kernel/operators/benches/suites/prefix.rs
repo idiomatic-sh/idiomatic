@@ -12,12 +12,13 @@ use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    PrepareService, operator_catalog::errors::OperatorFault,
+    operator_catalog::errors::OperatorFault,
     prepare::concepts::snapshot::interface::SnapshotServicePort,
-    prepare::concepts::snapshot::types::PreparedRestoreFault, prepare::interface::Prepare as _,
-    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
-    prepare::types::StepScope, prepare::types::TreeForm, prepare::types::TreeInput,
-    run::types::NativeExtent, run::types::NodeTable, run::types::PrefixPassInput,
+    prepare::concepts::snapshot::types::PreparedRestoreFault,
+    prepare::interface::PrepareServicePort as _, prepare::types::LogicalNode,
+    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::StepScope,
+    prepare::types::TreeForm, prepare::types::TreeInput, run::types::NativeExtent,
+    run::types::NodeTable, run::types::PrefixPassInput,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
@@ -89,7 +90,7 @@ where
         .ok_or(OperatorFault::MissingInput)?;
     plan::emit(&mut logical, 0.into(), node, 0.into());
     let (tree, Services { kernels, worker }) = file_tree;
-    let plan = PrepareService::new(
+    let plan = ryo_operators::prepare::factory::new(
         kernels,
         dictionaries.clone(),
         builder::relation_catalog(kit.clone()),

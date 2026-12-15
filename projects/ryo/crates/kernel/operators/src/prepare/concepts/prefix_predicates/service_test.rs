@@ -2,13 +2,13 @@
 #![cfg(test)]
 use super::interface::PrefixPredicatesServicePort as _;
 use super::service;
-use crate::PrepareService;
 use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome, Scalar};
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, KindConstraint, PrefixCompiler};
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, PrefixAtom, PrefixCondition, PrefixOutCol, PrefixPatternBytes,
     PrefixPhysicalCol, PrefixReg,
 };
+use crate::prepare::service::PrepareService;
 use crate::run::concepts::prefix_match::service::eval_predicate;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

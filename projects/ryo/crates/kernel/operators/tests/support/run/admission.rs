@@ -4,7 +4,6 @@ use crate::builder as test_worker;
 use crate::tables::TestTable;
 use instrumentation::Off;
 use ops::prepare::service;
-use ops::prepare::service::PrepareService;
 use ryo_operators as ops;
 use ryo_operators::{
     compare::types::ExpressionColumn, compare::types::PlanExpression, compare::types::SourceAlias,
@@ -13,7 +12,7 @@ use ryo_operators::{
     operands::types::StepInputs, operator_catalog::errors::OperatorFault,
     operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
     operator_catalog::types::SelectArguments, operator_catalog::types::SetArguments,
-    operator_catalog::types::UnionArguments, prepare::interface::Prepare as _,
+    operator_catalog::types::UnionArguments, prepare::interface::PrepareServicePort as _,
     prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
     prepare::types::PreparedProgram, prepare::types::StepScope, run::types::NodeTable,
 };
@@ -136,7 +135,7 @@ pub(crate) fn admit(
         },
     );
     service::emit(&mut logical, 7.into(), node, 0.into());
-    PrepareService::new(
+    ryo_operators::prepare::factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

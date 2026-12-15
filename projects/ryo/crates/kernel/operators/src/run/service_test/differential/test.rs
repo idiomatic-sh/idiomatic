@@ -13,9 +13,8 @@ use crate::operator_catalog::types::{
     AntijoinArguments, CaptureArguments, GroupCountArguments, GroupOrderArguments, OperatorCall,
     OrderArguments, ProjectArguments, SelectArguments, UnionArguments,
 };
-use crate::prepare::interface::Prepare as _;
+use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::service as preparing;
-use crate::prepare::service::PrepareService;
 use crate::prepare::types::{
     LogicalNode, MultiplicityBlindness, PlanInput, PlanInputList, ProbeReachability, StepScope,
 };
@@ -1247,7 +1246,7 @@ fn prepare_real_plan(
     }
     preparing::emit(&mut logical, 0_u32.into(), last_id, 0_u32.into());
 
-    let plan = PrepareService::new(
+    let plan = crate::prepare::factory::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),

@@ -1,6 +1,6 @@
 //! Verify logical graph binding resolves shapes, demands, and recipes.
 use super::interface::BindingServicePort as _;
-use crate::prepare::interface::Prepare as _;
+use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::service as prepare;
 use crate::prepare::service::{PrepareService, shape};
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};

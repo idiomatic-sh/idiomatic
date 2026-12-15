@@ -3,7 +3,7 @@ use crate::builder;
 use crate::builder::{Context, Inputs, Work};
 use crate::tables::{Store, TestTable};
 use instrumentation::{Instruments, Off};
-use op::prepare::interface::Prepare as _;
+use op::prepare::interface::PrepareServicePort as _;
 use op::prepare::service as plan;
 use op::prepare::types::PlanInput::Node;
 use ryo_operators as op;
@@ -18,7 +18,7 @@ use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::run::concepts::run_driver::interface::RunDriverServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    FunctionItems, PrepareService, compare::collections::functions::interface::ScalarFamily,
+    FunctionItems, compare::collections::functions::interface::ScalarFamily,
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::ExpressionPair,
     compare::types::PlanExpression, compare::types::PlanNumber, compare::types::RowComparison,
     compare::types::SourceAlias, compare::types::WholeNumber, operands::types::CountMark,
@@ -788,7 +788,7 @@ where
         let _word = dictionaries.intern(&mut dictionary, symbol.as_bytes().into());
     }
     let (file_tree, Services { kernels, worker }) = file_tree;
-    let plan = PrepareService::new(
+    let plan = ryo_operators::prepare::factory::new(
         kernels,
         dictionaries.clone(),
         builder::relation_catalog(kit.clone()),

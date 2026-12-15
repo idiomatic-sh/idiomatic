@@ -7,13 +7,13 @@ use crate::test_streams::node;
 use crate::test_tables::Store;
 use crate::test_worker::Work;
 use crate::{
-    PrepareService, cases, operands::types::CaptureSeparator, operands::types::CountedRows,
+    cases, operands::types::CaptureSeparator, operands::types::CountedRows,
     operands::types::StepInputs, operator_catalog::errors::OperatorFault,
     operator_catalog::types::CaptureArguments, operator_catalog::types::GroupCountArguments,
     operator_catalog::types::OperatorCall, operator_catalog::types::SetArguments,
-    prepare::interface::Prepare as _, prepare::types::LogicalNode, prepare::types::PlanInput,
-    prepare::types::PlanInputList, prepare::types::StepScope, run::interface::Resources as _,
-    run::types::NodeTable, test_streams,
+    prepare::interface::PrepareServicePort as _, prepare::types::LogicalNode,
+    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::StepScope,
+    run::interface::Resources as _, run::types::NodeTable, test_streams,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -107,7 +107,7 @@ fn emitted(
     for (rule, &root) in (0_u32..).zip(roots) {
         preparing::emit(&mut logical, rule.into(), root.into(), 0.into());
     }
-    work.plan = PrepareService::new(
+    work.plan = crate::prepare::factory::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

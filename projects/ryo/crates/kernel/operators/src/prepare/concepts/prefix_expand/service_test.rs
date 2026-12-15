@@ -1,6 +1,5 @@
 //! Unit tests for Wave C3d prefix expansion helpers (`Extend`, `GroupCount`, `Union`).
 use super::interface::PrefixExpandServicePort;
-use crate::PrepareService;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort as _;
 use crate::compare::types::{LiteralText, LiteralWord, PlanConstant, PlanNumber};
 use crate::operands::types::ExtendedValue;
@@ -12,6 +11,7 @@ use crate::prepare::concepts::prefix::types::{
     PrefixReg, PrefixTextId,
 };
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
+use crate::prepare::service::PrepareService;
 use crate::steps::types::StepNumber;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

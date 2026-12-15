@@ -14,9 +14,8 @@ use crate::operator_catalog::types::{
     ProjectArguments, SelectArguments, SourceMatchesArguments, UnionArguments,
 };
 use crate::prefix::interface::PrefixServicePort as _;
-use crate::prepare::interface::Prepare as _;
+use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::service as preparing;
-use crate::prepare::service::PrepareService;
 use crate::prepare::types::{
     LogicalNode, PlanInput, PlanInputList, PreparedProgram, StepScope, TreeForm, TreeInput,
 };
@@ -308,7 +307,7 @@ impl<'a> OwnedPlan<'a> {
                 0.into(),
             );
         }
-        PrepareService::new(
+        crate::prepare::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
             ryo_symbols::factory::new(Off),
             builder::relation_catalog(Off),

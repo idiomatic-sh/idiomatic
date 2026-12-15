@@ -3,10 +3,10 @@ use instrumentation::Off;
 use ryo_operators as ops;
 use ryo_operators::prepare::service as plan;
 use ryo_operators::{
-    PrepareService, operator_catalog::types::OperatorCall,
-    operator_catalog::types::ProjectArguments, prepare::interface::Prepare as _,
-    prepare::types::Demand, prepare::types::LogicalNode, prepare::types::PlanInput,
-    prepare::types::PlanInputList, prepare::types::StepScope,
+    operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
+    prepare::interface::PrepareServicePort as _, prepare::types::Demand,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::StepScope,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -15,7 +15,7 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 fn missing_relation_refuses_its_consumers_without_losing_an_independent_rule() {
     let words = ryo_symbols::factory::new(Off);
     let mut dictionary = words.layer(&FrozenDictionary::default());
-    let prepare = PrepareService::new(
+    let prepare = ryo_operators::prepare::factory::new(
         crate::builder::kernels(words.clone(), Off),
         words,
         crate::builder::relation_catalog(Off),

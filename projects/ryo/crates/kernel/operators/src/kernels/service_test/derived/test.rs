@@ -6,11 +6,11 @@ use crate::prepare::service;
 use crate::run::interface::FrameAccess as _;
 use crate::test_tables::TestTable;
 use crate::{
-    OperatorItems, PrepareService, cases, kernels::types::KernelRun,
-    operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
+    OperatorItems, cases, kernels::types::KernelRun, operator_catalog::errors::NoColumnNamedFault,
+    operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
     operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
-    operator_catalog::types::OrderArguments, prepare::interface::Prepare as _,
+    operator_catalog::types::OrderArguments, prepare::interface::PrepareServicePort as _,
     prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
     prepare::types::StepScope, run::types::NodeTable, test_dispatch, test_streams, test_worker,
 };
@@ -52,7 +52,7 @@ fn prepared_and_refused_metadata() {
     service::emit(&mut program, 0.into(), first, 0.into());
     service::emit(&mut program, 1.into(), second, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let plan = PrepareService::new(
+    let plan = crate::prepare::factory::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

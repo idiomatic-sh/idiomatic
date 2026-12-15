@@ -25,12 +25,12 @@ use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::test_tables::{Store, TestTable};
 use crate::{
-    FunctionItems, PrepareService, compare::collections::functions::interface::ScalarFamily,
+    FunctionItems, compare::collections::functions::interface::ScalarFamily,
     kernels::types::KernelRun, kernels::types::PreparedStep,
     operator_catalog::collections::operators::interface::OperatorShape,
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
     operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
-    operator_catalog::types::UnionArguments, prepare::interface::Prepare as _,
+    operator_catalog::types::UnionArguments, prepare::interface::PrepareServicePort as _,
     prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
     prepare::types::PreparedProgram, prepare::types::StepScope, run::interface::PlanInputs,
     run::interface::Resources, run::types::NodeTable, steps::types::PlanNodeId, test_worker,
@@ -209,7 +209,7 @@ fn swapped_kernel_answers_its_operator() {
         worker(ryo_symbols::factory::new(Off), Off),
         Off,
     );
-    let plan = PrepareService::new(
+    let plan = crate::prepare::factory::new(
         swapped.clone(),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

@@ -6,9 +6,8 @@ use crate::compare::types::ExpressionPair;
 use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::operands::types::{ItemStorage, SelectItem, SharedItems};
 use crate::prepare::concepts::subgraph::service as subgraph;
-use crate::prepare::interface::Prepare as _;
+use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::service as preparing;
-use crate::prepare::service::PrepareService;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::run::interface::FrameAccess as _;
 use crate::steps::types::PlanNodeId;
@@ -162,7 +161,7 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
     );
     preparing::emit(&mut logical, 0.into(), join_id, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let plan = PrepareService::new(
+    let plan = crate::prepare::factory::new(
         crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

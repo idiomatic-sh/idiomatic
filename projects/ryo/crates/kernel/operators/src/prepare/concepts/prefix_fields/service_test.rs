@@ -3,12 +3,12 @@
 use super::interface::PrefixFieldsServicePort as _;
 use super::service;
 use super::service::{field_is_false, negate_field};
-use crate::PrepareService;
 use crate::compare::types::{Comparator, LiteralWord, Scalar};
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, PrefixColMap, RegState};
 use crate::prepare::concepts::prefix::types::{
     FieldCondition, PrefixAtom, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
+use crate::prepare::service::PrepareService;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;

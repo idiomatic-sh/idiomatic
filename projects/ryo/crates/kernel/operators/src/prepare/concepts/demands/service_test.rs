@@ -9,8 +9,8 @@ use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::service as prepare;
 use crate::prepare::types::{PreparedProgram, Producer};
 use crate::{
-    FunctionItems, PrepareService, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorName,
+    FunctionItems, operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName,
+    prepare::service::PrepareService,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

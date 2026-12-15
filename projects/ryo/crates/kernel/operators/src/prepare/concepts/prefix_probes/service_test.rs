@@ -2,7 +2,6 @@
 #![cfg(test)]
 use super::interface::PrefixProbesServicePort;
 use super::schema::SiblingSide;
-use crate::PrepareService;
 use crate::compare::types::{Comparator, LiteralWord, Scalar};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::prepare::concepts::prefix::schema::{
@@ -14,6 +13,7 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
+use crate::prepare::service::PrepareService;
 use crate::{
     operands::types::Direction, operands::types::ExistsMark,
     operator_catalog::types::AntijoinArguments, operator_catalog::types::AxisArguments,

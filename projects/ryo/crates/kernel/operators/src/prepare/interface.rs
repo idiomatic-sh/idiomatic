@@ -21,10 +21,10 @@ use ryo_table::table::types::CellWord;
 /// ```compile_fail,E0061
 /// use instrumentation::Off;
 /// use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
-/// use ryo_operators::{OperatorItems, PrepareService};
+/// use ryo_operators::{OperatorItems};
 /// use ryo_relations::catalog::interface::CatalogServicePort;
 /// fn mismatched<K: KernelPrepareServicePort>(kernel: K, catalog: impl CatalogServicePort + Sync) {
-///     let _ = PrepareService::new(kernel, ryo_symbols::factory::new(Off), catalog, Off, OperatorItems::all());
+///     let _ = ryo_operators::prepare::factory::new(kernel, ryo_symbols::factory::new(Off), catalog, Off, OperatorItems::all());
 /// }
 /// ```
 ///
@@ -38,9 +38,9 @@ use ryo_table::table::types::CellWord;
 ///
 /// ```compile_fail,E0046
 /// struct MissingPreparation;
-/// impl ryo_operators::prepare::interface::Prepare for MissingPreparation {}
+/// impl ryo_operators::prepare::interface::PrepareServicePort for MissingPreparation {}
 /// ```
-pub trait Prepare: Sync {
+pub trait PrepareServicePort: Sync {
     /// Resolve input shapes, demand and static predicates for the whole logical graph.
     ///
     /// # Errors

@@ -4,17 +4,16 @@ use crate::operator_catalog::types::OperatorName::{Project, Select};
 use crate::prepare::service;
 use crate::test_tables::TestTable;
 use crate::{
-    OperatorItems, PrepareService, cases, compare::types::PlanExpression,
-    compare::types::SourceAlias, operands::types::OptionalColumn, operands::types::SelectedColumns,
-    operands::types::StepInputs, operator_catalog::errors::NoColumnNamedFault,
-    operator_catalog::errors::OperatorFault,
+    OperatorItems, cases, compare::types::PlanExpression, compare::types::SourceAlias,
+    operands::types::OptionalColumn, operands::types::SelectedColumns, operands::types::StepInputs,
+    operator_catalog::errors::NoColumnNamedFault, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
     operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
     operator_catalog::types::SourceMatchesArguments, operator_catalog::types::SpanBoundsArguments,
     operator_catalog::types::UnionArguments, operator_catalog::types::WorklistArguments,
-    prepare::interface::Prepare as _, prepare::types::LogicalNode, prepare::types::PlanInput,
-    prepare::types::PlanInputList, prepare::types::StepScope, run::types::NodeTable, test_dispatch,
-    test_streams, test_worker,
+    prepare::interface::PrepareServicePort as _, prepare::types::LogicalNode,
+    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::StepScope,
+    run::types::NodeTable, test_dispatch, test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
@@ -331,7 +330,7 @@ fn six_positive_operators_report_their_scoped_source_reads() {
         );
         service::emit(&mut logical, 3.into(), id, 0.into());
         let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-        let plan = PrepareService::new(
+        let plan = crate::prepare::factory::new(
             test_worker::kernels(ryo_symbols::factory::new(Off), Off),
             ryo_symbols::factory::new(Off),
             crate::builder::relation_catalog(Off),

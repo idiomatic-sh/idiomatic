@@ -12,12 +12,12 @@ use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    FunctionItems, OperatorItems, PrepareService, operator_catalog::errors::OperatorFault,
+    FunctionItems, OperatorItems, operator_catalog::errors::OperatorFault,
     operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
     operator_catalog::types::ProjectArguments,
     prepare::concepts::snapshot::interface::SnapshotServicePort,
     prepare::concepts::snapshot::types::PartitionSubgraphSnapshot,
-    prepare::concepts::snapshot::types::PreparedSnapshot, prepare::interface::Prepare,
+    prepare::concepts::snapshot::types::PreparedSnapshot, prepare::interface::PrepareServicePort,
     prepare::types::Demand, prepare::types::LogicalNode, prepare::types::PlanInput,
     prepare::types::PlanInputList, prepare::types::PreparedProgram, prepare::types::StepScope,
     run::types::NodeTable, steps::types::PlanNodeId,
@@ -42,7 +42,7 @@ pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = crate::builder::kernels(dictionaries.clone(), Off);
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
-            PrepareService::new(
+            ryo_operators::prepare::factory::new(
                 hint::black_box(kernels.clone()),
                 dictionaries.clone(),
                 crate::builder::relation_catalog(Off),
@@ -104,7 +104,7 @@ pub(crate) fn swapped_with(bencher: Bencher<'_, '_>, size: u32) {
 pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = ryo_symbols::factory::new(Off);
     let kernels = crate::builder::kernels(dictionaries.clone(), Off);
-    let service = PrepareService::new(
+    let service = ryo_operators::prepare::factory::new(
         kernels,
         dictionaries.clone(),
         crate::builder::relation_catalog(Off),
@@ -139,7 +139,7 @@ pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
 pub(crate) fn kernel_prepare(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = ryo_symbols::factory::new(Off);
     let kernels = crate::builder::kernels(dictionaries.clone(), Off);
-    let service = PrepareService::new(
+    let service = ryo_operators::prepare::factory::new(
         kernels.clone(),
         dictionaries.clone(),
         crate::builder::relation_catalog(Off),
@@ -187,18 +187,18 @@ pub(crate) fn planner(
     kit: impl Instruments,
     catalog: impl CatalogServicePort + Sync + 'static,
     dictionaries: impl InternServicePort,
-) -> (impl Prepare, Dictionary) {
+) -> (impl PrepareServicePort, Dictionary) {
     let dictionary = dictionaries.layer(&FrozenDictionary::default());
     let kernels = crate::builder::kernels(dictionaries.clone(), kit.clone());
     (
-        PrepareService::new(kernels, dictionaries, catalog, kit),
+        ryo_operators::prepare::factory::new(kernels, dictionaries, catalog, kit),
         dictionary,
     )
 }
 
 /// Bind the two original input layouts and check the union output independently.
 pub(crate) struct PrepareReplay;
-impl<P: Prepare + 'static> ReplayCase<RecordingKit, (P, Dictionary)> for PrepareReplay {
+impl<P: PrepareServicePort + 'static> ReplayCase<RecordingKit, (P, Dictionary)> for PrepareReplay {
     const OPERATION: OperationId = OperationId::new("prepare-union");
     type Prepared = (P, OperatorCall, Vec<Shape>, Dictionary);
     type Expected = Oracle;
@@ -257,7 +257,7 @@ fn union_inputs<P>(
     operation: OperationId,
 ) -> Result<UnionSetup<P>, ReplayError>
 where
-    P: Prepare + 'static,
+    P: PrepareServicePort + 'static,
 {
     let data = crate::fixtures::invocation(capture, false, operation)?;
     Ok(Preparation {
@@ -268,7 +268,7 @@ where
 
 /// Demand all physical columns in the original two union operands.
 pub(crate) struct DemandReplay;
-impl<P: Prepare + 'static> ReplayCase<RecordingKit, (P, Dictionary)> for DemandReplay {
+impl<P: PrepareServicePort + 'static> ReplayCase<RecordingKit, (P, Dictionary)> for DemandReplay {
     const OPERATION: OperationId = OperationId::new("prepare.collect-demands");
     type Prepared = <PrepareReplay as ReplayCase<RecordingKit, (P, Dictionary)>>::Prepared;
     type Expected = Oracle;

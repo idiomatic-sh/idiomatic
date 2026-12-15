@@ -1,7 +1,6 @@
 //! Unit proofs for `prepare::concepts::prefix_compilation::service` CSR compilation and deduplication.
 #![cfg(test)]
 use super::interface::PrefixCompilationServicePort as _;
-use crate::PrepareService;
 use crate::compare::types::{LiteralWord, Scalar, SourceAlias};
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::collections::operators::select::types::{
@@ -15,6 +14,7 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::concepts::prefix_anchors::service as prefix_anchors;
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
+use crate::prepare::service::PrepareService;
 use crate::prepare::types::{BoundGraph, FaultRisk, PlanInput};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

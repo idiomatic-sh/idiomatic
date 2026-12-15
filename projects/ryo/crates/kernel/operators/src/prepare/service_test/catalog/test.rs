@@ -1,6 +1,7 @@
 //! Independent results of the original admission cases and the public rule-fault boundary.
 #![cfg(test)]
 use crate as ops;
+use crate::compare::types::{ExpressionColumn, PlanConstant, SourceAlias};
 use crate::test_admission::{Kind, ORIGINAL, REFUSALS, Supply};
 use crate::{
     OperatorItems, compare::types::Function, compare::types::FunctionCall,
@@ -9,14 +10,13 @@ use crate::{
     operator_catalog::interface::OperatorCatalogServicePort as _,
     operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,
     operator_catalog::types::OperatorName, operator_catalog::types::ProjectArguments,
-    operator_catalog::types::SetArguments, prepare::interface::Prepare as _,
+    operator_catalog::types::SetArguments, prepare::interface::PrepareServicePort as _,
     prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
     prepare::types::PreparedProgram, prepare::types::StepScope, test_admission, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ops::prepare::service;
-use ops::prepare::service::PrepareService;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -130,13 +130,11 @@ fn a_bad_admitted_select_preserves_its_own_step_and_authored_sources_without_any
         PlanExpression::Call(FunctionCall {
             function: Function::Matches,
             arguments: vec![
-                PlanExpression::Column(ops::compare::types::ExpressionColumn {
-                    alias: ops::compare::types::SourceAlias::Written("lhs".to_owned().into()),
+                PlanExpression::Column(ExpressionColumn {
+                    alias: SourceAlias::Written("lhs".to_owned().into()),
                     column: "name".to_owned().into(),
                 }),
-                PlanExpression::Literal(ops::compare::types::PlanConstant::Text(
-                    "[".to_owned().into(),
-                )),
+                PlanExpression::Literal(PlanConstant::Text("[".to_owned().into())),
             ],
         })
         .into(),
@@ -220,9 +218,10 @@ fn a_bad_admitted_select_preserves_its_own_step_and_authored_sources_without_any
     let symbols = ryo_symbols::factory::new(Off);
     let mut words = symbols.layer(&FrozenDictionary::default());
     let kernels = test_worker::kernels(symbols.clone(), Off);
-    let plan = PrepareService::new(kernels, symbols, crate::builder::relation_catalog(Off), Off)
-        .prepare(&logical, &[], &mut words)
-        .unwrap();
+    let plan =
+        crate::prepare::factory::new(kernels, symbols, crate::builder::relation_catalog(Off), Off)
+            .prepare(&logical, &[], &mut words)
+            .unwrap();
     original_rule_faults(&plan);
 }
 

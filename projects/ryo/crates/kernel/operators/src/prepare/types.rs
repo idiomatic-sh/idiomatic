@@ -367,7 +367,7 @@ pub(crate) struct OwnedLogicalGraph {
 pub struct BorrowedPlanLists<'p>(pub(crate) Vec<Vec<PlanInput<'p>>>);
 
 /// Owned snapshot of a [`LogicalProgram`] allowing callers to compact or drop the source `Plan`
-/// before invoking [`crate::prepare::interface::Prepare::prepare`].
+/// before invoking [`crate::prepare::interface::PrepareServicePort::prepare`].
 #[derive(Debug)]
 pub struct OwnedLogicalProgram(pub(crate) OwnedLogicalGraph);
 

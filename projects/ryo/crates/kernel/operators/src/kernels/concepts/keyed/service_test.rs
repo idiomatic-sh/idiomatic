@@ -6,9 +6,8 @@ use crate::operands::types::{
     CountMark, ItemStorage, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
     SharedItems,
 };
-use crate::prepare::interface::Prepare as _;
+use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::service as preparing;
-use crate::prepare::service::PrepareService;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::run::interface::RunServicePort;
 use crate::run::types::FileBuffers;
@@ -151,7 +150,7 @@ fn prepare_probed_antijoin_plan(
     );
     preparing::emit(&mut logical, 0.into(), outer_id, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let plan = PrepareService::new(
+    let plan = crate::prepare::factory::new(
         crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),

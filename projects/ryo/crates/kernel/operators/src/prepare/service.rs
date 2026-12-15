@@ -12,7 +12,7 @@ use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
 use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort as _;
 use crate::prepare::concepts::stop_meta::interface::StopMetaServicePort as _;
 use crate::prepare::concepts::subgraph::interface::SubgraphServicePort as _;
-use crate::prepare::interface::Prepare;
+use crate::prepare::interface::PrepareServicePort;
 use crate::prepare::types::{
     BorrowedPlanLists, BoundNode, BoundSource, DeclaredInput, DirectRelationInput, FaultRisk, Gate,
     InputDemand, InputNumber, InputSet, LogicalCapacity, LogicalNode, LogicalProgram,
@@ -108,7 +108,7 @@ fn borrow_owned_input(input: &OwnedPlanInput) -> PlanInput<'_> {
 }
 
 /// Snapshot a borrowed [`LogicalProgram`] into an [`OwnedLogicalProgram`] so the caller can drop
-/// or compact its backing `Plan` before running [`Prepare::prepare`].
+/// or compact its backing `Plan` before running [`PrepareServicePort::prepare`].
 #[must_use = "Pass the captured OwnedLogicalProgram into with_owned_logical to prepare it."]
 pub fn capture_logical(program: &LogicalProgram<'_>) -> OwnedLogicalProgram {
     let inner = program.as_ref();
@@ -152,7 +152,7 @@ pub fn borrow_owned_lists(owned: &OwnedLogicalProgram) -> BorrowedPlanLists<'_> 
 }
 
 /// Assemble a borrowed [`LogicalProgram`] backed by `owned` and `lists` without a closure.
-#[must_use = "Pass the borrowed LogicalProgram into Prepare::prepare."]
+#[must_use = "Pass the borrowed LogicalProgram into PrepareServicePort::prepare."]
 pub fn build_borrowed_logical<'p>(
     owned: &'p OwnedLogicalProgram,
     lists: &'p BorrowedPlanLists<'p>,
@@ -368,7 +368,7 @@ pub fn subject_scope(program: &PreparedProgram, node: PlanNodeId) -> SubjectScop
 
 /// Bind an entire logical graph before asking the selected kernels for reusable records.
 #[derive(Clone, Debug)]
-pub struct PrepareService<K, I, Words, C> {
+pub(crate) struct PrepareService<K, I, Words, C> {
     /// Kernels used to bind or execute the prepared call.
     kernels: K,
     /// Resolve catalog scope before planning per-file execution.
@@ -402,7 +402,7 @@ impl<
 > PrepareService<K, I, Words, C>
 {
     /// Install one kernel owner for both schema derivation and recipe binding.
-    pub fn new(kernels: K, dictionaries: Words, catalog: C, instruments: I) -> Self {
+    pub(super) fn new(kernels: K, dictionaries: Words, catalog: C, instruments: I) -> Self {
         Self {
             kernels,
             catalog,
@@ -491,7 +491,7 @@ impl<
     I: Instruments,
     Words: InternServicePort,
     C: CatalogServicePort + Sync,
-> Prepare for PrepareService<K, I, Words, C>
+> PrepareServicePort for PrepareService<K, I, Words, C>
 {
     fn prepare(
         &self,

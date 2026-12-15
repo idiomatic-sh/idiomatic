@@ -4,9 +4,8 @@ use crate::tables::{Store, TestTable};
 use crate::{builder, graph_allocations, row_allocations};
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
-use ops::prepare::interface::Prepare as _;
+use ops::prepare::interface::PrepareServicePort as _;
 use ops::prepare::service as preparing;
-use ops::prepare::service::PrepareService;
 use ryo_operators as ops;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
@@ -331,7 +330,7 @@ fn build_declared_work<'plan>(
         bytes: b"fixture text".to_vec(),
     };
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let plan = PrepareService::new(
+    let plan = ryo_operators::prepare::factory::new(
         kernels.clone(),
         ryo_symbols::factory::new(Off),
         builder::relation_catalog(Off),
