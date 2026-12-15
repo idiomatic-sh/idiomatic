@@ -1,5 +1,6 @@
 //! Run the real dispatch boundary with one swapped operation.
 use super::service::KernelsService;
+use crate::OperatorItems;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
@@ -23,7 +24,6 @@ use crate::run::interface::RunServicePort as _;
 use crate::run::interface::WorkerFrameServicePort as _;
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::test_tables::{Store, TestTable};
-use crate::{OperatorItems};
 use crate::{
     FunctionItems, PrepareService, compare::collections::functions::interface::ScalarFamily,
     kernels::types::KernelRun, kernels::types::PreparedStep,
