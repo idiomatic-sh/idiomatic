@@ -18,12 +18,23 @@ use std::rc::Rc;
 
 #[test]
 fn distinct_table_and_keys_deduplicate_in_order() {
-    let shape = test_shape(&[("k", CellKind::Number)]);
     let pool = crate::tables::types_test::pool::new(Off);
     let room = Rc::new(WorkerRoom::default());
     let context = crate::tables::types_test::context(pool, room);
     let tables = Rc::clone(&context);
     let distinct = super::factory::new(context, crate::tables::types_test::table().row_key(), Off);
+    check(&distinct, &tables);
+}
+fn check<C>(
+    distinct: &impl super::interface::DistinctServicePort<
+        C,
+        Table = crate::tables::concepts::worker_table::interface::WorkerTable<C>,
+    >,
+    tables: &Rc<C>,
+) where
+    C: crate::tables::concepts::worker_table::interface::WorkerTableServicePort,
+{
+    let shape = test_shape(&[("k", CellKind::Number)]);
     let table = tables.wrap_owned(
         shape,
         RowCount::from(4),
@@ -35,11 +46,10 @@ fn distinct_table_and_keys_deduplicate_in_order() {
         ]],
     );
     let storage = &table.inner.as_deref().expect("table inner").storage;
-    let keys: Vec<CellWord> = distinct
-        .distinct_keys_for(storage, ColumnNumber::from(0))
-        .collect();
     assert_eq!(
-        keys,
+        distinct
+            .distinct_keys_for(storage, ColumnNumber::from(0))
+            .collect::<Vec<_>>(),
         vec![
             CellWord::from(2_u64),
             CellWord::from(5_u64),
@@ -99,7 +109,5 @@ fn distinct_filled_table_compares_in_place_without_copying_when_already_distinct
     );
 }
 
-use crate::tables::concepts::distinct::interface::DistinctServicePort as _;
-use crate::tables::concepts::worker_table::interface::WorkerTableServicePort as _;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;

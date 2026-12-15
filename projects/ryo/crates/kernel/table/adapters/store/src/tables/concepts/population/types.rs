@@ -39,7 +39,7 @@ pub(crate) enum PieceMatch {
 }
 
 /// Selected piece indices for a keyed probe over a `Population`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PieceSelection<'a> {
     /// Every piece in `pop.pieces` must be consulted.
     All,

@@ -230,3 +230,38 @@ fn piece_rows_of_matches_every_encoding() {
 }
 
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
+
+#[test]
+fn room_scopes_stamps_and_per_piece_offsets() {
+    let room = Rc::new(WorkerRoom::default());
+    check(&super::factory::new(Rc::clone(&room), Off), &room);
+}
+
+fn check(service: &impl super::interface::WorkerRoomServicePort, room: &WorkerRoom) {
+    use crate::tables::concepts::packed_words::types::SequenceNumber;
+    assert_eq!(service.share_room().room_id, room.room_id);
+    assert_eq!(service.next_stamp().seq, SequenceNumber(0));
+    assert_eq!(service.next_packed_id().seq, SequenceNumber(1));
+    assert_eq!(service.next_words_id().seq, SequenceNumber(2));
+    let shape = test_shape(&[("v", CellKind::Number)]);
+    assert_eq!(service.intern_shape(&shape), shape);
+    assert_eq!(service.empty_packed(&shape).rows, RowCount::from(0));
+    assert_eq!(service.take_key_scratch(), Vec::<CellWord>::new());
+    service.borrow_distinct().kept.push(2.into());
+    assert_eq!(service.borrow_distinct().kept, vec![RowNumber::from(2)]);
+    let column = StoredWords::standalone(Words::Sequence(17_u64.into()));
+    let packed =
+        PackedTable::from_parts(shape, 3.into(), HomeFile(1), Arc::from([Arc::new(column)]));
+    let block = service.piece_block(&packed);
+    assert_eq!(block.packed_id, packed.id);
+    assert_eq!(
+        service
+            .find_in_piece(&block, 0.into(), 19_u64.into())
+            .collect::<Vec<_>>(),
+        vec![RowNumber::from(2)]
+    );
+    assert_eq!(
+        service.rows_of_piece(&block, 0.into(), 18_u64.into()).0,
+        &[RowNumber::from(1)]
+    );
+}

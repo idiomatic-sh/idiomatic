@@ -343,3 +343,36 @@ fn check_renumbered_values(remapped: &PackedTable) {
         CellWord::from(5000_u64)
     );
 }
+
+#[test]
+fn reads_and_remaps_the_home_file() {
+    let rooms = crate::tables::concepts::worker_room::factory::new(Rc::default(), Off);
+    check(&super::factory::new(
+        Rc::new(rooms),
+        |block| crate::tables::concepts::packed_reader::factory::new(block, &Off),
+        Off,
+    ));
+}
+
+fn check(service: &impl super::interface::PackedTableServicePort) {
+    let shape = test_shape(&[("file", CellKind::File)]);
+    let column = StoredWords::standalone(Words::Constant(1_u64.into()));
+    let packed =
+        PackedTable::from_parts(shape, 2.into(), HomeFile(1), Arc::from([Arc::new(column)]));
+    assert_eq!(
+        service.inspect(&packed).cell(1.into(), 0.into()),
+        CellWord::from(1_u64)
+    );
+    let files = [Half::from(0), Half::from(42)];
+    let remapped = service.receive(&packed, FileRenumbering(&files), WordRenumbering(&[]));
+    assert_eq!(
+        service
+            .receive(&packed, FileRenumbering(&files), WordRenumbering(&[]))
+            .home,
+        HomeFile(42)
+    );
+    assert_eq!(
+        service.inspect(&remapped).cell(1.into(), 0.into()),
+        CellWord::from(42_u64)
+    );
+}

@@ -28,7 +28,7 @@ use std::sync::Arc;
 #[test]
 fn assemble_routes_local_file_pieces_and_compares_equality() {
     let room = Rc::new(WorkerRoom::default());
-    let service = crate::tables::concepts::population::factory::new(
+    let service = super::factory::new(
         Rc::new(crate::tables::concepts::worker_room::factory::new(
             Rc::clone(&room),
             Off,
@@ -36,6 +36,10 @@ fn assemble_routes_local_file_pieces_and_compares_equality() {
         Rc::new(crate::tables::types_test::indexes()),
         Off,
     );
+    check(&service);
+}
+fn check(service: &impl super::interface::PopulationServicePort) {
+    use super::types::{PieceIndex, PieceSelection};
     let decl = test_shape(&[("file", CellKind::File)]);
     let p1 = PackedTable::from_parts(
         decl.clone(),
@@ -62,16 +66,44 @@ fn assemble_routes_local_file_pieces_and_compares_equality() {
         service.reach(&pop, ColumnNumber::from(0_u32)),
         KeyReach::FilePieces
     );
+    assert_eq!(
+        service
+            .assemble(&decl, &[&p1, &p2])
+            .map(|assembled| assembled.rows),
+        Ok(RowCount::from(3))
+    );
+    let wrong = test_shape(&[("y", CellKind::Number)]);
+    assert_eq!(
+        service
+            .assemble(&wrong, &[&p1])
+            .map(|assembled| assembled.rows),
+        Err(ryo_table::table::errors::TableError::ShapesDiffer)
+    );
+    assert_eq!(
+        service.piece_offsets(&pop),
+        &[RowNumber::from(0), RowNumber::from(2)]
+    );
+    assert_eq!(
+        service.matching_piece_indices(&pop, 0.into(), 2_u64.into()),
+        PieceSelection::One(PieceIndex(1))
+    );
+    assert_eq!(
+        service
+            .find_in_population(&pop, 0.into(), 1_u64.into())
+            .collect::<Vec<_>>(),
+        vec![RowNumber::from(0), RowNumber::from(1)]
+    );
     let mut rows = Vec::new();
+    let expected = vec![RowNumber::from(2_u32)];
+    assert_ne!(rows, expected);
     service.matching_rows(
         &pop,
         ColumnNumber::from(0_u32),
         CellWord::from(2_u64),
         &mut rows,
     );
-    assert_eq!(rows, vec![RowNumber::from(2_u32)]);
-    let full = service.materialize(&pop);
-    assert_eq!(full.rows, RowCount::from(3));
+    assert_eq!(rows, expected);
+    assert_eq!(service.materialize(&pop).rows, RowCount::from(3));
     let pop2 = match service.assemble(&decl, &[&p1, &p2]) {
         Ok(assembled) => assembled,
         Err(error) => panic!("assemble 2 failed: {error:?}"),
@@ -499,8 +531,6 @@ fn repeated_multi_piece_lookups_materialize_once_in_population_owner() {
     }
     assert_eq!(kit.0.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
-
-use crate::tables::concepts::population::interface::PopulationServicePort as _;
 
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;

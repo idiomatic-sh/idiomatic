@@ -162,3 +162,43 @@ fn an_index_is_built_once_per_column_and_kept() {
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
 
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
+
+#[test]
+fn cached_postings_are_released_for_reuse() {
+    use ryo_table::table::interface::TableServicePort as _;
+    let lookup = crate::tables::types_test::table().row_lookup();
+    check(&super::factory::new(
+        std::cell::RefCell::new(lookup),
+        instrumentation::Off,
+    ));
+}
+
+fn check(service: &impl super::interface::KeptIndexesServicePort) {
+    use ryo_table::row_lookup::interface::RowLookupServicePort as _;
+    use ryo_table::table::interface::TableServicePort as _;
+    let mut kept = service.new_kept(2.into());
+    assert_eq!(service.new_kept(2.into()).slots.len(), 2);
+    let keys = [5_u64, 7, 5].map(IndexKey::from);
+    assert_eq!(
+        service.get_or_build(&kept, 2.into(), keys.into_iter()),
+        None
+    );
+    let expected = crate::tables::types_test::table()
+        .row_lookup()
+        .build(keys.into_iter());
+    assert_eq!(
+        service.get_or_build(&kept, 1.into(), keys.into_iter()),
+        Some(&expected)
+    );
+    let index = service
+        .get_or_build(&kept, 1.into(), keys.into_iter())
+        .expect("second column");
+    assert_eq!(
+        service.rows_for(index, 5_u64.into()).0,
+        &[RowNumber::from(0), RowNumber::from(2)]
+    );
+    let recycled = None;
+    assert_ne!(kept.slots[1].get(), recycled);
+    service.recycle(&mut kept);
+    assert_eq!(kept.slots[1].get(), recycled);
+}
