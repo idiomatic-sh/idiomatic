@@ -476,10 +476,12 @@ fn check<C>(
     service.bind_words(submitted, translations);
     assert_eq!(service.words_bound(submitted), installed);
     assert_eq!(RowCount::from(&service.bound(submitted)), RowCount::from(1));
+    assert_eq!(service.raw(submitted).column(column).at(0.into()), symbol);
     let translated = service.bound(submitted);
-    assert_eq!(service.same_rows(&translated, &retained_table), same);
     let unchanged = service.bound(control);
-    check_control_fill(service.words_bound(control), &service.read(&unchanged));
+    let translated_rows = service.same_rows(&translated, &retained_table);
+    let binding = service.words_bound(control);
+    check_independent_fills(translated_rows, binding, &service.read(&unchanged));
     assert_eq!(
         service.write_answers(&prepared, rows).finish().rows(),
         RowCount::from(0)
@@ -493,10 +495,12 @@ fn check<C>(
     assert_eq!(probe.last(), released);
 }
 
-fn check_control_fill(
+fn check_independent_fills(
+    translated: PopulationEquality,
     binding: WordBinding,
     view: &impl ryo_table::stored_read::interface::StoredReadServicePort,
 ) {
+    assert_eq!(translated, PopulationEquality::Same);
     assert_eq!(binding, WordBinding::Unbound);
     assert_eq!(view.rows(), RowCount::from(1));
     assert_eq!(view.cell(0.into(), 0.into()), CellWord::from(3_u64));
