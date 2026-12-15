@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 99 | 11 |
+| [Asset bugs](#asset-bugs) | 100 | 11 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [x] **Verify the parent of a versioned spec** · The worker changes passed child validation while the parent still pinned the old definition. Language-crate 0.4.68 now selects language 0.5.64. Verify both definitions and resolve a real provider with tm explain.
 - [x] **Worker factories with more than one outbound role** · Language 0.5.64 requires one syntax parser and one slot per outbound port. A group must contain distinct adapters of that port. The 44 binding scenarios reject split roles, duplicate members, foreign factories, extra parsers and misplaced tuples.
 - [x] **Worker registration omitted the reader assembly choice** · The language scaffold binds the four required constructors and the local reader assembly function. The rule checks that the provider directly returns its Readers record, rejects a missing or shadowed builder and accepts distinct private domain factory paths. Both definitions and a fresh provider render passed locally. Full provider migration is still open.
 - [ ] **Command declarations need ownership checks beyond the surface syntax.** · Verify receiver and argument identity for ordinary and prevalidated commands, including macro expansion and aliases that cross modules. A source-level signature scan alone cannot establish these properties.
