@@ -1,5 +1,6 @@
 //! Behavioral proofs for the scheduler-backed spread.
 
+use super::interface::SpreadServicePort;
 use crate::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use crate::outbound::scheduler::factory::rayon as rayon_scheduler;
 use crate::outbound::scheduler::fixtures::fake::{FailingSchedulerFake, SchedulerFake};
@@ -861,5 +862,37 @@ fn bounded_cross_file_shards_cap_concurrency_and_match_serial_deterministically(
     assert_eq!(
         shards_in, 2_u64,
         "6 groups on 10 workers must use two shards"
+    );
+}
+
+#[test]
+fn serial_and_parallel_dispatch_deliver_ordered_answers_and_the_shard_error() {
+    let loaded = build_two_group_programs();
+    check(
+        super::factory::new(SchedulerFake::with_workers(WorkerCount::from(1_u32)), Off),
+        &loaded,
+    );
+    check(
+        super::factory::new(rayon_scheduler(WorkersAsked::from(2_u32), Off), Off),
+        &loaded,
+    );
+}
+
+// Only the engine creates CrossFileJobs and decodes JobAnswers. Exercise the
+// selected service through that entry and compare the decoded answers.
+fn check(service: impl SpreadServicePort<MinimalStore> + 'static, loaded: &Programs) {
+    let engine = build_service_with_budget(service, FailOnNthRuleBudget::new(2_usize));
+    let answers = run_two_groups(&engine, loaded).expect("the first two rules fit");
+    assert_complete_spread(&answers);
+    let order: Vec<_> = answers
+        .rules
+        .iter()
+        .map(|answer| (u32::from(answer.request), u32::from(answer.rule)))
+        .collect();
+    assert_eq!(order, [(0_u32, 0_u32), (1_u32, 1_u32)]);
+    let failure = run_two_groups(&engine, loaded).expect_err("the next probe fails");
+    assert_eq!(
+        failure,
+        CrossFileError::MemoryRead(ToolMessage::from("shard budget probe failed".to_owned()))
     );
 }

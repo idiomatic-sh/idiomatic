@@ -1,7 +1,6 @@
 //! Behavioral proofs for [`super::interface::BudgetServicePort`].
 
-use super::factory;
-use super::interface::BudgetServicePort as _;
+use super::interface::BudgetServicePort;
 use crate::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use crate::outbound::memory::errors::MemoryError;
 use crate::outbound::memory::fixtures::fake::MemoryFake;
@@ -14,7 +13,7 @@ use ryo_operators::RuleOrdinal;
 fn reports_fits_when_resident_bytes_are_within_budget() {
     let fake = MemoryFake::with_bytes(MemoryBytes::from(1000_u64), MemoryBytes::from(500_u64));
     let recorder = Recorder::default();
-    let guard = factory::new(fake, MemoryBytes::from(1000_u64), recorder.clone());
+    let guard = super::factory::new(fake, MemoryBytes::from(1000_u64), recorder.clone());
 
     assert_eq!(
         guard.check(RuleOrdinal::from(0_u32)),
@@ -28,7 +27,7 @@ fn reports_fits_when_resident_bytes_are_within_budget() {
 fn reports_exceeds_when_resident_bytes_exceed_budget() {
     let fake = MemoryFake::with_bytes(MemoryBytes::from(1000_u64), MemoryBytes::from(1500_u64));
     let recorder = Recorder::default();
-    let guard = factory::new(fake, MemoryBytes::from(1000_u64), recorder.clone());
+    let guard = super::factory::new(fake, MemoryBytes::from(1000_u64), recorder.clone());
 
     assert_eq!(
         guard.check(RuleOrdinal::from(1_u32)),
@@ -45,7 +44,7 @@ fn preserves_the_typed_read_error_before_engine_translation() {
     };
     let probe = MemoryFake::scripted(Ok(MemoryBytes::from(123_u64)), Err(error.clone()));
     let recorder = Recorder::default();
-    let guard = factory::new(probe, MemoryBytes::from(123_u64), recorder.clone());
+    let guard = super::factory::new(probe, MemoryBytes::from(123_u64), recorder.clone());
 
     assert_eq!(guard.budget(), Err(error));
     assert_budget_outcome(&recorder, "read_error");
@@ -62,7 +61,7 @@ fn propagates_memory_read_failure_as_tool_message() {
         }),
     );
     let recorder = Recorder::default();
-    let guard = factory::new(fake, MemoryBytes::from(1000_u64), recorder.clone());
+    let guard = super::factory::new(fake, MemoryBytes::from(1000_u64), recorder.clone());
 
     assert_eq!(
         guard.check(RuleOrdinal::from(2_u32)),
@@ -76,7 +75,7 @@ fn propagates_memory_read_failure_as_tool_message() {
 #[test]
 fn enforces_exact_zero_and_u64_max_budget_boundaries_fail_closed() {
     // Exact equality fits; +1 byte exceeds.
-    let at_cap = factory::new(
+    let at_cap = super::factory::new(
         MemoryFake::with_bytes(MemoryBytes::from(1024_u64), MemoryBytes::from(1024_u64)),
         MemoryBytes::from(1024_u64),
         Recorder::default(),
@@ -86,7 +85,7 @@ fn enforces_exact_zero_and_u64_max_budget_boundaries_fail_closed() {
         Ok(BudgetCheck::Fits)
     );
 
-    let over_by_one = factory::new(
+    let over_by_one = super::factory::new(
         MemoryFake::with_bytes(MemoryBytes::from(1024_u64), MemoryBytes::from(1025_u64)),
         MemoryBytes::from(1024_u64),
         Recorder::default(),
@@ -97,7 +96,7 @@ fn enforces_exact_zero_and_u64_max_budget_boundaries_fail_closed() {
     );
 
     // Zero budget fits only at 0 resident bytes and refuses any non-zero usage including u64::MAX.
-    let zero_at_zero = factory::new(
+    let zero_at_zero = super::factory::new(
         MemoryFake::with_bytes(MemoryBytes::from(0_u64), MemoryBytes::from(0_u64)),
         MemoryBytes::from(0_u64),
         Recorder::default(),
@@ -107,7 +106,7 @@ fn enforces_exact_zero_and_u64_max_budget_boundaries_fail_closed() {
         Ok(BudgetCheck::Fits)
     );
 
-    let zero_at_one = factory::new(
+    let zero_at_one = super::factory::new(
         MemoryFake::with_bytes(MemoryBytes::from(0_u64), MemoryBytes::from(1_u64)),
         MemoryBytes::from(0_u64),
         Recorder::default(),
@@ -117,7 +116,7 @@ fn enforces_exact_zero_and_u64_max_budget_boundaries_fail_closed() {
         Ok(BudgetCheck::Exceeds)
     );
 
-    let at_max = factory::new(
+    let at_max = super::factory::new(
         MemoryFake::with_bytes(MemoryBytes::from(1024_u64), MemoryBytes::from(u64::MAX)),
         MemoryBytes::from(u64::MAX - 1_u64),
         Recorder::default(),
@@ -144,8 +143,11 @@ fn assert_budget_outcome(recorder: &Recorder, outcome: &'static str) {
     );
 }
 
-/// Each read reports one more resident byte. A second cap lookup would fail.
-struct GrowingMemory(std::sync::atomic::AtomicU64);
+/// Each read reports one more resident byte until the probe becomes unreadable.
+struct GrowingMemory {
+    next: std::sync::atomic::AtomicU64,
+    last_readable: u64,
+}
 
 impl crate::MemoryOutboundPort for GrowingMemory {
     fn budget(&self) -> Result<MemoryBytes, MemoryError> {
@@ -153,9 +155,13 @@ impl crate::MemoryOutboundPort for GrowingMemory {
     }
 
     fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError> {
-        Ok(MemoryBytes::from(
-            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        ))
+        let used = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if used > self.last_readable {
+            return Err(MemoryError::Unreadable {
+                reason: MemoryFailure::from("probe disconnected".to_owned()),
+            });
+        }
+        Ok(MemoryBytes::from(used))
     }
 }
 
@@ -163,7 +169,10 @@ impl crate::MemoryOutboundPort for GrowingMemory {
 fn query_factory_reuses_the_cap_and_refreshes_usage_before_each_rule() {
     let limit = MemoryBytes::from(512_u64);
     let recorder = Recorder::default();
-    let memory = GrowingMemory(std::sync::atomic::AtomicU64::new(512));
+    let memory = GrowingMemory {
+        next: std::sync::atomic::AtomicU64::new(512),
+        last_readable: u64::MAX,
+    };
     let guard = crate::factory::new((memory, limit, recorder.clone())).budget();
     assert_eq!(guard.check(RuleOrdinal::from(0_u32)), Ok(BudgetCheck::Fits));
     assert_eq!(
@@ -179,4 +188,26 @@ fn query_factory_reuses_the_cap_and_refreshes_usage_before_each_rule() {
         point.outcomes,
         std::collections::BTreeMap::from([("fits", 1), ("exceeds", 1)])
     );
+}
+
+#[test]
+fn budget_compares_each_reading_and_preserves_probe_failure() {
+    let probe = GrowingMemory {
+        next: std::sync::atomic::AtomicU64::new(512),
+        last_readable: 513,
+    };
+    check(&super::factory::new(
+        probe,
+        MemoryBytes::from(512_u64),
+        Recorder::default(),
+    ));
+}
+
+fn check(service: &impl BudgetServicePort) {
+    assert_eq!(service.budget(), Ok(BudgetCheck::Fits));
+    assert_eq!(service.budget(), Ok(BudgetCheck::Exceeds));
+    let failure = MemoryError::Unreadable {
+        reason: MemoryFailure::from("probe disconnected".to_owned()),
+    };
+    assert_eq!(service.budget(), Err(failure));
 }
