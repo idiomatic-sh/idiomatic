@@ -3,6 +3,7 @@ use super::cross_file::{CrossFileReplay, CrossFileWorkers, cross_file_workers};
 use crate::corpus::check_ops;
 use instrumentation::Off;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
+use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
@@ -24,57 +25,63 @@ impl RuleBudgetReplay {
         impl Words<Instruments = Off> + use<>,
         impl TreesServicePort + use<>,
         impl TableServicePort + 'static + use<>,
+        impl PrefixServicePort + use<>,
         impl RuleBudgetServicePort + use<>,
     > {
         cross_file_workers(kit.at_point("cross_file.budget.check"))
     }
 }
 
-impl<D, O, T, A, B> ReplayCase<RecordingKit, CrossFileWorkers<ComponentKit, D, O, T, A, B>>
+impl<D, O, T, A, Prefix, B>
+    ReplayCase<RecordingKit, CrossFileWorkers<ComponentKit, D, O, T, A, Prefix, B>>
     for RuleBudgetReplay
 where
     D: Words<Instruments = ComponentKit>,
     O: Words<Instruments = Off>,
     T: TreesServicePort,
     A: TableServicePort + 'static,
+    Prefix: PrefixServicePort + 'static,
     B: RuleBudgetServicePort + 'static,
 {
     const OPERATION: OperationId = OperationId::new("engine.cross_file.budget.check");
     type Prepared = <CrossFileReplay<1> as ReplayCase<
         ComponentKit,
-        CrossFileWorkers<ComponentKit, D, O, T, A, B>,
+        CrossFileWorkers<ComponentKit, D, O, T, A, Prefix, B>,
     >>::Prepared;
     type Expected = <CrossFileReplay<1> as ReplayCase<
         ComponentKit,
-        CrossFileWorkers<ComponentKit, D, O, T, A, B>,
+        CrossFileWorkers<ComponentKit, D, O, T, A, Prefix, B>,
     >>::Expected;
     type Output<'a>
         = <CrossFileReplay<1> as ReplayCase<
         ComponentKit,
-        CrossFileWorkers<ComponentKit, D, O, T, A, B>,
+        CrossFileWorkers<ComponentKit, D, O, T, A, Prefix, B>,
     >>::Output<'a>
     where
         Self::Prepared: 'a;
 
     fn prepare(
         capture: &Capture,
-        kit: CrossFileWorkers<ComponentKit, D, O, T, A, B>,
+        kit: CrossFileWorkers<ComponentKit, D, O, T, A, Prefix, B>,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         check_ops(
             capture,
-            <Self as ReplayCase<RecordingKit, CrossFileWorkers<ComponentKit, D, O, T, A, B>>>::OPERATION,
+            <Self as ReplayCase<
+                RecordingKit,
+                CrossFileWorkers<ComponentKit, D, O, T, A, Prefix, B>,
+            >>::OPERATION,
             1,
         )?;
         <CrossFileReplay<1> as ReplayCase<
             ComponentKit,
-            CrossFileWorkers<ComponentKit, D, O, T, A, B>,
+            CrossFileWorkers<ComponentKit, D, O, T, A, Prefix, B>,
         >>::prepare(capture, kit)
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         <CrossFileReplay<1> as ReplayCase<
             ComponentKit,
-            CrossFileWorkers<ComponentKit, D, O, T, A, B>,
+            CrossFileWorkers<ComponentKit, D, O, T, A, Prefix, B>,
         >>::run(state)
     }
 
@@ -84,7 +91,7 @@ where
     {
         <CrossFileReplay<1> as ReplayCase<
             ComponentKit,
-            CrossFileWorkers<ComponentKit, D, O, T, A, B>,
+            CrossFileWorkers<ComponentKit, D, O, T, A, Prefix, B>,
         >>::verify(expected, actual, checks);
     }
 }

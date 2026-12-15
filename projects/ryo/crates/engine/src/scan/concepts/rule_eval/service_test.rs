@@ -21,6 +21,7 @@ use crate::screen::types::{ScreenScratch, Screens};
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::SourcePath;
+use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     AntijoinArguments, LogicalNode, OperatorCall, PlanInput, PlanInputList, PlanNodeId,
@@ -188,9 +189,14 @@ fn build_incomplete_reads_matches_exact_catalog_relation_and_syntax_tree() {
         Missing::Any,
     )];
     let kernels_svc = crate::scan::service_test::test_kernels();
+    let trees = crate::scan::service_test::fake_store::trees(Off);
     let runner_svc = RunService::new(
         kernels_svc,
-        StopsService::new(ryo_operators::FunctionItems::all(), Off),
+        StopsService::new(
+            ryo_operators::FunctionItems::all(),
+            ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+            Off,
+        ),
         Off,
     );
     let eval_svc = RuleEvalService::new(
@@ -198,9 +204,7 @@ fn build_incomplete_reads_matches_exact_catalog_relation_and_syntax_tree() {
         crate::scan::service_test::test_catalog(),
         ryo_symbols::factory::new(Off),
         crate::scan::service_test::fake_store::table(Off),
-        crate::scan::service_test::fake_store::trees(Off)
-            .lookup()
-            .clone(),
+        trees.lookup().clone(),
         Off,
     );
     let built =
@@ -413,9 +417,14 @@ fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_compl
         InputSource::Filled(relation),
         crate::scan::types::FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32)),
         |ctx, worker, node| {
+            let trees = crate::scan::service_test::fake_store::trees(Off);
             let runner = RunService::new(
                 crate::scan::service_test::test_kernels(),
-                StopsService::new(ryo_operators::FunctionItems::all(), Off),
+                StopsService::new(
+                    ryo_operators::FunctionItems::all(),
+                    ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+                    Off,
+                ),
                 Off,
             );
             let eval = RuleEvalService::new(
@@ -423,9 +432,7 @@ fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_compl
                 crate::scan::service_test::test_catalog(),
                 ryo_symbols::factory::new(Off),
                 crate::scan::service_test::fake_store::table(Off),
-                crate::scan::service_test::fake_store::trees(Off)
-                    .lookup()
-                    .clone(),
+                trees.lookup().clone(),
                 Off,
             );
             let mut lent: Option<LentFile<'_, NoFactSource>> = None;
@@ -462,9 +469,14 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
             let right_name = RelationName::from("right_rel".to_owned());
             let lang = eval_ctx.language_name;
             let kernels = crate::scan::service_test::test_kernels();
+            let trees = crate::scan::service_test::fake_store::trees(Off);
             let runner = RunService::new(
                 kernels,
-                StopsService::new(ryo_operators::FunctionItems::all(), Off),
+                StopsService::new(
+                    ryo_operators::FunctionItems::all(),
+                    ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+                    Off,
+                ),
                 Off,
             );
             let eval_svc = RuleEvalService::new(
@@ -472,9 +484,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
                 crate::scan::service_test::test_catalog(),
                 ryo_symbols::factory::new(Off),
                 crate::scan::service_test::fake_store::table(Off),
-                crate::scan::service_test::fake_store::trees(Off)
-                    .lookup()
-                    .clone(),
+                trees.lookup().clone(),
                 Off,
             );
             let mut lent: Option<LentFile<'_, NoFactSource>> = None;

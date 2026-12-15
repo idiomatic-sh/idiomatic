@@ -13,6 +13,8 @@ use ryo_language::{
     ProjectDependency, ProjectDependencyState, ProjectEntries, ProjectToRead, RootPath,
     SymbolTable as _, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
+use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
+use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, RunService, StopsService,
 };
@@ -30,8 +32,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 type ProjectStore = Store;
 type ProjectStores = Store;
-type ProjectRun<O> =
-    RunService<KernelsService<CompareService<Off>, Off, O>, StopsService<Off>, Off>;
+type ProjectRun<Prefix, O> =
+    RunService<KernelsService<CompareService<Off>, Off, O>, StopsService<Off, Prefix>, Off>;
 
 /// Configurable `LanguagePort` double counting `project()` calls and emitting `FilePackageRow`s.
 #[derive(Clone)]
@@ -194,7 +196,9 @@ impl MissingContribution for DemoMissing {
 }
 
 /// Concrete `CrossFileEnv` generic over spread, budget, and instruments.
-pub(crate) struct DemoCrossFileEnv<Sp, B, I, D, O, T>(PhantomData<(Sp, B, I, D, O, T)>);
+pub(crate) struct DemoCrossFileEnv<Prefix, Sp, B, I, D, O, T>(
+    PhantomData<(Prefix, Sp, B, I, D, O, T)>,
+);
 
 impl<
     T: TreesServicePort,
@@ -203,7 +207,8 @@ impl<
     I,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-> CrossFileEnv for DemoCrossFileEnv<Sp, B, I, D, O, T>
+    Prefix: PrefixServicePort,
+> CrossFileEnv for DemoCrossFileEnv<Prefix, Sp, B, I, D, O, T>
 where
     Sp: CrossFileSpread<ProjectStore>,
     B: RuleBudgetServicePort,
@@ -233,7 +238,7 @@ where
         ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Run = ProjectRun<O>;
+    type Run = ProjectRun<Prefix, O>;
     type Locate = T::Locate;
     type Spread = Sp;
     type Budget = B;
@@ -251,6 +256,7 @@ pub(crate) fn cross_file_service<Sp, B, I>(
     instruments: I,
 ) -> CrossFileService<
     DemoCrossFileEnv<
+        impl PrefixServicePort,
         Sp,
         B,
         I,
@@ -265,6 +271,7 @@ where
     I: Instruments + Clone,
 {
     let trees = crate::fake_store::trees(instruments.clone());
+    let prefix = ryo_operators::factory::new(Off).prefix(trees.lookup().clone());
     CrossFileService::new(CrossFileParts {
         populations: ryo_engine::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(instruments.clone()),
@@ -283,7 +290,7 @@ where
                 ryo_symbols::factory::new(Off),
                 Off,
             ),
-            StopsService::new(ryo_operators::FunctionItems::all(), Off),
+            StopsService::new(ryo_operators::FunctionItems::all(), prefix, Off),
             Off,
         ),
 

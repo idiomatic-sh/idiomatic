@@ -4,6 +4,8 @@ use super::service::{CompletenessService, EmptinessProof, covered_empty, reachab
 use super::types::{IncompleteRead, IncompleteScope};
 use crate::scan::service_test::fake_store::{Store, TestTable};
 use instrumentation::Off;
+use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
+use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     AdmittedSubjects, AntijoinArguments, AsOfArguments, AsOfBound, CapturePath, Demand, FactRows,
@@ -30,6 +32,7 @@ use ryo_table::{
     table_write::interface::TableWriteServicePort as _,
     tables::types::WorkerShare,
 };
+use ryo_tree::trees::interface::TreesServicePort as _;
 use std::sync::Mutex;
 
 type TestStore = Store;
@@ -144,12 +147,17 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Re
     }
 }
 
-struct RecordingRunner {
+struct RecordingRunner<Prefix> {
+    prefix: Prefix,
     excluded_seen: Mutex<Vec<u64>>,
     run_rows: Vec<(u64, u64)>,
 }
 
-impl Run<TestStore> for RecordingRunner {
+impl<Prefix: PrefixServicePort> Run<TestStore> for RecordingRunner<Prefix> {
+    type Prefix = Prefix;
+    fn prefix(&self) -> &Self::Prefix {
+        &self.prefix
+    }
     fn run(
         &self,
         program: &PreparedProgram,
@@ -274,7 +282,9 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
     let (plan, left, right, anti) = antijoin_program();
     let factory = Store::default();
     let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let trees = crate::scan::service_test::fake_store::trees(Off);
     let runner = RecordingRunner {
+        prefix: ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
         excluded_seen: Mutex::new(Vec::new()),
         run_rows: vec![(1_u64, 10_u64), (2_u64, 20_u64)],
     };
@@ -290,9 +300,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
 
     // In per-file phase, antijoin is withheld completely (0 rows).
     let mut file_inputs = DummyInputs {
-        tree: ryo_tree::trees::interface::TreesServicePort::empty(
-            &crate::scan::service_test::fake_store::trees(Off),
-        ),
+        tree: ryo_tree::trees::interface::TreesServicePort::empty(&trees),
         after_last_file: false,
     };
     let completeness = CompletenessService::new(
@@ -318,9 +326,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
 
     // In cross-file phase, only file 1 is withheld and file 2 survives.
     let mut cross_inputs = DummyInputs {
-        tree: ryo_tree::trees::interface::TreesServicePort::empty(
-            &crate::scan::service_test::fake_store::trees(Off),
-        ),
+        tree: ryo_tree::trees::interface::TreesServicePort::empty(&trees),
         after_last_file: true,
     };
     completeness
@@ -381,14 +387,14 @@ fn restrict_uncertain_excludes_files_on_as_of() {
     let dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let factory = Store::default();
     let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let trees = crate::scan::service_test::fake_store::trees(Off);
     let runner = RecordingRunner {
+        prefix: ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
         excluded_seen: Mutex::new(Vec::new()),
         run_rows: Vec::new(),
     };
     let mut inputs = DummyInputs {
-        tree: ryo_tree::trees::interface::TreesServicePort::empty(
-            &crate::scan::service_test::fake_store::trees(Off),
-        ),
+        tree: ryo_tree::trees::interface::TreesServicePort::empty(&trees),
         after_last_file: true,
     };
     let mut resources = DummyResources {

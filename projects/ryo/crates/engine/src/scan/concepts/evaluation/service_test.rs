@@ -45,6 +45,8 @@ use ryo_language::{
     Bytes, FilePath, FileProject, LanguageNaming, NoteRequest, ObservedEntries, ObservedEntryState,
     ProjectSearchScope, RootPath, SourcePath, SymbolTableService,
 };
+use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
+use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     FileBuffers, HostedNumber, OperatorFault, PlanInputs, PlanNodeId, PreparedProgram, Resources,
@@ -299,8 +301,12 @@ impl<
     type Instruments = Off;
 }
 
-struct EmptyRunner;
-impl Run<TestStore> for EmptyRunner {
+struct EmptyRunner<Prefix>(Prefix);
+impl<Prefix: PrefixServicePort> Run<TestStore> for EmptyRunner<Prefix> {
+    type Prefix = Prefix;
+    fn prefix(&self) -> &Self::Prefix {
+        &self.0
+    }
     fn run(
         &self,
         _: &PreparedProgram,
@@ -547,31 +553,28 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     let mut scratch = ScanScratch::from_parts(Some(core), open_counters, Vec::new(), Off);
     let observe = StubObserve(ProjectSearchScope::Undeclared);
     let root = RootPath::from("/repo".to_owned());
+    let trees = crate::scan::service_test::fake_store::trees(Off);
     let pass = ScreeningPassService::<PassEnv<_, _, _>>::new(
         EmptyScreen,
         SymbolTableService,
         ryo_symbols::factory::new(Off),
         crate::scan::service_test::fake_store::table(Off),
-        &crate::scan::service_test::fake_store::trees(Off),
+        &trees,
         Off,
     );
     let eval_svc = EvaluationService::new(
         pass,
         RuleEvalService::new(
-            EmptyRunner,
+            EmptyRunner(ryo_operators::factory::new(Off).prefix(trees.lookup().clone())),
             crate::scan::service_test::test_catalog(),
             ryo_symbols::factory::new(Off),
             crate::scan::service_test::fake_store::table(Off),
-            crate::scan::service_test::fake_store::trees(Off)
-                .lookup()
-                .clone(),
+            trees.lookup().clone(),
             Off,
         ),
         ryo_symbols::factory::new(Off),
         crate::scan::service_test::fake_store::table(Off),
-        crate::scan::service_test::fake_store::trees(Off)
-            .lookup()
-            .clone(),
+        trees.lookup().clone(),
         Off,
     );
     let mut file = ScanFile {
@@ -1364,7 +1367,7 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
         Off,
     );
     let executor = RuleEvalService::new(
-        EmptyRunner,
+        EmptyRunner(ryo_operators::factory::new(Off).prefix(trees.lookup().clone())),
         crate::scan::service_test::test_catalog(),
         dictionaries.clone(),
         table.clone(),
@@ -1412,31 +1415,28 @@ fn absent_named_relation_materializes_empty_table_without_language_lend() {
         absent_named: vec![&TWO_LOAD_NAMED_SCHEMA],
         ..FileDemand::default()
     };
+    let trees = crate::scan::service_test::fake_store::trees(Off);
     let pass = ScreeningPassService::<PassEnv<_, _, _>>::new(
         EmptyScreen,
         SymbolTableService,
         ryo_symbols::factory::new(Off),
         crate::scan::service_test::fake_store::table(Off),
-        &crate::scan::service_test::fake_store::trees(Off),
+        &trees,
         Off,
     );
     let eval_svc = EvaluationService::new(
         pass,
         RuleEvalService::new(
-            EmptyRunner,
+            EmptyRunner(ryo_operators::factory::new(Off).prefix(trees.lookup().clone())),
             crate::scan::service_test::test_catalog(),
             ryo_symbols::factory::new(Off),
             crate::scan::service_test::fake_store::table(Off),
-            crate::scan::service_test::fake_store::trees(Off)
-                .lookup()
-                .clone(),
+            trees.lookup().clone(),
             Off,
         ),
         ryo_symbols::factory::new(Off),
         crate::scan::service_test::fake_store::table(Off),
-        crate::scan::service_test::fake_store::trees(Off)
-            .lookup()
-            .clone(),
+        trees.lookup().clone(),
         Off,
     );
     let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());

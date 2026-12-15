@@ -31,6 +31,8 @@ use ryo_language::{
     ProjectSearchScope, ProjectToRead, RefusedManifest, RootPath, SourcePath, SymbolTableService,
     Symbols, ToolMessage, UnknownReasons,
 };
+use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
+use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
     CompareService, HostedNumber, KernelsService, OperatorCatalogService, PlanNodeId,
     PreparedProgram, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
@@ -128,8 +130,8 @@ impl MissingContribution for TestMissing {
     }
 }
 
-type TestRunService<D> =
-    RunService<KernelsService<CompareService<Off>, Off, D>, StopsService<Off>, Off>;
+type TestRunService<Prefix, D> =
+    RunService<KernelsService<CompareService<Off>, Off, D>, StopsService<Off, Prefix>, Off>;
 
 struct TwoShardSpread;
 impl CrossFileSpread<TestStore> for TwoShardSpread {
@@ -204,13 +206,14 @@ impl<T: crate::BuildPopulation> crate::BuildPopulation for RecordingBuilder<T> {
     }
 }
 
-struct TestEnv<Sp, B, D, T>(std::marker::PhantomData<(Sp, B, D, T)>);
+struct TestEnv<Prefix, Sp, B, D, T>(std::marker::PhantomData<(Prefix, Sp, B, D, T)>);
 impl<
     Sp,
     B,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     T: ryo_tree::trees::interface::TreesServicePort,
-> CrossFileEnv for TestEnv<Sp, B, D, T>
+    Prefix: PrefixServicePort,
+> CrossFileEnv for TestEnv<Prefix, Sp, B, D, T>
 where
     Sp: CrossFileSpread<TestStore>,
     B: RuleBudgetServicePort,
@@ -241,7 +244,7 @@ where
         ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Run = TestRunService<D>;
+    type Run = TestRunService<Prefix, D>;
     type Locate = T::Locate;
     type Spread = Sp;
     type Budget = B;
@@ -306,6 +309,7 @@ fn make_service<Sp, B>(
     populations: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 ) -> CrossFileService<
     TestEnv<
+        impl PrefixServicePort,
         Sp,
         B,
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
@@ -316,10 +320,11 @@ where
     Sp: CrossFileSpread<TestStore>,
     B: RuleBudgetServicePort,
 {
+    let trees = crate::scan::service_test::fake_store::trees(Off);
     CrossFileService::new(CrossFileParts {
         populations: crate::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(Off),
-        trees: crate::scan::service_test::fake_store::trees(Off),
+        trees: trees.clone(),
         language: TestLang(populations),
         stores: Store::default(),
         catalog: CatalogService,
@@ -328,10 +333,14 @@ where
         symbols: SymbolTableService,
         run: RunService::new(
             crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
-            StopsService::new(ryo_operators::FunctionItems::all(), Off),
+            StopsService::new(
+                ryo_operators::FunctionItems::all(),
+                ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+                Off,
+            ),
             Off,
         ),
-        locate: crate::scan::service_test::fake_store::trees(Off).locate(),
+        locate: trees.locate(),
         spread,
         budget,
         missing: TestMissing,
@@ -594,12 +603,13 @@ impl LanguagePort for CountingLang {
     }
 }
 
-struct CountingEnv<D, T, B>(std::marker::PhantomData<(D, T, B)>);
+struct CountingEnv<Prefix, D, T, B>(std::marker::PhantomData<(Prefix, D, T, B)>);
 impl<
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     T: ryo_tree::trees::interface::TreesServicePort,
+    Prefix: PrefixServicePort,
     B: RuleBudgetServicePort,
-> CrossFileEnv for CountingEnv<D, T, B>
+> CrossFileEnv for CountingEnv<Prefix, D, T, B>
 {
     type Populations = crate::ProjectPopulationFactory<
         crate::ProjectPopulationService<
@@ -625,7 +635,7 @@ impl<
         ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Run = TestRunService<D>;
+    type Run = TestRunService<Prefix, D>;
     type Locate = T::Locate;
     type Spread = SerialSpread<Off>;
     type Budget = B;
@@ -707,6 +717,7 @@ fn make_counting_service(
 ) -> (
     CrossFileService<
         CountingEnv<
+            impl PrefixServicePort,
             impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
             impl ryo_tree::trees::interface::TreesServicePort,
             impl RuleBudgetServicePort,
@@ -715,10 +726,11 @@ fn make_counting_service(
     std::sync::Arc<std::sync::atomic::AtomicUsize>,
 ) {
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0_usize));
-    let svc = CrossFileService::<CountingEnv<_, _, _>>::new(CrossFileParts {
+    let trees = crate::scan::service_test::fake_store::trees(Off);
+    let svc = CrossFileService::<CountingEnv<_, _, _, _>>::new(CrossFileParts {
         populations: crate::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(Off),
-        trees: crate::scan::service_test::fake_store::trees(Off),
+        trees: trees.clone(),
         language: CountingLang {
             calls: std::sync::Arc::clone(&calls),
             refuse_relation,
@@ -730,10 +742,14 @@ fn make_counting_service(
         symbols: SymbolTableService,
         run: RunService::new(
             crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
-            StopsService::new(ryo_operators::FunctionItems::all(), Off),
+            StopsService::new(
+                ryo_operators::FunctionItems::all(),
+                ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+                Off,
+            ),
             Off,
         ),
-        locate: crate::scan::service_test::fake_store::trees(Off).locate(),
+        locate: trees.locate(),
         spread: SerialSpread::new(Off),
         budget: crate::factory::new(Off),
         missing: TestMissing,

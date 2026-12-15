@@ -22,6 +22,8 @@ use ryo_language::{
     ObservedEntries, ObservedEntryState, ProjectSearchScope, RootPath, SourcePath,
     SymbolTableService,
 };
+use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
+use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
     FileBuffers, HostedNumber, OperatorCatalogService, OperatorFault, PlanInputs, PlanNodeId,
     PreparedProgram, Resources, RuleOrdinal, Run,
@@ -200,7 +202,13 @@ impl Bind for TestStub {
         )
     }
 }
-impl Run<TestStore> for TestStub {
+struct StubRun<Prefix>(Prefix);
+
+impl<Prefix: PrefixServicePort> Run<TestStore> for StubRun<Prefix> {
+    type Prefix = Prefix;
+    fn prefix(&self) -> &Self::Prefix {
+        &self.0
+    }
     fn run(
         &self,
         _: &PreparedProgram,
@@ -284,12 +292,13 @@ impl<K: instrumentation::Instruments> CrossFileSink<TestStore, K> for RecordingS
         self.manifests.push((file, text));
     }
 }
-struct TestEnv<D, A, T>(std::marker::PhantomData<(D, A, T)>);
+struct TestEnv<Prefix, D, A, T>(std::marker::PhantomData<(Prefix, D, A, T)>);
 impl<
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     A: ryo_table::table::interface::TableServicePort,
     T: ryo_tree::trees::interface::TreesServicePort,
-> ScanEnv for TestEnv<D, A, T>
+    Prefix: PrefixServicePort,
+> ScanEnv for TestEnv<Prefix, D, A, T>
 {
     type Trees = T;
     type Table = A;
@@ -299,7 +308,7 @@ impl<
     type Openers = TestStub;
     type Stores = Store;
     type ScreeningPass = TestStub;
-    type Run = TestStub;
+    type Run = StubRun<Prefix>;
     type Bind = TestStub;
     type PrepareScreens = TestStub;
     type Catalog = CatalogService;
@@ -313,6 +322,7 @@ impl<
 fn make_service_and_programs() -> (
     ScanService<
         TestEnv<
+            impl PrefixServicePort,
             impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
             impl ryo_table::table::interface::TableServicePort,
             impl ryo_tree::trees::interface::TreesServicePort,
@@ -322,10 +332,11 @@ fn make_service_and_programs() -> (
 ) {
     let stub = TestStub::default();
     let stores = Store::default();
-    let locate = fake_store::trees(Off).locate();
+    let trees = fake_store::trees(Off);
+    let locate = trees.locate();
     let service = ScanService::new(ScanParts {
         pass: stub,
-        run: stub,
+        run: StubRun(ryo_operators::factory::new(Off).prefix(trees.lookup().clone())),
         stores,
         bind: stub,
         prepare_screens: stub,
@@ -337,7 +348,7 @@ fn make_service_and_programs() -> (
         openers: stub,
         dictionaries: ryo_symbols::factory::new(Off),
         table: fake_store::table(Off),
-        trees: fake_store::trees(Off),
+        trees,
         instruments: Off,
     });
     let dict_service = ryo_symbols::factory::new(Off);
@@ -453,6 +464,7 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
 fn check_worker_recovery<'s, T>(
     service: &'s ScanService<
         TestEnv<
+            impl PrefixServicePort,
             impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
             impl ryo_table::table::interface::TableServicePort,
             T,

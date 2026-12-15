@@ -21,6 +21,7 @@ use ryo_language::{
     FillExtent, FillerSentence, NamedRequest, PartialRows, RenderOutcome, RenderRequest,
     SourcePath, SyntaxCompleteness, WalkError,
 };
+use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
 use ryo_operators::{
     FactRows, FieldWords, LogicalNode, NativeExtent, NodeTable, OperatorCall, OperatorFault,
     PlanInput, PlanInputList, PlanInputs, Prepare as _, PrepareService, PreparedProgram,
@@ -642,11 +643,9 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
         facts: None,
         file_words: None,
     };
-    let runner = RunService::new(
-        crate::scan::service_test::test_kernels(),
-        StopsService::new(ryo_operators::FunctionItems::all(), Off),
-        Off,
-    );
+    let prefix = ryo_operators::factory::new(Off).prefix(tree.lookup().clone());
+    let stops = StopsService::new(ryo_operators::FunctionItems::all(), prefix, Off);
+    let runner = RunService::new(crate::scan::service_test::test_kernels(), stops, Off);
     runner
         .run(
             ryo_programs::bound_plan(&bound),
@@ -817,11 +816,9 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
         facts: None,
         file_words: None,
     };
-    let runner = RunService::new(
-        crate::scan::service_test::test_kernels(),
-        StopsService::new(ryo_operators::FunctionItems::all(), Off),
-        Off,
-    );
+    let prefix = ryo_operators::factory::new(Off).prefix(tree.lookup().clone());
+    let stops = StopsService::new(ryo_operators::FunctionItems::all(), prefix, Off);
+    let runner = RunService::new(crate::scan::service_test::test_kernels(), stops, Off);
     runner
         .run(
             ryo_programs::bound_plan(&bound),

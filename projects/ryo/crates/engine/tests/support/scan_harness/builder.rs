@@ -15,6 +15,8 @@ use crate::subject::{
 };
 use crate::walk_fixture::{DemoFileProject, demo_connection};
 use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
+use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
+use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_programs::Programs;
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 use ryo_table::table::interface::TableServicePort;
@@ -36,20 +38,22 @@ pub(crate) struct ScanHarnessSpec<'a> {
 }
 
 /// Shared scan service underlying the borrowed worker scratch.
-type SessionService<D, O, T, A, B> = ScanService<DemoScanEnv<PointLog, D, O, T, A, B>>;
+type SessionService<Prefix, D, O, T, A, B> =
+    ScanService<DemoScanEnv<Prefix, PointLog, D, O, T, A, B>>;
 
 /// Active worker handle yielded by `with_scan_worker`.
 pub(crate) struct ScanSession<
     's,
     'a,
+    Prefix: PrefixServicePort,
     T: TreesServicePort,
     A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = PointLog>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
     B: ryo_programs::Bind + 'static,
 > {
-    pub service: &'s SessionService<D, O, T, A, B>,
-    pub scratch: <SessionService<D, O, T, A, B> as ScanWorkers>::Scratch<'s>,
+    pub service: &'s SessionService<Prefix, D, O, T, A, B>,
+    pub scratch: <SessionService<Prefix, D, O, T, A, B> as ScanWorkers>::Scratch<'s>,
     pub places: &'a [BindingPlace],
     pub sink: &'a mut RecordingSink,
     pub paths: &'a [SourcePath<'a>],
@@ -62,8 +66,9 @@ impl<
     A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = PointLog>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
+    Prefix: PrefixServicePort,
     B: ryo_programs::Bind + 'static,
-> ScanSession<'_, '_, T, A, D, O, B>
+> ScanSession<'_, '_, Prefix, T, A, D, O, B>
 {
     /// Scans an available claimed file and returns `(outcome, answers)`.
     pub(crate) fn scan_claimed(
@@ -143,18 +148,19 @@ pub(crate) fn enabled_rule(
 }
 
 /// Runs `body` inside an opened `ScanService` worker for `spec`, closing the worker on exit.
-pub(crate) fn with_scan_worker<F, D, O, T, A, B>(
-    service: &SessionService<D, O, T, A, B>,
+pub(crate) fn with_scan_worker<F, Prefix, D, O, T, A, B>(
+    service: &SessionService<Prefix, D, O, T, A, B>,
     log: &PointLog,
     spec: &ScanHarnessSpec<'_>,
     body: F,
 ) where
+    Prefix: PrefixServicePort,
     B: ryo_programs::Bind + 'static,
     T: TreesServicePort,
     A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = PointLog>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
-    F: FnOnce(&mut ScanSession<'_, '_, T, A, D, O, B>),
+    F: FnOnce(&mut ScanSession<'_, '_, Prefix, T, A, D, O, B>),
 {
     let (reqs, conn) = (
         ScreenRequirements::for_programs(spec.programs),
@@ -291,13 +297,14 @@ impl<
 }
 
 /// `ScanEnv` wired to [`LargeTextHost`].
-pub(crate) struct HostScanEnv<D, T, A, B>(std::marker::PhantomData<(D, T, A, B)>);
+pub(crate) struct HostScanEnv<Prefix, D, T, A, B>(std::marker::PhantomData<(Prefix, D, T, A, B)>);
 impl<
     T: TreesServicePort,
     A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
+    Prefix: PrefixServicePort,
     B: ryo_programs::Bind,
-> crate::subject::ScanEnv for HostScanEnv<D, T, A, B>
+> crate::subject::ScanEnv for HostScanEnv<Prefix, D, T, A, B>
 {
     type Host = LargeTextHost;
     type Project = DemoProjectTables;
@@ -313,7 +320,7 @@ impl<
             instrumentation::Off,
             D,
         >,
-        ryo_operators::StopsService<instrumentation::Off>,
+        ryo_operators::StopsService<instrumentation::Off, Prefix>,
         instrumentation::Off,
     >;
     type Bind = B;
@@ -353,6 +360,7 @@ pub(crate) fn build_large_text_host() -> (ryo_table::table::schema::Shape, Large
 /// Builds a `ScanService<HostScanEnv>` wired to `DemoWalkFactory`.
 pub(crate) fn build_host_scan_service() -> ScanService<
     HostScanEnv<
+        impl PrefixServicePort,
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = instrumentation::Off>,
         impl TreesServicePort,
         impl TableServicePort,
@@ -392,7 +400,11 @@ pub(crate) fn build_host_scan_service() -> ScanService<
                 ryo_symbols::factory::new(Off),
                 Off,
             ),
-            StopsService::new(ryo_operators::FunctionItems::all(), Off),
+            StopsService::new(
+                ryo_operators::FunctionItems::all(),
+                ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+                Off,
+            ),
             Off,
         ),
         stores: Store::default(),

@@ -29,6 +29,8 @@ use ryo_language::{
     ObservedEntryState, ProjectSearchScope, RootPath, SourcePath, SymbolTableService, Symbols,
     TypedReader, VisitRequest, WalkError,
 };
+use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
+use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
     FileBuffers, HostedNumber, OperatorCatalogService, OperatorFault, PlanInputs, PlanNodeId,
     PreparedProgram, Resources, RuleOrdinal, Run,
@@ -213,8 +215,12 @@ impl<
     type Instruments = Off;
 }
 
-struct StubRunner;
-impl Run<TestStore> for StubRunner {
+struct StubRunner<Prefix>(Prefix);
+impl<Prefix: PrefixServicePort> Run<TestStore> for StubRunner<Prefix> {
+    type Prefix = Prefix;
+    fn prefix(&self) -> &Self::Prefix {
+        &self.0
+    }
     fn run(
         &self,
         _program: &PreparedProgram,
@@ -272,9 +278,9 @@ fn make_scan_file<'a>(
     }
 }
 
-type TestLendService<D, L, A, T, Y> = FileLendService<
+type TestLendService<Prefix, D, L, A, T, Y> = FileLendService<
     ScreeningPassService<StubPassEnv<D, A, T>>,
-    RuleEvalService<StubRunner, OperatorCatalogService<Off>, Off, D, A, Y>,
+    RuleEvalService<StubRunner<Prefix>, OperatorCatalogService<Off>, Off, D, A, Y>,
     SymbolTableService,
     L,
     Off,
@@ -284,6 +290,7 @@ type TestLendService<D, L, A, T, Y> = FileLendService<
 >;
 
 fn make_test_lend_svc<L>() -> TestLendService<
+    impl PrefixServicePort,
     impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     L,
     impl ryo_table::table::interface::TableServicePort,
@@ -293,32 +300,29 @@ fn make_test_lend_svc<L>() -> TestLendService<
 where
     L: ryo_tree::locate::interface::LocateServicePort,
 {
+    let trees = crate::scan::service_test::fake_store::trees(Off);
     let pass = ScreeningPassService::<StubPassEnv<_, _, _>>::new(
         StubScreen,
         SymbolTableService,
         ryo_symbols::factory::new(Off),
         crate::scan::service_test::fake_store::table(Off),
-        &crate::scan::service_test::fake_store::trees(Off),
+        &trees,
         Off,
     );
     FileLendService::new(
         pass,
         RuleEvalService::new(
-            StubRunner,
+            StubRunner(ryo_operators::factory::new(Off).prefix(trees.lookup().clone())),
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             ryo_symbols::factory::new(Off),
             crate::scan::service_test::fake_store::table(Off),
-            crate::scan::service_test::fake_store::trees(Off)
-                .lookup()
-                .clone(),
+            trees.lookup().clone(),
             Off,
         ),
         SymbolTableService,
         ryo_symbols::factory::new(Off),
         crate::scan::service_test::fake_store::table(Off),
-        crate::scan::service_test::fake_store::trees(Off)
-            .lookup()
-            .clone(),
+        trees.lookup().clone(),
         Off,
     )
 }
@@ -578,6 +582,7 @@ fn walk_error_after_delivery_preserves_prior_findings_and_allows_worker_reuse() 
 
 fn visit_test_reader<R, L>(
     lend_svc: &TestLendService<
+        impl PrefixServicePort,
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
         L,
         impl ryo_table::table::interface::TableServicePort,

@@ -15,6 +15,8 @@ use ryo_language::{
     Bytes, Dictionary, FileProject, LanguageNumber, ManifestText, NoteRequest, NumberedWalk,
     Relation, SourcePath, SymbolTableService, TableFill,
 };
+use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
+use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
     CompareService, FileBuffers, HostedNumber, KernelsService, OperatorCatalogService, RuleOrdinal,
     RunService, StopsService,
@@ -34,7 +36,8 @@ use ryo_table::{
 use ryo_tree::trees::interface::TreesServicePort;
 use std::sync::Arc;
 
-type EngineRun<O> = RunService<KernelsService<CompareService<Off>, Off, O>, StopsService<Off>, Off>;
+type EngineRun<Prefix, O> =
+    RunService<KernelsService<CompareService<Off>, Off, O>, StopsService<Off, Prefix>, Off>;
 
 /// Static host-table double returning no extra caller-hosted tables.
 #[derive(Clone, Copy, Default)]
@@ -163,8 +166,9 @@ where
 }
 
 /// Concrete `ScanEnv` wiring every real `ryo_engine` and kernel service.
-pub(crate) struct DemoScanEnv<I, D, O, T, A, B, C = NoCount>(
-    std::marker::PhantomData<(I, D, O, T, A, B, C)>,
+pub(crate) struct DemoScanEnv<Prefix, I, D, O, T, A, B, C = NoCount>(
+    std::marker::PhantomData<(I, D, O, T, A)>,
+    std::marker::PhantomData<(Prefix, B, C)>,
 );
 
 impl<
@@ -174,8 +178,9 @@ impl<
     C,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    Prefix: PrefixServicePort,
     B: ryo_programs::Bind,
-> ScanEnv for DemoScanEnv<I, D, O, T, A, B, C>
+> ScanEnv for DemoScanEnv<Prefix, I, D, O, T, A, B, C>
 where
     I: Instruments + Clone + 'static,
     C: CrossingCounter + 'static,
@@ -188,7 +193,7 @@ where
     type Locate = T::Locate;
     type Openers = DemoOpeners<T, I, D>;
     type ScreeningPass = ScreeningPassService<DemoPassEnv<I, D, T, A>>;
-    type Run = EngineRun<O>;
+    type Run = EngineRun<Prefix, O>;
     type Bind = B;
     type PrepareScreens = crate::subject::ScreenService<RecordedScreenEnv<I, D>>;
     type Catalog = CatalogService;
@@ -205,6 +210,7 @@ pub(crate) fn scan_service_with<I, C>(
     stores: Store<C>,
 ) -> ScanService<
     DemoScanEnv<
+        impl PrefixServicePort,
         I,
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
@@ -238,7 +244,11 @@ where
             ryo_symbols::factory::new(Off),
             Off,
         ),
-        StopsService::new(ryo_operators::FunctionItems::all(), Off),
+        StopsService::new(
+            ryo_operators::FunctionItems::all(),
+            ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+            Off,
+        ),
         Off,
     );
     ScanService::new(ScanParts {
@@ -276,6 +286,7 @@ pub(crate) fn scan_service<I>(
     instruments: I,
 ) -> ScanService<
     DemoScanEnv<
+        impl PrefixServicePort,
         I,
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,

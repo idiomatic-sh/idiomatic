@@ -19,6 +19,7 @@ use crate::walk_fixture::{DemoFileProject, demo_connection};
 use crate::{blocks, isolated};
 use instrumentation::Off;
 use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
+use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
     Comparator, ExpressionColumn, OperatorCall, PlanConstant, PlanExpression, PlanNumber,
     ProjectArguments, RowComparison, SourceAlias, StepNumber, WholeNumber,
@@ -60,18 +61,19 @@ fn build_source_with_rows(row_count: usize) -> Vec<u8> {
     out
 }
 
-type MeasuredService<D, O, T, A, B> =
-    crate::subject::ScanService<crate::scan_builder::DemoScanEnv<Off, D, O, T, A, B>>;
+type MeasuredService<Prefix, D, O, T, A, B> =
+    crate::subject::ScanService<crate::scan_builder::DemoScanEnv<Prefix, Off, D, O, T, A, B>>;
 
-fn measure_scan_file<'a, D, O, T, A, B>(
-    service: &'a MeasuredService<D, O, T, A, B>,
-    scratch: &mut <MeasuredService<D, O, T, A, B> as ScanWorkers>::Scratch<'a>,
+fn measure_scan_file<'a, Prefix, D, O, T, A, B>(
+    service: &'a MeasuredService<Prefix, D, O, T, A, B>,
+    scratch: &mut <MeasuredService<Prefix, D, O, T, A, B> as ScanWorkers>::Scratch<'a>,
     file_id: u32,
     path: SourcePath<'_>,
     source: &[u8],
     place: BindingPlace,
 ) -> u64
 where
+    Prefix: PrefixServicePort,
     B: ryo_programs::Bind + 'static,
     T: TreesServicePort,
     A: TableServicePort + 'static,

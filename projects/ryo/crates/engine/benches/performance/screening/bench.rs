@@ -7,6 +7,7 @@ use ryo_engine::{
     WitnessRunService,
 };
 use ryo_language::{IdentifierTest, LanguageNumber, NameText, SourceWords, WordForm};
+use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RunService,
     StopsService,
@@ -61,6 +62,10 @@ impl<L: ryo_plan::lower::interface::LowerServicePort, O: Words<Instruments = Off
     type Dictionaries = O;
     type Instruments = Off;
 }
+
+/// Production operator graph runner shared by the scan and cross-file replays.
+pub(crate) type BenchRunner<O, Prefix> =
+    RunService<KernelsService<CompareService<Off>, Off, O>, StopsService<Off, Prefix>, Off>;
 
 /// Builds the production lowerer.
 pub(crate) fn build_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
@@ -122,10 +127,9 @@ where
 }
 
 /// Builds the production [`RunService`].
-pub(crate) fn build_run_service<O>(
-    words: O,
-) -> RunService<KernelsService<CompareService<Off>, Off, O>, StopsService<Off>, Off>
+pub(crate) fn build_run_service<O, Prefix>(words: O, prefix: Prefix) -> BenchRunner<O, Prefix>
 where
+    Prefix: PrefixServicePort,
     O: Words<Instruments = Off>,
 {
     RunService::new(
@@ -135,7 +139,7 @@ where
             words,
             Off,
         ),
-        StopsService::new(ryo_operators::FunctionItems::all(), Off),
+        StopsService::new(ryo_operators::FunctionItems::all(), prefix, Off),
         Off,
     )
 }

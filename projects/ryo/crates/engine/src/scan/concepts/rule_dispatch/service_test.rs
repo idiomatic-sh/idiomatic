@@ -47,6 +47,8 @@ use ryo_language::{
     FilePath, FileProject, LanguageNaming, ObservedEntries, ObservedEntryState, ProjectSearchScope,
     RootPath, SourcePath,
 };
+use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
+use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
     ColumnSet, LogicalNode, OperatorCall, PlanInput, PlanInputList, Prepare as _, PrepareService,
     StepNumber, StepScope, SubjectScope,
@@ -154,8 +156,12 @@ impl Screen for EmptyScreen {
     }
 }
 
-struct InterruptRunner<'a>(&'a std::sync::atomic::AtomicU32);
-impl Run<TestStore> for InterruptRunner<'_> {
+struct InterruptRunner<'a, Prefix>(&'a std::sync::atomic::AtomicU32, Prefix);
+impl<Prefix: PrefixServicePort> Run<TestStore> for InterruptRunner<'_, Prefix> {
+    type Prefix = Prefix;
+    fn prefix(&self) -> &Self::Prefix {
+        &self.1
+    }
     fn run(
         &self,
         _program: &PreparedProgram,
@@ -322,14 +328,16 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
         group_named: &group_named,
     };
     let calls = std::sync::atomic::AtomicU32::new(0);
+    let trees = crate::scan::service_test::fake_store::trees(Off);
     let nodes = RuleEvalService::new(
-        InterruptRunner(&calls),
+        InterruptRunner(
+            &calls,
+            ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+        ),
         crate::scan::service_test::test_catalog(),
         ryo_symbols::factory::new(Off),
         crate::scan::service_test::fake_store::table(Off),
-        crate::scan::service_test::fake_store::trees(Off)
-            .lookup()
-            .clone(),
+        trees.lookup().clone(),
         Off,
     );
     let (findings, counters, frontiers) = run_turns(nodes, &loop_ctx, &mut core);
@@ -371,12 +379,18 @@ fn carry_outcome_for_complete_partial_and_refused_frontiers() {
 }
 
 /// A second node factory that records the requested operation without running an operator.
-struct RefusingNodes<'a, D>(&'a std::cell::RefCell<Vec<&'static str>>, D);
+struct RefusingNodes<'a, D, Prefix>(&'a std::cell::RefCell<Vec<&'static str>>, D, Prefix);
 struct RefusingWorker<'a>(&'a std::cell::RefCell<Vec<&'static str>>);
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>
-    NodeFactoryServicePort<TestStore, Off> for RefusingNodes<'_, D>
+impl<
+    Prefix: PrefixServicePort,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+> NodeFactoryServicePort<TestStore, Off> for RefusingNodes<'_, D, Prefix>
 {
+    type Prefix = Prefix;
+    fn prefix(&self) -> &Self::Prefix {
+        &self.2
+    }
     fn child_rows<'a>(
         &self,
         _: &'a ryo_tree::tree_read::types::FileColumns,
@@ -407,11 +421,12 @@ impl<
     F: FactAccess,
     Loc,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-> NodeWorkerServicePort<'a, 'f, RefusingNodes<'_, D>, TestStore, F, Loc, Off>
+    Prefix: PrefixServicePort,
+> NodeWorkerServicePort<'a, 'f, RefusingNodes<'_, D, Prefix>, TestStore, F, Loc, Off>
     for RefusingWorker<'a>
 {
     fn new(
-        factory: &'a RefusingNodes<'_, D>,
+        factory: &'a RefusingNodes<'_, D, Prefix>,
         ctx: &'a NodeEvalContext<'a, TestStore>,
         _worker_group: &'a mut GroupWorkerState<TestStore>,
         lent: &'a mut Option<LentFile<'f, F>>,
@@ -739,18 +754,24 @@ fn check_dispatch(nodes: impl NodeFactoryServicePort<TestStore, Off>) {
 #[test]
 fn screened_rules_bypass_both_node_factories_and_each_outcome_is_counted_once() {
     let calls = std::sync::atomic::AtomicU32::new(0);
+    let trees = crate::scan::service_test::fake_store::trees(Off);
     check_dispatch(RuleEvalService::new(
-        InterruptRunner(&calls),
+        InterruptRunner(
+            &calls,
+            ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+        ),
         crate::scan::service_test::test_catalog(),
         ryo_symbols::factory::new(Off),
         crate::scan::service_test::fake_store::table(Off),
-        crate::scan::service_test::fake_store::trees(Off)
-            .lookup()
-            .clone(),
+        trees.lookup().clone(),
         Off,
     ));
     assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
     let recorded = std::cell::RefCell::default();
-    check_dispatch(RefusingNodes(&recorded, ryo_symbols::factory::new(Off)));
+    check_dispatch(RefusingNodes(
+        &recorded,
+        ryo_symbols::factory::new(Off),
+        ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+    ));
     assert_eq!(recorded.into_inner(), ["local", "cut"]);
 }

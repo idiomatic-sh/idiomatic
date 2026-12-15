@@ -28,6 +28,7 @@ use crate::walk_fixture::{DemoFileProject, demo_connection};
 use instrumentation::Off;
 use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
 use ryo_operators::OperatorFault;
+use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::{schema::ColumnNumber, types::RowNumber};
@@ -522,12 +523,13 @@ fn assert_crossing_snapshot(snap: crate::store_recorder::CrossingSnapshot, row_c
     );
 }
 
-type CrossingService<D, O, T, A, B> =
-    crate::subject::ScanService<crate::scan_builder::DemoScanEnv<Off, D, O, T, A, B, Crossings>>;
+type CrossingService<Prefix, D, O, T, A, B> = crate::subject::ScanService<
+    crate::scan_builder::DemoScanEnv<Prefix, Off, D, O, T, A, B, Crossings>,
+>;
 
-fn scan_crossing_file<'a, D, O, T, A, B>(
-    service: &'a CrossingService<D, O, T, A, B>,
-    scratch: &mut <CrossingService<D, O, T, A, B> as ScanWorkers>::Scratch<'a>,
+fn scan_crossing_file<'a, Prefix, D, O, T, A, B>(
+    service: &'a CrossingService<Prefix, D, O, T, A, B>,
+    scratch: &mut <CrossingService<Prefix, D, O, T, A, B> as ScanWorkers>::Scratch<'a>,
     crossings: &Crossings,
     file_idx: u32,
     path: SourcePath<'_>,
@@ -535,6 +537,7 @@ fn scan_crossing_file<'a, D, O, T, A, B>(
     enabled: &[EnabledRule],
 ) -> crate::store_recorder::CrossingSnapshot
 where
+    Prefix: PrefixServicePort,
     B: ryo_programs::Bind + 'static,
     T: TreesServicePort,
     A: TableServicePort + 'static,
@@ -987,13 +990,17 @@ struct HostJoinCase<'a> {
     msg: &'a str,
 }
 
-fn assert_host_join_case<'a, D, T, A, B>(
-    service: &'a crate::subject::ScanService<crate::scan_harness::HostScanEnv<D, T, A, B>>,
-    scratch: &mut <crate::subject::ScanService<crate::scan_harness::HostScanEnv<D,T,A,B>> as ScanWorkers>::Scratch<'a>,
+type HostScan<Prefix, D, T, A, B> =
+    crate::subject::ScanService<crate::scan_harness::HostScanEnv<Prefix, D, T, A, B>>;
+
+fn assert_host_join_case<'a, Prefix, D, T, A, B>(
+    service: &'a HostScan<Prefix, D, T, A, B>,
+    scratch: &mut <HostScan<Prefix, D, T, A, B> as ScanWorkers>::Scratch<'a>,
     sink: &mut RecordingSink,
     place: BindingPlace,
     case: HostJoinCase<'_>,
 ) where
+    Prefix: PrefixServicePort,
     B: ryo_programs::Bind,
     T: TreesServicePort,
     A: TableServicePort + 'static,

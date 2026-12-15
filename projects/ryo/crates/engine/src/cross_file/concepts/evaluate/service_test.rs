@@ -33,6 +33,8 @@ use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, ObservedEntries, ObservedEntryState,
     ProjectSearchScope, RootPath, ToolMessage,
 };
+use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
+use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
     FileBuffers, HostedNumber, InputNumber, LogicalNode, OperatorCall, OperatorFault, PlanInput,
     PlanInputList, PlanInputs, PlanNodeId, Prepare as _, PreparedProgram, ProjectArguments,
@@ -76,8 +78,12 @@ impl HostTables for NoHost {
     }
 }
 
-struct NoRun;
-impl Run<TestStore> for NoRun {
+struct NoRun<Prefix>(Prefix);
+impl<Prefix: PrefixServicePort> Run<TestStore> for NoRun<Prefix> {
+    type Prefix = Prefix;
+    fn prefix(&self) -> &Self::Prefix {
+        &self.0
+    }
     fn run(
         &self,
         _: &PreparedProgram,
@@ -133,18 +139,19 @@ impl RuleBudgetServicePort for ConstBudget {
 #[test]
 fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
     let factory = Arc::new(Store::default());
+    let trees = crate::scan::service_test::fake_store::trees(Off);
     let svc = EvaluateService::new(
         crate::cross_file::concepts::evaluate::types::EvaluationSources {
             stores: Arc::clone(&factory),
             catalog: Arc::new(CatalogService),
             operators: Arc::new(crate::scan::service_test::test_catalog()),
         },
-        NoRun,
-        crate::scan::service_test::fake_store::trees(Off).locate(),
+        NoRun(ryo_operators::factory::new(Off).prefix(trees.lookup().clone())),
+        trees.locate(),
         ConstBudget(Ok(BudgetCheck::Fits)),
         Off,
         ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::trees(Off),
+        trees,
     );
     let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![ShapeColumn {
@@ -287,18 +294,19 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
     };
 
     // Budget Exceeds -> RuleAnswer::Refused(FileRefusal::OverBudget)
+    let trees = crate::scan::service_test::fake_store::trees(Off);
     let svc_exceeds = EvaluateService::new(
         crate::cross_file::concepts::evaluate::types::EvaluationSources {
             stores: Arc::clone(&stores),
             catalog: Arc::new(CatalogService),
             operators: Arc::new(crate::scan::service_test::test_catalog()),
         },
-        NoRun,
-        crate::scan::service_test::fake_store::trees(Off).locate(),
+        NoRun(ryo_operators::factory::new(Off).prefix(trees.lookup().clone())),
+        trees.locate(),
         ConstBudget(Ok(BudgetCheck::Exceeds)),
         Off,
         ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::trees(Off),
+        trees.clone(),
     );
     let ans = svc_exceeds
         .run_shard(&data, ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
@@ -317,12 +325,12 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
             catalog: Arc::new(CatalogService),
             operators: Arc::new(crate::scan::service_test::test_catalog()),
         },
-        NoRun,
-        crate::scan::service_test::fake_store::trees(Off).locate(),
+        NoRun(ryo_operators::factory::new(Off).prefix(trees.lookup().clone())),
+        trees.locate(),
         ConstBudget(Err(ToolMessage::from("procfs unreadable".to_owned()))),
         Off,
         ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::trees(Off),
+        trees,
     );
     let err = svc_err
         .run_shard(&data, ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
@@ -471,18 +479,19 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
         joined: &joined,
         snapshots: Arc::clone(&snapshots),
     };
+    let trees = crate::scan::service_test::fake_store::trees(Off);
     let svc = EvaluateService::new(
         crate::cross_file::concepts::evaluate::types::EvaluationSources {
             stores,
             catalog: Arc::new(CatalogService),
             operators: Arc::new(crate::scan::service_test::test_catalog()),
         },
-        NoRun,
-        crate::scan::service_test::fake_store::trees(Off).locate(),
+        NoRun(ryo_operators::factory::new(Off).prefix(trees.lookup().clone())),
+        trees.locate(),
         budget,
         Off,
         ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::trees(Off),
+        trees,
     );
     let data = ShardData {
         run: &run,

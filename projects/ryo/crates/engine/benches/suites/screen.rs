@@ -28,6 +28,7 @@ use ryo_engine::{
 };
 use ryo_engine::{Occupancy, ProvedNodes as _, ScreenPlan as _, ScreenResults as _};
 use ryo_language::{ByteSlice, SourcePath};
+use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
     BoundSource, FrontierPlace, InputNumber, OperatorName, PlanNodeId, PreparedProgram,
     RuleOrdinal, TreeForm,
@@ -429,14 +430,15 @@ fn verify_projections(
 }
 
 /// Shared setup helper creating `Programs`, `BoundPrograms`, store, dictionary, and files.
-fn build_screen_state<I, D, O, T, A>(
+fn build_screen_state<I, D, O, T, A, Prefix>(
     present: &str,
     raw: &[FixtureFile],
-    kit: Workers<I, D, O, T, A>,
+    kit: Workers<I, D, O, T, A, Prefix>,
 ) -> Result<ScreenPrepared<I, D, O, T::File>, ReplayError>
 where
     T: TreesServicePort,
     A: TableServicePort + 'static,
+    Prefix: PrefixServicePort + 'static,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
     I: Instruments,
@@ -673,7 +675,8 @@ impl<
     O: Words<Instruments = Off>,
     T: TreesServicePort,
     A: TableServicePort + 'static,
-> ReplayCase<I, Workers<I, D, O, T, A>> for ScreenReplay
+    Prefix: PrefixServicePort + 'static,
+> ReplayCase<I, Workers<I, D, O, T, A, Prefix>> for ScreenReplay
 where
     I: Instruments,
 {
@@ -687,12 +690,12 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: Workers<I, D, O, T, A>,
+        kit: Workers<I, D, O, T, A, Prefix>,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let fixture = decode_capture(capture)?;
         check_ops(
             capture,
-            <Self as ReplayCase<I, Workers<I, D, O, T, A>>>::OPERATION,
+            <Self as ReplayCase<I, Workers<I, D, O, T, A, Prefix>>>::OPERATION,
             fixture.files.len(),
         )?;
         verify_screen_views()?;
@@ -769,14 +772,15 @@ type BranchPreparation<D, O, R> = Result<
 >;
 
 /// Independent single-file decisions for a literal match, a miss, or recovered syntax.
-pub(crate) fn branch_case<D, O, T, A>(
+pub(crate) fn branch_case<D, O, T, A, Prefix>(
     capture: &Capture,
-    kit: Workers<ryo_replay::ComponentKit, D, O, T, A>,
+    kit: Workers<ryo_replay::ComponentKit, D, O, T, A, Prefix>,
     branch: Branch,
 ) -> BranchPreparation<D, O, T::File>
 where
     T: TreesServicePort,
     A: TableServicePort + 'static,
+    Prefix: PrefixServicePort + 'static,
     D: Words<Instruments = ryo_replay::ComponentKit>,
     O: Words<Instruments = Off>,
 {
