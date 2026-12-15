@@ -1,7 +1,7 @@
 //! Literal binding across original scalar domains.
 use super::service::{CompareService, holds};
-use crate::compare::interface::ScalarDispatchServicePort as _;
-use crate::{Compare as _, Function, OperatorFault, PredicateOutcome};
+use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
+use crate::{CompareServicePort as _, Function, OperatorFault, PredicateOutcome};
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 #[test]
@@ -170,15 +170,15 @@ struct CountingCompare {
     glob_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
-impl crate::ScalarBindings for CountingCompare {
+impl crate::ScalarBindingsServicePort for CountingCompare {
     fn selected_functions(&self) -> &Self::Selection {
-        crate::ScalarBindings::selected_functions(&self.inner)
+        crate::ScalarBindingsServicePort::selected_functions(&self.inner)
     }
 }
 impl crate::ScalarFamily for CountingCompare {
     type Selection = crate::FunctionItems;
 }
-impl crate::compare::interface::Compare for CountingCompare {
+impl crate::compare::interface::CompareServicePort for CountingCompare {
     fn bind(
         &self,
         function: Function,

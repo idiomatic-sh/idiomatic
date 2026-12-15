@@ -74,12 +74,12 @@ pub(crate) enum BindFrame<'a> {
     },
     /// Binding the target operand of a compiled predicate test.
     TestTarget(BoundComparison),
-    /// Suspended awaiting `Compare::bind_globs` before binding `target`.
+    /// Suspended awaiting `CompareServicePort::bind_globs` before binding `target`.
     AwaitGlobs {
         /// Target expression to bind once globs compile.
         target: &'a PlanExpression,
     },
-    /// Suspended awaiting `Compare::bind` before binding `target` or fallback `arguments`.
+    /// Suspended awaiting `CompareServicePort::bind` before binding `target` or fallback `arguments`.
     AwaitLiteral {
         /// Predicate function identity.
         function: Function,
@@ -130,7 +130,7 @@ pub(crate) enum SelectStage<'a> {
     },
 }
 
-/// Resumable state for binding one `SelectArguments` without passing `Compare` into helpers.
+/// Resumable state for binding one `SelectArguments` without passing `CompareServicePort` into helpers.
 pub(crate) struct SelectBinder<'a> {
     /// Original select arguments providing source aliases and column list.
     pub arguments: &'a SelectArguments,
@@ -148,8 +148,8 @@ pub(crate) struct SelectBinder<'a> {
 pub(crate) enum SelectBindStep {
     /// Selection expressions are fully bound.
     Done(BoundSelect),
-    /// Caller must invoke `Compare::bind_globs` with these patterns and resume.
+    /// Caller must invoke `CompareServicePort::bind_globs` with these patterns and resume.
     NeedGlobs(Vec<LiteralText>),
-    /// Caller must invoke `Compare::bind` with this function and pattern and resume.
+    /// Caller must invoke `CompareServicePort::bind` with this function and pattern and resume.
     NeedLiteral(Function, LiteralText),
 }

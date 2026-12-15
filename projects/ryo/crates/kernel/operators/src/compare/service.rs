@@ -31,7 +31,9 @@ use super::collections::functions::{
     },
 };
 use super::types::{BoundComparison, BoundPredicate};
-use crate::compare::interface::{Compare, ScalarDispatchServicePort, ScalarSelectionServicePort};
+use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
+use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
+use crate::compare::interface::CompareServicePort;
 use crate::compare::types::Function;
 use crate::compare::types::{LiteralText, PredicateOutcome};
 use crate::operator_catalog::errors::OperatorFault;
@@ -501,7 +503,9 @@ pub struct CompareService<I, Fns = FunctionItems> {
     /// Root-selected scalar bindings and instrumentation.
     functions: ScalarFunctions<I, Fns>,
 }
-impl<I, Fns> functions::interface::ScalarBindings for CompareService<I, Fns> {
+impl<I, Fns> crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort
+    for CompareService<I, Fns>
+{
     fn selected_functions(&self) -> &Fns {
         &self.functions.items
     }
@@ -541,7 +545,9 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
         )
     }
 }
-impl<I: Instruments, Fns: ScalarSelectionServicePort> Compare for CompareService<I, Fns> {
+impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareServicePort
+    for CompareService<I, Fns>
+{
     fn bind(
         &self,
         function: Function,
@@ -1115,7 +1121,7 @@ pub(crate) enum DynamicPatternScope {
 pub(crate) enum DynamicPatternState {
     /// Compiled pattern is already cached in [`super::types::AnswerBank`].
     Cached,
-    /// Caller must compile the pattern via its injected [`Compare`] collaborator and store it.
+    /// Caller must compile the pattern via its injected [`CompareServicePort`] collaborator and store it.
     Missing,
 }
 

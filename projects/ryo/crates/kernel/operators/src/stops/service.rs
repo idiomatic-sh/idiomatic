@@ -22,7 +22,7 @@ use crate::stops::concepts::sets::service::{
 use crate::stops::interface::Stops;
 use crate::stops::types::StopAnswer;
 
-use crate::compare::interface::ScalarSelectionServicePort;
+use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::service::ScalarFunctions;
 use instrumentation::Instruments;
 use ryo_table::{

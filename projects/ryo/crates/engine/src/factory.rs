@@ -9,7 +9,7 @@ use crate::screen::types::ScreenParts;
 use crate::selection::types::CostInputs;
 use crate::{Clauses, ExactAnalysis, WitnessFamily, WitnessRun};
 use instrumentation::Instruments;
-use ryo_operators::Compare;
+use ryo_operators::CompareServicePort;
 use ryo_relations::description::interface::Description;
 use ryo_table::table::types::Count;
 
@@ -61,7 +61,7 @@ impl<T> SelectionServicePort for SelectionService<T> {
         D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
         C: Clauses,
         W: WitnessRun,
-        M: Compare + Send + Sync + 'static,
+        M: CompareServicePort + Send + Sync + 'static,
         A: ExactAnalysis + Send + Sync,
         R: Description + Send + Sync,
         I: Instruments,

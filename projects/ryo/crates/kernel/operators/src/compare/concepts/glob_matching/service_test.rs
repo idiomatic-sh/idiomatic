@@ -220,7 +220,7 @@ fn deep_braces_and_empty_sets_preserve_fallbacks() {
 
 #[test]
 fn compile_globs_records_how_alternatives_were_bound_and_keeps_unicode_matches() {
-    use crate::Compare as _;
+    use crate::CompareServicePort as _;
     use crate::compare::service::{CompareService, holds as evaluate};
     use crate::compare::types::LiteralText;
     let kit = instrumentation::recording::Recorder::default();

@@ -1,7 +1,7 @@
 //! Price literal binding, alternative globs, and evaluation of a prebound predicate.
 use divan::Bencher;
 use instrumentation::Off;
-use ryo_operators::{Compare as _, CompareService, Function, compare::service::holds};
+use ryo_operators::{CompareService, CompareServicePort as _, Function, compare::service::holds};
 use std::hint::black_box;
 
 /// Construct a scalar comparison service with instrumentation off.

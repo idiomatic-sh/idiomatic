@@ -14,11 +14,11 @@ pub(crate) struct PatternText(pub Box<str>);
 pub(crate) enum PatternKey {
     /// A single regular expression pattern.
     Regex(PatternText),
-    /// An ordered list of glob patterns bound once through `Compare::bind_globs`.
+    /// An ordered list of glob patterns bound once through `CompareServicePort::bind_globs`.
     Globs(Box<[LiteralText]>),
-    /// A scalar text predicate bound through `Compare::bind` (`StartsWith`, `EndsWith`, `NumericGreaterOrEqual`, etc.).
+    /// A scalar text predicate bound through `CompareServicePort::bind` (`StartsWith`, `EndsWith`, `NumericGreaterOrEqual`, etc.).
     Bound {
-        /// Predicate function bound by `Compare::bind`.
+        /// Predicate function bound by `CompareServicePort::bind`.
         function: Function,
         /// Right-hand literal text operand.
         literal: PatternText,
@@ -32,7 +32,7 @@ pub(crate) enum CompiledMatcher {
     Regex(BoundComparison),
     /// A bound glob disjunction fronted by an optional literal-substring gate.
     Globs {
-        /// The bound glob disjunction from `Compare::bind_globs`.
+        /// The bound glob disjunction from `CompareServicePort::bind_globs`.
         comparison: BoundComparison,
         /// Optional literal-substring gate that fast-rejects non-matching inputs.
         gate: Option<Regex>,

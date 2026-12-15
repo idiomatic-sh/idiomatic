@@ -32,7 +32,7 @@ pub(crate) trait ScalarLiteralsServicePort {
         >,
         crate::operator_catalog::errors::OperatorFault,
     >;
-    /// Descend one `PlanExpression` node, returning either a ready leaf `Scalar`, a `Compare` request,
+    /// Descend one `PlanExpression` node, returning either a ready leaf `Scalar`, a `CompareServicePort` request,
     /// or `None` after pushing a frame and setting `binder.pending`.
     fn descend_expression<'a>(
         &self,

@@ -1,7 +1,7 @@
 //! Restore original ordered cells and execute the actual public evaluation services.
 use crate::{builder, tables::TestTable};
 use instrumentation::Instruments;
-use ryo_operators::{self as op, NodeTable, ScalarBindings as _};
+use ryo_operators::{self as op, NodeTable, ScalarBindingsServicePort as _};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayError};
 use ryo_table::{
     stored_read::interface::StoredReadServicePort as _,

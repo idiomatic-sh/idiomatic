@@ -276,10 +276,13 @@ impl<D, S: Tables, P, R> std::fmt::Debug for KernelRun<'_, D, S, P, R> {
 }
 
 impl<
-    C: crate::compare::interface::Compare + Clone + Send + Sync,
+    C: crate::compare::interface::CompareServicePort + Clone + Send + Sync,
     I: Instruments,
     Ops: OperatorBindings<Call> + Clone + Send + Sync,
-    Fns: crate::compare::interface::ScalarSelectionServicePort + Clone + Send + Sync,
+    Fns: crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort
+        + Clone
+        + Send
+        + Sync,
     Words: ryo_symbols::intern::interface::InternServicePort,
 > KernelPrepare for crate::kernels::service::KernelsService<C, I, Words, Ops, Fns>
 {
@@ -291,7 +294,6 @@ impl<
         _kinds: &[CellWord],
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
-        use crate::compare::collections::functions::interface::KernelBindingServicePort as _;
         use crate::compare::concepts::binding::interface::BindingServicePort as _;
         use crate::compare::concepts::binding::schema::SelectBinder;
         use crate::compare::concepts::binding::schema::{BoundColumns, SelectBindStep};
@@ -317,10 +319,8 @@ impl<
                         &arguments.pattern,
                     )))
                 } else if let Call::Select(arguments) = operation {
-                    let resolver = crate::compare::concepts::binding::factory::new(
-                        self.operation_observer(),
-                        self,
-                    );
+                    use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort as _;
+                    let resolver = self.select_resolver();
                     let mut binder = SelectBinder::from(arguments);
                     let mut compiled = None;
                     loop {
@@ -351,7 +351,7 @@ impl<
                                     if let Some(cached) = lookup_cached_globs(program, &patterns) {
                                         Ok(cached)
                                     } else {
-                                        let fresh = self.bind_globs(&patterns);
+                                        let fresh = self.comparison().bind_globs(&patterns);
                                         store_cached_globs(program, &patterns, &fresh);
                                         fresh
                                     };
@@ -363,8 +363,9 @@ impl<
                                 {
                                     cached
                                 } else {
-                                    let fresh =
-                                        self.bind(function, pattern.as_ref().as_bytes().into());
+                                    let fresh = self
+                                        .comparison()
+                                        .bind(function, pattern.as_ref().as_bytes().into());
                                     store_cached_literal(program, function, &pattern, &fresh);
                                     fresh
                                 };

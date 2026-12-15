@@ -21,7 +21,8 @@ pub mod steps;
 pub mod worker;
 /// Restricted table writes for engine workers.
 pub mod worker_write;
-pub use compare::interface::{Compare, ScalarSelectionServicePort};
+pub use compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
+pub use compare::interface::CompareServicePort;
 pub use compare::types::{
     AliasName, Comparator, ConstantEntry, ConstantEntryKey, ExpressionColumn, ExpressionPair,
     FractionNumber, Function, FunctionCall, LiteralText, PlanConstant, PlanExpression, PlanNumber,
@@ -72,7 +73,8 @@ pub use run::types::{
 pub use stops::types::StopAnswer;
 /// Bind and execute operator kernels.
 pub mod kernels;
-pub use compare::collections::functions::interface::{ScalarBindings, ScalarFamily};
+pub use compare::collections::functions::interface::ScalarFamily;
+pub use compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 pub use compare::service::{CompareService, FunctionItems};
 pub use kernels::interface::{KernelPrepare, Kernels};
 pub use kernels::service::KernelsService;

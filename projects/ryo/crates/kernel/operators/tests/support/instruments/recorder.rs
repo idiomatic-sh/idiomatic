@@ -1,7 +1,7 @@
 //! Check the observable points reached by real public worker and binding calls.
 use crate::{builder, operations, tables::TestTable};
 use instrumentation::{Off, recording::Recorder};
-use ryo_operators::{self as ops, Compare as _, OperatorCatalog as _};
+use ryo_operators::{self as ops, CompareServicePort as _, OperatorCatalog as _};
 use std::collections::BTreeSet;
 
 /// Exercise every typed worker call and require its own preparation and execution points.

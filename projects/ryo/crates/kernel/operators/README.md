@@ -26,7 +26,7 @@ let call = OperatorCall::Union(UnionArguments {
 assert_eq!(catalog.name(&call), OperatorName::Union);
 assert_eq!(catalog.inputs(&call), StepInputs(vec![first, second]));
 
-use ryo_operators::{Compare, CompareService, Function, PredicateOutcome, ScalarSelectionServicePort};
+use ryo_operators::{CompareServicePort, CompareService, Function, PredicateOutcome, ScalarSelectionServicePort};
 struct UseSuffix;
 impl ScalarSelectionServicePort for UseSuffix {
     fn select(&self, function: Function) -> Function {

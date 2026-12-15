@@ -1,7 +1,7 @@
 //! The original text glob and regex acceptance examples exercise real bindings and owned patterns.
 #![cfg(test)]
 use crate::compare::service::{CompareService, holds};
-use crate::{Compare as _, Function, LiteralText, OperatorFault, PredicateOutcome};
+use crate::{CompareServicePort as _, Function, LiteralText, OperatorFault, PredicateOutcome};
 use instrumentation::Off;
 const CONTRACT: &str =
     "crates/ryo/crates/matching/src/inbound/use_cases/matching/fixtures/contract.rs";

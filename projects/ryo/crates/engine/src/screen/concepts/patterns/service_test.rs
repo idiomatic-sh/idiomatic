@@ -6,7 +6,7 @@ use super::types::{
 };
 use instrumentation::Off;
 use ryo_operators::{
-    BoundComparison, Compare, CompareService, Function, LiteralText, OperatorFault,
+    BoundComparison, CompareService, CompareServicePort, Function, LiteralText, OperatorFault,
 };
 use ryo_symbols::lookup::types::TextBytes;
 use std::sync::{
@@ -14,7 +14,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-/// Counting `Compare` double verifying single-bind semantics and concurrent initialization.
+/// Counting `CompareServicePort` double verifying single-bind semantics and concurrent initialization.
 struct CountingCompare {
     inner: CompareService<Off>,
     bind_globs_calls: Arc<AtomicUsize>,
@@ -23,7 +23,7 @@ struct CountingCompare {
     refuse_all: bool,
 }
 
-impl Compare for CountingCompare {
+impl CompareServicePort for CountingCompare {
     fn bind(
         &self,
         function: Function,

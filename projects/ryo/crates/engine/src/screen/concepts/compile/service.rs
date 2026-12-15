@@ -26,9 +26,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::prepare::service::select_arguments;
 use ryo_operators::prepare::types::SelectCall;
 use ryo_operators::{
-    BoundSource, ColumnOrigin, Comparator, Compare, ExpressionColumn, Function, Gate, InputNumber,
-    LiteralText, OperatorName, PlanConstant, PlanExpression, PlanNodeId, PlanNumber, ProbeMark,
-    RowCondition, RowFailure, SelectArguments, SelectedColumns, SourceAlias, StepScope,
+    BoundSource, ColumnOrigin, Comparator, CompareServicePort, ExpressionColumn, Function, Gate,
+    InputNumber, LiteralText, OperatorName, PlanConstant, PlanExpression, PlanNodeId, PlanNumber,
+    ProbeMark, RowCondition, RowFailure, SelectArguments, SelectedColumns, SourceAlias, StepScope,
     StepSummary, StepTest, TreeForm, WholeNumber,
 };
 use ryo_plan::partition::types::{CrossingBound, Cut, RuleCut};
@@ -673,7 +673,7 @@ pub(crate) struct WitnessCompiler<C, A, Desc, I> {
 
 impl<C, A, Desc, I: Instruments> WitnessCompiler<C, A, Desc, I>
 where
-    C: Compare,
+    C: CompareServicePort,
     A: RelationFacts,
     Desc: Description,
 {
@@ -703,7 +703,7 @@ where
 }
 impl<C, A, Desc, I: Instruments> WitnessCompiler<C, A, Desc, I>
 where
-    C: Compare,
+    C: CompareServicePort,
     A: ExactAnalysis,
     Desc: Description,
 {

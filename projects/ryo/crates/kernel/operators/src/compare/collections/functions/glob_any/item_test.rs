@@ -1,6 +1,6 @@
 //! Historical scalar inputs retained against the selected build-139 executor.
 use crate::compare::service::{CompareService, holds};
-use crate::{Compare as _, PredicateOutcome};
+use crate::{CompareServicePort as _, PredicateOutcome};
 use instrumentation::Off;
 
 #[test]

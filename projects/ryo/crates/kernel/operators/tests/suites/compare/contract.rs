@@ -1,0 +1,54 @@
+//! The selected predicate policy must reach real literal and alternative binding.
+use instrumentation::Off;
+use ryo_operators::{
+    CompareService, CompareServicePort, Function, FunctionItems, PredicateOutcome,
+    ScalarSelectionServicePort, compare::service::holds,
+};
+
+/// Use the suffix implementation when an authored query asks for a prefix.
+struct Suffix;
+impl ScalarSelectionServicePort for Suffix {
+    fn select(&self, function: Function) -> Function {
+        if function == Function::StartsWith {
+            Function::EndsWith
+        } else {
+            function
+        }
+    }
+}
+
+#[test]
+fn independent_workers_keep_their_selection_across_failed_binding() {
+    let prefix = CompareService::new(FunctionItems::all(), Off);
+    let suffix = CompareService::new(Suffix, Off);
+    check(&prefix, PredicateOutcome::Holds, PredicateOutcome::Fails);
+    check(&suffix, PredicateOutcome::Fails, PredicateOutcome::Holds);
+    check(&prefix, PredicateOutcome::Holds, PredicateOutcome::Fails);
+}
+
+fn check(service: &impl CompareServicePort, first: PredicateOutcome, last: PredicateOutcome) {
+    let predicate = service
+        .bind(Function::StartsWith, b"ab".as_slice().into())
+        .expect("valid affix");
+    assert!(matches!(
+        service.bind(Function::Matches, b"[".as_slice().into()),
+        Err(ryo_operators::OperatorFault::InvalidPattern(_))
+    ));
+    assert_eq!(holds(&predicate, b"abc".as_slice().into()), first);
+    assert_eq!(holds(&predicate, b"cab".as_slice().into()), last);
+    let globs = service
+        .bind_globs(&["src/*.rs".to_owned().into(), "case[1-3]".to_owned().into()])
+        .expect("valid alternatives");
+    assert_eq!(
+        holds(&globs, b"src/file.rs".as_slice().into()),
+        PredicateOutcome::Holds
+    );
+    assert_eq!(
+        holds(&globs, b"case1".as_slice().into()),
+        PredicateOutcome::Holds
+    );
+    assert_eq!(
+        holds(&globs, b"case4".as_slice().into()),
+        PredicateOutcome::Fails
+    );
+}

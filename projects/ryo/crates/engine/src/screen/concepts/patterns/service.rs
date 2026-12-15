@@ -10,11 +10,11 @@ use super::types::{
 };
 use crate::screen::concepts::compile::types::{PatternSlot, Polarity, WitnessProgram};
 use regex::bytes::Regex;
-use ryo_operators::{Compare, Function, LiteralText, PredicateOutcome};
+use ryo_operators::{CompareServicePort, Function, LiteralText, PredicateOutcome};
 use ryo_symbols::lookup::types::TextBytes;
 use std::sync::{Arc, OnceLock};
 
-/// Sub-service owning the injected `Compare` collaborator and thread-safe pattern memo.
+/// Sub-service owning the injected `CompareServicePort` collaborator and thread-safe pattern memo.
 #[derive(Debug)]
 pub(crate) struct PatternCompiler<C, I> {
     /// Recorder for compilation and memo retrieval.
@@ -28,9 +28,9 @@ pub(crate) struct PatternCompiler<C, I> {
 impl<C, I> PatternCompiler<C, I>
 where
     I: instrumentation::Instruments,
-    C: Compare,
+    C: CompareServicePort,
 {
-    /// Constructs a pattern compiler owning its `Compare` collaborator and empty memo.
+    /// Constructs a pattern compiler owning its `CompareServicePort` collaborator and empty memo.
     #[must_use = "Store PatternCompiler inside WitnessCompiler to compile regex and glob patterns."]
     pub(crate) fn new(compare: C, instruments: I) -> Self {
         Self {
@@ -40,7 +40,7 @@ where
         }
     }
 
-    /// Compiles one pattern key using the owned `Compare` collaborator.
+    /// Compiles one pattern key using the owned `CompareServicePort` collaborator.
     fn compile_key(&self, key: &PatternKey) -> CompiledOutcome {
         match key {
             PatternKey::Regex(text) => {

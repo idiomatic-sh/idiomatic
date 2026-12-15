@@ -1,7 +1,7 @@
 //! Signed build-139 scalar results for the complete migrated numeric operand sets.
 #![cfg(test)]
 use crate::compare::service::{CompareService, holds};
-use crate::{Compare as _, Function, PredicateOutcome};
+use crate::{CompareServicePort as _, Function, PredicateOutcome};
 use instrumentation::Off;
 const ORIGINAL: &str = "crates/ryo/crates/operators/src/domain/numeric_values/service_test.rs";
 

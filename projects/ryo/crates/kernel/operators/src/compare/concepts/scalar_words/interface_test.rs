@@ -1,5 +1,5 @@
 //! The scalar word adapter must preserve the path and the worker's actual dictionary.
-use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
+use super::interface::ScalarWordsServicePort;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 

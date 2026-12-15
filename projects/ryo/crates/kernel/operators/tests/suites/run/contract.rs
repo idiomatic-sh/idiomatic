@@ -1,7 +1,7 @@
 //! Independent call, measurement and output expectations at the public service boundary.
 use crate::{builder, tables::TestTable};
 use instrumentation::{Instruments, Off, recording::Recorder};
-use ops::{Compare as _, OperatorCatalog as _};
+use ops::{CompareServicePort as _, OperatorCatalog as _};
 use ryo_operators as ops;
 use ryo_table::table::{
     schema::Shape,

@@ -297,7 +297,7 @@ fn union_rejects_the_right_sources_in_the_wrong_order() {
 use crate::compare::collections::functions::interface::{
     FunctionInput, FunctionKind, FunctionResult, FunctionsItem, PredicateInput,
 };
-use crate::compare::interface::ScalarDispatchServicePort as _;
+use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
 use crate::compare::service::{ScalarFunctions, holds};
 use crate::compare::types::MadeText;
 use crate::{Function, PredicateOutcome};
@@ -335,7 +335,7 @@ impl crate::operator_catalog::concepts::observation::interface::ObservationServi
 /// Check the public binder against the independent scalar vocabulary, including
 /// text makers whose attempted use as predicates must still be observed.
 fn check_scalar_registration(name: Function, case: &ScalarCase<'_>, module: &str) {
-    use crate::Compare as _;
+    use crate::CompareServicePort as _;
     use crate::compare::collections::functions::interface::PredicateMode;
     let (member, mode) = match name {
         Function::Camel => ("camel", PredicateMode::Direct),

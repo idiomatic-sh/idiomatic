@@ -1,20 +1,19 @@
 // ignore: idiomatic.arch/file-length - KernelsService owns all inherent &self methods using its injected compare and instruments collaborators in one module (clippy::multiple_inherent_impl forbids splitting inherent impls across files)
 //! Invoke the selected operator implementation over bound schemas and worker tables.
 use crate::compare::collections::functions::interface::{
-    FunctionKind, KernelBindingServicePort, PredicateMode, ScalarBindings, ScalarFamily,
+    FunctionKind, PredicateMode, ScalarFamily,
 };
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
+use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
-use crate::compare::interface::{
-    Compare, ScalarDispatchServicePort as _, ScalarSelectionServicePort,
-};
+use crate::compare::interface::CompareServicePort;
 use crate::compare::schema::ScalarCell;
 use crate::compare::service::ScalarFunctions;
 use crate::compare::service::{
     compare, compare_cells, matched, read_row_cell, spelling, spelling_id, test_scalar, verdict,
 };
-use crate::compare::types::{
-    BoundComparison, Function, LiteralText, Membership, PredicateOutcome, Scalar,
-};
+use crate::compare::types::{Function, Membership, PredicateOutcome, Scalar};
 use crate::kernels::concepts::band::interface::BandServicePort as _;
 use crate::kernels::concepts::binding::interface::KernelPrepare;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
@@ -470,23 +469,8 @@ impl<C, I, Words, Ops, Fns> ScalarFamily for KernelsService<C, I, Words, Ops, Fn
     type Selection = Fns;
 }
 
-impl<C: Compare, I, Words, Ops, Fns> KernelBindingServicePort
-    for KernelsService<C, I, Words, Ops, Fns>
-{
-    fn bind(
-        &self,
-        function: Function,
-        right: ryo_symbols::lookup::types::TextBytes<'_>,
-    ) -> Result<BoundComparison, OperatorFault> {
-        self.compare.bind(function, right)
-    }
-    fn bind_globs(&self, patterns: &[LiteralText]) -> Result<BoundComparison, OperatorFault> {
-        self.compare.bind_globs(patterns)
-    }
-}
-
 impl<
-    C: Compare + Clone + Send + Sync,
+    C: CompareServicePort + Clone + Send + Sync,
     I: Instruments,
     Words: ryo_symbols::intern::interface::InternServicePort,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
@@ -501,7 +485,7 @@ impl<
         instruments: I,
     ) -> Self
     where
-        C: ScalarBindings<Selection = Fns>,
+        C: ScalarBindingsServicePort<Selection = Fns>,
     {
         let items = compare.selected_functions().clone();
         Self {
@@ -2818,7 +2802,7 @@ impl<C, I, Words, Ops, Fns> KernelsService<C, I, Words, Ops, Fns> {
 
 impl<
     Store: Tables,
-    C: Compare + Clone + Send + Sync,
+    C: CompareServicePort + Clone + Send + Sync,
     I: Instruments,
     Words: ryo_symbols::intern::interface::InternServicePort,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
@@ -2908,3 +2892,13 @@ use ryo_table::table_fill::interface::TableFillServicePort;
 use crate::run::concepts::resources::service::first_output_fields;
 
 use crate::operator_catalog::concepts::columns::service::all_columns;
+
+impl<C: CompareServicePort, I, Words, Ops, Fns>
+    crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort
+    for KernelsService<C, I, Words, Ops, Fns>
+{
+    type Comparison = C;
+    fn comparison(&self) -> &C {
+        &self.compare
+    }
+}

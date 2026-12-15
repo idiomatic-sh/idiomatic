@@ -12,7 +12,6 @@ use ryo_table::table::{
 };
 
 mod literals;
-mod words;
 
 #[test]
 fn binds_columns_literals_and_patterns() {

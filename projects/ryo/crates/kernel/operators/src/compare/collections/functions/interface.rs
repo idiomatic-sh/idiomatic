@@ -77,24 +77,3 @@ pub trait ScalarFamily {
     /// The selection type determined by the composition root.
     type Selection;
 }
-
-/// A comparison binder supplies its configured scalar mapping to the row evaluator.
-pub trait ScalarBindings: ScalarFamily {
-    /// Borrow the policy used when binding predicates.
-    fn selected_functions(&self) -> &Self::Selection;
-}
-
-/// Compile predicates during kernel preparation without exposing a public comparator.
-pub(crate) trait KernelBindingServicePort {
-    /// Bind a single predicate's right operand.
-    fn bind(
-        &self,
-        function: Function,
-        right: ryo_symbols::lookup::types::TextBytes<'_>,
-    ) -> Result<BoundComparison, OperatorFault>;
-    /// Bind all alternatives of a glob list.
-    fn bind_globs(
-        &self,
-        patterns: &[crate::compare::types::LiteralText],
-    ) -> Result<BoundComparison, OperatorFault>;
-}

@@ -1,6 +1,10 @@
 pub(crate) mod binding;
 pub(crate) mod glob_matching;
 pub(crate) mod glob_pattern;
+pub(crate) mod kernel_binding;
+pub(crate) mod scalar_bindings;
+pub(crate) mod scalar_dispatch;
 pub(crate) mod scalar_literals;
+pub(crate) mod scalar_selection;
 pub(crate) mod scalar_words;
 pub(crate) mod select_binding;

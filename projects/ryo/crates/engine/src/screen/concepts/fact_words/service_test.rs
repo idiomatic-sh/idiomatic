@@ -18,7 +18,7 @@ use crate::screen::types::{
 };
 use instrumentation::Off;
 use ryo_language::{ByteSlice, SourcePath};
-use ryo_operators::{Compare as _, CompareService, FrontierPlace, Function};
+use ryo_operators::{CompareService, CompareServicePort as _, FrontierPlace, Function};
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};

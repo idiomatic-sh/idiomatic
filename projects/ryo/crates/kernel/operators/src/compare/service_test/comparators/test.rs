@@ -332,7 +332,7 @@ fn a_number_the_query_wrote_is_that_number() {
 /// Original `float_text_gte` uses stored text on both sides; numeric coercion is a different function.
 #[test]
 fn finite_text_keeps_the_original_cell_domains() {
-    use crate::Compare as _;
+    use crate::CompareServicePort as _;
     let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
     let compare = CompareService::new(crate::FunctionItems::all(), Off);
     for (left, right, expected) in [

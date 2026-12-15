@@ -51,3 +51,19 @@ impl<I: Instruments, Fns> ScalarFunctions<I, Fns> {
         glob_matching::factory::new(kit, patterns)
     }
 }
+
+impl<
+    C,
+    I: Instruments,
+    Words: ryo_symbols::intern::interface::InternServicePort,
+    Ops,
+    Fns: crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
+> crate::kernels::service::KernelsService<C, I, Words, Ops, Fns>
+{
+    /// Bind the worker's column resolver and recorder for an entire selection.
+    pub(crate) fn select_resolver(
+        &self,
+    ) -> impl crate::compare::concepts::binding::interface::BindingServicePort {
+        crate::compare::concepts::binding::factory::new(self.operation_observer(), self)
+    }
+}

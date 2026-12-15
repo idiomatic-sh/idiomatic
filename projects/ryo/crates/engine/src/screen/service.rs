@@ -31,7 +31,7 @@ use crate::screen::concepts::witness_scratch::interface::WitnessScratch as _;
 use crate::screen::concepts::word_demand::interface::WordDemand;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::{Compare, RuleOrdinal};
+use ryo_operators::{CompareServicePort, RuleOrdinal};
 use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::{BoundPrograms, Programs, TreeNeed};
 use ryo_relations::{catalog::types::Relation, description::interface::Description};
@@ -51,7 +51,7 @@ where
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     C: Clauses,
     W: WitnessRun,
-    M: Compare + Send + Sync + 'static,
+    M: CompareServicePort + Send + Sync + 'static,
     A: ExactAnalysis + Send + Sync,
     R: Description + Send + Sync,
     I: Instruments,
@@ -80,7 +80,7 @@ where
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     C: Clauses,
     W: WitnessRun,
-    M: Compare + Send + Sync + 'static,
+    M: CompareServicePort + Send + Sync + 'static,
     A: ExactAnalysis + Send + Sync,
     R: Description + Send + Sync,
     I: Instruments,
@@ -109,7 +109,7 @@ where
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     C: Clauses,
     W: WitnessRun,
-    M: Compare + Send + Sync + 'static,
+    M: CompareServicePort + Send + Sync + 'static,
     A: ExactAnalysis + Send + Sync,
     R: Description + Send + Sync,
     I: Instruments,
@@ -234,7 +234,7 @@ where
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     C: Clauses,
     W: WitnessRun,
-    M: Compare + Send + Sync + 'static,
+    M: CompareServicePort + Send + Sync + 'static,
     A: ExactAnalysis + Send + Sync,
     R: Description + Send + Sync,
     I: Instruments,

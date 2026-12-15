@@ -2,7 +2,7 @@
 //! Bind source-column references and scalar calls once before scanning rows.
 use super::interface::BindingServicePort;
 #[cfg(test)]
-use crate::compare::interface::ScalarDispatchServicePort as _;
+use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
 use crate::compare::types::{
     ExpressionColumn, LiteralText, PlanConstant, PlanExpression, Scalar, SourceAlias,
 };
@@ -146,7 +146,7 @@ impl<'a> From<&'a crate::operator_catalog::types::SelectArguments>
     }
 }
 
-/// Apply a compiled predicate result from `Compare::bind` / `Compare::bind_globs` to the top frame.
+/// Apply a compiled predicate result from `CompareServicePort::bind` / `CompareServicePort::bind_globs` to the top frame.
 fn resume_compiled(
     binder: &mut super::schema::SelectBinder<'_>,
     compiled: Result<crate::compare::types::BoundComparison, OperatorFault>,
@@ -510,15 +510,25 @@ fn extract_fold_leaf(
     }
 }
 
+/// Only the two chains whose comparison and null semantics permit folding.
+#[derive(Clone, Copy)]
+enum FoldChain {
+    /// Any equality suffices.
+    Disjunction,
+    /// Every inequality must hold and the subject must be present.
+    Conjunction,
+}
+
 /// Fold `>= 2` pure `col = lit` leaves in an `Or` chain (or `col != lit` conjuncts in an `And` chain)
 /// targeting the same `(source, column, kind)` into one `Scalar::MemberSet`.
-fn fold_chain(
-    leaves: Vec<Scalar>,
-    comparator: crate::compare::types::Comparator,
-    membership: crate::compare::types::Membership,
-    combine: fn(Box<Scalar>, Box<Scalar>) -> Scalar,
-) -> Scalar {
+fn fold_chain(leaves: Vec<Scalar>, chain: FoldChain) -> Scalar {
+    use crate::compare::types::{Comparator, Membership};
     use crate::operator_catalog::concepts::select_execution::service::{Fallibility, has_fallible};
+    let (comparator, membership) = match chain {
+        FoldChain::Disjunction => (Comparator::Equal, Membership::Inside),
+        FoldChain::Conjunction => (Comparator::NotEqual, Membership::OutsidePresent),
+    };
+
     let all_pure = leaves
         .iter()
         .all(|leaf| has_fallible(leaf) == Fallibility::Pure);
@@ -559,7 +569,10 @@ fn fold_chain(
     let mut push_term = |term: Scalar| {
         combined = Some(match combined.take() {
             None => term,
-            Some(acc) => combine(Box::new(acc), Box::new(term)),
+            Some(acc) => match chain {
+                FoldChain::Disjunction => Scalar::Or(Box::new(acc), Box::new(term)),
+                FoldChain::Conjunction => Scalar::And(Box::new(acc), Box::new(term)),
+            },
         });
     };
     if any_folded {
@@ -594,7 +607,6 @@ fn fold_chain(
 /// Flatten nested `Or` chains iteratively without deep recursion and fold homogeneous equalities
 /// into `Scalar::MemberSet(..., Inside)` (and symmetrically `And` of `!=` into `OutsidePresent`).
 fn fold_membership(expr: Scalar) -> Scalar {
-    use crate::compare::types::{Comparator, Membership};
     match expr {
         Scalar::Or(left, right) => {
             let mut stack = vec![*right, *left];
@@ -617,7 +629,7 @@ fn fold_membership(expr: Scalar) -> Scalar {
                     | Scalar::Call(..)) => leaves.push(fold_membership(other)),
                 }
             }
-            fold_chain(leaves, Comparator::Equal, Membership::Inside, Scalar::Or)
+            fold_chain(leaves, FoldChain::Disjunction)
         }
         Scalar::And(left, right) => {
             let mut stack = vec![*right, *left];
@@ -640,12 +652,7 @@ fn fold_membership(expr: Scalar) -> Scalar {
                     | Scalar::Call(..)) => leaves.push(fold_membership(other)),
                 }
             }
-            fold_chain(
-                leaves,
-                Comparator::NotEqual,
-                Membership::OutsidePresent,
-                Scalar::And,
-            )
+            fold_chain(leaves, FoldChain::Conjunction)
         }
         Scalar::Not(inner) => Scalar::Not(Box::new(fold_membership(*inner))),
         Scalar::Compare(op, left, right) => Scalar::Compare(

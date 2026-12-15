@@ -7,7 +7,7 @@ use crate::screen::concepts::exact::interface::ExactAnalysis;
 use crate::screen::interface::ScreenServicePort;
 use crate::screen::types::ScreenParts;
 use instrumentation::Instruments;
-use ryo_operators::Compare;
+use ryo_operators::CompareServicePort;
 use ryo_relations::description::interface::Description;
 
 /// Construct one screen for all files of a scan.
@@ -19,7 +19,7 @@ where
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     C: Clauses,
     W: WitnessRun,
-    M: Compare + Send + Sync + 'static,
+    M: CompareServicePort + Send + Sync + 'static,
     A: ExactAnalysis + Send + Sync,
     R: Description + Send + Sync,
     I: Instruments,

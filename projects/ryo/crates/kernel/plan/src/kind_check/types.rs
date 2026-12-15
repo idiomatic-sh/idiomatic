@@ -9,7 +9,7 @@ use ryo_relations::description::types::KindWord;
 pub(crate) enum KindTest {
     /// Exact equality, inequality, or membership.
     Exact,
-    /// Pattern or affix comparison bound through [`ryo_operators::Compare`].
+    /// Pattern or affix comparison bound through [`ryo_operators::CompareServicePort`].
     Pattern(Function),
 }
 

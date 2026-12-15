@@ -8,8 +8,8 @@ use crate::lower::types::{PlanRelation, RelationSource, UnknownKind};
 use instrumentation::Instruments;
 use ryo_operators::compare::service::{expression, holds};
 use ryo_operators::{
-    Comparator, Compare, Function, OperatorCall, PlanConstant, PlanExpression, PredicateOutcome,
-    RowCondition, SelectArguments, SourceAlias,
+    Comparator, CompareServicePort, Function, OperatorCall, PlanConstant, PlanExpression,
+    PredicateOutcome, RowCondition, SelectArguments, SourceAlias,
 };
 use ryo_relations::{
     catalog::interface::Catalog,
@@ -49,7 +49,7 @@ pub struct KindCheckService<C, M, I> {
 impl<C, M, I> KindCheckService<C, M, I>
 where
     C: Catalog,
-    M: Compare,
+    M: CompareServicePort,
 {
     /// Construct the kind check service with its collaborators and measuring adapter.
     #[must_use = "Constructing KindCheckService has no effect unless the service is used."]
@@ -159,7 +159,7 @@ where
 impl<C, M, I> KindCheck for KindCheckService<C, M, I>
 where
     C: Catalog + Send + Sync,
-    M: Compare + Send + Sync,
+    M: CompareServicePort + Send + Sync,
     I: Instruments,
 {
     fn check(
