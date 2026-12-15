@@ -1,8 +1,11 @@
 //! Verify graph partition deduplication, lookup, and partitioned row emission.
 use super::schema::{GraphColumns, Partitions};
-use crate::operator_catalog::concepts::columns::service::{bind_columns, opened_columns};
+use crate::kernels::concepts::columns::schema::OpenedColumns;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
+
 use crate::operator_catalog::concepts::columns::service::{
-    clear_partitions, emit_partitioned, enter_partition, lookup_partition,
+    clear_partitions, enter_partition, lookup_partition,
 };
 use crate::test_tables::{Store, TestTable};
 use ryo_table::{
@@ -28,8 +31,8 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
     ]);
     let table = TestTable::from_rows(&shape, &[&[10, 1], &[20, 2], &[10, 3]]);
     let reader = table.reader();
-    let mut opened = opened_columns();
-    let keys = bind_columns(&mut opened, &reader, &[0.into()]);
+    let mut opened = OpenedColumns::default();
+    let keys = reader.bind_columns(&mut opened, &[0.into()]);
     let mut partitions = Partitions::default();
     assert_eq!(
         enter_partition(&mut partitions, keys.as_ref(), 0.into()),
@@ -74,14 +77,7 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
     let mut store = Store::<false>::default();
     let prepared = store.prepare(&out_shape);
     let mut writer = store.write(&prepared, 1.into());
-    emit_partitioned(
-        &columns,
-        &mut writer,
-        &[CellKind::Number],
-        0.into(),
-        5.into(),
-        8.into(),
-    );
+    writer.emit_partitioned(&columns, &[CellKind::Number], 0.into(), 5.into(), 8.into());
     assert_eq!(
         ryo_table::table_write::interface::TableWriteServicePort::finish(writer).rows_as_words(),
         vec![vec![10, 5, 8]]

@@ -1,6 +1,8 @@
 //! Catalog and execution behavior for the words operator.
 use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
 use crate::run::concepts::resources::interface::Resources as _;
 
 use crate::operator_catalog::types::WordsArguments;
@@ -42,12 +44,10 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                use crate::operator_catalog::concepts::columns::service::{
-                    all_columns, ordinal, row_numbers,
-                };
+                use crate::operator_catalog::concepts::columns::service::{ordinal, row_numbers};
 
                 use ryo_table::column_read::interface::ColumnReadServicePort as _;
-                let output_columns = all_columns(input)?;
+                let output_columns = input.all_columns()?;
                 let id = ordinal(shape, &arguments.text)?;
                 let column = input.column(id);
                 let kind = input.kind(id);
@@ -91,14 +91,12 @@ where
                             let word_id =
                                 u64::from(u32::from(resources.intern_word(word.as_bytes().into())))
                                     .into();
-                            crate::operator_catalog::concepts::columns::service::with_field(
-                                writer,
-                                input,
+                            writer.append(&input.with_field(
                                 &output_columns,
                                 at,
                                 CellKind::Symbol,
                                 word_id,
-                            );
+                            ));
                             word.clear();
                         }
                     }

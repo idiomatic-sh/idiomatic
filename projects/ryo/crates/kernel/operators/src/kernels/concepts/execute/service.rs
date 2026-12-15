@@ -13,7 +13,7 @@ use crate::kernels::concepts::traversal::schema::SubtreeTables;
 use crate::kernels::concepts::unary::interface::UnaryServicePort as _;
 use crate::kernels::concepts::unary::service as unary;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
-use crate::operator_catalog::concepts::columns::service::position;
+use crate::operator_catalog::concepts::columns::schema::WrittenStep;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::service::identity;
@@ -99,9 +99,9 @@ pub(crate) fn primary_ordinal(call: &Call) -> Result<Option<SourceOrdinal>, Oper
         | Call::Select(_)
         | Call::Antijoin(_)
         | Call::Union(_) => Ok(None),
-        Call::Intersection(args) | Call::Difference(args) => {
-            Ok(Some(position(&args.written_inputs, args.left)?))
-        }
+        Call::Intersection(args) | Call::Difference(args) => Ok(Some(
+            WrittenStep::try_from((&args.written_inputs, args.left))?.ordinal,
+        )),
         Call::AsOf(_)
         | Call::OrderedMatch(_)
         | Call::OrderedDfs(_)
@@ -162,9 +162,11 @@ where
     let primary_nonempty = primary.is_some_and(|reader| usize::from(reader.rows()) > 0);
     let owner = run.node;
     match &node.call {
-        Call::Intersection(args) | Call::Difference(args) => {
-            missing_node(run, owner, position(&args.written_inputs, args.right)?)
-        }
+        Call::Intersection(args) | Call::Difference(args) => missing_node(
+            run,
+            owner,
+            WrittenStep::try_from((&args.written_inputs, args.right))?.ordinal,
+        ),
         Call::AsOf(_) | Call::OrderedMatch(_) | Call::OrderedDfs(_) => {
             missing_node(run, owner, 1.into())
         }
@@ -175,9 +177,9 @@ where
             run,
             owner,
             [
-                position(&args.written_inputs, args.edges)?,
-                position(&args.written_inputs, args.lattice)?,
-                position(&args.written_inputs, args.from)?,
+                WrittenStep::try_from((&args.written_inputs, args.edges))?.ordinal,
+                WrittenStep::try_from((&args.written_inputs, args.lattice))?.ordinal,
+                WrittenStep::try_from((&args.written_inputs, args.from))?.ordinal,
             ],
         ),
         Call::Axis(args) if primary_nonempty => {
@@ -374,15 +376,15 @@ where
 {
     match usize::from(extra_count(extras)) {
         0 => Ok(Some(pull_request(
-            position(&args.written_inputs, args.edges)?,
+            WrittenStep::try_from((&args.written_inputs, args.edges))?.ordinal,
             PullKind::Standard,
         ))),
         1 => Ok(Some(pull_request(
-            position(&args.written_inputs, args.lattice)?,
+            WrittenStep::try_from((&args.written_inputs, args.lattice))?.ordinal,
             PullKind::Standard,
         ))),
         2 => Ok(Some(pull_request(
-            position(&args.written_inputs, args.from)?,
+            WrittenStep::try_from((&args.written_inputs, args.from))?.ordinal,
             PullKind::Standard,
         ))),
         _ => Ok(None),
@@ -416,12 +418,12 @@ where
         Call::Intersection(args) | Call::Difference(args) => {
             if primary.is_none() {
                 Ok(Some(pull_request(
-                    position(&args.written_inputs, args.left)?,
+                    WrittenStep::try_from((&args.written_inputs, args.left))?.ordinal,
                     PullKind::Primary,
                 )))
             } else if count == 0 {
                 Ok(Some(pull_request(
-                    position(&args.written_inputs, args.right)?,
+                    WrittenStep::try_from((&args.written_inputs, args.right))?.ordinal,
                     PullKind::Standard,
                 )))
             } else {
@@ -688,9 +690,10 @@ impl<Owner: ObservationServicePort + UnaryBindingServicePort + PairedBindingServ
                 self.ordered_dfs(run, node, args, roots, edges)
             }
             Call::Worklist(args) => {
-                let roots_pos = position(&args.written_inputs, args.from)?;
-                let edges_pos = position(&args.written_inputs, args.edges)?;
-                let lattice_pos = position(&args.written_inputs, args.lattice)?;
+                let roots_pos = WrittenStep::try_from((&args.written_inputs, args.from))?.ordinal;
+                let edges_pos = WrittenStep::try_from((&args.written_inputs, args.edges))?.ordinal;
+                let lattice_pos =
+                    WrittenStep::try_from((&args.written_inputs, args.lattice))?.ordinal;
                 let [Some(edges), Some(lattice), Some(roots)] = &extras else {
                     return Err(OperatorFault::MissingInput);
                 };

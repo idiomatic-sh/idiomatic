@@ -1,4 +1,6 @@
 //! Catalog and execution behavior for the capture operator.
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
@@ -21,7 +23,7 @@ fn inputs(arguments: &CaptureArguments) -> StepInputs {
 
 use super::types::{CapturedGroups, PathFragment, PatternFragment, SlotOrdinal, SlotRange};
 use crate::operator_catalog::concepts::columns::service::{
-    all_columns, append, field, first, ordinal, row_numbers,
+    append, field, first, ordinal, row_numbers,
 };
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::table::{schema::Shape, types::CellKind};
@@ -209,7 +211,7 @@ where
                 let path_column = ordinal(shape, &arguments.path)?;
                 let file = source.kind(path_column) == CellKind::File;
                 let path = source.column(path_column);
-                let output_columns = all_columns(source)?;
+                let output_columns = source.all_columns()?;
                 let mut cache = rustc_hash::FxHashMap::<CellWord, CapturedGroups>::default();
                 let mut recent = std::collections::VecDeque::with_capacity(2);
                 let mut slots = Vec::new();
@@ -267,13 +269,11 @@ where
                     if let Some(captured) = cache.get(&key) {
                         if captures.is_empty() {
                             for _ in 0..usize::from(captured.matches) {
-                                selected(io.writer, source, &output_columns, at);
+                                io.writer.append(&source.selected(&output_columns, at));
                             }
                         } else {
                             for capture in captured.ids.chunks_exact(captures.len()) {
-                                with_fields(
-                                    io.writer,
-                                    source,
+                                io.writer.append(&source.with_fields(
                                     &output_columns,
                                     at,
                                     capture.len().into(),
@@ -285,7 +285,7 @@ where
                                                 u64::from(u32::from(*id)).into()
                                             })
                                     },
-                                );
+                                ));
                             }
                         }
                     }
@@ -295,7 +295,3 @@ where
         )
     }
 }
-
-use crate::operator_catalog::concepts::columns::service::selected;
-
-use crate::operator_catalog::concepts::columns::service::with_fields;

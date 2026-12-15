@@ -4,7 +4,8 @@ use super::schema::{Pick, Row, Single};
 use crate::operands::types::OutputColumn;
 use crate::operands::types::Side;
 use crate::operator_catalog::collections::operators::ordered_match::types::Input;
-use crate::operator_catalog::concepts::columns::service::{open_column, ordinal};
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::columns::service::ordinal;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{
     column_read::interface::ColumnReadServicePort as ColumnRead,
@@ -89,14 +90,14 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                             let at = ordinal(left.shape, &column.column)?;
                             (
                                 left.rows.kind(at),
-                                Pick::Left(open_column(left_opened, left.rows, at)),
+                                Pick::Left(left.rows.open_column(left_opened, at)),
                             )
                         }
                         Side::Right => {
                             let at = ordinal(right.shape, &column.column)?;
                             (
                                 right.rows.kind(at),
-                                Pick::Right(open_column(right_opened, right.rows, at)),
+                                Pick::Right(right.rows.open_column(right_opened, at)),
                             )
                         }
                     };

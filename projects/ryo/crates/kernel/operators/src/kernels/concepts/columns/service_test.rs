@@ -1,5 +1,5 @@
 //! Verify single-row table and cursor trait adapters.
-use super::schema::Row;
+use super::schema::{OpenedColumns, Row};
 use ryo_table::{
     column_read::interface::ColumnReadServicePort as _,
     stored_read::interface::StoredReadServicePort as _,
@@ -33,7 +33,6 @@ fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
     use super::{interface::ColumnsServicePort as _, schema::Pick};
     use crate::operands::types::{OutputColumn, Side};
     use crate::operator_catalog::collections::operators::ordered_match::types::Input;
-    use crate::operator_catalog::concepts::columns::service::opened_columns;
     use crate::{OperatorFault, test_tables::TestTable};
     use ryo_table::table::{
         schema::Shape,
@@ -64,8 +63,8 @@ fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
         side,
         column: source.to_owned().into(),
     };
-    let mut left_opened = opened_columns();
-    let mut right_opened = opened_columns();
+    let mut left_opened = OpenedColumns::default();
+    let mut right_opened = OpenedColumns::default();
     for side in [Side::Left, Side::Right] {
         assert!(matches!(
             owner.bind_projection(

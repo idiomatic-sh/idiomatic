@@ -1,7 +1,9 @@
 //! Observe each indexed endpoint read, the stored edges, and the actual emitted component rows.
 use super::schema::Components;
 use crate::cases::check;
+use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::traversal::service::emit_components as emit;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::{
@@ -192,12 +194,8 @@ fn domain_adjacency_types_compact_graph_value_test_succeeds() {
     let shape = endpoints();
     let table = TestTable::from_rows(&shape, &[&[1, 2], &[2, 3]]);
     let reader = table.reader();
-    let mut opened = crate::operator_catalog::concepts::columns::service::opened_columns();
-    let keys = crate::operator_catalog::concepts::columns::service::bind_columns(
-        &mut opened,
-        &reader,
-        &[],
-    );
+    let mut opened = OpenedColumns::default();
+    let keys = reader.bind_columns(&mut opened, &[]);
     let partition = crate::operator_catalog::concepts::columns::service::lookup_partition(
         &crate::kernels::concepts::partitions::schema::Partitions::default(),
         keys.as_ref(),

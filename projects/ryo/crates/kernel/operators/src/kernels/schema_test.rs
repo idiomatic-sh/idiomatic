@@ -1,4 +1,5 @@
 //! Direct proof of worker graph reuse on disjoint tables.
+use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 #[cfg(test)]
 mod adjacency;
 use super::schema::{Endpoints, GraphScratch};
@@ -180,8 +181,7 @@ fn zero_width_projected_results_retain_their_row_count() {
     let shape = Shape::from(Vec::new());
     let mut writer = TestWriter::new(&shape);
     for _ in 0_i32..3_i32 {
-        crate::operator_catalog::concepts::columns::service::append_row(
-            &mut writer,
+        writer.append_row(
             0.into(),
             |_| panic!("zero-width row has no kinds"),
             |_| panic!("zero-width row has no cells"),

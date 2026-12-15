@@ -26,6 +26,15 @@ pub(crate) struct OpenedColumns<C> {
     pub overflow: Vec<OpenedColumn<C>>,
 }
 
+impl<C> Default for OpenedColumns<C> {
+    fn default() -> Self {
+        Self {
+            inline: [const { None }; INLINE_OPEN],
+            len: 0_usize.into(),
+            overflow: Vec::new(),
+        }
+    }
+}
 /// Values bound once per physical column; wide declared keys retain their full width.
 pub(crate) enum BoundCursors<C> {
     /// No partition tuple was declared.

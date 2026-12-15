@@ -2,6 +2,8 @@
 use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::CountedRows;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
 use crate::run::concepts::resources::service as groups;
 
 use crate::operator_catalog::types::GroupCountArguments;
@@ -46,10 +48,10 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 use crate::operator_catalog::concepts::columns::service::{
-                    cursors, ordinal, ordinals, row_numbers,
+                    ordinal, ordinals, row_numbers,
                 };
                 let columns = ordinals(shape, &arguments.keys)?;
-                let keys = cursors(source, &columns);
+                let keys = source.cursors(&columns);
                 let shape_cols = shape.as_ref();
                 let non_file_columns: Vec<ryo_table::table::schema::ColumnNumber> = if file_domain
                     == crate::operands::types::FileDomain::SingleFileClean
@@ -71,7 +73,7 @@ where
                     if non_file_columns.is_empty() || non_file_columns.len() == columns.len() {
                         keys.clone()
                     } else {
-                        cursors(source, &non_file_columns)
+                        source.cursors(&non_file_columns)
                     };
                 let distinct = match &arguments.distinct {
                     CountedRows::Every => None,
@@ -100,14 +102,7 @@ where
                     value: count,
                 } in groups::ordered(groups)
                 {
-                    crate::operator_catalog::concepts::columns::service::write_numbers(
-                        source,
-                        first,
-                        &columns,
-                        &keys,
-                        &[groups::count_word(count.into())],
-                        writer,
-                    );
+                    writer.append(&source.with_count(first, &columns, &keys, None, count.into()));
                 }
                 Ok(())
             },

@@ -1,6 +1,8 @@
 //! Catalog and execution behavior for the group-digest operator.
 use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
 use crate::run::concepts::resources::interface::Resources as _;
 use crate::run::concepts::resources::service as groups;
 
@@ -60,13 +62,13 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 use crate::operator_catalog::concepts::columns::service::{
-                    cursors, ordinal, ordinals, row_numbers,
+                    ordinal, ordinals, row_numbers,
                 };
 
                 use ryo_table::column_read::interface::ColumnReadServicePort as _;
                 use std::hash::Hasher as _;
                 let columns = ordinals(shape, &arguments.keys)?;
-                let keys = cursors(source, &columns);
+                let keys = source.cursors(&columns);
                 let at = ordinal(shape, &arguments.distinct)?;
                 let distinct = source.column(at);
                 let kind = source.kind(at);
@@ -114,40 +116,19 @@ where
                     for value in &hashes {
                         digest.write_u64(value.0);
                     }
-                    write_digest(
-                        source,
+
+                    writer.append(&source.with_count(
                         first,
                         &columns,
                         &keys,
-                        digest.finish().into(),
+                        Some(digest.finish().into()),
                         hashes.len().into(),
-                        writer,
-                    );
+                    ));
                 }
                 Ok(())
             },
         )
     }
-}
-
-/// The aggregate emits the complete digest bit pattern before the signed count.
-pub(super) fn write_digest(
-    source: &impl ryo_table::stored_read::interface::StoredReadServicePort,
-    first: ryo_table::table::types::RowNumber,
-    columns: &[ryo_table::table::schema::ColumnNumber],
-    keys: &[impl ryo_table::column_read::interface::ColumnReadServicePort],
-    digest: ryo_table::table::types::CellWord,
-    count: ryo_table::table::types::RowCount,
-    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
-) {
-    crate::operator_catalog::concepts::columns::service::write_numbers(
-        source,
-        first,
-        columns,
-        keys,
-        &[digest, groups::count_word(count)],
-        writer,
-    );
 }
 
 item!(GroupDigestItem, GroupDigest, GroupDigestArguments);

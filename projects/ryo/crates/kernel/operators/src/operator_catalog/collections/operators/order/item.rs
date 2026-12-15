@@ -1,6 +1,7 @@
 //! Catalog and execution behavior for the order operator.
 use crate::operands::types::StepInputs;
 use crate::operands::types::{OrderKind, SortDirection};
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::service as groups;
@@ -19,7 +20,7 @@ fn inputs(arguments: &OrderArguments) -> StepInputs {
 }
 
 use crate::operator_catalog::concepts::columns::service::{
-    append, cursors, field, first, ordinal, ordinals, row_numbers,
+    append, field, first, ordinal, ordinals, row_numbers,
 };
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::table::{schema::Shape, types::CellKind};
@@ -154,7 +155,7 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let keys = cursors(io.source, &ordinals(shape, &arguments.keys)?);
+                let keys = io.source.cursors(&ordinals(shape, &arguments.keys)?);
                 let position = io.source.column(ordinal(shape, &arguments.position)?);
                 let mut comparisons = Vec::with_capacity(arguments.by.len());
                 for comparison in &arguments.by {

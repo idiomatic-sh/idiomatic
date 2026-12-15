@@ -1,6 +1,9 @@
 //! Catalog and execution behavior for the ordered-dfs operator.
+use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
+use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 
 use crate::operator_catalog::types::OrderedDfsArguments;
 
@@ -196,8 +199,7 @@ fn emit_visit(
     visit: &EdgeVisit,
 ) {
     let prefix = bound_roots.len();
-    crate::operator_catalog::concepts::columns::service::append_row(
-        out,
+    out.append_row(
         (prefix + 4).into(),
         |column| {
             let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
@@ -218,10 +220,8 @@ fn emit_visit(
     );
 }
 
-use crate::operator_catalog::concepts::columns::service::{
-    bind_columns, open_column, opened_columns, ordinal, row_numbers,
-};
 use crate::operator_catalog::concepts::columns::service::{clear_partitions, enter_partition};
+use crate::operator_catalog::concepts::columns::service::{ordinal, row_numbers};
 
 /// Skip exhausted ranges and resume the parent frame in place.
 fn next_edge(
@@ -269,8 +269,8 @@ where
                     writer: out,
                 } = self.active_pair();
                 bind_partitions(walk, arguments, root_shape, edge_shape)?;
-                let mut root_opened = opened_columns();
-                let bound_roots = bind_columns(&mut root_opened, roots, &walk.root_columns);
+                let mut root_opened = OpenedColumns::default();
+                let bound_roots = roots.bind_columns(&mut root_opened, &walk.root_columns);
                 let Some((root, root_partitions)) = bound_roots.as_ref().split_last() else {
                     return Err(OperatorFault::ShapeMismatch);
                 };
@@ -279,15 +279,12 @@ where
                     ordinal(edge_shape, &arguments.destination)?,
                     ordinal(edge_shape, &arguments.edge)?,
                 ];
-                let mut edge_opened = opened_columns();
+                let mut edge_opened = OpenedColumns::default();
                 let [source, destination, edge] =
-                    edge_outputs.map(|number| open_column(&mut edge_opened, edges, number));
-                let order = open_column(
-                    &mut edge_opened,
-                    edges,
-                    ordinal(edge_shape, &arguments.order)?,
-                );
-                let bound_edges = bind_columns(&mut edge_opened, edges, &walk.edge_columns);
+                    edge_outputs.map(|number| edges.open_column(&mut edge_opened, number));
+                let order =
+                    edges.open_column(&mut edge_opened, ordinal(edge_shape, &arguments.order)?);
+                let bound_edges = edges.bind_columns(&mut edge_opened, &walk.edge_columns);
                 let partitions = bound_edges.as_ref();
                 walk.output_kinds.clear();
                 walk.output_kinds.extend(

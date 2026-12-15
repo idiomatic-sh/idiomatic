@@ -5,13 +5,13 @@ use crate::operands::types::{AsOfBound, OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     Input, Matches, NumericKey, OrderedKey, OrderedRow, Pairing, Part,
 };
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::columns::service::{
-    bind_columns, open_column, opened_columns, ordinal, ordinals, row_numbers,
-};
+use crate::operator_catalog::concepts::columns::service::{ordinal, ordinals, row_numbers};
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort as _;
 use crate::operator_catalog::concepts::ordered_match_keys::schema::{Key, SemanticKey};
 use crate::operator_catalog::concepts::ordered_match_keys::service::{checked_semantic_key, part};
+use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use rustc_hash::FxHashMap;
 use ryo_symbols::intern::types::Dictionary;
@@ -33,7 +33,7 @@ pub(super) fn numeric_pair<'a, Rows>(
 where
     Rows: TableColumns,
 {
-    let [first, second] = columns.map(|column| open_column(opened, input.rows, column));
+    let [first, second] = columns.map(|column| input.rows.open_column(opened, column));
     let biased = |word| u128::from(u64::from(word) ^ (i64::MIN.cast_unsigned()));
     ordered_rows(input, opened, |row| {
         Ok(NumericKey(
@@ -62,7 +62,7 @@ where
         (Side::Left, left, left_column, left_opened),
         (Side::Right, right, right_column, right_opened),
     ] {
-        let words = open_column(side_opened, input.rows, column);
+        let words = input.rows.open_column(side_opened, column);
         visit_rows(
             input,
             side_opened,
@@ -141,7 +141,7 @@ where
     if input.rows.kind(order_position) != CellKind::Number {
         return Err(OperatorFault::ShapeMismatch);
     }
-    let order = open_column(opened, input.rows, order_position);
+    let order = input.rows.open_column(opened, order_position);
     for row in row_numbers(input.rows.rows())? {
         if includes(row) == RowHit::Miss {
             continue;
@@ -242,7 +242,7 @@ fn single_key<'a, 'd, Rows>(
 where
     Rows: TableColumns,
 {
-    let cursor = open_column(opened, input.rows, column);
+    let cursor = input.rows.open_column(opened, column);
     ordered_rows(input, opened, |row| {
         let word = cursor.at(row);
         if kind == CellKind::Symbol
@@ -377,8 +377,8 @@ impl<
                         self.merge_keys(&left, &right, &mut emit)?;
                     }
                     _ => {
-                        let left_keys = bind_columns(left_opened, left.rows, &left_ids);
-                        let right_keys = bind_columns(right_opened, right.rows, &right_ids);
+                        let left_keys = left.rows.bind_columns(left_opened, &left_ids);
+                        let right_keys = right.rows.bind_columns(right_opened, &right_ids);
                         let left = composite_keys(
                             left,
                             left_keys.as_ref(),
@@ -416,16 +416,15 @@ impl<
         if left.keys.len() != right.keys.len() {
             return Err(OperatorFault::ShapeMismatch);
         }
-        let mut left_opened = opened_columns();
-        let mut right_opened = opened_columns();
+        let mut left_opened = OpenedColumns::default();
+        let mut right_opened = OpenedColumns::default();
         let picks =
             self.bind_projection(left, right, output, &mut left_opened, &mut right_opened)?;
         let pick = |column: ColumnNumber| {
             picks.get(usize::try_from(u32::from(column)).unwrap_or(usize::MAX))
         };
         let mut emit = |left_row, right_row| {
-            crate::operator_catalog::concepts::columns::service::append_row(
-                writer,
+            writer.append_row(
                 picks.len().into(),
                 |column| pick(column).map_or(CellKind::Number, |column| column.kind),
                 |column| {
@@ -447,11 +446,11 @@ impl<
             )?,
             Pairing::Nearest(bound) => {
                 let left_ids = ordinals(left.shape, left.keys)?;
-                let left_keys = bind_columns(&mut left_opened, left.rows, &left_ids);
+                let left_keys = left.rows.bind_columns(&mut left_opened, &left_ids);
                 let left_groups =
                     groups(left, &left_ids, left_keys.as_ref(), None, &mut left_opened)?;
                 let right_ids = ordinals(right.shape, right.keys)?;
-                let right_keys = bind_columns(&mut right_opened, right.rows, &right_ids);
+                let right_keys = right.rows.bind_columns(&mut right_opened, &right_ids);
                 let mut right_groups = groups(
                     right,
                     &right_ids,

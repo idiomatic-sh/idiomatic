@@ -1,6 +1,7 @@
 //! Catalog and execution behavior for the difference operator.
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
+use crate::operator_catalog::concepts::columns::schema::StepShape;
 
 use crate::operator_catalog::types::SetArguments;
 
@@ -9,19 +10,25 @@ fn inputs(arguments: &SetArguments) -> StepInputs {
     StepInputs(arguments.written_inputs.0.clone())
 }
 
-use crate::operator_catalog::concepts::columns::service::by_step;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::table::schema::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SetArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(by_step(&arguments.written_inputs, shapes, arguments.left)?.clone())
+    <&Shape>::try_from(StepShape {
+        source: (&arguments.written_inputs, arguments.left),
+        shapes,
+    })
+    .cloned()
 }
 
 item!(
     DifferenceItem,
     Difference,
     SetArguments,
-    crate::operator_catalog::concepts::columns::service::bind_set_columns
+    |args: &SetArguments, shapes: &[&Shape]| {
+        crate::operator_catalog::concepts::columns::schema::SetAlignment::try_from((args, shapes))
+            .map(Into::into)
+    }
 );
 impl<'scan, Session>
     crate::kernels::concepts::difference_kernel::interface::DifferenceKernelServicePort for Session

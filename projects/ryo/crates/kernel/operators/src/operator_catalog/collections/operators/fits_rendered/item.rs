@@ -1,6 +1,8 @@
 //! Catalog and execution behavior for the fits-rendered operator.
 use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
 
 use crate::operator_catalog::types::FitsRenderedArguments;
 
@@ -88,7 +90,7 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 use crate::operator_catalog::concepts::columns::service::{
-                    all_columns, cursors, ordinal, ordinals, row_numbers,
+                    ordinal, ordinals, row_numbers,
                 };
 
                 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -105,8 +107,8 @@ where
                 if arguments.literals.len() != arguments.texts.len().saturating_add(1) {
                     return Err(OperatorFault::ShapeMismatch);
                 }
-                let output_columns = all_columns(input)?;
-                let texts = cursors(input, &ordinals(shape, &arguments.texts)?);
+                let output_columns = input.all_columns()?;
+                let texts = input.cursors(&ordinals(shape, &arguments.texts)?);
                 let span = input.column(ordinal(shape, &arguments.span)?);
                 let mut rendered = String::new();
                 for at in row_numbers(input.rows())? {
@@ -156,12 +158,7 @@ where
                         LineWidth(tab),
                     )? == LineFit::Within
                     {
-                        crate::operator_catalog::concepts::columns::service::selected(
-                            writer,
-                            input,
-                            &output_columns,
-                            at,
-                        );
+                        writer.append(&input.selected(&output_columns, at));
                     }
                 }
                 Ok(())

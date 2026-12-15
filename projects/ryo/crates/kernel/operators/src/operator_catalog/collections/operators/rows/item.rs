@@ -1,5 +1,6 @@
 //! Catalog and execution behavior for the rows operator.
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 
@@ -55,8 +56,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 for row in rows {
-                    crate::operator_catalog::concepts::columns::service::append_row(
-                        out,
+                    out.append_row(
                         row.len().into(),
                         |_| CellKind::Symbol,
                         |column| {

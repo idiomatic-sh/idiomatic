@@ -1,6 +1,8 @@
 //! Catalog and execution behavior for the render-syntax operator.
 use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::run::concepts::resources::interface::Resources as _;
 
 use crate::operator_catalog::types::RenderSyntaxArguments;
@@ -49,14 +51,12 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                use crate::operator_catalog::concepts::columns::service::{
-                    all_columns, ordinal, row_numbers,
-                };
+                use crate::operator_catalog::concepts::columns::service::{ordinal, row_numbers};
                 use crate::operator_catalog::errors::RenderContext;
                 use crate::run::concepts::resources::interface::RenderRows as _;
                 use crate::run::types::{RenderOutcome, RenderRequest};
                 use ryo_table::column_read::interface::ColumnReadServicePort as _;
-                let output_columns = all_columns(input)?;
+                let output_columns = input.all_columns()?;
                 let nodes = input.column(ordinal(shape, &arguments.node)?);
                 if usize::from(input.rows()) == 0 {
                     return Ok(());
@@ -76,13 +76,14 @@ where
                     match result {
                         RenderOutcome::NotApplicable => (),
                         RenderOutcome::Rendered(id) => {
-                            crate::operator_catalog::concepts::columns::service::with_field(
+                            RowWriteServicePort::append(
                                 writer,
-                                input,
-                                &output_columns,
-                                at,
-                                CellKind::Symbol,
-                                u64::from(u32::from(id)).into(),
+                                &input.with_field(
+                                    &output_columns,
+                                    at,
+                                    CellKind::Symbol,
+                                    u64::from(u32::from(id)).into(),
+                                ),
                             );
                         }
                         RenderOutcome::Unsupported(reason) => {

@@ -1,6 +1,7 @@
 //! Catalog and execution behavior for the span-bounds operator.
 use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 
 use crate::operator_catalog::types::SpanBoundsArguments;
 
@@ -68,9 +69,9 @@ pub(super) fn write(
     column: ryo_table::table::schema::ColumnNumber,
     writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
 ) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::{require_spans, row_numbers};
+    use crate::operator_catalog::concepts::columns::service::row_numbers;
     use ryo_table::column_read::interface::ColumnReadServicePort as _;
-    require_spans(input, [column])?;
+    input.require_spans([column])?;
     let span = input.column(column);
     let width = usize::from(input.rows());
     let mut starts = Vec::with_capacity(width);

@@ -1,8 +1,6 @@
 //! Resolve authored column names and output schemas without depending on catalog dispatch.
-use crate::operands::types::{OutputColumn, Side, StepInputs};
+use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::errors::OperatorFault;
-use crate::steps::types::SourceOrdinal;
-use crate::steps::types::StepNumber;
 
 use ryo_table::table::{
     schema::Shape,
@@ -12,17 +10,6 @@ use ryo_table::table::{
 /// Read the primary input without manufacturing a schema for an unbound call.
 pub(crate) fn first<'a>(inputs: &[&'a Shape]) -> Result<&'a Shape, OperatorFault> {
     inputs.first().copied().ok_or(OperatorFault::MissingInput)
-}
-/// Resolve a named step against its original written input ordering.
-pub(crate) fn by_step<'a>(
-    steps: &StepInputs,
-    shapes: &[&'a Shape],
-    step: StepNumber,
-) -> Result<&'a Shape, OperatorFault> {
-    shapes
-        .get(usize::from(position(steps, step)?))
-        .copied()
-        .ok_or(OperatorFault::MissingInput)
 }
 /// Look up a column by its spelling, preserving the first duplicate and error payload.
 pub(crate) fn named<'a>(
@@ -87,21 +74,8 @@ pub(crate) fn sided(inputs: &[&Shape], output: &[OutputColumn]) -> Result<Shape,
     selected.map(Shape::from)
 }
 
-/// Find the authored input position of a referenced step.
-pub(crate) fn position(
-    inputs: &StepInputs,
-    step: StepNumber,
-) -> Result<SourceOrdinal, OperatorFault> {
-    inputs
-        .0
-        .iter()
-        .position(|input| *input == step)
-        .map(SourceOrdinal::from)
-        .ok_or(OperatorFault::MissingInput)
-}
-
 use crate::kernels::concepts::columns::schema::{
-    BoundCursors, INLINE_COLUMNS, INLINE_OPEN, OpenedColumn, OpenedColumns, Row,
+    BoundCursors, INLINE_COLUMNS, OpenedColumn, OpenedColumns,
 };
 use crate::kernels::concepts::partitions::schema::{
     GraphColumns, PartitionGroup, PartitionHash, Partitions,
@@ -110,7 +84,6 @@ use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 
 use ryo_table::{
     column_read::interface::ColumnReadServicePort as ColumnRead,
-    stored_read::interface::StoredReadServicePort as StoredRead,
     table::{
         schema::ColumnNumber,
         types::{CellWord, Count, RowCount, RowNumber},
@@ -139,26 +112,6 @@ pub(crate) fn borrowed_ordinal(
     })
 }
 
-/// Check all addresses before reading any cell kind, retaining the first missing ordinal.
-pub(crate) fn require_spans<const N: usize>(
-    input: &impl StoredRead,
-    operands: [ColumnNumber; N],
-) -> Result<(), OperatorFault> {
-    let width = usize::from(input.width());
-    for index in operands {
-        if usize::try_from(u32::from(index)).unwrap_or(usize::MAX) >= width {
-            return Err(OperatorFault::NoSuchColumn { index });
-        }
-    }
-    if operands
-        .iter()
-        .any(|&index| input.kind(index) != CellKind::Span)
-    {
-        return Err(OperatorFault::ShapeMismatch);
-    }
-    Ok(())
-}
-
 /// Build 139's words, prefixes and syntax renderer decode their symbol or node ID
 /// from the low half of the table cell, including when its upper half is populated.
 pub(crate) fn low_ordinal<T>(cell: CellWord) -> T
@@ -167,72 +120,6 @@ where
 {
     let [least, second, third, fourth, ..] = u64::from(cell).to_le_bytes();
     T::from(u32::from_le_bytes([least, second, third, fourth]))
-}
-
-/// Open each requested column once; kernels keep the cursors through their complete scan.
-pub(crate) fn cursors<'a, T>(reader: &'a T, ordinals: &[ColumnNumber]) -> Vec<T::Cursor<'a>>
-where
-    T: TableColumns,
-{
-    ordinals
-        .iter()
-        .map(|ordinal| reader.column(*ordinal))
-        .collect::<Vec<<T as TableColumns>::Cursor<'a>>>()
-}
-
-/// Start an empty per-input column cache with no heap allocation.
-pub(crate) fn opened_columns<C>() -> OpenedColumns<C>
-where
-    C: Copy,
-{
-    OpenedColumns {
-        inline: [None; INLINE_OPEN],
-        len: 0_usize.into(),
-        overflow: Vec::new(),
-    }
-}
-
-/// Return the already-opened cursor for `column`, or open and record it once.
-pub(crate) fn open_column<'a, C, T>(
-    opened: &mut OpenedColumns<C>,
-    reader: &'a T,
-    column: ColumnNumber,
-) -> C
-where
-    C: Copy,
-    T: TableColumns<Cursor<'a> = C>,
-{
-    let used = usize::from(opened.len);
-    for entry in opened.inline.iter().take(used).flatten() {
-        if entry.column == column {
-            return entry.cursor;
-        }
-    }
-    if let Some(entry) = opened.overflow.iter().find(|entry| entry.column == column) {
-        return entry.cursor;
-    }
-    let cursor = reader.column(column);
-    let entry = OpenedColumn { column, cursor };
-    if let Some(slot) = opened.inline.get_mut(used) {
-        *slot = Some(entry);
-        opened.len = (used + 1).into();
-    } else {
-        opened.overflow.push(entry);
-    }
-    cursor
-}
-
-/// Bind every declared position once in caller order, reusing any previously opened column.
-pub(crate) fn bind_columns<'a, C, T>(
-    opened: &mut OpenedColumns<C>,
-    reader: &'a T,
-    columns: &[ColumnNumber],
-) -> BoundCursors<C>
-where
-    C: Copy,
-    T: TableColumns<Cursor<'a> = C>,
-{
-    bind_cursors(columns, |column| open_column(opened, reader, column))
 }
 
 /// Bind every declared position once, in caller order.
@@ -259,21 +146,9 @@ where
     }
 }
 
-/// Open the complete row in its original column order.
-pub(crate) fn all_columns<T>(reader: &T) -> Result<Vec<T::Cursor<'_>>, OperatorFault>
-where
-    T: TableColumns,
-{
-    check_width(reader)?;
-    Ok((0..=u32::MAX)
-        .take(usize::from(reader.width()))
-        .map(|ordinal| reader.column(ordinal.into()))
-        .collect::<Vec<<T as TableColumns>::Cursor<'_>>>())
-}
-
 /// Reject any physical column that could not be addressed by a `ColumnNumber`.
-fn check_width(reader: &impl StoredRead) -> Result<(), OperatorFault> {
-    u32::try_from(usize::from(reader.width()).saturating_sub(1))
+fn check_width(width: Count) -> Result<(), OperatorFault> {
+    u32::try_from(usize::from(width).saturating_sub(1))
         .map(|_| ())
         .map_err(|_cause| OperatorFault::ShapeMismatch)
 }
@@ -295,95 +170,6 @@ pub(crate) fn row_numbers(
         return Err(OperatorFault::ShapeMismatch);
     }
     Ok((0..=u32::MAX).take(length).map(RowNumber::from))
-}
-
-/// A writer can obtain each output value directly from its source without a separately owned row.
-pub(crate) fn append_row(
-    writer: &mut impl RowWriteServicePort,
-    width: Count,
-    kind: impl Fn(ColumnNumber) -> CellKind,
-    value: impl Fn(ColumnNumber) -> CellWord,
-) {
-    writer.append(&Row { width, kind, value });
-}
-
-/// Publish a group's first key row and its computed number fields in the aggregate's declared order.
-pub(crate) fn write_numbers(
-    source: &impl StoredRead,
-    first: RowNumber,
-    keys: &[ColumnNumber],
-    cursors: &[impl ColumnRead],
-    numbers: &[CellWord],
-    writer: &mut impl RowWriteServicePort,
-) {
-    let index = |column: ColumnNumber| usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-    append_row(
-        writer,
-        (keys.len() + numbers.len()).into(),
-        |field| {
-            keys.get(index(field))
-                .map_or(CellKind::Number, |&column| source.kind(column))
-        },
-        |field| {
-            let at = index(field);
-            match cursors.get(at) {
-                Some(column) => column.at(first),
-                None => *core::ops::Index::index(numbers, at - keys.len()),
-            }
-        },
-    );
-}
-
-/// Forward an original row directly to the store, including its zero-column multiplicity.
-pub(crate) fn selected(
-    writer: &mut impl RowWriteServicePort,
-    source: &impl StoredRead,
-    columns: &[impl ColumnRead],
-    row: RowNumber,
-) {
-    append_row(
-        writer,
-        source.width(),
-        |column| source.kind(column),
-        |column| column_value(columns, column, row),
-    );
-}
-
-/// Append one computed field to a borrowed source row without materializing its prefix.
-pub(crate) fn with_field(
-    writer: &mut impl RowWriteServicePort,
-    source: &impl StoredRead,
-    columns: &[impl ColumnRead],
-    at: RowNumber,
-    field: CellKind,
-    word: CellWord,
-) {
-    with_fields(writer, source, columns, at, 1.into(), |_| field, |_| word);
-}
-
-/// Lend the source prefix and produce each additional field only when the store reads it.
-pub(crate) fn with_fields(
-    writer: &mut impl RowWriteServicePort,
-    source: &impl StoredRead,
-    columns: &[impl ColumnRead],
-    at: RowNumber,
-    suffix: Count,
-    kind: impl Fn(Count) -> CellKind,
-    value: impl Fn(Count) -> CellWord,
-) {
-    let prefix = usize::from(source.width());
-    let extra = |column: ColumnNumber| {
-        usize::try_from(u32::from(column))
-            .unwrap_or(usize::MAX)
-            .checked_sub(prefix)
-            .map(Count::from)
-    };
-    append_row(
-        writer,
-        (prefix + usize::from(suffix)).into(),
-        |column| extra(column).map_or_else(|| source.kind(column), &kind),
-        |column| extra(column).map_or_else(|| column_value(columns, column, at), &value),
-    );
 }
 
 /// The output schema only asks for positions present in the bound prefix.
@@ -453,47 +239,6 @@ fn partition_hash(words: impl Iterator<Item = CellWord>) -> PartitionHash {
         hash.write_u64(u64::from(word));
     }
     PartitionHash(hash.finish())
-}
-
-/// Write one partitioned result directly from its representative input row.
-pub(crate) fn emit_partitioned<C>(
-    columns: &GraphColumns<C>,
-    writer: &mut impl RowWriteServicePort,
-    kinds: &[CellKind],
-    first: RowNumber,
-    origin: CellWord,
-    destination: CellWord,
-) where
-    C: ColumnRead,
-{
-    let keys = columns.keys.as_ref();
-    if keys.is_empty() {
-        writer.row(&[origin, destination]);
-        return;
-    }
-    let width = keys.len();
-    append_row(
-        writer,
-        (width + columns.endpoints.len()).into(),
-        |column| {
-            let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-            kinds.get(index).copied().unwrap_or(if index == width {
-                columns.endpoints[0]
-            } else {
-                columns.endpoints[1]
-            })
-        },
-        |column| {
-            let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-            if let Some(cursor) = keys.get(index) {
-                cursor.at(first)
-            } else if index == width {
-                origin
-            } else {
-                destination
-            }
-        },
-    );
 }
 
 use super::interface::{ColumnsServicePort, PairIo};
@@ -578,8 +323,8 @@ where
             writer,
             ..
         } = self.active_pair();
-        let right_columns = cursors(right, order);
-        let left_columns = all_columns(left)?;
+        let right_columns = right.cursors(order);
+        let left_columns = left.all_columns()?;
         let mut members = DistinctRows::default();
         for row in row_numbers(right.rows())? {
             let _new_member = insert_row(&mut members, &right_columns, row);
@@ -592,7 +337,7 @@ where
                     if membership(&members, &right_columns, &left_columns, row) == expected
                         && insert_row(&mut emitted, &left_columns, row) == Occurrence::First
                     {
-                        selected(writer, left, &left_columns, row);
+                        RowWriteServicePort::append(writer, &left.selected(&left_columns, row));
                     }
                 }
                 Ok(())
@@ -601,30 +346,191 @@ where
     }
 }
 
-/// Bind the name and kind mapping before the worker reads either population.
-pub(crate) fn bind_set_columns(
-    arguments: &crate::operator_catalog::types::SetArguments,
-    inputs: &[&Shape],
-) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault> {
-    let left = by_step(&arguments.written_inputs, inputs, arguments.left)?;
-    let right = by_step(&arguments.written_inputs, inputs, arguments.right)?;
-    let left_fields = left.as_ref();
-    let right_fields = right.as_ref();
-    let order = left_fields
-        .iter()
-        .map(|field| ordinal(right, &field.name))
-        .collect::<Result<Vec<_>, _>>()?;
-    if order.len() != right_fields.len()
-        || left_fields.iter().zip(&order).any(|(field, &index)| {
-            let Ok(offset) = usize::try_from(u32::from(index)) else {
-                return true;
-            };
-            right_fields
-                .get(offset)
-                .is_none_or(|right_field| right_field.kind != field.kind)
-        })
-    {
-        return Err(OperatorFault::ShapeMismatch);
+/// Borrow one row without owning a buffer, even at zero width.
+fn projected_row(
+    width: Count,
+    kind: impl Fn(ColumnNumber) -> CellKind,
+    value: impl Fn(ColumnNumber) -> CellWord,
+) -> impl TableColumns {
+    crate::kernels::concepts::columns::schema::Row { width, kind, value }
+}
+
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
+impl<T: TableColumns> ColumnAccessServicePort for T {
+    fn cursors(&self, ordinals: &[ColumnNumber]) -> Vec<Self::Cursor<'_>> {
+        ordinals
+            .iter()
+            .map(|ordinal| self.column(*ordinal))
+            .collect::<Vec<<T as TableColumns>::Cursor<'_>>>()
     }
-    Ok(crate::kernels::concepts::recipe::types::BoundOperation::Columns(order.into()))
+    fn open_column<'a>(
+        &'a self,
+        opened: &mut OpenedColumns<Self::Cursor<'a>>,
+        column: ColumnNumber,
+    ) -> Self::Cursor<'a> {
+        let used = usize::from(opened.len);
+        for entry in opened.inline.iter().take(used).flatten() {
+            if entry.column == column {
+                return entry.cursor;
+            }
+        }
+        if let Some(entry) = opened.overflow.iter().find(|entry| entry.column == column) {
+            return entry.cursor;
+        }
+        let cursor = self.column(column);
+        let entry = OpenedColumn { column, cursor };
+        if let Some(slot) = opened.inline.get_mut(used) {
+            *slot = Some(entry);
+            opened.len = (used + 1).into();
+        } else {
+            opened.overflow.push(entry);
+        }
+        cursor
+    }
+    fn bind_columns<'a>(
+        &'a self,
+        opened: &mut OpenedColumns<Self::Cursor<'a>>,
+        columns: &[ColumnNumber],
+    ) -> BoundCursors<Self::Cursor<'a>> {
+        bind_cursors(columns, |column| self.open_column(opened, column))
+    }
+    fn all_columns(&self) -> Result<Vec<Self::Cursor<'_>>, OperatorFault> {
+        let width = self.width();
+        check_width(width)?;
+        Ok((0..=u32::MAX)
+            .take(usize::from(width))
+            .map(|ordinal| self.column(ordinal.into()))
+            .collect::<Vec<<T as TableColumns>::Cursor<'_>>>())
+    }
+    fn require_spans<const N: usize>(
+        &self,
+        operands: [ColumnNumber; N],
+    ) -> Result<(), OperatorFault> {
+        let width = usize::from(self.width());
+        for index in operands {
+            if usize::try_from(u32::from(index)).unwrap_or(usize::MAX) >= width {
+                return Err(OperatorFault::NoSuchColumn { index });
+            }
+        }
+        if operands
+            .iter()
+            .any(|&index| self.kind(index) != CellKind::Span)
+        {
+            return Err(OperatorFault::ShapeMismatch);
+        }
+        Ok(())
+    }
+    fn with_count(
+        &self,
+        first: RowNumber,
+        keys: &[ColumnNumber],
+        cursors: &[Self::Cursor<'_>],
+        digest: Option<CellWord>,
+        count: RowCount,
+    ) -> impl TableColumns {
+        let index = |column: ColumnNumber| usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        let count = crate::run::concepts::resources::service::count_word(count);
+        projected_row(
+            (keys.len() + 1 + usize::from(digest.is_some())).into(),
+            move |field| {
+                keys.get(index(field))
+                    .map_or(CellKind::Number, |&column| self.kind(column))
+            },
+            move |field| {
+                let at = index(field);
+                match cursors.get(at) {
+                    Some(column) => column.at(first),
+                    None if at == keys.len() => digest.unwrap_or(count),
+                    None => count,
+                }
+            },
+        )
+    }
+    fn selected(&self, columns: &[Self::Cursor<'_>], row: RowNumber) -> impl TableColumns {
+        projected_row(
+            self.width(),
+            move |column| self.kind(column),
+            move |column| column_value(columns, column, row),
+        )
+    }
+    fn with_field(
+        &self,
+        columns: &[Self::Cursor<'_>],
+        at: RowNumber,
+        field: CellKind,
+        word: CellWord,
+    ) -> impl TableColumns {
+        self.with_fields(columns, at, 1.into(), move |_| field, move |_| word)
+    }
+    fn with_fields(
+        &self,
+        columns: &[Self::Cursor<'_>],
+        at: RowNumber,
+        suffix: Count,
+        kind: impl Fn(Count) -> CellKind,
+        value: impl Fn(Count) -> CellWord,
+    ) -> impl TableColumns {
+        let prefix = usize::from(self.width());
+        let extra = move |column: ColumnNumber| {
+            usize::try_from(u32::from(column))
+                .unwrap_or(usize::MAX)
+                .checked_sub(prefix)
+                .map(Count::from)
+        };
+        projected_row(
+            (prefix + usize::from(suffix)).into(),
+            move |column| extra(column).map_or_else(|| self.kind(column), &kind),
+            move |column| extra(column).map_or_else(|| column_value(columns, column, at), &value),
+        )
+    }
+}
+
+use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort;
+impl<W: RowWriteServicePort> RowOutputServicePort for W {
+    fn append_row(
+        &mut self,
+        width: Count,
+        kind: impl Fn(ColumnNumber) -> CellKind,
+        value: impl Fn(ColumnNumber) -> CellWord,
+    ) {
+        self.append(&projected_row(width, kind, value));
+    }
+    fn emit_partitioned<C>(
+        &mut self,
+        columns: &GraphColumns<C>,
+        kinds: &[CellKind],
+        first: RowNumber,
+        origin: CellWord,
+        destination: CellWord,
+    ) where
+        C: ColumnRead,
+    {
+        let keys = columns.keys.as_ref();
+        if keys.is_empty() {
+            self.row(&[origin, destination]);
+            return;
+        }
+        let width = keys.len();
+        self.append_row(
+            (width + columns.endpoints.len()).into(),
+            |column| {
+                let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+                kinds.get(index).copied().unwrap_or(if index == width {
+                    columns.endpoints[0]
+                } else {
+                    columns.endpoints[1]
+                })
+            },
+            |column| {
+                let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+                if let Some(cursor) = keys.get(index) {
+                    cursor.at(first)
+                } else if index == width {
+                    origin
+                } else {
+                    destination
+                }
+            },
+        );
+    }
 }

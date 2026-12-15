@@ -6,6 +6,7 @@ use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServiceP
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
 
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::band::interface::BandServicePort as _;
@@ -630,7 +631,7 @@ impl<
         let select = spec.select;
         let columns = inputs
             .iter()
-            .map(all_columns)
+            .map(ColumnAccessServicePort::all_columns)
             .collect::<Result<Vec<_>, _>>()?;
         let width = select.values.len();
         let mut projections = None;
@@ -736,7 +737,7 @@ impl<
         }
         let columns = inputs
             .iter()
-            .map(all_columns)
+            .map(ColumnAccessServicePort::all_columns)
             .collect::<Result<Vec<_>, _>>()?;
         let width = select.values.len();
         let mut projections = None;
@@ -899,7 +900,7 @@ impl<
         let select = spec.select;
         let columns = inputs
             .iter()
-            .map(all_columns)
+            .map(ColumnAccessServicePort::all_columns)
             .collect::<Result<Vec<_>, _>>()?;
         let multi_distinct = inputs.len() > 1 && select.multiplicity == Multiplicity::Distinct;
         let unique = Self::unique_columns_for_select(select, inputs, spec.phase)?;
@@ -2741,8 +2742,6 @@ impl<C, I, Ops, Fns, Words: ryo_symbols::intern::interface::InternServicePort>
 use ryo_table::table_fill::interface::TableFillServicePort;
 
 use crate::run::concepts::resources::service::first_output_fields;
-
-use crate::operator_catalog::concepts::columns::service::all_columns;
 
 impl<C: CompareServicePort, I, Words, Ops, Fns>
     crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort

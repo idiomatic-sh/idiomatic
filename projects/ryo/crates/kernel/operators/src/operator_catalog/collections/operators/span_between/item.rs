@@ -1,6 +1,7 @@
 //! Catalog and execution behavior for the span-between operator.
 use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 
 use crate::operator_catalog::types::SpanBetweenArguments;
 
@@ -72,9 +73,9 @@ pub(super) fn write(
     source_len: ryo_table::table::types::Count,
     writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
 ) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::{require_spans, row_numbers};
+    use crate::operator_catalog::concepts::columns::service::row_numbers;
     use ryo_table::column_read::interface::ColumnReadServicePort as _;
-    require_spans(input, operands)?;
+    input.require_spans(operands)?;
     let [start, end] = operands.map(|column| input.column(column));
     let absent = (u64::from(u32::from(ryo_table::table::types::ByteSpan::NO_SPAN.start))
         << u32::BITS)

@@ -1,6 +1,7 @@
 //! Verify the historical partition hash and physical-column ordering.
 use super::schema::Key;
 use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort as _;
 use crate::test_tables::{PORTS, Store, TestWriter};
 use crate::test_tables::{PortCall, TestTable};
@@ -44,9 +45,7 @@ fn borrowing_keys_preserves_the_historical_hash_for_each_width_and_order() {
         assert_eq!(
             hasher.hash_one(&historical),
             hasher.hash_one(Key {
-                columns: &crate::operator_catalog::concepts::columns::service::cursors(
-                    &reader, &columns
-                ),
+                columns: &reader.cursors(&columns),
                 row: 0.into()
             })
         );

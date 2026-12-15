@@ -1,11 +1,11 @@
 //! Hierarchy axis traversal over native syntax trees and materialized edge rows.
 use crate::operands::types::{Direction, ExistsMark};
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::columns::service::{borrowed_ordinal, row_numbers};
 use crate::operator_catalog::constants::{AXIS_CHILD, AXIS_ID};
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::AxisArguments;
-use crate::operator_catalog::types::OperatorCall as Call;
+use crate::operator_catalog::types::{AxisArguments, OperatorCall as Call};
 use crate::prepare::types::{BoundNode, BoundSource, PreparedProgram, TreeForm};
 use crate::run::interface::PlanInputs;
 use crate::run::types::{NativeExtent, RunPhase};
@@ -21,9 +21,7 @@ use ryo_table::{
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
 
-use std::collections::VecDeque;
-use std::hash::Hasher as _;
-use std::ops::ControlFlow;
+use std::{collections::VecDeque, hash::Hasher as _, ops::ControlFlow};
 
 use super::schema::{
     INITIAL_VISITED_SLOTS, MAX_RETAINED_VISITED_SLOTS, NodeEncounter, VisitEpoch, VisitedCount,
@@ -644,21 +642,16 @@ where
     R: TableRead,
 {
     let src = input.column(borrowed_ordinal(shape, AXIS_ID)?);
-    let output_columns = crate::operator_catalog::concepts::columns::service::all_columns(input)?;
+    let output_columns = input.all_columns()?;
     let mut seen = visited_new();
     let mut stack = Vec::new();
     let mut queue = VecDeque::new();
     for row_number in row_numbers(input.rows())? {
         let start = NodeId::from(u64::from(src.at(row_number)));
         let mut emit = |candidate: NodeId| {
-            crate::operator_catalog::concepts::columns::service::with_field(
-                writer,
-                input,
-                &output_columns,
-                row_number,
-                CellKind::Node,
-                CellWord::from(u64::from(candidate)),
-            );
+            let node = CellWord::from(u64::from(candidate));
+            let row = input.with_field(&output_columns, row_number, CellKind::Node, node);
+            RowWriteServicePort::append(writer, &row);
         };
         visited_clear(&mut seen);
         stack.clear();

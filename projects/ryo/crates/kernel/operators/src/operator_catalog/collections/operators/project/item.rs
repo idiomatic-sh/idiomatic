@@ -1,6 +1,7 @@
 //! Catalog and execution behavior for the project operator.
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use instrumentation::Instruments as _;
@@ -59,10 +60,10 @@ impl<Owner: ObservationServicePort> ProjectKernelServicePort for Owner {
         self.operation_observer().measure(
             concat!(module_path!(), stringify!(::project)).into(),
             || {
-                use crate::operator_catalog::concepts::columns::service::{cursors, row_numbers};
+                use crate::operator_catalog::concepts::columns::service::row_numbers;
                 self.first_rows(
                     seen,
-                    &cursors(source, selected),
+                    &source.cursors(selected),
                     row_numbers(source.rows())?,
                     kept,
                 );

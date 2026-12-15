@@ -1,6 +1,7 @@
 //! The original equality and key cases, through stored postings and borrowed row keys.
 #![cfg(test)]
 use super::schema::{DistinctRows, Occurrence};
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::run::concepts::resources::service::{clear, first, row_hash};
 use crate::{
     OperatorFault, PlanInput, test_dispatch, test_streams, test_tables::TestTable, test_worker,
@@ -147,7 +148,7 @@ fn word_keys() -> Result<(), OperatorFault> {
         &standard.finish(),
         &row_hash(&[flag], 0.into()).0,
     );
-    let all = crate::operator_catalog::concepts::columns::service::all_columns(&view)?;
+    let all = view.all_columns()?;
     crate::cases::check(
         KEYS,
         "a_whole_row_hashes_as_all_of_its_columns",

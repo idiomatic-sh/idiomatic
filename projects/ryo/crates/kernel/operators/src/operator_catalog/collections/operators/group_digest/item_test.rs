@@ -251,19 +251,21 @@ fn operator_contract() {
 
 /// Exercise the digest writer for the historical aggregate field-order contract.
 pub(crate) fn check_digest_order(source_path: &str) {
+    use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
     use crate::test_dispatch::numeric_shape;
     use ryo_table::table_write::interface::TableWriteServicePort as _;
     let mut writer = crate::test_tables::TestWriter::new(&numeric_shape(2));
     let source = TestTable::from_rows(&numeric_shape(0), &[&[]]);
     let keys: &[crate::test_tables::TestCursor<'_>] = &[];
-    super::item::write_digest(
-        &source,
-        0.into(),
-        &[],
-        keys,
-        (-5_i64).cast_unsigned().into(),
-        3_usize.into(),
+    crate::operator_catalog::concepts::columns::interface::RowWriteServicePort::append(
         &mut writer,
+        &source.reader().with_count(
+            0.into(),
+            &[],
+            keys,
+            Some((-5_i64).cast_unsigned().into()),
+            3_usize.into(),
+        ),
     );
     crate::cases::check(
         source_path,

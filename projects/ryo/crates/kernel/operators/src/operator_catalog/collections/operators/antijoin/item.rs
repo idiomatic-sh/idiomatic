@@ -6,11 +6,10 @@ use super::types::{
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::operands::types::{FileDomain, StepInputs};
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
-use crate::operator_catalog::concepts::columns::service::{
-    all_columns, cursors, first, ordinals, row_numbers, selected,
-};
+use crate::operator_catalog::concepts::columns::service::{first, ordinals, row_numbers};
 
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
@@ -232,11 +231,11 @@ where
     let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(left_len);
     if right_len <= left_len.saturating_sub(start_idx) {
         for number in unmatched_against_right(left.rows(), right.rows(), lhs, rhs, start_row)? {
-            selected(writer, left, output_columns, number);
+            writer.append(&left.selected(output_columns, number));
         }
     } else {
         for number in unmatched_left_groups(left.rows(), right.rows(), lhs, rhs, start_row)? {
-            selected(writer, left, output_columns, number);
+            writer.append(&left.selected(output_columns, number));
         }
     }
     Ok(())
@@ -317,7 +316,7 @@ where
     const MIN_REMAINING_FOR_FALLBACK: usize = 16;
     const EXTRA_PROBES_LIMIT: usize = 1_024;
     let (left_len, right_len) = (usize::from(left.rows()), usize::from(right.rows()));
-    let rhs = cursors(right, ordered_right);
+    let rhs = right.cursors(ordered_right);
     if (right_len <= SMALL_SCAN_RIGHT_LIMIT
         || left_len.saturating_mul(right_len) <= SMALL_SCAN_PRODUCT_LIMIT)
         && (policy.phase == PairPhase::CrossFile
@@ -329,7 +328,7 @@ where
             let matched = row_numbers(right.rows())?
                 .any(|row| composite_equal(lhs, number, &rhs, row) == KeyEquality::Same);
             if !matched {
-                selected(writer, left, output_columns, number);
+                writer.append(&left.selected(output_columns, number));
             }
         }
         return Ok(());
@@ -375,7 +374,7 @@ where
             break;
         }
         if !hit {
-            selected(writer, left, output_columns, number);
+            writer.append(&left.selected(output_columns, number));
         }
         checked += 1;
         extra_probes = extra_probes.saturating_add(bucket_visits.saturating_sub(1));
@@ -421,7 +420,10 @@ where
                     for number in row_numbers(left.rows())? {
                         let key = left_col.at(number);
                         if !row_numbers(right.rows())?.any(|row| right_col.at(row) == key) {
-                            selected(writer, left, output_columns, number);
+                            RowWriteServicePort::append(
+                                writer,
+                                &left.selected(output_columns, number),
+                            );
                         }
                     }
                     return Ok(());
@@ -436,7 +438,7 @@ where
         if let Some(slice) = contiguous {
             for number in row_numbers(left.rows())? {
                 if !slice.contains(&left_col.at(number)) {
-                    selected(writer, left, output_columns, number);
+                    writer.append(&left.selected(output_columns, number));
                 }
             }
             return Ok(());
@@ -446,13 +448,13 @@ where
         for number in
             unmatched_single_keys(left.rows(), right.rows(), left_col, right.column(right_ord))?
         {
-            selected(writer, left, output_columns, number);
+            writer.append(&left.selected(output_columns, number));
         }
         return Ok(());
     }
     for number in row_numbers(left.rows())? {
         if right.find(right_ord, left_col.at(number)).next().is_none() {
-            selected(writer, left, output_columns, number);
+            writer.append(&left.selected(output_columns, number));
         }
     }
     Ok(())
@@ -549,10 +551,13 @@ where
                 if usize::from(left.rows()) == 0 {
                     return Ok(());
                 }
-                let output_columns = all_columns(left)?;
+                let output_columns = left.all_columns()?;
                 if usize::from(right.rows()) == 0 {
                     for number in row_numbers(left.rows())? {
-                        selected(writer, left, &output_columns, number);
+                        RowWriteServicePort::append(
+                            writer,
+                            &left.selected(&output_columns, number),
+                        );
                     }
                     return Ok(());
                 }
@@ -588,7 +593,7 @@ where
                     .into_iter()
                     .map(|pair| (pair.left, pair.right))
                     .unzip();
-                let lhs = cursors(left, &ordered_left);
+                let lhs = left.cursors(&ordered_left);
                 match (lhs.as_slice(), ordered_right.as_slice()) {
                     ([], []) => Ok(()),
                     ([left_col], [right_col]) => run_single_key(

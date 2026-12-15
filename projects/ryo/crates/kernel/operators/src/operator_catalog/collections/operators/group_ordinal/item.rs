@@ -1,6 +1,8 @@
 //! Catalog and execution behavior for the group-ordinal operator.
 use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
 use crate::run::concepts::resources::service as groups;
 
 use crate::operator_catalog::types::GroupOrdinalArguments;
@@ -46,11 +48,11 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 use crate::operator_catalog::concepts::columns::service::{
-                    all_columns, cursors, ordinal, ordinals, row_numbers,
+                    ordinal, ordinals, row_numbers,
                 };
                 use ryo_table::column_read::interface::ColumnReadServicePort as _;
-                let whole = all_columns(source)?;
-                let key = cursors(source, &ordinals(shape, &arguments.keys)?);
+                let whole = source.all_columns()?;
+                let key = source.cursors(&ordinals(shape, &arguments.keys)?);
                 let order = source.column(ordinal(shape, &arguments.order)?);
                 let mut distinct = Groups::<()>::default();
                 let mut groups = Groups::<Vec<i64>>::default();
@@ -79,14 +81,7 @@ where
                     let suffix = u64::try_from(rank)
                         .map_err(|_overflow| OperatorFault::ShapeMismatch)?
                         .into();
-                    crate::operator_catalog::concepts::columns::service::with_field(
-                        writer,
-                        source,
-                        &whole,
-                        index,
-                        CellKind::Number,
-                        suffix,
-                    );
+                    writer.append(&source.with_field(&whole, index, CellKind::Number, suffix));
                 }
                 Ok(())
             },

@@ -1,15 +1,17 @@
 //! Graph reachability, strongly-connected components, and traversal execution helpers.
+use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::kernels::concepts::storage::schema::{
     Components, EdgeOffset, GraphFault, NodeSlot, PartitionedVertex, Vertex, Visit, VisitMark,
 };
 use crate::kernels::schema::{Adjacency, Destinations, Endpoints, GraphScratch, Search};
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::columns::service::{
-    bind_columns, clear_partitions, emit_partitioned, enter_partition, lookup_partition,
-    open_column, opened_columns,
+    clear_partitions, enter_partition, lookup_partition,
 };
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderedDfsArguments;
@@ -326,9 +328,8 @@ pub(crate) fn traverse(
             origin.0,
             destinations,
             |word, _position| {
-                emit_partitioned(
+                writer.emit_partitioned(
                     &columns,
-                    writer,
                     &scratch.partition_kinds,
                     partition,
                     origin.0,
@@ -453,11 +454,11 @@ where
         let position = graph_ordinal(shape, name)?;
         edges.partition_columns.push(position);
     }
-    let mut opened = opened_columns();
+    let mut opened = OpenedColumns::default();
     let origin = graph_ordinal(shape, endpoints.start)?;
-    let from = open_column(&mut opened, source, origin);
+    let from = source.open_column(&mut opened, origin);
     let destination = graph_ordinal(shape, endpoints.end)?;
-    let to = open_column(&mut opened, source, destination);
+    let to = source.open_column(&mut opened, destination);
     scratch.partition_kinds.clear();
     scratch.partition_kinds.extend(
         edges
@@ -466,7 +467,7 @@ where
             .map(|&column| source.kind(column)),
     );
     let columns = GraphColumns {
-        keys: bind_columns(&mut opened, source, &edges.partition_columns),
+        keys: source.bind_columns(&mut opened, &edges.partition_columns),
         endpoints: [source.kind(origin), source.kind(destination)],
         destination: to,
     };

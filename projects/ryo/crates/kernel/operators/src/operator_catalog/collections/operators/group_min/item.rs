@@ -1,6 +1,7 @@
 //! Catalog and execution behavior for the group-min operator.
 use crate::kernels::concepts::unary::interface::UnaryIo;
 use crate::operands::types::{SortDirection, StepInputs};
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::run::concepts::resources::service as groups;
 
 use crate::operator_catalog::types::GroupOrderArguments;
@@ -56,9 +57,7 @@ where
         use ryo_table::stored_read::interface::StoredReadServicePort as _;
         use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
-        use crate::operator_catalog::concepts::columns::service::{
-            cursors, ordinal, ordinals, row_numbers,
-        };
+        use crate::operator_catalog::concepts::columns::service::{ordinal, ordinals, row_numbers};
         use ryo_table::{
             column_read::interface::ColumnReadServicePort as _, table::types::CellKind,
         };
@@ -86,7 +85,7 @@ where
         } else {
             non_file.as_slice()
         };
-        let keys = cursors(source, hash_ords);
+        let keys = source.cursors(hash_ords);
         let columns = (0..usize::from(source.width()))
             .map(|n| {
                 u32::try_from(n)

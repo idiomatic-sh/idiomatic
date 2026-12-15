@@ -1,4 +1,6 @@
 //! Catalog and execution behavior for the source-matches operator.
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use instrumentation::Instruments as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -73,9 +75,7 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                use crate::operator_catalog::concepts::columns::service::{
-                    all_columns, ordinal, row_numbers,
-                };
+                use crate::operator_catalog::concepts::columns::service::{ordinal, row_numbers};
                 use ryo_table::column_read::interface::ColumnReadServicePort as _;
                 if usize::from(source.rows()) > 0 {
                     validate_outputs(arguments)?;
@@ -86,7 +86,7 @@ where
                     OptionalColumn::Written(name) => Some(source.column(ordinal(shape, name)?)),
                     OptionalColumn::Unwritten => None,
                 };
-                let output_columns = all_columns(source)?;
+                let output_columns = source.all_columns()?;
                 let mut generated = Vec::new();
                 append_outputs(arguments, |_, kind| generated.push(kind))?;
                 let mut row = vec![ryo_table::table::types::CellWord::default(); generated.len()];
@@ -141,9 +141,7 @@ where
                         },
                         io.resources,
                         |matched| {
-                            crate::operator_catalog::concepts::columns::service::with_fields(
-                                io.writer,
-                                source,
+                            io.writer.append(&source.with_fields(
                                 &output_columns,
                                 at,
                                 generated.len().into(),
@@ -156,7 +154,7 @@ where
                                 |index| {
                                     matched.get(usize::from(index)).copied().unwrap_or_default()
                                 },
-                            );
+                            ));
                             Ok(())
                         },
                     )?;
