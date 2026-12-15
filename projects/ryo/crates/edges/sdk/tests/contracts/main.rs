@@ -1274,6 +1274,63 @@ fn validation_factory_uses_the_supplied_workflow_and_recorder_for_each_dispatch(
 }
 
 #[test]
+fn blank_roots_are_rejected_before_a_validation_request_can_be_built() {
+    let blank = " \t\n";
+    assert_eq!(query_of(blank), Err(QueryBundleError::BlankQuery));
+    assert_eq!(
+        RyoQlQuery::try_from(QueryView::from(blank)),
+        Err(QueryBundleError::BlankQuery)
+    );
+    let catalog = query_module_catalog_try_new([]).expect("empty module catalog");
+    assert_eq!(
+        with_modules(QueryView::from("root"), QueryView::from(blank), &catalog),
+        Err(QueryBundleError::BlankRootText)
+    );
+}
+
+#[test]
+fn validation_factory_preserves_and_measures_a_workflow_refusal() {
+    use ryo::query::{
+        Attribution, RefusalMessage, RefusedQuery, ValidateEntryServicePort as _, ValidateReport,
+    };
+    use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
+
+    struct Refusing(RefusedQuery);
+
+    impl ValidateUseCase for Refusing {
+        fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
+            assert_eq!(request.text, query_of("?").expect("nonblank root"));
+            Err(ValidateError::Refused {
+                error: self.0.clone(),
+            })
+        }
+    }
+
+    let error = RefusedQuery {
+        kind: RefusedKind::Syntax,
+        message: RefusalMessage::from(String::from("unexpected question mark")),
+        span: QuerySpan {
+            start: ByteOffset::from(0_usize),
+            end: ByteOffset::from(1_usize),
+        },
+        origin: Attribution::Unlocated,
+    };
+    let kit = RecordingInstruments::default();
+    let entry = ryo::factory::new(Refusing(error.clone()), kit.clone());
+    let result = entry.validate(ValidateRequest {
+        text: query_of("?").expect("nonblank root"),
+        hosted: Vec::new(),
+        observations: Vec::new(),
+        named: Vec::new(),
+    });
+    assert_eq!(result, Err(ValidateError::Refused { error }));
+    assert_eq!(
+        *kit.completed.lock().expect("dispatch log"),
+        ["sdk.validate.dispatch"]
+    );
+}
+
+#[test]
 fn validate_accepts_operator_examples_and_refuses_invalid_queries() {
     let kit = RecordingInstruments::default();
     let languages = demo_registrations(DemoWalk::new(kit.clone())).expect("demo");

@@ -8,6 +8,10 @@ use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 
 /// Build a reusable validation entry. Each request passes the SDK schema before
 /// the supplied recorder measures dispatch to the selected workflow.
+///
+/// Implement [`ValidateUseCase`] from `idiomatic-sh-ryo-validate` and [`Instruments`]
+/// from `idiomatic-instrumentation` using versions compatible with the SDK.
+/// Import [`crate::query::ValidateEntryServicePort`] to call `validate`.
 #[must_use = "call validate on the returned entry"]
 pub fn new(
     workflow: impl ValidateUseCase,
