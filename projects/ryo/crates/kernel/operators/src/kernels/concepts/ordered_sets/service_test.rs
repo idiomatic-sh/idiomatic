@@ -1,5 +1,5 @@
 //! Verify ordered-pair and set-algebra kernels execute against worker buffers.
-use super::interface::OrderedSetsServicePort as _;
+use super::interface::OrderedSetsServicePort;
 use crate::compare::types::FunctionItems;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
@@ -7,13 +7,18 @@ use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServic
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
 use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::kernels::types::Evaluation;
+use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
-use crate::prepare::types::BoundNode;
+use crate::operator_catalog::interface::OperatorCatalogServicePort as _;
+use crate::operator_catalog::types::OperatorItems;
+use crate::prepare::types::PlanInput;
+use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort;
 use crate::run::types::{TableHandle, WriterSlot};
+use crate::steps::types::PlanNodeId;
 use crate::test_tables::TestTable;
 use crate::test_tables::{PORTS, PortCall, Store};
 use crate::test_worker::{Context, Inputs, Work};
@@ -24,6 +29,8 @@ use crate::{
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::Shape;
 use ryo_table::table::types::RowHit;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
@@ -271,12 +278,25 @@ fn verify_output<D, P, R>(
     mark: usize,
     expected: &Result<(), OperatorFault>,
 ) {
-    if expected.is_ok() {
-        assert!(!matches!(frame.output, NodeTable::Absent));
-        release_output(frame, mark);
-    } else {
-        assert!(matches!(frame.output, NodeTable::Absent));
-        assert_eq!(frame.buffers.scratch.temporaries.len(), mark);
+    match expected {
+        Ok(()) => {
+            assert!(matches!(
+                frame.output,
+                NodeTable::Empty | NodeTable::Materialized(TableHandle::Owned(_))
+            ));
+            release_output(frame, mark);
+        }
+        Err(
+            OperatorFault::NotRun
+            | OperatorFault::Unbound
+            | OperatorFault::MissingInput
+            | OperatorFault::ShapeMismatch
+            | OperatorFault::WrongOperation,
+        ) => {
+            assert!(matches!(frame.output, NodeTable::Absent));
+            assert_eq!(frame.buffers.scratch.temporaries.len(), mark);
+        }
+        Err(unexpected) => panic!("unhandled ordered-set refusal: {unexpected:?}"),
     }
 }
 
@@ -473,7 +493,7 @@ fn rows_recover_after_an_unrelated_recipe_is_rejected() {
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = prepared_frame(&mut work, &slots);
     let mark = frame.buffers.scratch.temporaries.len();
-    check(&mut worker.execution(&mut frame), step.as_ref());
+    check_publication(&mut worker.execution(&mut frame), step.as_ref());
     let NodeTable::Materialized(TableHandle::Owned(output)) = &frame.output else {
         panic!("missing recovered rows")
     };
@@ -481,7 +501,7 @@ fn rows_recover_after_an_unrelated_recipe_is_rejected() {
     release_output(&mut frame, mark);
 }
 
-fn check<'scope, 'frame>(
+fn check_publication<'scope, 'frame>(
     execution: &mut impl KernelExecutionServicePort<'scope, 'frame, Store = Store>,
     step: &StepRecipe,
 ) {
@@ -495,4 +515,164 @@ fn check<'scope, 'frame>(
     );
     verify_output(execution.frame(), mark, &Err(OperatorFault::Unbound));
     assert_eq!(execution.ordered_sets().rows(step), Ok(()));
+}
+
+/// Bind a real binary operation that returns the same text column as the row recipe.
+fn text_binding(name: OperatorName, output: &Shape) -> PreparedProgram {
+    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
+    let mut call = test_operations::calls()
+        .into_iter()
+        .find(|call| catalog.name(call) == name)
+        .expect("catalog operation");
+    let selected = OutputColumn {
+        name: "text".to_owned().into(),
+        column: "text".to_owned().into(),
+        side: Side::Left,
+    };
+    let input = if let OperatorCall::AsOf(args) = &mut call {
+        args.output = vec![selected];
+        test_operations::schema()
+    } else if let OperatorCall::OrderedMatch(args) = &mut call {
+        args.output = vec![selected];
+        test_operations::schema()
+    } else {
+        if let OperatorCall::Antijoin(args) = &mut call {
+            args.left_on = vec!["text".to_owned().into()];
+            args.right_on = args.left_on.clone();
+        }
+        output.clone()
+    };
+    let inputs = [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())];
+    let table = TestTable::from_rows(&input, &[]);
+    let words = ryo_symbols::factory::new(Off);
+    let dictionary = words.layer(&FrozenDictionary::default());
+    let work = test_worker::using_dictionary(
+        test_worker::empty_tree(),
+        words,
+        &[(&call, &inputs)],
+        &[input.clone(), input],
+        vec![table.clone(), table],
+        Off,
+        dictionary,
+    )
+    .expect("binary operation with text output");
+    assert_eq!(&work.plan.as_ref()[work.node].shape, output);
+    work.plan
+}
+
+/// All empty-input operations keep one worker available for the final nonempty publication.
+#[test]
+fn compatible_text_operations_recover_on_one_prepared_slot() {
+    let mut work = test_operations::workload(OperatorName::Rows, 4, Off).unwrap();
+    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let step = worker
+        .prepare(
+            &work.plan,
+            work.node,
+            &[],
+            &[],
+            &mut work.context.dictionary,
+        )
+        .unwrap();
+    let slots = [const { OnceCell::new() }; 2];
+    let mut frame = prepared_frame(&mut work, &slots);
+    let mark = frame.buffers.scratch.temporaries.len();
+    let literal = &frame.program.as_ref()[frame.node];
+    check(
+        &mut super::factory::new(&mut worker.execution(&mut frame)),
+        literal,
+        step.as_ref(),
+    );
+    let NodeTable::Materialized(TableHandle::Owned(output)) = &frame.output else {
+        panic!("missing literal output")
+    };
+    assert_eq!(output.rows_as_words(), [[1], [2], [3], [4]]);
+    release_output(&mut frame, mark);
+}
+
+fn check<'scope, 'frame>(
+    service: &mut impl OrderedSetsServicePort<'scope, 'frame, Store>,
+    literal: &BoundNode,
+    rows: &StepRecipe,
+) {
+    let shape = &literal.shape;
+    let union = text_binding(OperatorName::Union, shape);
+    let intersection = text_binding(OperatorName::Intersection, shape);
+    let anti = text_binding(OperatorName::Antijoin, shape);
+    let nearest = text_binding(OperatorName::AsOf, shape);
+    let matched = text_binding(OperatorName::OrderedMatch, shape);
+    let first = PlanNodeId::from(0);
+    let combined = &union.as_ref()[first];
+    let common = &intersection.as_ref()[first];
+    let excluded = &anti.as_ref()[first];
+    let near = &nearest.as_ref()[first];
+    let pair = &matched.as_ref()[first];
+    let OperatorCall::Antijoin(args) = &excluded.call else {
+        panic!("antijoin arguments")
+    };
+    let OperatorCall::AsOf(as_of) = &near.call else {
+        panic!("nearest arguments")
+    };
+    let OperatorCall::OrderedMatch(ordered) = &pair.call else {
+        panic!("ordered arguments")
+    };
+    let merged = combined.binding.as_deref().unwrap().as_ref();
+    let membership = common.binding.as_deref().unwrap().as_ref();
+    let text = TestTable::from_rows(shape, &[]);
+    let fields = TestTable::from_rows(&test_operations::schema(), &[]);
+    let reader = text.reader();
+    let source = fields.reader();
+    let sources = [0_usize, 1].map(|input| UnionSource {
+        input: input.into(),
+        reader: text.reader(),
+    });
+    assert_eq!(
+        service.union_many(combined, rows, &sources),
+        Err(OperatorFault::Unbound)
+    );
+    assert_eq!(service.union_many(combined, merged, &sources), Ok(()));
+    assert_eq!(
+        service.membership(rows, &reader, &reader, RowHit::Hit),
+        Err(OperatorFault::Unbound)
+    );
+    assert_eq!(
+        service.membership(membership, &reader, &reader, RowHit::Hit),
+        Ok(())
+    );
+    assert_eq!(
+        service.finish_antijoin(literal, args, &reader, &reader, None),
+        Err(OperatorFault::MissingInput)
+    );
+    assert_eq!(
+        service.finish_antijoin(excluded, args, &reader, &reader, None),
+        Ok(())
+    );
+    assert_eq!(
+        service.finish_anti_owned(literal, args, &reader, text.clone()),
+        Err(OperatorFault::MissingInput)
+    );
+    assert_eq!(
+        service.finish_anti_owned(excluded, args, &reader, text.clone()),
+        Ok(())
+    );
+    assert_eq!(
+        service.as_of(literal, as_of, &source, &source),
+        Err(OperatorFault::ShapeMismatch)
+    );
+    assert_eq!(service.as_of(near, as_of, &source, &source), Ok(()));
+    assert_eq!(
+        service.ordered_match(literal, ordered, &source, &source),
+        Err(OperatorFault::ShapeMismatch)
+    );
+    assert_eq!(
+        service.ordered_match(pair, ordered, &source, &source),
+        Ok(())
+    );
+    assert_eq!(
+        service.run_paired(literal, &source, &source),
+        Err(OperatorFault::WrongOperation)
+    );
+    assert_eq!(service.run_paired(pair, &source, &source), Ok(()));
+    assert_eq!(service.rows(merged), Err(OperatorFault::Unbound));
+    assert_eq!(service.rows(rows), Ok(()));
 }
