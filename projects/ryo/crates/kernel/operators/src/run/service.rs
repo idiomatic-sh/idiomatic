@@ -1,6 +1,6 @@
 //! Lifetime and access of a worker's table handles.
 use super::interface::{
-    FrameAccess, FrameAccountingServicePort, PlanInputs, Resources, RunDriverServicePort,
+    FrameAccess as _, FrameAccountingServicePort, PlanInputs, Resources, RunDriverServicePort,
     RunServicePort, WorkerFrameServicePort,
 };
 use super::interface::{FrameOwner, RunOwner};
@@ -338,13 +338,13 @@ impl<S: Tables, F: FrameOwner<S>> WorkerFrameServicePort<S> for F {
         let prefix = state.prefix_mut();
         prefix.suspended_depth.0 = prefix.suspended_depth.0.saturating_add(1);
         let result = std::panic::catch_unwind(AssertUnwindSafe(|| visit(self)));
-        let frame = self.frame_mut();
-        let restored = &mut frame.scratch;
+        let active = self.frame_mut();
+        let restored = &mut active.scratch;
         if let Some(restored_prefix) = restored.prefix.as_deref_mut() {
             restored_prefix.suspended_depth.0 = restored_prefix.suspended_depth.0.saturating_sub(1);
         }
         clear_dirty(
-            &mut frame.store,
+            &mut active.store,
             &mut restored.frame,
             &mut restored.frame_dirty,
         );
@@ -990,13 +990,13 @@ where
         self.driver
             .stops
             .prefix()
-            .begin_active_selection(&mut self.frame)
+            .begin_active_selection(&mut self.frame);
     }
     fn activate_root(&mut self, program: &PreparedProgram, root: PlanNodeId) {
         self.driver
             .stops
             .prefix()
-            .activate_root(&mut self.frame, program, root)
+            .activate_root(&mut self.frame, program, root);
     }
     fn execute_active_pass(
         &mut self,
@@ -1009,7 +1009,7 @@ where
             input,
             resolve_extent,
             &mut self.frame,
-        )
+        );
     }
     fn run_prefix_pass(
         &mut self,
@@ -1024,7 +1024,7 @@ where
             input,
             resolve_extent,
             &mut self.frame,
-        )
+        );
     }
     fn is_known_empty(
         &mut self,
