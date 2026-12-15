@@ -27,6 +27,12 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**[Integrated workspace scan](https://github.com/idiomatic-sh/idiomatic/tree/035bd8d6f56badfb89c9d263387ddb52af0e8d2c).** 9,627 active findings and 30 suppressions remain in 20 of 25 crates. Against the previous 9,656, 90 findings disappeared and 61 appeared. Normalizing the RyoQL type and module rename and file-length text accounts for every addition. The remaining 29 resolved findings include the 15 case-template violations in CLI, SDK and query. The result table below records that scan. The later plan test fixture spelling and documentation changes are outside it.
+
+**Runner verification.** Keep the four shared case words and the CLI refusal selector. The runner declarations now have crate visibility. Query no longer suppresses dead code or unreachable public items on its case module. All 230 library tests and ten focused controls passed. Opus prompted a separate check of selector matches and mismatches under `Rejects`. The production case runners follow the shared template shipped in #1042. [#1048](https://github.com/idiomatic-sh/idiomatic/pull/1048) is the published parent.
+
+**Remaining work.** Both compiler modes checked all libraries on this snapshot. Their 2,520 and 2,526 consumer findings overlap with the nine factory and 2,584 signature findings. All these checks remain required. Keep the template changes, shared-port design and measurement work ahead of tuning. Correct the provider factory template's four-constructor assumption before the worker migration. JSON and Python already require different internal graphs. Preserve edge selection of each dependency and request-only calls.
+
 **Compiler boundary checks.** [#1047](https://github.com/idiomatic-sh/idiomatic/pull/1047) closes the 29 table and symbol signature leaks. The integrated signature checks now agree in both modes across 25 libraries, reporting nine missing factories and 2,584 out-of-contract edges. Fix two stale engine doc links so rustdoc reaches the checks. Both external consumer modes now finish too. The default run found 2,520 violations. All features found 2,526. The six additional routes remain visible.
 
 **What enforces it.** A conditionally absent path needs a rustc feature diagnostic and an actual successful import from the same library with features enabled. This cannot meet an obligation to publish by default. Both modes remain in the PR group. Missing names, unimportable descendants and ordinary unresolved paths fail. Opus flagged the need for both modes. The checker passed 44 tests and 70 subtests, Ruff and the Asymptote boundary tests. The product checks are still red.
@@ -197,11 +203,11 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Adapters | `languages/interface` | 801 | 10 |
 | Adapters | `kernel/table/adapters/store` | 18 | 0 |
 | Adapters | `kernel/table/adapters/column_pool` | 0 | 0 |
-| Edges | `edges/sdk` | 582 | 3 |
-| Edges | `edges/cli` | 349 | 2 |
+| Edges | `edges/sdk` | 575 | 3 |
+| Edges | `edges/cli` | 342 | 2 |
 | Kernel | `kernel/operators` | 2,202 | 5 |
 | Kernel | `kernel/plan` | 590 | 0 |
-| Kernel | `kernel/ryoql` | 313 | 0 |
+| Kernel | `kernel/ryoql` | 312 | 0 |
 | Kernel | `kernel/programs` | 169 | 0 |
 | Kernel | `kernel/relations` | 163 | 0 |
 | Kernel | `kernel/table/interface` | 0 | 0 |
@@ -215,10 +221,10 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/html` | 90 | 0 |
 | Providers | `languages/adapters/css` | 81 | 0 |
 | Providers | `languages/adapters/markdown` | 65 | 0 |
-| Providers | `languages/adapters/json` | 19 | 0 |
-| Workflows | `workflows/query` | 601 | 1 |
+| Providers | `languages/adapters/json` | 10 | 0 |
+| Workflows | `workflows/query` | 596 | 1 |
 | Workflows | `workflows/validate` | 0 | 0 |
-| **Total** | **20 crates with remaining work** | **9,656** | **30** |
+| **Total** | **20 crates with remaining work** | **9,627** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
