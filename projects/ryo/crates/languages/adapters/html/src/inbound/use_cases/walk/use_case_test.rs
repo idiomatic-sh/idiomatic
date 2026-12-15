@@ -321,6 +321,35 @@ fn probe_selected(instance: &impl WalkProviderServicePort) -> &'static str {
     }
 }
 
+fn probe_demand_columns() -> Result<&'static str, WalkError> {
+    let kit = CountingKit {
+        selected: Some("html.walk.finished".into()),
+        ..CountingKit::default()
+    };
+    let summary = FillProbe::new(
+        &crate::factory::build_worker(
+            kit.clone(),
+            ryo_language::testing::dictionaries::factory::new(kit.clone()),
+            ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                kit.clone(),
+            ))
+            .clone(),
+            crate::domain::language::factory::new(kit.clone()),
+        ),
+        kit.clone(),
+        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(kit.clone())),
+    )
+    .fill(
+        SourcePath::from("sample.html"),
+        ByteSlice::from(b"<!-- note -->".as_slice()),
+        Relation::Comment,
+        all_columns(Count::from(5_usize)),
+    )?;
+    assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
+    assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
+    Ok(classify_fill(&summary))
+}
+
 /// Executes one `walk` behavioral scenario.
 fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = walk();
@@ -362,36 +391,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                 _ => "unexpected",
             })
         }
-        Given::DemandColumns => {
-            let kit = CountingKit {
-                selected: Some("html.walk.finished".into()),
-                ..CountingKit::default()
-            };
-            let summary = FillProbe::new(
-                &crate::factory::build_worker(
-                    kit.clone(),
-                    ryo_language::testing::dictionaries::factory::new(kit.clone()),
-                    ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-                        kit.clone(),
-                    ))
-                    .clone(),
-                    crate::domain::language::factory::new(kit.clone()),
-                ),
-                (kit.clone()).clone(),
-                ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-                    kit.clone(),
-                )),
-            )
-            .fill(
-                SourcePath::from("sample.html"),
-                ByteSlice::from(b"<!-- note -->".as_slice()),
-                Relation::Comment,
-                all_columns(Count::from(5_usize)),
-            )?;
-            assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
-            assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
-            Ok(classify_fill(&summary))
-        }
+        Given::DemandColumns => probe_demand_columns(),
         Given::DemandExists => {
             let summary = FillProbe::new(
                 &instance,

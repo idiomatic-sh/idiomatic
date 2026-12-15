@@ -321,7 +321,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             };
             Ok(label)
         }
-        Given::DemandColumns => {
+        Given::DemandColumns | Given::DemandExists => {
             let summary = Reader::new(
                 dictionaries,
                 instance,
@@ -331,21 +331,11 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                 SourcePath::from("sample.go"),
                 ByteSlice::from(b"package p\nfunc alpha() {}\n".as_slice()),
                 Relation::Function,
-                all_columns(Count::from(4_usize)),
-            )?;
-            Ok(classify_fill(&summary, 4, 1))
-        }
-        Given::DemandExists => {
-            let summary = Reader::new(
-                dictionaries,
-                instance,
-                ryo_language::testing::trees::factory::new(QuietKit),
-            )
-            .fill(
-                SourcePath::from("sample.go"),
-                ByteSlice::from(b"package p\nfunc alpha() {}\n".as_slice()),
-                Relation::Function,
-                Demand::Exists,
+                if matches!(given, Given::DemandExists) {
+                    Demand::Exists
+                } else {
+                    all_columns(Count::from(4_usize))
+                },
             )?;
             Ok(classify_fill(&summary, 4, 1))
         }
