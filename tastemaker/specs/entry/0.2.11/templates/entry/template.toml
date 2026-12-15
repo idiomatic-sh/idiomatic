@@ -1,0 +1,86 @@
+description = "A thin SDK handle holding an injected inbound use case."
+why = "The SDK composition root wires the workflow once. Each handle method passes only the checked request and returns the result to the caller."
+content = '''
+//! `{{ resource }} {{ part }}`.
+{% if scaffold | default(false) %}
+use super::interface::{ {{- part | pascal }}EntryServicePort, {{ part | pascal }}Inputs, {{ part | pascal }}Request, {{ part | pascal }}Report, {{ part | pascal }}Error};
+compile_error!("TM: import the workflow's {{ part | pascal }}UseCase contract");
+{%- endif %}
+
+pub(super) struct {{ part | pascal }}EntryService<U: {{ part | pascal }}UseCase> {
+    workflow: U,
+    inputs: {{ part | pascal }}Inputs,
+}
+
+impl<U: {{ part | pascal }}UseCase> {{ part | pascal }}EntryService<U> {
+    pub(super) fn new(workflow: U, inputs: {{ part | pascal }}Inputs) -> Self {
+        Self { workflow, inputs }
+    }
+}
+
+impl<U: {{ part | pascal }}UseCase> {{ part | pascal }}EntryServicePort for {{ part | pascal }}EntryService<U> {
+    fn {{ part }}(&self, request: {{ part | pascal }}Request) -> Result<{{ part | pascal }}Report, {{ part | pascal }}Error> {
+        let checked = compile_error!("TM: check the SDK request against self.inputs and map it to the workflow request");
+        let answer = self.workflow.{{ part }}(checked).map_err({{ part | pascal }}Error::from)?;
+        compile_error!("TM: convert the workflow answer to the SDK report")
+    }
+}
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource, captured from the path of the entry's part; the directory's own name where the part has no resource." }
+part = { type = "identifier", from = "directory-name", description = "The entry's directory name." }
+
+[[scenarios]]
+id = 'example-entry'
+scenario = 'The entry implements its SDK contract using the supplied workflow.'
+given.file = 'src/resources/greeting/show/entry.rs'
+given.params = { resource = 'greeting', part = 'show' }
+given.files.'src/resources/greeting/show/entry.rs' = '''
+use super::interface::{ShowEntryServicePort, ShowError, ShowReport, ShowRequest};
+
+pub(super) struct ShowEntryService<U> { workflow: U }
+impl<U: ShowUseCase> ShowEntryService<U> {
+    pub(super) fn new(workflow: U) -> Self { Self { workflow } }
+}
+impl<U: ShowUseCase> ShowEntryServicePort for ShowEntryService<U> {
+    fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
+        self.workflow.show(request)
+    }
+}
+'''
+
+[[scenarios]]
+id = 'composed-handle-entry'
+scenario = 'A private helper can delegate to the configured operation.'
+given.file = 'src/resources/query/run/entry.rs'
+given.params = { resource = 'query', part = 'run' }
+given.files.'src/resources/query/run/entry.rs' = '''
+use super::interface::{RunEntryServicePort, RunError, RunReport, RunRequest};
+
+pub(super) struct RunEntryService<U> { workflow: U }
+impl<U: RunUseCase> RunEntryService<U> {
+    pub(super) fn new(workflow: U) -> Self { Self { workflow } }
+}
+impl<U: RunUseCase> RunEntryServicePort for RunEntryService<U> {
+    fn run(&self, request: RunRequest) -> Result<RunReport, RunError> {
+        self.workflow.run(request)
+    }
+}
+
+struct Runner<E> { workflow: E }
+impl<E: RunEntryServicePort> Runner<E> {
+    fn run(&self, request: RunRequest) -> Result<RunReport, RunError> {
+        self.workflow.run(request)
+    }
+}
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = 'src/resources/greeting/show/entry.rs'
+given.params = { resource = 'greeting', part = 'show' }
+then.findings = [
+  { rule = 'entry#count', path = '.' },
+]

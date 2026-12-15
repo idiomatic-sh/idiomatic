@@ -72,11 +72,17 @@ pub mod maps {
     pub enum LocateError { BelowMinimum, Overflow }
 
     // interface.rs
-    pub trait LocateEntryServicePort {
-        fn locate(&self, request: LocateRequest) -> Result<LocateReport, LocateError>;
+    mod interface {
+        use super::{LocateError, LocateReport, LocateRequest};
+
+        pub trait LocateEntryServicePort {
+            fn locate(&self, request: LocateRequest) -> Result<LocateReport, LocateError>;
+        }
     }
+    pub use interface::LocateEntryServicePort;
 
     mod entry {
+        use super::interface::LocateEntryServicePort;
         use super::*;
         pub(super) struct LocateEntryService<U> {
             workflow: U,
@@ -109,6 +115,29 @@ pub mod maps {
             entry::LocateEntryService::new(workflow, inputs)
         }
     }
+
+    pub(crate) mod composition {
+        use super::*;
+
+        pub(crate) struct MapsLocateParts<U: LocateUseCase> {
+            pub(crate) workflow: U,
+            pub(crate) inputs: LocateInputs,
+        }
+
+        pub(crate) fn compose<U: LocateUseCase, T: LocateEntryServicePort>(
+            parts: MapsLocateParts<U>,
+            bind: impl FnOnce(U, LocateInputs) -> T,
+        ) -> T {
+            bind(parts.workflow, parts.inputs)
+        }
+
+        pub(crate) fn build(
+            workflow: impl LocateUseCase,
+            inputs: LocateInputs,
+        ) -> impl LocateEntryServicePort {
+            compose(MapsLocateParts { workflow, inputs }, super::factory::new)
+        }
+    }
 }
 
 // src/factory.rs
@@ -117,7 +146,7 @@ pub mod factory {
     use super::workflow::LocateUseCase;
 
     pub fn new(workflow: impl LocateUseCase, inputs: LocateInputs) -> impl LocateEntryServicePort {
-        super::maps::factory::new(workflow, inputs)
+        super::maps::composition::build(workflow, inputs)
     }
 }
 

@@ -111,11 +111,17 @@ pub mod lamp {
     }
 
     // interface.rs
-    pub trait LightCommandServicePort {
-        fn run(&self, arguments: LightArguments) -> Outcome;
+    mod interface {
+        use super::{LightArguments, Outcome};
+
+        pub trait LightCommandServicePort {
+            fn run(&self, arguments: LightArguments) -> Outcome;
+        }
     }
+    pub use interface::LightCommandServicePort;
 
     mod command {
+        use super::interface::LightCommandServicePort;
         use super::*;
         pub(super) struct LightCommandService<U, O> {
             operation: U,
@@ -148,6 +154,31 @@ pub mod lamp {
             command::LightCommandService::new(operation, settings, output)
         }
     }
+
+    pub(crate) mod composition {
+        use super::*;
+
+        pub(crate) struct LampLightParts<U: LightUseCase, O: OutputOutboundPort> {
+            pub(crate) operation: U,
+            pub(crate) settings: Settings,
+            pub(crate) output: O,
+        }
+
+        pub(crate) fn compose<U: LightUseCase, O: OutputOutboundPort, T: LightCommandServicePort>(
+            parts: LampLightParts<U, O>,
+            bind: impl FnOnce(U, Settings, O) -> T,
+        ) -> T {
+            bind(parts.operation, parts.settings, parts.output)
+        }
+
+        pub(crate) fn build(
+            operation: impl LightUseCase,
+            settings: Settings,
+            output: impl OutputOutboundPort,
+        ) -> impl LightCommandServicePort {
+            compose(LampLightParts { operation, settings, output }, super::factory::new)
+        }
+    }
 }
 
 // src/factory.rs
@@ -155,7 +186,7 @@ pub mod factory {
     use super::lamp::*;
 
     pub fn new(operation: impl LightUseCase, settings: Settings, output: impl OutputOutboundPort) -> impl LightCommandServicePort {
-        super::lamp::factory::new(operation, settings, output)
+        super::lamp::composition::build(operation, settings, output)
     }
 }
 

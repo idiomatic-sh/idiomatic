@@ -1,0 +1,61 @@
+description = "A command receives its operation, settings and output through its constructor."
+why = "Only the composition root chooses implementations. The command checks arguments through schemas, invokes the injected contract and presents the result."
+content = '''
+//! The `{{ resource }} {{ part }}` command.
+{% if scaffold | default(false) %}
+use super::interface::{ {{- part | pascal }}CommandServicePort, {{ part | pascal }}Arguments, Output, Settings, Outcome};
+compile_error!("TM: import the inbound {{ part | pascal }}UseCase contract");
+{%- endif %}
+
+pub(super) struct {{ part | pascal }}CommandService<U: {{ part | pascal }}UseCase> {
+    operation: U,
+    settings: Settings,
+    output: Output,
+}
+
+impl<U: {{ part | pascal }}UseCase> {{ part | pascal }}CommandService<U> {
+    pub(super) fn new(operation: U, settings: Settings, output: Output) -> Self {
+        Self { operation, settings, output }
+    }
+}
+
+impl<U: {{ part | pascal }}UseCase> {{ part | pascal }}CommandServicePort for {{ part | pascal }}CommandService<U> {
+    fn run(&self, arguments: {{ part | pascal }}Arguments) -> Outcome {
+        let request = compile_error!("TM: check arguments and self.settings through schemas and report refusals");
+        let answer = compile_error!("TM: call self.operation once with the checked request");
+        compile_error!("TM: present the answer through self.output and return the outcome")
+    }
+}
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource, captured from the path of the command's part; the directory's own name where the part has no resource." }
+part = { type = "identifier", from = "directory-name", description = "The command's directory name." }
+
+[[scenarios]]
+id = 'example-command'
+scenario = 'A command runs with the arguments from its interface.'
+given.file = 'src/resources/greeting/show/command.rs'
+given.params = { resource = 'greeting', part = 'show' }
+given.files.'src/resources/greeting/show/command.rs' = '''
+use super::interface::{ShowArguments, ShowCommandServicePort};
+
+pub(super) struct ShowCommandService<U> { operation: U }
+impl<U: ShowUseCase> ShowCommandService<U> {
+    pub(super) fn new(operation: U) -> Self { Self { operation } }
+}
+impl<U: ShowUseCase> ShowCommandServicePort for ShowCommandService<U> {
+    fn run(&self, arguments: ShowArguments) -> Outcome {
+        self.operation.show(arguments.into())
+    }
+}
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = 'src/resources/greeting/show/command.rs'
+given.params = { resource = 'greeting', part = 'show' }
+then.findings = [
+  { rule = 'command#count', path = '.' },
+]
