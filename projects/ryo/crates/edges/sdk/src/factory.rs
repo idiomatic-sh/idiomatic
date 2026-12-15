@@ -418,7 +418,6 @@ use crate::resources::query::report::{
     types::{RoundPolicy, SessionLineWriter},
 };
 use ryo_query::outbound::session_report::factory as sinks;
-use std::sync::Arc;
 
 impl crate::query::ReportAdapter<()> {
     /// Returns a report sink that discards every round tally.

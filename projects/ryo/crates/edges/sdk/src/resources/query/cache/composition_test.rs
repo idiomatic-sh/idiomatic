@@ -6,7 +6,7 @@ use super::connections::connect;
 use super::interface::CacheEntryServicePort as _;
 use super::types::CacheAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::resources::query::run::types::{Linter, WorkerPool};
+use crate::query::{Linter, WorkerPool};
 use instrumentation::{
     Instruments, MeasurementCount, Off as InstrumentsOff, OutcomeName, PointName,
 };
