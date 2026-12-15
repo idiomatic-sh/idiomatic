@@ -159,9 +159,9 @@ impl<I: ryo_language::Instruments, P, D> NameBatchService<I, P, D> {
     /// Bind the selected collaborators and recorder for this worker.
     pub(super) const fn new(instruments: I, vocabulary: P, dictionaries: D) -> Self {
         Self {
+            dictionaries,
             instruments,
             vocabulary,
-            dictionaries,
         }
     }
 }
