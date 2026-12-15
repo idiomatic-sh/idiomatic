@@ -1,8 +1,22 @@
 //! Whole-document refusals and fragment source ranges.
 use super::interface::ProgramGrammar as _;
+use crate::program::interface::StepIdentities;
+use crate::program_line::interface::ProgramLines;
+use crate::program_line::types::{FragmentLine, ProgramLine};
 use crate::query_tokens::types::StepIdentity;
-use crate::{Syntax as _, SyntaxError, cases::parser};
-use winnow::Parser as _;
+use crate::{
+    Columns, Condition, Expression, FragmentProgram, Joining, LetStep, ProgramIdentityService,
+    ProgramLineService, ProgramTextService, QuerySourceId, QuerySyntaxService, QueryTokensService,
+    QueryView, ReadDocuments as _, Renaming, SourceReference, StepIdentified, StepName,
+    Syntax as _, SyntaxError, WrittenObservation, WrittenOperand, WrittenProgram, WrittenTest,
+    cases,
+};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use winnow::error::{ContextError, ErrMode};
+use winnow::stream::{LocatingSlice, Stream as _};
+use winnow::{ModalResult, Parser as _};
+
 const FRAGMENT_DOCUMENT: &str = "import nested from \"shared/predicate\";\ninput candidates: relation<id: node, file: file, span: span, line: number>;\nparam inline-pattern: string;\nparam range-pattern: string;\noutput relation<id: node, file: file, span: span>;\nlet violations = select id, file, span from candidates;\nreturn violations;";
 const MISSPELLED: &str = "let a = selekt * from \"x\"; emit a subject path key(path);";
 const TWO_EMITS: &str =
@@ -19,7 +33,7 @@ fn fragment_emit_is_rejected_at_its_original_module_span() {
         &modules,
     )
     .unwrap();
-    let error = parser()
+    let error = cases::parser()
         .read_bundle(&bundle)
         .expect_err("fragment modules have return, not emit");
     assert!(
@@ -29,40 +43,36 @@ fn fragment_emit_is_rejected_at_its_original_module_span() {
 #[test]
 fn a_misspelled_keyword_is_unreadable() {
     assert!(matches!(
-        parser().read(MISSPELLED.into()),
+        cases::parser().read(MISSPELLED.into()),
         Err(SyntaxError::Unreadable { .. })
     ));
 }
 #[test]
 fn a_second_emit_line_is_unreadable() {
     assert!(matches!(
-        parser().read(TWO_EMITS.into()),
+        cases::parser().read(TWO_EMITS.into()),
         Err(SyntaxError::Unreadable { .. })
     ));
 }
 #[test]
 fn an_unclosed_parenthesis_is_unreadable() {
     assert!(matches!(
-        parser().read(UNCLOSED.into()),
+        cases::parser().read(UNCLOSED.into()),
         Err(SyntaxError::Unreadable { .. })
     ));
 }
 #[test]
 fn an_or_with_nothing_after_it_is_unreadable() {
     assert!(matches!(
-        parser().read(DANGLING_OR.into()),
+        cases::parser().read(DANGLING_OR.into()),
         Err(SyntaxError::Unreadable { .. })
     ));
 }
 #[test]
 fn fragment_document_reads_typed_signature_nested_import_and_return() {
-    use winnow::stream::LocatingSlice;
-
-    let parsed = (|cursor: &mut LocatingSlice<&str>| {
-        crate::cases::grammar(instrumentation::Off).fragment_program(cursor)
-    })
-    .parse(LocatingSlice::new(FRAGMENT_DOCUMENT))
-    .expect("fragment has a signature and result");
+    let parsed = (|cursor: &mut LocatingSlice<&str>| cases::grammar(Off).fragment_program(cursor))
+        .parse(LocatingSlice::new(FRAGMENT_DOCUMENT))
+        .expect("fragment has a signature and result");
     assert_eq!(parsed.imports.len(), 1);
     assert_eq!(parsed.imports[0].alias.as_ref(), "nested");
     assert_eq!(parsed.imports[0].module.as_ref(), "shared/predicate");
@@ -72,7 +82,7 @@ fn fragment_document_reads_typed_signature_nested_import_and_return() {
     assert_eq!(parsed.output.columns.len(), 3);
     assert_eq!(parsed.result.step.0.as_ref(), "violations");
 
-    let root = parser()
+    let root = cases::parser()
         .read(include_str!("../../tests/fixtures/check/django/rule.ryoql").into())
         .expect("the captured LOG009 import parses alongside its query statements");
     let expected_module = include_str!("../../tests/fixtures/check/django/fragments.list")
@@ -88,13 +98,8 @@ fn fragment_document_reads_typed_signature_nested_import_and_return() {
 
 #[test]
 fn syntax_path_single_step_desugars_into_syntax_child_and_syntax_tree_steps() {
-    use crate::{
-        Columns, Condition, Expression, Joining, Renaming, SourceReference, WrittenOperand,
-        WrittenTest,
-    };
-
     let source = "let roots = select id from \"syntax-tree\" where kind = \"mod\";\nlet out = syntax_path(from=roots, kinds=[\"fn\"]);\nemit out subject file key(span);";
-    let parsed = parser()
+    let parsed = cases::parser()
         .read(source.into())
         .expect("single-step syntax_path desugars cleanly");
     let step_names: Vec<&str> = parsed
@@ -160,10 +165,10 @@ fn syntax_path_multi_step_and_custom_id_desugar_deterministically_without_name_c
         "let bounds = syntax_path(from=traits, id=\"root_id\", kinds=[\"assoc-item-list\", \"type-alias\", \"type-bound-list\", \"type-bound\"]);\n",
         "emit bounds subject file key(span);",
     );
-    let first = parser()
+    let first = cases::parser()
         .read(source.into())
         .expect("multi-step syntax_path desugars cleanly");
-    let second = parser()
+    let second = cases::parser()
         .read(source.into())
         .expect("desugaring is deterministic across parses");
     assert_eq!(first, second);
@@ -243,7 +248,7 @@ fn syntax_path_refuses_empty_kinds_and_invalid_arguments() {
         ),
     ];
     for (source, expected_substring) in invalid_cases {
-        let error = parser()
+        let error = cases::parser()
             .read(source.into())
             .expect_err("invalid syntax_path must be refused");
         assert!(
@@ -255,14 +260,12 @@ fn syntax_path_refuses_empty_kinds_and_invalid_arguments() {
 
 #[test]
 fn syntax_path_deduplicates_repeated_kinds_within_one_expansion() {
-    use crate::{Columns, Expression, SourceReference};
-
     let source = concat!(
         "let roots = select id from \"syntax-tree\" where kind = \"impl\";\n",
         "let out = syntax_path(from=roots, kinds=[\"path-type\", \"path\", \"path-type\"]);\n",
         "emit out subject file key(span);",
     );
-    let parsed = parser()
+    let parsed = cases::parser()
         .read(source.into())
         .expect("repeated kinds desugar cleanly");
     let step_names: Vec<&str> = parsed
@@ -300,17 +303,15 @@ fn syntax_path_deduplicates_repeated_kinds_within_one_expansion() {
     };
     assert!(matches!(
         &final_join.join,
-        crate::Joining::Joined(join)
+        Joining::Joined(join)
             if matches!(&join.source.reference, SourceReference::Step(step) if step.0.as_ref() == "__syntax_path_out_0_kind")
     ));
 }
 
 #[test]
 fn syntax_path_supports_text_relation_from_self_shadowing_and_import_shadowing() {
-    use crate::{Expression, SourceReference};
-
     let from_relation = "let out = syntax_path(from=\"syntax-tree\", kinds=[\"fn\"]);\nemit out subject file key(span);";
-    let parsed_rel = parser()
+    let parsed_rel = cases::parser()
         .read(from_relation.into())
         .expect("from=\"relation\" text literal desugars cleanly");
     let Expression::Select(edge) = &parsed_rel.steps[0].expression else {
@@ -326,7 +327,7 @@ fn syntax_path_supports_text_relation_from_self_shadowing_and_import_shadowing()
         "let x = syntax_path(from=x, kinds=[\"block\", \"fn\"]);\n",
         "emit x subject file key(span);",
     );
-    let parsed_shadow = parser()
+    let parsed_shadow = cases::parser()
         .read(self_shadow.into())
         .expect("self-shadowing let x = syntax_path(from=x, ...) desugars cleanly");
     let Expression::Select(first_edge) = &parsed_shadow.steps[1].expression else {
@@ -351,7 +352,7 @@ fn syntax_path_supports_text_relation_from_self_shadowing_and_import_shadowing()
         "let out = syntax_path(from=\"syntax-tree\", kinds=[]);\n",
         "emit out subject file key(span);",
     );
-    let parsed_import = parser()
+    let parsed_import = cases::parser()
         .read(import_shadow.into())
         .expect("import syntax_path shadows built-in desugaring");
     assert_eq!(parsed_import.steps.len(), 1);
@@ -363,8 +364,6 @@ fn syntax_path_supports_text_relation_from_self_shadowing_and_import_shadowing()
 
 #[test]
 fn syntax_path_desugars_in_fragments_including_parameter_from_and_located_errors() {
-    use crate::{Expression, QuerySourceId, QueryView, SourceReference};
-
     let fragment_src = concat!(
         "input roots: relation<id: node>;\n",
         "output relation<from: node, id: node, file: file, span: span, text: symbol>;\n",
@@ -372,7 +371,7 @@ fn syntax_path_desugars_in_fragments_including_parameter_from_and_located_errors
         "return found;",
     );
     let id = QuerySourceId::from(QueryView::from("walk_param"));
-    let parsed = parser()
+    let parsed = cases::parser()
         .read_fragment(&id, fragment_src.into())
         .expect("fragment syntax_path with from=$roots desugars cleanly");
     let Expression::Select(edge) = &parsed.steps[0].expression else {
@@ -389,7 +388,7 @@ fn syntax_path_desugars_in_fragments_including_parameter_from_and_located_errors
         "let found = syntax_path(from=$roots, kinds=[]);\n",
         "return found;",
     );
-    let err = parser()
+    let err = cases::parser()
         .read_fragment(&id, bad_fragment.into())
         .expect_err("invalid syntax_path in fragment returns SyntaxError::Located");
     assert!(matches!(
@@ -401,9 +400,8 @@ fn syntax_path_desugars_in_fragments_including_parameter_from_and_located_errors
 
 #[test]
 fn repeated_syntax_path_preserves_handwritten_projections_and_join_keys() {
-    use crate::{Expression, Joining};
     let read = |source: &'static str| {
-        parser()
+        cases::parser()
             .read(source.into())
             .expect("valid syntax path input")
     };
@@ -436,17 +434,17 @@ fn repeated_syntax_path_preserves_handwritten_projections_and_join_keys() {
 
 #[test]
 fn root_program_balances_a_complete_read_and_a_missing_emit() {
-    let kit = instrumentation::recording::Recorder::default();
-    let reader = crate::cases::grammar(kit.clone());
+    let kit = Recorder::default();
+    let reader = cases::grammar(kit.clone());
     let program = reader
-        .program(&mut winnow::stream::LocatingSlice::new(crate::cases::ROOT))
+        .program(&mut LocatingSlice::new(cases::ROOT))
         .expect("complete root");
     assert_eq!(program.steps.len(), 1);
     assert!(matches!(
-        reader.program(&mut winnow::stream::LocatingSlice::new(
+        reader.program(&mut LocatingSlice::new(
             "let hits=select * from \"function\";"
         )),
-        Err(winnow::error::ErrMode::Cut(_))
+        Err(ErrMode::Cut(_))
     ));
     let snapshot = kit.snapshot().expect("balanced parser spans");
     let thread = &snapshot.threads[&std::thread::current().id()];
@@ -456,51 +454,49 @@ fn root_program_balances_a_complete_read_and_a_missing_emit() {
 
 /// Distinguish original assignment from rebinding after syntax path expansion.
 struct MarkBindings;
-impl crate::program::interface::StepIdentities for MarkBindings {
+impl StepIdentities for MarkBindings {
     fn assign_root(
         &self,
-        steps: &mut [crate::LetStep],
-        emit: &mut crate::StepName,
-        observations: &mut [crate::WrittenObservation],
+        steps: &mut [LetStep],
+        emit: &mut StepName,
+        observations: &mut [WrittenObservation],
     ) {
         assert_eq!(observations, []);
         let base = if steps.len() == 1 {
             100_u64
         } else {
-            assert_eq!(emit.1, crate::StepIdentified::Assigned(100_u64.into()));
+            assert_eq!(emit.1, StepIdentified::Assigned(100_u64.into()));
             200_u64
         };
-        emit.1 = crate::StepIdentified::Assigned(base.into());
+        emit.1 = StepIdentified::Assigned(base.into());
     }
-    fn assign_fragment(&self, steps: &mut [crate::LetStep], result: &mut crate::StepName) {
+    fn assign_fragment(&self, steps: &mut [LetStep], result: &mut StepName) {
         let base = if steps.len() == 1 {
             300_u64
         } else {
-            assert_eq!(result.1, crate::StepIdentified::Assigned(300_u64.into()));
+            assert_eq!(result.1, StepIdentified::Assigned(300_u64.into()));
             400_u64
         };
-        result.1 = crate::StepIdentified::Assigned(base.into());
+        result.1 = StepIdentified::Assigned(base.into());
     }
 }
 
 #[test]
 fn selected_binder_receives_both_original_and_desugared_steps() {
-    use crate::{ReadDocuments as _, StepIdentified};
-    use instrumentation::Off;
-    let reader = crate::ProgramTextService::new(
-        crate::ProgramLineService::new(
-            crate::QuerySyntaxService::new(crate::QueryTokensService::new(Off), Off),
-            crate::QueryTokensService::new(Off),
+    let reader = ProgramTextService::new(
+        ProgramLineService::new(
+            QuerySyntaxService::new(QueryTokensService::new(Off), Off),
+            QueryTokensService::new(Off),
             Off,
         ),
         MarkBindings,
         Off,
     );
     let root = reader
-        .read_program(crate::cases::ROOT.into())
+        .read_program(cases::ROOT.into())
         .expect("single declaration");
     let fragment = reader
-        .read_module(crate::cases::FRAGMENT.into())
+        .read_module(cases::FRAGMENT.into())
         .expect("single declaration");
     assert_eq!(root.emit.step.1, StepIdentified::Assigned(100_u64.into()));
     assert_eq!(
@@ -533,33 +529,18 @@ fn selected_binder_receives_both_original_and_desugared_steps() {
 
 /// Assemble previously parsed statements from single-character document markers.
 struct StatementMarkers {
-    root: crate::WrittenProgram,
-    module: crate::FragmentProgram,
+    root: WrittenProgram,
+    module: FragmentProgram,
 }
-impl
-    crate::program_line::interface::ProgramLines<
-        winnow::stream::LocatingSlice<&str>,
-        winnow::error::ErrMode<winnow::error::ContextError>,
-    > for StatementMarkers
-{
-    fn line(
-        &self,
-        input: &mut winnow::stream::LocatingSlice<&str>,
-    ) -> winnow::ModalResult<crate::program_line::types::ProgramLine> {
-        use crate::program_line::types::ProgramLine;
-        use winnow::stream::Stream as _;
+impl ProgramLines<LocatingSlice<&str>, ErrMode<ContextError>> for StatementMarkers {
+    fn line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<ProgramLine> {
         Ok(match input.next_token() {
             Some('s') => ProgramLine::Step(self.root.steps[0].clone()),
             Some('e') => ProgramLine::Emit(self.root.emit.clone()),
             other => panic!("unexpected root marker {other:?}"),
         })
     }
-    fn fragment_line(
-        &self,
-        input: &mut winnow::stream::LocatingSlice<&str>,
-    ) -> winnow::ModalResult<crate::program_line::types::FragmentLine> {
-        use crate::program_line::types::FragmentLine;
-        use winnow::stream::Stream as _;
+    fn fragment_line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<FragmentLine> {
         Ok(match input.next_token() {
             Some('o') => FragmentLine::Output {
                 signature: self.module.output.clone(),
@@ -574,21 +555,19 @@ impl
 
 #[test]
 fn document_assembly_uses_the_selected_statement_reader() {
-    use crate::ReadDocuments as _;
-    use instrumentation::Off;
-    let standard = crate::cases::grammar(Off);
+    let standard = cases::grammar(Off);
     let root = standard
-        .read_program(crate::cases::ROOT.into())
+        .read_program(cases::ROOT.into())
         .expect("fixture root");
     let module = standard
-        .read_module(crate::cases::FRAGMENT.into())
+        .read_module(cases::FRAGMENT.into())
         .expect("fixture fragment");
-    let reader = crate::ProgramTextService::new(
+    let reader = ProgramTextService::new(
         StatementMarkers {
             root: root.clone(),
             module: module.clone(),
         },
-        crate::ProgramIdentityService::new(Off),
+        ProgramIdentityService::new(Off),
         Off,
     );
     assert_eq!(

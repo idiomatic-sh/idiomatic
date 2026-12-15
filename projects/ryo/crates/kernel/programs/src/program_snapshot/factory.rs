@@ -1,13 +1,18 @@
 //! Configure both directions of the program snapshot format.
-use super::{interface::ProgramSnapshotServicePort, service::ProgramSnapshotService};
+use super::interface::ProgramSnapshotServicePort;
+use super::service::ProgramSnapshotService;
+use instrumentation::Instruments;
+use ryo_operators::SnapshotServicePort;
+use ryo_symbols::intern::interface::InternServicePort;
+
 /// Preserve the caller's selected plan format and symbol service.
 pub(crate) fn new<I>(
-    plans: impl ryo_operators::SnapshotServicePort + Clone + Send + Sync,
-    dictionaries: impl ryo_symbols::intern::interface::InternServicePort,
+    plans: impl SnapshotServicePort + Clone + Send + Sync,
+    dictionaries: impl InternServicePort,
     instruments: I,
 ) -> impl ProgramSnapshotServicePort<Instruments = I> + Clone + Send + Sync
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     ProgramSnapshotService::new(plans, dictionaries, instruments)
 }

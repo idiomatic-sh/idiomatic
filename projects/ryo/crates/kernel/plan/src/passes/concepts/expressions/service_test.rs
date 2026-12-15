@@ -1,7 +1,7 @@
 //! Unit tests for pass expression and column-mention walks.
-
+use crate::passes::concepts::expressions::service as expressions;
 use crate::passes::concepts::expressions::service::{
-    aliases_read, any_column, conjuncts, constant_alias, read_alias,
+    aliases_read, conjuncts, constant_alias, read_alias,
 };
 use crate::passes::concepts::expressions::types::{Mention, ReadAlias};
 use ryo_operators::{
@@ -31,7 +31,7 @@ fn expression_walks_collect_aliases_and_conjuncts() {
         constant_alias(&PlanConstant::Text(LiteralText::from(String::from("l")))),
         ReadAlias::Named(AliasName::from(String::from("l")))
     );
-    let found = any_column(&both, &|_, name| {
+    let found = expressions::any_column(&both, &|_, name| {
         if matches!(name, PlanConstant::Text(text) if text.as_ref() == "parent") {
             Mention::Found
         } else {

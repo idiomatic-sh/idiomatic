@@ -1,11 +1,15 @@
 //! Prove the public statement checker contract with accepted and refused output schemas.
-use crate::cases::check_query;
+use crate::cases;
+use crate::lower::types::WrittenText;
+use crate::typing::errors::TypingError;
+use crate::typing::types::{LocatedFault, PreparedTyping, TypedQuery, TypingRefusal};
 use crate::typing_sessions::interface::StatementTypingServicePort;
+use instrumentation::Off;
+use ryo_operators::StepCount;
 use ryo_table::table::types::ColumnName;
 
 #[test]
 fn statement_typing_contract() {
-    use instrumentation::Off;
     check(&super::factory::new(
         &Off,
         crate::factory::select(&Off),
@@ -15,14 +19,7 @@ fn statement_typing_contract() {
 }
 
 fn check(service: &impl StatementTypingServicePort) {
-    use crate::typing::types::{PreparedTyping, TypingRefusal};
-    use crate::{
-        lower::types::WrittenText,
-        typing::errors::TypingError,
-        typing::types::{LocatedFault, TypedQuery},
-    };
-    use ryo_operators::StepCount;
-    let query = check_query(crate::cases::ALPHA_ROOT_QUERY);
+    let query = cases::check_query(cases::ALPHA_ROOT_QUERY);
     let state = crate::lower_fixture::typing_state(&query);
     let prepared = PreparedTyping {
         query: &query,

@@ -1,12 +1,11 @@
 //! Unfolding of 1-to-1 unfiltered `Select(Base, ..., Every)` projections directly onto `Base`.
-
 use crate::expansion::types::Steps;
 use crate::lower::concepts::unfold::types::BaseProj;
 use crate::lower::interface::ProjectionColumnsServicePort;
-use crate::lower::types::PlanRelation;
+use crate::lower::types::{PlanRelation, ProjectedColumns};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::operator_catalog::service::items as select_items;
+use ryo_operators::operator_catalog::service as operator_catalog;
 use ryo_operators::{
     CountMark, OperatorCall, PlanExpression, ProbeMark, RowCondition, SelectItem, SelectedColumns,
     SourceAlias, StepNumber,
@@ -47,7 +46,7 @@ fn collect_base_projections(
             continue;
         };
         let base_cols = plan_rel.shape.as_ref();
-        let items = select_items(shared);
+        let items = operator_catalog::items(shared);
         let mut col_map: FxHashMap<ColumnName, ColumnName> = FxHashMap::default();
         let mut seen_src: FxHashSet<ColumnName> = FxHashSet::default();
         let mut valid = true;
@@ -97,7 +96,7 @@ fn collect_base_projections(
             StepNumber::from(step_idx),
             BaseProj {
                 base_step: src.step,
-                col_map: crate::lower::types::ProjectedColumns(col_map),
+                col_map: ProjectedColumns(col_map),
                 mid_width: Count::from(items.len()),
                 full_width,
                 unique_key,
@@ -163,7 +162,7 @@ impl<'i, I: Instruments, N: ProjectionColumnsServicePort> BaseProjections<'i, I,
                 let SelectedColumns::Items(shared) = &select.columns else {
                     continue;
                 };
-                let items = select_items(shared);
+                let items = operator_catalog::items(shared);
                 let cols_valid = self.normalization.projected_columns(select, &proj.col_map);
                 if cols_valid == Presence::Absent {
                     continue;

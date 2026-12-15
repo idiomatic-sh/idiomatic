@@ -1,5 +1,6 @@
 //! Construct the component behind its contract.
 use super::interface::PartitionServicePort;
+use super::service::PartitionService;
 use crate::partition::concepts::anchors::interface::AnchorsServicePort;
 use crate::partition::concepts::crossings::interface::CrossingsServicePort;
 use crate::partition::concepts::locality::interface::LocalityServicePort;
@@ -12,5 +13,5 @@ pub(crate) fn new(
     relations: impl AnchorsServicePort,
     cuts: impl CrossingsServicePort,
 ) -> impl PartitionServicePort {
-    super::service::PartitionService::new(instruments, locality, relations, cuts)
+    PartitionService::new(instruments, locality, relations, cuts)
 }

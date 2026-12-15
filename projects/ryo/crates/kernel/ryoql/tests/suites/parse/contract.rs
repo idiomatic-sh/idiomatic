@@ -1,17 +1,15 @@
 //! Public behavior of the caller-selected parser on shipped inputs.
 use instrumentation::recording::Recorder;
-use ryo_ryoql::{
-    RuleProgram, RuleText, parse::interface::ParseServicePort, query_module_catalog_try_new,
-    query_module_source_try_new,
-};
+use ryo_ryoql::parse::interface::ParseServicePort;
+use ryo_ryoql::{RuleProgram, RuleText};
 
 fn check(parser: &impl ParseServicePort) {
-    let source = query_module_source_try_new(
+    let source = ryo_ryoql::query_module_source_try_new(
         "heads".into(),
         include_str!("../../fixtures/check/django/fragments/noqa-heads.ryoql").into(),
     )
     .expect("named module");
-    let catalog = query_module_catalog_try_new([source]).expect("distinct module");
+    let catalog = ryo_ryoql::query_module_catalog_try_new([source]).expect("distinct module");
     let parsed = parser.modules(&catalog).expect("read fragment");
     let shared = parsed.clone();
     assert!(std::ptr::eq(parsed.as_ref(), shared.as_ref()));

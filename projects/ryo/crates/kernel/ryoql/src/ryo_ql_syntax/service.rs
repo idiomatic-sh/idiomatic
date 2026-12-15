@@ -1,20 +1,21 @@
 //! Reading syntax and assembling immutable source bundles.
-use super::{
-    errors::SyntaxError,
-    interface::Syntax,
-    types::{
-        ArgumentName, CatalogContent, CatalogIdentity, CatalogSource, FragmentProgram,
-        OperationName, ParsedQueryBundle, QueryModuleCatalog, QueryModuleSource, QueryOrigin,
-        QuerySourceId, QueryText, QueryTrace, QueryTraceSite, QueryView, RyoQlQuery, StepSpelling,
-        TypeName, WordText, WrittenLiteral, WrittenName, WrittenParameter, WrittenProgram,
-        WrittenRelation,
-    },
+use super::errors::SyntaxError;
+use super::interface::Syntax;
+use super::schema::CheckedSourceId;
+use super::types::{
+    ArgumentName, CatalogContent, CatalogIdentity, CatalogSource, FragmentProgram, OperationName,
+    ParsedQueryBundle, QueryModuleCatalog, QueryModuleSource, QueryOrigin, QuerySourceId,
+    QueryText, QueryTrace, QueryTraceSite, QueryView, RyoQlQuery, StepSpelling, TypeName, WordText,
+    WrittenLiteral, WrittenName, WrittenParameter, WrittenProgram, WrittenRelation,
 };
 use crate::parse::types::RyoqlPoint;
 use crate::program_text::interface::ReadDocuments;
+use crate::query_tokens::types::SourceBytes;
 use crate::ryo_ql_syntax::errors::QueryBundleError;
 use instrumentation::{Instruments, PointName};
 use std::collections::BTreeMap;
+use std::fmt::{Display, Formatter, Result as FmtResult};
+
 /// Document grammar and instrumentation selected when wiring a syntax service.
 pub trait RyoQlSyntaxEnv: Send + Sync {
     /// Grammar selected at the application root.
@@ -101,8 +102,8 @@ pub fn query_module_source_try_new(
     text: QueryView<'_>,
 ) -> Result<QueryModuleSource, QueryBundleError> {
     Ok(QueryModuleSource {
-        id: QuerySourceId::from(*super::schema::CheckedSourceId::try_from(id)?.as_ref()),
-        text: crate::query_tokens::types::SourceBytes(<&str>::from(text).into()),
+        id: QuerySourceId::from(*CheckedSourceId::try_from(id)?.as_ref()),
+        text: SourceBytes(<&str>::from(text).into()),
     })
 }
 /// Index each module exactly once, rejecting duplicate identities.
@@ -295,8 +296,8 @@ impl<E: RyoQlSyntaxEnv> Syntax for RyoQlSyntaxService<E> {
     }
 }
 
-impl std::fmt::Display for StepSpelling {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for StepSpelling {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.as_ref())
     }
 }

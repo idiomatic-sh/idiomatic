@@ -1,14 +1,17 @@
 //! Unit tests for structured operator argument parsers during expansion.
-
+use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::concepts::state::types::{
     ArgKey, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling,
 };
+use crate::lower::types::PlanLoweringError;
 use crate::{ArgumentsService, ParseArguments as _, ParsersService};
+use instrumentation::Off;
 use ryo_operators::{AsOfBound, Direction, LiteralText, PlanConstant};
+use ryo_table::table::types::ColumnName;
 
 #[test]
 fn parsers_decode_axis_direction_and_bound() {
-    let kit = instrumentation::Off;
+    let kit = Off;
     let owner = ParsersService::new(ArgumentsService::new(kit), kit);
     let mut args = GivenArgs {
         operator: OperatorSpelling("as-of"),
@@ -40,9 +43,6 @@ fn parsers_decode_axis_direction_and_bound() {
 
 #[test]
 fn malformed_rows_refuse_the_from_argument_before_returning_any_cells() {
-    use crate::cases::{TestEventLog, count_enters, count_leaves};
-    use crate::lower::types::PlanLoweringError;
-    use ryo_table::table::types::ColumnName;
     let log = TestEventLog::default();
     let owner = ParsersService::new(ArgumentsService::new(log.clone()), log.clone());
     let point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows";

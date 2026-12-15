@@ -1,21 +1,22 @@
 //! Unit tests for lowering `join(...)` sugar calls into two-source `Select` steps.
-
-use crate::cases::{TestEventLog, check_query, count_enters, count_leaves};
+use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::concepts::join::service::JoinSelects;
 use crate::expansion::concepts::state::types::{OperatorSpelling, ProgramScope};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
-use crate::lower_fixture::single_pack;
+use crate::expansion::types::ExpandedFailure;
+use crate::lower::types::PlanLoweringError;
+use crate::{cases, lower_fixture};
 use instrumentation::Off;
-use ryo_operators::{OperatorCall, OperatorCatalogService, StepNumber};
+use ryo_operators::{OperatorCall, OperatorCatalogService, OperatorItems, StepNumber};
 use ryo_relations::CatalogService;
-use ryo_ryoql::Expression;
+use ryo_ryoql::{Argument, Expression, RuleProgram};
 
 #[test]
 fn lower_join_call_lowers_two_relation_inputs_into_select() {
     let source = "let j = join(left=\"syntax-tree\", right=\"comment\", left-on=[\"file\"], right-on=[\"file\"], output={id: [\"left\", \"id\"], file: [\"left\", \"file\"], span: [\"left\", \"span\"]});\n\
                   emit j subject \"file\" key(\"span\");";
-    let checked = check_query(source);
+    let checked = cases::check_query(source);
     let Expression::Call(call) = &checked.linked.steps[0].expression else {
         panic!("expected join call");
     };
@@ -39,15 +40,14 @@ fn lower_join_call_lowers_two_relation_inputs_into_select() {
         OperatorCall::Select(select) if select.sources.len() == 2
     ));
 
-    let pack = single_pack("join-rule", source);
-    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded =
-        crate::lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-            pack: &pack,
-            hosted: &[],
-            declared: &[],
-            bound_observations: &[],
-        });
+    let pack = lower_fixture::single_pack("join-rule", source);
+    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
     assert!(expanded.unplanned.is_empty(), "{:?}", expanded.unplanned);
     assert!(calls(&expanded.steps).iter().any(|step_call| matches!(
         step_call,
@@ -57,10 +57,7 @@ fn lower_join_call_lowers_two_relation_inputs_into_select() {
 
 #[test]
 fn join_refuses_missing_keys_and_unequal_key_counts() {
-    use crate::expansion::types::ExpandedFailure;
-    use crate::lower::types::PlanLoweringError;
-    use ryo_ryoql::RuleProgram;
-    let pack = single_pack(
+    let pack = lower_fixture::single_pack(
         "r0",
         r#"let pair=join(left="syntax-tree", right="comment", left-on=["file"], right-on=["file","id"], output={span:["right","span"]}); emit pair subject span key(span);"#,
     );
@@ -72,7 +69,7 @@ fn join_refuses_missing_keys_and_unequal_key_counts() {
     };
     let log = TestEventLog::default();
     let owner = JoinSelects::new(log.clone());
-    let lower = |args: &[ryo_ryoql::Argument]| {
+    let lower = |args: &[Argument]| {
         owner.lower_join_select(
             OperatorSpelling("join"),
             StepNumber::from(0_usize),

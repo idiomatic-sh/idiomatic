@@ -1,5 +1,5 @@
 //! Construct a session owner without copying its recorder.
-use super::service::TypingSessionsEnv;
+use super::service::{TypingSessionsEnv, TypingSessionsService};
 use crate::typing_sessions::interface::TypingSessionsServicePort;
 use instrumentation::Instruments;
 
@@ -12,5 +12,5 @@ where
     I: Instruments,
     F: for<'i> TypingSessionsEnv<'i, I>,
 {
-    super::service::TypingSessionsService::new(instruments, statements)
+    TypingSessionsService::new(instruments, statements)
 }

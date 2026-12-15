@@ -1,17 +1,30 @@
 //! Quoted, unquoted and partial column references preserve token boundaries.
-use super::interface::QueryTokens as _;
+use super::interface::QueryTokens;
+use super::types::BareWord;
+use crate::program_line::interface::DeclarationGrammar as _;
+use crate::query_syntax::interface::QueryExpressions as _;
+use crate::ryo_ql_syntax::constants::{Keyword, Mark};
+use crate::{
+    ArgumentValue, Call, ColumnReference, Expression, ProgramLineService, QuerySyntaxService,
+    QueryTokensService, WrittenApplied, WrittenLiteral, WrittenOperand,
+};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_relations::cells::types::Integer;
+use winnow::error::{ContextError, ErrMode};
 use winnow::stream::LocatingSlice;
+use winnow::{ModalResult, Parser as _};
 
 #[test]
 fn qualified_names_keep_their_alias_and_borrowed_lexical_boundary() {
     let mut input = LocatingSlice::new(r#"left."column x";"#);
-    let column = crate::QueryTokensService::new(Off)
+    let column = QueryTokensService::new(Off)
         .column_reference(&mut input)
         .expect("qualified column");
     assert_eq!(column.column.as_ref(), "column x");
     assert_eq!(input.as_ref(), &";");
     let mut invalid = LocatingSlice::new("token.?");
-    let col = crate::QueryTokensService::new(Off)
+    let col = QueryTokensService::new(Off)
         .column_reference(&mut invalid)
         .expect("valid unqualified prefix");
     assert_eq!(col.column.as_ref(), "token");
@@ -23,7 +36,7 @@ fn words_stop_before_multibyte_or_punctuation_and_preserve_case() {
     for (input, expected) in [("A-9_é", "A-9_"), ("root.", "root"), ("_n:", "_n")] {
         let mut cursor = LocatingSlice::new(input);
         assert_eq!(
-            crate::QueryTokensService::new(Off)
+            QueryTokensService::new(Off)
                 .word(&mut cursor)
                 .expect("word")
                 .0,
@@ -38,8 +51,8 @@ fn words_stop_before_multibyte_or_punctuation_and_preserve_case() {
 
 #[test]
 fn call_reader_accepts_trailing_commas_and_rejects_incomplete_arguments() {
-    let kit = instrumentation::recording::Recorder::default();
-    let reader = crate::QueryTokensService::new(kit.clone());
+    let kit = Recorder::default();
+    let reader = QueryTokensService::new(kit.clone());
     let text = r#"keep(from=rows, by="kind",)"#;
     let call = reader
         .call(&mut LocatingSlice::new(text))
@@ -48,12 +61,12 @@ fn call_reader_accepts_trailing_commas_and_rejects_incomplete_arguments() {
         panic!("expected two ordered arguments");
     };
     assert_eq!(source.name.as_ref(), "from");
-    let crate::ArgumentValue::Word(rows) = &source.value else {
+    let ArgumentValue::Word(rows) = &source.value else {
         panic!("expected a bare input name");
     };
     assert_eq!(rows.as_ref(), "rows");
     assert_eq!(key.name.as_ref(), "by");
-    let crate::ArgumentValue::Text(kind) = &key.value else {
+    let ArgumentValue::Text(kind) = &key.value else {
         panic!("expected a quoted key");
     };
     assert_eq!(kind.as_ref(), "kind");
@@ -67,24 +80,14 @@ fn call_reader_accepts_trailing_commas_and_rejects_incomplete_arguments() {
     assert_eq!(points["ryo_ryoql::query_tokens::service::call"].calls, 2);
 }
 
-use super::types::BareWord;
-use crate::ryo_ql_syntax::constants::{Keyword, Mark};
-use instrumentation::Off;
-use winnow::{
-    ModalResult, Parser as _,
-    error::{ContextError, ErrMode},
-};
-
 /// Use markers for names, calls and the select and where keywords.
-struct MarkerTokens(crate::QueryTokensService<Off>);
-impl<'i> super::interface::QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>
-    for MarkerTokens
-{
+struct MarkerTokens(QueryTokensService<Off>);
+impl<'i> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>> for MarkerTokens {
     fn word(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {
         '?'.void().parse_next(input)?;
         Ok(BareWord("replacement"))
     }
-    fn call(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<crate::Call> {
+    fn call(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Call> {
         '~'.void().parse_next(input)?;
         self.0.call(&mut LocatingSlice::new("selected()"))
     }
@@ -109,22 +112,16 @@ impl<'i> super::interface::QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Conte
     ) -> impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {
         self.0.mark(expected)
     }
-    fn operand(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<crate::WrittenOperand> {
+    fn operand(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenOperand> {
         self.0.operand(input)
     }
-    fn function(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<crate::WrittenApplied> {
+    fn function(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenApplied> {
         self.0.function(input)
     }
-    fn column_reference(
-        &self,
-        input: &mut LocatingSlice<&'i str>,
-    ) -> ModalResult<crate::ColumnReference> {
+    fn column_reference(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<ColumnReference> {
         self.0.column_reference(input)
     }
-    fn number(
-        &self,
-        input: &mut LocatingSlice<&'i str>,
-    ) -> ModalResult<ryo_relations::cells::types::Integer> {
+    fn number(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Integer> {
         self.0.number(input)
     }
     fn name_or_string(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {
@@ -133,24 +130,23 @@ impl<'i> super::interface::QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Conte
     fn quoted(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {
         self.0.quoted(input)
     }
-    fn string(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<crate::WrittenLiteral> {
+    fn string(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenLiteral> {
         self.0.string(input)
     }
 }
 
 #[test]
 fn statement_and_expression_readers_use_the_selected_tokens() {
-    use crate::program_line::interface::DeclarationGrammar as _;
-    let reader = crate::ProgramLineService::new(
-        crate::QuerySyntaxService::new(MarkerTokens(crate::QueryTokensService::new(Off)), Off),
-        MarkerTokens(crate::QueryTokensService::new(Off)),
+    let reader = ProgramLineService::new(
+        QuerySyntaxService::new(MarkerTokens(QueryTokensService::new(Off)), Off),
+        MarkerTokens(QueryTokensService::new(Off)),
         Off,
     );
     let step = reader
         .step_line(&mut LocatingSlice::new("let ? = ~;"))
         .expect("selected token markers");
     assert_eq!(step.name.0.to_string(), "replacement");
-    let crate::Expression::Call(call) = step.expression else {
+    let Expression::Call(call) = step.expression else {
         panic!("expected selected call");
     };
     assert_eq!(call.name.as_ref(), "selected");
@@ -158,12 +154,9 @@ fn statement_and_expression_readers_use_the_selected_tokens() {
 
 #[test]
 fn select_and_filters_use_the_selected_keywords() {
-    use crate::query_syntax::interface::QueryExpressions as _;
-    let reader =
-        crate::QuerySyntaxService::new(MarkerTokens(crate::QueryTokensService::new(Off)), Off);
+    let reader = QuerySyntaxService::new(MarkerTokens(QueryTokensService::new(Off)), Off);
     let mut input = LocatingSlice::new(r#"choose * from "function" when kind="node""#);
-    let crate::Expression::Select(select) =
-        reader.expression(&mut input).expect("selected keywords")
+    let Expression::Select(select) = reader.expression(&mut input).expect("selected keywords")
     else {
         panic!("expected a select expression");
     };

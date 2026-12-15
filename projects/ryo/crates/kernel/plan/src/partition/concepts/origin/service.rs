@@ -1,13 +1,8 @@
 //! Backward node-origin tracing and native child-extent recognition for crossing bounds.
-
 use super::interface::OriginServicePort;
-
-use crate::expansion::service::{bases, calls, shape};
+use crate::expansion::service as expansion;
 use crate::expansion::types::Steps;
-use crate::partition::concepts::columns::service::{
-    equality_columns, find_column_index, flattened_condition, locality_at, same_column_names,
-    select_output_column, shape_column, shape_columns, symbol_literal_equality,
-};
+use crate::partition::concepts::columns::service as columns;
 use crate::partition::concepts::columns::types::{
     EqualityPair, Locality, ResolvedColumn, ShapeMatch,
 };
@@ -17,12 +12,11 @@ use crate::partition::types::{BaseUse, NodeDemand};
 use instrumentation::Instruments;
 use ryo_operators::{
     AxisArguments, Direction, OperatorCall, PlanExpression, SelectArguments, StepNumber,
+    UnionArguments,
 };
 use ryo_relations::catalog::types::{FactForm, NodeExtent};
-use ryo_table::table::{
-    schema::ColumnNumber,
-    types::{CellKind, NameText},
-};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, NameText};
 
 /// Maximum recursion depth when tracing a node column's file-local origin.
 const ORIGIN_DEPTH: OriginDepth = OriginDepth(32);
@@ -38,13 +32,13 @@ const fn step_depth(depth: OriginDepth) -> Option<OriginDepth> {
 /// Return the native child extent when `source` is a catalog node-table `(parent, child)` base.
 pub(crate) fn native_child_extent(steps: &Steps, source: StepNumber) -> Option<NodeExtent> {
     if !matches!(
-        calls(steps).get(usize::from(source)),
+        crate::expansion::service::calls(steps).get(usize::from(source)),
         Some(OperatorCall::Base(_))
     ) {
         return None;
     }
-    let step_shape = shape(steps, source);
-    let [first_col, second_col, ..] = shape_columns(step_shape) else {
+    let step_shape = expansion::shape(steps, source);
+    let [first_col, second_col, ..] = columns::shape_columns(step_shape) else {
         return None;
     };
     let is_parent_child = NameText::from(first_col.name.as_ref()) == PARENT_COLUMN
@@ -54,19 +48,21 @@ pub(crate) fn native_child_extent(steps: &Steps, source: StepNumber) -> Option<N
     if !is_parent_child {
         return None;
     }
-    bases(steps, source).iter().find_map(|base| match base {
-        BaseUse::Catalog {
-            form: FactForm::NodeTable(extent),
-            ..
-        } => Some(*extent),
-        BaseUse::Catalog {
-            form: FactForm::Filled { .. },
-            ..
-        }
-        | BaseUse::Hosted { .. }
-        | BaseUse::Declared(_)
-        | BaseUse::Observation(_) => None,
-    })
+    expansion::bases(steps, source)
+        .iter()
+        .find_map(|base| match base {
+            BaseUse::Catalog {
+                form: FactForm::NodeTable(extent),
+                ..
+            } => Some(*extent),
+            BaseUse::Catalog {
+                form: FactForm::Filled { .. },
+                ..
+            }
+            | BaseUse::Hosted { .. }
+            | BaseUse::Declared(_)
+            | BaseUse::Observation(_) => None,
+        })
 }
 
 /// Map an axis direction to its hierarchical orientation when ancestor or descendant.
@@ -164,7 +160,7 @@ fn node_origin_inner(
     depth: OriginDepth,
 ) -> Option<NodeDemand> {
     let next_depth = step_depth(depth)?;
-    if shape_column(shape(trace.steps, step), col).map(|col_item| col_item.kind)
+    if columns::shape_column(expansion::shape(trace.steps, step), col).map(|col_item| col_item.kind)
         != Some(CellKind::Node)
     {
         return None;
@@ -173,14 +169,14 @@ fn node_origin_inner(
     if trace.active.contains(&key) {
         return None;
     }
-    if locality_at(trace.local, step) == Locality::Local {
+    if columns::locality_at(trace.local, step) == Locality::Local {
         return Some(NodeDemand::Column {
             step,
             column: col,
             keys: Vec::new(),
         });
     }
-    let call = calls(trace.steps).get(usize::from(step))?;
+    let call = expansion::calls(trace.steps).get(usize::from(step))?;
     trace.active.push(key);
     let result = if let OperatorCall::Select(select) = call {
         select_node_origin(trace, select, col, next_depth)
@@ -194,15 +190,15 @@ fn node_origin_inner(
             .columns
             .get(col_idx)
             .and_then(|name| {
-                find_column_index(
-                    shape(trace.steps, project.from),
+                columns::find_column_index(
+                    expansion::shape(trace.steps, project.from),
                     NameText::from(name.as_ref()),
                 )
             })
             .and_then(|at| node_origin_inner(trace, project.from, at, next_depth))
     } else if let OperatorCall::Extend(extend) = call {
         let col_idx = usize::try_from(u32::from(col)).unwrap_or(usize::MAX);
-        (col_idx < shape_columns(shape(trace.steps, extend.from)).len())
+        (col_idx < columns::shape_columns(expansion::shape(trace.steps, extend.from)).len())
             .then(|| node_origin_inner(trace, extend.from, col, next_depth))
             .flatten()
     } else if let OperatorCall::Axis(axis) = call {
@@ -217,18 +213,19 @@ fn node_origin_inner(
 /// Trace a `union` output node column by unioning all branch origins.
 fn union_node_origin(
     trace: &mut OriginTrace<'_>,
-    args: &ryo_operators::UnionArguments,
+    args: &UnionArguments,
     col: ColumnNumber,
     next_depth: OriginDepth,
 ) -> Option<NodeDemand> {
-    let left_shape = shape(trace.steps, args.left);
+    let left_shape = expansion::shape(trace.steps, args.left);
     let mut demands = Vec::with_capacity(2 + args.extra.len());
     for src in std::iter::once(args.left)
         .chain(std::iter::once(args.right))
         .chain(args.extra.iter().copied())
     {
         if src != args.left
-            && same_column_names(left_shape, shape(trace.steps, src)) != ShapeMatch::Same
+            && columns::same_column_names(left_shape, expansion::shape(trace.steps, src))
+                != ShapeMatch::Same
         {
             return None;
         }
@@ -244,13 +241,13 @@ fn select_node_origin(
     col: ColumnNumber,
     next_depth: OriginDepth,
 ) -> Option<NodeDemand> {
-    let resolved = select_output_column(trace.steps, select, col)?;
+    let resolved = columns::select_output_column(trace.steps, select, col)?;
     if resolved.kind != CellKind::Node {
         return None;
     }
     let src_step = select.sources.get(usize::from(resolved.source))?.step;
-    let terms = flattened_condition(&select.condition);
-    if locality_at(trace.local, src_step) != Locality::Local {
+    let terms = columns::flattened_condition(&select.condition);
+    if columns::locality_at(trace.local, src_step) != Locality::Local {
         if let Some(origin) = node_origin_inner(trace, src_step, resolved.column, next_depth) {
             return Some(origin);
         }
@@ -269,7 +266,9 @@ fn select_node_origin(
     }
     let mut keys = Vec::new();
     for term in &terms {
-        if let Some(key) = symbol_literal_equality(trace.steps, select, term, resolved.source) {
+        if let Some(key) =
+            columns::symbol_literal_equality(trace.steps, select, term, resolved.source)
+        {
             keys.push(key);
         }
     }
@@ -290,13 +289,15 @@ fn join_equivalence_origin(
 ) -> Option<NodeDemand> {
     let src_step = select.sources.get(usize::from(resolved.source))?.step;
     let src_is_base = matches!(
-        calls(trace.steps).get(usize::from(src_step)),
+        crate::expansion::service::calls(trace.steps).get(usize::from(src_step)),
         Some(OperatorCall::Base(_))
     );
-    let src_is_local = locality_at(trace.local, src_step) == Locality::Local;
+    let src_is_local = columns::locality_at(trace.local, src_step) == Locality::Local;
     let mut fallback_local: Option<NodeDemand> = None;
     for term in terms {
-        let Some(EqualityPair { left, right }) = equality_columns(trace.steps, select, term) else {
+        let Some(EqualityPair { left, right }) =
+            columns::equality_columns(trace.steps, select, term)
+        else {
             continue;
         };
         if left.kind != CellKind::Node || right.kind != CellKind::Node {
@@ -316,7 +317,7 @@ fn join_equivalence_origin(
             continue;
         };
         let other_step = select.sources.get(usize::from(other.source))?.step;
-        match locality_at(trace.local, other_step) {
+        match columns::locality_at(trace.local, other_step) {
             Locality::Wide => {
                 if let Some(demand) = node_origin_inner(trace, other_step, other.column, next_depth)
                 {
@@ -325,7 +326,7 @@ fn join_equivalence_origin(
             }
             Locality::Local => {
                 let other_is_derived = !matches!(
-                    calls(trace.steps).get(usize::from(other_step)),
+                    crate::expansion::service::calls(trace.steps).get(usize::from(other_step)),
                     Some(OperatorCall::Base(_))
                 );
                 if (!src_is_local || (src_is_base && other_is_derived)) && fallback_local.is_none()
@@ -353,7 +354,9 @@ fn child_join_origin(
         return None;
     }
     for term in terms {
-        let Some(EqualityPair { left, right }) = equality_columns(trace.steps, select, term) else {
+        let Some(EqualityPair { left, right }) =
+            columns::equality_columns(trace.steps, select, term)
+        else {
             continue;
         };
         if left.kind != CellKind::Node || right.kind != CellKind::Node {
@@ -386,12 +389,12 @@ fn axis_node_origin(
     col: ColumnNumber,
     next_depth: OriginDepth,
 ) -> Option<NodeDemand> {
-    let from_shape = shape(trace.steps, axis.from);
+    let from_shape = expansion::shape(trace.steps, axis.from);
     let col_idx = usize::try_from(u32::from(col)).unwrap_or(usize::MAX);
-    if col_idx < shape_columns(from_shape).len() {
+    if col_idx < columns::shape_columns(from_shape).len() {
         return node_origin_inner(trace, axis.from, col, next_depth);
     }
-    let id_col = find_column_index(from_shape, ID_COLUMN)?;
+    let id_col = columns::find_column_index(from_shape, ID_COLUMN)?;
     let reach = node_origin_inner(trace, axis.from, id_col, next_depth)?;
     let extent = native_child_extent(trace.steps, axis.relation)?;
     match axis_orientation(axis.direction)? {

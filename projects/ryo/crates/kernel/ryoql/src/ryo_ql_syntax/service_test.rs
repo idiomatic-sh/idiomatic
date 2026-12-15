@@ -1,14 +1,21 @@
 //! Source admission, catalog identity and borrowed values used by independent consumers.
-use super::service::{query_module_catalog_try_new, query_module_source_try_new, with_modules};
-use crate::{QueryBundleError, QueryText, QueryView, RyoQlQuery};
+use super::service;
+use crate::cases::{Environment, ROOT};
+use crate::{
+    FragmentProgram, QueryBundleError, QueryText, QueryView, ReadDocuments, RyoQlQuery,
+    RyoQlSyntaxEnv, RyoQlSyntaxService, Syntax as _, SyntaxError, WrittenProgram, cases,
+};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
 
 #[test]
 fn blank_inputs_and_root_collisions_keep_their_original_refusals() {
-    let catalog =
-        query_module_catalog_try_new([
-            query_module_source_try_new("taken".into(), "input".into()).expect("valid module")
-        ])
-        .expect("one module");
+    let catalog = service::query_module_catalog_try_new([service::query_module_source_try_new(
+        "taken".into(),
+        "input".into(),
+    )
+    .expect("valid module")])
+    .expect("one module");
     let cases = [
         (
             RyoQlQuery::try_from(QueryView::from(" \n")).expect_err("blank borrowed source"),
@@ -19,12 +26,12 @@ fn blank_inputs_and_root_collisions_keep_their_original_refusals() {
             (QueryBundleError::BlankQuery, "a query is not blank"),
         ),
         (
-            with_modules("".into(), "".into(), &catalog)
+            service::with_modules("".into(), "".into(), &catalog)
                 .expect_err("blank root bytes take priority"),
             (QueryBundleError::BlankRootText, "root query text is blank"),
         ),
         (
-            with_modules(" ".into(), "root".into(), &catalog).expect_err("blank root id"),
+            service::with_modules(" ".into(), "root".into(), &catalog).expect_err("blank root id"),
             (QueryBundleError::BlankSourceId, "query source id is blank"),
         ),
     ];
@@ -42,7 +49,7 @@ fn blank_inputs_and_root_collisions_keep_their_original_refusals() {
         assert_eq!(error.to_string(), expected);
     }
     assert_eq!(
-        with_modules("taken".into(), "root".into(), &catalog)
+        service::with_modules("taken".into(), "root".into(), &catalog)
             .expect_err("collides with module")
             .to_string(),
         "query source id `taken` is duplicated"
@@ -287,16 +294,9 @@ pub(crate) const GRAMMAR: &[GrammarLine] = &[
 
 #[test]
 fn read_records_one_entry_for_each_complete_root_and_refusal() {
-    use crate::{
-        RyoQlSyntaxService, Syntax as _, SyntaxError,
-        cases::{Environment, ROOT},
-    };
-    use instrumentation::recording::Recorder;
     let kit = Recorder::default();
-    let reader = RyoQlSyntaxService::<Environment<Recorder>>::new(
-        crate::cases::grammar(kit.clone()),
-        kit.clone(),
-    );
+    let reader =
+        RyoQlSyntaxService::<Environment<Recorder>>::new(cases::grammar(kit.clone()), kit.clone());
     let program = reader.read(ROOT.into()).expect("valid root");
     assert_eq!(program.steps.len(), 1);
     assert_eq!(program.emit.step.0.to_string(), "hits");
@@ -311,9 +311,7 @@ fn read_records_one_entry_for_each_complete_root_and_refusal() {
 
 #[test]
 fn truncated_step_preserves_the_captured_refusal_and_offset() {
-    use crate::{RyoQlSyntaxService, Syntax as _, cases::Environment};
-    use instrumentation::Off;
-    let reader = RyoQlSyntaxService::<Environment<Off>>::new(crate::cases::grammar(Off), Off);
+    let reader = RyoQlSyntaxService::<Environment<Off>>::new(cases::grammar(Off), Off);
     let refusal = reader
         .read("let nope = ;".into())
         .expect_err("missing right-hand side");
@@ -323,12 +321,10 @@ fn truncated_step_preserves_the_captured_refusal_and_offset() {
     );
 }
 
-use crate::{FragmentProgram, ReadDocuments, RyoQlSyntaxEnv, SyntaxError, WrittenProgram};
-
 struct Selected;
 struct Grammar(WrittenProgram, FragmentProgram);
 impl RyoQlSyntaxEnv for Selected {
-    type Instruments = instrumentation::recording::Recorder;
+    type Instruments = Recorder;
     type Documents = Grammar;
 }
 impl ReadDocuments for Grammar {
@@ -343,16 +339,13 @@ impl ReadDocuments for Grammar {
 }
 #[test]
 fn bundle_uses_the_selected_grammar_for_root_and_fragment() {
-    use crate::{RyoQlSyntaxService, Syntax as _, cases};
-    let kit = instrumentation::recording::Recorder::default();
-    let root = cases::parser()
-        .read(cases::ROOT.into())
-        .expect("fixture root");
+    let kit = Recorder::default();
+    let root = cases::parser().read(ROOT.into()).expect("fixture root");
     let request = cases::request(
         "root placeholder",
         &cases::catalog(&[("chosen", "module placeholder")]),
     );
-    let id = super::service::sources(super::service::modules(&request.text))
+    let id = service::sources(service::modules(&request.text))
         .next()
         .expect("named document")
         .id;

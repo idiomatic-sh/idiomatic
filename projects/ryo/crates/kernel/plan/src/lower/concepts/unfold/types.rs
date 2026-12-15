@@ -1,5 +1,5 @@
 //! Internal records for 1-to-1 base-projection unfolding.
-
+use crate::lower::types::ProjectedColumns;
 use ryo_operators::StepNumber;
 use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::Presence;
@@ -9,7 +9,7 @@ pub(super) struct BaseProj {
     /// Underlying `Base` step.
     pub base_step: StepNumber,
     /// Mapping from projected output column name to underlying base column name.
-    pub col_map: crate::lower::types::ProjectedColumns,
+    pub col_map: ProjectedColumns,
     /// Number of projected columns emitted by the intermediate step.
     pub mid_width: Count,
     /// Whether the projection emits all columns of the base relation.

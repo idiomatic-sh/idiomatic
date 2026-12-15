@@ -1,13 +1,12 @@
 //! Unit tests for fixed-point step locality classification.
-
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
-use crate::lower_fixture::single_pack;
+use crate::lower_fixture;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::locality::interface::LocalityServicePort;
 use instrumentation::Off;
-use ryo_operators::{OperatorCatalogService, RuleOrdinal, StepScope};
+use ryo_operators::{OperatorCatalogService, OperatorItems, RuleOrdinal, StepScope};
 use ryo_relations::CatalogService;
 
 #[test]
@@ -25,15 +24,14 @@ fn compute_local_steps_marks_file_local_rule_steps_local() {
 }
 
 fn check(service: &impl LocalityServicePort) {
-    let pack = single_pack("r0", ALPHA_ROOT_QUERY);
-    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded =
-        crate::lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-            pack: &pack,
-            hosted: &[],
-            declared: &[],
-            bound_observations: &[],
-        });
+    let pack = lower_fixture::single_pack("r0", ALPHA_ROOT_QUERY);
+    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
     assert_eq!(
         service
             .classify_scopes(&expanded.steps, RuleOrdinal::from(0_u32))

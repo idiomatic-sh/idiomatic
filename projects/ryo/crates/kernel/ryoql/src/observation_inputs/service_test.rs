@@ -1,15 +1,14 @@
 //! Bound input admission proved with typed declarations and real `CheckService`.
-
 use super::errors::ObservationInputsError;
-use crate::cases::{catalog, checker, request};
 use crate::{
     BoundObservationInput, Check as _, CheckError, ObservationBindingName, ObservationColumn,
+    ObservationInputs as _, ObservationInputsService, cases,
 };
-use crate::{ObservationInputs as _, ObservationInputsService};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_operators::StepScope;
-use ryo_relations::description::types::HostedRelation;
-use ryo_table::table::types::CellKind;
+use ryo_relations::description::types::{HostRelationName, HostedRelation};
+use ryo_table::table::types::{CellKind, ColumnName};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
@@ -33,7 +32,7 @@ fn declaration(name: &str, columns: &[&str]) -> BoundObservationInput {
         columns: columns
             .iter()
             .map(|column| ObservationColumn {
-                name: ryo_table::table::types::ColumnName::from(String::from(*column)),
+                name: ColumnName::from(String::from(*column)),
                 kind: CellKind::Node,
             })
             .collect(),
@@ -57,9 +56,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
         ],
         Input::HostedCollision => {
             hosted.push(HostedRelation {
-                name: ryo_relations::description::types::HostRelationName::from(String::from(
-                    "host.placed",
-                )),
+                name: HostRelationName::from(String::from("host.placed")),
                 columns: Vec::new(),
             });
             vec![declaration("host.placed", &["id"])]
@@ -112,9 +109,9 @@ fn duplicate_input() {
 
 #[test]
 fn catalog_collision() {
-    let mut req = request(crate::cases::ROOT, &catalog(&[]));
+    let mut req = cases::request(cases::ROOT, &cases::catalog(&[]));
     req.observations = vec![declaration("function", &["id"])];
-    let error = checker(Off)
+    let error = cases::checker(Off)
         .check(req)
         .expect_err("catalog collision is refused through CheckService");
     assert!(
@@ -148,10 +145,10 @@ fn duplicate_column() {
 
 #[test]
 fn checker_records_local_validation_and_preserves_catalog_precedence() {
-    let kit = instrumentation::recording::Recorder::default();
-    let check = checker(kit.clone());
+    let kit = Recorder::default();
+    let check = cases::checker(kit.clone());
     for (name, columns) in [("function", &["id", "id"]), ("observed", &["id", "id"])] {
-        let mut raw = request(crate::cases::ROOT, &catalog(&[]));
+        let mut raw = cases::request(cases::ROOT, &cases::catalog(&[]));
         raw.observations.push(declaration(name, columns));
         let CheckError::ObservationInputs { message } =
             check.check(raw).expect_err("invalid declaration")

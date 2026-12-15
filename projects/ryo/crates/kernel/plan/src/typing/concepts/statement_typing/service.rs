@@ -1,8 +1,7 @@
 //! Check statement dependencies, fragment contracts and output columns in source order.
-
 use crate::typing::concepts::calls::interface::CallsServicePort;
 use crate::typing::concepts::checks::interface::ChecksServicePort;
-use crate::typing::concepts::resolve::service::{find_step, step_identity};
+use crate::typing::concepts::resolve::service as resolve;
 use crate::typing::concepts::select::interface::SelectServicePort;
 use crate::typing::errors::TypingError;
 use crate::typing::types::{LocatedFault, PreparedTyping, TypedQuery, TypingRefusal, TypingState};
@@ -45,7 +44,7 @@ impl<'i, I: Instruments, S: SelectServicePort, C: CallsServicePort, H: ChecksSer
     ) -> Result<Vec<ColumnName>, Box<LocatedFault>> {
         let program = &state.query.linked;
         for let_step in &program.steps {
-            let identity = step_identity(&let_step.name);
+            let identity = resolve::step_identity(&let_step.name);
             for contract in program
                 .fragment_contracts
                 .iter()
@@ -80,10 +79,10 @@ impl<'i, I: Instruments, S: SelectServicePort, C: CallsServicePort, H: ChecksSer
 
         state.span = program.emit.span;
         let emit_origin = program.emit_origin.clone();
-        let emit_step = find_step(state, &program.emit.step)
+        let emit_step = resolve::find_step(state, &program.emit.step)
             .map_err(|error| box_fault(emit_origin.clone(), error))?;
         for obs in &program.observations {
-            let _obs_step = find_step(state, &obs.step)
+            let _obs_step = resolve::find_step(state, &obs.step)
                 .map_err(|error| box_fault(obs.origin.clone(), error))?;
         }
         self.checks

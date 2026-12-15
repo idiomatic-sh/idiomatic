@@ -1,8 +1,8 @@
 //! Written roots, fragments and their source locations.
 use crate::query_syntax::types::{ArgumentValue, Expression};
-use crate::query_tokens::types::{Attribution, Linking, QueryOrigin, StepName};
 use crate::query_tokens::types::{
-    QuerySourceId, QuerySpan, StepIdentity, TypeName, WrittenLiteral, WrittenName, WrittenParameter,
+    Attribution, Linking, ObservationName, QueryOrigin, QuerySourceId, QuerySpan, StepIdentity,
+    StepName, TypeName, WrittenLiteral, WrittenName, WrittenParameter,
 };
 use ryo_table::table::types::ColumnName;
 use std::collections::BTreeMap;
@@ -182,7 +182,7 @@ pub struct WrittenObservation {
     /// The actual source step.
     pub step: StepName,
     /// The exported name.
-    pub name: crate::query_tokens::types::ObservationName,
+    pub name: ObservationName,
     /// The complete declaration's source range.
     pub span: QuerySpan,
     /// Attribution preserved through hygienic fragment expansion.

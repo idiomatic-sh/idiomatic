@@ -1,13 +1,13 @@
 //! Sibling error proofs covering every [`PlanError`] and [`PlanLoweringError`] variant.
-
 use crate::lower::errors::PlanError;
 use crate::lower::types::{
     PackAlias, PlanLoweringError, UnknownKind, UnplannedLine, UnplannedPack, WrittenText,
 };
-use ryo_operators::{OperatorFault, StepNumber};
+use ryo_operators::{NoColumnNamedFault, OperatorFault, StepNumber};
 use ryo_relations::description::types::{KindWord, LanguageName};
 use ryo_ryoql::{Attribution, ByteOffset, CheckError, QuerySpan, RefusalMessage};
-use ryo_table::table::{schema::Shape, types::ColumnName};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::ColumnName;
 
 #[test]
 fn plan_error_formats_and_matches_every_variant() {
@@ -19,7 +19,7 @@ fn plan_error_formats_and_matches_every_variant() {
                 start: ByteOffset::from(0_usize),
                 end: ByteOffset::from(4_usize),
             },
-            fault: OperatorFault::NoColumnNamed(Box::new(ryo_operators::NoColumnNamedFault {
+            fault: OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
                 name: ColumnName::from(String::from("missing")),
                 shape: Shape::from(Vec::new()),
             })),

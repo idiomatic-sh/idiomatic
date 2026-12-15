@@ -1,28 +1,29 @@
 //! Read arguments, operands, calls, literals and punctuation.
-use super::interface::CallArgumentGrammar;
-use super::interface::QueryTokens;
+use super::interface::{CallArgumentGrammar, QueryTokens};
 use super::types::BareWord;
 use crate::query_syntax::types::{
     Argument, ArgumentValue, Call, ColumnReference, WrittenApplied, WrittenFunction, WrittenOperand,
 };
 use crate::query_tokens::types::{QuerySpan, SourceExtent, WrittenLiteral, WrittenParameter};
-use crate::ryo_ql_syntax::constants::{Keyword, Mark, keyword_text, mark_text};
+use crate::ryo_ql_syntax::constants as ryo_ql_syntax_constants;
+use crate::ryo_ql_syntax::constants::{Keyword, Mark};
+use crate::ryo_ql_syntax::types::{ArgumentName, OperationName, WordText};
 use instrumentation::Instruments;
 use ryo_operators::{AliasName, SourceAlias};
 use ryo_relations::cells::types::Integer;
 use ryo_table::table::types::ColumnName;
+use std::ops::RangeInclusive;
 use winnow::ascii::{digit1, multispace0};
-use winnow::combinator::{alt, delimited, opt, preceded, separated, terminated};
 use winnow::error::{ContextError, ErrMode};
 use winnow::prelude::*;
 use winnow::stream::LocatingSlice;
-use winnow::token::take_till;
+use winnow::{combinator, token};
 
 /// Winnow's byte predicate for an unquoted RyoQL name.
 const WORD_BYTES: (
-    std::ops::RangeInclusive<u8>,
-    std::ops::RangeInclusive<u8>,
-    std::ops::RangeInclusive<u8>,
+    RangeInclusive<u8>,
+    RangeInclusive<u8>,
+    RangeInclusive<u8>,
     u8,
     u8,
 ) = (b'a'..=b'z', b'A'..=b'Z', b'0'..=b'9', b'_', b'-');
@@ -59,7 +60,7 @@ impl<'i, I: Instruments> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Context
         let parse_number = |cursor: &mut LocatingSlice<_>| self.number(cursor);
         let parse_function = |cursor: &mut LocatingSlice<_>| self.function(cursor);
         let parse_column_reference = |cursor: &mut LocatingSlice<_>| self.column_reference(cursor);
-        alt((
+        combinator::alt((
             parse_parameter.map(WrittenOperand::Parameter),
             parse_string.map(WrittenOperand::Text),
             parse_number.map(WrittenOperand::Number),
@@ -71,8 +72,8 @@ impl<'i, I: Instruments> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Context
     fn function(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenApplied> {
         let parse_operand = |cursor: &mut LocatingSlice<_>| self.operand(cursor);
         let ((function, arguments), span) = (
-            terminated(
-                alt((
+            combinator::terminated(
+                combinator::alt((
                     self.keyword(Keyword::Concat).value(WrittenFunction::Concat),
                     self.keyword(Keyword::Pascal).value(WrittenFunction::Pascal),
                     self.keyword(Keyword::Camel).value(WrittenFunction::Camel),
@@ -82,8 +83,8 @@ impl<'i, I: Instruments> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Context
                 )),
                 (multispace0, '(', multispace0),
             ),
-            terminated(
-                separated(1.., parse_operand, (multispace0, ',', multispace0)),
+            combinator::terminated(
+                combinator::separated(1.., parse_operand, (multispace0, ',', multispace0)),
                 (multispace0, ')'),
             ),
         )
@@ -101,7 +102,8 @@ impl<'i, I: Instruments> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Context
         let name = self.name_or_string(input)?;
         if can_qualify
             && input.starts_with('.')
-            && let Some(column) = opt(preceded('.', parse_name_or_string)).parse_next(input)?
+            && let Some(column) = combinator::opt(combinator::preceded('.', parse_name_or_string))
+                .parse_next(input)?
         {
             return Ok(ColumnReference {
                 alias: SourceAlias::Written(AliasName::from(name.0.to_owned())),
@@ -119,16 +121,16 @@ impl<'i, I: Instruments> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Context
         let point = concat!(module_path!(), stringify!(::call)).into();
         self.instruments.measure(point, || {
             let ((name, arguments), span) = (
-                terminated(parse_word, (multispace0, '(', multispace0)),
-                terminated(
-                    separated(0.., parse_argument, (multispace0, ',', multispace0)),
-                    (multispace0, opt((',', multispace0)), ')'),
+                combinator::terminated(parse_word, (multispace0, '(', multispace0)),
+                combinator::terminated(
+                    combinator::separated(0.., parse_argument, (multispace0, ',', multispace0)),
+                    (multispace0, combinator::opt((',', multispace0)), ')'),
                 ),
             )
                 .with_span()
                 .parse_next(input)?;
             Ok(Call {
-                name: crate::ryo_ql_syntax::types::OperationName(Box::from(name.0)),
+                name: OperationName(Box::from(name.0)),
                 arguments,
                 span: SourceExtent(span).into(),
             })
@@ -143,10 +145,10 @@ impl<'i, I: Instruments> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Context
     fn name_or_string(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {
         let parse_quoted = |cursor: &mut LocatingSlice<_>| self.quoted(cursor);
         let parse_word = |cursor: &mut LocatingSlice<_>| self.word(cursor);
-        alt((parse_quoted, parse_word)).parse_next(input)
+        combinator::alt((parse_quoted, parse_word)).parse_next(input)
     }
     fn quoted(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {
-        delimited('"', take_till(0.., '"'), '"')
+        combinator::delimited('"', token::take_till(0.., '"'), '"')
             .map(BareWord)
             .parse_next(input)
     }
@@ -163,7 +165,7 @@ impl<'i, I: Instruments> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Context
             .position(|&byte| !WORD_BYTES.contains_token(byte))
             .unwrap_or(bytes.len());
         if end == 0 {
-            return winnow::combinator::fail.parse_next(input);
+            return combinator::fail.parse_next(input);
         }
         Ok(BareWord(input.next_slice(end)))
     }
@@ -171,7 +173,7 @@ impl<'i, I: Instruments> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Context
         &self,
         expected: Keyword,
     ) -> impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {
-        let word = keyword_text(expected);
+        let word = ryo_ql_syntax_constants::keyword_text(expected);
         move |input: &mut LocatingSlice<&'i str>| {
             if input.starts_with(word)
                 && !input
@@ -181,7 +183,7 @@ impl<'i, I: Instruments> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Context
             {
                 Ok(BareWord(input.next_slice(word.len())))
             } else {
-                winnow::combinator::fail.parse_next(input)
+                combinator::fail.parse_next(input)
             }
         }
     }
@@ -189,7 +191,11 @@ impl<'i, I: Instruments> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Context
         &self,
         expected: Mark,
     ) -> impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {
-        move |input| mark_text(expected).map(BareWord).parse_next(input)
+        move |input| {
+            ryo_ql_syntax_constants::mark_text(expected)
+                .map(BareWord)
+                .parse_next(input)
+        }
     }
 }
 impl<'i, I: Instruments> CallArgumentGrammar<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>
@@ -199,15 +205,15 @@ impl<'i, I: Instruments> CallArgumentGrammar<'i, LocatingSlice<&'i str>, ErrMode
         let parse_name_or_string = |cursor: &mut LocatingSlice<_>| self.name_or_string(cursor);
         let parse_value = |cursor: &mut LocatingSlice<_>| self.value(cursor);
         let (name, value) = (
-            terminated(
+            combinator::terminated(
                 parse_name_or_string,
-                (multispace0, alt(('=', ':')), multispace0),
+                (multispace0, combinator::alt(('=', ':')), multispace0),
             ),
             parse_value,
         )
             .parse_next(input)?;
         Ok(Argument {
-            name: crate::ryo_ql_syntax::types::ArgumentName(Box::from(name.0)),
+            name: ArgumentName(Box::from(name.0)),
             value,
         })
     }
@@ -218,31 +224,29 @@ impl<'i, I: Instruments> CallArgumentGrammar<'i, LocatingSlice<&'i str>, ErrMode
         let parse_value = |cursor: &mut LocatingSlice<_>| self.value(cursor);
         let parse_argument = |cursor: &mut LocatingSlice<_>| self.argument(cursor);
         let parse_word = |cursor: &mut LocatingSlice<_>| self.word(cursor);
-        alt((
+        combinator::alt((
             parse_string.map(ArgumentValue::Text),
             parse_number.map(ArgumentValue::Number),
             parse_parameter.map(ArgumentValue::Parameter),
-            delimited(
+            combinator::delimited(
                 ('[', multispace0),
-                separated(0.., parse_value, (multispace0, ',', multispace0)),
+                combinator::separated(0.., parse_value, (multispace0, ',', multispace0)),
                 (multispace0, ']'),
             )
             .map(ArgumentValue::List),
-            delimited(
+            combinator::delimited(
                 ('{', multispace0),
-                separated(0.., parse_argument, (multispace0, ',', multispace0)),
+                combinator::separated(0.., parse_argument, (multispace0, ',', multispace0)),
                 (multispace0, '}'),
             )
             .map(ArgumentValue::Map),
-            parse_word.map(|word| {
-                ArgumentValue::Word(crate::ryo_ql_syntax::types::WordText(Box::from(word.0)))
-            }),
+            parse_word.map(|word| ArgumentValue::Word(WordText(Box::from(word.0)))),
         ))
         .parse_next(input)
     }
     fn parameter(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenParameter> {
         let parse_word = |cursor: &mut LocatingSlice<_>| self.word(cursor);
-        preceded('$', parse_word)
+        combinator::preceded('$', parse_word)
             .map(|name| WrittenParameter(Box::from(name.0)))
             .parse_next(input)
     }

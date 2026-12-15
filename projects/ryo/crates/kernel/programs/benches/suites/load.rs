@@ -1,28 +1,29 @@
 //! Replay and growth benchmarks for [`ryo_programs::load::interface::LoadServicePort`].
-
-use crate::fixtures::{
-    CorpusInputs, build_loader, expected_lines, format_cut, generate_rules, load_inputs,
-    matches_rows, run_corpus_load,
-};
+use crate::fixtures;
+use crate::fixtures::{CorpusInputs, format_cut};
+use divan::Bencher;
 use instrumentation::Off;
-use ryo_operators::RuleOrdinal;
+use ryo_operators::{PlanNodeId, RuleOrdinal};
 use ryo_plan::lower::types::BindingSlice;
-use ryo_programs::{HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadedRules};
+use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::{
-    absent_word, admission, bases, coverage, hosted, program_cut as load_cut,
-    program_emit as load_emit,
+    HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadedRules, absent_word, bases, hosted,
+    program_cut as load_cut,
 };
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_replay::{
+    Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
 use std::marker::PhantomData;
 
 /// Base rule count `N` for two-size growth measurements (`N = 64`, `4N = 256`).
 pub(crate) const BASE_RULES: u32 = 64;
 
 /// Benchmark `LoadServicePort::load` at `size` rules.
-pub(crate) fn load_rules(bencher: divan::Bencher<'_, '_>, size: u32) -> Result<(), ReplayError> {
-    let generated = generate_rules(size)?;
-    let service = build_loader(Off);
-    bencher.bench_local(|| divan::black_box(run_corpus_load(&service, &generated)));
+pub(crate) fn load_rules(bencher: Bencher<'_, '_>, size: u32) -> Result<(), ReplayError> {
+    let generated = fixtures::generate_rules(size)?;
+    let service = fixtures::build_loader(Off);
+    bencher.bench_local(|| divan::black_box(fixtures::run_corpus_load(&service, &generated)));
     Ok(())
 }
 
@@ -48,15 +49,13 @@ pub(crate) struct LoadExpected {
     pub(super) rule_names: Vec<String>,
 }
 
-impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for LoadExpected {
+impl<Owner: ?Sized> Counterexample<Owner> for LoadExpected {
     fn change(&mut self) -> Result<(), ReplayError> {
-        crate::fixtures::change_rule_cut(&mut self.rules)
+        fixtures::change_rule_cut(&mut self.rules)
     }
 }
 
-impl<L: ryo_programs::load::interface::LoadServicePort + 'static>
-    ReplayCase<ryo_replay::RecordingKit, L> for LoadReplay<L>
-{
+impl<L: LoadServicePort + 'static> ReplayCase<RecordingKit, L> for LoadReplay<L> {
     const OPERATION: OperationId = OperationId::new("programs.load");
     type Prepared = LoadState<L>;
     type Expected = LoadExpected;
@@ -80,7 +79,7 @@ impl<L: ryo_programs::load::interface::LoadServicePort + 'static>
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        run_corpus_load(&state.loader, &state.inputs)
+        fixtures::run_corpus_load(&state.loader, &state.inputs)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -116,9 +115,9 @@ pub(super) fn verify_load(
             ));
             continue;
         }
-        let adm = admission(&actual.programs, ordinal);
-        let em = load_emit(&actual.programs, ordinal);
-        let reads = coverage(&actual.programs, ordinal, BindingSlice::Ordinary)
+        let adm = ryo_programs::admission(&actual.programs, ordinal);
+        let em = ryo_programs::program_emit(&actual.programs, ordinal);
+        let reads = ryo_programs::coverage(&actual.programs, ordinal, BindingSlice::Ordinary)
             .reads
             .iter()
             .map(AsRef::as_ref)
@@ -154,8 +153,7 @@ pub(super) fn verify_load(
             return;
         };
         let plan = ryo_programs::program_plan(&actual.programs, ordinal);
-        let shape =
-            ryo_operators::prepare::service::shape(plan, ryo_operators::PlanNodeId::from(step));
+        let shape = ryo_operators::prepare::service::shape(plan, PlanNodeId::from(step));
         let columns = shape
             .as_ref()
             .iter()
@@ -177,8 +175,8 @@ pub(super) fn verify_load(
                 em.subject.as_ref(),
             ));
     }
-    matches_rows(checks, "load-summary", &expected.summary, &summary_found);
-    matches_rows(checks, "load-admitted-rules", &expected.rules, &rules_found);
+    fixtures::matches_rows(checks, "load-summary", &expected.summary, &summary_found);
+    fixtures::matches_rows(checks, "load-admitted-rules", &expected.rules, &rules_found);
 }
 
 /// Restore the captured inputs and independent expected rule rows.
@@ -186,13 +184,13 @@ pub(super) fn load_case(
     capture: &Capture,
     operation: OperationId,
 ) -> Result<(CorpusInputs, LoadExpected), ReplayError> {
-    let inputs = load_inputs(capture)?;
+    let inputs = fixtures::load_inputs(capture)?;
     if capture.operation_count(operation)? != 1_u64 {
         return Err(ReplayError::new("expected one program operation"));
     }
     let expected = LoadExpected {
-        summary: expected_lines(capture, "LOAD_SUMMARY\t")?,
-        rules: expected_lines(capture, "LOAD_RULE\t")?,
+        summary: fixtures::expected_lines(capture, "LOAD_SUMMARY\t")?,
+        rules: fixtures::expected_lines(capture, "LOAD_RULE\t")?,
         rule_names: inputs.rule_names.clone(),
     };
     Ok((inputs, expected))
@@ -208,8 +206,8 @@ pub(crate) trait LoadTarget {
 
 /// Run the production load with one selected entry.
 pub(crate) struct LoadStageReplay<T, L>(PhantomData<(T, L)>);
-impl<T: LoadTarget, L: ryo_programs::load::interface::LoadServicePort + 'static>
-    ReplayCase<ryo_replay::RecordingKit, L> for LoadStageReplay<T, L>
+impl<T: LoadTarget, L: LoadServicePort + 'static> ReplayCase<RecordingKit, L>
+    for LoadStageReplay<T, L>
 {
     const OPERATION: OperationId = T::OPERATION;
     type Prepared = LoadState<L>;
@@ -230,7 +228,7 @@ impl<T: LoadTarget, L: ryo_programs::load::interface::LoadServicePort + 'static>
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        run_corpus_load(&state.loader, &state.inputs)
+        fixtures::run_corpus_load(&state.loader, &state.inputs)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

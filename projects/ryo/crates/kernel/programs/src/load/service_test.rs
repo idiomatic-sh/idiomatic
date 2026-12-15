@@ -1,56 +1,48 @@
 //! Unit tests for `LoadServicePort` orchestration, `Programs` sharing, immutability, and points.
-
-use crate::selection::interface::SelectionServicePort as _;
-mod substitution;
-
+use super::concepts::{admission, assembly, catalog_parse};
 use super::interface::LoadServicePort;
-use super::service::{
-    absent_word, admission, bases, coverage, cut, emit, hosted, plan, programs, symbols,
-};
-use super::types::{LoadRequest, PackSource, Programs, ProgramsPoint, RuleSource};
+use super::service;
+use super::service::{coverage, hosted};
+use super::types::{LoadRequest, PackSource, Programs, ProgramsPoint, RuleRefusal, RuleSource};
 use crate::bind::interface::BindServicePort as _;
-
 use crate::bind::types::{BindLanguage, BindRequest};
 use crate::cases::{
-    MockLower, MockPrepare, TestEnv, base, catalog_rel, load_pack, local_rule, lock, make_plan,
-    ordinary_worker, rule_id, sample_language, simple_rule,
+    ExpectedLoad, MockLower, MockPrepare, SAMPLE_QUERY, TestEnv, base, catalog_rel,
 };
-use crate::lower_fixture::{self, load_plan, prepared_with_refused_rule};
-use instrumentation::{
-    Instruments, MeasurementCount, Off, OutcomeName, PointName, count_literal, outcome_literal,
-};
+use crate::selection::interface::SelectionServicePort as _;
+use crate::selection::types::{BindParts, LoadParts};
+use crate::{cases, lower_fixture};
+use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_operators::{
-    AliasName, CompareService, HostedNumber, KernelsService, OperatorCall, OperatorCatalogService,
-    PlanNodeId, PrepareService, PreparedProgram, RelationInput, RuleOrdinal, SelectArguments,
+    AliasName, CompareService, CountMark, FunctionItems, HostedNumber, KernelsService,
+    OperatorCall, OperatorCatalogService, OperatorItems, PlanNodeId, PrepareService,
+    PreparedProgram, ProbeMark, RelationInput, RowCondition, RuleOrdinal, SelectArguments,
     SelectSource, SelectedColumns, SourceAlias, StepNumber, StepScope,
 };
-use ryo_plan::{
-    lower::errors::PlanError,
-    lower::types::{
-        BindingNumber, BindingSlice, ContextObservation, ObservationProducer, PlanRelation,
-        RelationSource, RuleRole, UnplannedRule,
-    },
-    partition::types::RuleCut,
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, ContextObservation, ObservationProducer, PlanRelation,
+    RelationSource, RuleId, RuleRole, UnplannedRule,
 };
-use ryo_relations::{
-    CatalogService, TermsService,
-    catalog::types::Relation,
-    description::types::{
-        HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, RelationName,
-    },
+use ryo_plan::partition::types::RuleCut;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::{
+    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, RelationName,
 };
-use ryo_ryoql::ryo_ql_syntax::service::{
-    query_module_catalog_try_new, query_module_source_try_new,
+use ryo_relations::{CatalogService, TermsService};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
+use ryo_ryoql::{
+    ObservationName, QueryModuleCatalog, QueryText, QueryView, RuleText, RyoQlSyntaxService,
 };
-use ryo_ryoql::{ObservationName, QueryText, QueryView, RuleText};
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextLookup};
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ColumnName, Count, ShapeColumn},
-};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount, TextLookup};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+
+mod substitution;
 
 /// Recorded instrumentation event for `load_enters_its_points`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,27 +62,24 @@ struct EventKit(Arc<Mutex<Vec<Event>>>);
 impl Instruments for EventKit {
     type Start = PointName;
     fn enter(&self, point: PointName) -> Self::Start {
-        lock(&self.0).push(Event::Enter(point));
+        cases::lock(&self.0).push(Event::Enter(point));
         point
     }
     fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
-        lock(&self.0).push(Event::Leave(start, counts.to_vec()));
+        cases::lock(&self.0).push(Event::Leave(start, counts.to_vec()));
     }
     fn outcome(&self, point: PointName, outcome: OutcomeName) {
-        lock(&self.0).push(Event::Outcome(point, outcome));
+        cases::lock(&self.0).push(Event::Outcome(point, outcome));
     }
 }
 
 /// Construct a [`LoadServicePort`] wired to `TestEnv` with explicit `lower` and `prepare`.
-fn load_svc(
-    lower: impl ryo_plan::lower::interface::LowerServicePort,
-    prepare: MockPrepare,
-) -> impl LoadServicePort {
+fn load_svc(lower: impl LowerServicePort, prepare: MockPrepare) -> impl LoadServicePort {
     let parse = ryo_ryoql::factory::new(
-        ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+        RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off),
         Off,
     );
-    crate::factory::new(crate::selection::types::LoadParts {
+    crate::factory::new(LoadParts {
         parse,
         lower,
         prepare: lower_fixture::scripted_prepare(prepare, ryo_symbols::factory::new(Off)),
@@ -107,16 +96,13 @@ fn programs_constructor_exposes_symbols_and_absent() {
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let empty = ryo_symbols::factory::new(Off).intern(&mut dict, TextBytes::from(&b""[..]));
     let absent = ryo_symbols::factory::new(Off).reserve(&mut dict, TextBytes::from(&b""[..]));
-    let frozen = ryo_symbols::intern::interface::InternServicePort::freeze(
-        &ryo_symbols::factory::new(Off),
-        dict,
-    );
-    let loaded = programs(frozen, absent, Vec::new(), Vec::new());
-    assert_eq!(absent_word(&loaded), absent);
+    let frozen = InternServicePort::freeze(&ryo_symbols::factory::new(Off), dict);
+    let loaded = service::programs(frozen, absent, Vec::new(), Vec::new());
+    assert_eq!(service::absent_word(&loaded), absent);
     assert_eq!(
         ryo_symbols::lookup::interface::LookupServicePort::find(
             &ryo_symbols::factory::new(Off),
-            symbols(&loaded),
+            service::symbols(&loaded),
             TextBytes::from(&b""[..])
         ),
         TextLookup::Found(empty)
@@ -126,21 +112,21 @@ fn programs_constructor_exposes_symbols_and_absent() {
 #[test]
 fn succeeds() {
     let ord = RuleOrdinal::from(7_u32);
-    let plan_data = make_plan(
+    let plan_data = cases::make_plan(
         vec![catalog_rel(Relation::Function)],
-        vec![simple_rule(ord, 0, RuleCut::FileLocal)],
+        vec![cases::simple_rule(ord, 0, RuleCut::FileLocal)],
         Vec::new(),
     );
     let lower = MockLower::with_plan(lower_fixture::real_lower(), plan_data);
     let svc = load_svc(lower.clone(), MockPrepare::default());
     assert!(
-        load_pack(&svc, &["named-rule"], &[ord], &[])
+        cases::load_pack(&svc, &["named-rule"], &[ord], &[])
             .refused
             .is_empty()
     );
     assert_eq!(
-        lock(&lower.trace().packs)[0][0].rules[0].rule,
-        rule_id("named-rule")
+        cases::lock(&lower.trace().packs)[0][0].rules[0].rule,
+        cases::rule_id("named-rule")
     );
 }
 
@@ -148,17 +134,23 @@ fn succeeds() {
 fn distinct_rules_compile() {
     let ords = [RuleOrdinal::from(0_u32), RuleOrdinal::from(1_u32)];
     let rules = vec![
-        simple_rule(ords[0], 0, RuleCut::FileLocal),
-        simple_rule(ords[1], 0, RuleCut::FileLocal),
+        cases::simple_rule(ords[0], 0, RuleCut::FileLocal),
+        cases::simple_rule(ords[1], 0, RuleCut::FileLocal),
     ];
-    let loaded = load_plan(
-        make_plan(vec![catalog_rel(Relation::Function)], rules, Vec::new()),
+    let loaded = lower_fixture::load_plan(
+        cases::make_plan(vec![catalog_rel(Relation::Function)], rules, Vec::new()),
         &ords,
         &[],
     );
     assert!(loaded.refused.is_empty());
-    assert!(matches!(cut(&loaded.programs, ords[0]), RuleCut::FileLocal));
-    assert!(matches!(cut(&loaded.programs, ords[1]), RuleCut::FileLocal));
+    assert!(matches!(
+        service::cut(&loaded.programs, ords[0]),
+        RuleCut::FileLocal
+    ));
+    assert!(matches!(
+        service::cut(&loaded.programs, ords[1]),
+        RuleCut::FileLocal
+    ));
 }
 
 #[test]
@@ -170,26 +162,22 @@ fn an_empty_request_is_prepared() {
         hosted: &[],
         languages: &[],
     });
-    assert!(loaded.refused.is_empty() && lock(&lower.trace().packs).is_empty());
-    assert!(
-        u64::from(ryo_symbols::lookup::types::TextCount::from(symbols(
-            &loaded.programs
-        ))) >= 4
-    );
+    assert!(loaded.refused.is_empty() && cases::lock(&lower.trace().packs).is_empty());
+    assert!(u64::from(TextCount::from(service::symbols(&loaded.programs))) >= 4);
 }
 
 #[test]
 fn lowerable_typed_fault_runs() {
     let ord = RuleOrdinal::from(0_u32);
-    let plan_data = make_plan(
+    let plan_data = cases::make_plan(
         vec![catalog_rel(Relation::Function)],
-        vec![simple_rule(ord, 0, RuleCut::FileLocal)],
+        vec![cases::simple_rule(ord, 0, RuleCut::FileLocal)],
         Vec::new(),
     );
     let lower = MockLower::with_plan(lower_fixture::real_lower(), plan_data);
     let svc = load_svc(lower.clone(), MockPrepare::default());
     assert!(
-        load_pack(&svc, &["typed-fault"], &[ord], &[])
+        cases::load_pack(&svc, &["typed-fault"], &[ord], &[])
             .refused
             .is_empty()
     );
@@ -201,10 +189,14 @@ fn load_accepts_a_rule_set() {
     let ords = [0_u32, 1, 2].map(RuleOrdinal::from);
     let rules = ords
         .iter()
-        .map(|&ord| simple_rule(ord, 0, RuleCut::FileLocal))
+        .map(|&ord| cases::simple_rule(ord, 0, RuleCut::FileLocal))
         .collect();
-    let plan_data = make_plan(vec![catalog_rel(Relation::Function)], rules, Vec::new());
-    assert!(load_plan(plan_data, &ords, &[]).refused.is_empty());
+    let plan_data = cases::make_plan(vec![catalog_rel(Relation::Function)], rules, Vec::new());
+    assert!(
+        lower_fixture::load_plan(plan_data, &ords, &[])
+            .refused
+            .is_empty()
+    );
 }
 
 #[test]
@@ -225,28 +217,34 @@ fn programs_is_send_sync_and_shares() {
         languages: &[],
     });
     let cloned = loaded.programs.clone();
-    assert!(std::ptr::eq(symbols(&loaded.programs), symbols(&cloned)));
-    assert_eq!(absent_word(&loaded.programs), absent_word(&cloned));
+    assert!(std::ptr::eq(
+        service::symbols(&loaded.programs),
+        service::symbols(&cloned)
+    ));
+    assert_eq!(
+        service::absent_word(&loaded.programs),
+        service::absent_word(&cloned)
+    );
 }
 
 #[test]
 fn nothing_changes_after_load() {
     let ord = RuleOrdinal::from(0_u32);
-    let plan_data = make_plan(
+    let plan_data = cases::make_plan(
         vec![catalog_rel(Relation::Function)],
-        vec![simple_rule(ord, 0, RuleCut::FileLocal)],
+        vec![cases::simple_rule(ord, 0, RuleCut::FileLocal)],
         Vec::new(),
     );
     let lower = MockLower::with_plan(lower_fixture::real_lower(), plan_data);
     let svc = load_svc(lower.clone(), MockPrepare::default());
-    let loaded = load_pack(&svc, &["immutable"], &[ord], &[]);
+    let loaded = cases::load_pack(&svc, &["immutable"], &[ord], &[]);
     let before = (
-        ryo_symbols::lookup::types::TextCount::from(symbols(&loaded.programs)),
-        absent_word(&loaded.programs),
-        *admission(&loaded.programs, ord),
-        bases(&loaded.programs, ord).to_vec(),
+        TextCount::from(service::symbols(&loaded.programs)),
+        service::absent_word(&loaded.programs),
+        *service::admission(&loaded.programs, ord),
+        service::bases(&loaded.programs, ord).to_vec(),
     );
-    let binder = crate::factory::new(crate::selection::types::BindParts {
+    let binder = crate::factory::new(BindParts {
         lower,
         prepare: lower_fixture::scripted_prepare(
             MockPrepare::default(),
@@ -257,26 +255,29 @@ fn nothing_changes_after_load() {
         instruments: Off,
     })
     .binder();
-    let worker = [ordinary_worker(ord, BindingNumber(Count::from(0_usize)))];
-    let lang = sample_language();
+    let worker = [cases::ordinary_worker(
+        ord,
+        BindingNumber(Count::from(0_usize)),
+    )];
+    let lang = cases::sample_language();
     for language in [BindLanguage::Claimed(&lang), BindLanguage::Unclaimed] {
         let req = BindRequest {
             language,
             bindings: &worker,
             kind_words: &[],
         };
-        let mut dict = ryo_symbols::factory::new(Off).seeded(symbols(&loaded.programs));
+        let mut dict = ryo_symbols::factory::new(Off).seeded(service::symbols(&loaded.programs));
         let _bound = binder.bind(&loaded.programs, req, &mut dict);
     }
     assert_eq!(
         (
-            ryo_symbols::lookup::types::TextCount::from(symbols(&loaded.programs)),
-            absent_word(&loaded.programs),
-            *admission(&loaded.programs, ord)
+            TextCount::from(service::symbols(&loaded.programs)),
+            service::absent_word(&loaded.programs),
+            *service::admission(&loaded.programs, ord)
         ),
         (before.0, before.1, before.2)
     );
-    assert_eq!(bases(&loaded.programs, ord), before.3.as_slice());
+    assert_eq!(service::bases(&loaded.programs, ord), before.3.as_slice());
     assert_eq!(
         coverage(&loaded.programs, ord, BindingSlice::Ordinary).emit,
         StepScope::PerFile
@@ -289,14 +290,14 @@ fn load_enters_its_points() {
     let [o0, o1, o2] = [0_u32, 1, 2].map(RuleOrdinal::from);
     let lower = MockLower::with_plan(
         lower_fixture::real_lower(),
-        make_plan(
+        cases::make_plan(
             vec![
                 catalog_rel(Relation::Function),
                 catalog_rel(Relation::PackageDependency),
             ],
             vec![
-                simple_rule(o0, 0, RuleCut::FileLocal),
-                simple_rule(o1, 1, RuleCut::FileLocal),
+                cases::simple_rule(o0, 0, RuleCut::FileLocal),
+                cases::simple_rule(o1, 1, RuleCut::FileLocal),
             ],
             vec![UnplannedRule {
                 rule: o2,
@@ -305,14 +306,16 @@ fn load_enters_its_points() {
         ),
     );
     let prepare = MockPrepare::default();
-    lock(&prepare.answers).extend([
+    cases::lock(&prepare.answers).extend([
         Ok(PreparedProgram::default()),
-        Ok(prepared_with_refused_rule(RuleOrdinal::from(1_u32))),
+        Ok(lower_fixture::prepared_with_refused_rule(
+            RuleOrdinal::from(1_u32),
+        )),
     ]);
     let dictionaries = ryo_symbols::factory::new(kit.clone());
-    let svc = crate::factory::new(crate::selection::types::LoadParts {
+    let svc = crate::factory::new(LoadParts {
         parse: ryo_ryoql::factory::new(
-            ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+            RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off),
             Off,
         ),
         lower: lower.clone(),
@@ -323,20 +326,20 @@ fn load_enters_its_points() {
         instruments: kit.clone(),
     })
     .loader();
-    let loaded = load_pack(&svc, &["r0", "r1", "r2"], &[o0, o1, o2], &[]);
-    let lang = sample_language();
+    let loaded = cases::load_pack(&svc, &["r0", "r1", "r2"], &[o0, o1, o2], &[]);
+    let lang = cases::sample_language();
     let workers = [
-        ordinary_worker(o0, BindingNumber(Count::from(0_usize))),
-        ordinary_worker(o1, BindingNumber(Count::from(1_usize))),
-        ordinary_worker(o0, BindingNumber(Count::from(2_usize))),
+        cases::ordinary_worker(o0, BindingNumber(Count::from(0_usize))),
+        cases::ordinary_worker(o1, BindingNumber(Count::from(1_usize))),
+        cases::ordinary_worker(o0, BindingNumber(Count::from(2_usize))),
     ];
     let req = BindRequest {
         language: BindLanguage::Claimed(&lang),
         bindings: &workers,
         kind_words: &[],
     };
-    let mut dict = dictionaries.seeded(symbols(&loaded.programs));
-    let _bound = crate::factory::new(crate::selection::types::BindParts {
+    let mut dict = dictionaries.seeded(service::symbols(&loaded.programs));
+    let _bound = crate::factory::new(BindParts {
         lower,
         prepare: lower_fixture::scripted_prepare(prepare, dictionaries.clone()),
         catalog: CatalogService,
@@ -345,7 +348,7 @@ fn load_enters_its_points() {
     })
     .binder()
     .bind(&loaded.programs, req, &mut dict);
-    assert_program_points(&lock(&kit.0));
+    assert_program_points(&cases::lock(&kit.0));
 }
 
 /// Check the worker’s complete load and bind event sequence.
@@ -375,7 +378,7 @@ fn assert_program_points(events: &[Event]) {
         );
     }
     let mc = |name, value: u64| MeasurementCount {
-        name: count_literal(name),
+        name: instrumentation::count_literal(name),
         value: value.into(),
     };
     assert!(events.contains(&Event::Leave(
@@ -388,7 +391,10 @@ fn assert_program_points(events: &[Event]) {
             .filter(|ev| *ev == &Event::Outcome(pt.into(), outcome))
             .count()
     };
-    let (acc, ref_) = (outcome_literal(b"accepted"), outcome_literal(b"refused"));
+    let (acc, ref_) = (
+        instrumentation::outcome_literal(b"accepted"),
+        instrumentation::outcome_literal(b"refused"),
+    );
     assert_eq!(
         (
             out(ProgramsPoint::LoadAssemble, acc),
@@ -415,13 +421,13 @@ fn keyless_join_loads() {
     let select = OperatorCall::Select(SelectArguments {
         sources: vec![src(0_usize, "left"), src(1_usize, "right")],
         columns: SelectedColumns::All,
-        condition: ryo_operators::RowCondition::Every,
-        probe: ryo_operators::ProbeMark::Unmarked,
-        count: ryo_operators::CountMark::Unmarked,
+        condition: RowCondition::Every,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
     });
-    let planned = local_rule(ord, vec![base(0), base(1), select], 2);
+    let planned = cases::local_rule(ord, vec![base(0), base(1), select], 2);
     let prepare = MockPrepare::default();
-    lock(&prepare.answers).push_back(Ok(PreparedProgram::default()));
+    cases::lock(&prepare.answers).push_back(Ok(PreparedProgram::default()));
     let rels = vec![
         catalog_rel(Relation::Function),
         catalog_rel(Relation::Comment),
@@ -429,14 +435,14 @@ fn keyless_join_loads() {
     let svc = load_svc(
         MockLower::with_plan(
             lower_fixture::real_lower(),
-            make_plan(rels, vec![planned], Vec::new()),
+            cases::make_plan(rels, vec![planned], Vec::new()),
         ),
         prepare,
     );
-    let loaded = load_pack(&svc, &["keyless-join"], &[ord], &[]);
+    let loaded = cases::load_pack(&svc, &["keyless-join"], &[ord], &[]);
     assert!(loaded.refused.is_empty());
-    assert_eq!(bases(&loaded.programs, ord).len(), 2);
-    let _p = plan(&loaded.programs, ord);
+    assert_eq!(service::bases(&loaded.programs, ord).len(), 2);
+    let _p = service::plan(&loaded.programs, ord);
 }
 
 #[test]
@@ -453,14 +459,17 @@ fn definition_of_65_columns_loads() {
         source: RelationSource::Declared,
         shape: Shape::from(cols),
     };
-    let plan_data = make_plan(
+    let plan_data = cases::make_plan(
         vec![wide],
-        vec![simple_rule(ord, 0, RuleCut::FileLocal)],
+        vec![cases::simple_rule(ord, 0, RuleCut::FileLocal)],
         Vec::new(),
     );
-    let loaded = load_plan(plan_data, &[ord], &[]);
+    let loaded = lower_fixture::load_plan(plan_data, &[ord], &[]);
     assert!(loaded.refused.is_empty());
-    assert_eq!(bases(&loaded.programs, ord)[0].name.as_ref(), "wide-def");
+    assert_eq!(
+        service::bases(&loaded.programs, ord)[0].name.as_ref(),
+        "wide-def"
+    );
 }
 
 #[test]
@@ -484,22 +493,22 @@ fn multi_rule_pack_preserves_pack_wide_relation_input_on_program_base() {
             },
         ],
         columns: SelectedColumns::All,
-        condition: ryo_operators::RowCondition::Every,
-        probe: ryo_operators::ProbeMark::Unmarked,
-        count: ryo_operators::CountMark::Unmarked,
+        condition: RowCondition::Every,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
     });
-    let rule0 = local_rule(ord0, vec![base(0), base(1), join_two], 2);
-    let rule1 = simple_rule(ord1, 2, RuleCut::ProjectOnly);
-    let plan_data = make_plan(rels, vec![rule0, rule1], Vec::new());
-    let loaded = load_plan(plan_data, &[ord0, ord1], &[]);
+    let rule0 = cases::local_rule(ord0, vec![base(0), base(1), join_two], 2);
+    let rule1 = cases::simple_rule(ord1, 2, RuleCut::ProjectOnly);
+    let plan_data = cases::make_plan(rels, vec![rule0, rule1], Vec::new());
+    let loaded = lower_fixture::load_plan(plan_data, &[ord0, ord1], &[]);
     assert!(loaded.refused.is_empty());
 
-    let bases0 = bases(&loaded.programs, ord0);
+    let bases0 = service::bases(&loaded.programs, ord0);
     assert_eq!(bases0.len(), 2);
     assert_eq!(bases0[0].input, RelationInput::from(0_u32));
     assert_eq!(bases0[1].input, RelationInput::from(1_u32));
 
-    let bases1 = bases(&loaded.programs, ord1);
+    let bases1 = service::bases(&loaded.programs, ord1);
     assert_eq!(bases1.len(), 1);
     assert_eq!(bases1[0].name.as_ref(), "manifest-diagnostic");
     assert_eq!(
@@ -511,16 +520,16 @@ fn multi_rule_pack_preserves_pack_wide_relation_input_on_program_base() {
 
 /// Build a real [`LoadServicePort`] whose `PrepareService` records events into `kit`.
 fn real_load_svc(kit: EventKit) -> impl LoadServicePort {
-    crate::factory::new(crate::selection::types::LoadParts {
+    crate::factory::new(LoadParts {
         parse: ryo_ryoql::factory::new(
-            ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+            RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off),
             Off,
         ),
         lower: lower_fixture::real_lower(),
         prepare: PrepareService::new(
             KernelsService::new(
-                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-                CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                &OperatorCatalogService::new(OperatorItems::all(), Off),
+                CompareService::new(FunctionItems::all(), Off),
                 ryo_symbols::factory::new(Off),
                 Off,
             ),
@@ -537,7 +546,7 @@ fn real_load_svc(kit: EventKit) -> impl LoadServicePort {
 
 /// Extract `(prepare_call_count, total_prepared_nodes)` from recorded `EventKit` events.
 fn recorded_prepare_nodes(kit: &EventKit) -> (usize, u64) {
-    let events = lock(&kit.0);
+    let events = cases::lock(&kit.0);
     let mut calls = 0_usize;
     let mut nodes = 0_u64;
     for ev in events.iter() {
@@ -546,7 +555,7 @@ fn recorded_prepare_nodes(kit: &EventKit) -> (usize, u64) {
         {
             calls += 1;
             for count in counts {
-                if count.name == count_literal(b"rows_out") {
+                if count.name == instrumentation::count_literal(b"rows_out") {
                     nodes += u64::from(count.value);
                 }
             }
@@ -559,7 +568,7 @@ fn recorded_prepare_nodes(kit: &EventKit) -> (usize, u64) {
 fn recorded_prepare_nodes_ignores_nested_work_and_counts_repeated_preparation() {
     let kit = EventKit::default();
     let rows = |total: u64| MeasurementCount {
-        name: count_literal(b"rows_out"),
+        name: instrumentation::count_literal(b"rows_out"),
         value: total.into(),
     };
     let prepare = instrumentation::point_literal(b"operators.prepare");
@@ -575,15 +584,18 @@ fn recorded_prepare_nodes_ignores_nested_work_and_counts_repeated_preparation() 
 }
 
 /// Build a `QueryModuleCatalog` from `(name, source)` pairs.
-fn build_catalog(modules: &[(&str, &str)]) -> ryo_ryoql::QueryModuleCatalog {
+fn build_catalog(modules: &[(&str, &str)]) -> QueryModuleCatalog {
     let docs: Vec<_> = modules
         .iter()
         .map(|(name, text)| {
-            query_module_source_try_new(QueryView::from(*name), QueryView::from(*text))
-                .unwrap_or_else(|err| panic!("module source {name}: {err}"))
+            ryo_ql_syntax::query_module_source_try_new(
+                QueryView::from(*name),
+                QueryView::from(*text),
+            )
+            .unwrap_or_else(|err| panic!("module source {name}: {err}"))
         })
         .collect();
-    query_module_catalog_try_new(docs).unwrap_or_else(|err| panic!("catalog: {err}"))
+    ryo_ql_syntax::query_module_catalog_try_new(docs).unwrap_or_else(|err| panic!("catalog: {err}"))
 }
 
 #[test]
@@ -602,7 +614,7 @@ return projected;";
         "import shared from \"shared-fns\";\nlet base = shared();\nlet hits = select file, span from base where name = \"delta\";\nemit hits subject \"file\" key(\"span\");",
     ];
     let ids: Vec<_> = (0..rule_queries.len())
-        .map(|idx| rule_id(&format!("shared-{idx}")))
+        .map(|idx| cases::rule_id(&format!("shared-{idx}")))
         .collect();
     let texts: Vec<_> = rule_queries
         .iter()
@@ -679,11 +691,11 @@ return projected;";
 
 /// Verify each rule's projection and subject independently of the compiler's step numbering.
 fn assert_shared_emit_shapes(programs: &Programs, ordinals: &[RuleOrdinal]) {
-    let first_plan = plan(programs, ordinals[0]);
+    let first_plan = service::plan(programs, ordinals[0]);
     let mut emit_nodes = Vec::new();
     for (index, &ord) in ordinals.iter().enumerate() {
-        assert!(std::ptr::eq(first_plan, plan(programs, ord)));
-        let em = emit(programs, ord);
+        assert!(std::ptr::eq(first_plan, service::plan(programs, ord)));
+        let em = service::emit(programs, ord);
         let emit_node = PlanNodeId::from(u32::try_from(usize::from(em.step)).unwrap_or(u32::MAX));
         let shape = ryo_operators::prepare::service::shape(first_plan, emit_node);
         let columns = shape
@@ -713,12 +725,12 @@ fn assert_shared_emit_shapes(programs: &Programs, ordinals: &[RuleOrdinal]) {
 
 /// Bind `ordinals` against [`sample_language`] using real lowering/preparation and verify every rule binds.
 fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
-    let binder = crate::factory::new(crate::selection::types::BindParts {
+    let binder = crate::factory::new(BindParts {
         lower: lower_fixture::real_lower(),
         prepare: PrepareService::new(
             KernelsService::new(
-                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-                CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                &OperatorCatalogService::new(OperatorItems::all(), Off),
+                CompareService::new(FunctionItems::all(), Off),
                 ryo_symbols::factory::new(Off),
                 Off,
             ),
@@ -730,13 +742,13 @@ fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
         instruments: Off,
     })
     .binder();
-    let lang = sample_language();
+    let lang = cases::sample_language();
     let workers: Vec<_> = ordinals
         .iter()
         .enumerate()
-        .map(|(idx, &ord)| ordinary_worker(ord, BindingNumber(Count::from(idx))))
+        .map(|(idx, &ord)| cases::ordinary_worker(ord, BindingNumber(Count::from(idx))))
         .collect();
-    let mut dict = ryo_symbols::factory::new(Off).seeded(symbols(loaded));
+    let mut dict = ryo_symbols::factory::new(Off).seeded(service::symbols(loaded));
     let bound = binder.bind(
         loaded,
         BindRequest {
@@ -761,7 +773,7 @@ fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
 
 /// Construct a [`RuleSource`] with no parameters or tables.
 fn simple_rule_source<'a>(
-    id: &'a ryo_plan::lower::types::RuleId,
+    id: &'a RuleId,
     role: RuleRole,
     text: &'a RuleText,
     observes: &'a [ContextObservation],
@@ -794,11 +806,7 @@ fn shared_prepared_program_keeps_bases_hosted_coverage_and_cut_strictly_per_rule
         "let fns = select file, span, name from \"function\";\nlet deps = select package from \"package-dependency\";\nlet hits = select f.file as file, f.span as span from fns as f join deps as d on f.name = d.package;\nemit hits subject \"file\" key(\"span\");",
     ]
     .map(|src| RuleText::Written(QueryText::from(src.to_owned())));
-    let ids = [
-        rule_id("file-local"),
-        rule_id("project-only"),
-        rule_id("split-cross-file"),
-    ];
+    let ids = ["file-local", "project-only", "split-cross-file"].map(cases::rule_id);
     let [r_file, r_proj, r_split] = [0_u32, 1, 2].map(RuleOrdinal::from);
     let sources = [
         simple_rule_source(&ids[0], RuleRole::Emits, &texts[0], &[], r_file),
@@ -818,19 +826,26 @@ fn shared_prepared_program_keeps_bases_hosted_coverage_and_cut_strictly_per_rule
     assert!(loaded.refused.is_empty(), "refused: {:?}", loaded.refused);
     assert_eq!(recorded_prepare_nodes(&kit).0, 1);
 
-    let shared_plan = plan(&loaded.programs, r_file);
-    assert!(std::ptr::eq(shared_plan, plan(&loaded.programs, r_proj)));
-    assert!(std::ptr::eq(shared_plan, plan(&loaded.programs, r_split)));
+    let shared_plan = service::plan(&loaded.programs, r_file);
+    let project_plan = service::plan(&loaded.programs, r_proj);
+    assert!(std::ptr::eq(shared_plan, project_plan));
+    assert!(std::ptr::eq(
+        shared_plan,
+        service::plan(&loaded.programs, r_split)
+    ));
 
-    assert!(matches!(cut(&loaded.programs, r_file), RuleCut::FileLocal));
     assert!(matches!(
-        cut(&loaded.programs, r_proj),
+        service::cut(&loaded.programs, r_file),
+        RuleCut::FileLocal
+    ));
+    assert!(matches!(
+        service::cut(&loaded.programs, r_proj),
         RuleCut::ProjectOnly
     ));
-    let RuleCut::Split(split_cut) = cut(&loaded.programs, r_split) else {
+    let RuleCut::Split(split_cut) = service::cut(&loaded.programs, r_split) else {
         panic!("expected split rule to keep RuleCut::Split");
     };
-    assert!(!split_cut.crossing.is_empty());
+    assert_ne!(split_cut.crossing.as_slice(), []);
     for crossing in &split_cut.crossing {
         let node = PlanNodeId::from(u32::try_from(usize::from(crossing.step)).unwrap_or(u32::MAX));
         assert_eq!(
@@ -840,7 +855,7 @@ fn shared_prepared_program_keeps_bases_hosted_coverage_and_cut_strictly_per_rule
     }
 
     let base_names = |ord| {
-        let mut names: Vec<&str> = bases(&loaded.programs, ord)
+        let mut names: Vec<&str> = service::bases(&loaded.programs, ord)
             .iter()
             .map(|entry| entry.name.as_ref())
             .collect();
@@ -892,9 +907,9 @@ fn shared_prepared_program_preserves_observed_producer_consumer_and_split_rules(
     ]
     .map(|src| RuleText::Written(QueryText::from(src.to_owned())));
     let ids = [
-        rule_id("producer"),
-        rule_id("consumer"),
-        rule_id("split-peer"),
+        cases::rule_id("producer"),
+        cases::rule_id("consumer"),
+        cases::rule_id("split-peer"),
     ];
     let [r_prod, r_cons, r_split] = [0_u32, 1, 2].map(RuleOrdinal::from);
     let observes = [ContextObservation {
@@ -927,10 +942,13 @@ fn shared_prepared_program_preserves_observed_producer_consumer_and_split_rules(
     assert!(loaded.refused.is_empty(), "refused: {:?}", loaded.refused);
     assert_eq!(recorded_prepare_nodes(&kit).0, 1);
 
-    let shared_plan = plan(&loaded.programs, r_cons);
-    assert!(std::ptr::eq(shared_plan, plan(&loaded.programs, r_split)));
+    let shared_plan = service::plan(&loaded.programs, r_cons);
+    assert!(std::ptr::eq(
+        shared_plan,
+        service::plan(&loaded.programs, r_split)
+    ));
 
-    let cons_emit = emit(&loaded.programs, r_cons);
+    let cons_emit = service::emit(&loaded.programs, r_cons);
     let cons_node =
         PlanNodeId::from(u32::try_from(usize::from(cons_emit.step)).unwrap_or(u32::MAX));
     assert_eq!(
@@ -939,20 +957,22 @@ fn shared_prepared_program_preserves_observed_producer_consumer_and_split_rules(
             .len(),
         2
     );
-    assert!(matches!(cut(&loaded.programs, r_cons), RuleCut::FileLocal));
-    let RuleCut::Split(split_cut) = cut(&loaded.programs, r_split) else {
+    assert!(matches!(
+        service::cut(&loaded.programs, r_cons),
+        RuleCut::FileLocal
+    ));
+    let RuleCut::Split(split_cut) = service::cut(&loaded.programs, r_split) else {
         panic!("expected split peer to keep RuleCut::Split");
     };
-    assert!(!split_cut.crossing.is_empty());
+    assert_ne!(split_cut.crossing.as_slice(), []);
 
     assert_real_bind_succeeds(&loaded.programs, &[r_cons, r_split]);
 }
 
 #[test]
 fn load_preserves_missing_emit_and_empty_results() {
-    use super::concepts::{admission, assembly, catalog_parse};
     let parser = ryo_ryoql::factory::new(
-        ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+        RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off),
         Off,
     );
     let parse = catalog_parse::factory::new(parser, Off);
@@ -968,14 +988,13 @@ fn load_preserves_missing_emit_and_empty_results() {
     check(&super::factory::new(parse, assemble, Off));
 }
 fn check(service: &impl LoadServicePort) {
-    use crate::cases::{ExpectedLoad, SAMPLE_QUERY, empty_catalog};
     let empty = LoadRequest {
         packs: &[],
         hosted: &[],
         languages: &[],
     };
     let ordinal = RuleOrdinal::from(17_u32);
-    let id = rule_id("missing");
+    let id = cases::rule_id("missing");
     let text = RuleText::Written(SAMPLE_QUERY.to_owned().into());
     let rules = [simple_rule_source(
         &id,
@@ -984,7 +1003,7 @@ fn check(service: &impl LoadServicePort) {
         &[],
         ordinal,
     )];
-    let modules = empty_catalog();
+    let modules = cases::empty_catalog();
     let packs = [PackSource {
         modules: &modules,
         rules: &rules,
@@ -998,22 +1017,21 @@ fn check(service: &impl LoadServicePort) {
 }
 #[test]
 fn missing_emit_oracle_checks_the_ordinal_and_the_refusal_in_both_reports() {
-    use crate::cases::ExpectedLoad;
     let subject = load_svc(
         MockLower::empty(lower_fixture::real_lower()),
         MockPrepare::default(),
     );
     let rule = RuleOrdinal::from(17_u32);
-    let mut loaded = load_pack(&subject, &["missing"], &[rule], &[]);
+    let mut loaded = cases::load_pack(&subject, &["missing"], &[rule], &[]);
     assert_eq!(loaded, ExpectedLoad::MissingEmit(rule));
     assert_ne!(loaded, ExpectedLoad::MissingEmit(RuleOrdinal::from(18_u32)));
     assert_ne!(loaded, ExpectedLoad::Empty);
 
     // The public refusal and the program's private refusal map must agree.
-    loaded.refused[0].refusal = super::types::RuleRefusal::NoEngineSchema;
+    loaded.refused[0].refusal = RuleRefusal::NoEngineSchema;
     assert_ne!(loaded, ExpectedLoad::MissingEmit(rule));
-    loaded.refused[0].refusal = super::types::RuleRefusal::Plan(PlanError::MissingEmit);
-    let empty = load_pack(&subject, &[], &[], &[]);
+    loaded.refused[0].refusal = RuleRefusal::Plan(PlanError::MissingEmit);
+    let empty = cases::load_pack(&subject, &[], &[], &[]);
     loaded.programs = empty.programs;
     assert_ne!(loaded, ExpectedLoad::MissingEmit(rule));
 }

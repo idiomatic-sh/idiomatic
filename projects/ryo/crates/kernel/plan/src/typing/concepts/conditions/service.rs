@@ -1,9 +1,8 @@
 //! Filter conditions, scalar operand typing, function arity, and closed vocabulary checks.
-
 use super::interface::ConditionsServicePort;
 use crate::expansion::constants::TRUTH_WORDS;
 use crate::lower::types::WrittenText;
-use crate::typing::concepts::checks::service::resolve_col_ref;
+use crate::typing::concepts::checks::service as checks;
 use crate::typing::constants::{
     ARITY_AT_LEAST_TWO, ARITY_ONE, ARTICLE_A, ARTICLE_AN, FN_CAMEL, FN_CONCAT, FN_KEBAB, FN_LOWER,
     FN_PASCAL, FN_SNAKE, SEP_COMMA_SPACE, TEST_MATCHES,
@@ -17,7 +16,7 @@ use instrumentation::Instruments;
 use ryo_operators::SourceAlias;
 use ryo_relations::description::types::ColumnDescription;
 use ryo_relations::terms::types::Vocabulary;
-use ryo_ryoql::ryo_ql_syntax::service::{written_literal_text, written_parameter_text};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{
     Condition, Filter, ParameterType, WrittenApplied, WrittenFunction, WrittenOperand, WrittenTest,
 };
@@ -134,7 +133,7 @@ impl<'i, I: Instruments> ConditionTypingService<'i, I> {
         if filter.test == WrittenTest::Matches
             && let WrittenOperand::Text(pattern) = &filter.right
         {
-            let pat: &str = written_literal_text(pattern).into();
+            let pat: &str = ryo_ql_syntax::written_literal_text(pattern).into();
             drop(regex_automata::util::syntax::parse(pat).map_err(|err| {
                 TypingError::InvalidRegex {
                     reason: WrittenText::from(err.to_string()),
@@ -181,11 +180,12 @@ impl<I: Instruments> ConditionsServicePort for ConditionTypingService<'_, I> {
                 {
                     return Ok(OperandKind::Text);
                 }
-                let column = resolve_col_ref(state.span, col_ref, fields, sides, known_aliases)?;
+                let column =
+                    checks::resolve_col_ref(state.span, col_ref, fields, sides, known_aliases)?;
                 Ok(OperandKind::Column(column.kind))
             }
             WrittenOperand::Parameter(param) => {
-                let param_name: &str = written_parameter_text(param).into();
+                let param_name: &str = ryo_ql_syntax::written_parameter_text(param).into();
                 let declared = state
                     .query
                     .parameters
@@ -256,12 +256,13 @@ fn check_closed_word(
     let (col_ref, word) = match (&filter.left, &filter.right) {
         (WrittenOperand::Column(col_item), WrittenOperand::Text(text_lit))
         | (WrittenOperand::Text(text_lit), WrittenOperand::Column(col_item)) => {
-            let text: &str = written_literal_text(text_lit).into();
+            let text: &str = ryo_ql_syntax::written_literal_text(text_lit).into();
             (col_item, text)
         }
         _ => return Ok(()),
     };
-    let Ok(column) = resolve_col_ref(state.span, col_ref, fields, sides, known_aliases) else {
+    let Ok(column) = checks::resolve_col_ref(state.span, col_ref, fields, sides, known_aliases)
+    else {
         return Ok(());
     };
     let Vocabulary::Closed(block) = column.words else {
@@ -325,7 +326,7 @@ fn is_flag_literal_pair(side: OperandKind, other: &WrittenOperand) -> OperandMat
         && matches!(
             other,
             WrittenOperand::Text(lit) if {
-                let text: &str = written_literal_text(lit).into();
+                let text: &str = ryo_ryoql::ryo_ql_syntax::service::written_literal_text(lit).into();
                 TRUTH_WORDS.contains(&text)
             }
         );

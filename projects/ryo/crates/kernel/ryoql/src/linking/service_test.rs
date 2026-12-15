@@ -1,10 +1,11 @@
 //! Linking names where a refusal is and which module an import reads, calling no parser.
-
 use super::errors::LinkingError;
-use super::service::{located, source_id};
-use crate::ImportDeclaration;
+use super::service;
+use super::service::CallLinks;
 use crate::ryo_ql_syntax::service::sites;
-use crate::{QuerySourceId, QuerySpan, WrittenLiteral, WrittenName};
+use crate::{ImportDeclaration, QuerySourceId, QuerySpan, QueryView, WrittenLiteral, WrittenName};
+use instrumentation::recording::Recorder;
+use std::borrow::Cow;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy)]
@@ -18,7 +19,7 @@ enum Scenario {
 }
 
 /// The id of the module the import reads.
-type Value = std::borrow::Cow<'static, str>;
+type Value = Cow<'static, str>;
 type Failure = LinkingError;
 /// What a row asks of the service.
 type Input = Scenario;
@@ -36,15 +37,15 @@ fn import(module: &str) -> ImportDeclaration {
 }
 
 fn subject(scenario: Input) -> Result<Value, Failure> {
-    let root = QuerySourceId::from(crate::QueryView::from("root"));
+    let root = QuerySourceId::from(QueryView::from("root"));
     match scenario {
         Scenario::NamedModule => {
-            source_id(&root, &import("module")).map(|id| std::borrow::Cow::Owned(id.to_string()))
+            service::source_id(&root, &import("module")).map(|id| Cow::Owned(id.to_string()))
         }
         Scenario::BlankModule => {
-            source_id(&root, &import(" ")).map(|id| std::borrow::Cow::Owned(id.to_string()))
+            service::source_id(&root, &import(" ")).map(|id| Cow::Owned(id.to_string()))
         }
-        Scenario::LocatedRefusal => Err(located(&root, fixture_span(), &[], "refused")),
+        Scenario::LocatedRefusal => Err(service::located(&root, fixture_span(), &[], "refused")),
     }
 }
 
@@ -52,7 +53,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
 fn an_import_reads_the_module_it_names() {
     assert_eq!(
         subject(Scenario::NamedModule).expect("original case succeeds"),
-        std::borrow::Cow::Borrowed("module")
+        Cow::Borrowed("module")
     );
 }
 
@@ -76,9 +77,9 @@ fn a_located_refusal_keeps_its_source_span_and_message() {
 
 #[test]
 fn nested_calls_append_both_sites_and_balance_failed_resolution() {
-    let kit = instrumentation::recording::Recorder::default();
-    let links = super::service::CallLinks::new(&kit);
-    let root = QuerySourceId::from(crate::QueryView::from("root"));
+    let kit = Recorder::default();
+    let links = CallLinks::new(&kit);
+    let root = QuerySourceId::from(QueryView::from("root"));
     let parent = links
         .link_call(&root, &import("parent"), crate::cases::span(15, 20), &[])
         .expect("root import");
@@ -96,7 +97,7 @@ fn nested_calls_append_both_sites_and_balance_failed_resolution() {
     assert_eq!(child.trace[3].span, crate::cases::span(24, 27));
     assert_eq!(child.trace[3].source_id, parent.target);
     assert_eq!(child.trace[3].target_id, child.target);
-    let refusal = located(
+    let refusal = service::located(
         &child.target,
         fixture_span(),
         &child.trace,

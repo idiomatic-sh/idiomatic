@@ -1,31 +1,29 @@
 //! File-step input classification and ordinary input resolution helpers.
-
+use super::interface::ClassificationServicePort;
 use super::types::{
     BaseScanAction, BindAccum, BindStepReach, CatalogFacts, ClassifiedBindings, FilledCandidate,
     NeedState, PreparedAttempt, StepScan, TailTreeSplit, TreeFlags,
 };
-use crate::bind::concepts::binding_merge::service::{
-    effective_cut, engine_supply, relation_index, step_phase,
-};
+use crate::bind::concepts::binding_merge::service as binding_merge;
 use crate::bind::concepts::binding_merge::types::{BindingSlot, EngineSupply, StepPhase};
 use crate::bind::types::{
     BindLanguage, BindRequest, BoundCrossing, BoundKey, InputSource, TreeNeed,
 };
-use crate::load::service::{PlannedEntry, compact_step_call, load_refusal, planned_rule};
+use crate::load::service as load;
+use crate::load::service::PlannedEntry;
 use crate::load::types::{
     CompactCatalog, CompactPlannedRule, Programs, ProgramsPoint, RuleRefusal, Supply,
 };
+use instrumentation::Instruments;
 use ryo_operators::{OperatorCall, RelationInput, StepNumber};
-use ryo_plan::{
-    lower::types::{BindingSlice, RelationSource, RuleEmit, WorkerRule},
-    partition::types::{CrossingBound, NodeDemand, RuleCut, RuleSlice},
-};
-use ryo_relations::{
-    catalog::interface::Catalog,
-    catalog::types::{FactForm, Relation, RowScope, TreeReading},
-    description::types::RelationName,
-};
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::types::{BindingSlice, RelationSource, RuleEmit, WorkerRule};
+use ryo_plan::partition::types::{CrossingBound, NodeDemand, RuleCut, RuleSlice};
+use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::catalog::types::{FactForm, Relation, RowScope, TreeReading};
+use ryo_relations::description::types::RelationName;
 use ryo_symbols::intern::interface::InternServicePort as Intern;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::Count;
 
 /// Stack capacity for inline step-reach classification before falling back to reusable heap buffers.
@@ -81,7 +79,8 @@ struct GateWalk<'a> {
 fn enqueue(walk: &mut GateWalk<'_>, step: StepNumber) {
     let idx = usize::from(step);
     if idx >= walk.planned.step_indices.len()
-        || step_phase(walk.planned, walk.cut, walk.slice, idx.into()) != StepPhase::File
+        || binding_merge::step_phase(walk.planned, walk.cut, walk.slice, idx.into())
+            != StepPhase::File
     {
         return;
     }
@@ -131,7 +130,7 @@ fn traverse(walk: &mut GateWalk<'_>, plan: &CompactCatalog, emit_step: StepNumbe
     }
     while let Some(step) = next_step(walk) {
         if let Some(&pool_idx) = walk.planned.step_indices.get(usize::from(step))
-            && let Some(call) = compact_step_call(plan, pool_idx)
+            && let Some(call) = load::compact_step_call(plan, pool_idx)
         {
             operands(walk, call);
         }
@@ -370,7 +369,7 @@ fn classify_catalog_base(
         name,
         reach,
     } = spec;
-    let index = usize::from(relation_index(input));
+    let index = usize::from(binding_merge::relation_index(input));
     if facts.scope == RowScope::Project {
         return Err(RuleRefusal::ProjectFacts { name: name.clone() });
     }
@@ -389,7 +388,7 @@ fn classify_catalog_base(
         }
         TreeReading::Places | TreeReading::Filled => {}
     }
-    if engine_supply(relation) == EngineSupply::Filesystem {
+    if binding_merge::engine_supply(relation) == EngineSupply::Filesystem {
         if let Some(slot) = inputs.get_mut(index) {
             *slot = InputSource::Filled(relation);
         }
@@ -434,7 +433,7 @@ fn scan_non_catalog_base_step(
     inputs: &mut [InputSource],
     scan: &mut StepScan,
 ) -> Result<BaseScanAction, RuleRefusal> {
-    let input_index = usize::from(relation_index(input));
+    let input_index = usize::from(binding_merge::relation_index(input));
     let Some(plan_rel) = plan.relations.get(input_index) else {
         return Err(RuleRefusal::NoEngineSchema);
     };
@@ -475,13 +474,9 @@ pub(super) struct ClassificationService<C, I, D> {
     /// Assign IDs for split-cut keys.
     dictionaries: D,
 }
-impl<C: Catalog, I: instrumentation::Instruments, D: Intern> ClassificationService<C, I, D> {
+impl<C: Catalog, I: Instruments, D: Intern> ClassificationService<C, I, D> {
     /// Intern every crossing key of a split cut into the lent owner dictionary.
-    fn intern_crossings(
-        &self,
-        cut: &RuleCut,
-        words: &mut ryo_symbols::intern::types::Dictionary,
-    ) -> Box<[BoundCrossing]> {
+    fn intern_crossings(&self, cut: &RuleCut, words: &mut Dictionary) -> Box<[BoundCrossing]> {
         match cut {
             RuleCut::FileLocal | RuleCut::ProjectOnly => Box::new([]),
             RuleCut::Split(split) => split
@@ -531,9 +526,7 @@ impl<C: Catalog, I: instrumentation::Instruments, D: Intern> ClassificationServi
         accum: &mut BindAccum<'_>,
     ) -> Result<StepScan, RuleRefusal> {
         let RuleEmit::Written(emit_info) = &planned.emit else {
-            return Err(RuleRefusal::Plan(
-                ryo_plan::lower::errors::PlanError::MissingEmit,
-            ));
+            return Err(RuleRefusal::Plan(PlanError::MissingEmit));
         };
         let reach_map = classify_step_reach_into(
             plan,
@@ -547,10 +540,12 @@ impl<C: Catalog, I: instrumentation::Instruments, D: Intern> ClassificationServi
         let inputs = &mut accum.inputs;
         let mut scan = new_step_scan();
         for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
-            if step_phase(planned, cut, worker.slice, Count::from(step_index)) != StepPhase::File {
+            if binding_merge::step_phase(planned, cut, worker.slice, Count::from(step_index))
+                != StepPhase::File
+            {
                 continue;
             }
-            let Some(call) = compact_step_call(plan, pool_idx) else {
+            let Some(call) = load::compact_step_call(plan, pool_idx) else {
                 continue;
             };
             let reach = reach_map.get(Count::from(step_index));
@@ -565,7 +560,7 @@ impl<C: Catalog, I: instrumentation::Instruments, D: Intern> ClassificationServi
                     if let BaseScanAction::NeedsCatalog(relation) =
                         scan_non_catalog_base_step(plan, worker, *input, inputs, &mut scan)?
                     {
-                        let input_index = usize::from(relation_index(*input));
+                        let input_index = usize::from(binding_merge::relation_index(*input));
                         let Some(plan_rel) = plan.relations.get(input_index) else {
                             return Err(RuleRefusal::NoEngineSchema);
                         };
@@ -636,16 +631,16 @@ impl<C: Catalog, I: instrumentation::Instruments, D: Intern> ClassificationServi
         programs: &'a Programs,
         worker: &WorkerRule,
         language: BindLanguage<'_>,
-        words: &mut ryo_symbols::intern::types::Dictionary,
+        words: &mut Dictionary,
         accum: &mut BindAccum<'a>,
     ) -> Result<PreparedAttempt, RuleRefusal> {
-        if let Some(refusal) = load_refusal(programs, worker.rule) {
+        if let Some(refusal) = load::load_refusal(programs, worker.rule) {
             return Err(refusal.clone());
         }
         let Some(PlannedEntry {
             plan,
             rule: planned,
-        }) = planned_rule(programs, worker.rule)
+        }) = load::planned_rule(programs, worker.rule)
         else {
             return Err(RuleRefusal::NoEngineSchema);
         };
@@ -656,15 +651,13 @@ impl<C: Catalog, I: instrumentation::Instruments, D: Intern> ClassificationServi
                 .resize(plan.relations.len(), InputSource::Absent);
         }
         let RuleEmit::Written(emit_info) = &planned.emit else {
-            return Err(RuleRefusal::Plan(
-                ryo_plan::lower::errors::PlanError::MissingEmit,
-            ));
+            return Err(RuleRefusal::Plan(PlanError::MissingEmit));
         };
         if worker.slice == BindingSlice::FileSlice && !matches!(planned.slice, RuleSlice::Sliced(_))
         {
             return Err(RuleRefusal::NoEngineSchema);
         }
-        let cut = effective_cut(planned, worker.slice);
+        let cut = binding_merge::effective_cut(planned, worker.slice);
         let scan = self.scan_binding_steps(plan, planned, worker, &cut, language, accum)?;
         let tree = collect_tree_flags(scan.all_tree);
         let tail_tree_split = if scan.all_tree == scan.gate_tree {
@@ -728,14 +721,14 @@ impl<C: Catalog, I: instrumentation::Instruments, D: Intern> ClassificationServi
         }
     }
 }
-impl<C: Catalog + Send + Sync, I: instrumentation::Instruments, D: Intern>
-    super::interface::ClassificationServicePort for ClassificationService<C, I, D>
+impl<C: Catalog + Send + Sync, I: Instruments, D: Intern> ClassificationServicePort
+    for ClassificationService<C, I, D>
 {
     fn classify_bindings<'a>(
         &self,
         programs: &'a Programs,
         request: &BindRequest<'_>,
-        words: &mut ryo_symbols::intern::types::Dictionary,
+        words: &mut Dictionary,
     ) -> ClassifiedBindings<'a> {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::classify_bindings)).into(),

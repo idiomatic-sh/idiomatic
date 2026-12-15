@@ -1,32 +1,35 @@
 //! Reproduce build 139's admitted source documents and independent success or refusal.
-use crate::fixtures::{documents, fixtures, text};
+use crate::fixtures;
+use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_operators::{OperatorCatalog as _, operator_catalog::service::OperatorCatalogService};
+use ryo_operators::operator_catalog::service::OperatorCatalogService;
+use ryo_operators::{OperatorCatalog as _, OperatorItems};
 use ryo_relations::CatalogService;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::Syntax as _;
-use ryo_ryoql::parse::interface::ParseServicePort as _;
-use ryo_ryoql::ryo_ql_syntax::service::modules;
-use ryo_ryoql::{
-    Check as _, CheckEnv, CheckService, CheckedQuery, QueryRequest, QuerySummary, RyoQlSyntaxEnv,
-    RyoQlSyntaxService,
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
 };
-use std::hint::black_box;
+use ryo_ryoql::parse::interface::ParseServicePort as _;
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
+use ryo_ryoql::{
+    Check as _, CheckEnv, CheckError, CheckService, CheckedQuery, ConditionSitesService,
+    ObservationInputsService, ProgramIdentityService, ProgramLineService, ProgramTextService,
+    QueryRequest, QuerySourceId, QuerySummary, QuerySyntaxService, QueryTokensService,
+    RyoQlSyntaxEnv, RyoQlSyntaxService, Syntax as _, ValidationService,
+};
+use std::hint;
 use std::marker::PhantomData;
 
 /// Concrete service types selected for this measured workload.
 pub(crate) struct Environment<I>(PhantomData<I>);
 impl<I: Instruments> RyoQlSyntaxEnv for Environment<I> {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
+            QueryTokensService<Self::Instruments>,
             Self::Instruments,
         >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
     type Instruments = I;
@@ -36,10 +39,9 @@ impl<I: Instruments> CheckEnv for Environment<I> {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<I>;
     type Instruments = I;
-    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
-    type Validation =
-        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
+    type Conditions = ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ObservationInputsService<Self::Instruments>;
+    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
 }
 /// Construct the real checker over the supplied recorder.
 pub(crate) fn checker<I>(kit: I) -> CheckService<Environment<I>>
@@ -49,12 +51,12 @@ where
     CheckService::new(
         RyoQlSyntaxService::new(grammar(kit.clone()), kit.clone()),
         CatalogService,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
-        ryo_ryoql::ConditionSitesService::new(kit.clone()),
-        ryo_ryoql::ObservationInputsService::new(kit.clone()),
-        ryo_ryoql::ValidationService::new(
+        OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
+        ConditionSitesService::new(kit.clone()),
+        ObservationInputsService::new(kit.clone()),
+        ValidationService::new(
             CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
+            OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
             kit.clone(),
         ),
         kit,
@@ -62,7 +64,7 @@ where
 }
 /// Render first-use order with the same names used in the original observations.
 fn summary_rows(
-    id: &ryo_ryoql::QuerySourceId,
+    id: &QuerySourceId,
     summary: &QuerySummary,
     operators: &OperatorCatalogService<Off>,
 ) -> [String; 2] {
@@ -108,18 +110,18 @@ impl<I: Instruments> ReplayCase<I> for CheckReplay<I> {
     const OPERATION: OperationId = OperationId::new("ryoql.check");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
-    type Output<'a> = Vec<Result<Answer, ryo_ryoql::CheckError>>;
+    type Output<'a> = Vec<Result<Answer, CheckError>>;
     fn prepare(
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let requests = documents(capture)?;
+        let requests = fixtures::documents(capture)?;
         if u64::try_from(requests.len()).ok() != Some(capture.operation_count(Self::OPERATION)?) {
             return Err(ReplayError::new("input root count differs from capture"));
         }
         // The archive ends with a separate parser rejection. Validate it before
         // timing, then give the checker only its own independently captured rows.
-        let mut rows = text(capture, "expected.capture")?.lines();
+        let mut rows = fixtures::text(capture, "expected.capture")?.lines();
         // The frozen client embeds the rejection input, separate from the timed queries.
         let truncated = include_str!("../archive/sources/admission.rs.in")
             .split_once(r#".read(QueryView(""#)
@@ -158,7 +160,7 @@ impl<I: Instruments> ReplayCase<I> for CheckReplay<I> {
         Self::Prepared: 'a,
     {
         let mut result = Vec::new();
-        let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
+        let operators = OperatorCatalogService::new(OperatorItems::all(), Off);
         for answer in actual {
             match answer {
                 Ok(answer) => {
@@ -242,13 +244,13 @@ where
     Ok(Preparation {
         prepared: Input {
             checker: checker(kit),
-            requests: documents(capture)?,
+            requests: fixtures::documents(capture)?,
         },
         expected,
     })
 }
 /// Measure the public checker, leaving projections of the returned trees outside the interval.
-pub(crate) fn checked<I>(state: &mut Input<I>) -> Vec<Result<CheckedQuery, ryo_ryoql::CheckError>>
+pub(crate) fn checked<I>(state: &mut Input<I>) -> Vec<Result<CheckedQuery, CheckError>>
 where
     I: Instruments,
 {
@@ -260,7 +262,7 @@ where
 /// Verify every restored document, recording an unexpected refusal in the same logical requirement.
 pub(crate) fn compare(
     expected: &[String],
-    actual: Vec<Result<CheckedQuery, ryo_ryoql::CheckError>>,
+    actual: Vec<Result<CheckedQuery, CheckError>>,
     checks: &mut OracleChecks,
     name: &str,
     project: impl Fn(&CheckedQuery, &mut Vec<String>),
@@ -294,8 +296,8 @@ pub(crate) fn matches_rows(
 }
 
 /// Measure the public check operation per original input.
-pub(crate) fn check(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
-    let docs = fixtures()?;
+pub(crate) fn check(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
+    let docs = fixtures::fixtures()?;
     let checker = checker(Off);
     bencher
         .with_inputs(|| {
@@ -307,22 +309,22 @@ pub(crate) fn check(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), Re
         })
         .bench_local_values(|batch| {
             for doc in batch {
-                let _answer = black_box(checker.check(black_box(doc)));
+                let _answer = hint::black_box(checker.check(hint::black_box(doc)));
             }
         });
     Ok(())
 }
 
 /// Measure the public check parsed operation per original input.
-pub(crate) fn check_parsed(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
-    let docs = fixtures()?;
+pub(crate) fn check_parsed(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
+    let docs = fixtures::fixtures()?;
     let checker = checker(Off);
     let parser = ryo_ryoql::factory::new(syntax(), Off);
     let parsed = docs
         .iter()
         .map(|doc| {
             parser
-                .modules(modules(&doc.text))
+                .modules(ryo_ql_syntax::modules(&doc.text))
                 .map_err(|error| ReplayError::new(error.to_string()))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -336,39 +338,43 @@ pub(crate) fn check_parsed(bencher: divan::Bencher<'_, '_>, size: u16) -> Result
         })
         .bench_local_values(|batch| {
             for (doc, modules) in batch.into_iter().zip(parsed.iter().cycle()) {
-                let _answer = black_box(checker.check_parsed(black_box(doc), black_box(modules)));
+                let _answer = hint::black_box(
+                    checker.check_parsed(hint::black_box(doc), hint::black_box(modules)),
+                );
             }
         });
     Ok(())
 }
 
 /// Measure the public check locate operation per original input.
-pub(crate) fn check_locate(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
+pub(crate) fn check_locate(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let checker = checker(Off);
-    let docs = fixtures()?
+    let docs = fixtures::fixtures()?
         .into_iter()
         .map(|doc| checker.check(doc))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| ReplayError::new(error.to_string()))?;
     bencher.bench_local(|| {
         for doc in docs.iter().cycle().take(usize::from(size)) {
-            let _observed = black_box(checker.locate(black_box(doc), black_box("comment".into())));
+            let _observed = hint::black_box(
+                checker.locate(hint::black_box(doc), hint::black_box("comment".into())),
+            );
         }
     });
     Ok(())
 }
 
 /// Measure the public check summary operation per original input.
-pub(crate) fn check_summary(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
+pub(crate) fn check_summary(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let checker = checker(Off);
-    let docs = fixtures()?
+    let docs = fixtures::fixtures()?
         .into_iter()
         .map(|doc| checker.check(doc))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| ReplayError::new(error.to_string()))?;
     bencher.bench_local(|| {
         for doc in docs.iter().cycle().take(usize::from(size)) {
-            let _observed = black_box(checker.summary(black_box(doc)));
+            let _observed = hint::black_box(checker.summary(hint::black_box(doc)));
         }
     });
     Ok(())
@@ -384,31 +390,31 @@ pub(crate) fn syntax() -> RyoQlSyntaxService<Environment<Off>> {
 /// Checked primary query and checker with an isolated summary clock.
 pub(crate) struct SummaryInput {
     /// The checker selected at composition.
-    checker: CheckService<Environment<ryo_replay::ComponentKit>>,
+    checker: CheckService<Environment<ComponentKit>>,
     /// Linked before measuring first-use collection.
     query: CheckedQuery,
 }
 
 /// Price relation and operator first-use collection on an already linked document.
 pub(crate) struct SummaryReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for SummaryReplay {
+impl ReplayCase<RecordingKit> for SummaryReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.summary");
     type Prepared = SummaryInput;
-    type Output<'a> = (&'a ryo_ryoql::QuerySourceId, QuerySummary);
+    type Output<'a> = (&'a QuerySourceId, QuerySummary);
     type Expected = [String; 2];
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let checker = checker(kit.at_point("ryoql.check.summary"));
-        let request = documents(capture)?
+        let request = fixtures::documents(capture)?
             .into_iter()
             .next()
             .ok_or_else(|| ReplayError::new("missing primary query"))?;
         let query = checker
             .check(request)
             .map_err(|error| ReplayError::new(error.to_string()))?;
-        let original = text(capture, "expected.capture")?;
+        let original = fixtures::text(capture, "expected.capture")?;
         let first = |prefix: &str| {
             original
                 .lines()
@@ -431,7 +437,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for SummaryReplay {
         let rows = summary_rows(
             actual.0,
             &actual.1,
-            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            &OperatorCatalogService::new(OperatorItems::all(), Off),
         );
         for ((label, wanted), found) in ["relation-summary", "operator-summary"]
             .into_iter()
@@ -451,9 +457,9 @@ impl ReplayCase<ryo_replay::RecordingKit> for SummaryReplay {
 /// Prepare a single linked request with the independently captured rows for its source.
 pub(crate) fn primary(
     capture: &Capture,
-    kit: ryo_replay::ComponentKit,
+    kit: ComponentKit,
     label: &str,
-) -> Result<Preparation<Input<ryo_replay::ComponentKit>, Vec<String>>, ReplayError> {
+) -> Result<Preparation<Input<ComponentKit>, Vec<String>>, ReplayError> {
     let mut data = restore(capture, kit, label)?;
     data.prepared.requests.truncate(1);
     let request = data
@@ -473,14 +479,14 @@ pub(crate) fn primary(
 /// Prepare exactly one fragment invocation with recorded answers for the selected phase.
 pub(crate) fn invocation(
     capture: &Capture,
-    kit: ryo_replay::ComponentKit,
+    kit: ComponentKit,
     label: &str,
-) -> Result<Preparation<Input<ryo_replay::ComponentKit>, Vec<String>>, ReplayError> {
+) -> Result<Preparation<Input<ComponentKit>, Vec<String>>, ReplayError> {
     let expected = phase_rows(capture, label)?;
     Ok(Preparation {
         prepared: Input {
             checker: checker(kit),
-            requests: vec![crate::fixtures::invocation(capture)?],
+            requests: vec![fixtures::invocation(capture)?],
         },
         expected,
     })
@@ -488,7 +494,7 @@ pub(crate) fn invocation(
 
 /// Read nonempty phase observations from the original capture.
 fn phase_rows(capture: &Capture, label: &str) -> Result<Vec<String>, ReplayError> {
-    let expected = text(capture, "front.capture")?
+    let expected = fixtures::text(capture, "front.capture")?
         .lines()
         .filter(|line| line.split_once('\t').is_some_and(|(name, _)| name == label))
         .map(str::to_owned)
@@ -506,16 +512,13 @@ pub(crate) fn grammar<I>(kit: I) -> <Environment<I> as RyoQlSyntaxEnv>::Document
 where
     I: Instruments,
 {
-    ryo_ryoql::ProgramTextService::new(
-        ryo_ryoql::ProgramLineService::new(
-            ryo_ryoql::QuerySyntaxService::new(
-                ryo_ryoql::QueryTokensService::new(kit.clone()),
-                kit.clone(),
-            ),
-            ryo_ryoql::QueryTokensService::new(kit.clone()),
+    ProgramTextService::new(
+        ProgramLineService::new(
+            QuerySyntaxService::new(QueryTokensService::new(kit.clone()), kit.clone()),
+            QueryTokensService::new(kit.clone()),
             kit.clone(),
         ),
-        ryo_ryoql::ProgramIdentityService::new(kit.clone()),
+        ProgramIdentityService::new(kit.clone()),
         kit,
     )
 }

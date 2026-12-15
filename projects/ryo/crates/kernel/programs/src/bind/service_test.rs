@@ -1,33 +1,38 @@
 //! Unit tests for owner-side program binding, selectors, determinism, and kind-word forwarding.
-
 use super::interface::BindServicePort;
-use super::service::{bindings, bound_programs, crossings, cut, emit, input, node, plan, reads};
+use super::service;
+use super::service::{bindings, crossings, cut, emit, input, node};
 use super::types::{
     BindEntry, BindLanguage, BindRequest, BoundCrossing, BoundEmit, BoundKey, BoundRule,
     FilledRead, InputSource, RuleReads, TreeNeed,
 };
 use crate::cases::{
-    MockLower, MockPrepare, TestEnv, base, catalog_rel, local_rule, lock, ordinary_worker,
-    plan_rel, sample_language,
+    MissingBinding, MockLower, MockPrepare, TestEnv, base, catalog_rel, local_rule, plan_rel,
 };
-use crate::lower_fixture::{bind_with, build_programs};
+use crate::load::interface::LoadServicePort as _;
+use crate::load::types::{LoadRequest, PackSource, Programs, RuleSource};
 use crate::selection::interface::SelectionServicePort as _;
+use crate::selection::types::{BindParts, LoadParts};
+use crate::{cases, lower_fixture};
 use instrumentation::Off;
 use ryo_operators::{
-    ColumnSet, HostedNumber, LogicalProgram, OperatorFault, PlanNodeId, Prepare, PreparedProgram,
-    RelationInput, RuleOrdinal, StepNumber,
+    ColumnSet, CompareService, FunctionItems, HostedNumber, KernelsService, LogicalProgram,
+    OperatorCatalogService, OperatorFault, OperatorItems, PlanNodeId, Prepare, PrepareService,
+    PreparedProgram, RelationInput, RuleOrdinal, StepNumber,
 };
-use ryo_plan::{
-    lower::types::{BindingNumber, RelationSource},
-    partition::types::RuleCut,
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, RelationSource, RuleRole, StepNodes, WorkerRule,
 };
-use ryo_relations::{CatalogService, catalog::types::Relation, description::types::RelationName};
+use ryo_plan::partition::types::RuleCut;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::RelationName;
+use ryo_relations::{CatalogService, TermsService};
+use ryo_ryoql::{QueryText, RuleText, RyoQlSyntaxService};
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
-use ryo_table::table::{
-    schema::ColumnNumber,
-    types::{CellWord, Count},
-};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellWord, Count};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -40,9 +45,9 @@ impl Prepare for KindWordsPrepare {
         &self,
         _p: &LogicalProgram<'_>,
         kind_words: &[CellWord],
-        _dict: &mut ryo_symbols::intern::types::Dictionary,
+        _dict: &mut Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
-        lock(&self.0).push(
+        cases::lock(&self.0).push(
             kind_words
                 .iter()
                 .map(|w| Count::from(usize::try_from(u64::from(*w)).unwrap_or(usize::MAX)))
@@ -88,14 +93,14 @@ fn bound_programs_constructor_exposes_all_selectors() {
             crossings: vec![crossing.clone()].into_boxed_slice(),
         }),
     };
-    let constructed = bound_programs(
+    let constructed = service::bound_programs(
         PreparedProgram::default(),
-        ryo_plan::lower::types::StepNodes::from(BTreeMap::from([(b0, vec![node0])])),
+        StepNodes::from(BTreeMap::from([(b0, vec![node0])])),
         vec![InputSource::Filled(Relation::Function)],
         vec![entry],
     );
     assert_eq!(bindings(&constructed, ord0), &[b0]);
-    assert!(ryo_operators::prepare::service::refused(plan(&constructed)).is_empty());
+    assert!(ryo_operators::prepare::service::refused(service::plan(&constructed)).is_empty());
     assert!(matches!(cut(&constructed, b0), RuleCut::FileLocal));
     assert_eq!(emit(&constructed, b0), &bound_emit);
     assert_eq!(node(&constructed, b0, StepNumber::from(0_usize)), node0);
@@ -104,7 +109,7 @@ fn bound_programs_constructor_exposes_all_selectors() {
         InputSource::Filled(Relation::Function)
     );
     assert_eq!(crossings(&constructed, b0), &[crossing]);
-    let Ok(rule_reads) = reads(&constructed, b0) else {
+    let Ok(rule_reads) = service::reads(&constructed, b0) else {
         panic!("expected accepted reads");
     };
     assert_eq!(rule_reads.filled.len(), 1);
@@ -114,7 +119,7 @@ fn bound_programs_constructor_exposes_all_selectors() {
 #[test]
 fn public_compiled_independent_rules_keep_exact_per_rule_source_declarations() {
     let [ord0, ord1] = [0_u32, 1].map(RuleOrdinal::from);
-    let loaded = build_programs(
+    let loaded = lower_fixture::build_programs(
         vec![
             plan_rel("alpha-decl", RelationSource::Declared),
             plan_rel("beta-decl", RelationSource::Declared),
@@ -130,16 +135,19 @@ fn public_compiled_independent_rules_keep_exact_per_rule_source_declarations() {
         ],
     );
     let [b0, b1] = [0_usize, 1].map(|i| BindingNumber(Count::from(i)));
-    let lang = sample_language();
-    let workers = [ordinary_worker(ord0, b0), ordinary_worker(ord1, b1)];
-    let bound = bind_with(
+    let lang = cases::sample_language();
+    let workers = [
+        cases::ordinary_worker(ord0, b0),
+        cases::ordinary_worker(ord1, b1),
+    ];
+    let bound = lower_fixture::bind_with(
         &loaded,
         BindLanguage::Claimed(&lang),
         &workers,
         MockPrepare::default(),
     );
-    let r0 = reads(&bound, b0).unwrap_or_else(|err| panic!("b0 must succeed: {err}"));
-    let r1 = reads(&bound, b1).unwrap_or_else(|err| panic!("b1 must succeed: {err}"));
+    let r0 = service::reads(&bound, b0).unwrap_or_else(|err| panic!("b0 must succeed: {err}"));
+    let r1 = service::reads(&bound, b1).unwrap_or_else(|err| panic!("b1 must succeed: {err}"));
     assert_eq!(
         r0.declared.as_ref(),
         &[RelationName::from("alpha-decl".to_owned())]
@@ -170,16 +178,16 @@ fn public_compiled_independent_rules_keep_exact_per_rule_source_declarations() {
 #[test]
 fn two_binds_give_equal_reads() {
     let ord = RuleOrdinal::from(0_u32);
-    let loaded = build_programs(
+    let loaded = lower_fixture::build_programs(
         vec![
             catalog_rel(Relation::Function),
             plan_rel("alpha-decl", RelationSource::Declared),
         ],
         vec![local_rule(ord, vec![base(0), base(1)], 0)],
     );
-    let binder = crate::factory::new(crate::selection::types::BindParts {
-        lower: MockLower::empty(crate::lower_fixture::real_lower()),
-        prepare: crate::lower_fixture::scripted_prepare(
+    let binder = crate::factory::new(BindParts {
+        lower: MockLower::empty(lower_fixture::real_lower()),
+        prepare: lower_fixture::scripted_prepare(
             MockPrepare::default(),
             ryo_symbols::factory::new(Off),
         ),
@@ -189,8 +197,8 @@ fn two_binds_give_equal_reads() {
     })
     .binder();
     let b0 = BindingNumber(Count::from(0_usize));
-    let lang = sample_language();
-    let workers = [ordinary_worker(ord, b0)];
+    let lang = cases::sample_language();
+    let workers = [cases::ordinary_worker(ord, b0)];
     let req = BindRequest {
         language: BindLanguage::Claimed(&lang),
         bindings: &workers,
@@ -200,8 +208,9 @@ fn two_binds_give_equal_reads() {
     let mut w2 = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let first = binder.bind(&loaded, req, &mut w1);
     let second = binder.bind(&loaded, req, &mut w2);
-    let r1 = reads(&first, b0).unwrap_or_else(|err| panic!("first bind succeeds: {err}"));
-    let r2 = reads(&second, b0).unwrap_or_else(|err| panic!("second bind succeeds: {err}"));
+    let r1 = service::reads(&first, b0).unwrap_or_else(|err| panic!("first bind succeeds: {err}"));
+    let r2 =
+        service::reads(&second, b0).unwrap_or_else(|err| panic!("second bind succeeds: {err}"));
     assert_eq!(r1.declared, r2.declared);
     assert_eq!(r1.tree, r2.tree);
     assert_eq!(r1.hosted, r2.hosted);
@@ -211,20 +220,20 @@ fn two_binds_give_equal_reads() {
         input(&first, RelationInput::from(0_u32)),
         input(&second, RelationInput::from(0_u32))
     );
-    let _p1 = plan(&first);
-    let _p2 = plan(&second);
+    let _p1 = service::plan(&first);
+    let _p2 = service::plan(&second);
 }
 
 #[test]
 fn bind_passes_kind_words_only_for_claimed_language() {
     let ord = RuleOrdinal::from(0_u32);
-    let loaded = build_programs(
+    let loaded = lower_fixture::build_programs(
         vec![catalog_rel(Relation::Function)],
         vec![local_rule(ord, vec![base(0)], 0)],
     );
     let prepare = KindWordsPrepare::default();
-    let binder = crate::factory::new(crate::selection::types::BindParts {
-        lower: MockLower::empty(crate::lower_fixture::real_lower()),
+    let binder = crate::factory::new(BindParts {
+        lower: MockLower::empty(lower_fixture::real_lower()),
         prepare: prepare.clone(),
         catalog: CatalogService,
         dictionaries: ryo_symbols::factory::new(Off),
@@ -232,8 +241,8 @@ fn bind_passes_kind_words_only_for_claimed_language() {
     })
     .binder();
     let b0 = BindingNumber(Count::from(0_usize));
-    let lang = sample_language();
-    let workers = [ordinary_worker(ord, b0)];
+    let lang = cases::sample_language();
+    let workers = [cases::ordinary_worker(ord, b0)];
     let kind_words = [CellWord::from(10_u64), CellWord::from(20_u64)];
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let _claimed = binder.bind(
@@ -254,7 +263,7 @@ fn bind_passes_kind_words_only_for_claimed_language() {
         },
         &mut words,
     );
-    let seen = lock(&prepare.0).clone();
+    let seen = cases::lock(&prepare.0).clone();
     assert_eq!(
         seen[0].as_slice(),
         &[Count::from(10_usize), Count::from(20_usize)]
@@ -271,16 +280,13 @@ impl Prepare for CountingPrepare {
         &self,
         program: &LogicalProgram<'_>,
         kind_words: &[CellWord],
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        symbols: &mut Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
-        *lock(&self.0) += 1_usize;
-        ryo_operators::PrepareService::new(
-            ryo_operators::KernelsService::new(
-                &ryo_operators::OperatorCatalogService::new(
-                    ryo_operators::OperatorItems::all(),
-                    Off,
-                ),
-                ryo_operators::CompareService::new(ryo_operators::FunctionItems::all(), Off),
+        *cases::lock(&self.0) += 1_usize;
+        PrepareService::new(
+            KernelsService::new(
+                &OperatorCatalogService::new(OperatorItems::all(), Off),
+                CompareService::new(FunctionItems::all(), Off),
                 ryo_symbols::factory::new(Off),
                 Off,
             ),
@@ -291,27 +297,17 @@ impl Prepare for CountingPrepare {
     }
 }
 
-fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
-    use crate::load::interface::LoadServicePort as _;
-
-    use crate::load::types::{LoadRequest, PackSource, RuleSource};
-    use ryo_plan::lower::types::RuleRole;
-    use ryo_relations::TermsService;
-    use ryo_ryoql::{QueryText, RuleText, RyoQlSyntaxService, query_module_catalog_try_new};
-
-    let load_svc = crate::factory::new(crate::selection::types::LoadParts {
+fn load_programs_with_sliced_rule() -> Programs {
+    let load_svc = crate::factory::new(LoadParts {
         parse: ryo_ryoql::factory::new(
-            RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+            RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off),
             Off,
         ),
-        lower: crate::lower_fixture::real_lower(),
-        prepare: ryo_operators::PrepareService::new(
-            ryo_operators::KernelsService::new(
-                &ryo_operators::OperatorCatalogService::new(
-                    ryo_operators::OperatorItems::all(),
-                    Off,
-                ),
-                ryo_operators::CompareService::new(ryo_operators::FunctionItems::all(), Off),
+        lower: lower_fixture::real_lower(),
+        prepare: PrepareService::new(
+            KernelsService::new(
+                &OperatorCatalogService::new(OperatorItems::all(), Off),
+                CompareService::new(FunctionItems::all(), Off),
                 ryo_symbols::factory::new(Off),
                 Off,
             ),
@@ -324,9 +320,10 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
         instruments: Off,
     })
     .loader();
-    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty module catalog");
-    let id0 = crate::cases::rule_id("r_local");
-    let id1 = crate::cases::rule_id("r_sliced");
+    let catalog =
+        ryo_ryoql::query_module_catalog_try_new(Vec::new()).expect("empty module catalog");
+    let id0 = cases::rule_id("r_local");
+    let id1 = cases::rule_id("r_sliced");
     let text0 = RuleText::Written(QueryText::from(
         "let f = select file, span from \"function\";\nemit f subject \"file\" key(\"span\");"
             .to_owned(),
@@ -386,27 +383,25 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
 
 #[test]
 fn file_slice_bindings_share_one_prepared_program_across_sibling_groups() {
-    use ryo_plan::lower::types::{BindingSlice, WorkerRule};
-
     let programs = load_programs_with_sliced_rule();
     let ord0 = RuleOrdinal::from(0_u32);
     let ord1 = RuleOrdinal::from(1_u32);
     let b0 = BindingNumber(Count::from(0_usize));
     let b1 = BindingNumber(Count::from(1_usize));
     let prepare = CountingPrepare::default();
-    let binder = crate::factory::new(crate::selection::types::BindParts {
-        lower: crate::lower_fixture::real_lower(),
+    let binder = crate::factory::new(BindParts {
+        lower: lower_fixture::real_lower(),
         prepare: prepare.clone(),
         catalog: CatalogService,
         dictionaries: ryo_symbols::factory::new(Off),
         instruments: Off,
     })
     .binder();
-    let lang = sample_language();
+    let lang = cases::sample_language();
 
     // Group 1 binds both ordinary rule0 and FileSlice rule1.
     let group1_workers = [
-        ordinary_worker(ord0, b0),
+        cases::ordinary_worker(ord0, b0),
         WorkerRule {
             rule: ord1,
             given: Vec::new(),
@@ -454,21 +449,22 @@ fn file_slice_bindings_share_one_prepared_program_across_sibling_groups() {
         &mut w3,
     );
 
-    let _r1 = reads(&bound1, b1)
+    let _r1 = service::reads(&bound1, b1)
         .unwrap_or_else(|err| panic!("FileSlice rule1 must be accepted in claimed group: {err}"));
-    let _r2 = reads(&bound2, b0)
+    let _r2 = service::reads(&bound2, b0)
         .unwrap_or_else(|err| panic!("FileSlice rule1 must be accepted in unclaimed group: {err}"));
     assert_eq!(
-        *lock(&prepare.0),
+        *cases::lock(&prepare.0),
         1_usize,
         "FileSlice shared plan must be prepared exactly once across all sibling groups"
     );
     assert!(
-        std::ptr::eq(plan(&bound1), plan(&bound2)) && std::ptr::eq(plan(&bound1), plan(&bound3)),
+        std::ptr::eq(service::plan(&bound1), service::plan(&bound2))
+            && std::ptr::eq(service::plan(&bound1), service::plan(&bound3)),
         "all sibling language groups must Arc-share the exact same FileSlice PreparedProgram"
     );
     assert_eq!(
-        ryo_operators::prepare::service::scope(plan(&bound2), emit(&bound2, b0).node),
+        ryo_operators::prepare::service::scope(service::plan(&bound2), emit(&bound2, b0).node),
         ryo_operators::StepScope::PerFile,
         "FileSlice binding must preserve PerFile step lifetime on sliced project steps"
     );
@@ -488,7 +484,7 @@ fn file_slice_bindings_share_one_prepared_program_across_sibling_groups() {
         &mut w4,
     );
     assert_eq!(
-        *lock(&prepare.0),
+        *cases::lock(&prepare.0),
         2_usize,
         "dropping all BoundPrograms must release the weak cache entry"
     );
@@ -501,8 +497,8 @@ fn a_missing_rule_is_retained_by_binding_number() {
         super::concepts::classification::factory::new(CatalogService, dictionaries.clone(), Off);
     let merge = super::concepts::binding_merge::factory::new(Off);
     check(&super::factory::new(
-        crate::lower_fixture::real_lower(),
-        crate::lower_fixture::scripted_prepare(MockPrepare::default(), dictionaries.clone()),
+        lower_fixture::real_lower(),
+        lower_fixture::scripted_prepare(MockPrepare::default(), dictionaries.clone()),
         classification,
         merge,
         dictionaries,
@@ -510,9 +506,9 @@ fn a_missing_rule_is_retained_by_binding_number() {
     ));
 }
 fn check(service: &impl BindServicePort) {
-    let programs = build_programs(Vec::new(), Vec::new());
+    let programs = lower_fixture::build_programs(Vec::new(), Vec::new());
     let binding = BindingNumber(5.into());
-    let workers = [ordinary_worker(RuleOrdinal::from(73_u32), binding)];
+    let workers = [cases::ordinary_worker(RuleOrdinal::from(73_u32), binding)];
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let request = BindRequest {
         language: BindLanguage::Unclaimed,
@@ -520,6 +516,6 @@ fn check(service: &impl BindServicePort) {
         kind_words: &[],
     };
 
-    let expected = crate::cases::MissingBinding(binding);
+    let expected = MissingBinding(binding);
     assert_eq!(service.bind(&programs, request, &mut words), expected);
 }

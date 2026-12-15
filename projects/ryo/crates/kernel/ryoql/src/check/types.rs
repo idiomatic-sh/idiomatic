@@ -1,8 +1,14 @@
 //! Front-check requests, checked programs, observation inputs and refusals.
+pub use crate::query_tokens::types::{ObservationName, RefusalMessage};
+
 use crate::parse::types::ParsedModules;
 use crate::program::types::WrittenProgram;
 use crate::query_tokens::types::Attribution;
 use crate::ryo_ql_syntax::types::{ParameterType, QuerySourceId, QuerySpan, RyoQlQuery};
+use ryo_operators::{OperatorName, ParameterName, StepScope};
+use ryo_relations::description::types::{HostedRelation, RelationName};
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
+
 /// Checked Query.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CheckedQuery {
@@ -19,7 +25,7 @@ pub struct CheckedQuery {
     /// Observations.
     pub observations: Vec<BoundObservationInput>,
     /// Hosted.
-    pub hosted: Vec<ryo_relations::description::types::HostedRelation>,
+    pub hosted: Vec<HostedRelation>,
     /// Named.
     pub named: Vec<NamedRelationSchema>,
 }
@@ -29,7 +35,7 @@ pub struct QueryRequest {
     /// Text.
     pub text: RyoQlQuery,
     /// Hosted.
-    pub hosted: Vec<ryo_relations::description::types::HostedRelation>,
+    pub hosted: Vec<HostedRelation>,
     /// Observations.
     pub observations: Vec<BoundObservationInput>,
     /// Named.
@@ -39,17 +45,17 @@ pub struct QueryRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedRelationSchema {
     /// Name.
-    pub name: ryo_relations::description::types::RelationName,
+    pub name: RelationName,
     /// Columns.
-    pub columns: Vec<ryo_table::table::types::ShapeColumn>,
+    pub columns: Vec<ShapeColumn>,
 }
 /// Query Summary.
 #[derive(Debug)]
 pub struct QuerySummary {
     /// Relations.
-    pub relations: Vec<ryo_relations::description::types::RelationName>,
+    pub relations: Vec<RelationName>,
     /// Operators.
-    pub operators: Vec<ryo_operators::OperatorName>,
+    pub operators: Vec<OperatorName>,
 }
 /// Bound Observation Input.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -59,21 +65,21 @@ pub struct BoundObservationInput {
     /// Columns.
     pub columns: Vec<ObservationColumn>,
     /// Scope.
-    pub scope: ryo_operators::StepScope,
+    pub scope: StepScope,
 }
 /// Observation Column.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ObservationColumn {
     /// Name.
-    pub name: ryo_table::table::types::ColumnName,
+    pub name: ColumnName,
     /// Kind.
-    pub kind: ryo_table::table::types::CellKind,
+    pub kind: CellKind,
 }
 /// Plan Parameter.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PlanParameter {
     /// Name.
-    pub name: ryo_operators::ParameterName,
+    pub name: ParameterName,
     /// Kind.
     pub kind: ParameterType,
 }
@@ -110,4 +116,3 @@ pub enum RefusedKind {
     /// Other invalid query.
     Invalid,
 }
-pub use crate::query_tokens::types::{ObservationName, RefusalMessage};

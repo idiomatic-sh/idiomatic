@@ -1,13 +1,15 @@
 //! Linking consumes parsed programs and a bundle of sources through `CheckService`.
-
-use super::service::identities;
-use crate::cases::{catalog, checker, request};
+use super::service;
+use super::service::RootLink;
+use crate::checking::types::{FragmentChecks, ImportAlias};
 use crate::linking::errors::LinkingError;
 use crate::{
-    Check as _, CheckError, FragmentProgram, FragmentReturn, QuerySourceId, QuerySpan,
-    RelationSignature, StepIdentified, StepIdentity, StepName, StepSpelling,
+    Check as _, CheckError, FragmentProgram, FragmentReturn, Linking, QuerySourceId, QuerySpan,
+    QueryView, RelationSignature, StepIdentified, StepIdentity, StepName, StepSpelling,
+    Syntax as _, cases,
 };
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 
 #[derive(Clone, Copy)]
 enum Scenario {
@@ -19,7 +21,7 @@ enum Scenario {
 type Input = Scenario;
 
 fn fixture_span() -> QuerySpan {
-    crate::cases::span(3, 11)
+    cases::span(3, 11)
 }
 
 fn subject(scenario: Input) -> Result<bool, CheckError> {
@@ -34,9 +36,9 @@ fn subject(scenario: Input) -> Result<bool, CheckError> {
             "import same from \"one\"; import same from \"two\"; let rows = select * from \"function\"; emit rows subject file key(span);"
         }
     };
-    checker(Off)
-        .check(request(source, &catalog(&[])))
-        .map(|checked| checked.linked.linked == crate::Linking::Linked)
+    cases::checker(Off)
+        .check(cases::request(source, &cases::catalog(&[])))
+        .map(|checked| checked.linked.linked == Linking::Linked)
 }
 
 #[test]
@@ -81,9 +83,9 @@ fn identities_refuses_undeclared_returned_step() {
         StepSpelling::from(String::from("out")),
         StepIdentified::Assigned(StepIdentity::from(0)),
     );
-    let error = identities(
+    let error = service::identities(
         &fragment,
-        &QuerySourceId::from(crate::QueryView::from("mod")),
+        &QuerySourceId::from(QueryView::from("mod")),
         &result_name,
         &[],
         &mut next,
@@ -95,14 +97,14 @@ fn identities_refuses_undeclared_returned_step() {
 
 #[test]
 fn root_link_checks_once_on_success_and_once_on_an_absent_import() {
-    let kit = instrumentation::recording::Recorder::default();
-    let service = checker(kit.clone());
-    let empty = catalog(&[]);
+    let kit = Recorder::default();
+    let service = cases::checker(kit.clone());
+    let empty = cases::catalog(&[]);
     let _query = service
-        .check(request(crate::cases::ROOT, &empty))
+        .check(cases::request(cases::ROOT, &empty))
         .expect("plain select");
     let error = service
-        .check(request(crate::cases::IMPORT, &empty))
+        .check(cases::request(cases::IMPORT, &empty))
         .expect_err("missing fragment");
     assert!(matches!(error, CheckError::Located { .. }));
     let snapshot = kit.snapshot().expect("balanced root checks");
@@ -115,14 +117,12 @@ fn root_link_checks_once_on_success_and_once_on_an_absent_import() {
 
 #[test]
 fn root_imports_preserve_the_alias_and_reserve_the_first_unused_identity() {
-    use crate::Syntax as _;
-    use crate::checking::types::{FragmentChecks, ImportAlias};
-    let modules = catalog(&[("fragment", crate::cases::FRAGMENT)]);
-    let bundle = request(crate::cases::IMPORT, &modules).text;
-    let mut root = crate::cases::parser()
+    let modules = cases::catalog(&[("fragment", cases::FRAGMENT)]);
+    let bundle = cases::request(cases::IMPORT, &modules).text;
+    let mut root = cases::parser()
         .read(crate::ryo_ql_syntax::service::root(&bundle))
         .expect("valid root");
-    let prepared = super::service::RootLink::new(&Off)
+    let prepared = RootLink::new(&Off)
         .prepare_root_link(&bundle, &mut root, &FragmentChecks::default())
         .expect("resolved root import");
     assert_eq!(prepared.next, StepIdentity::from(1));

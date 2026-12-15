@@ -1,5 +1,4 @@
 //! Plain-data snapshot and validated restore for [`Programs`].
-
 use super::interface::ProgramSnapshotServicePort;
 use super::types::{
     AdmittedRecordSnapshot, BindingNodesEntry, CompactCatalogSnapshot, CompactPlannedRuleSnapshot,
@@ -11,15 +10,16 @@ use crate::load::types::{
     AdmittedRecord, CompactCatalog, CompactPlannedRule, LoadedRuleBinding, PlanLocation,
     PoolStepIndex, Programs, ProgramsState, SharedLoadedPlan, SharedPrograms,
 };
-use ryo_operators::prepare::service::node_count;
+use instrumentation::Instruments;
+use ryo_operators::prepare::service as prepare;
 use ryo_operators::{
-    PlanNodeId, PreparedProgram, RuleOrdinal, SnapshotServicePort as PlanSnapshots,
+    PlanNodeId, PreparedProgram, PreparedSnapshot, RuleOrdinal,
+    SnapshotServicePort as PlanSnapshots,
 };
-use ryo_plan::{
-    lower::types::RuleEmit,
-    partition::types::{RuleCut, RuleSlice},
-};
-
+use ryo_plan::lower::types::{RuleEmit, StepNodes};
+use ryo_plan::partition::types::{RuleCut, RuleSlice};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::TextCount;
 use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -61,12 +61,7 @@ pub(super) struct ProgramSnapshotService<P, I, D> {
     /// Recorder selected by the root.
     instruments: I,
 }
-impl<
-    P: PlanSnapshots,
-    I: instrumentation::Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort,
-> ProgramSnapshotService<P, I, D>
-{
+impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotService<P, I, D> {
     /// Install the plan format shared by both cache directions.
     #[must_use = "keep this service to transform program snapshots"]
     pub(super) const fn new(plans: P, dictionaries: D, instruments: I) -> Self {
@@ -80,7 +75,7 @@ impl<
     fn snap_shared_build(
         &self,
         shared_build: Option<&SharedLoadedPlan>,
-        plans: &mut Vec<ryo_operators::PreparedSnapshot>,
+        plans: &mut Vec<PreparedSnapshot>,
     ) -> OptionalSharedPlan {
         let Some(shared) = shared_build else {
             return OptionalSharedPlan::Absent;
@@ -113,11 +108,8 @@ impl<
         })
     }
 }
-impl<
-    P: PlanSnapshots,
-    I: instrumentation::Instruments,
-    D: ryo_symbols::intern::interface::InternServicePort,
-> ProgramSnapshotServicePort for ProgramSnapshotService<P, I, D>
+impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotServicePort
+    for ProgramSnapshotService<P, I, D>
 {
     type Instruments = I;
     /// Extract a plain-data [`ProgramsSnapshot`] from a refusal-free [`Programs`].
@@ -144,19 +136,20 @@ impl<
                 let shared_node_count = state
                     .shared_build
                     .as_ref()
-                    .map(|shared| node_count(&shared.plan));
+                    .map(|shared| prepare::node_count(&shared.plan));
 
                 let admitted = state
                     .admitted
                     .iter()
                     .map(|record| {
-                        let plan_id = if shared_node_count == Some(node_count(&record.plan)) {
-                            PlanPoolId(0_u32)
-                        } else {
-                            let id = PlanPoolId(u32::try_from(plans.len()).unwrap_or(u32::MAX));
-                            plans.push(self.plans.snapshot_prepared(&record.plan));
-                            id
-                        };
+                        let plan_id =
+                            if shared_node_count == Some(prepare::node_count(&record.plan)) {
+                                PlanPoolId(0_u32)
+                            } else {
+                                let id = PlanPoolId(u32::try_from(plans.len()).unwrap_or(u32::MAX));
+                                plans.push(self.plans.snapshot_prepared(&record.plan));
+                                id
+                            };
                         AdmittedRecordSnapshot {
                             plan_id,
                             rule_bases: record.bases.to_vec(),
@@ -232,7 +225,7 @@ impl<
                     .dictionaries
                     .restore_frozen(snapshot.symbols)
                     .map_err(ProgramsRestoreFault::InvalidSymbols)?;
-                let sym_count = u64::from(ryo_symbols::lookup::types::TextCount::from(&symbols));
+                let sym_count = u64::from(TextCount::from(&symbols));
                 let absent_raw = u64::from(u32::from(snapshot.absent));
                 if (sym_count == 0_u64 && absent_raw != 0_u64)
                     || (sym_count > 0_u64 && absent_raw >= sym_count)
@@ -267,7 +260,7 @@ impl<
                     if let Some(&adm_pos) = admitted_index.get(rule)
                         && let Some(record) = admitted.get(usize::from(adm_pos))
                         && let Some(emit) = snapshot.emits.get(usize::from(emit_pos))
-                        && usize::from(emit.step) >= usize::from(node_count(&record.plan))
+                        && usize::from(emit.step) >= usize::from(prepare::node_count(&record.plan))
                     {
                         return Err(ProgramsRestoreFault::InvalidNodeIndex);
                     }
@@ -324,7 +317,7 @@ impl<
 fn check_plan_node(plan: &PreparedProgram, id: PlanNodeId) -> Result<(), ProgramsRestoreFault> {
     let idx =
         usize::try_from(u32::from(id)).map_err(|_err| ProgramsRestoreFault::InvalidNodeIndex)?;
-    if idx >= usize::from(node_count(plan)) {
+    if idx >= usize::from(prepare::node_count(plan)) {
         return Err(ProgramsRestoreFault::InvalidNodeIndex);
     }
     Ok(())
@@ -452,7 +445,7 @@ fn restore_shared_build(
     }
     Ok(Some(SharedLoadedPlan {
         plan,
-        nodes: ryo_plan::lower::types::StepNodes::from(bindings_map),
+        nodes: StepNodes::from(bindings_map),
         rule_bindings,
     }))
 }
@@ -477,7 +470,7 @@ fn restore_admitted_records(
             OptionalRuleCut::Absent => None,
             OptionalRuleCut::Cut(remapped) => {
                 if let RuleCut::Split(split) = &remapped {
-                    let plan_nodes = usize::from(node_count(&plan));
+                    let plan_nodes = usize::from(prepare::node_count(&plan));
                     if split
                         .crossing
                         .iter()

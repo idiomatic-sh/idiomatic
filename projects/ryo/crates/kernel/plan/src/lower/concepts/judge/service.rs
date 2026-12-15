@@ -1,6 +1,5 @@
 //! Standalone checked-query pack preparation and conversion traits for plan identifiers.
-
-use crate::lower::concepts::intern::service::placeholder_value;
+use crate::lower::concepts::intern::service as intern;
 use crate::lower::concepts::judge::types::JudgePack;
 use crate::lower::constants::{
     COUNT_ROWS_IN, COUNT_ROWS_OUT, OUTCOME_ACCEPTED, OUTCOME_REFUSED, POINT_EXPANSION, POINT_JUDGE,
@@ -12,15 +11,12 @@ use crate::lower::schema::BuiltinRule;
 use crate::lower::types::{
     DeclaredShape, PackPrograms, PackRule, RuleContext, RuleId, RuleRole, WrittenText,
 };
-use instrumentation::Instruments;
-use instrumentation::{
-    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
-};
+use instrumentation::{CountName, Instruments, OutcomeName, PointName};
 use ryo_operators::RuleOrdinal;
 use ryo_ryoql::{CheckedQuery, RuleProgram, SharedProgram};
 use ryo_table::table::schema::Shape;
 use std::collections::BTreeMap;
-use std::fmt;
+use std::fmt::{Display, Formatter, Result as FmtResult};
 
 /// Assemble the declarations, parameters and program of a standalone query.
 #[derive(Debug)]
@@ -43,7 +39,7 @@ impl<I: Instruments> QueryPacks<I> {
                 let rule_id = RuleId::from(BuiltinRule::Query);
                 let mut params = BTreeMap::new();
                 for param in &query.parameters {
-                    drop(params.insert(param.name.clone(), placeholder_value(param.kind)));
+                    drop(params.insert(param.name.clone(), intern::placeholder_value(param.kind)));
                 }
                 let mut parameters = BTreeMap::new();
                 drop(parameters.insert(rule_id.clone(), params));
@@ -79,18 +75,20 @@ impl<I: Instruments> QueryPacks<I> {
 impl From<PlanPoint> for PointName {
     fn from(point: PlanPoint) -> Self {
         match point {
-            PlanPoint::Lower => const { point_literal(POINT_LOWER) },
-            PlanPoint::LowerPack => const { point_literal(POINT_LOWER_PACK) },
-            PlanPoint::Expansion => const { point_literal(POINT_EXPANSION) },
-            PlanPoint::Typing => const { point_literal(POINT_TYPING) },
-            PlanPoint::PassUses => const { point_literal(POINT_PASS_USES) },
-            PlanPoint::PassSemijoins => const { point_literal(POINT_PASS_SEMIJOINS) },
-            PlanPoint::PassCounts => const { point_literal(POINT_PASS_COUNTS) },
-            PlanPoint::PassAxes => const { point_literal(POINT_PASS_AXES) },
-            PlanPoint::Partition => const { point_literal(POINT_PARTITION) },
-            PlanPoint::KindCheck => const { point_literal(POINT_KIND_CHECK) },
-            PlanPoint::Logical => const { point_literal(POINT_LOGICAL) },
-            PlanPoint::Judge => const { point_literal(POINT_JUDGE) },
+            PlanPoint::Lower => const { instrumentation::point_literal(POINT_LOWER) },
+            PlanPoint::LowerPack => const { instrumentation::point_literal(POINT_LOWER_PACK) },
+            PlanPoint::Expansion => const { instrumentation::point_literal(POINT_EXPANSION) },
+            PlanPoint::Typing => const { instrumentation::point_literal(POINT_TYPING) },
+            PlanPoint::PassUses => const { instrumentation::point_literal(POINT_PASS_USES) },
+            PlanPoint::PassSemijoins => {
+                const { instrumentation::point_literal(POINT_PASS_SEMIJOINS) }
+            }
+            PlanPoint::PassCounts => const { instrumentation::point_literal(POINT_PASS_COUNTS) },
+            PlanPoint::PassAxes => const { instrumentation::point_literal(POINT_PASS_AXES) },
+            PlanPoint::Partition => const { instrumentation::point_literal(POINT_PARTITION) },
+            PlanPoint::KindCheck => const { instrumentation::point_literal(POINT_KIND_CHECK) },
+            PlanPoint::Logical => const { instrumentation::point_literal(POINT_LOGICAL) },
+            PlanPoint::Judge => const { instrumentation::point_literal(POINT_JUDGE) },
         }
     }
 }
@@ -98,8 +96,8 @@ impl From<PlanPoint> for PointName {
 impl From<PlanCount> for CountName {
     fn from(count: PlanCount) -> Self {
         match count {
-            PlanCount::RowsIn => const { count_literal(COUNT_ROWS_IN) },
-            PlanCount::RowsOut => const { count_literal(COUNT_ROWS_OUT) },
+            PlanCount::RowsIn => const { instrumentation::count_literal(COUNT_ROWS_IN) },
+            PlanCount::RowsOut => const { instrumentation::count_literal(COUNT_ROWS_OUT) },
         }
     }
 }
@@ -107,14 +105,14 @@ impl From<PlanCount> for CountName {
 impl From<PlanOutcome> for OutcomeName {
     fn from(outcome: PlanOutcome) -> Self {
         match outcome {
-            PlanOutcome::Accepted => const { outcome_literal(OUTCOME_ACCEPTED) },
-            PlanOutcome::Refused => const { outcome_literal(OUTCOME_REFUSED) },
+            PlanOutcome::Accepted => const { instrumentation::outcome_literal(OUTCOME_ACCEPTED) },
+            PlanOutcome::Refused => const { instrumentation::outcome_literal(OUTCOME_REFUSED) },
         }
     }
 }
 
-impl fmt::Display for WrittenText {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for WrittenText {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.as_ref())
     }
 }

@@ -1,10 +1,9 @@
 //! Pure construction of two-source `Select` calls from `join(...)` sugar arguments.
-
-use crate::expansion::concepts::filters::service::{aliased_col, fold_expressions, lower_constant};
+use crate::expansion::concepts::filters::service as filters;
 use crate::expansion::concepts::state::types::{
     AliasText, ArgKeyRef, ColumnText, OperatorSpelling, ProgramScope,
 };
-use crate::expansion::concepts::statements::service::require_named_arg;
+use crate::expansion::concepts::statements::service as statements;
 use crate::expansion::constants::{
     ARG_LEFT, ARG_LEFT_ON, ARG_OUTPUT, ARG_RIGHT, ARG_RIGHT_ON, JOIN_LEFT_ALIAS, JOIN_RIGHT_ALIAS,
 };
@@ -43,18 +42,18 @@ impl<I: Instruments> JoinSelects<I> {
     ) -> Result<OperatorCall, ExpandedFailure> {
         let point = concat!(module_path!(), stringify!(::lower_join_select)).into();
         self.instruments.measure(point, || {
-            let left_on = lower_constant(
-                require_named_arg(arguments, ArgKeyRef(ARG_LEFT_ON))?,
+            let left_on = filters::lower_constant(
+                statements::require_named_arg(arguments, ArgKeyRef(ARG_LEFT_ON))?,
                 &scope.parameters,
             )
             .map_err(ExpandedFailure::Lowering)?;
-            let right_on = lower_constant(
-                require_named_arg(arguments, ArgKeyRef(ARG_RIGHT_ON))?,
+            let right_on = filters::lower_constant(
+                statements::require_named_arg(arguments, ArgKeyRef(ARG_RIGHT_ON))?,
                 &scope.parameters,
             )
             .map_err(ExpandedFailure::Lowering)?;
-            let output = lower_constant(
-                require_named_arg(arguments, ArgKeyRef(ARG_OUTPUT))?,
+            let output = filters::lower_constant(
+                statements::require_named_arg(arguments, ArgKeyRef(ARG_OUTPUT))?,
                 &scope.parameters,
             )
             .map_err(ExpandedFailure::Lowering)?;
@@ -84,12 +83,12 @@ fn build_join_select(
     if left_keys.len() != right_keys.len() {
         return Err(join_err(ArgKeyRef(ARG_RIGHT_ON)));
     }
-    let condition = fold_expressions(
+    let condition = filters::fold_expressions(
         left_keys.iter().zip(&right_keys).map(|(&l_col, &r_col)| {
             PlanExpression::Compare(RowComparison {
                 comparator: Comparator::Equal,
-                left: Box::new(aliased_col(l_col, AliasText(JOIN_LEFT_ALIAS))),
-                right: Box::new(aliased_col(r_col, AliasText(JOIN_RIGHT_ALIAS))),
+                left: Box::new(filters::aliased_col(l_col, AliasText(JOIN_LEFT_ALIAS))),
+                right: Box::new(filters::aliased_col(r_col, AliasText(JOIN_RIGHT_ALIAS))),
             })
         }),
         PlanExpression::And,
@@ -112,7 +111,7 @@ fn build_join_select(
         };
         items.push(SelectItem {
             name: ColumnName::from(entry.key.as_ref().to_owned()),
-            value: aliased_col(ColumnText(col.as_ref()), alias),
+            value: filters::aliased_col(ColumnText(col.as_ref()), alias),
         });
     }
     Ok(OperatorCall::Select(SelectArguments {

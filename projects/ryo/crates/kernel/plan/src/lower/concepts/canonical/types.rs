@@ -1,7 +1,10 @@
 //! Internal helper types for predicate canonicalization.
-
-use ryo_operators::{ExpressionColumn, LiteralText, SourceAlias};
-use ryo_table::table::{schema::Shape, types::Count};
+use rustc_hash::FxHashMap;
+use ryo_operators::{
+    AliasName, ExpressionColumn, LiteralText, SelectArguments, SourceAlias, StepNumber,
+};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{ColumnName, Count, ShapeColumn};
 
 /// Policy governing how [`ryo_operators::SourceAlias::Unwritten`] column references are handled
 /// during single-source `Select` canonicalization.
@@ -38,36 +41,21 @@ pub(super) enum ColumnScope<'a> {
     /// The source alias or an unqualified reference.
     Source(&'a SourceAlias),
     /// A column in the source shape.
-    Shape(&'a SourceAlias, &'a [ryo_table::table::types::ShapeColumn]),
+    Shape(&'a SourceAlias, &'a [ShapeColumn]),
     /// A column exported by a helper projection.
-    Projection(
-        &'a SourceAlias,
-        &'a rustc_hash::FxHashMap<
-            ryo_table::table::types::ColumnName,
-            ryo_table::table::types::ColumnName,
-        >,
-    ),
+    Projection(&'a SourceAlias, &'a FxHashMap<ColumnName, ColumnName>),
     /// Original scan columns visible to a consumer.
-    Scan(
-        &'a ryo_operators::SelectArguments,
-        ryo_operators::StepNumber,
-        &'a [ryo_table::table::types::ColumnName],
-    ),
+    Scan(&'a SelectArguments, StepNumber, &'a [ColumnName]),
 }
 
 /// Substitution applied to each column in an expression.
 pub(super) enum ColumnRewrite<'a> {
     /// Map projected column names back to the base.
-    Names(
-        &'a rustc_hash::FxHashMap<
-            ryo_table::table::types::ColumnName,
-            ryo_table::table::types::ColumnName,
-        >,
-    ),
+    Names(&'a FxHashMap<ColumnName, ColumnName>),
     /// Rename a single source while preserving literal fallbacks.
     Single(&'a SourceAlias, &'a SourceAlias, UnwrittenMode<'a>),
     /// Rename distinct explicit sources in a join.
-    Join(&'a rustc_hash::FxHashMap<ryo_operators::AliasName, SourceAlias>),
+    Join(&'a FxHashMap<AliasName, SourceAlias>),
 }
 
 /// Relative ordering of constant variants in canonical predicates.

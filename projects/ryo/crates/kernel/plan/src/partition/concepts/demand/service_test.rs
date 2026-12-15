@@ -1,21 +1,24 @@
 //! Unit tests for unified keyed crossing demand proofs across selects and hierarchy axes.
-
-use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, sample_kinds};
+use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::LowerRequest;
-use crate::lower_fixture::{lower_service, single_pack};
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::columns::types::{Locality, StepReach};
 use crate::partition::concepts::demand::interface::DemandServicePort;
 use crate::partition::concepts::demand::service::collect_ancestor_domains;
 use crate::partition::concepts::locality::interface::LocalityServicePort as _;
 use crate::partition::types::{CrossingBound, NodeDemand, RuleCut};
+use crate::{cases, lower_fixture};
 use instrumentation::Off;
-use ryo_operators::{OperatorCall, OperatorCatalogService, RuleOrdinal};
+use ryo_operators::{
+    AxisArguments, Direction, ExistsMark, OperatorCall, OperatorCatalogService, OperatorItems,
+    RuleOrdinal, StepNumber,
+};
 use ryo_relations::CatalogService;
 use ryo_table::table::schema::ColumnNumber;
+use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeSet;
 
 #[test]
@@ -32,15 +35,14 @@ fn demand_collectors_return_empty_when_no_crossing_inputs_exist() {
 }
 
 fn check(service: &impl DemandServicePort) {
-    let pack = single_pack("r0", ALPHA_ROOT_QUERY);
-    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded =
-        crate::lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-            pack: &pack,
-            hosted: &[],
-            declared: &[],
-            bound_observations: &[],
-        });
+    let pack = lower_fixture::single_pack("r0", ALPHA_ROOT_QUERY);
+    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
     let rule = RuleOrdinal::from(0_u32);
     let local = crate::factory::locality(Off).compute_local_steps(
         &expanded.steps,
@@ -65,11 +67,11 @@ fn check(service: &impl DemandServicePort) {
 
 /// Return the `CrossingBound` of the `syntax-child` `(parent, child, ...)` crossing for `query`.
 fn edge_crossing_bound(name: &str, query: &str) -> CrossingBound {
-    let plan = lower_service().lower(LowerRequest {
-        packs: &[single_pack(name, query)],
+    let plan = lower_fixture::lower_service().lower(LowerRequest {
+        packs: &[lower_fixture::single_pack(name, query)],
         hosted: &[],
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
     let RuleCut::Split(cut) = &plan.rules[0].cut else {
@@ -172,37 +174,32 @@ emit out subject \"file\" key(\"span\");";
 
 #[test]
 fn axis_from_equal_to_source_is_refused() {
-    let pack = single_pack(
+    let pack = lower_fixture::single_pack(
         "r0",
         "let e = select parent, child from \"syntax-child\";\nemit e subject \"parent\" key(\"child\");",
     );
-    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let mut expanded =
-        crate::lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-            pack: &pack,
-            hosted: &[],
-            declared: &[],
-            bound_observations: &[],
-        });
+    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let mut expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
     // Synthesize a cross-file Axis step where `from == relation == step 0`.
-    let base_step = ryo_operators::StepNumber::from(0_usize);
-    let axis_step = ryo_operators::StepNumber::from(expanded.steps.as_ref().calls.len());
+    let base_step = StepNumber::from(0_usize);
+    let axis_step = StepNumber::from(expanded.steps.as_ref().calls.len());
     let inner = expanded.steps.as_mut();
-    inner
-        .calls
-        .push(OperatorCall::Axis(ryo_operators::AxisArguments {
-            from: base_step,
-            relation: base_step,
-            domain: ryo_operators::StepNumber::from(1_usize),
-            direction: ryo_operators::Direction::Child,
-            exists: ryo_operators::ExistsMark::Unmarked,
-        }));
+    inner.calls.push(OperatorCall::Axis(AxisArguments {
+        from: base_step,
+        relation: base_step,
+        domain: StepNumber::from(1_usize),
+        direction: Direction::Child,
+        exists: ExistsMark::Unmarked,
+    }));
     inner.inputs.push(vec![base_step]);
     inner.shapes.push(inner.shapes[0].clone());
     inner.bases.push(Vec::new());
-    inner
-        .emitted
-        .push(ryo_tree::tree_read::types::Presence::Absent);
+    inner.emitted.push(Presence::Absent);
     inner.readers.push(Vec::new());
     inner.readers[0].push(axis_step);
 

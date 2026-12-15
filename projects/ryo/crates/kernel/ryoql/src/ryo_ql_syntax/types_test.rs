@@ -1,15 +1,17 @@
 //! Shared identities identify catalogs deterministically by their ordered module contents.
-use super::service::{
-    content, identity, query_module_catalog_try_new, query_module_source_try_new,
-    query_source_id_text, root, root_id, sites, sources, with_modules,
+use super::service;
+use super::service::{content, query_source_id_text, root, root_id, sites};
+use crate::{
+    CatalogContent, QueryBundleError, QuerySourceId, QueryTrace, QueryTraceSite, QueryView,
 };
-use crate::{CatalogContent, QueryBundleError, QuerySourceId, QueryTrace, QueryView};
 use std::collections::HashMap;
+
 #[test]
 fn source_and_module_catalog_preserve_bytes_order_and_identity() {
     let make = |text: &str| {
-        query_module_catalog_try_new(["beta", "alpha"].map(|name| {
-            query_module_source_try_new(name.into(), text.into()).expect("nonblank identity")
+        service::query_module_catalog_try_new(["beta", "alpha"].map(|name| {
+            service::query_module_source_try_new(name.into(), text.into())
+                .expect("nonblank identity")
         }))
         .expect("different names")
     };
@@ -20,14 +22,14 @@ fn source_and_module_catalog_preserve_bytes_order_and_identity() {
     assert_ne!(catalog, different);
     assert_eq!(content(&catalog), CatalogContent::Modules);
     assert_eq!(
-        content(&query_module_catalog_try_new([]).expect("empty")),
+        content(&service::query_module_catalog_try_new([]).expect("empty")),
         CatalogContent::Empty
     );
-    let keys = HashMap::from([(identity(&catalog), 1_u8)]);
-    assert_eq!(keys.get(&identity(&catalog.clone())), Some(&1_u8));
-    assert_eq!(keys.get(&identity(&equal)), Some(&1_u8));
-    assert_eq!(keys.get(&identity(&different)), None);
-    let docs = sources(&catalog)
+    let keys = HashMap::from([(service::identity(&catalog), 1_u8)]);
+    assert_eq!(keys.get(&service::identity(&catalog.clone())), Some(&1_u8));
+    assert_eq!(keys.get(&service::identity(&equal)), Some(&1_u8));
+    assert_eq!(keys.get(&service::identity(&different)), None);
+    let docs = service::sources(&catalog)
         .map(|source| {
             (
                 source.id.to_string(),
@@ -43,19 +45,19 @@ fn source_and_module_catalog_preserve_bytes_order_and_identity() {
             ("beta".to_owned(), "beta".to_owned(), " some text ")
         ]
     );
-    let root_doc =
-        with_modules("root".into(), " literal ".into(), &catalog).expect("distinct, present root");
+    let root_doc = service::with_modules("root".into(), " literal ".into(), &catalog)
+        .expect("distinct, present root");
     assert_eq!(<&str>::from(root(&root_doc)), " literal ");
     assert_eq!(
         <&str>::from(query_source_id_text(root_id(&root_doc))),
         "root"
     );
     let doc = || {
-        query_module_source_try_new("alpha".into(), "".into())
+        service::query_module_source_try_new("alpha".into(), "".into())
             .expect("empty module text is valid at collection")
     };
     assert_eq!(
-        query_module_catalog_try_new([doc(), doc()]).expect_err("duplicate documents"),
+        service::query_module_catalog_try_new([doc(), doc()]).expect_err("duplicate documents"),
         QueryBundleError::DuplicateSourceId {
             id: QuerySourceId::from(QueryView::from("alpha"))
         }
@@ -65,7 +67,6 @@ fn source_and_module_catalog_preserve_bytes_order_and_identity() {
 
 #[test]
 fn cloned_traces_share_the_ordered_import_and_call_sites() {
-    use crate::QueryTraceSite;
     let site = |source: &str, target: &str, start, end| QueryTraceSite {
         source_id: QueryView::from(source).into(),
         target_id: QueryView::from(target).into(),

@@ -1,25 +1,20 @@
 //! Base resolution, native column projection, and logical program assembly helpers.
-
 use crate::lower::concepts::bases::types::{
     CatalogBaseInfo, LogicalEmitRecord, LogicalSubjectRecord, MergedNode, NodeCall,
     OwnedDeclaration, OwnedInput, ResolvedWorkerBase, WorkerBaseLookup,
 };
 use crate::lower::constants::{EDGES_COLUMNS, PLACES_COLUMNS, TOKEN_LINKS_COLUMNS};
-use crate::lower::types::{Plan, RelationSource, WorkerRule};
+use crate::lower::types::{Plan, PlanRelation, RelationSource, WorkerRule};
 use instrumentation::Instruments;
 use ryo_operators::prepare::types::LogicalCapacity;
 use ryo_operators::{
     BoundObservationPlace, FrontierPlace, InputNumber, LogicalNode, LogicalProgram, OperatorCall,
     PlanInput, PlanInputList, RelationInput, TreeForm, TreeInput,
 };
-use ryo_relations::{
-    catalog::interface::Catalog,
-    catalog::types::{NameRef, Relation, TreeReading},
-};
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{Count, NameText},
-};
+use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::catalog::types::{NameRef, Relation, TreeReading};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{Count, NameText};
 
 /// Build the [`OwnedInput`] for a catalog relation from pre-resolved [`CatalogBaseInfo`].
 pub(crate) fn catalog_owned_input(
@@ -262,7 +257,7 @@ impl<'i, C: Catalog, I: Instruments> BaseInputs<'i, C, I> {
     /// Look up native unique key column names for each relation in `relations`.
     pub(crate) fn collect_unique_keys(
         &self,
-        relations: &[crate::lower::types::PlanRelation],
+        relations: &[PlanRelation],
     ) -> Vec<Option<NameText<'static>>> {
         let point = concat!(module_path!(), stringify!(::collect_unique_keys)).into();
         self.instruments.measure(point, || {

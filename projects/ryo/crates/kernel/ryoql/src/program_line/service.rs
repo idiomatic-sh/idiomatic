@@ -1,24 +1,23 @@
 //! Read declarations, steps and outputs in a root or fragment document.
-use super::interface::DeclarationGrammar;
-use super::interface::ProgramLines;
+use super::interface::{DeclarationGrammar, ProgramLines};
 use super::types::{FragmentLine, ProgramLine};
+use crate::check::types::ObservationName;
 use crate::program::types::{
     FragmentInput, FragmentReturn, ImportDeclaration, LetStep, ParameterDeclaration,
     RelationSignature, SignatureColumn, WrittenEmit, WrittenObservation,
 };
 use crate::query_syntax::interface::QueryExpressions;
 use crate::query_tokens::interface::QueryTokens;
-use crate::query_tokens::types::SourceExtent;
-use crate::query_tokens::types::{Attribution, StepIdentified, StepName};
+use crate::query_tokens::types::{Attribution, SourceExtent, StepIdentified, StepName};
 use crate::ryo_ql_syntax::constants::Keyword;
+use crate::ryo_ql_syntax::types::{StepSpelling, TypeName, WrittenName, WrittenParameter};
 use instrumentation::Instruments;
 use ryo_table::table::types::ColumnName;
 use winnow::ascii::{multispace0, multispace1};
-use winnow::combinator::{alt, delimited, separated, terminated};
 use winnow::error::{ContextError, ErrMode};
 use winnow::prelude::*;
 use winnow::stream::LocatingSlice;
-use winnow::token::take_while;
+use winnow::{combinator, token};
 
 /// Read one root or fragment statement.
 #[derive(Debug)]
@@ -53,7 +52,7 @@ impl<
         let parse_import_line = |cursor: &mut LocatingSlice<_>| self.import_line(cursor);
         let parse_parameter_line = |cursor: &mut LocatingSlice<_>| self.parameter_line(cursor);
         let parse_observe_line = |cursor: &mut LocatingSlice<_>| self.observe_line(cursor);
-        alt((
+        combinator::alt((
             parse_import_line.map(ProgramLine::Import),
             parse_parameter_line.map(ProgramLine::Parameter),
             (|cursor: &mut LocatingSlice<_>| self.step_line(cursor)).map(ProgramLine::Step),
@@ -71,7 +70,7 @@ impl<
             |cursor: &mut LocatingSlice<_>| self.fragment_output_line(cursor);
         let parse_fragment_return_line =
             |cursor: &mut LocatingSlice<_>| self.fragment_return_line(cursor);
-        alt((
+        combinator::alt((
             parse_import_line.map(FragmentLine::Import),
             parse_fragment_input_line.map(FragmentLine::Input),
             parse_parameter_line.map(FragmentLine::Parameter),
@@ -97,10 +96,10 @@ impl<
         let parse_word = |cursor: &mut LocatingSlice<_>| self.tokens.word(cursor);
         let parse_relation_signature =
             |cursor: &mut LocatingSlice<_>| self.relation_signature(cursor);
-        let ((name, relation), span) = delimited(
+        let ((name, relation), span) = combinator::delimited(
             (self.tokens.keyword(Keyword::Input), multispace1),
             (
-                terminated(parse_word, (multispace0, ':', multispace0)),
+                combinator::terminated(parse_word, (multispace0, ':', multispace0)),
                 parse_relation_signature,
             ),
             (multispace0, ';'),
@@ -108,7 +107,7 @@ impl<
         .with_span()
         .parse_next(input)?;
         Ok(FragmentInput {
-            name: crate::ryo_ql_syntax::types::WrittenName(Box::from(name.0)),
+            name: WrittenName(Box::from(name.0)),
             relation,
             span: SourceExtent(span).into(),
         })
@@ -119,7 +118,7 @@ impl<
     ) -> ModalResult<FragmentLine> {
         let parse_relation_signature =
             |cursor: &mut LocatingSlice<_>| self.relation_signature(cursor);
-        delimited(
+        combinator::delimited(
             (self.tokens.keyword(Keyword::Output), multispace1),
             parse_relation_signature,
             (multispace0, ';'),
@@ -136,23 +135,23 @@ impl<
         input: &mut LocatingSlice<&'i str>,
     ) -> ModalResult<RelationSignature> {
         let parse_word = |cursor: &mut LocatingSlice<_>| self.tokens.word(cursor);
-        let (columns, span) = delimited(
+        let (columns, span) = combinator::delimited(
             (
                 self.tokens.keyword(Keyword::Relation),
                 multispace0,
                 '<',
                 multispace0,
             ),
-            separated(
+            combinator::separated(
                 1..,
                 (
-                    terminated(parse_word, (multispace0, ':', multispace0)),
+                    combinator::terminated(parse_word, (multispace0, ':', multispace0)),
                     parse_word,
                 )
                     .with_span()
                     .map(|((name, kind), span)| SignatureColumn {
                         name: ColumnName::from(name.0.to_owned()),
-                        kind: crate::ryo_ql_syntax::types::TypeName(Box::from(kind.0)),
+                        kind: TypeName(Box::from(kind.0)),
                         span: SourceExtent(span).into(),
                     }),
                 (multispace0, ',', multispace0),
@@ -171,14 +170,10 @@ impl<
         input: &mut LocatingSlice<&'i str>,
     ) -> ModalResult<FragmentReturn> {
         let parse_word = |cursor: &mut LocatingSlice<_>| self.tokens.word(cursor);
-        let (step, span) = delimited(
+        let (step, span) = combinator::delimited(
             (self.tokens.keyword(Keyword::Return), multispace1),
-            parse_word.map(|name| {
-                StepName(
-                    crate::ryo_ql_syntax::types::StepSpelling(name.0.into()),
-                    StepIdentified::Unassigned,
-                )
-            }),
+            parse_word
+                .map(|name| StepName(StepSpelling(name.0.into()), StepIdentified::Unassigned)),
             (multispace0, ';'),
         )
         .with_span()
@@ -192,10 +187,10 @@ impl<
         let parse_word = |cursor: &mut LocatingSlice<_>| self.tokens.word(cursor);
         let parse_name_or_string =
             |cursor: &mut LocatingSlice<_>| self.tokens.name_or_string(cursor);
-        let ((step, name), span) = delimited(
+        let ((step, name), span) = combinator::delimited(
             (self.tokens.keyword(Keyword::Observe), multispace1),
             (
-                terminated(
+                combinator::terminated(
                     parse_word,
                     (multispace1, self.tokens.keyword(Keyword::As), multispace1),
                 ),
@@ -206,11 +201,8 @@ impl<
         .with_span()
         .parse_next(input)?;
         Ok(WrittenObservation {
-            step: StepName(
-                crate::ryo_ql_syntax::types::StepSpelling(step.0.into()),
-                StepIdentified::Unassigned,
-            ),
-            name: crate::check::types::ObservationName(Box::from(name.0)),
+            step: StepName(StepSpelling(step.0.into()), StepIdentified::Unassigned),
+            name: ObservationName(Box::from(name.0)),
             span: SourceExtent(span).into(),
             origin: Attribution::Unlocated,
         })
@@ -218,10 +210,10 @@ impl<
     fn import_line(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<ImportDeclaration> {
         let parse_word = |cursor: &mut LocatingSlice<_>| self.tokens.word(cursor);
         let parse_string = |cursor: &mut LocatingSlice<_>| self.tokens.string(cursor);
-        let ((alias, module), span) = delimited(
+        let ((alias, module), span) = combinator::delimited(
             (self.tokens.keyword(Keyword::Import), multispace1),
             (
-                terminated(
+                combinator::terminated(
                     parse_word,
                     (multispace1, self.tokens.keyword(Keyword::From), multispace1),
                 ),
@@ -232,7 +224,7 @@ impl<
         .with_span()
         .parse_next(input)?;
         Ok(ImportDeclaration {
-            alias: crate::ryo_ql_syntax::types::WrittenName(Box::from(alias.0)),
+            alias: WrittenName(Box::from(alias.0)),
             module,
             span: SourceExtent(span).into(),
         })
@@ -242,19 +234,19 @@ impl<
         input: &mut LocatingSlice<&'i str>,
     ) -> ModalResult<ParameterDeclaration> {
         let parse_word = |cursor: &mut LocatingSlice<_>| self.tokens.word(cursor);
-        let ((name, kind), span) = delimited(
+        let ((name, kind), span) = combinator::delimited(
             (self.tokens.keyword(Keyword::Param), multispace1),
             (
-                terminated(parse_word, (multispace0, ':', multispace0)),
-                take_while(1.., ('a'..='z', 'A'..='Z', '0'..='9', '<', '>', '-', '_')),
+                combinator::terminated(parse_word, (multispace0, ':', multispace0)),
+                token::take_while(1.., ('a'..='z', 'A'..='Z', '0'..='9', '<', '>', '-', '_')),
             ),
             (multispace0, ';'),
         )
         .with_span()
         .parse_next(input)?;
         Ok(ParameterDeclaration {
-            parameter: crate::ryo_ql_syntax::types::WrittenParameter(Box::from(name.0)),
-            kind: crate::ryo_ql_syntax::types::TypeName(Box::from(kind)),
+            parameter: WrittenParameter(Box::from(name.0)),
+            kind: TypeName(Box::from(kind)),
             span: SourceExtent(span).into(),
         })
     }
@@ -264,10 +256,10 @@ impl<
             |cursor: &mut LocatingSlice<_>| self.tokens.name_or_string(cursor);
         let point = concat!(module_path!(), stringify!(::emit_line)).into();
         self.instruments.measure(point, || {
-            let ((step, subject, key), span) = delimited(
+            let ((step, subject, key), span) = combinator::delimited(
                 (self.tokens.keyword(Keyword::Emit), multispace1),
                 (
-                    terminated(
+                    combinator::terminated(
                         parse_word,
                         (
                             multispace1,
@@ -275,13 +267,13 @@ impl<
                             multispace1,
                         ),
                     ),
-                    terminated(
+                    combinator::terminated(
                         parse_name_or_string.map(|name| ColumnName::from(String::from(name.0))),
                         (multispace1, self.tokens.keyword(Keyword::Key), multispace0),
                     ),
-                    delimited(
+                    combinator::delimited(
                         ('(', multispace0),
-                        separated(
+                        combinator::separated(
                             1..,
                             parse_name_or_string.map(|name| ColumnName::from(String::from(name.0))),
                             (multispace0, ',', multispace0),
@@ -295,10 +287,7 @@ impl<
             .parse_next(input)?;
             let key: Vec<ColumnName> = key;
             Ok(WrittenEmit {
-                step: StepName(
-                    crate::ryo_ql_syntax::types::StepSpelling(step.0.into()),
-                    StepIdentified::Unassigned,
-                ),
+                step: StepName(StepSpelling(step.0.into()), StepIdentified::Unassigned),
                 subject,
                 key,
                 span: SourceExtent(span).into(),
@@ -307,10 +296,10 @@ impl<
     }
     fn step_line(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<LetStep> {
         let parse_word = |cursor: &mut LocatingSlice<_>| self.tokens.word(cursor);
-        let ((name, expression), span) = delimited(
+        let ((name, expression), span) = combinator::delimited(
             (self.tokens.keyword(Keyword::Let), multispace1),
             (
-                terminated(parse_word, (multispace0, '=', multispace0)),
+                combinator::terminated(parse_word, (multispace0, '=', multispace0)),
                 |cursor: &mut LocatingSlice<_>| self.expressions.expression(cursor),
             ),
             (multispace0, ';'),
@@ -318,10 +307,7 @@ impl<
         .with_span()
         .parse_next(input)?;
         Ok(LetStep {
-            name: StepName(
-                crate::ryo_ql_syntax::types::StepSpelling(name.0.into()),
-                StepIdentified::Unassigned,
-            ),
+            name: StepName(StepSpelling(name.0.into()), StepIdentified::Unassigned),
             expression,
             span: SourceExtent(span).into(),
         })

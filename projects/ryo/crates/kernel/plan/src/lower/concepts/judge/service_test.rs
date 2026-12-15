@@ -1,18 +1,18 @@
 //! Unit tests for standalone checked-query judgment and plan identifier conversions.
-
-use crate::cases::{
-    ALPHA_ROOT_QUERY, TestEventLog, check_query, count_enters, count_leaves, sample_kinds,
-};
+use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
 use crate::lower::concepts::judge::service::QueryPacks;
 use crate::lower::constants::PlanPoint;
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::{RuleId, WrittenText};
-use crate::lower_fixture::lower_service;
-use instrumentation::PointName;
+use crate::{cases, lower_fixture};
+use instrumentation::{Off, PointName};
+use ryo_operators::{ParameterName, PlanConstant};
+use ryo_ryoql::{NamedRelationSchema, ParameterType, PlanParameter};
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 #[test]
 fn judge_query_accepts_valid_query_and_validates_rule_ids() {
-    let checked = check_query(ALPHA_ROOT_QUERY);
+    let checked = cases::check_query(ALPHA_ROOT_QUERY);
     let log = TestEventLog::default();
     let owner = QueryPacks::new(log.clone());
     let point = "ryo_plan::lower::concepts::judge::service::build_judge_pack";
@@ -21,8 +21,8 @@ fn judge_query_accepts_valid_query_and_validates_rule_ids() {
     assert_eq!(count_enters(&log.events(), point), 1);
     assert_eq!(count_leaves(&log.events(), point), 1);
     assert_eq!(judge_pack.pack.rules.len(), 1);
-    let judged = lower_service()
-        .judge(&checked, &sample_kinds())
+    let judged = lower_fixture::lower_service()
+        .judge(&checked, &cases::sample_kinds())
         .expect("valid query judged");
     assert_eq!(judged.headings.len(), 3);
     assert!(u64::from(judged.steps) >= 2);
@@ -38,11 +38,7 @@ fn judge_query_accepts_valid_query_and_validates_rule_ids() {
 
 #[test]
 fn build_judge_pack_keeps_source_and_declared_columns_and_binds_the_flag() {
-    use ryo_operators::{ParameterName, PlanConstant};
-    use ryo_ryoql::{NamedRelationSchema, ParameterType, PlanParameter};
-    use ryo_table::table::types::{CellKind, ShapeColumn};
-
-    let mut checked = check_query(ALPHA_ROOT_QUERY);
+    let mut checked = cases::check_query(ALPHA_ROOT_QUERY);
     let flag = ParameterName::from(String::from("enabled"));
     checked.parameters.push(PlanParameter {
         name: flag.clone(),
@@ -55,7 +51,7 @@ fn build_judge_pack_keeps_source_and_declared_columns_and_binds_the_flag() {
             kind: CellKind::File,
         }],
     });
-    let built = QueryPacks::new(instrumentation::Off).build_judge_pack(&checked);
+    let built = QueryPacks::new(Off).build_judge_pack(&checked);
     let [rule] = built.pack.rules.as_slice() else {
         panic!("expected one rule")
     };

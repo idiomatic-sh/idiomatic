@@ -1,19 +1,19 @@
 //! Select which program graph to construct from caller-supplied components.
 use crate::bind::concepts::{binding_merge, classification};
+use crate::bind::interface::BindServicePort;
 use crate::load::concepts::{admission, assembly, catalog_parse};
 use crate::load::interface::LoadServicePort;
+use crate::program_snapshot::interface::ProgramSnapshotServicePort;
+use crate::selection::interface::SelectionServicePort;
 use crate::selection::types::{BindParts, LoadParts, SnapshotParts};
-use crate::selection::{self, interface::SelectionServicePort};
-use crate::{bind, load, program_snapshot};
+use crate::{bind, load, program_snapshot, selection};
 use instrumentation::Instruments;
-use ryo_operators::Prepare;
+use ryo_operators::{Prepare, SnapshotServicePort};
 use ryo_plan::lower::interface::LowerServicePort;
-use ryo_relations::{catalog::interface::Catalog, terms::interface::Terms};
+use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::terms::interface::Terms;
 use ryo_ryoql::parse::interface::ParseServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
-
-use crate::bind::interface::BindServicePort;
-use crate::program_snapshot::interface::ProgramSnapshotServicePort;
 
 /// Bind caller-selected inputs before constructing one configured program component.
 #[must_use = "construct the selected program component"]
@@ -91,7 +91,7 @@ where
 }
 impl<P, D, I> SnapshotParts<P, D, I>
 where
-    P: ryo_operators::SnapshotServicePort + Clone + Send + Sync,
+    P: SnapshotServicePort + Clone + Send + Sync,
     D: InternServicePort,
     I: Instruments,
 {

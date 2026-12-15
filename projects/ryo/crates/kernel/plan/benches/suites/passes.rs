@@ -1,26 +1,35 @@
 //! Replay marking passes directly over real captured expanded steps.
-
-use crate::builder::matches_rows;
-use crate::suites::kind_check::{CorpusInputs, default_inputs, expected_lines, load_inputs};
+use crate::builder;
+use crate::suites::kind_check;
+use crate::suites::kind_check::CorpusInputs;
+use divan::Bencher;
 use instrumentation::{Instruments, Off};
+use ryo_operators::operator_catalog::service as operator_catalog;
 use ryo_operators::{
-    CompareService, CountMark, ExistsMark, OperatorCall, OperatorCatalogService, ProbeMark,
-    RuleOrdinal,
+    Comparator, CompareService, CountMark, ExistsMark, FunctionItems, OperatorCall,
+    OperatorCatalogService, OperatorItems, PlanConstant, PlanExpression, ProbeMark, RowCondition,
+    RuleOrdinal, SelectedColumns, SourceAlias,
 };
-use ryo_plan::expansion::service::calls;
+use ryo_plan::KindCheckService;
+use ryo_plan::expansion::service as expansion;
 use ryo_plan::expansion::types::Steps;
+use ryo_plan::lower::interface::{
+    LowerServicePort as _, MergeServicePort, MergeSessionsServicePort,
+};
+use ryo_plan::lower::types::{LowerParts, LowerRequest};
 use ryo_plan::partition::interface::PartitionServicePort;
 use ryo_plan::partition::types::PartitionedRule;
 use ryo_plan::passes::interface::Passes;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{
-    lower::interface::LowerServicePort as _, lower::types::LowerParts, lower::types::LowerRequest,
-};
 use ryo_relations::CatalogService;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use std::hint::black_box;
+use ryo_replay::{
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError,
+};
+use std::collections::BTreeSet;
+use std::hint;
 use std::marker::PhantomData;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Real intermediate [`Steps`] captured outside timing for direct pass and partition replay.
 pub(crate) struct CapturedSteps {
@@ -40,10 +49,7 @@ struct CapturePasses {
 
 impl Passes for CapturePasses {
     fn mark(&self, steps: &mut Steps) {
-        let mut guard = self
-            .saved
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
         *guard = Some(steps.clone());
         drop(guard);
         self.inner.mark(steps);
@@ -60,10 +66,7 @@ struct CapturePartition<P> {
 
 impl<P: PartitionServicePort> PartitionServicePort for CapturePartition<P> {
     fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
-        let mut guard = self
-            .saved
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
         guard.push((rule, steps.clone()));
         drop(guard);
         self.inner.cut(steps, rule)
@@ -80,8 +83,8 @@ struct CaptureEnv {
     instruments: Off,
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for CaptureEnv {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl MergeSessionsServicePort for CaptureEnv {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -100,17 +103,17 @@ pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, Repl
     let runner = ryo_plan::factory::new(LowerParts {
         sessions: CaptureEnv {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
             instruments: Off,
         },
         expand: crate::fixtures::build_expansion(
             CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            OperatorCatalogService::new(OperatorItems::all(), Off),
             Off,
         ),
-        kind_check: ryo_plan::KindCheckService::new(
+        kind_check: KindCheckService::new(
             CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             Off,
         ),
         typing: ryo_plan::factory::new((
@@ -143,14 +146,11 @@ pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, Repl
     }
     let pack = saved_pack
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unwrap_or_else(PoisonError::into_inner)
         .take()
         .ok_or_else(|| ReplayError::new("failed to capture pack steps"))?;
-    let raw_rules = std::mem::take(
-        &mut *saved_rules
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-    );
+    let raw_rules =
+        std::mem::take(&mut *saved_rules.lock().unwrap_or_else(PoisonError::into_inner));
     let mut rules = Vec::with_capacity(raw_rules.len());
     for (ordinal, steps) in raw_rules {
         let index = usize::try_from(u32::from(ordinal))
@@ -188,12 +188,12 @@ fn prepare_passes<I>(
 where
     I: Instruments,
 {
-    let inputs = load_inputs(capture)?;
+    let inputs = kind_check::load_inputs(capture)?;
     if capture.operation_count(operation)? != 1_u64 {
         return Err(ReplayError::new("expected one passes mark operation"));
     }
     let captured = capture_steps(&inputs)?;
-    let expected = expected_lines(capture, "PASSES\t")?;
+    let expected = kind_check::expected_lines(capture, "PASSES\t")?;
     Ok(Preparation {
         prepared: PassesInput {
             passes: PassesService::new(kit),
@@ -214,7 +214,7 @@ where
 
 /// Verify pass marks summary against the captured `PASSES` oracle row.
 fn verify_passes(check_name: &str, expected: &[String], actual: &Steps, checks: &mut OracleChecks) {
-    let step_calls = calls(actual);
+    let step_calls = expansion::calls(actual);
     let mut selects = 0_usize;
     let mut probed = 0_usize;
     let mut filtered = 0_usize;
@@ -276,7 +276,7 @@ fn verify_passes(check_name: &str, expected: &[String], actual: &Steps, checks: 
         "PASSES\tsteps={}\tprobed={probed}\tfiltered={filtered}\tcounted={counted}\texists={exists}\tselects={selects}",
         step_calls.len(),
     )];
-    matches_rows(checks, check_name, expected, &found);
+    builder::matches_rows(checks, check_name, expected, &found);
 }
 
 impl<I> ReplayCase<I> for PassesReplay<I>
@@ -311,17 +311,17 @@ where
 }
 
 /// Measure [`PassesService::mark`] on freshly cloned unmarked steps across `size` iterations.
-pub(crate) fn passes_mark(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
-    let inputs = default_inputs()?;
+pub(crate) fn passes_mark(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
+    let inputs = kind_check::default_inputs()?;
     let captured = capture_steps(&inputs)?;
     let passes = PassesService::new(Off);
     bencher
         .with_inputs(|| vec![captured.pack.clone(); usize::from(size)])
         .bench_local_values(|mut batch| {
             for steps in &mut batch {
-                passes.mark(black_box(steps));
+                passes.mark(hint::black_box(steps));
             }
-            drop(black_box(batch));
+            drop(hint::black_box(batch));
         });
     Ok(())
 }
@@ -335,7 +335,7 @@ pub(crate) struct ProbeExpected {
     probes: Vec<String>,
 }
 
-impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for ProbeExpected {
+impl<Owner: ?Sized> Counterexample<Owner> for ProbeExpected {
     fn change(&mut self) -> Result<(), ReplayError> {
         let probe = self
             .probes
@@ -357,15 +357,15 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for ProbeExpected {
 /// Price only the semijoin analysis within the production pass sequence.
 pub(crate) struct SemijoinsReplay;
 
-impl ReplayCase<ryo_replay::RecordingKit> for SemijoinsReplay {
+impl ReplayCase<RecordingKit> for SemijoinsReplay {
     const OPERATION: OperationId = OperationId::new("plan.passes.semijoins");
-    type Prepared = PassesInput<ryo_replay::ComponentKit>;
+    type Prepared = PassesInput<ComponentKit>;
     type Expected = ProbeExpected;
     type Output<'a> = &'a Steps;
 
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         prepare_semijoins(
             capture,
@@ -386,7 +386,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for SemijoinsReplay {
         Self::Prepared: 'a,
     {
         verify_passes("archived-mark-counts", summary, actual, checks);
-        let found = calls(actual)
+        let found = expansion::calls(actual)
             .iter()
             .enumerate()
             .filter_map(|(index, call)| {
@@ -399,19 +399,18 @@ impl ReplayCase<ryo_replay::RecordingKit> for SemijoinsReplay {
                 Some(format!("{index}:{}", usize::from(side)))
             })
             .collect::<Vec<_>>();
-        matches_rows(checks, "semijoin-probe-sides", probes, &found);
+        builder::matches_rows(checks, "semijoin-probe-sides", probes, &found);
     }
 }
 
 /// These packs have two ordering barriers for probes. Work backwards from the
 /// ordering inputs through their row-preserving paths in the unmarked DAG.
-fn ordering_inputs(steps: &Steps) -> std::collections::BTreeSet<usize> {
-    use ryo_plan::expansion::service::readers;
-    let mut observed = std::collections::BTreeSet::new();
-    let graph = calls(steps);
+fn ordering_inputs(steps: &Steps) -> BTreeSet<usize> {
+    let mut observed = BTreeSet::new();
+    let graph = expansion::calls(steps);
     for index in (0..graph.len()).rev() {
         let step = index.into();
-        let feeds_order = readers(steps, step).iter().any(|reader| {
+        let feeds_order = expansion::readers(steps, step).iter().any(|reader| {
             let target = usize::from(*reader);
             let Some(consumer) = graph.get(target) else {
                 return false;
@@ -439,10 +438,8 @@ fn ordering_inputs(steps: &Steps) -> std::collections::BTreeSet<usize> {
 /// Outside the ordering inputs, the other source of a two-way column join
 /// supplies existence only. Derive its ordinal before any passes run.
 fn projected_probes(steps: &Steps) -> Vec<String> {
-    use ryo_operators::operator_catalog::service::items;
-    use ryo_operators::{PlanExpression, RowCondition, SelectedColumns};
     let observed = ordering_inputs(steps);
-    calls(steps)
+    expansion::calls(steps)
         .iter()
         .enumerate()
         .filter_map(|(index, call)| {
@@ -458,7 +455,7 @@ fn projected_probes(steps: &Steps) -> Vec<String> {
             let RowCondition::Tested(_) = &select.condition else {
                 return None;
             };
-            let columns = items(columns);
+            let columns = operator_catalog::items(columns);
             let mut aliases = columns.iter().filter_map(|item| {
                 if let PlanExpression::Column(column) = &item.value {
                     Some(&column.alias)
@@ -488,9 +485,9 @@ fn projected_probes(steps: &Steps) -> Vec<String> {
 /// Determine expected probe sides from unmarked steps before executing the pass.
 fn prepare_semijoins(
     capture: &Capture,
-    kit: ryo_replay::ComponentKit,
+    kit: ComponentKit,
     operation: OperationId,
-) -> Result<Preparation<PassesInput<ryo_replay::ComponentKit>, ProbeExpected>, ReplayError> {
+) -> Result<Preparation<PassesInput<ComponentKit>, ProbeExpected>, ReplayError> {
     let Preparation { prepared, expected } = prepare_passes(capture, kit, operation)?;
     let probes = projected_probes(&prepared.steps);
     Ok(Preparation {
@@ -504,14 +501,14 @@ fn prepare_semijoins(
 
 /// Measure candidate analysis before semijoin rewrites begin.
 pub(crate) struct ProbeAnalysisReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for ProbeAnalysisReplay {
+impl ReplayCase<RecordingKit> for ProbeAnalysisReplay {
     const OPERATION: OperationId = OperationId::new("plan.passes.probe-analysis");
-    type Prepared = PassesInput<ryo_replay::ComponentKit>;
+    type Prepared = PassesInput<ComponentKit>;
     type Expected = ProbeExpected;
     type Output<'a> = &'a Steps;
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         prepare_semijoins(
             capture,
@@ -535,29 +532,29 @@ fn control_passes(
     capture: &Capture,
     path: &str,
     prefix: &str,
-    kit: ryo_replay::ComponentKit,
-) -> Result<Preparation<PassesInput<ryo_replay::ComponentKit>, Vec<String>>, ReplayError> {
-    let inputs = crate::suites::kind_check::control_inputs(capture, path)?;
+    kit: ComponentKit,
+) -> Result<Preparation<PassesInput<ComponentKit>, Vec<String>>, ReplayError> {
+    let inputs = kind_check::control_inputs(capture, path)?;
     let captured = capture_steps(&inputs)?;
     Ok(Preparation {
         prepared: PassesInput {
             passes: PassesService::new(kit),
             steps: captured.pack,
         },
-        expected: expected_lines(capture, prefix)?,
+        expected: kind_check::expected_lines(capture, prefix)?,
     })
 }
 
 /// Discarded ancestor identities permit existence tests. Returned descendants require all rows.
 pub(crate) struct AxisExistsReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for AxisExistsReplay {
+impl ReplayCase<RecordingKit> for AxisExistsReplay {
     const OPERATION: OperationId = OperationId::new("plan.passes.axis-exists");
-    type Prepared = PassesInput<ryo_replay::ComponentKit>;
+    type Prepared = PassesInput<ComponentKit>;
     type Expected = Vec<String>;
     type Output<'a> = &'a Steps;
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         control_passes(
             capture,
@@ -574,7 +571,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for AxisExistsReplay {
         Self::Prepared: 'a,
     {
         let mut found = Vec::new();
-        for call in calls(actual) {
+        for call in expansion::calls(actual) {
             if let OperatorCall::Axis(axis) = call {
                 found.push(format!(
                     "AXIS\tdirection={:?}\texists={:?}",
@@ -582,20 +579,20 @@ impl ReplayCase<ryo_replay::RecordingKit> for AxisExistsReplay {
                 ));
             }
         }
-        matches_rows(checks, "related-column-use", expected, &found);
+        builder::matches_rows(checks, "related-column-use", expected, &found);
     }
 }
 
 /// Check both sides of the translated equality and the scalar predicate on the right source.
 pub(crate) struct FilterExpressionsReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for FilterExpressionsReplay {
+impl ReplayCase<RecordingKit> for FilterExpressionsReplay {
     const OPERATION: OperationId = OperationId::new("plan.passes.filter-expressions");
-    type Prepared = PassesInput<ryo_replay::ComponentKit>;
+    type Prepared = PassesInput<ComponentKit>;
     type Expected = Vec<String>;
     type Output<'a> = &'a Steps;
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         control_passes(
             capture,
@@ -611,9 +608,8 @@ impl ReplayCase<ryo_replay::RecordingKit> for FilterExpressionsReplay {
     where
         Self::Prepared: 'a,
     {
-        use ryo_operators::{Comparator, PlanConstant, PlanExpression, SourceAlias};
         let mut found = Vec::new();
-        for call in calls(actual) {
+        for call in expansion::calls(actual) {
             let OperatorCall::Select(join) = call else {
                 continue;
             };
@@ -653,6 +649,6 @@ impl ReplayCase<ryo_replay::RecordingKit> for FilterExpressionsReplay {
             };
             found.push(row);
         }
-        matches_rows(checks, "translated-filter", expected, &found);
+        builder::matches_rows(checks, "translated-filter", expected, &found);
     }
 }

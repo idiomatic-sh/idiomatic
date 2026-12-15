@@ -1,9 +1,8 @@
 //! The `validation` concept's failures.
-
 use crate::operation_shapes::types::ArgumentSlot;
-use crate::query_tokens::types::QueryOrigin;
 use crate::query_tokens::types::{
-    ObservationName, OperationName, QuerySpan, StepSpelling, WrittenParameter,
+    ObservationName, OperationName, QueryOrigin, QuerySpan, StepSpelling, TypeName,
+    WrittenParameter,
 };
 use ryo_relations::description::types::RelationName;
 
@@ -14,7 +13,7 @@ pub enum ValidationError {
     #[error("no parameter type `{}`", .kind.as_ref())]
     UnknownParameterType {
         /// Unknown type spelling.
-        kind: crate::query_tokens::types::TypeName,
+        kind: TypeName,
         /// Location of the declaration.
         span: QuerySpan,
     },

@@ -1,10 +1,12 @@
 //! Expanded operator steps and internal expansion state shared with passes, partition, and lower.
-
 use crate::lower::types::{PlanLoweringError, PlanRelation, RuleEmit, RuleRole};
 use crate::partition::types::BaseUse;
+use hashbrown::{DefaultHashBuilder, HashTable};
 use ryo_operators::{OperatorCall, OperatorFault, RuleOrdinal, StepNumber};
+use ryo_relations::catalog::types::Relation;
 use ryo_ryoql::{Attribution, QuerySpan};
 use ryo_table::table::schema::Shape;
+use ryo_tree::tree_read::types::Presence;
 use std::collections::HashMap;
 
 /// Crate-internal storage behind [`Steps`].
@@ -19,7 +21,7 @@ pub(crate) struct StepsInner {
     /// Admitted output shapes for each step.
     pub shapes: Vec<Shape>,
     /// Whether each step is emitted by an emitting rule.
-    pub emitted: Vec<ryo_tree::tree_read::types::Presence>,
+    pub emitted: Vec<Presence>,
     /// Per-rule emit records indexed by rule ordinal.
     pub emits: HashMap<RuleOrdinal, RuleEmit>,
     /// Direct base uses per step in operand order.
@@ -29,7 +31,7 @@ pub(crate) struct StepsInner {
     /// Fallback empty shape returned for an out-of-range step.
     pub empty_shape: Shape,
     /// File-inventory relation resolved through the injected `Catalog`, if declared.
-    pub file_inventory: Option<ryo_relations::catalog::types::Relation>,
+    pub file_inventory: Option<Relation>,
 }
 
 /// One pack's expanded steps and the facts read by passes and partition.
@@ -119,9 +121,9 @@ pub(crate) struct SharedSteps {
     /// Interned operator calls in dense step order.
     pub steps: Vec<OperatorCall>,
     /// Hash table mapping call hash to dense step ordinal.
-    pub numbers: hashbrown::HashTable<InternedStep>,
+    pub numbers: HashTable<InternedStep>,
     /// Hasher used for call fingerprinting.
-    pub hasher: hashbrown::DefaultHashBuilder,
+    pub hasher: DefaultHashBuilder,
 }
 
 /// Fingerprint of an interned [`OperatorCall`].

@@ -1,27 +1,26 @@
 //! Unit tests for scalar expression, filter, and projection lowering.
-
-use crate::expansion::concepts::filters::service::{aliased_col, fold_expressions};
+use crate::cases::{TestEventLog, count_enters, count_leaves};
+use crate::expansion::concepts::filters::service as filters;
+use crate::expansion::concepts::filters::service::SelectConditions;
 use crate::expansion::concepts::state::types::{AliasText, ColumnText};
+use crate::lower::types::PlanLoweringError;
+use crate::lower_fixture;
 use ryo_operators::PlanExpression;
+use ryo_ryoql::{Expression, RuleProgram};
 
 #[test]
 fn fold_expressions_combines_aliased_columns_with_and() {
-    let left = aliased_col(ColumnText("id"), AliasText("l"));
-    let right = aliased_col(ColumnText("id"), AliasText("r"));
-    assert!(fold_expressions(Vec::new(), PlanExpression::And).is_none());
-    let combined =
-        fold_expressions(vec![left, right], PlanExpression::And).expect("combined expression");
+    let left = filters::aliased_col(ColumnText("id"), AliasText("l"));
+    let right = filters::aliased_col(ColumnText("id"), AliasText("r"));
+    assert!(super::service::fold_expressions(Vec::new(), PlanExpression::And).is_none());
+    let combined = filters::fold_expressions(vec![left, right], PlanExpression::And)
+        .expect("combined expression");
     assert!(matches!(combined, PlanExpression::And(_)));
 }
 
 #[test]
 fn unbound_parameter_closes_the_condition_measurement() {
-    use crate::cases::{TestEventLog, count_enters, count_leaves};
-    use crate::expansion::concepts::filters::service::SelectConditions;
-    use crate::lower::types::PlanLoweringError;
-    use crate::lower_fixture::single_pack;
-    use ryo_ryoql::{Expression, RuleProgram};
-    let pack = single_pack(
+    let pack = lower_fixture::single_pack(
         "r0",
         r#"let hits = select id, file, span from "syntax-tree" where kind = $missing; emit hits subject file key(span);"#,
     );

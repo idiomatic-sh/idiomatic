@@ -1,14 +1,16 @@
 //! Unit tests for primitive expansion call-argument consumers.
-
+use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::concepts::state::types::{
     ArgKey, ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling,
 };
-use crate::{ArgumentsService, DeduplicateArguments as _, ReadArguments as _};
+use crate::{ArgumentsService, DeduplicateArguments as _, ReadArguments as _, lower_fixture};
+use instrumentation::Off;
 use ryo_operators::{LiteralText, PlanConstant, PlanNumber, StepNumber, WholeNumber};
+use ryo_ryoql::{Expression, RuleProgram};
 
 #[test]
 fn argument_consumers_extract_step_text_column_and_whole() {
-    let owner = ArgumentsService::new(instrumentation::Off);
+    let owner = ArgumentsService::new(Off);
     let mut args = GivenArgs {
         operator: OperatorSpelling("test-op"),
         arguments: vec![
@@ -61,10 +63,7 @@ fn argument_consumers_extract_step_text_column_and_whole() {
 
 #[test]
 fn last_value_replaces_the_first_argument_without_changing_its_position() {
-    use crate::cases::{TestEventLog, count_enters, count_leaves};
-    use crate::lower_fixture::single_pack;
-    use ryo_ryoql::{Expression, RuleProgram};
-    let pack = single_pack(
+    let pack = lower_fixture::single_pack(
         "r0",
         "let result = project(columns=[\"id\"], from=source, columns=[\"file\", \"span\"]); emit result subject file key(span);",
     );

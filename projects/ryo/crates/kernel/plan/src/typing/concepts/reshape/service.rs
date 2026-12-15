@@ -1,24 +1,20 @@
 //! Typing for table reshaping operators: `project`, `extend`, `rows`, `rank`, `words`, `prefixes`, `capture`, `subtree-class`.
-
 use super::interface::ReshapeServicePort;
 use crate::expansion::constants::{
     ARG_CAPTURES, ARG_COLUMN, ARG_COLUMNS, ARG_FROM, ARG_LABELS, ARG_LEAVES, ARG_OUTPUT, ARG_PATH,
     ARG_PATTERN, ARG_RELATION, ARG_SETS, ARG_TEXT, ARG_VALUES, ARG_WORD, OP_CAPTURE, OP_EXTEND,
     OP_PREFIXES, OP_PROJECT, OP_RANK, OP_ROWS, OP_WORDS,
 };
-use crate::typing::concepts::checks::service::{
-    arg_word, arg_words, bad_arg, check_span_only_key, ensure_new_column, find_arg, find_column,
-    has_file_or_node, has_span, open_col,
-};
-use crate::typing::concepts::resolve::service::call_input;
+use crate::typing::concepts::checks::service as checks;
+use crate::typing::concepts::resolve::service as resolve;
 use crate::typing::errors::TypingError;
-use crate::typing::types::ArgumentFault;
 use crate::typing::types::{
-    ArgWord, ColumnKey, ColumnPresence, NativeEdges, OpName, SlotName, TypedStep, TypingState,
+    ArgWord, ArgumentFault, ColumnKey, ColumnPresence, NativeEdges, OpName, SlotName, TypedStep,
+    TypingState,
 };
 use instrumentation::Instruments;
 use ryo_operators::StepScope;
-use ryo_ryoql::ryo_ql_syntax::service::{argument_name_text, written_parameter_text};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{ArgumentValue, Call, ParameterType, StepName};
 use ryo_table::table::types::{CellKind, Count};
 
@@ -48,17 +44,19 @@ impl<I: Instruments> ReshapeServicePort for ReshapeService<'_, I> {
         let point = concat!(module_path!(), stringify!(::type_reshape)).into();
         self.instruments.measure(point, || match op.0 {
             OP_PROJECT => {
-                let from = call_input(state, call, SlotName(ARG_FROM))?;
-                let col_names = arg_words(call, SlotName(ARG_COLUMNS))?;
+                let from = resolve::call_input(state, call, SlotName(ARG_FROM))?;
+                let col_names = checks::arg_words(call, SlotName(ARG_COLUMNS))?;
                 let mut fields = Vec::with_capacity(col_names.len());
                 for col in &col_names {
-                    fields.push(find_column(&from.fields, ColumnKey(&col.0), call.span)?.clone());
+                    fields.push(
+                        checks::find_column(&from.fields, ColumnKey(&col.0), call.span)?.clone(),
+                    );
                 }
-                check_span_only_key(from.scope, &fields, state.span)?;
+                checks::check_span_only_key(from.scope, &fields, state.span)?;
                 let scope = if from.scope == StepScope::PerFile
-                    && (has_file_or_node(&fields) == ColumnPresence::Present
-                        || has_span(&fields) == ColumnPresence::Present
-                        || has_file_or_node(&from.fields) == ColumnPresence::Absent)
+                    && (checks::has_file_or_node(&fields) == ColumnPresence::Present
+                        || checks::has_span(&fields) == ColumnPresence::Present
+                        || checks::has_file_or_node(&from.fields) == ColumnPresence::Absent)
                 {
                     StepScope::PerFile
                 } else {
@@ -79,20 +77,21 @@ impl<I: Instruments> ReshapeServicePort for ReshapeService<'_, I> {
                 type_text_append(state, name, call, SlotName(ARG_TEXT), SlotName(ARG_OUTPUT))
             }
             OP_CAPTURE => {
-                let mut from = call_input(state, call, SlotName(ARG_FROM))?;
-                let path_name = arg_word(call, SlotName(ARG_PATH))?;
-                let path_col = find_column(&from.fields, ColumnKey(&path_name.0), call.span)?;
+                let mut from = resolve::call_input(state, call, SlotName(ARG_FROM))?;
+                let path_name = checks::arg_word(call, SlotName(ARG_PATH))?;
+                let path_col =
+                    checks::find_column(&from.fields, ColumnKey(&path_name.0), call.span)?;
                 if !matches!(path_col.kind, CellKind::Symbol | CellKind::File) {
-                    return Err(bad_arg(
+                    return Err(checks::bad_arg(
                         call,
                         SlotName(ARG_PATH),
                         ArgumentFault::ExpectedTextColumn,
                     ));
                 }
-                let _pattern = arg_word(call, SlotName(ARG_PATTERN))?;
-                for cap in arg_words(call, SlotName(ARG_CAPTURES))? {
-                    ensure_new_column(&from.fields, ColumnKey(&cap.0), call.span)?;
-                    from.fields.push(open_col(cap, CellKind::Symbol));
+                let _pattern = checks::arg_word(call, SlotName(ARG_PATTERN))?;
+                for cap in checks::arg_words(call, SlotName(ARG_CAPTURES))? {
+                    checks::ensure_new_column(&from.fields, ColumnKey(&cap.0), call.span)?;
+                    from.fields.push(checks::open_col(cap, CellKind::Symbol));
                 }
                 Ok(TypedStep {
                     name: Some(name.clone()),
@@ -102,13 +101,13 @@ impl<I: Instruments> ReshapeServicePort for ReshapeService<'_, I> {
                 })
             }
             _ => {
-                let mut from = call_input(state, call, SlotName(ARG_FROM))?;
-                let _rel = call_input(state, call, SlotName(ARG_RELATION))?;
-                let _labels = call_input(state, call, SlotName(ARG_LABELS))?;
-                let _leaves = call_input(state, call, SlotName(ARG_LEAVES))?;
-                let output = arg_word(call, SlotName(ARG_OUTPUT))?;
-                ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
-                from.fields.push(open_col(output, CellKind::Number));
+                let mut from = resolve::call_input(state, call, SlotName(ARG_FROM))?;
+                let _rel = resolve::call_input(state, call, SlotName(ARG_RELATION))?;
+                let _labels = resolve::call_input(state, call, SlotName(ARG_LABELS))?;
+                let _leaves = resolve::call_input(state, call, SlotName(ARG_LEAVES))?;
+                let output = checks::arg_word(call, SlotName(ARG_OUTPUT))?;
+                checks::ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
+                from.fields.push(checks::open_col(output, CellKind::Number));
                 Ok(TypedStep {
                     name: Some(name.clone()),
                     fields: from.fields,
@@ -126,30 +125,30 @@ fn type_extend(
     name: &StepName,
     call: &Call,
 ) -> Result<TypedStep, TypingError> {
-    let mut from = call_input(state, call, SlotName(ARG_FROM))?;
-    let ArgumentValue::Map(entries) = &find_arg(call, SlotName(ARG_VALUES))?.value else {
-        return Err(bad_arg(
+    let mut from = resolve::call_input(state, call, SlotName(ARG_FROM))?;
+    let ArgumentValue::Map(entries) = &checks::find_arg(call, SlotName(ARG_VALUES))?.value else {
+        return Err(checks::bad_arg(
             call,
             SlotName(ARG_VALUES),
             ArgumentFault::ExpectedMap,
         ));
     };
     for entry in entries {
-        let col_name_str: &str = argument_name_text(&entry.name).into();
+        let col_name_str: &str = ryo_ql_syntax::argument_name_text(&entry.name).into();
         let col_name = ArgWord(col_name_str.to_owned());
-        ensure_new_column(&from.fields, ColumnKey(&col_name.0), call.span)?;
+        checks::ensure_new_column(&from.fields, ColumnKey(&col_name.0), call.span)?;
         let kind = match &entry.value {
             ArgumentValue::Number(_) => CellKind::Number,
             ArgumentValue::Text(_) | ArgumentValue::Word(_) => CellKind::Symbol,
             ArgumentValue::Parameter(param) => {
-                let param_name: &str = written_parameter_text(param).into();
+                let param_name: &str = ryo_ql_syntax::written_parameter_text(param).into();
                 let declared = state
                     .query
                     .parameters
                     .iter()
                     .find(|decl| decl.name.as_ref() == param_name)
                     .ok_or_else(|| {
-                        bad_arg(call, SlotName(ARG_VALUES), ArgumentFault::Undeclared)
+                        checks::bad_arg(call, SlotName(ARG_VALUES), ArgumentFault::Undeclared)
                     })?;
                 match declared.kind {
                     ParameterType::Number => CellKind::Number,
@@ -162,14 +161,14 @@ fn type_extend(
                 }
             }
             ArgumentValue::Step(_) | ArgumentValue::List(_) | ArgumentValue::Map(_) => {
-                return Err(bad_arg(
+                return Err(checks::bad_arg(
                     call,
                     SlotName(ARG_VALUES),
                     ArgumentFault::NumbersAndParametersOnly,
                 ));
             }
         };
-        from.fields.push(open_col(col_name, kind));
+        from.fields.push(checks::open_col(col_name, kind));
     }
     Ok(TypedStep {
         name: Some(name.clone()),
@@ -185,8 +184,8 @@ fn type_rows(
     name: &StepName,
     call: &Call,
 ) -> Result<TypedStep, TypingError> {
-    let col_names = arg_words(call, SlotName(ARG_COLUMNS))?;
-    let from_arg = find_arg(call, SlotName(ARG_FROM))?;
+    let col_names = checks::arg_words(call, SlotName(ARG_COLUMNS))?;
+    let from_arg = checks::find_arg(call, SlotName(ARG_FROM))?;
     match &from_arg.value {
         ArgumentValue::List(rows) => {
             for (idx, row) in rows.iter().enumerate() {
@@ -203,15 +202,17 @@ fn type_rows(
             }
         }
         ArgumentValue::Parameter(param) => {
-            let param_name: &str = written_parameter_text(param).into();
+            let param_name: &str = ryo_ql_syntax::written_parameter_text(param).into();
             let declared = state
                 .query
                 .parameters
                 .iter()
                 .find(|decl| decl.name.as_ref() == param_name)
-                .ok_or_else(|| bad_arg(call, SlotName(ARG_FROM), ArgumentFault::Undeclared))?;
+                .ok_or_else(|| {
+                    checks::bad_arg(call, SlotName(ARG_FROM), ArgumentFault::Undeclared)
+                })?;
             if declared.kind != ParameterType::Tables {
-                return Err(bad_arg(
+                return Err(checks::bad_arg(
                     call,
                     SlotName(ARG_FROM),
                     ArgumentFault::ExpectedTables,
@@ -223,7 +224,7 @@ fn type_rows(
         | ArgumentValue::Word(_)
         | ArgumentValue::Step(_)
         | ArgumentValue::Map(_) => {
-            return Err(bad_arg(
+            return Err(checks::bad_arg(
                 call,
                 SlotName(ARG_FROM),
                 ArgumentFault::ExpectedRows,
@@ -232,7 +233,7 @@ fn type_rows(
     }
     let fields = col_names
         .into_iter()
-        .map(|col| open_col(col, CellKind::Symbol))
+        .map(|col| checks::open_col(col, CellKind::Symbol))
         .collect();
     Ok(TypedStep {
         name: Some(name.clone()),
@@ -248,35 +249,35 @@ fn type_rank(
     name: &StepName,
     call: &Call,
 ) -> Result<TypedStep, TypingError> {
-    let mut from = call_input(state, call, SlotName(ARG_FROM))?;
-    let col_name = arg_word(call, SlotName(ARG_COLUMN))?;
-    let col = find_column(&from.fields, ColumnKey(&col_name.0), call.span)?;
+    let mut from = resolve::call_input(state, call, SlotName(ARG_FROM))?;
+    let col_name = checks::arg_word(call, SlotName(ARG_COLUMN))?;
+    let col = checks::find_column(&from.fields, ColumnKey(&col_name.0), call.span)?;
     if !matches!(col.kind, CellKind::Symbol | CellKind::File) {
-        return Err(bad_arg(
+        return Err(checks::bad_arg(
             call,
             SlotName(ARG_COLUMN),
             ArgumentFault::ExpectedTextColumn,
         ));
     }
-    if let ArgumentValue::Parameter(param) = &find_arg(call, SlotName(ARG_SETS))?.value {
-        let param_name: &str = written_parameter_text(param).into();
+    if let ArgumentValue::Parameter(param) = &checks::find_arg(call, SlotName(ARG_SETS))?.value {
+        let param_name: &str = ryo_ql_syntax::written_parameter_text(param).into();
         let declared = state
             .query
             .parameters
             .iter()
             .find(|decl| decl.name.as_ref() == param_name)
-            .ok_or_else(|| bad_arg(call, SlotName(ARG_SETS), ArgumentFault::Undeclared))?;
+            .ok_or_else(|| checks::bad_arg(call, SlotName(ARG_SETS), ArgumentFault::Undeclared))?;
         if declared.kind != ParameterType::TextSets {
-            return Err(bad_arg(
+            return Err(checks::bad_arg(
                 call,
                 SlotName(ARG_SETS),
                 ArgumentFault::ExpectedTextSets,
             ));
         }
     }
-    let output = arg_word(call, SlotName(ARG_OUTPUT))?;
-    ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
-    from.fields.push(open_col(output, CellKind::Number));
+    let output = checks::arg_word(call, SlotName(ARG_OUTPUT))?;
+    checks::ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
+    from.fields.push(checks::open_col(output, CellKind::Number));
     Ok(TypedStep {
         name: Some(name.clone()),
         fields: from.fields,
@@ -293,15 +294,19 @@ fn type_text_append(
     input_slot: SlotName,
     output_slot: SlotName,
 ) -> Result<TypedStep, TypingError> {
-    let mut from = call_input(state, call, SlotName(ARG_FROM))?;
-    let text_name = arg_word(call, input_slot)?;
-    let text_col = find_column(&from.fields, ColumnKey(&text_name.0), call.span)?;
+    let mut from = resolve::call_input(state, call, SlotName(ARG_FROM))?;
+    let text_name = checks::arg_word(call, input_slot)?;
+    let text_col = checks::find_column(&from.fields, ColumnKey(&text_name.0), call.span)?;
     if !matches!(text_col.kind, CellKind::Symbol | CellKind::File) {
-        return Err(bad_arg(call, input_slot, ArgumentFault::ExpectedTextColumn));
+        return Err(checks::bad_arg(
+            call,
+            input_slot,
+            ArgumentFault::ExpectedTextColumn,
+        ));
     }
-    let output = arg_word(call, output_slot)?;
-    ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
-    from.fields.push(open_col(output, CellKind::Symbol));
+    let output = checks::arg_word(call, output_slot)?;
+    checks::ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
+    from.fields.push(checks::open_col(output, CellKind::Symbol));
     Ok(TypedStep {
         name: Some(name.clone()),
         fields: from.fields,

@@ -1,5 +1,4 @@
 //! Cross-rule multi-query CSE: projection-widening scan sharing.
-
 use crate::lower::concepts::bases::types::{OwnedInput, ResolvedWorkerBase};
 use crate::lower::concepts::cse::types::{
     CostBucket, ExtractedProjection, GroupBucket, ProjectedPair, ProjectionSignature,
@@ -15,16 +14,14 @@ use crate::lower::types::{Plan, PlannedRule, RuleEmit, WorkerRule};
 use crate::partition::types::RuleCut;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::operator_catalog::service::items as select_items;
+use ryo_operators::operator_catalog::service as operator_catalog;
 use ryo_operators::{
     AliasName, CountMark, CountedRows, ExpressionColumn, OperatorCall, PlanExpression, ProbeMark,
     RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns, Side, SourceAlias,
     StepNumber, TreeForm,
 };
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::ColumnName,
-};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::ColumnName;
 use ryo_tree::tree_read::types::Presence;
 
 /// Resolve physical native column ordinal for `col_name` in `base` + `base_shape`.
@@ -246,7 +243,7 @@ impl<'i, I: Instruments, N: ScanConditionServicePort> ScanWidening<'i, I, N> {
             {
                 return Presence::Absent;
             }
-            let consumer_items = select_items(shared);
+            let consumer_items = operator_catalog::items(shared);
             if consumer_items.len() < orig_projected.len() {
                 return Presence::Present;
             }
@@ -456,7 +453,7 @@ impl<'i, I: Instruments, N: ScanConditionServicePort> ScanWidening<'i, I, N> {
             else {
                 continue;
             };
-            let items = select_items(shared_items);
+            let items = operator_catalog::items(shared_items);
             let Some(src) = select.sources.first().filter(|_| !items.is_empty()) else {
                 continue;
             };
@@ -661,7 +658,7 @@ pub(crate) fn build_wrapper_projection(orig_select: &SelectArguments) -> Option<
     let SelectedColumns::Items(shared) = &orig_select.columns else {
         return None;
     };
-    let items: Vec<SelectItem> = select_items(shared)
+    let items: Vec<SelectItem> = operator_catalog::items(shared)
         .iter()
         .map(|item| {
             let src_col = if let PlanExpression::Column(col) = &item.value {

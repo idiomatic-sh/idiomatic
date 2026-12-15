@@ -1,29 +1,37 @@
 //! Original query tokens phase observations reached through the public checker.
-use super::check::{Input, restore};
+use super::check;
+use super::check::Input;
+use super::query_syntax::ExpressionReplay;
+use super::ryo_ql_syntax::{ReadInput, ReadReplay};
 use instrumentation::Instruments;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
+use ryo_ryoql::{CheckError, CheckedQuery, Expression, QuerySourceId, SyntaxError, WrittenProgram};
 use std::marker::PhantomData;
+
 /// Replay the authenticated written call argument labels expectation.
 pub(crate) struct QueryTokensReplay<I>(PhantomData<I>);
 impl<I: Instruments> ReplayCase<I> for QueryTokensReplay<I> {
     const OPERATION: OperationId = OperationId::new("ryoql.query_tokens");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
-    type Output<'a> = Vec<Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>>;
+    type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
     fn prepare(
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        restore(capture, kit, "query_tokens")
+        check::restore(capture, kit, "query_tokens")
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        super::check::checked(state)
+        check::checked(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        super::check::compare(
+        check::compare(
             expected,
             actual,
             checks,
@@ -31,7 +39,7 @@ impl<I: Instruments> ReplayCase<I> for QueryTokensReplay<I> {
             |query, rows| {
                 let id = &query.source;
                 for step in &query.root.steps {
-                    if let ryo_ryoql::Expression::Call(call) = &step.expression {
+                    if let Expression::Call(call) = &step.expression {
                         let operation = <&str>::from(
                             ryo_ryoql::ryo_ql_syntax::service::operation_name_text(&call.name),
                         );
@@ -54,17 +62,14 @@ impl<I: Instruments> ReplayCase<I> for QueryTokensReplay<I> {
 
 /// Measure the call parser and reuse the expression check for argument names, values, order and span.
 pub(crate) struct CallReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for CallReplay {
+impl ReplayCase<RecordingKit> for CallReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.call-tokens");
-    type Prepared = super::ryo_ql_syntax::ReadInput<ryo_replay::ComponentKit>;
+    type Prepared = ReadInput<ComponentKit>;
     type Expected = Vec<String>;
-    type Output<'a> = (
-        &'a ryo_ryoql::QuerySourceId,
-        Result<ryo_ryoql::WrittenProgram, ryo_ryoql::SyntaxError>,
-    );
+    type Output<'a> = (&'a QuerySourceId, Result<WrittenProgram, SyntaxError>);
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         super::ryo_ql_syntax::written_call(
             capture,
@@ -72,12 +77,12 @@ impl ReplayCase<ryo_replay::RecordingKit> for CallReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        super::ryo_ql_syntax::ReadReplay::<ryo_replay::ComponentKit>::run(state)
+        ReadReplay::<ComponentKit>::run(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        super::query_syntax::ExpressionReplay::verify(expected, actual, checks);
+        ExpressionReplay::verify(expected, actual, checks);
     }
 }

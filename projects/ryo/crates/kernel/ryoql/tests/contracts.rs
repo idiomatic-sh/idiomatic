@@ -1,6 +1,8 @@
 //! External reader for original Ruff documents.
 #![cfg(test)]
 use ryo_ryoql::{QuerySourceId, QueryView, Syntax as _};
+use std::ffi::OsStr;
+use std::path::Path;
 
 #[path = "suites/contracts.rs"]
 mod suites;
@@ -14,15 +16,15 @@ fn reads_the_shipped_log009_root_and_all_twelve_reachable_fragments() {
         .read(QueryView::from(root))
         .expect("valid shipped LOG009 root");
     assert_eq!(program.emit.step.0.to_string(), "violations");
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/check/django/fragments");
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/check/django/fragments");
     let mut parsed = Vec::new();
     for entry in std::fs::read_dir(directory).expect("original fixture directory") {
         let entry = entry.expect("fixture entry");
         let file = entry.path();
         let name = file
             .file_stem()
-            .and_then(std::ffi::OsStr::to_str)
+            .and_then(OsStr::to_str)
             .expect("UTF-8 fragment");
         let source = std::fs::read_to_string(&file).expect("original source");
         let fragment = parser

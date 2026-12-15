@@ -1,6 +1,5 @@
 //! Refusals raised while linking a parsed query bundle.
-
-use crate::query_tokens::types::QueryOrigin;
+use crate::query_tokens::types::{QueryOrigin, RefusalMessage};
 
 /// Why a parsed query bundle does not link.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -11,7 +10,7 @@ pub(crate) enum LinkingError {
         /// The source, byte span and expansion trace that caused the refusal.
         origin: QueryOrigin,
         /// Why linking failed.
-        message: crate::query_tokens::types::RefusalMessage,
+        message: RefusalMessage,
     },
 }
 

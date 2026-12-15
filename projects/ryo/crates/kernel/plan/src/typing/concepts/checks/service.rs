@@ -1,5 +1,4 @@
 //! Argument extraction, schema lookup, scope guards, and argument-fault builders for typing.
-
 use super::interface::ChecksServicePort;
 use crate::lower::types::WrittenText;
 use crate::typing::constants::{
@@ -12,19 +11,15 @@ use crate::typing::constants::{
     FAULT_SAME_COLUMNS, FAULT_SIBLING_OVER_TREE, FAULT_UNDECLARED, SEP_AND,
 };
 use crate::typing::errors::TypingError;
-use crate::typing::types::ArgumentFault;
 use crate::typing::types::{
-    ArgPresence, ArgWord, ColumnKey, ColumnPresence, JoinSideAlias, KindCompat, OpName, SideColumn,
-    SlotName, UniqueArgError,
+    ArgPresence, ArgWord, ArgumentFault, ColumnKey, ColumnPresence, JoinSideAlias, KindCompat,
+    OpName, SideColumn, SlotName, UniqueArgError,
 };
 use instrumentation::Instruments;
 use ryo_operators::{SourceAlias, StepScope};
 use ryo_relations::description::types::ColumnDescription;
 use ryo_relations::terms::types::Vocabulary;
-use ryo_ryoql::ryo_ql_syntax::service::{
-    argument_name_text, operation_name_text, step_spelling_text, word_text_text,
-    written_literal_text,
-};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{Argument, ArgumentValue, Call, ColumnReference, QuerySpan};
 use ryo_table::table::types::{CellKind, ColumnName};
 
@@ -227,9 +222,9 @@ pub(crate) fn check_unique_args(
     error_kind: UniqueArgError,
 ) -> Result<(), TypingError> {
     for (idx, arg) in call.arguments.iter().enumerate() {
-        let name: &str = argument_name_text(&arg.name).into();
+        let name: &str = ryo_ql_syntax::argument_name_text(&arg.name).into();
         let repeated = call.arguments.iter().take(idx).any(|earlier| {
-            let earlier_name: &str = argument_name_text(&earlier.name).into();
+            let earlier_name: &str = ryo_ql_syntax::argument_name_text(&earlier.name).into();
             earlier_name == name
         });
         if !allowed.iter().any(|slot| slot.0 == name) || repeated {
@@ -260,7 +255,7 @@ pub(crate) fn check_unique_args(
 /// Report whether `call` supplies an argument named `slot`.
 pub(crate) fn has_call_arg(call: &Call, slot: SlotName) -> ArgPresence {
     if call.arguments.iter().any(|arg| {
-        let name: &str = argument_name_text(&arg.name).into();
+        let name: &str = ryo_ql_syntax::argument_name_text(&arg.name).into();
         name == slot.0
     }) {
         ArgPresence::Present
@@ -275,7 +270,7 @@ pub(crate) fn find_arg(call: &Call, slot: SlotName) -> Result<&Argument, TypingE
         .iter()
         .rev()
         .find(|arg| {
-            let name: &str = argument_name_text(&arg.name).into();
+            let name: &str = ryo_ql_syntax::argument_name_text(&arg.name).into();
             name == slot.0
         })
         .ok_or_else(|| bad_arg(call, slot, ArgumentFault::Missing))
@@ -284,9 +279,9 @@ pub(crate) fn find_arg(call: &Call, slot: SlotName) -> Result<&Argument, TypingE
 /// Extract a single text/word spelling from an [`ArgumentValue`].
 pub(crate) fn value_word(value: &ArgumentValue) -> Option<ArgWord> {
     let text: &str = match value {
-        ArgumentValue::Text(lit) => written_literal_text(lit).into(),
-        ArgumentValue::Word(word) => word_text_text(word).into(),
-        ArgumentValue::Step(step) => step_spelling_text(&step.0).into(),
+        ArgumentValue::Text(lit) => ryo_ql_syntax::written_literal_text(lit).into(),
+        ArgumentValue::Word(word) => ryo_ql_syntax::word_text_text(word).into(),
+        ArgumentValue::Step(step) => ryo_ql_syntax::step_spelling_text(&step.0).into(),
         ArgumentValue::Number(_)
         | ArgumentValue::Parameter(_)
         | ArgumentValue::List(_)
@@ -327,7 +322,7 @@ pub(crate) fn bad_op_arg(call: &Call, op: OpName<'_>, reason: ArgumentFault) -> 
 
 /// Render [`ArgumentFault`] wording and construct [`TypingError::BadArgument`].
 fn build_bad_argument(call: &Call, argument: OpName<'_>, reason: ArgumentFault) -> TypingError {
-    let operation: &str = operation_name_text(&call.name).into();
+    let operation: &str = ryo_ql_syntax::operation_name_text(&call.name).into();
     let wording = match reason {
         ArgumentFault::MatchingGraphEntities => FAULT_MATCHING_GRAPH_ENTITIES,
         ArgumentFault::MatchingGraphKeys => FAULT_MATCHING_GRAPH_KEYS,

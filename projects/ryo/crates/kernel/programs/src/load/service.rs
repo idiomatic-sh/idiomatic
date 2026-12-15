@@ -1,5 +1,4 @@
 //! Rule-group loading service, `Programs` constructor, and read-only selectors.
-
 use super::constants::{
     ACCEPTED_NAME, LOAD_ASSEMBLE_POINT_NAME, LOAD_LOWER_POINT_NAME, LOAD_PARSE_POINT_NAME,
     LOAD_POINT_NAME, REFUSED_NAME, ROWS_IN_NAME, ROWS_OUT_NAME,
@@ -11,21 +10,18 @@ use super::types::{
     ProgramsOutcome, ProgramsPoint, ProgramsState, RuleCoverage, RuleRefusal, SharedPrograms,
 };
 use crate::bind::constants::{BIND_POINT_NAME, BIND_RULE_POINT_NAME};
-use crate::load::concepts::{
-    assembly::interface::AssemblyServicePort, catalog_parse::interface::CatalogParseServicePort,
-};
+use crate::load::concepts::assembly::interface::AssemblyServicePort;
+use crate::load::concepts::catalog_parse::interface::CatalogParseServicePort;
 use instrumentation::{
-    CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName, count_literal,
-    outcome_literal, point_literal,
+    CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
 use ryo_operators::{HostedNumber, OperatorCall, PreparedProgram, RuleOrdinal};
-use ryo_plan::{
-    lower::types::{BindingSlice, Plan, PlanEmit, PlannedRule, RuleEmit, WorkerRule},
-    partition::types::RuleCut,
-};
+use ryo_plan::lower::types::{BindingSlice, Plan, PlanEmit, PlannedRule, RuleEmit, WorkerRule};
+use ryo_plan::partition::types::RuleCut;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Index;
 use std::sync::Arc;
 
 /// Load compatible packs in a single parse and assembly session.
@@ -126,12 +122,20 @@ impl ProgramsCount {
 impl From<ProgramsPoint> for PointName {
     fn from(point: ProgramsPoint) -> Self {
         match point {
-            ProgramsPoint::Load => const { point_literal(LOAD_POINT_NAME) },
-            ProgramsPoint::LoadParse => const { point_literal(LOAD_PARSE_POINT_NAME) },
-            ProgramsPoint::LoadLower => const { point_literal(LOAD_LOWER_POINT_NAME) },
-            ProgramsPoint::LoadAssemble => const { point_literal(LOAD_ASSEMBLE_POINT_NAME) },
-            ProgramsPoint::Bind => const { point_literal(BIND_POINT_NAME) },
-            ProgramsPoint::BindRule => const { point_literal(BIND_RULE_POINT_NAME) },
+            ProgramsPoint::Load => const { instrumentation::point_literal(LOAD_POINT_NAME) },
+            ProgramsPoint::LoadParse => {
+                const { instrumentation::point_literal(LOAD_PARSE_POINT_NAME) }
+            }
+            ProgramsPoint::LoadLower => {
+                const { instrumentation::point_literal(LOAD_LOWER_POINT_NAME) }
+            }
+            ProgramsPoint::LoadAssemble => {
+                const { instrumentation::point_literal(LOAD_ASSEMBLE_POINT_NAME) }
+            }
+            ProgramsPoint::Bind => const { instrumentation::point_literal(BIND_POINT_NAME) },
+            ProgramsPoint::BindRule => {
+                const { instrumentation::point_literal(BIND_RULE_POINT_NAME) }
+            }
         }
     }
 }
@@ -139,8 +143,8 @@ impl From<ProgramsPoint> for PointName {
 impl From<ProgramsCount> for CountName {
     fn from(count: ProgramsCount) -> Self {
         match count {
-            ProgramsCount::RowsIn => const { count_literal(ROWS_IN_NAME) },
-            ProgramsCount::RowsOut => const { count_literal(ROWS_OUT_NAME) },
+            ProgramsCount::RowsIn => const { instrumentation::count_literal(ROWS_IN_NAME) },
+            ProgramsCount::RowsOut => const { instrumentation::count_literal(ROWS_OUT_NAME) },
         }
     }
 }
@@ -148,8 +152,8 @@ impl From<ProgramsCount> for CountName {
 impl From<ProgramsOutcome> for OutcomeName {
     fn from(outcome: ProgramsOutcome) -> Self {
         match outcome {
-            ProgramsOutcome::Accepted => const { outcome_literal(ACCEPTED_NAME) },
-            ProgramsOutcome::Refused => const { outcome_literal(REFUSED_NAME) },
+            ProgramsOutcome::Accepted => const { instrumentation::outcome_literal(ACCEPTED_NAME) },
+            ProgramsOutcome::Refused => const { instrumentation::outcome_literal(REFUSED_NAME) },
         }
     }
 }
@@ -280,8 +284,8 @@ pub(crate) fn load_refusal(programs: &Programs, rule: RuleOrdinal) -> Option<&Ru
 /// Panics if `rule` was not admitted in `programs`.
 fn admitted_rule(programs: &Programs, rule: RuleOrdinal) -> &AdmittedRecord {
     let state = programs.as_ref();
-    let position = std::ops::Index::index(&state.admitted_index, &rule);
-    std::ops::Index::index(&state.admitted, usize::from(*position))
+    let position = Index::index(&state.admitted_index, &rule);
+    Index::index(&state.admitted, usize::from(*position))
 }
 
 /// Lends the frozen load dictionary that workers seed from.
@@ -348,8 +352,8 @@ pub fn coverage(programs: &Programs, rule: RuleOrdinal, slice: BindingSlice) -> 
         BindingSlice::Ordinary => &state.ordinary_coverage,
         BindingSlice::FileSlice => &state.slice_coverage,
     };
-    let position = std::ops::Index::index(table, &rule);
-    std::ops::Index::index(&state.coverages, usize::from(*position))
+    let position = Index::index(table, &rule);
+    Index::index(&state.coverages, usize::from(*position))
 }
 
 /// Lends the rule's emit descriptor from its lowered plan.
@@ -360,8 +364,8 @@ pub fn coverage(programs: &Programs, rule: RuleOrdinal, slice: BindingSlice) -> 
 #[must_use = "Inspect the PlanEmit descriptor to map findings."]
 pub fn emit(programs: &Programs, rule: RuleOrdinal) -> &PlanEmit {
     let state = programs.as_ref();
-    let position = std::ops::Index::index(&state.emit_index, &rule);
-    std::ops::Index::index(&state.emits, usize::from(*position))
+    let position = Index::index(&state.emit_index, &rule);
+    Index::index(&state.emits, usize::from(*position))
 }
 
 /// Lends the rule's original lowered cut.
@@ -373,13 +377,13 @@ pub fn emit(programs: &Programs, rule: RuleOrdinal) -> &PlanEmit {
 pub fn cut(programs: &Programs, rule: RuleOrdinal) -> &RuleCut {
     let state = programs.as_ref();
     if let Some(&position) = state.admitted_index.get(&rule)
-        && let Some(remapped) = &std::ops::Index::index(&state.admitted, usize::from(position)).cut
+        && let Some(remapped) = &Index::index(&state.admitted, usize::from(position)).cut
     {
         return remapped;
     }
-    let location = std::ops::Index::index(&state.plan_index, &rule);
-    let catalog = std::ops::Index::index(&state.catalogs, usize::from(location.catalog));
-    let planned = std::ops::Index::index(&catalog.rules, usize::from(location.planned));
+    let location = Index::index(&state.plan_index, &rule);
+    let catalog = Index::index(&state.catalogs, usize::from(location.catalog));
+    let planned = Index::index(&catalog.rules, usize::from(location.planned));
     &planned.cut
 }
 

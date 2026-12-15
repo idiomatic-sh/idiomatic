@@ -1,11 +1,10 @@
 //! Unit tests for backward node-origin tracing, join-equivalence origin, and cycle safety.
-
-use crate::cases::{TestEventLog, count_enters, count_leaves, sample_kinds};
+use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
+use crate::expansion::types::{Steps, StepsInner};
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::types::LowerRequest;
-use crate::lower_fixture::{lower_service, single_pack};
+use crate::lower::types::{LowerRequest, RuleEmit};
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::origin::interface::OriginServicePort;
 use crate::partition::concepts::origin::service::{
@@ -13,17 +12,17 @@ use crate::partition::concepts::origin::service::{
 };
 use crate::partition::concepts::origin::types::AxisOrientation;
 use crate::partition::types::{CrossingBound, NodeDemand, RuleCut};
+use crate::{cases, lower_fixture};
 use instrumentation::Off;
 use ryo_operators::{
-    Comparator, CountMark, Direction, ExpressionColumn, OperatorCall, OperatorCatalogService,
-    PlanExpression, ProbeMark, RowComparison, RowCondition, SelectArguments, SelectItem,
-    SelectSource, SelectedColumns, SourceAlias, StepNumber,
+    AliasName, Comparator, CountMark, Direction, ExpressionColumn, OperatorCall,
+    OperatorCatalogService, OperatorItems, PlanExpression, ProbeMark, RowComparison, RowCondition,
+    SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias, StepNumber,
 };
 use ryo_relations::CatalogService;
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, ColumnName, ShapeColumn},
-};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
+use std::collections::HashMap;
 
 #[test]
 fn node_origin_and_axis_orientation_classify_directions_and_demands() {
@@ -45,18 +44,17 @@ fn node_origin_and_axis_orientation_classify_directions_and_demands() {
         NodeDemand::Column { .. }
     ));
 
-    let pack = single_pack(
+    let pack = lower_fixture::single_pack(
         "r0",
         "let e = select parent, child from \"syntax-child\";\nemit e subject \"parent\" key(\"child\");",
     );
-    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded =
-        crate::lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-            pack: &pack,
-            hosted: &[],
-            declared: &[],
-            bound_observations: &[],
-        });
+    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
     assert_eq!(
         native_child_extent(&expanded.steps, StepNumber::from(0_usize)),
         Some(ryo_relations::catalog::types::NodeExtent::Own)
@@ -73,8 +71,8 @@ fn node_origin_and_axis_orientation_classify_directions_and_demands() {
 
 #[test]
 fn select_node_origin_follows_join_equality_to_narrower_wide_source() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     // `root_children` is Wide (Children of `alpha-root`s).
     // `child_nodes` joins Wide `root_children` with Local `syntax-tree` on `l.child = r.id`,
     // projecting `r.id` (from Local `syntax-tree`!).
@@ -91,7 +89,7 @@ let desc = axis(from=child_nodes, relation=\"syntax-child\", direction=child, do
 emit desc subject \"file\" key(\"span\");";
 
     let plan = service.lower(LowerRequest {
-        packs: &[single_pack("join-equiv-origin", query)],
+        packs: &[lower_fixture::single_pack("join-equiv-origin", query)],
         hosted: &[],
         declared: &[],
         kinds: &kinds,
@@ -144,8 +142,8 @@ fn check(service: &impl OriginServicePort) {
         name: ColumnName::from(String::from("id")),
         kind: CellKind::Node,
     }]);
-    let alias_l = SourceAlias::Written(ryo_operators::AliasName::from(String::from("l")));
-    let alias_r = SourceAlias::Written(ryo_operators::AliasName::from(String::from("r")));
+    let alias_l = SourceAlias::Written(AliasName::from(String::from("l")));
+    let alias_r = SourceAlias::Written(AliasName::from(String::from("r")));
     // Synthetic cyclic graph: step 0 references step 0 via join equality `l.id = r.id` while Wide.
     let cyclic_select = OperatorCall::Select(SelectArguments {
         sources: vec![
@@ -185,15 +183,15 @@ fn check(service: &impl OriginServicePort) {
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     });
-    let steps = crate::expansion::types::Steps::from(crate::expansion::types::StepsInner {
+    let steps = Steps::from(StepsInner {
         calls: vec![cyclic_select],
         readers: vec![vec![StepNumber::from(0_usize)]],
         inputs: vec![vec![StepNumber::from(0_usize), StepNumber::from(0_usize)]],
         shapes: vec![node_shape],
         emitted: vec![ryo_tree::tree_read::types::Presence::Absent],
-        emits: std::collections::HashMap::new(),
+        emits: HashMap::new(),
         bases: vec![Vec::new()],
-        unwritten: crate::lower::types::RuleEmit::Unwritten,
+        unwritten: RuleEmit::Unwritten,
         empty_shape: Shape::from(Vec::new()),
         file_inventory: None,
     });

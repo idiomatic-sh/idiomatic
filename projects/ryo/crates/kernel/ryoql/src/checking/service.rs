@@ -1,22 +1,17 @@
 //! Validate module declarations, imports, identities and cycles before expanding calls.
-
-use super::types::{FragmentChecks, ImportAlias, ImportIndex};
-use crate::linking::errors::LinkingError;
-use crate::linking::service::located;
-use crate::linking::service::source_id;
-use crate::linking::service::trace_site;
-use crate::operation_shapes::constants::fragment_scalar_kind_named;
-use crate::operation_shapes::constants::relation_cell_kind_named;
-use crate::program::types::FragmentProgram;
-use crate::program::types::ImportDeclaration;
-use crate::program::types::LetStep;
-use crate::query_tokens::types::QuerySourceId;
-use crate::query_tokens::types::QueryTraceSite;
-use crate::query_tokens::types::StepIdentified;
+use super::types::{FragmentChecks, ImportAlias, ImportIndex, RefusedImport};
+use crate::linking::errors::{LinkFault, LinkingError};
+use crate::linking::service as linking;
+use crate::operation_shapes::constants as operation_shapes_constants;
+use crate::program::types::{
+    FragmentProgram, ImportDeclaration, LetStep, RelationSignature, WrittenProgram,
+};
+use crate::query_tokens::types::{Linking, QuerySourceId, QueryTraceSite, StepIdentified};
 use crate::ryo_ql_syntax::types::RyoQlQuery;
+use crate::validation::errors::ValidationError;
 use instrumentation::Instruments;
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
+use std::borrow::Borrow;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Rejects repeated step names within one source module.
 pub(crate) fn validate_step_names(
@@ -26,7 +21,7 @@ pub(crate) fn validate_step_names(
     let mut names = BTreeSet::new();
     for step in steps {
         if !names.insert(step.name.0.as_ref()) {
-            return Err(located(
+            return Err(linking::located(
                 source,
                 step.span,
                 &[],
@@ -48,7 +43,7 @@ pub(crate) fn validate_fragment_signature(
     let mut names = BTreeSet::new();
     for input in &fragment.inputs {
         if !names.insert(input.name.as_ref()) {
-            return Err(located(
+            return Err(linking::located(
                 source,
                 input.span,
                 &[],
@@ -62,7 +57,7 @@ pub(crate) fn validate_fragment_signature(
     }
     for parameter in &fragment.parameters {
         if !names.insert(parameter.parameter.as_ref()) {
-            return Err(located(
+            return Err(linking::located(
                 source,
                 parameter.span,
                 &[],
@@ -72,8 +67,9 @@ pub(crate) fn validate_fragment_signature(
                 ),
             ));
         }
-        if fragment_scalar_kind_named(parameter.kind.as_ref()).is_none() {
-            return Err(located(
+        if operation_shapes_constants::fragment_scalar_kind_named(parameter.kind.as_ref()).is_none()
+        {
+            return Err(linking::located(
                 source,
                 parameter.span,
                 &[],
@@ -90,12 +86,12 @@ pub(crate) fn validate_fragment_signature(
 /// Checks that relation signature columns use supported kinds and unique names.
 pub(crate) fn validate_relation_signature(
     source: &QuerySourceId,
-    signature: &crate::program::types::RelationSignature,
+    signature: &RelationSignature,
 ) -> Result<(), LinkingError> {
     let mut names = BTreeSet::new();
     for column in &signature.columns {
-        if relation_cell_kind_named(column.kind.as_ref()).is_none() {
-            return Err(located(
+        if operation_shapes_constants::relation_cell_kind_named(column.kind.as_ref()).is_none() {
+            return Err(linking::located(
                 source,
                 column.span,
                 &[],
@@ -103,7 +99,7 @@ pub(crate) fn validate_relation_signature(
             ));
         }
         if !names.insert(column.name.as_ref()) {
-            return Err(located(
+            return Err(linking::located(
                 source,
                 column.span,
                 &[],
@@ -129,11 +125,11 @@ pub(crate) fn imports_for(
             .insert(ImportAlias(import.alias.as_ref().into()), import.clone())
             .is_some()
         {
-            return Err(located(
+            return Err(linking::located(
                 source,
                 import.span,
                 &[],
-                crate::linking::errors::LinkFault::DuplicateImportAlias,
+                LinkFault::DuplicateImportAlias,
             ));
         }
     }
@@ -147,12 +143,12 @@ pub(crate) fn validate_import_targets(
 ) -> Result<(), LinkingError> {
     for (source, aliases) in imports {
         for import in aliases.0.values() {
-            let target = source_id(source, import)?;
+            let target = linking::source_id(source, import)?;
             if !bundle.modules.index.modules.contains_key(&target) {
-                return Err(located(
+                return Err(linking::located(
                     source,
                     import.span,
-                    &[trace_site(source, &target, import.span)],
+                    &[linking::trace_site(source, &target, import.span)],
                     format!(
                         "query module `{}` was not supplied in the bundle",
                         <&str>::from(crate::ryo_ql_syntax::service::query_source_id_text(&target))
@@ -177,12 +173,12 @@ fn visit(
         .into_iter()
         .flat_map(|index| index.0.values())
     {
-        let target = source_id(source, import)?;
-        let edge = trace_site(source, &target, import.span);
+        let target = linking::source_id(source, import)?;
+        let edge = linking::trace_site(source, &target, import.span);
         if colors.contains(&target) {
             let mut trace = path.clone();
             trace.push(edge);
-            return Err(located(
+            return Err(linking::located(
                 source,
                 import.span,
                 &trace,
@@ -210,10 +206,10 @@ pub(crate) fn reject_root_cycles(
     let mut colors = BTreeSet::from([root.clone()]);
     let mut path = Vec::new();
     for import in own.0.values() {
-        let target = source_id(root, import)?;
-        let edge = trace_site(root, &target, import.span);
+        let target = linking::source_id(root, import)?;
+        let edge = linking::trace_site(root, &target, import.span);
         if colors.contains(&target) {
-            return Err(located(
+            return Err(linking::located(
                 root,
                 import.span,
                 &[edge],
@@ -272,7 +268,7 @@ impl<'i, I: Instruments> FragmentChecker<'i, I> {
             for (id, aliases) in &checks.imports {
                 let one = BTreeMap::from([(id.clone(), aliases.clone())]);
                 if let Err(refused) = validate_import_targets(bundle, &one) {
-                    checks.target = Some(super::types::RefusedImport {
+                    checks.target = Some(RefusedImport {
                         source: id.clone(),
                         error: refused,
                     });
@@ -291,27 +287,25 @@ impl<'i, I: Instruments> FragmentChecker<'i, I> {
     }
 }
 
-impl std::borrow::Borrow<str> for ImportAlias {
+impl Borrow<str> for ImportAlias {
     fn borrow(&self) -> &str {
         &self.0
     }
 }
 
 /// Reject missing or duplicate step identities in a linked program.
-pub(crate) fn validate_identities(
-    program: &crate::program::types::WrittenProgram,
-) -> Result<(), crate::validation::errors::ValidationError> {
-    if program.linked == crate::query_tokens::types::Linking::Linked {
+pub(crate) fn validate_identities(program: &WrittenProgram) -> Result<(), ValidationError> {
+    if program.linked == Linking::Linked {
         let mut identities = BTreeSet::new();
         for step in &program.steps {
             let StepIdentified::Assigned(identity) = step.name.1 else {
-                return Err(crate::validation::errors::ValidationError::UnknownStep {
+                return Err(ValidationError::UnknownStep {
                     name: step.name.0.clone(),
                     span: step.span,
                 });
             };
             if !identities.insert(identity) {
-                return Err(crate::validation::errors::ValidationError::DuplicateStep {
+                return Err(ValidationError::DuplicateStep {
                     name: step.name.0.clone(),
                     span: step.span,
                 });

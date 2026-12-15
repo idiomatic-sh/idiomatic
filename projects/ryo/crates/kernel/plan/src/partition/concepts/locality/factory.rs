@@ -1,5 +1,6 @@
 //! Construct the component behind its contract.
 use super::interface::LocalityServicePort;
+use super::service::LocalityService;
 use crate::partition::concepts::classify::interface::ClassifyServicePort;
 use crate::partition::concepts::subtree::interface::SubtreeServicePort;
 use instrumentation::Instruments;
@@ -10,5 +11,5 @@ pub(crate) fn new(
     classes: impl SubtreeServicePort,
     classifier: impl ClassifyServicePort,
 ) -> impl LocalityServicePort {
-    super::service::LocalityService::new(instruments, classes, classifier)
+    LocalityService::new(instruments, classes, classifier)
 }

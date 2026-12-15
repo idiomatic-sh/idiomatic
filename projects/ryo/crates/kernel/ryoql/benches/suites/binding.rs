@@ -1,21 +1,32 @@
 //! Original binding phase observations reached through the public checker.
-use super::check::{Input, restore};
+use super::check;
+use super::check::Input;
 use instrumentation::Instruments;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
+use ryo_ryoql::ryo_ql_syntax::service::{
+    written_literal_text, written_name_text, written_relation_text,
+};
+use ryo_ryoql::{
+    ArgumentValue, CheckError, CheckedQuery, Condition, Expression, SourceReference, WrittenOperand,
+};
 use std::marker::PhantomData;
+
 /// Replay the authenticated bound fragment input spans expectation.
 pub(crate) struct BindingReplay<I>(PhantomData<I>);
 impl<I: Instruments> ReplayCase<I> for BindingReplay<I> {
     const OPERATION: OperationId = OperationId::new("ryoql.binding");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
-    type Output<'a> = Vec<Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>>;
+    type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
     fn prepare(
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        use ryo_ryoql::ryo_ql_syntax::service::{modules, root_id, with_modules};
-        let mut data = restore(capture, kit, "binding")?;
+        let mut data = check::restore(capture, kit, "binding")?;
         let mutations = crate::fixtures::mutations(capture)?;
         let mut request = data
             .prepared
@@ -23,23 +34,23 @@ impl<I: Instruments> ReplayCase<I> for BindingReplay<I> {
             .first()
             .ok_or_else(|| ReplayError::new("missing primary captured root"))?
             .clone();
-        let id = root_id(&request.text).to_string();
+        let id = ryo_ql_syntax::root_id(&request.text).to_string();
         let root = <&str>::from(ryo_ryoql::ryo_ql_syntax::service::root(&request.text));
         let changed = root.replacen(&mutations.binding_needle, "", 1);
         if changed == root {
             return Err(ReplayError::new("captured scalar binding changed"));
         }
-        request.text = with_modules(
+        request.text = ryo_ql_syntax::with_modules(
             id.as_str().into(),
             changed.as_str().into(),
-            modules(&request.text),
+            ryo_ql_syntax::modules(&request.text),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         data.prepared.requests.push(request);
         Ok(data)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        super::check::checked(state)
+        check::checked(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -56,13 +67,13 @@ impl<I: Instruments> ReplayCase<I> for BindingReplay<I> {
             .iter()
             .cloned()
             .partition(|row| row.starts_with("binding\trefusal\t"));
-        super::check::matches_rows(
+        check::matches_rows(
             checks,
             "missing-required-scalar-and-call-origin",
             &refusal,
             &last,
         );
-        super::check::compare(
+        check::compare(
             &positive,
             answers,
             checks,
@@ -75,9 +86,7 @@ impl<I: Instruments> ReplayCase<I> for BindingReplay<I> {
                             "binding\t{id}\t{}\t{}\t{}\t{}\t{}",
                             u64::from(contract.first),
                             u64::from(contract.result),
-                            <&str>::from(ryo_ryoql::ryo_ql_syntax::service::written_name_text(
-                                &input.name
-                            )),
+                            <&str>::from(written_name_text(&input.name)),
                             usize::from(input.span.start),
                             usize::from(input.span.end)
                         ));
@@ -90,33 +99,29 @@ impl<I: Instruments> ReplayCase<I> for BindingReplay<I> {
 
 /// Verify the contract input, remapped source and substituted filter literal together.
 pub(crate) struct ArgumentsReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for ArgumentsReplay {
+impl ReplayCase<RecordingKit> for ArgumentsReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.arguments");
-    type Prepared = Input<ryo_replay::ComponentKit>;
+    type Prepared = Input<ComponentKit>;
     type Expected = Vec<String>;
-    type Output<'a> = Vec<Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>>;
+    type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        super::check::invocation(
+        check::invocation(
             capture,
             kit.at_point("ryo_ryoql::binding::service::bind_arguments"),
             "bound-call",
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        super::check::checked(state)
+        check::checked(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        use ryo_ryoql::ryo_ql_syntax::service::{
-            written_literal_text, written_name_text, written_relation_text,
-        };
-        use ryo_ryoql::{ArgumentValue, Condition, Expression, SourceReference, WrittenOperand};
-        super::check::compare(
+        check::compare(
             expected,
             actual,
             checks,

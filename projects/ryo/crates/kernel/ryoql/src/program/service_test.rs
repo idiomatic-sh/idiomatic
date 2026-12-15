@@ -1,15 +1,21 @@
 //! Preserve the distinction between written names and linked identities.
+use crate::cases::Environment;
 use crate::query_tokens::types::StepIdentity;
-use crate::{Expression, SourceReference, Syntax as _};
+use crate::{
+    Expression, QueryModuleCatalog, QueryView, RyoQlSyntaxService, SourceReference, Syntax as _,
+};
+use instrumentation::recording::Recorder;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash as _, Hasher as _};
+use std::sync::Arc;
+
 #[test]
 fn source_names_keep_written_spelling_separate_from_definition_identity() {
-    let kit = instrumentation::recording::Recorder::default();
-    let reader = crate::RyoQlSyntaxService::<crate::cases::Environment<_>>::new(
-        crate::cases::grammar(kit.clone()),
-        kit.clone(),
-    );
+    let kit = Recorder::default();
+    let reader =
+        RyoQlSyntaxService::<Environment<_>>::new(crate::cases::grammar(kit.clone()), kit.clone());
     let parsed = reader
-        .read(crate::QueryView::from(
+        .read(QueryView::from(
             "let rows = select * from \"function\"; let copy = select * from rows; emit copy subject file key(span);",
         ))
         .expect("the query parses");
@@ -39,7 +45,7 @@ fn source_names_keep_written_spelling_separate_from_definition_identity() {
 
 #[test]
 fn sha256_matches_nist_standard_vectors() {
-    let empty = crate::program::service::sha256_view(crate::QueryView::from(""));
+    let empty = crate::program::service::sha256_view(QueryView::from(""));
     assert_eq!(
         empty.0,
         [
@@ -49,7 +55,7 @@ fn sha256_matches_nist_standard_vectors() {
             0xa495_991b_7852_b855,
         ]
     );
-    let abc = crate::program::service::sha256_view(crate::QueryView::from("abc"));
+    let abc = crate::program::service::sha256_view(QueryView::from("abc"));
     assert_eq!(
         abc.0,
         [
@@ -63,11 +69,7 @@ fn sha256_matches_nist_standard_vectors() {
 
 #[test]
 fn module_index_uses_o1_digest_equality_and_preserves_ordering() {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash as _, Hasher as _};
-    use std::sync::Arc;
-
-    let hash_of = |value: &crate::QueryModuleCatalog| {
+    let hash_of = |value: &QueryModuleCatalog| {
         let mut hasher = DefaultHasher::new();
         value.hash(&mut hasher);
         hasher.finish()

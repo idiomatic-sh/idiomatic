@@ -1,18 +1,16 @@
 //! Rule cut construction and crossing assembly.
-
 use super::interface::CrossingsServicePort;
-use crate::partition::concepts::columns::interface::ColumnsServicePort;
-use crate::partition::concepts::demand::interface::DemandServicePort;
-use crate::partition::concepts::filters::interface::FiltersServicePort;
-
-use crate::expansion::service::{calls, emit, shape};
+use crate::expansion::service as expansion;
 use crate::expansion::types::Steps;
 use crate::lower::types::RuleEmit;
-use crate::partition::concepts::anchors::service::{all_bases_scope_only, has_unsliced_host};
+use crate::partition::concepts::anchors::service as anchors;
 use crate::partition::concepts::anchors::types::{ScopeOnly, UnslicedHost};
-use crate::partition::concepts::columns::service::{locality_at, reach_at, step_inputs_of};
+use crate::partition::concepts::columns::interface::ColumnsServicePort;
+use crate::partition::concepts::columns::service as columns;
 use crate::partition::concepts::columns::types::{Locality, StepReach, SubjectUse};
-use crate::partition::concepts::demand::service::collect_ancestor_domains;
+use crate::partition::concepts::demand::interface::DemandServicePort;
+use crate::partition::concepts::demand::service as demand;
+use crate::partition::concepts::filters::interface::FiltersServicePort;
 use crate::partition::types::{Crossing, CrossingBound, Cut, RuleCut};
 use instrumentation::Instruments;
 use ryo_operators::{RuleOrdinal, StepNumber, StepScope, SubjectScope};
@@ -72,29 +70,30 @@ impl<
         self.instruments.measure(
             concat!(module_path!(), stringify!(::compute_rule_cut)).into(),
             || {
-                let RuleEmit::Written(written_emit) = emit(steps, rule) else {
+                let RuleEmit::Written(written_emit) = expansion::emit(steps, rule) else {
                     return RuleCut::ProjectOnly;
                 };
-                if all_bases_scope_only(steps) == ScopeOnly::Yes {
+                if anchors::all_bases_scope_only(steps) == ScopeOnly::Yes {
                     return RuleCut::ProjectOnly;
                 }
                 let emit_step = written_emit.step;
-                let cross_emit = locality_at(local, emit_step) != Locality::Local;
-                let wide = cross_emit || has_unsliced_host(steps, local) == UnslicedHost::Present;
+                let cross_emit = columns::locality_at(local, emit_step) != Locality::Local;
+                let wide =
+                    cross_emit || anchors::has_unsliced_host(steps, local) == UnslicedHost::Present;
                 if !wide {
                     return RuleCut::FileLocal;
                 }
-                let count = calls(steps).len();
+                let count = expansion::calls(steps).len();
                 let mut reached = vec![StepReach::Unreached; count];
                 if let Some(slot) = reached.get_mut(usize::from(emit_step)) {
                     *slot = StepReach::Reached;
                 }
                 for place in (0..count).rev() {
                     let step_num = StepNumber::from(place);
-                    if reach_at(&reached, step_num) == StepReach::Reached
-                        && locality_at(local, step_num) != Locality::Local
+                    if columns::reach_at(&reached, step_num) == StepReach::Reached
+                        && columns::locality_at(local, step_num) != Locality::Local
                     {
-                        for &src in step_inputs_of(steps, step_num) {
+                        for &src in columns::step_inputs_of(steps, step_num) {
                             if let Some(slot) = reached.get_mut(usize::from(src)) {
                                 *slot = StepReach::Reached;
                             }
@@ -109,7 +108,8 @@ impl<
                 let keyed = self
                     .demand
                     .collect_keyed_domains(steps, rule, local, &reached, &input_set);
-                let ancestor = collect_ancestor_domains(steps, rule, local, &reached, &input_set);
+                let ancestor =
+                    demand::collect_ancestor_domains(steps, rule, local, &reached, &input_set);
                 let reach = self
                     .demand
                     .collect_reach_domains(steps, rule, local, &reached, &input_set);
@@ -151,7 +151,7 @@ impl<
                             keys: projection.keys,
                             bound,
                             subject,
-                            shape: shape(steps, source).clone(),
+                            shape: expansion::shape(steps, source).clone(),
                         }
                     })
                     .collect();
@@ -176,19 +176,19 @@ fn collect_crossing_inputs(
     emit_step: StepNumber,
 ) -> BTreeSet<StepNumber> {
     let mut input_set = BTreeSet::new();
-    for place in 0..calls(steps).len() {
+    for place in 0..expansion::calls(steps).len() {
         let step_num = StepNumber::from(place);
-        if reach_at(reached, step_num) == StepReach::Reached
-            && locality_at(local, step_num) != Locality::Local
+        if columns::reach_at(reached, step_num) == StepReach::Reached
+            && columns::locality_at(local, step_num) != Locality::Local
         {
-            for &src in step_inputs_of(steps, step_num) {
-                if locality_at(local, src) == Locality::Local {
+            for &src in columns::step_inputs_of(steps, step_num) {
+                if columns::locality_at(local, src) == Locality::Local {
                     let _inserted = input_set.insert(src);
                 }
             }
         }
     }
-    if locality_at(local, emit_step) == Locality::Local {
+    if columns::locality_at(local, emit_step) == Locality::Local {
         let _inserted = input_set.insert(emit_step);
     }
     input_set
@@ -200,16 +200,16 @@ fn collect_cross_readers(
     local: &[Locality],
     reached: &[StepReach],
 ) -> Vec<Vec<StepNumber>> {
-    let count = calls(steps).len();
+    let count = expansion::calls(steps).len();
     let mut out = vec![Vec::new(); count];
     for place in 0..count {
         let step_num = StepNumber::from(place);
-        if reach_at(reached, step_num) != StepReach::Reached
-            || locality_at(local, step_num) == Locality::Local
+        if columns::reach_at(reached, step_num) != StepReach::Reached
+            || columns::locality_at(local, step_num) == Locality::Local
         {
             continue;
         }
-        for &src in step_inputs_of(steps, step_num) {
+        for &src in columns::step_inputs_of(steps, step_num) {
             if let Some(list) = out.get_mut(usize::from(src))
                 && list.last() != Some(&step_num)
             {

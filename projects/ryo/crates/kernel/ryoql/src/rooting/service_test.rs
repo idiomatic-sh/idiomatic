@@ -1,10 +1,15 @@
 //! The root of a bundle is given identities for its steps and an origin for its emit.
-
-use super::service::assign_root_identities;
-use crate::{Attribution, Linking, QuerySpan, StepIdentified, StepName, WrittenRelation};
-use crate::{Columns, Expression, Joining, QuerySource, Select, SourceReference};
-use crate::{LetStep, WrittenEmit, WrittenProgram};
+use super::service;
+use crate::cases::{FRAGMENT, IMPORT};
+use crate::{
+    Attribution, Check as _, Columns, Expression, Joining, LetStep, Linking, QuerySource,
+    QuerySpan, Select, SourceReference, StepIdentified, StepName, StepSpelling, WrittenEmit,
+    WrittenProgram, WrittenRelation, cases,
+};
+use instrumentation::recording::Recorder;
+use ryo_operators::SourceAlias;
 use ryo_table::table::types::ColumnName;
+use std::collections::BTreeMap;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy)]
@@ -20,13 +25,13 @@ type Value = bool;
 type Input = Scenario;
 
 fn fixture_span() -> QuerySpan {
-    crate::cases::span(3, 11)
+    cases::span(3, 11)
 }
 
 fn step(name: &str) -> LetStep {
     LetStep {
         name: StepName(
-            crate::StepSpelling::from(String::from(name)),
+            StepSpelling::from(String::from(name)),
             StepIdentified::Unassigned,
         ),
         expression: Expression::Select(Select {
@@ -35,7 +40,7 @@ fn step(name: &str) -> LetStep {
                 reference: SourceReference::Relation(WrittenRelation::from(String::from(
                     "function",
                 ))),
-                alias: ryo_operators::SourceAlias::Unwritten,
+                alias: SourceAlias::Unwritten,
                 span: fixture_span(),
             },
             join: Joining::Alone,
@@ -52,14 +57,14 @@ fn subject(scenario: Input) -> Value {
         imports: Vec::new(),
         origins: Vec::new(),
         fragment_contracts: Vec::new(),
-        step_origins: std::collections::BTreeMap::new(),
+        step_origins: BTreeMap::new(),
         observations: Vec::new(),
         emit_origin: Attribution::Unlocated,
         parameters: Vec::new(),
         steps: vec![step("one"), step("two")],
         emit: WrittenEmit {
             step: StepName(
-                crate::StepSpelling::from(String::from("two")),
+                StepSpelling::from(String::from("two")),
                 StepIdentified::Unassigned,
             ),
             subject: ColumnName::from(String::from("file")),
@@ -67,7 +72,7 @@ fn subject(scenario: Input) -> Value {
             span: fixture_span(),
         },
     };
-    assign_root_identities(&mut program);
+    service::assign_root_identities(&mut program);
     program
         .steps
         .iter()
@@ -81,13 +86,12 @@ fn every_step_of_the_root_is_given_an_identity() {
 
 #[test]
 fn root_attribution_keeps_a_fragment_step_and_labels_the_emit() {
-    use crate::{
-        Check as _,
-        cases::{FRAGMENT, IMPORT, catalog, checker, request},
-    };
-    let kit = instrumentation::recording::Recorder::default();
-    let checked = checker(kit.clone())
-        .check(request(IMPORT, &catalog(&[("fragment", FRAGMENT)])))
+    let kit = Recorder::default();
+    let checked = cases::checker(kit.clone())
+        .check(cases::request(
+            IMPORT,
+            &cases::catalog(&[("fragment", FRAGMENT)]),
+        ))
         .expect("linked fragment");
     let Attribution::Located(emit) = checked.linked.emit_origin else {
         panic!("missing emit origin")

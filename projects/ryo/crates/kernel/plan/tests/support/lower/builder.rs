@@ -1,12 +1,20 @@
 //! Construct worker bindings and comparison rows from lowered plans and intermediate graph steps.
-
 use instrumentation::Off;
-use ryo_operators::StepScope;
-use ryo_plan::{
-    lower::types::{BindingNumber, BindingSlice, Plan, RelationSource, RuleEmit, WorkerRule},
-    partition::types::{RuleCut, RuleSlice},
+use ryo_operators::operator_catalog::service as operator_catalog;
+use ryo_operators::prepare::service as prepare;
+use ryo_operators::prepare::types::OwnedLogicalProgram;
+use ryo_operators::{
+    Comparator, CompareService, FunctionItems, KernelsService, OperatorCall,
+    OperatorCatalogService, OperatorItems, PlanConstant, PlanExpression, PlanNodeId, Prepare as _,
+    PrepareService, RowCondition, SelectedColumns, SourceAlias, StepScope,
 };
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, Plan, PlanRelation, RelationSource, RuleEmit, WorkerRule,
+};
+use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_replay::{OracleChecks, ReplayError};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::types::Count;
 
 /// Format a [`RuleCut`] deterministically for oracle verification.
@@ -81,7 +89,7 @@ pub(crate) fn lower_rows(plan: &Plan, rule_ids: &[String]) -> Vec<String> {
 }
 
 /// Render the same ordered declarations before and after lowering.
-pub(crate) fn relation_rows(relations: &[ryo_plan::lower::types::PlanRelation]) -> Vec<String> {
+pub(crate) fn relation_rows(relations: &[PlanRelation]) -> Vec<String> {
     relations
         .iter()
         .enumerate()
@@ -124,14 +132,9 @@ pub(crate) fn verify_scan(
     check_name: &str,
     prefix: &str,
     expected: &[String],
-    steps: &[ryo_operators::OperatorCall],
+    steps: &[OperatorCall],
     checks: &mut OracleChecks,
 ) {
-    use ryo_operators::operator_catalog::service::items;
-    use ryo_operators::{
-        Comparator, OperatorCall, PlanConstant, PlanExpression, RowCondition, SelectedColumns,
-        SourceAlias,
-    };
     let mut found = Vec::new();
     if let [OperatorCall::Base(_), OperatorCall::Select(scan)] = steps
         && let [source] = scan.sources.as_slice()
@@ -144,7 +147,7 @@ pub(crate) fn verify_scan(
         && col.alias == source.alias
         && let PlanExpression::Literal(PlanConstant::Text(kind)) = test.right.as_ref()
     {
-        let names = items(selected)
+        let names = operator_catalog::items(selected)
             .iter()
             .filter_map(|item| {
                 let PlanExpression::Column(column) = &item.value else {
@@ -154,7 +157,7 @@ pub(crate) fn verify_scan(
                     .then_some(column.column.as_ref())
             })
             .collect::<Vec<_>>();
-        if names.len() == items(selected).len() {
+        if names.len() == operator_catalog::items(selected).len() {
             found.push(format!(
                 "{prefix}\tsource={}\talias={}\tcolumns={}\t{}={}",
                 usize::from(source.step),
@@ -170,8 +173,6 @@ pub(crate) fn verify_scan(
 
 /// Equal select payloads must share the same interned storage.
 pub(crate) fn verify_shared(expected: &[String], actual: &Plan, checks: &mut OracleChecks) {
-    use ryo_operators::operator_catalog::service::items;
-    use ryo_operators::{OperatorCall, RowCondition, SelectedColumns};
     let mut found = Vec::new();
     if let [left, right] = actual.rules.as_slice()
         && let [OperatorCall::Base(_), OperatorCall::Select(unfolded)] = left.steps.as_slice()
@@ -181,9 +182,12 @@ pub(crate) fn verify_shared(expected: &[String], actual: &Plan, checks: &mut Ora
         && let (SelectedColumns::Items(unfolded_columns), SelectedColumns::Items(direct_columns)) =
             (&unfolded.columns, &direct.columns)
         && std::ptr::eq(unfolded_test.as_ref(), direct_test.as_ref())
-        && std::ptr::eq(items(unfolded_columns), items(direct_columns))
+        && std::ptr::eq(
+            operator_catalog::items(unfolded_columns),
+            operator_catalog::items(direct_columns),
+        )
     {
-        let names = items(unfolded_columns)
+        let names = operator_catalog::items(unfolded_columns)
             .iter()
             .map(|item| item.name.as_ref())
             .collect::<Vec<_>>()
@@ -196,38 +200,34 @@ pub(crate) fn verify_shared(expected: &[String], actual: &Plan, checks: &mut Ora
 /// Find filtered scans in the prepared graph after the worker merge.
 pub(crate) fn verify_widening(
     expected: &[String],
-    graph: &ryo_operators::prepare::types::OwnedLogicalProgram,
+    graph: &OwnedLogicalProgram,
     checks: &mut OracleChecks,
 ) {
-    use ryo_operators::prepare::service::{
-        borrow_owned_lists, build_borrowed_logical, call, node_count, shape,
-    };
-    use ryo_operators::{OperatorCall, PlanNodeId, Prepare as _, RowCondition};
-    let lists = borrow_owned_lists(graph);
-    let program = build_borrowed_logical(graph, &lists);
-    let prepare = ryo_operators::PrepareService::new(
-        ryo_operators::KernelsService::new(
-            &ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            ryo_operators::CompareService::new(ryo_operators::FunctionItems::all(), Off),
+    let lists = prepare::borrow_owned_lists(graph);
+    let program = prepare::build_borrowed_logical(graph, &lists);
+    let prepare = PrepareService::new(
+        KernelsService::new(
+            &OperatorCatalogService::new(OperatorItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             ryo_symbols::factory::new(Off),
             Off,
         ),
         ryo_symbols::factory::new(Off),
         Off,
     );
-    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
+    let mut dict = InternServicePort::layer(
         &ryo_symbols::factory::new(Off),
-        &ryo_symbols::lookup::types::FrozenDictionary::default(),
+        &FrozenDictionary::default(),
     );
     let mut found = Vec::new();
     if let Ok(prepared) = prepare.prepare(&program, &[], &mut dict) {
-        for index in 0..usize::from(node_count(&prepared)) {
+        for index in 0..usize::from(prepare::node_count(&prepared)) {
             let id = PlanNodeId::from(u32::try_from(index).unwrap_or(u32::MAX));
-            if let OperatorCall::Select(scan) = call(&prepared, id)
+            if let OperatorCall::Select(scan) = prepare::call(&prepared, id)
                 && scan.sources.len() == 1
                 && matches!(scan.condition, RowCondition::Tested(_))
             {
-                let names = shape(&prepared, id)
+                let names = prepare::shape(&prepared, id)
                     .as_ref()
                     .iter()
                     .map(|column| column.name.as_ref())

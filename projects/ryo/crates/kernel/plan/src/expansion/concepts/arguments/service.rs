@@ -1,8 +1,7 @@
 //! Resolve repeated arguments and consume typed values by name.
-
 use crate::expansion::concepts::arguments::interface::ReadArguments;
 use crate::expansion::concepts::deduplication::interface::DeduplicateArguments;
-use crate::expansion::concepts::state::service::arg_key_ref;
+use crate::expansion::concepts::state::service as state;
 use crate::expansion::concepts::state::types::{
     ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArgValue,
 };
@@ -13,7 +12,7 @@ use ryo_operators::{
     WholeNumber,
 };
 use ryo_ryoql::Argument;
-use ryo_ryoql::ryo_ql_syntax::service::argument_name_text;
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_table::table::types::ColumnName;
 
 /// Resolve repeated arguments and consume typed values by name.
@@ -37,11 +36,10 @@ impl<I: Instruments> DeduplicateArguments for ArgumentsService<I> {
         self.instruments.measure(point, || {
             let mut kept: Vec<&Argument> = Vec::with_capacity(arguments.len());
             for arg in arguments {
-                let arg_name = arg_key_ref(argument_name_text(&arg.name));
-                if let Some(existing) = kept
-                    .iter_mut()
-                    .find(|earlier| arg_key_ref(argument_name_text(&earlier.name)) == arg_name)
-                {
+                let arg_name = state::arg_key_ref(ryo_ql_syntax::argument_name_text(&arg.name));
+                if let Some(existing) = kept.iter_mut().find(|earlier| {
+                    state::arg_key_ref(ryo_ql_syntax::argument_name_text(&earlier.name)) == arg_name
+                }) {
                     *existing = arg;
                 } else {
                     kept.push(arg);

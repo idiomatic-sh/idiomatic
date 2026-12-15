@@ -1,20 +1,23 @@
 //! Predicate canonicalization and source-alias alpha-normalization for cross-rule CSE.
-
-use super::types::{ColTextDisjunct, ColTextGroup, ColumnRewrite, ColumnScope, UnwrittenMode};
+use super::types::{
+    ColTextDisjunct, ColTextGroup, ColumnRewrite, ColumnScope, ConstantRank, ExpressionRank,
+    UnwrittenMode,
+};
 use crate::lower::interface::{
     CanonicalServicePort, MergeKeyServicePort, ProjectionColumnsServicePort,
     ScanConditionServicePort, SelectNormalizationServicePort,
 };
+use crate::lower::types::ProjectedColumns;
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
-use ryo_operators::operator_catalog::service::items as select_items;
+use ryo_operators::operator_catalog::service as operator_catalog;
 use ryo_operators::{
     AliasName, Comparator, ConstantEntry, ExpressionColumn, ExpressionPair, FunctionCall,
     PlanConstant, PlanExpression, PlanNumber, ProbeMark, RowComparison, RowCondition,
     SelectArguments, SelectItem, SelectedColumns, SourceAlias, StepNumber,
 };
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{ColumnName, Count};
+use ryo_table::table::types::{ColumnName, Count, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
 use std::cmp::Ordering;
 
@@ -116,8 +119,8 @@ fn cmp_const_entry(left: &ConstantEntry, right: &ConstantEntry) -> Ordering {
 }
 
 /// Stable ordering of constant variants in canonical predicates.
-fn constant_rank(constant: &PlanConstant) -> super::types::ConstantRank {
-    super::types::ConstantRank(match constant {
+fn constant_rank(constant: &PlanConstant) -> ConstantRank {
+    ConstantRank(match constant {
         PlanConstant::Absent => 0_u8,
         PlanConstant::Number(_) => 1_u8,
         PlanConstant::Text(_) => 2_u8,
@@ -159,8 +162,8 @@ fn cmp_exprs(left: &[PlanExpression], right: &[PlanExpression]) -> Ordering {
 }
 
 /// Stable ordering of expression variants in canonical predicates.
-fn expression_rank(expr: &PlanExpression) -> super::types::ExpressionRank {
-    super::types::ExpressionRank(match expr {
+fn expression_rank(expr: &PlanExpression) -> ExpressionRank {
+    ExpressionRank(match expr {
         PlanExpression::Column(_) => 0_u8,
         PlanExpression::Literal(_) => 1_u8,
         PlanExpression::Number(_) => 2_u8,
@@ -605,7 +608,7 @@ fn map_expr_columns(expr: &PlanExpression, rewrite: &ColumnRewrite<'_>) -> PlanE
 fn all_select_columns(select: &SelectArguments, scope: &ColumnScope<'_>) -> Presence {
     let cols_ok = match &select.columns {
         SelectedColumns::All => true,
-        SelectedColumns::Items(shared) => select_items(shared)
+        SelectedColumns::Items(shared) => operator_catalog::items(shared)
             .iter()
             .all(|item| all_expr_columns(&item.value, scope) == Presence::Present),
     };
@@ -627,7 +630,7 @@ fn all_select_columns(select: &SelectArguments, scope: &ColumnScope<'_>) -> Pres
 /// Rewrite aliases across `select`'s items, condition, and probe, canonicalizing predicate trees.
 fn rewrite_select_body(select: &mut SelectArguments, rewrite: &ColumnRewrite<'_>) {
     if let SelectedColumns::Items(shared) = &select.columns {
-        let items: Vec<SelectItem> = select_items(shared)
+        let items: Vec<SelectItem> = operator_catalog::items(shared)
             .iter()
             .map(|item| SelectItem {
                 name: item.name.clone(),
@@ -750,11 +753,7 @@ impl<I: Instruments> MergeKeyServicePort for CanonicalService<'_, I> {
 }
 
 impl<I: Instruments> ProjectionColumnsServicePort for CanonicalService<'_, I> {
-    fn projected_columns(
-        &self,
-        select: &SelectArguments,
-        columns: &crate::lower::types::ProjectedColumns,
-    ) -> Presence {
+    fn projected_columns(&self, select: &SelectArguments, columns: &ProjectedColumns) -> Presence {
         let [source] = select.sources.as_slice() else {
             return Presence::Absent;
         };
@@ -764,7 +763,7 @@ impl<I: Instruments> ProjectionColumnsServicePort for CanonicalService<'_, I> {
     fn rewrite_expr_columns(
         &self,
         expr: &PlanExpression,
-        columns: &crate::lower::types::ProjectedColumns,
+        columns: &ProjectedColumns,
     ) -> PlanExpression {
         map_expr_columns(expr, &ColumnRewrite::Names(&columns.0))
     }
@@ -788,7 +787,7 @@ impl<I: Instruments> ScanConditionServicePort for CanonicalService<'_, I> {
         &self,
         expr: &PlanExpression,
         alias: &SourceAlias,
-        shape: &[ryo_table::table::types::ShapeColumn],
+        shape: &[ShapeColumn],
     ) -> Presence {
         all_expr_columns(expr, &ColumnScope::Shape(alias, shape))
     }

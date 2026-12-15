@@ -1,32 +1,30 @@
 //! Cut-boundary single-source selection pushdown from `Wide` multi-source selects into `Local` filters.
-
 use super::interface::PushdownServicePort;
-use crate::partition::concepts::locality::interface::LocalityServicePort;
-
-use crate::expansion::concepts::state::service::remap_call;
-use crate::expansion::service::{calls, shape};
+use crate::expansion::concepts::state::service as state;
+use crate::expansion::service as expansion;
 use crate::expansion::types::{Steps, StepsInner};
 use crate::lower::types::{PlanEmit, RuleEmit};
 use crate::partition::concepts::anchors::types::AnchorMode;
-use crate::partition::concepts::columns::service::{
-    flattened_condition, locality_at, resolve_select_column, shape_columns,
-};
+use crate::partition::concepts::columns::service as columns;
 use crate::partition::concepts::columns::types::Locality;
-use crate::partition::concepts::origin::service::native_child_extent;
+use crate::partition::concepts::locality::interface::LocalityServicePort;
+use crate::partition::concepts::origin::service as origin;
 use crate::partition::concepts::pushdown::types::{
     AliasDistinctness, ConjunctScope, CutPushdownTotality, PushdownConfig, PushedFilter,
     SelectPushdownPlan, SlotPushdown, StepOrdering,
 };
 use crate::partition::constants::PUSHED_SOURCE_ALIAS;
+use crate::partition::types::BaseUse;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::operator_catalog::service::items as select_items;
+use ryo_operators::operator_catalog::service as operator_catalog;
 use ryo_operators::{
     AliasName, CountMark, ExpressionColumn, ExpressionPair, Function, FunctionCall, OperatorCall,
     PlanConstant, PlanExpression, PlanNumber, ProbeMark, RowComparison, RowCondition, RuleOrdinal,
     SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias, StepNumber,
 };
-use ryo_table::table::{schema::Shape, types::Count};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::Presence;
 
 /// Push predicates across the file boundary before partitioning a rule.
@@ -68,12 +66,12 @@ impl<I: Instruments, Policy: LocalityServicePort> PushdownServicePort
             let local = self
                 .locality
                 .compute_local_steps(steps, rule, AnchorMode::Ordinary, &[]);
-            let old_calls = calls(steps);
+            let old_calls = expansion::calls(steps);
             let mut plans: Vec<Option<SelectPushdownPlan>> = Vec::with_capacity(old_calls.len());
             let mut any_pushed = Presence::Absent;
             for (place, call) in old_calls.iter().enumerate() {
                 let step_num = StepNumber::from(place);
-                let planned = if locality_at(&local, step_num) == Locality::Wide
+                let planned = if columns::locality_at(&local, step_num) == Locality::Wide
                     && let OperatorCall::Select(select) = call
                 {
                     plan_select_pushdown(steps, &local, select)
@@ -121,7 +119,7 @@ struct RebuiltSteps {
     /// Admitted shapes in new step order.
     shapes: Vec<Shape>,
     /// Direct base provenance lists in new step order.
-    bases: Vec<Vec<crate::partition::types::BaseUse>>,
+    bases: Vec<Vec<BaseUse>>,
     /// Emit presence flags in new step order.
     emitted: Vec<Presence>,
     /// Deduplication index for newly inserted single-source pushed filters.
@@ -145,7 +143,7 @@ fn rebuild_pushed_steps(
     config: &PushdownConfig,
     plans: Vec<Option<SelectPushdownPlan>>,
 ) {
-    let old_len = calls(steps).len();
+    let old_len = expansion::calls(steps).len();
     let capacity = old_len + plans.len();
     let mut rebuilt = RebuiltSteps {
         calls: Vec::with_capacity(capacity),
@@ -161,7 +159,7 @@ fn rebuild_pushed_steps(
         let Some(old_call) = steps.as_ref().calls.get(old_idx) else {
             continue;
         };
-        let mut mapped_call = remap_call(old_call, |src| lookup_remapped(&old_to_new, src));
+        let mut mapped_call = state::remap_call(old_call, |src| lookup_remapped(&old_to_new, src));
         let rewritten_inputs = if let Some(plan) = maybe_plan
             && let OperatorCall::Select(select) = &mut mapped_call
         {
@@ -188,7 +186,7 @@ fn rebuild_pushed_steps(
         rebuilt.inputs.push(step_ins);
         rebuilt
             .shapes
-            .push(shape(steps, StepNumber::from(old_idx)).clone());
+            .push(expansion::shape(steps, StepNumber::from(old_idx)).clone());
         rebuilt.bases.push(
             steps
                 .as_ref()
@@ -315,8 +313,8 @@ fn build_pushed_select(
     slot_plan: &SlotPushdown,
     config: &PushdownConfig,
 ) -> PushedFilter {
-    let src_shape = shape(steps, slot_plan.old_step);
-    let src_cols = shape_columns(src_shape);
+    let src_shape = expansion::shape(steps, slot_plan.old_step);
+    let src_cols = columns::shape_columns(src_shape);
     let items: Vec<SelectItem> = src_cols
         .iter()
         .map(|col| SelectItem {
@@ -363,7 +361,7 @@ fn plan_select_pushdown(
     let canon_alias = SourceAlias::Written(AliasName::from(PUSHED_SOURCE_ALIAS.to_owned()));
     let mut pushed_by_slot: Vec<Vec<PlanExpression>> = vec![Vec::new(); select.sources.len()];
     let mut kept_cond = Vec::new();
-    for term in flattened_condition(&select.condition) {
+    for term in columns::flattened_condition(&select.condition) {
         partition_conjunct(
             steps,
             local,
@@ -424,8 +422,8 @@ fn partition_conjunct(
 ) {
     if let ConjunctScope::Single(slot) = conjunct_source_slot(steps, select, term)
         && let Some(src) = select.sources.get(usize::from(slot))
-        && locality_at(local, src.step) == Locality::Local
-        && native_child_extent(steps, src.step).is_none()
+        && columns::locality_at(local, src.step) == Locality::Local
+        && origin::native_child_extent(steps, src.step).is_none()
         && let Some(bucket) = pushed_by_slot.get_mut(usize::from(slot))
     {
         bucket.push(rewrite_expr_alias(term, canon_alias));
@@ -458,7 +456,7 @@ fn conjunct_source_slot(
     while let Some(node) = stack.pop() {
         match node {
             PlanExpression::Column(col_ref) => {
-                let Some(resolved) = resolve_select_column(steps, select, col_ref) else {
+                let Some(resolved) = columns::resolve_select_column(steps, select, col_ref) else {
                     return ConjunctScope::Unresolved;
                 };
                 scope = match scope {
@@ -507,7 +505,7 @@ fn select_is_pushdown_total(steps: &Steps, select: &SelectArguments) -> CutPushd
     };
     let items_ok = match &select.columns {
         SelectedColumns::All => true,
-        SelectedColumns::Items(shared) => select_items(shared).iter().all(|item| {
+        SelectedColumns::Items(shared) => operator_catalog::items(shared).iter().all(|item| {
             expr_is_pushdown_total(steps, select, &item.value) == CutPushdownTotality::Total
         }),
     };
@@ -527,7 +525,7 @@ fn expr_is_pushdown_total(
     let total = match expr {
         PlanExpression::Column(col_ref) => {
             matches!(col_ref.alias, SourceAlias::Unwritten)
-                || resolve_select_column(steps, select, col_ref).is_some()
+                || columns::resolve_select_column(steps, select, col_ref).is_some()
         }
         PlanExpression::Literal(
             PlanConstant::Text(_) | PlanConstant::Number(PlanNumber::Whole(_)),

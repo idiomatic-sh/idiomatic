@@ -1,10 +1,9 @@
 //! Expression and column-mention walks shared across marking passes.
-
 use crate::expansion::constants::{
     DIR_ANCESTOR, DIR_CHILD, DIR_DEEP, DIR_DESCENDANT, DIR_NEAREST_ANCESTOR, DIR_NEXT_SIBLING,
     DIR_PARENT, DIR_PREVIOUS_SIBLING,
 };
-use crate::expansion::service::{calls, emitted, readers, replace};
+use crate::expansion::service as expansion;
 use crate::expansion::types::Steps;
 use crate::passes::concepts::expressions::types::{
     ColumnTarget, MarkCount, Mention, PushdownPatch, PushdownTotality, ReadAlias,
@@ -12,11 +11,12 @@ use crate::passes::concepts::expressions::types::{
 use crate::passes::constants::LEGACY_COL_TAG;
 use hashbrown::HashSet;
 use instrumentation::Instruments;
-use ryo_operators::operator_catalog::service::items as select_items;
+use ryo_operators::operator_catalog::service as operator_catalog;
 use ryo_operators::{
     AliasName, Comparator, CountMark, CountedRows, Direction, ExpressionColumn, ExpressionPair,
     OperatorCall, OptionalColumn, PlanConstant, PlanExpression, ProbeMark, RowComparison,
-    RowCondition, SelectArguments, SelectedColumns, SourceAlias, StepInputs, StepNumber,
+    RowCondition, SelectArguments, SelectItem, SelectedColumns, SourceAlias,
+    SourceMatchesArguments, StepInputs, StepNumber,
 };
 use ryo_tree::tree_read::types::Presence;
 
@@ -274,10 +274,7 @@ pub(crate) fn mentions_column(step: &OperatorCall, column: ColumnTarget<'_>) -> 
 }
 
 /// Whether any text argument of a `source-matches` call equals `column`.
-fn mentions_source_matches(
-    matches: &ryo_operators::SourceMatchesArguments,
-    column: ColumnTarget<'_>,
-) -> Mention {
+fn mentions_source_matches(matches: &SourceMatchesArguments, column: ColumnTarget<'_>) -> Mention {
     let matches_col = |candidate: ColumnTarget<'_>| candidate == column;
     let optional = |written: &OptionalColumn| matches!(written, OptionalColumn::Written(name) if matches_col(ColumnTarget(name.as_ref())));
     let found = matches_col(ColumnTarget(matches.span.as_ref()))
@@ -340,14 +337,14 @@ impl<I: Instruments> FilterExpressions<I> {
     pub(crate) fn mark_pushdowns(&self, steps: &mut Steps) -> MarkCount {
         let point = concat!(module_path!(), stringify!(::mark_pushdowns)).into();
         self.instruments.measure(point, || {
-            let all_calls = calls(steps);
+            let all_calls = expansion::calls(steps);
             let patches: Vec<PushdownPatch> = (0..all_calls.len())
                 .filter_map(|place| {
                     let step_number = StepNumber::from(place);
-                    if emitted(steps, step_number) == Presence::Present {
+                    if expansion::emitted(steps, step_number) == Presence::Present {
                         return None;
                     }
-                    let [reader] = readers(steps, step_number) else {
+                    let [reader] = expansion::readers(steps, step_number) else {
                         return None;
                     };
                     let (Some(OperatorCall::Select(join)), Some(OperatorCall::Select(filter))) =
@@ -363,7 +360,8 @@ impl<I: Instruments> FilterExpressions<I> {
                 })
                 .collect();
             for patch in &patches {
-                if let Some(OperatorCall::Select(join)) = calls(steps).get(usize::from(patch.step))
+                if let Some(OperatorCall::Select(join)) =
+                    expansion::calls(steps).get(usize::from(patch.step))
                 {
                     let mut next = join.clone();
                     match next.probe {
@@ -388,7 +386,7 @@ impl<I: Instruments> FilterExpressions<I> {
                     }
                     let call = OperatorCall::Select(next);
                     let next_inputs = step_inputs(steps, patch.step);
-                    replace(steps, patch.step, call, next_inputs);
+                    expansion::replace(steps, patch.step, call, next_inputs);
                 }
             }
             MarkCount(patches.len())
@@ -401,7 +399,7 @@ fn resolve_join_column<'a>(
     outer_alias: &SourceAlias,
     left_alias: &'a SourceAlias,
     right_alias: &'a SourceAlias,
-    projected: &'a [ryo_operators::SelectItem],
+    projected: &'a [SelectItem],
 ) -> Option<&'a ExpressionColumn> {
     if read.alias != SourceAlias::Unwritten && read.alias != *outer_alias {
         return None;
@@ -422,7 +420,7 @@ fn translate_cross_equality(
     outer_alias: &SourceAlias,
     left_alias: &SourceAlias,
     right_alias: &SourceAlias,
-    projected: &[ryo_operators::SelectItem],
+    projected: &[SelectItem],
 ) -> Option<PlanExpression> {
     let PlanExpression::Compare(RowComparison {
         comparator: Comparator::Equal,
@@ -480,7 +478,7 @@ fn necessary_pushdown(join: &SelectArguments, filter: &SelectArguments) -> Optio
     if expression_totality(filter_expr) != PushdownTotality::Total {
         return None;
     }
-    let projected = select_items(items);
+    let projected = operator_catalog::items(items);
     let mut pushed: Option<PlanExpression> = None;
     for conjunct in conjuncts(filter_expr) {
         let mut source_alias: Option<&SourceAlias> = None;

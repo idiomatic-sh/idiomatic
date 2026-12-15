@@ -1,7 +1,7 @@
 //! Use-case contract for owner-side binding of loaded programs.
-
 use crate::bind::types::{BindRequest, BoundPrograms};
 use crate::load::types::Programs;
+use ryo_symbols::intern::types::Dictionary;
 
 /// Prepares the actual bindings of one compatible load and language on the owner.
 pub trait BindServicePort: Send + Sync {
@@ -10,6 +10,6 @@ pub trait BindServicePort: Send + Sync {
         &self,
         programs: &Programs,
         request: BindRequest<'_>,
-        words: &mut ryo_symbols::intern::types::Dictionary,
+        words: &mut Dictionary,
     ) -> BoundPrograms;
 }

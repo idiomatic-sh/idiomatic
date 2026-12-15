@@ -1,22 +1,19 @@
 //! Shared unit-test helpers and local collaborator fixtures for `ryo_plan`.
-
 use crate::lower::types::{BaseAlias, BindingNumber, BindingSlice, GivenBase, WorkerRule};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_operators::{
-    OperatorCall, OperatorCatalogService, RelationInput, RowsArguments, RuleOrdinal,
+    OperatorCall, OperatorCatalogService, OperatorItems, RelationInput, RowsArguments, RuleOrdinal,
 };
-use ryo_relations::{
-    CatalogService,
-    description::types::{
-        HostedRelation, KindVocabularies, KindVocabulary, KindWord, LanguageName,
-    },
+use ryo_relations::CatalogService;
+use ryo_relations::description::types::{
+    HostedRelation, KindVocabularies, KindVocabulary, KindWord, LanguageName,
 };
-use ryo_ryoql::ryo_ql_syntax::service::{
-    query_module_catalog_try_new, query_module_source_try_new, with_modules,
-};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{
-    BoundObservationInput, Check as _, CheckEnv, CheckService, CheckedQuery, NamedRelationSchema,
-    QueryRequest, RyoQlSyntaxEnv, RyoQlSyntaxService,
+    BoundObservationInput, Check as _, CheckEnv, CheckService, CheckedQuery, ConditionSitesService,
+    NamedRelationSchema, ObservationInputsService, ProgramIdentityService, ProgramLineService,
+    ProgramTextService, QueryRequest, QuerySyntaxService, QueryTokensService, RyoQlSyntaxEnv,
+    RyoQlSyntaxService, ValidationService,
 };
 use ryo_table::table::types::Count;
 use std::sync::{Arc, Mutex};
@@ -29,16 +26,13 @@ pub(crate) const NORMALIZE_SELECT: &str =
 pub(crate) struct TestSyntaxEnv;
 
 impl RyoQlSyntaxEnv for TestSyntaxEnv {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
+            QueryTokensService<Self::Instruments>,
             Self::Instruments,
         >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
     type Instruments = Off;
@@ -52,10 +46,9 @@ impl CheckEnv for TestCheckEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
-    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
-    type Validation =
-        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
+    type Conditions = ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ObservationInputsService<Self::Instruments>;
+    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
 }
 
 /// Recorded instrumentation event for unit tests.
@@ -152,23 +145,25 @@ pub(crate) fn check_query_with(
     let checker = CheckService::<TestCheckEnv>::new(
         RyoQlSyntaxService::<TestSyntaxEnv>::new(grammar(), Off),
         CatalogService,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        ryo_ryoql::ConditionSitesService::new(Off),
-        ryo_ryoql::ObservationInputsService::new(Off),
-        ryo_ryoql::ValidationService::new(
+        OperatorCatalogService::new(OperatorItems::all(), Off),
+        ConditionSitesService::new(Off),
+        ObservationInputsService::new(Off),
+        ValidationService::new(
             CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            OperatorCatalogService::new(OperatorItems::all(), Off),
             Off,
         ),
         Off,
     );
-    let catalog = query_module_catalog_try_new(modules.iter().map(|&(id, src)| {
-        query_module_source_try_new(id.into(), src.into()).expect("valid fixture module")
+    let catalog = ryo_ql_syntax::query_module_catalog_try_new(modules.iter().map(|&(id, src)| {
+        ryo_ql_syntax::query_module_source_try_new(id.into(), src.into())
+            .expect("valid fixture module")
     }))
     .expect("distinct fixture module ids");
     checker
         .check(QueryRequest {
-            text: with_modules("test-query".into(), source.into(), &catalog).expect("valid root"),
+            text: ryo_ql_syntax::with_modules("test-query".into(), source.into(), &catalog)
+                .expect("valid root"),
             named,
             hosted,
             observations,
@@ -269,13 +264,13 @@ pub(crate) fn sample_kinds() -> KindVocabularies {
 
 /// Wire the grammar for this fixture.
 pub(crate) const fn grammar() -> <TestSyntaxEnv as RyoQlSyntaxEnv>::Documents {
-    ryo_ryoql::ProgramTextService::new(
-        ryo_ryoql::ProgramLineService::new(
-            ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),
-            ryo_ryoql::QueryTokensService::new(Off),
+    ProgramTextService::new(
+        ProgramLineService::new(
+            QuerySyntaxService::new(QueryTokensService::new(Off), Off),
+            QueryTokensService::new(Off),
             Off,
         ),
-        ryo_ryoql::ProgramIdentityService::new(Off),
+        ProgramIdentityService::new(Off),
         Off,
     )
 }

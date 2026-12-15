@@ -1,5 +1,4 @@
 //! Planning and query-judgment errors.
-
 use crate::lower::concepts::refusal::types::{PlanLoweringError, UnknownKind, UnplannedPack};
 use crate::lower::constants::{
     ERR_KIND_MID, ERR_KIND_PREFIX, ERR_MISSING_EMIT, ERR_NOT_GIVEN, ERR_OP_ARG_SEP, ERR_OP_PREFIX,
@@ -9,7 +8,7 @@ use crate::lower::constants::{
 };
 use ryo_operators::{OperatorFault, StepNumber};
 use ryo_ryoql::{Attribution, CheckError, QuerySpan, RefusedQuery};
-use std::fmt;
+use std::fmt::{Display, Formatter, Result as FmtResult};
 
 /// Why a rule identifier is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, thiserror::Error)]
@@ -47,10 +46,7 @@ pub enum PlanError {
 }
 
 /// Write one [`PlanLoweringError`] with build 139's exact wording.
-fn write_lowering_error(
-    error: &PlanLoweringError,
-    formatter: &mut fmt::Formatter<'_>,
-) -> fmt::Result {
+fn write_lowering_error(error: &PlanLoweringError, formatter: &mut Formatter<'_>) -> FmtResult {
     match error {
         PlanLoweringError::Unread(message) => {
             formatter.write_str(ERR_UNREAD)?;
@@ -86,14 +82,14 @@ fn write_lowering_error(
     }
 }
 
-impl fmt::Display for PlanError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for PlanError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::Admission { step, fault, .. } => {
                 f.write_str(ERR_STEP_PREFIX)?;
-                fmt::Display::fmt(&usize::from(*step), f)?;
+                Display::fmt(&usize::from(*step), f)?;
                 f.write_str(ERR_STEP_SEP)?;
-                fmt::Display::fmt(fault, f)
+                Display::fmt(fault, f)
             }
             Self::MissingEmit => f.write_str(ERR_MISSING_EMIT),
             Self::UnknownKind(unknown) => {
@@ -112,7 +108,7 @@ impl fmt::Display for PlanError {
                 f.write_str(ERR_UNPLANNED_PREFIX)?;
                 write_lowering_error(reason, f)
             }
-            Self::Refused(error) => fmt::Display::fmt(&RefusedQuery::from(error.clone()), f),
+            Self::Refused(error) => Display::fmt(&RefusedQuery::from(error.clone()), f),
             Self::UnplannedPack(pack) => {
                 for (index, line) in pack.lines.iter().enumerate() {
                     if index > 0 {

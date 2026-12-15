@@ -1,20 +1,21 @@
 //! Measure selection of a loader from already configured collaborators.
-use super::load::{LoadExpected, load_case, verify_load};
-use crate::fixtures::{CorpusInputs, loader_parts, run_corpus_load};
+use super::load;
+use super::load::LoadExpected;
+use crate::fixtures;
+use crate::fixtures::CorpusInputs;
 use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError, Suite,
 };
+use std::io::Write;
 use std::marker::PhantomData;
+use std::path::Path;
 
 /// Each sample owns a fresh selector and returns its loader to the verifier.
-pub(crate) fn register(
-    suite: &mut ryo_replay::Suite<impl std::io::Write>,
-    dir: &std::path::Path,
-) -> Result<(), ReplayError> {
+pub(crate) fn register(suite: &mut Suite<impl Write>, dir: &Path) -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<SelectionReplay<_, _>, _>(dir, |kit: RecordingKit| {
-        let selected = ryo_programs::factory::new(loader_parts(
+        let selected = ryo_programs::factory::new(fixtures::loader_parts(
             kit.at_point("ryo_programs::selection::service::loader"),
         ));
         move || selected.loader()
@@ -36,7 +37,7 @@ where
         capture: &Capture,
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (inputs, expected) = load_case(capture, Self::OPERATION)?;
+        let (inputs, expected) = load::load_case(capture, Self::OPERATION)?;
         Ok(Preparation {
             prepared: (Some(kit), inputs),
             expected,
@@ -51,7 +52,11 @@ where
     {
         let (service, inputs) = actual;
         match service {
-            Some(loader) => verify_load(expected, &run_corpus_load(&loader, inputs), checks),
+            Some(loader) => load::verify_load(
+                expected,
+                &fixtures::run_corpus_load(&loader, inputs),
+                checks,
+            ),
             None => checks.check(
                 "load-summary",
                 Err(ReplayError::new("each sample needs a fresh selector")),

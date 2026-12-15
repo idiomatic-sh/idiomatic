@@ -1,20 +1,17 @@
 //! Unit tests for partition column lookup and shape matching helpers.
-
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
-use crate::lower_fixture::single_pack;
+use crate::lower_fixture;
 use crate::partition::concepts::columns::interface::ColumnsServicePort;
 use crate::partition::concepts::columns::service::{
     find_column_index, find_column_kind, same_column_names, shape_column,
 };
 use crate::partition::concepts::columns::types::{ShapeMatch, SubjectUse};
 use instrumentation::Off;
-use ryo_operators::{OperatorCatalogService, RuleOrdinal};
+use ryo_operators::{OperatorCatalogService, OperatorItems, RuleOrdinal};
 use ryo_relations::CatalogService;
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, ColumnName, NameText, ShapeColumn},
-};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, ColumnName, NameText, ShapeColumn};
 use std::collections::BTreeSet;
 
 #[test]
@@ -55,15 +52,14 @@ fn propagate_file_subject_back_to_the_input() {
 }
 
 fn check(service: &impl ColumnsServicePort) {
-    let pack = single_pack("r0", ALPHA_ROOT_QUERY);
-    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded =
-        crate::lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-            pack: &pack,
-            hosted: &[],
-            declared: &[],
-            bound_observations: &[],
-        });
+    let pack = lower_fixture::single_pack("r0", ALPHA_ROOT_QUERY);
+    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
     let rule = RuleOrdinal::from(0_u32);
     assert_eq!(
         service.compute_subject_scopes(&expanded.steps, rule, &BTreeSet::new()),

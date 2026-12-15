@@ -1,13 +1,11 @@
 //! Semijoin and count marking passes over select steps.
-
-use crate::expansion::service::{calls, emitted, readers, replace};
+use crate::expansion::service as expansion;
 use crate::expansion::types::Steps;
 use crate::lower::constants::{PlanCount, PlanPoint};
-use crate::passes::concepts::expressions::service::step_inputs;
+use crate::passes::concepts::expressions::service as expressions;
 use crate::passes::concepts::expressions::types::MarkCount;
-use crate::passes::concepts::reachability::service::{
-    SemijoinAnalysis, kept_source, probed_source,
-};
+use crate::passes::concepts::reachability::service as reachability;
+use crate::passes::concepts::reachability::service::SemijoinAnalysis;
 use crate::passes::concepts::reachability::types::{JoinTestPolicy, ProbePatch};
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashSet;
@@ -18,12 +16,12 @@ use ryo_tree::tree_read::types::Presence;
 
 /// Flatten associative single-consumer `Union` chains into N-ary unions and deduplicate inputs.
 pub(crate) fn flatten_unions(steps: &mut Steps) -> MarkCount {
-    let total = calls(steps).len();
+    let total = expansion::calls(steps).len();
     let mut flattened = 0_usize;
     for place in 0..total {
         let step_number = StepNumber::from(place);
         let orig = {
-            let Some(OperatorCall::Union(args)) = calls(steps).get(place) else {
+            let Some(OperatorCall::Union(args)) = expansion::calls(steps).get(place) else {
                 continue;
             };
             let mut list = Vec::with_capacity(2 + args.extra.len());
@@ -37,12 +35,13 @@ pub(crate) fn flatten_unions(steps: &mut Steps) -> MarkCount {
         let mut changed = false;
         for src in orig {
             let can_flatten = matches!(
-                calls(steps).get(usize::from(src)),
+                crate::expansion::service::calls(steps).get(usize::from(src)),
                 Some(OperatorCall::Union(_))
-            ) && emitted(steps, src) == Presence::Absent
-                && readers(steps, src) == [step_number];
+            ) && expansion::emitted(steps, src) == Presence::Absent
+                && expansion::readers(steps, src) == [step_number];
             if can_flatten
-                && let Some(OperatorCall::Union(child)) = calls(steps).get(usize::from(src))
+                && let Some(OperatorCall::Union(child)) =
+                    expansion::calls(steps).get(usize::from(src))
             {
                 changed = true;
                 for grand in std::iter::once(child.left)
@@ -81,7 +80,7 @@ pub(crate) fn flatten_unions(steps: &mut Steps) -> MarkCount {
             ),
             [] => continue,
         };
-        replace(steps, step_number, call, inputs);
+        expansion::replace(steps, step_number, call, inputs);
         flattened += 1;
     }
     MarkCount(flattened)
@@ -119,12 +118,14 @@ impl<I: Instruments> SelectMarks<I> {
         let start = self.instruments.enter(PlanPoint::PassSemijoins.into());
         let patches = self.analysis.find_probes(steps);
         for patch in &patches {
-            if let Some(OperatorCall::Select(select)) = calls(steps).get(usize::from(patch.step)) {
+            if let Some(OperatorCall::Select(select)) =
+                expansion::calls(steps).get(usize::from(patch.step))
+            {
                 let mut next = select.clone();
                 next.probe = ProbeMark::Probed(patch.probed);
                 let call = OperatorCall::Select(next);
-                let next_inputs = step_inputs(steps, patch.step);
-                replace(steps, patch.step, call, next_inputs);
+                let next_inputs = expressions::step_inputs(steps, patch.step);
+                expansion::replace(steps, patch.step, call, next_inputs);
             }
         }
         self.instruments
@@ -134,7 +135,7 @@ impl<I: Instruments> SelectMarks<I> {
 
 /// Mark every eligible select feeding a non-distinct `group-count` as counted.
 pub(crate) fn mark_counts(steps: &mut Steps) -> MarkCount {
-    let all_calls = calls(steps);
+    let all_calls = expansion::calls(steps);
     let patches: Vec<ProbePatch> = all_calls
         .iter()
         .enumerate()
@@ -143,10 +144,10 @@ pub(crate) fn mark_counts(steps: &mut Steps) -> MarkCount {
                 return None;
             };
             let step_number = StepNumber::from(place);
-            if emitted(steps, step_number) == Presence::Present {
+            if expansion::emitted(steps, step_number) == Presence::Present {
                 return None;
             }
-            let [reader] = readers(steps, step_number) else {
+            let [reader] = expansion::readers(steps, step_number) else {
                 return None;
             };
             if let OperatorCall::GroupCount(count) = all_calls.get(usize::from(*reader))?
@@ -156,10 +157,10 @@ pub(crate) fn mark_counts(steps: &mut Steps) -> MarkCount {
                     CountedRows::Distinct(column) if !column.as_ref().is_empty()
                 )
             {
-                let kept = kept_source(select, JoinTestPolicy::Optional)?;
+                let kept = reachability::kept_source(select, JoinTestPolicy::Optional)?;
                 Some(ProbePatch {
                     step: step_number,
-                    probed: probed_source(kept),
+                    probed: reachability::probed_source(kept),
                 })
             } else {
                 None
@@ -167,13 +168,15 @@ pub(crate) fn mark_counts(steps: &mut Steps) -> MarkCount {
         })
         .collect();
     for patch in &patches {
-        if let Some(OperatorCall::Select(select)) = calls(steps).get(usize::from(patch.step)) {
+        if let Some(OperatorCall::Select(select)) =
+            expansion::calls(steps).get(usize::from(patch.step))
+        {
             let mut next = select.clone();
             next.probe = ProbeMark::Probed(patch.probed);
             next.count = CountMark::Counted;
             let call = OperatorCall::Select(next);
-            let next_inputs = step_inputs(steps, patch.step);
-            replace(steps, patch.step, call, next_inputs);
+            let next_inputs = expressions::step_inputs(steps, patch.step);
+            expansion::replace(steps, patch.step, call, next_inputs);
         }
     }
     MarkCount(patches.len())

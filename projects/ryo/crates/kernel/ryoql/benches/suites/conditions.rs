@@ -1,9 +1,16 @@
 //! Attribute real captured filter words, including ambiguous matches across fragment calls.
-use super::check::{Input, checked, restore};
-use instrumentation::Instruments;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::{Attribution, Check as _, ConditionSitesService, Conditions as _, QuerySourceId};
+use super::check;
+use super::check::{Environment, Input};
+use instrumentation::{Instruments, Off};
+use ryo_replay::{
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
+};
+use ryo_ryoql::{
+    Attribution, Check as _, CheckError, CheckService, CheckedQuery, ConditionSitesService,
+    Conditions as _, QuerySourceId, WrittenProgram,
+};
 use std::marker::PhantomData;
+
 /// Prepared input together with the four corpus-specific filter words to locate.
 pub(crate) struct ConditionInput<I: Instruments> {
     /// Checker and documents restored from the capture.
@@ -17,12 +24,12 @@ impl<I: Instruments> ReplayCase<I> for ConditionsReplay<I> {
     const OPERATION: OperationId = OperationId::new("ryoql.conditions");
     type Prepared = ConditionInput<I>;
     type Expected = ([String; 4], Vec<String>);
-    type Output<'a> = Vec<Result<(QuerySourceId, [Attribution; 4]), ryo_ryoql::CheckError>>;
+    type Output<'a> = Vec<Result<(QuerySourceId, [Attribution; 4]), CheckError>>;
     fn prepare(
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = restore(capture, kit, "conditions")?;
+        let data = check::restore(capture, kit, "conditions")?;
         let words = crate::fixtures::mutations(capture)?.conditions_words;
         Ok(Preparation {
             prepared: ConditionInput {
@@ -34,7 +41,7 @@ impl<I: Instruments> ReplayCase<I> for ConditionsReplay<I> {
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let words = &state.words;
-        checked(&mut state.input)
+        check::checked(&mut state.input)
             .into_iter()
             .map(|result| {
                 result.map(|query| {
@@ -72,7 +79,7 @@ impl<I: Instruments> ReplayCase<I> for ConditionsReplay<I> {
                 Err(error) => found.push(error.to_string()),
             }
         }
-        super::check::matches_rows(
+        check::matches_rows(
             checks,
             "unique-and-ambiguous-kind-sites",
             expected_rows,
@@ -84,9 +91,9 @@ impl<I: Instruments> ReplayCase<I> for ConditionsReplay<I> {
 /// A single location request over the first linked document in the capture.
 pub(crate) struct LocationInput<I: Instruments> {
     /// Checker retaining the recorder selected by the replay runner.
-    checker: ryo_ryoql::CheckService<super::check::Environment<I>>,
+    checker: CheckService<Environment<I>>,
     /// Linking and admission finish before the location clock starts.
-    query: ryo_ryoql::CheckedQuery,
+    query: CheckedQuery,
     /// The captured comparison spelling.
     word: String,
 }
@@ -102,7 +109,7 @@ impl<I: Instruments> ReplayCase<I> for LocationReplay<I> {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = restore(capture, kit, "locate")?;
+        let data = check::restore(capture, kit, "locate")?;
         let request = data
             .prepared
             .requests
@@ -143,27 +150,23 @@ impl<I: Instruments> ReplayCase<I> for LocationReplay<I> {
             ),
             Attribution::Unlocated => String::from("locate\tunlocated"),
         };
-        super::check::matches_rows(checks, "comparison-location", expected, &[row]);
+        check::matches_rows(checks, "comparison-location", expected, &[row]);
     }
 }
 
 /// Directly measure attribution on the already checked program. The existing
 /// location replay keeps the checker path and its original clock.
 pub(crate) struct SiteReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for SiteReplay {
+impl ReplayCase<RecordingKit> for SiteReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.condition-site");
-    type Prepared = (
-        ConditionSitesService<ryo_replay::RecordingKit>,
-        ryo_ryoql::WrittenProgram,
-        String,
-    );
+    type Prepared = (ConditionSitesService<RecordingKit>, WrittenProgram, String);
     type Output<'a> = Attribution;
     type Expected = Vec<String>;
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = LocationReplay::prepare(capture, instrumentation::Off)?;
+        let data = LocationReplay::prepare(capture, Off)?;
         Ok(Preparation {
             prepared: (
                 ConditionSitesService::new(kit),
@@ -180,6 +183,6 @@ impl ReplayCase<ryo_replay::RecordingKit> for SiteReplay {
     where
         Self::Prepared: 'a,
     {
-        LocationReplay::<instrumentation::Off>::verify(expected, actual, checks);
+        LocationReplay::<Off>::verify(expected, actual, checks);
     }
 }

@@ -1,36 +1,37 @@
 //! Unit tests for load-time admission flags, reverse coverage, and lowering refusal propagation.
-
 use super::interface::AdmissionServicePort;
-use crate::cases::{
-    base, catalog_rel, file_span_shape, make_plan, plan_rel, sample_language, simple_emit,
-    simple_rule,
+use super::types::CandidateSlot;
+use crate::cases::{base, catalog_rel, file_span_shape, plan_rel};
+use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
+use crate::load::types::{
+    Admission, CompactCatalog, HostFiles, HostSlicing, InventoryNeed, LayoutUse, RuleCoverage,
+    RuleRefusal,
 };
-use crate::load::types::{Admission, HostFiles, HostSlicing, InventoryNeed, LayoutUse};
-use crate::lower_fixture::load_plan;
+use crate::{cases, lower_fixture};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_operators::{
     AntijoinArguments, ColumnSet, GroupCountArguments, HostedNumber, OperatorCall, OperatorFault,
     RuleOrdinal, SelectArguments, SelectSource, SelectedColumns, SourceAlias, StepNumber,
     StepScope,
 };
-use ryo_plan::{
-    lower::errors::PlanError,
-    lower::types::{
-        PlanLoweringError, PlannedRule, RelationSource, RuleEmit, UnknownKind, UnplannedRule,
-        WrittenText,
-    },
-    partition::types::{Crossing, CrossingBound, Cut, FileSlice, RuleCut, RuleSlice},
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::types::{
+    PlanLoweringError, PlannedRule, RelationSource, RuleEmit, RuleRole, UnknownKind, UnplannedRule,
+    WorkerRule, WrittenText,
 };
-use ryo_relations::{
-    catalog::types::Relation,
-    description::types::{
-        HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindWord,
-        LanguageName, RelationName,
-    },
+use ryo_plan::partition::types::{Crossing, CrossingBound, Cut, FileSlice, RuleCut, RuleSlice};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::{
+    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindWord,
+    LanguageName, RelationName,
 };
 use ryo_ryoql::{
     Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryView,
 };
 use ryo_table::table::types::ColumnName;
+use std::collections::HashMap;
 
 /// Construct an [`Admission`] from its four flags.
 fn adm(
@@ -60,7 +61,7 @@ fn unknown_kind(rule: RuleOrdinal, word: &str) -> UnplannedRule {
 
 /// Build the multi-step split/sliced keyed rule exercised by `admission_flags_as_build_139`.
 fn keyed_split_rule(rule: RuleOrdinal) -> PlannedRule {
-    let emit5 = simple_emit(StepNumber::from(5_usize));
+    let emit5 = cases::simple_emit(StepNumber::from(5_usize));
     let (pf, cf) = (StepScope::PerFile, StepScope::CrossFile);
     let scopes = vec![pf, pf, cf, cf, pf, cf];
     PlannedRule {
@@ -122,7 +123,7 @@ fn keyed_split_rule(rule: RuleOrdinal) -> PlannedRule {
 /// Verify all five admission flag rows for the synthetic admission matrix plan.
 fn assert_admission_matrix(
     service: &impl AdmissionServicePort,
-    plan_data: &crate::load::types::CompactCatalog,
+    plan_data: &CompactCatalog,
     hosted_decls: &[HostedRelation],
 ) {
     let h0 = [HostedNumber::from(0_u32)];
@@ -188,21 +189,16 @@ fn assert_admission_matrix(
 
 #[test]
 fn admission_flags_as_build_139() {
-    check(&super::factory::new(
-        ryo_relations::CatalogService,
-        instrumentation::Off,
-    ));
+    check(&super::factory::new(CatalogService, Off));
 }
 fn check(service: &impl AdmissionServicePort) {
-    use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
-    use ryo_plan::lower::types::{RuleRole, WorkerRule};
     let ordinal = RuleOrdinal::from(17_u32);
-    let planned = make_plan(
+    let planned = cases::make_plan(
         Vec::new(),
-        vec![simple_rule(ordinal, 0, RuleCut::FileLocal)],
+        vec![cases::simple_rule(ordinal, 0, RuleCut::FileLocal)],
         Vec::new(),
     );
-    let refused = std::collections::HashMap::new();
+    let refused = HashMap::new();
     let observed = [RuleOrderEntry {
         ordinal,
         role: RuleRole::Observed,
@@ -221,14 +217,14 @@ fn check(service: &impl AdmissionServicePort) {
         service
             .classify_load_candidates(&planned, &emitted, &refused)
             .workers,
-        [crate::cases::ordinary_worker(
+        [cases::ordinary_worker(
             ordinal,
             ryo_plan::lower::types::BindingNumber(ryo_table::table::types::Count::from(0_usize))
         )]
     );
 
     let (plan_data, hosted_decls) = admission_fixture();
-    let emit5 = simple_emit(StepNumber::from(5_usize));
+    let emit5 = cases::simple_emit(StepNumber::from(5_usize));
     assert_admission_matrix(service, &plan_data, &hosted_decls);
     let keyed = [HostedNumber::from(0_u32)];
     assert_eq!(
@@ -256,7 +252,7 @@ fn check(service: &impl AdmissionServicePort) {
         &[StepScope::PerFile; 6],
     );
     assert_coverage(&ord_cov, &slice_cov);
-    let emit0 = simple_emit(StepNumber::from(0_usize));
+    let emit0 = cases::simple_emit(StepNumber::from(0_usize));
     assert_eq!(
         service
             .compute_coverage(
@@ -284,8 +280,8 @@ fn check(service: &impl AdmissionServicePort) {
 #[test]
 fn a_parameter_nothing_is_bound_to_is_refused_by_name() {
     let ord = RuleOrdinal::from(0_u32);
-    let loaded = load_plan(
-        make_plan(
+    let loaded = lower_fixture::load_plan(
+        cases::make_plan(
             Vec::new(),
             Vec::new(),
             vec![UnplannedRule {
@@ -307,8 +303,8 @@ fn a_parameter_nothing_is_bound_to_is_refused_by_name() {
 /// Assert that a single-rule load with an unknown kind returns the expected refusal sentence.
 fn assert_unknown_kind(word: &str, expected: &str) {
     let ord = RuleOrdinal::from(0_u32);
-    let plan_data = make_plan(Vec::new(), Vec::new(), vec![unknown_kind(ord, word)]);
-    let loaded = load_plan(plan_data, &[ord], &[sample_language()]);
+    let plan_data = cases::make_plan(Vec::new(), Vec::new(), vec![unknown_kind(ord, word)]);
+    let loaded = lower_fixture::load_plan(plan_data, &[ord], &[cases::sample_language()]);
     assert_eq!(loaded.refused[0].refusal.to_string(), expected);
 }
 
@@ -325,14 +321,14 @@ fn a_word_for_a_kind_no_language_has_is_refused_with_the_languages_looked_in() {
 #[test]
 fn a_word_that_names_a_kind_is_not_refused() {
     let ord = RuleOrdinal::from(0_u32);
-    let loaded = load_plan(
-        make_plan(
+    let loaded = lower_fixture::load_plan(
+        cases::make_plan(
             vec![catalog_rel(Relation::SyntaxTree)],
-            vec![simple_rule(ord, 0, RuleCut::FileLocal)],
+            vec![cases::simple_rule(ord, 0, RuleCut::FileLocal)],
             Vec::new(),
         ),
         &[ord],
-        &[sample_language()],
+        &[cases::sample_language()],
     );
     assert!(loaded.refused.is_empty());
 }
@@ -340,14 +336,14 @@ fn a_word_that_names_a_kind_is_not_refused() {
 #[test]
 fn a_pattern_is_checked_against_the_kinds_and_not_as_a_kind() {
     let [ord_ok, ord_bad] = [0_u32, 1].map(RuleOrdinal::from);
-    let loaded = load_plan(
-        make_plan(
+    let loaded = lower_fixture::load_plan(
+        cases::make_plan(
             vec![catalog_rel(Relation::SyntaxTree)],
-            vec![simple_rule(ord_ok, 0, RuleCut::FileLocal)],
+            vec![cases::simple_rule(ord_ok, 0, RuleCut::FileLocal)],
             vec![unknown_kind(ord_bad, "zzz*")],
         ),
         &[ord_ok, ord_bad],
-        &[sample_language()],
+        &[cases::sample_language()],
     );
     assert_eq!((loaded.refused.len(), loaded.refused[0].rule), (1, ord_bad));
     assert_eq!(
@@ -359,10 +355,10 @@ fn a_pattern_is_checked_against_the_kinds_and_not_as_a_kind() {
 #[test]
 fn a_query_that_writes_no_kind_asks_no_language() {
     let ord = RuleOrdinal::from(0_u32);
-    let loaded = load_plan(
-        make_plan(
+    let loaded = lower_fixture::load_plan(
+        cases::make_plan(
             vec![catalog_rel(Relation::Comment)],
-            vec![simple_rule(ord, 0, RuleCut::FileLocal)],
+            vec![cases::simple_rule(ord, 0, RuleCut::FileLocal)],
             Vec::new(),
         ),
         &[ord],
@@ -378,8 +374,8 @@ fn a_step_of_65536_columns_is_refused_naming_what_was_counted() {
         start: ByteOffset::from(0_usize),
         end: ByteOffset::from(10_usize),
     };
-    let loaded = load_plan(
-        make_plan(
+    let loaded = lower_fixture::load_plan(
+        cases::make_plan(
             Vec::new(),
             Vec::new(),
             vec![UnplannedRule {
@@ -408,18 +404,14 @@ fn a_step_of_65536_columns_is_refused_naming_what_was_counted() {
 
 #[test]
 fn classify_load_candidates_preserves_early_refusals_and_dense_worker_order() {
-    use super::types::CandidateSlot;
-    use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
-    use crate::load::types::RuleRefusal;
-    use ryo_plan::lower::types::RuleRole;
-    let kit = instrumentation::recording::Recorder::default();
-    let service = super::factory::new(ryo_relations::CatalogService, kit.clone());
+    let kit = Recorder::default();
+    let service = super::factory::new(CatalogService, kit.clone());
     let ids = [0_u32, 1, 2, 3, 4, 5].map(RuleOrdinal::from);
-    let mut unwritten = simple_rule(ids[2], 0, RuleCut::FileLocal);
+    let mut unwritten = cases::simple_rule(ids[2], 0, RuleCut::FileLocal);
     unwritten.emit = RuleEmit::Unwritten;
-    let plan = make_plan(
+    let plan = cases::make_plan(
         Vec::new(),
-        vec![unwritten, simple_rule(ids[3], 0, RuleCut::FileLocal)],
+        vec![unwritten, cases::simple_rule(ids[3], 0, RuleCut::FileLocal)],
         vec![
             unknown_kind(ids[1], "absent"),
             unknown_kind(ids[5], "later"),
@@ -433,7 +425,7 @@ fn classify_load_candidates_preserves_early_refusals_and_dense_worker_order() {
             RuleRole::Emits
         },
     });
-    let refused = std::collections::HashMap::from([(ids[5], RuleRefusal::NoEngineSchema)]);
+    let refused = HashMap::from([(ids[5], RuleRefusal::NoEngineSchema)]);
     let classified = service.classify_load_candidates(&plan, &order, &refused);
     assert_eq!(classified.workers.len(), 1);
     assert_eq!(classified.workers[0].rule, ids[3]);
@@ -459,7 +451,7 @@ fn classify_load_candidates_preserves_early_refusals_and_dense_worker_order() {
 }
 
 /// A compact plan with keyed hosts, mixed scopes and ordinary project inputs.
-fn admission_fixture() -> (crate::load::types::CompactCatalog, [HostedRelation; 1]) {
+fn admission_fixture() -> (CompactCatalog, [HostedRelation; 1]) {
     let [ord0, ord1, ord2, ord3, ord4] = [0_u32, 1, 2, 3, 4].map(RuleOrdinal::from);
     let hosted_decls = [HostedRelation {
         name: HostRelationName::from("keyed-host".to_owned()),
@@ -472,14 +464,14 @@ fn admission_fixture() -> (crate::load::types::CompactCatalog, [HostedRelation; 
     let mixed_keyed = PlannedRule {
         rule: ord1,
         steps: vec![base(0), base(0)],
-        emit: RuleEmit::Written(simple_emit(StepNumber::from(1_usize))),
+        emit: RuleEmit::Written(cases::simple_emit(StepNumber::from(1_usize))),
         cut: RuleCut::FileLocal,
         slice: RuleSlice::Unsliced,
         scopes: vec![StepScope::PerFile, StepScope::CrossFile],
     };
-    let mut proj_local = simple_rule(ord3, 0, RuleCut::ProjectOnly);
+    let mut proj_local = cases::simple_rule(ord3, 0, RuleCut::ProjectOnly);
     proj_local.scopes = vec![StepScope::PerFile];
-    let plan_data = crate::load::types::CompactCatalog::from(make_plan(
+    let plan_data = CompactCatalog::from(cases::make_plan(
         vec![
             plan_rel(
                 "keyed-host",
@@ -492,19 +484,16 @@ fn admission_fixture() -> (crate::load::types::CompactCatalog, [HostedRelation; 
         vec![
             keyed_split_rule(ord0),
             mixed_keyed,
-            simple_rule(ord2, 3, RuleCut::FileLocal),
+            cases::simple_rule(ord2, 3, RuleCut::FileLocal),
             proj_local,
-            simple_rule(ord4, 0, RuleCut::ProjectOnly),
+            cases::simple_rule(ord4, 0, RuleCut::ProjectOnly),
         ],
         Vec::new(),
     ));
     (plan_data, hosted_decls)
 }
 /// Check frontiers and negated reads for both execution layouts.
-fn assert_coverage(
-    ord_cov: &crate::load::types::RuleCoverage,
-    slice_cov: &crate::load::types::RuleCoverage,
-) {
+fn assert_coverage(ord_cov: &RuleCoverage, slice_cov: &RuleCoverage) {
     assert_eq!(
         (ord_cov.emit, slice_cov.emit),
         (StepScope::CrossFile, StepScope::PerFile)

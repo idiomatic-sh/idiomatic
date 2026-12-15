@@ -1,31 +1,31 @@
 //! Replay file/cross-file cut analysis directly over real captured rule steps.
-
-use crate::builder::{matches_rows, partition_rows};
-use crate::suites::kind_check::{
-    CorpusInputs, control_inputs, default_inputs, expected_lines, load_inputs,
-};
-use crate::suites::lower::{
-    LowerInput, LowerReplay, PrimaryExpected, prepare_primary, verify_primary,
-};
-use crate::suites::passes::capture_steps;
+use crate::builder;
+use crate::suites::kind_check::CorpusInputs;
+use crate::suites::lower::{LowerInput, LowerReplay, PrimaryExpected};
+use crate::suites::{kind_check, lower, passes};
+use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_operators::{CompareService, OperatorCatalogService, RuleOrdinal, StepScope, SubjectScope};
+use ryo_operators::{
+    Comparator, CompareService, FunctionItems, OperatorCall, OperatorCatalogService, OperatorItems,
+    PlanExpression, RowCondition, RuleOrdinal, StepScope, SubjectScope,
+};
+use ryo_plan::KindCheckService;
 use ryo_plan::expansion::types::Steps;
-use ryo_plan::lower::interface::LowerServicePort;
-use ryo_plan::lower::types::LowerParts;
-use ryo_plan::lower::types::{LowerRequest, Plan};
+use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
+use ryo_plan::lower::types::{LowerParts, LowerRequest, Plan};
 use ryo_plan::partition::interface::PartitionServicePort;
-use ryo_plan::partition::types::{CrossingBound, NodeDemand, PartitionedRule, RuleCut};
+use ryo_plan::partition::types::{CrossingBound, NodeDemand, PartitionedRule, RuleCut, RuleSlice};
 use ryo_plan::passes::service::PassesService;
 use ryo_relations::CatalogService;
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError,
 };
+use ryo_table::table::schema::Shape;
 use std::collections::VecDeque;
-use std::hint::black_box;
+use std::hint;
 use std::marker::PhantomData;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 /// Stub [`PartitionServicePort`] returning precomputed [`PartitionedRule`] results during verification.
 struct ReplayPartition<P> {
@@ -40,7 +40,7 @@ impl<P: PartitionServicePort> PartitionServicePort for ReplayPartition<P> {
         let next = self
             .queue
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .pop_front();
         next.unwrap_or_else(|| self.fallback.cut(steps, rule))
     }
@@ -56,8 +56,8 @@ struct UnpackEnv {
     instruments: Off,
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for UnpackEnv {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl MergeSessionsServicePort for UnpackEnv {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -71,8 +71,8 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for UnpackEnv {
 
 /// Unpack typed [`RuleCut`], [`RuleSlice`], and scopes from precomputed [`PartitionedRule`] values.
 fn unpack_partitions(inputs: &CorpusInputs, results: Vec<PartitionedRule>) -> Plan {
-    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
+    let operators = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let compare = CompareService::new(FunctionItems::all(), Off);
     let runner = ryo_plan::factory::new(LowerParts {
         sessions: UnpackEnv {
             catalog: CatalogService,
@@ -80,7 +80,7 @@ fn unpack_partitions(inputs: &CorpusInputs, results: Vec<PartitionedRule>) -> Pl
             instruments: Off,
         },
         expand: crate::fixtures::build_expansion(CatalogService, operators, Off),
-        kind_check: ryo_plan::KindCheckService::new(CatalogService, compare, Off),
+        kind_check: KindCheckService::new(CatalogService, compare, Off),
         typing: ryo_plan::factory::new((
             ryo_relations::factory::new(Off),
             ryo_plan::factory::new(Off).sessions(),
@@ -125,7 +125,7 @@ pub(crate) struct PartitionExpected {
     rows: Vec<String>,
 }
 
-impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for PartitionExpected {
+impl<Owner: ?Sized> Counterexample<Owner> for PartitionExpected {
     fn change(&mut self) -> Result<(), ReplayError> {
         crate::fixtures::change_cut(
             self.rows
@@ -144,8 +144,8 @@ fn prepare_partition<P>(
 where
     P: PartitionServicePort,
 {
-    let inputs = load_inputs(capture)?;
-    let rows = expected_lines(capture, "PARTITION\t")?;
+    let inputs = kind_check::load_inputs(capture)?;
+    let rows = kind_check::expected_lines(capture, "PARTITION\t")?;
     prepare_cuts(inputs, rows, partition, capture.operation_count(operation)?)
 }
 
@@ -159,7 +159,7 @@ fn prepare_cuts<P>(
 where
     P: PartitionServicePort,
 {
-    let captured = capture_steps(&inputs)?;
+    let captured = passes::capture_steps(&inputs)?;
     if u64::try_from(captured.rules.len()).ok() != Some(count) {
         return Err(ReplayError::new(
             "partition rule count differs from capture",
@@ -210,8 +210,8 @@ fn verify_partition(
         return;
     }
     let unpacked = unpack_partitions(inputs, actual);
-    let found = partition_rows(&unpacked, &inputs.rule_ids);
-    matches_rows(checks, check_name, &expected.rows, &found);
+    let found = builder::partition_rows(&unpacked, &inputs.rule_ids);
+    builder::matches_rows(checks, check_name, &expected.rows, &found);
 }
 
 impl<I, P: PartitionServicePort + 'static> ReplayCase<I, P> for PartitionReplay<I>
@@ -246,14 +246,14 @@ where
 }
 
 /// Measure [`PartitionServicePort::cut`] across `size` rule cuts.
-pub(crate) fn partition_cut(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
-    let inputs = default_inputs()?;
-    let captured = capture_steps(&inputs)?;
+pub(crate) fn partition_cut(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
+    let inputs = kind_check::default_inputs()?;
+    let captured = passes::capture_steps(&inputs)?;
     let partition = ryo_plan::factory::new(Off).partition();
     bencher.bench_local(|| {
         for (ordinal, _, steps) in captured.rules.iter().cycle().take(usize::from(size)) {
-            let partitioned = partition.cut(black_box(steps), black_box(*ordinal));
-            drop(black_box(partitioned));
+            let partitioned = partition.cut(hint::black_box(steps), hint::black_box(*ordinal));
+            drop(hint::black_box(partitioned));
         }
     });
     Ok(())
@@ -267,13 +267,13 @@ fn prepare_crossing<L>(
 where
     L: LowerServicePort,
 {
-    let inputs = control_inputs(capture, "controls/dependency.ryoql")?;
+    let inputs = kind_check::control_inputs(capture, "controls/dependency.ryoql")?;
     Ok(Preparation {
         prepared: LowerInput {
             service: kit,
             inputs,
         },
-        expected: expected_lines(capture, "CROSSING\t")?,
+        expected: kind_check::expected_lines(capture, "CROSSING\t")?,
     })
 }
 
@@ -289,7 +289,7 @@ fn verify_crossing(expected: &[String], actual: &Plan, checks: &mut OracleChecks
         && crossing.bound == CrossingBound::All
         && let SubjectScope::AdmittedBy(subject) = crossing.subject
     {
-        let names = ryo_table::table::schema::Shape::as_ref(&crossing.shape)
+        let names = Shape::as_ref(&crossing.shape)
             .iter()
             .map(|column| column.name.as_ref())
             .collect::<Vec<_>>()
@@ -307,7 +307,7 @@ fn verify_crossing(expected: &[String], actual: &Plan, checks: &mut OracleChecks
             u32::from(subject)
         ));
     }
-    matches_rows(checks, "dependency-crossing", expected, &found);
+    builder::matches_rows(checks, "dependency-crossing", expected, &found);
 }
 
 /// Cut a corpus query whose emitted rows feed a project dependency join.
@@ -399,9 +399,9 @@ where
     Ok(Preparation {
         prepared: LowerInput {
             service: kit,
-            inputs: control_inputs(capture, "controls/children.ryoql")?,
+            inputs: kind_check::control_inputs(capture, "controls/children.ryoql")?,
         },
-        expected: expected_lines(capture, "KEYED\t")?,
+        expected: kind_check::expected_lines(capture, "KEYED\t")?,
     })
 }
 
@@ -412,7 +412,7 @@ fn verify_demand(expected: &[String], actual: &Plan, checks: &mut OracleChecks) 
         && let RuleCut::Split(cut) = &rule.cut
     {
         for crossing in &cut.crossing {
-            if let [parent, child, ..] = ryo_table::table::schema::Shape::as_ref(&crossing.shape)
+            if let [parent, child, ..] = Shape::as_ref(&crossing.shape)
                 && parent.name.as_ref() == "parent"
                 && child.name.as_ref() == "child"
                 && let CrossingBound::KeyedBy {
@@ -435,7 +435,7 @@ fn verify_demand(expected: &[String], actual: &Plan, checks: &mut OracleChecks) 
             }
         }
     }
-    matches_rows(checks, "parent-column-demand", expected, &found);
+    builder::matches_rows(checks, "parent-column-demand", expected, &found);
 }
 
 /// Prove which parent rows a cross-file join can consume.
@@ -503,13 +503,13 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for FilterReplay
         capture: &Capture,
         kit: L,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = control_inputs(capture, "controls/filtered.ryoql")?;
+        let inputs = kind_check::control_inputs(capture, "controls/filtered.ryoql")?;
         Ok(Preparation {
             prepared: LowerInput {
                 service: kit,
                 inputs,
             },
-            expected: expected_lines(capture, "FILTER\t")?,
+            expected: kind_check::expected_lines(capture, "FILTER\t")?,
         })
     }
 
@@ -521,7 +521,6 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for FilterReplay
     where
         Self::Prepared: 'a,
     {
-        use ryo_operators::{Comparator, OperatorCall, PlanExpression, RowCondition};
         let mut found = Vec::new();
         if let [rule] = actual.rules.as_slice()
             && let RuleCut::Split(cut) = &rule.cut
@@ -541,7 +540,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for FilterReplay
                 column.column.as_ref()
             ));
         }
-        matches_rows(checks, "pushed-predicate", expected, &found);
+        builder::matches_rows(checks, "pushed-predicate", expected, &found);
     }
 }
 
@@ -558,13 +557,13 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for SliceReplay 
         capture: &Capture,
         kit: L,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = control_inputs(capture, "controls/sliced.ryoql")?;
+        let inputs = kind_check::control_inputs(capture, "controls/sliced.ryoql")?;
         Ok(Preparation {
             prepared: LowerInput {
                 service: kit,
                 inputs,
             },
-            expected: expected_lines(capture, "SLICE\t")?,
+            expected: kind_check::expected_lines(capture, "SLICE\t")?,
         })
     }
 
@@ -578,7 +577,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for SliceReplay 
     {
         let mut found = Vec::new();
         if let [rule] = actual.rules.as_slice()
-            && let ryo_plan::partition::types::RuleSlice::Sliced(slice) = &rule.slice
+            && let RuleSlice::Sliced(slice) = &rule.slice
             && slice.steps.len() == rule.steps.len()
             && slice.steps.iter().all(|scope| *scope == StepScope::PerFile)
         {
@@ -586,7 +585,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for SliceReplay 
                 found.push(format!("SLICE\trelation={relation:?}"));
             }
         }
-        matches_rows(checks, "held-relations", expected, &found);
+        builder::matches_rows(checks, "held-relations", expected, &found);
     }
 }
 
@@ -602,10 +601,10 @@ impl<P: PartitionServicePort + 'static> ReplayCase<RecordingKit, P> for Topologi
         capture: &Capture,
         kit: P,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let mut inputs = load_inputs(capture)?;
+        let mut inputs = kind_check::load_inputs(capture)?;
         inputs.pack.rules.truncate(1);
         inputs.rule_ids.truncate(1);
-        let rows = expected_lines(capture, "PARTITION\t0\t")?;
+        let rows = kind_check::expected_lines(capture, "PARTITION\t0\t")?;
         prepare_cuts(
             inputs,
             rows,
@@ -636,16 +635,16 @@ fn verify_class(
         let plan = unpack_partitions(inputs, actual);
         if let [rule] = plan.rules.as_slice() {
             for (call, scope) in rule.steps.iter().zip(&rule.scopes) {
-                if matches!(call, ryo_operators::OperatorCall::SubtreeClass(_)) {
+                if matches!(call, OperatorCall::SubtreeClass(_)) {
                     found.push(format!(
                         "{prefix}\tscope={scope:?}\tcut={}",
-                        crate::builder::format_cut(&rule.cut)
+                        builder::format_cut(&rule.cut)
                     ));
                 }
             }
         }
     }
-    matches_rows(checks, "class-confinement", &expected.rows, &found);
+    builder::matches_rows(checks, "class-confinement", &expected.rows, &found);
 }
 
 /// Discard the class column after a same-class join.
@@ -659,8 +658,8 @@ impl<P: PartitionServicePort + 'static> ReplayCase<RecordingKit, P> for Confined
         capture: &Capture,
         kit: P,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = control_inputs(capture, "controls/class-local.ryoql")?;
-        let rows = expected_lines(capture, "CLASS-LOCAL\t")?;
+        let inputs = kind_check::control_inputs(capture, "controls/class-local.ryoql")?;
+        let rows = kind_check::expected_lines(capture, "CLASS-LOCAL\t")?;
         prepare_cuts(
             inputs,
             rows,
@@ -690,8 +689,8 @@ impl<P: PartitionServicePort + 'static> ReplayCase<RecordingKit, P> for EscapedC
         capture: &Capture,
         kit: P,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = control_inputs(capture, "controls/class-escaped.ryoql")?;
-        let rows = expected_lines(capture, "CLASS-ESCAPED\t")?;
+        let inputs = kind_check::control_inputs(capture, "controls/class-escaped.ryoql")?;
+        let rows = kind_check::expected_lines(capture, "CLASS-ESCAPED\t")?;
         prepare_cuts(
             inputs,
             rows,
@@ -723,7 +722,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for PartitionRul
         capture: &Capture,
         kit: L,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_primary(capture, kit)
+        lower::prepare_primary(capture, kit)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         <LowerReplay<ComponentKit> as ReplayCase<ComponentKit, L>>::run(state)
@@ -732,7 +731,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for PartitionRul
     where
         Self::Prepared: 'a,
     {
-        verify_primary(expected, &actual, checks);
+        lower::verify_primary(expected, &actual, checks);
     }
 }
 
@@ -749,7 +748,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for ClassifyScop
         capture: &Capture,
         kit: L,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_primary(capture, kit)
+        lower::prepare_primary(capture, kit)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         <LowerReplay<ComponentKit> as ReplayCase<ComponentKit, L>>::run(state)
@@ -758,7 +757,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for ClassifyScop
     where
         Self::Prepared: 'a,
     {
-        verify_primary(expected, &actual, checks);
+        lower::verify_primary(expected, &actual, checks);
     }
 }
 
@@ -775,7 +774,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for RuleCutRepla
         capture: &Capture,
         kit: L,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_primary(capture, kit)
+        lower::prepare_primary(capture, kit)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         <LowerReplay<ComponentKit> as ReplayCase<ComponentKit, L>>::run(state)
@@ -784,6 +783,6 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for RuleCutRepla
     where
         Self::Prepared: 'a,
     {
-        verify_primary(expected, &actual, checks);
+        lower::verify_primary(expected, &actual, checks);
     }
 }

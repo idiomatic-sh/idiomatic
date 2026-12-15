@@ -1,6 +1,6 @@
 //! Unit tests for partition data types: [`KeyBytes`] and [`PartitionedRule`].
-
-use super::service::{bytes, partitioned_rule};
+use super::service;
+use super::service::bytes;
 use super::types::{KeyBytes, RuleCut, RuleSlice};
 use ryo_operators::StepScope;
 use ryo_symbols::lookup::types::TextBytes;
@@ -18,7 +18,7 @@ fn key_bytes_round_trip_and_order_lexicographically() {
 #[test]
 fn partitioned_rule_preserves_cut_slice_and_scopes() {
     let scopes = vec![StepScope::PerFile, StepScope::CrossFile];
-    let rule = partitioned_rule(RuleCut::FileLocal, RuleSlice::Unsliced, scopes.clone());
+    let rule = service::partitioned_rule(RuleCut::FileLocal, RuleSlice::Unsliced, scopes.clone());
     assert!(matches!(rule.as_ref().cut, RuleCut::FileLocal));
     assert_eq!(rule.as_ref().slice, RuleSlice::Unsliced);
     assert_eq!(rule.as_ref().scopes, scopes);

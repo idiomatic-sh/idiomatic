@@ -1,5 +1,6 @@
 //! Construct the component behind its contract.
 use super::interface::CrossingsServicePort;
+use super::service::CrossingsService;
 use crate::partition::concepts::columns::interface::ColumnsServicePort;
 use crate::partition::concepts::demand::interface::DemandServicePort;
 use crate::partition::concepts::filters::interface::FiltersServicePort;
@@ -12,5 +13,5 @@ pub(crate) fn new(
     subjects: impl ColumnsServicePort,
     filters: impl FiltersServicePort,
 ) -> impl CrossingsServicePort {
-    super::service::CrossingsService::new(instruments, demand, subjects, filters)
+    CrossingsService::new(instruments, demand, subjects, filters)
 }

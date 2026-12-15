@@ -1,14 +1,14 @@
 //! Unit tests for statement and memoized fragment lowering.
-
 use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::concepts::state::types::ModuleRef;
-use crate::expansion::concepts::statements::service::lookup_fragment;
+use crate::expansion::concepts::statements::service as statements;
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
 use crate::lower::types::PackPrograms;
-use crate::lower_fixture::{pack_rule, parse_modules};
+use crate::lower_fixture;
+use crate::lower_fixture::pack_rule;
 use instrumentation::Off;
-use ryo_operators::OperatorCatalogService;
+use ryo_operators::{OperatorCatalogService, OperatorItems};
 use ryo_relations::CatalogService;
 
 #[test]
@@ -23,16 +23,17 @@ fn lowering_inlines_and_memoizes_imported_fragment_calls() {
                 let b = f(src=base);\n\
                 let both = union(left=a, right=b);\n\
                 emit both subject \"file\" key(\"span\");";
-    let fragments = parse_modules(&[("frag", fragment)]);
-    let _found = lookup_fragment(fragments.as_ref(), ModuleRef("frag")).expect("frag present");
+    let fragments = lower_fixture::parse_modules(&[("frag", fragment)]);
+    let _found =
+        statements::lookup_fragment(fragments.as_ref(), ModuleRef("frag")).expect("frag present");
 
     let pack = PackPrograms {
         rules: vec![pack_rule(0, "r0", rule)],
         fragments,
     };
-    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
+    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
     let log = TestEventLog::default();
-    let owner = crate::lower_fixture::expansion(CatalogService, ops, log.clone());
+    let owner = lower_fixture::expansion(CatalogService, ops, log.clone());
     let point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope";
     assert_eq!(count_enters(&log.events(), point), 0);
     let expanded = owner.expand(ExpandRequest {

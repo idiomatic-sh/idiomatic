@@ -1,5 +1,4 @@
 //! Typing for grouping, ordering, semantic rendering, and span projection calls.
-
 use super::interface::GroupingServicePort;
 use crate::expansion::constants::{
     ARG_BY, ARG_CONTEXT, ARG_COUNT, ARG_DIGEST, ARG_DISTINCT, ARG_END, ARG_END_OUTPUT, ARG_FROM,
@@ -8,11 +7,8 @@ use crate::expansion::constants::{
     OP_GROUP_DIGEST, OP_GROUP_MAX, OP_GROUP_MIN, OP_GROUP_ORDINAL,
 };
 use crate::lower::types::WrittenText;
-use crate::typing::concepts::checks::service::{
-    arg_word, arg_words, check_span_only_key, check_unique_args, ensure_new_column, find_arg,
-    find_column, has_call_arg, open_col, scope_from_keys,
-};
-use crate::typing::concepts::resolve::service::call_input;
+use crate::typing::concepts::checks::service as checks;
+use crate::typing::concepts::resolve::service as resolve;
 use crate::typing::constants::RENDER_CONTEXTS;
 use crate::typing::errors::TypingError;
 use crate::typing::types::{
@@ -47,7 +43,7 @@ impl<I: Instruments> GroupingServicePort for GroupingService<'_, I> {
     ) -> Result<TypedStep, TypingError> {
         let point = concat!(module_path!(), stringify!(::type_span_bounds)).into();
         self.instruments.measure(point, || {
-            check_unique_args(
+            checks::check_unique_args(
                 call,
                 &[
                     SlotName(ARG_FROM),
@@ -57,24 +53,26 @@ impl<I: Instruments> GroupingServicePort for GroupingService<'_, I> {
                 ],
                 UniqueArgError::SpanBounds,
             )?;
-            let mut from = call_input(state, call, SlotName(ARG_FROM))?;
-            let span_name = arg_word(call, SlotName(ARG_SPAN))?;
-            let span = find_column(&from.fields, ColumnKey(&span_name.0), call.span)?;
+            let mut from = resolve::call_input(state, call, SlotName(ARG_FROM))?;
+            let span_name = checks::arg_word(call, SlotName(ARG_SPAN))?;
+            let span = checks::find_column(&from.fields, ColumnKey(&span_name.0), call.span)?;
             if span.kind != CellKind::Span {
                 return Err(TypingError::KindMismatch { span: call.span });
             }
-            let start_out = arg_word(call, SlotName(ARG_START_OUTPUT))?;
-            let end_out = arg_word(call, SlotName(ARG_END_OUTPUT))?;
-            ensure_new_column(&from.fields, ColumnKey(&start_out.0), call.span)?;
-            ensure_new_column(&from.fields, ColumnKey(&end_out.0), call.span)?;
+            let start_out = checks::arg_word(call, SlotName(ARG_START_OUTPUT))?;
+            let end_out = checks::arg_word(call, SlotName(ARG_END_OUTPUT))?;
+            checks::ensure_new_column(&from.fields, ColumnKey(&start_out.0), call.span)?;
+            checks::ensure_new_column(&from.fields, ColumnKey(&end_out.0), call.span)?;
             if start_out == end_out {
                 return Err(TypingError::DuplicateOutput {
                     name: WrittenText::from(end_out.0),
                     span: call.span,
                 });
             }
-            from.fields.push(open_col(start_out, CellKind::Number));
-            from.fields.push(open_col(end_out, CellKind::Number));
+            from.fields
+                .push(checks::open_col(start_out, CellKind::Number));
+            from.fields
+                .push(checks::open_col(end_out, CellKind::Number));
             Ok(TypedStep {
                 name: Some(name.clone()),
                 fields: from.fields,
@@ -92,33 +90,34 @@ impl<I: Instruments> GroupingServicePort for GroupingService<'_, I> {
         op: OpName<'_>,
         call: &Call,
     ) -> Result<TypedStep, TypingError> {
-        let mut from = call_input(state, call, SlotName(ARG_FROM))?;
-        let key_names = arg_words(call, SlotName(ARG_KEYS))?;
+        let mut from = resolve::call_input(state, call, SlotName(ARG_FROM))?;
+        let key_names = checks::arg_words(call, SlotName(ARG_KEYS))?;
         let mut key_cols = Vec::with_capacity(key_names.len());
         for key in &key_names {
-            key_cols.push(find_column(&from.fields, ColumnKey(&key.0), call.span)?.clone());
+            key_cols.push(checks::find_column(&from.fields, ColumnKey(&key.0), call.span)?.clone());
         }
-        check_span_only_key(from.scope, &key_cols, state.span)?;
+        checks::check_span_only_key(from.scope, &key_cols, state.span)?;
         let fields = match op.0 {
             OP_GROUP_COUNT => {
-                if has_call_arg(call, SlotName(ARG_DISTINCT)) == ArgPresence::Present {
-                    let distinct_name = arg_word(call, SlotName(ARG_DISTINCT))?;
+                if checks::has_call_arg(call, SlotName(ARG_DISTINCT)) == ArgPresence::Present {
+                    let distinct_name = checks::arg_word(call, SlotName(ARG_DISTINCT))?;
                     let _distinct =
-                        find_column(&from.fields, ColumnKey(&distinct_name.0), call.span)?;
+                        checks::find_column(&from.fields, ColumnKey(&distinct_name.0), call.span)?;
                 }
-                let count = arg_word(call, SlotName(ARG_COUNT))?;
-                ensure_new_column(&key_cols, ColumnKey(&count.0), call.span)?;
+                let count = checks::arg_word(call, SlotName(ARG_COUNT))?;
+                checks::ensure_new_column(&key_cols, ColumnKey(&count.0), call.span)?;
                 let mut out = key_cols.clone();
-                out.push(open_col(count, CellKind::Number));
+                out.push(checks::open_col(count, CellKind::Number));
                 out
             }
             OP_GROUP_DIGEST => {
-                let distinct_name = arg_word(call, SlotName(ARG_DISTINCT))?;
-                let _distinct = find_column(&from.fields, ColumnKey(&distinct_name.0), call.span)?;
-                let digest = arg_word(call, SlotName(ARG_DIGEST))?;
-                let count = arg_word(call, SlotName(ARG_COUNT))?;
-                ensure_new_column(&key_cols, ColumnKey(&digest.0), call.span)?;
-                ensure_new_column(&key_cols, ColumnKey(&count.0), call.span)?;
+                let distinct_name = checks::arg_word(call, SlotName(ARG_DISTINCT))?;
+                let _distinct =
+                    checks::find_column(&from.fields, ColumnKey(&distinct_name.0), call.span)?;
+                let digest = checks::arg_word(call, SlotName(ARG_DIGEST))?;
+                let count = checks::arg_word(call, SlotName(ARG_COUNT))?;
+                checks::ensure_new_column(&key_cols, ColumnKey(&digest.0), call.span)?;
+                checks::ensure_new_column(&key_cols, ColumnKey(&count.0), call.span)?;
                 if digest == count {
                     return Err(TypingError::DuplicateOutput {
                         name: WrittenText::from(count.0),
@@ -126,13 +125,13 @@ impl<I: Instruments> GroupingServicePort for GroupingService<'_, I> {
                     });
                 }
                 let mut out = key_cols.clone();
-                out.push(open_col(digest, CellKind::Number));
-                out.push(open_col(count, CellKind::Number));
+                out.push(checks::open_col(digest, CellKind::Number));
+                out.push(checks::open_col(count, CellKind::Number));
                 out
             }
             OP_GROUP_MIN | OP_GROUP_MAX => {
-                let ord = arg_word(call, SlotName(ARG_ORDER))?;
-                let ord_col = find_column(&from.fields, ColumnKey(&ord.0), call.span)?;
+                let ord = checks::arg_word(call, SlotName(ARG_ORDER))?;
+                let ord_col = checks::find_column(&from.fields, ColumnKey(&ord.0), call.span)?;
                 if ord_col.kind != CellKind::Number {
                     return Err(TypingError::OrderNotNumber {
                         operator: WrittenText::from(op.0.to_owned()),
@@ -143,8 +142,8 @@ impl<I: Instruments> GroupingServicePort for GroupingService<'_, I> {
                 from.fields
             }
             OP_GROUP_ORDINAL => {
-                let ord = arg_word(call, SlotName(ARG_ORDER))?;
-                let ord_col = find_column(&from.fields, ColumnKey(&ord.0), call.span)?;
+                let ord = checks::arg_word(call, SlotName(ARG_ORDER))?;
+                let ord_col = checks::find_column(&from.fields, ColumnKey(&ord.0), call.span)?;
                 if ord_col.kind != CellKind::Number {
                     return Err(TypingError::OrderNotNumber {
                         operator: WrittenText::from(op.0.to_owned()),
@@ -152,25 +151,25 @@ impl<I: Instruments> GroupingServicePort for GroupingService<'_, I> {
                         span: call.span,
                     });
                 }
-                let output = arg_word(call, SlotName(ARG_OUTPUT))?;
-                ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
-                from.fields.push(open_col(output, CellKind::Number));
+                let output = checks::arg_word(call, SlotName(ARG_OUTPUT))?;
+                checks::ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
+                from.fields.push(checks::open_col(output, CellKind::Number));
                 from.fields
             }
             _ => {
-                let pos_name = arg_word(call, SlotName(ARG_POSITION))?;
-                let _pos = find_column(&from.fields, ColumnKey(&pos_name.0), call.span)?;
-                let rank = arg_word(call, SlotName(ARG_RANK))?;
-                let step = arg_word(call, SlotName(ARG_STEP))?;
-                ensure_new_column(&from.fields, ColumnKey(&rank.0), call.span)?;
-                ensure_new_column(&from.fields, ColumnKey(&step.0), call.span)?;
-                let _by_arg = find_arg(call, SlotName(ARG_BY))?;
-                from.fields.push(open_col(rank, CellKind::Number));
-                from.fields.push(open_col(step, CellKind::Number));
+                let pos_name = checks::arg_word(call, SlotName(ARG_POSITION))?;
+                let _pos = checks::find_column(&from.fields, ColumnKey(&pos_name.0), call.span)?;
+                let rank = checks::arg_word(call, SlotName(ARG_RANK))?;
+                let step = checks::arg_word(call, SlotName(ARG_STEP))?;
+                checks::ensure_new_column(&from.fields, ColumnKey(&rank.0), call.span)?;
+                checks::ensure_new_column(&from.fields, ColumnKey(&step.0), call.span)?;
+                let _by_arg = checks::find_arg(call, SlotName(ARG_BY))?;
+                from.fields.push(checks::open_col(rank, CellKind::Number));
+                from.fields.push(checks::open_col(step, CellKind::Number));
                 from.fields
             }
         };
-        let scope = scope_from_keys(from.scope, &key_cols);
+        let scope = checks::scope_from_keys(from.scope, &key_cols);
         Ok(TypedStep {
             name: Some(name.clone()),
             fields,
@@ -186,7 +185,7 @@ impl<I: Instruments> GroupingServicePort for GroupingService<'_, I> {
         name: &StepName,
         call: &Call,
     ) -> Result<TypedStep, TypingError> {
-        check_unique_args(
+        checks::check_unique_args(
             call,
             &[
                 SlotName(ARG_FROM),
@@ -196,22 +195,22 @@ impl<I: Instruments> GroupingServicePort for GroupingService<'_, I> {
             ],
             UniqueArgError::Semantic,
         )?;
-        let mut from = call_input(state, call, SlotName(ARG_FROM))?;
+        let mut from = resolve::call_input(state, call, SlotName(ARG_FROM))?;
         if from.scope != StepScope::PerFile {
             return Err(TypingError::CrossFileSemantic { span: call.span });
         }
-        let node_name = arg_word(call, SlotName(ARG_NODE))?;
-        let node = find_column(&from.fields, ColumnKey(&node_name.0), call.span)?;
+        let node_name = checks::arg_word(call, SlotName(ARG_NODE))?;
+        let node = checks::find_column(&from.fields, ColumnKey(&node_name.0), call.span)?;
         if node.kind != CellKind::Node {
             return Err(TypingError::KindMismatch { span: call.span });
         }
-        let context = arg_word(call, SlotName(ARG_CONTEXT))?;
+        let context = checks::arg_word(call, SlotName(ARG_CONTEXT))?;
         if !RENDER_CONTEXTS.contains(&context.0.as_str()) {
             return Err(TypingError::InvalidSemanticLiteral { span: call.span });
         }
-        let output = arg_word(call, SlotName(ARG_OUTPUT))?;
-        ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
-        from.fields.push(open_col(output, CellKind::Symbol));
+        let output = checks::arg_word(call, SlotName(ARG_OUTPUT))?;
+        checks::ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
+        from.fields.push(checks::open_col(output, CellKind::Symbol));
         Ok(TypedStep {
             name: Some(name.clone()),
             fields: from.fields,
@@ -227,7 +226,7 @@ impl<I: Instruments> GroupingServicePort for GroupingService<'_, I> {
         name: &StepName,
         call: &Call,
     ) -> Result<TypedStep, TypingError> {
-        check_unique_args(
+        checks::check_unique_args(
             call,
             &[
                 SlotName(ARG_FROM),
@@ -239,30 +238,33 @@ impl<I: Instruments> GroupingServicePort for GroupingService<'_, I> {
             ],
             UniqueArgError::Semantic,
         )?;
-        let from = call_input(state, call, SlotName(ARG_FROM))?;
+        let from = resolve::call_input(state, call, SlotName(ARG_FROM))?;
         if from.scope != StepScope::PerFile {
             return Err(TypingError::CrossFileSemantic { span: call.span });
         }
-        let texts = arg_words(call, SlotName(ARG_TEXTS))?;
-        let literals = arg_words(call, SlotName(ARG_LITERALS))?;
+        let texts = checks::arg_words(call, SlotName(ARG_TEXTS))?;
+        let literals = checks::arg_words(call, SlotName(ARG_LITERALS))?;
         if texts.is_empty() || literals.len() != texts.len() + 1 {
             return Err(TypingError::InvalidSemanticLiteral { span: call.span });
         }
         for col_name in &texts {
-            let col = find_column(&from.fields, ColumnKey(&col_name.0), call.span)?;
+            let col = checks::find_column(&from.fields, ColumnKey(&col_name.0), call.span)?;
             if col.kind != CellKind::Symbol {
                 return Err(TypingError::KindMismatch { span: call.span });
             }
         }
-        let span_name = arg_word(call, SlotName(ARG_SPAN))?;
-        let span_col = find_column(&from.fields, ColumnKey(&span_name.0), call.span)?;
+        let span_name = checks::arg_word(call, SlotName(ARG_SPAN))?;
+        let span_col = checks::find_column(&from.fields, ColumnKey(&span_name.0), call.span)?;
         if span_col.kind != CellKind::Span {
             return Err(TypingError::KindMismatch { span: call.span });
         }
-        let ArgumentValue::Number(max_line) = &find_arg(call, SlotName(ARG_MAX_LINE))?.value else {
+        let ArgumentValue::Number(max_line) =
+            &checks::find_arg(call, SlotName(ARG_MAX_LINE))?.value
+        else {
             return Err(TypingError::InvalidSemanticLiteral { span: call.span });
         };
-        let ArgumentValue::Number(tab_width) = &find_arg(call, SlotName(ARG_TAB_WIDTH))?.value
+        let ArgumentValue::Number(tab_width) =
+            &checks::find_arg(call, SlotName(ARG_TAB_WIDTH))?.value
         else {
             return Err(TypingError::InvalidSemanticLiteral { span: call.span });
         };
@@ -284,7 +286,7 @@ impl<I: Instruments> GroupingServicePort for GroupingService<'_, I> {
         name: &StepName,
         call: &Call,
     ) -> Result<TypedStep, TypingError> {
-        check_unique_args(
+        checks::check_unique_args(
             call,
             &[
                 SlotName(ARG_FROM),
@@ -294,20 +296,20 @@ impl<I: Instruments> GroupingServicePort for GroupingService<'_, I> {
             ],
             UniqueArgError::Span,
         )?;
-        let mut from = call_input(state, call, SlotName(ARG_FROM))?;
+        let mut from = resolve::call_input(state, call, SlotName(ARG_FROM))?;
         if from.scope != StepScope::PerFile {
             return Err(TypingError::CrossFileSpan { span: call.span });
         }
-        let start_name = arg_word(call, SlotName(ARG_START))?;
-        let end_name = arg_word(call, SlotName(ARG_END))?;
-        let start = find_column(&from.fields, ColumnKey(&start_name.0), call.span)?;
-        let end = find_column(&from.fields, ColumnKey(&end_name.0), call.span)?;
+        let start_name = checks::arg_word(call, SlotName(ARG_START))?;
+        let end_name = checks::arg_word(call, SlotName(ARG_END))?;
+        let start = checks::find_column(&from.fields, ColumnKey(&start_name.0), call.span)?;
+        let end = checks::find_column(&from.fields, ColumnKey(&end_name.0), call.span)?;
         if start.kind != CellKind::Span || end.kind != CellKind::Span {
             return Err(TypingError::KindMismatch { span: call.span });
         }
-        let output = arg_word(call, SlotName(ARG_OUTPUT))?;
-        ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
-        from.fields.push(open_col(output, CellKind::Span));
+        let output = checks::arg_word(call, SlotName(ARG_OUTPUT))?;
+        checks::ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
+        from.fields.push(checks::open_col(output, CellKind::Span));
         Ok(TypedStep {
             name: Some(name.clone()),
             fields: from.fields,

@@ -1,19 +1,15 @@
 //! Statement lowering helpers: named arguments, fragment lookup, and fragment scoping.
-
-use crate::expansion::concepts::filters::service::lower_constant;
-use crate::expansion::concepts::state::service::{
-    arg_key_ref, collect_imports, parameter_name, step_binding,
-};
+use crate::expansion::concepts::filters::service as filters;
+use crate::expansion::concepts::state::service as state;
 use crate::expansion::concepts::state::types::{
     ArgKeyRef, FragmentInstance, ModuleRef, ProgramScope,
 };
 use crate::expansion::types::ExpandedFailure;
 use crate::lower::types::{PlanLoweringError, WrittenText};
+use hashbrown::HashMap;
 use instrumentation::Instruments;
 use ryo_operators::PlanConstant;
-use ryo_ryoql::ryo_ql_syntax::service::{
-    argument_name_text, written_name_text, written_parameter_text,
-};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{Argument, ArgumentValue, FragmentProgram, QuerySourceId, QueryView};
 use std::collections::BTreeMap;
 
@@ -25,7 +21,7 @@ pub(crate) fn find_named_arg<'a>(
     arguments
         .iter()
         .rev()
-        .find(|arg| arg_key_ref(argument_name_text(&arg.name)) == arg_name)
+        .find(|arg| state::arg_key_ref(ryo_ql_syntax::argument_name_text(&arg.name)) == arg_name)
         .map(|arg| &arg.value)
 }
 
@@ -49,11 +45,11 @@ pub(crate) fn lower_fragment_parameters(
 ) -> Result<Vec<PlanConstant>, ExpandedFailure> {
     let mut values = Vec::with_capacity(fragment.parameters.len());
     for declared in &fragment.parameters {
-        let param_name = arg_key_ref(written_parameter_text(&declared.parameter));
+        let param_name =
+            state::arg_key_ref(ryo_ql_syntax::written_parameter_text(&declared.parameter));
         let value = match find_named_arg(arguments, param_name) {
-            Some(arg) => {
-                lower_constant(arg, &caller.parameters).map_err(ExpandedFailure::Lowering)?
-            }
+            Some(arg) => filters::lower_constant(arg, &caller.parameters)
+                .map_err(ExpandedFailure::Lowering)?,
             None => PlanConstant::Absent,
         };
         values.push(value);
@@ -103,18 +99,21 @@ impl<I: Instruments> FragmentScopes<I> {
         let point = concat!(module_path!(), stringify!(::build_fragment_scope)).into();
         self.instruments.measure(point, || {
             let mut inner_scope = ProgramScope {
-                imports: collect_imports(&fragment.imports),
-                steps: hashbrown::HashMap::new(),
-                parameters: hashbrown::HashMap::new(),
+                imports: state::collect_imports(&fragment.imports),
+                steps: HashMap::new(),
+                parameters: HashMap::new(),
             };
             for (input, &step_num) in fragment.inputs.iter().zip(&instance.inputs) {
-                let _prev = inner_scope
-                    .steps
-                    .insert(step_binding(written_name_text(&input.name)), step_num);
+                let _prev = inner_scope.steps.insert(
+                    state::step_binding(ryo_ql_syntax::written_name_text(&input.name)),
+                    step_num,
+                );
             }
             for (declared, value) in fragment.parameters.iter().zip(&instance.values) {
                 drop(inner_scope.parameters.insert(
-                    parameter_name(written_parameter_text(&declared.parameter)),
+                    state::parameter_name(ryo_ql_syntax::written_parameter_text(
+                        &declared.parameter,
+                    )),
                     value.clone(),
                 ));
             }

@@ -1,8 +1,9 @@
 //! Public selection behavior.
 use crate::fixtures;
+use crate::recorder::{Event, Recorder};
+
 #[test]
 fn only_the_selected_graph_is_built() {
-    use crate::recorder::{Event, Recorder};
     let recorder = Recorder::default();
     let loader = fixtures::loader(recorder.clone());
     let log = recorder.snapshot();

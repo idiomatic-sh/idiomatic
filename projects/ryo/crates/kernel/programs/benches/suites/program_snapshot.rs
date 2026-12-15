@@ -1,32 +1,38 @@
 //! Replay program persistence and verify a separate restoration against the load oracle.
-use super::load::{LoadExpected, load_case, verify_load};
-use crate::fixtures::{build_loader, run_corpus_load};
-use instrumentation::Off;
-use ryo_programs::LoadedRules;
+use super::load;
+use super::load::LoadExpected;
+use crate::fixtures;
+use instrumentation::{Instruments, Off};
+use ryo_operators::SnapshotServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
+use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_programs::selection::types::SnapshotParts;
+use ryo_programs::{LoadedRules, Programs, ProgramsSnapshot, ProgramsSnapshotFault};
+use ryo_replay::{
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
+};
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
 use std::marker::PhantomData;
+
 /// Extract the refusal-free program pool and verify the restored rule projections.
 pub(crate) struct SnapshotReplay<S, V>(PhantomData<(S, V)>);
 
-impl<
-    S: ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort + 'static,
-    V: ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort + 'static,
-> ReplayCase<ryo_replay::RecordingKit, (S, V)> for SnapshotReplay<S, V>
+impl<S: ProgramSnapshotServicePort + 'static, V: ProgramSnapshotServicePort + 'static>
+    ReplayCase<RecordingKit, (S, V)> for SnapshotReplay<S, V>
 {
     const OPERATION: OperationId = OperationId::new("programs.snapshot");
-    type Prepared = (ryo_programs::Programs, S, V);
+    type Prepared = (Programs, S, V);
     type Expected = LoadExpected;
-    type Output<'a> = (
-        Result<ryo_programs::ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault>,
-        &'a V,
-    );
+    type Output<'a> = (Result<ProgramsSnapshot, ProgramsSnapshotFault>, &'a V);
     fn prepare(
         capture: &Capture,
         (service, verifier): (S, V),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (inputs, expected) = load_case(capture, Self::OPERATION)?;
-        let loaded = run_corpus_load(&build_loader(Off), &inputs);
+        let (inputs, expected) = load::load_case(capture, Self::OPERATION)?;
+        let loaded = fixtures::run_corpus_load(&fixtures::build_loader(Off), &inputs);
         if !loaded.refused.is_empty() {
             return Err(ReplayError::new(
                 "captured rules must all load before snapshot",
@@ -79,7 +85,7 @@ impl<
             }
         };
         checks.check("shared-plan-pool", Ok(()));
-        verify_load(
+        load::verify_load(
             expected,
             &LoadedRules {
                 programs,
@@ -92,20 +98,20 @@ impl<
 
 /// Bind the measured encoder and an independent verifier before restoring inputs.
 pub(crate) fn snapshots(
-    kit: &ryo_replay::RecordingKit,
+    kit: &RecordingKit,
 ) -> (
-    impl ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort + use<>,
-    impl ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort + use<>,
+    impl ProgramSnapshotServicePort + use<>,
+    impl ProgramSnapshotServicePort + use<>,
 ) {
     let kit = kit.at_point("ryo_programs::load::concepts::snapshot::service::snapshot_programs");
     (
-        ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+        ryo_programs::factory::new(SnapshotParts {
             plan_codec: plan_snapshots(kit.clone()),
             dictionaries: ryo_symbols::factory::new(kit.clone()),
             instruments: kit,
         })
         .snapshots(),
-        ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+        ryo_programs::factory::new(SnapshotParts {
             plan_codec: plan_snapshots(Off),
             dictionaries: ryo_symbols::factory::new(Off),
             instruments: Off,
@@ -115,16 +121,8 @@ pub(crate) fn snapshots(
 }
 
 /// Use the same worker configuration for the graph and both codec directions.
-fn plan_snapshots(
-    kit: impl instrumentation::Instruments,
-) -> impl ryo_operators::SnapshotServicePort + Clone + Send + Sync {
-    use ryo_operators::worker::interface::WorkerServicePort as _;
-    use ryo_table::table::interface::TableServicePort as _;
-    use ryo_tree::trees::interface::TreesServicePort as _;
-    let tables = ryo_table::factory::new(
-        kit.clone(),
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    );
+fn plan_snapshots(kit: impl Instruments) -> impl SnapshotServicePort + Clone + Send + Sync {
+    let tables = ryo_table::factory::new(kit.clone(), IndexSpare::default());
     let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
     ryo_operators::factory::new(kit, trees.lookup().clone()).snapshots()
 }

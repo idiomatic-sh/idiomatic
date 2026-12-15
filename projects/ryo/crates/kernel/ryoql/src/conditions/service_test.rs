@@ -1,14 +1,20 @@
 //! A kind is attributable only when exactly one comparison names it.
+use crate::cases::Environment;
 use crate::{
-    Attribution, Check as _, Conditions as _,
-    cases::{catalog, checker, request},
+    Attribution, Check as _, CheckService, ConditionSitesService, Conditions as _,
+    ObservationInputsService, RyoQlSyntaxService, ValidationService, cases,
 };
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_operators::OperatorItems;
+use ryo_operators::operator_catalog::service::OperatorCatalogService;
+use ryo_relations::CatalogService;
+
 #[test]
 fn root_locations_require_exactly_one_matching_comparison() {
     let kit = Recorder::default();
-    let check = checker(kit.clone());
-    let owner = crate::ConditionSitesService::new(instrumentation::Off);
+    let check = cases::checker(kit.clone());
+    let owner = ConditionSitesService::new(Off);
     for (where_clause, found) in [
         ("kind=\"node\"", true),
         ("kind=\"other\"", false),
@@ -18,7 +24,7 @@ fn root_locations_require_exactly_one_matching_comparison() {
             "let hits=select * from \"function\" where {where_clause}; emit hits subject file key(file);"
         );
         let query = check
-            .check(request(&root, &catalog(&[])))
+            .check(cases::request(&root, &cases::catalog(&[])))
             .expect("valid root");
         let direct = owner.located(&query.linked, "node".into());
         assert_eq!(direct, check.locate(&query, "node".into()));
@@ -45,9 +51,6 @@ fn root_locations_require_exactly_one_matching_comparison() {
 
 #[test]
 fn checker_accepts_its_collaborators_in_a_const_constructor() {
-    use crate::{CheckService, RyoQlSyntaxService, cases::Environment};
-    use instrumentation::Off;
-    use ryo_operators::operator_catalog::service::OperatorCatalogService;
     const fn bind(
         syntax: RyoQlSyntaxService<Environment<Off>>,
         operators: OperatorCatalogService<Off>,
@@ -55,21 +58,21 @@ fn checker_accepts_its_collaborators_in_a_const_constructor() {
     ) -> CheckService<Environment<Off>> {
         CheckService::new(
             syntax,
-            ryo_relations::CatalogService,
+            CatalogService,
             operators,
-            crate::ConditionSitesService::new(Off),
-            crate::ObservationInputsService::new(Off),
-            crate::ValidationService::new(ryo_relations::CatalogService, validation_operators, Off),
+            ConditionSitesService::new(Off),
+            ObservationInputsService::new(Off),
+            ValidationService::new(CatalogService, validation_operators, Off),
             Off,
         )
     }
     let check = bind(
-        crate::cases::parser(),
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        cases::parser(),
+        OperatorCatalogService::new(OperatorItems::all(), Off),
+        OperatorCatalogService::new(OperatorItems::all(), Off),
     );
     let query = check
-        .check(request(crate::cases::ROOT, &catalog(&[])))
+        .check(cases::request(cases::ROOT, &cases::catalog(&[])))
         .expect("plain root");
     assert_eq!(
         check.locate(&query, "missing".into()),

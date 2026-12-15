@@ -1,4 +1,6 @@
 //! Source locations and linking identities.
+use std::ops::Range;
+use std::sync::Arc;
 
 /// The name a `let` gives a step, or a step is read under; identity is separate from spelling.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -52,8 +54,6 @@ pub struct QueryTraceSite {
     /// The original byte span of the import or invocation.
     pub span: QuerySpan,
 }
-
-use std::sync::Arc;
 
 /// Borrowed UTF-8 query text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,4 +229,4 @@ impl AsRef<str> for ObservationName {
 pub(crate) struct BareWord<'i>(pub &'i str);
 
 /// Half-open source interval from a successful grammar production.
-pub(crate) struct SourceExtent(pub(crate) std::ops::Range<usize>);
+pub(crate) struct SourceExtent(pub(crate) Range<usize>);

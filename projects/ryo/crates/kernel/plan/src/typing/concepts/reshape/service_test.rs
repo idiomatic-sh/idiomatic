@@ -1,28 +1,31 @@
 //! Unit tests for table reshaping operator typing (`project`, `extend`, `rows`, `capture`).
-
 use super::interface::ReshapeServicePort;
-use crate::cases::check_query;
-use crate::lower_fixture::typing_state;
+use crate::cases::TestEventLog;
 use crate::typing::concepts::select::interface::SelectServicePort as _;
+use crate::typing::service_test;
+use crate::typing::service_test::missing_input;
 use crate::typing::types::OpName;
+use crate::{cases, lower_fixture};
+use instrumentation::Off;
 use ryo_ryoql::Expression;
+use ryo_table::table::types::CellKind::{File, Node, Span};
 
 #[test]
 fn type_reshape_validates_extend_and_project_columns() {
-    let log = crate::cases::TestEventLog::default();
+    let log = TestEventLog::default();
     let owner = super::factory::new(&log);
     let point = "ryo_plan::typing::concepts::reshape::service::type_reshape";
-    let checked = check_query(
+    let checked = cases::check_query(
         "let n = select id, file, span from \"syntax-tree\";\n\
          let e = extend(from=n, values={\"tag\": \"ok\"});\n\
          let p = project(from=e, columns=[\"file\", \"span\", \"tag\"]);\n\
          emit p subject \"file\" key(\"span\");",
     );
-    let mut state = typing_state(&checked);
+    let mut state = lower_fixture::typing_state(&checked);
     let Expression::Select(select) = &checked.linked.steps[0].expression else {
         panic!("expected select");
     };
-    let first = crate::factory::select(&instrumentation::Off)
+    let first = crate::factory::select(&Off)
         .type_select(&state, &checked.linked.steps[0].name, select)
         .expect("select");
     state.steps.push(first);
@@ -51,24 +54,21 @@ fn type_reshape_validates_extend_and_project_columns() {
         .expect("project");
     let names: Vec<&str> = third.fields.iter().map(|col| col.name.as_ref()).collect();
     assert_eq!(names, vec!["file", "span", "tag"]);
-    assert_eq!(crate::cases::count_enters(&log.events(), point), 2);
-    assert_eq!(crate::cases::count_leaves(&log.events(), point), 2);
+    assert_eq!(cases::count_enters(&log.events(), point), 2);
+    assert_eq!(cases::count_leaves(&log.events(), point), 2);
 }
 
 #[test]
 fn reshape_contract() {
-    check(&super::factory::new(&instrumentation::Off));
+    check(&super::factory::new(&Off));
 }
 
 fn check(service: &impl ReshapeServicePort) {
-    use crate::typing::service_test::{local_step, missing_input, operator_input, operator_query};
-    use ryo_table::table::types::CellKind::{File, Node, Span};
-
-    let query = operator_query(r#"project(from=n, columns=["span","file"])"#);
+    let query = service_test::operator_query(r#"project(from=n, columns=["span","file"])"#);
     let (state, name, call) =
-        operator_input(&query, &[("id", Node), ("file", File), ("span", Span)]);
-    let expected = local_step(name, &[("span", Span), ("file", File)]);
-    let unbound = typing_state(&query);
+        service_test::operator_input(&query, &[("id", Node), ("file", File), ("span", Span)]);
+    let expected = service_test::local_step(name, &[("span", Span), ("file", File)]);
+    let unbound = lower_fixture::typing_state(&query);
     assert_eq!(
         service.type_reshape(&state, name, OpName("project"), call),
         Ok(expected)

@@ -1,6 +1,6 @@
 //! Bind the selected catalog, vocabularies and statement sessions.
-
 use super::interface::TypingServicePort;
+use super::service::TypingService;
 use crate::typing_sessions::interface::TypingSessionsServicePort;
 use ryo_relations::catalog::interface::ResolveCatalog;
 use ryo_relations::description::interface::DescriptionServicePort;
@@ -13,5 +13,5 @@ pub(crate) fn new(
     terms: impl TermsServicePort + Send + Sync,
     sessions: impl TypingSessionsServicePort,
 ) -> impl TypingServicePort {
-    super::service::TypingService::new(catalog, description, terms, sessions)
+    TypingService::new(catalog, description, terms, sessions)
 }

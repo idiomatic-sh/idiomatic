@@ -1,28 +1,32 @@
 //! Unit tests for graph and tree axis operator typing.
-
 use super::interface::GraphServicePort;
-use crate::cases::check_query;
-use crate::lower_fixture::typing_state;
+use crate::cases::TestEventLog;
 use crate::typing::concepts::select::interface::SelectServicePort as _;
+use crate::typing::service_test;
+use crate::typing::service_test::missing_input;
+use crate::typing::types::OpName;
+use crate::{cases, lower_fixture};
+use instrumentation::Off;
 use ryo_ryoql::Expression;
+use ryo_table::table::types::CellKind::{File, Node, Number, Symbol};
 
 #[test]
 fn type_axis_produces_related_column_for_ancestor_axis() {
-    let log = crate::cases::TestEventLog::default();
+    let log = TestEventLog::default();
     let owner = super::factory::new(&log);
     let point = "ryo_plan::typing::concepts::graph::service::type_axis";
-    let checked = check_query(
+    let checked = cases::check_query(
         "let nodes = select id, file, span from \"syntax-tree\";\n\
          let dom = select id from \"syntax-tree\";\n\
          let rel = axis(from=nodes, relation=\"syntax-child\", direction=ancestor, domain=dom);\n\
          emit rel subject \"file\" key(\"span\");",
     );
-    let mut state = typing_state(&checked);
+    let mut state = lower_fixture::typing_state(&checked);
     for step in &checked.linked.steps[..2] {
         let Expression::Select(select) = &step.expression else {
             panic!("expected select");
         };
-        let typed = crate::factory::select(&instrumentation::Off)
+        let typed = crate::factory::select(&Off)
             .type_select(&state, &step.name, select)
             .expect("select");
         state.steps.push(typed);
@@ -40,29 +44,26 @@ fn type_axis_produces_related_column_for_ancestor_axis() {
             .iter()
             .any(|col| col.name.as_ref() == "related")
     );
-    assert_eq!(crate::cases::count_enters(&log.events(), point), 1);
-    assert_eq!(crate::cases::count_leaves(&log.events(), point), 1);
+    assert_eq!(cases::count_enters(&log.events(), point), 1);
+    assert_eq!(cases::count_leaves(&log.events(), point), 1);
 }
 
 #[test]
 fn graph_contract() {
-    check(&super::factory::new(&instrumentation::Off));
+    check(&super::factory::new(&Off));
 }
 
 fn check(service: &impl GraphServicePort) {
-    use crate::typing::service_test::{local_step, missing_input, operator_input, operator_query};
-    use crate::typing::types::OpName;
-    use ryo_table::table::types::CellKind::{File, Node, Number, Symbol};
-
-    let axis_query =
-        operator_query(r#"axis(from=n, relation="syntax-child", direction=ancestor, domain=n)"#);
+    let axis_query = service_test::operator_query(
+        r#"axis(from=n, relation="syntax-child", direction=ancestor, domain=n)"#,
+    );
     let (axis_state, axis_name, axis_call) =
-        operator_input(&axis_query, &[("id", Node), ("file", File)]);
-    let axis_expected = local_step(
+        service_test::operator_input(&axis_query, &[("id", Node), ("file", File)]);
+    let axis_expected = service_test::local_step(
         axis_name,
         &[("id", Node), ("file", File), ("related", Node)],
     );
-    let axis_unbound = typing_state(&axis_query);
+    let axis_unbound = lower_fixture::typing_state(&axis_query);
     assert_eq!(
         service.type_axis(&axis_state, axis_name, axis_call),
         Ok(axis_expected)
@@ -72,13 +73,14 @@ fn check(service: &impl GraphServicePort) {
         Err(missing_input(&axis_unbound))
     );
 
-    let walk_query = operator_query(r#"closure(edges=n, source="parent", destination="child")"#);
-    let (walk_state, walk_name, walk_call) = operator_input(
+    let walk_query =
+        service_test::operator_query(r#"closure(edges=n, source="parent", destination="child")"#);
+    let (walk_state, walk_name, walk_call) = service_test::operator_input(
         &walk_query,
         &[("parent", Node), ("child", Node), ("ordinal", Number)],
     );
-    let walk_expected = local_step(walk_name, &[("parent", Node), ("child", Node)]);
-    let walk_unbound = typing_state(&walk_query);
+    let walk_expected = service_test::local_step(walk_name, &[("parent", Node), ("child", Node)]);
+    let walk_unbound = lower_fixture::typing_state(&walk_query);
     assert_eq!(
         service.type_edge_walk(&walk_state, walk_name, OpName("closure"), walk_call),
         Ok(walk_expected)
@@ -88,10 +90,10 @@ fn check(service: &impl GraphServicePort) {
         Err(missing_input(&walk_unbound))
     );
 
-    let dfs_query = operator_query(
+    let dfs_query = service_test::operator_query(
         r#"ordered-dfs(from=n, edges=n, root="id", source="parent", destination="child", order="ordinal", edge="child", output="pos")"#,
     );
-    let (dfs_state, dfs_name, dfs_call) = operator_input(
+    let (dfs_state, dfs_name, dfs_call) = service_test::operator_input(
         &dfs_query,
         &[
             ("id", Node),
@@ -100,7 +102,7 @@ fn check(service: &impl GraphServicePort) {
             ("ordinal", Number),
         ],
     );
-    let dfs_expected = local_step(
+    let dfs_expected = service_test::local_step(
         dfs_name,
         &[
             ("id", Node),
@@ -110,7 +112,7 @@ fn check(service: &impl GraphServicePort) {
             ("pos", Number),
         ],
     );
-    let dfs_unbound = typing_state(&dfs_query);
+    let dfs_unbound = lower_fixture::typing_state(&dfs_query);
     assert_eq!(
         service.type_ordered_dfs(&dfs_state, dfs_name, dfs_call),
         Ok(dfs_expected)
@@ -120,10 +122,10 @@ fn check(service: &impl GraphServicePort) {
         Err(missing_input(&dfs_unbound))
     );
 
-    let work_query = operator_query(
+    let work_query = service_test::operator_query(
         r#"worklist(from=n, edges=n, lattice=n, root="id", state="text", source="parent", destination="child", order="ordinal", before="text", after="text", lower="text", upper="text", output="next")"#,
     );
-    let (work_state, work_name, work_call) = operator_input(
+    let (work_state, work_name, work_call) = service_test::operator_input(
         &work_query,
         &[
             ("id", Node),
@@ -133,7 +135,7 @@ fn check(service: &impl GraphServicePort) {
             ("text", Symbol),
         ],
     );
-    let work_expected = local_step(
+    let work_expected = service_test::local_step(
         work_name,
         &[
             ("id", Node),
@@ -144,7 +146,7 @@ fn check(service: &impl GraphServicePort) {
             ("next", Symbol),
         ],
     );
-    let work_unbound = typing_state(&work_query);
+    let work_unbound = lower_fixture::typing_state(&work_query);
     assert_eq!(
         service.type_worklist(&work_state, work_name, work_call),
         Ok(work_expected)

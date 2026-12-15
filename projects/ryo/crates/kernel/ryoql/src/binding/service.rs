@@ -1,22 +1,16 @@
 //! The `binding` service: free functions named by verb over what a call binds its fragment's inputs and parameters to.
-
-use super::types::{Bindings, BoundArguments, FragmentBindingKey, ScalarMatch};
+use super::types::{Bindings, BoundArguments, FragmentBindingKey, ScalarMatch, SuppliedName};
 use crate::linking::errors::LinkingError;
-use crate::linking::service::located;
+use crate::linking::service as linking;
+use crate::operation_shapes::constants as operation_shapes_constants;
 use crate::operation_shapes::constants::BOOLEAN_WORDS;
-use crate::operation_shapes::constants::fragment_scalar_kind_named;
-use crate::program::types::FragmentProgram;
-use crate::query_syntax::types::Argument;
-use crate::query_syntax::types::ArgumentValue;
-use crate::query_syntax::types::Call;
-use crate::query_tokens::types::QuerySourceId;
-use crate::query_tokens::types::QueryTraceSite;
-use crate::query_tokens::types::StepName;
-use crate::ryo_ql_syntax::types::ParameterType;
+use crate::program::types::{FragmentProgram, ParameterDeclaration};
+use crate::query_syntax::types::{Argument, ArgumentValue, Call};
+use crate::query_tokens::types::{QuerySourceId, QueryTraceSite, StepName};
+use crate::ryo_ql_syntax::types::{ParameterType, TypeName, WrittenParameter};
 use instrumentation::Instruments;
-
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
+use std::borrow::Borrow;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Bind required relation inputs and scalar parameters for a fragment invocation.
 #[derive(Debug)]
@@ -24,13 +18,13 @@ pub(crate) struct ArgumentBinder<'i, I> {
     /// Instruments supplied by the checker.
     instruments: &'i I,
     /// Parameter declarations visible at the root of this expansion.
-    root_parameters: &'i [crate::program::types::ParameterDeclaration],
+    root_parameters: &'i [ParameterDeclaration],
 }
 impl<'i, I: Instruments> ArgumentBinder<'i, I> {
     /// Bind the checker instrumentation before any query is admitted.
     pub(crate) const fn new(
         instruments: &'i I,
-        root_parameters: &'i [crate::program::types::ParameterDeclaration],
+        root_parameters: &'i [ParameterDeclaration],
     ) -> Self {
         Self {
             instruments,
@@ -52,13 +46,10 @@ impl<'i, I: Instruments> ArgumentBinder<'i, I> {
             let mut given = BTreeMap::new();
             for argument in &call.arguments {
                 if given
-                    .insert(
-                        super::types::SuppliedName(argument.name.as_ref()),
-                        &argument.value,
-                    )
+                    .insert(SuppliedName(argument.name.as_ref()), &argument.value)
                     .is_some()
                 {
-                    return Err(located(
+                    return Err(linking::located(
                         source,
                         call.span,
                         trace,
@@ -73,7 +64,7 @@ impl<'i, I: Instruments> ArgumentBinder<'i, I> {
             let mut inputs = Bindings::default();
             for input in &fragment.inputs {
                 let value = given.get(input.name.as_ref()).ok_or_else(|| {
-                    located(
+                    linking::located(
                         source,
                         call.span,
                         trace,
@@ -85,7 +76,7 @@ impl<'i, I: Instruments> ArgumentBinder<'i, I> {
                     value,
                     ArgumentValue::Text(_) | ArgumentValue::Step(_) | ArgumentValue::Word(_)
                 ) {
-                    return Err(located(
+                    return Err(linking::located(
                         source,
                         call.span,
                         trace,
@@ -102,7 +93,7 @@ impl<'i, I: Instruments> ArgumentBinder<'i, I> {
             let mut parameters = Bindings::default();
             for parameter in &fragment.parameters {
                 let value = given.get(parameter.parameter.as_ref()).ok_or_else(|| {
-                    located(
+                    linking::located(
                         source,
                         call.span,
                         trace,
@@ -116,7 +107,7 @@ impl<'i, I: Instruments> ArgumentBinder<'i, I> {
                 if scalar_matches(&parameter.kind, &value, self.root_parameters)
                     == ScalarMatch::Differs
                 {
-                    return Err(located(
+                    return Err(linking::located(
                         source,
                         call.span,
                         trace,
@@ -161,11 +152,12 @@ pub(crate) fn bind_relation_argument(
 
 /// Checks a fragment scalar argument against its declared parameter type.
 pub(crate) fn scalar_matches(
-    kind: &crate::ryo_ql_syntax::types::TypeName,
+    kind: &TypeName,
     value: &ArgumentValue,
-    root_parameters: &[crate::program::types::ParameterDeclaration],
+    root_parameters: &[ParameterDeclaration],
 ) -> ScalarMatch {
-    let Some(expected) = fragment_scalar_kind_named(kind.as_ref()) else {
+    let Some(expected) = operation_shapes_constants::fragment_scalar_kind_named(kind.as_ref())
+    else {
         return ScalarMatch::Differs;
     };
     let actual = match value {
@@ -177,7 +169,9 @@ pub(crate) fn scalar_matches(
         ArgumentValue::Parameter(parameter) => root_parameters
             .iter()
             .find(|declared| declared.parameter.as_ref() == parameter.as_ref())
-            .and_then(|declared| fragment_scalar_kind_named(declared.kind.as_ref())),
+            .and_then(|declared| {
+                operation_shapes_constants::fragment_scalar_kind_named(declared.kind.as_ref())
+            }),
         ArgumentValue::Word(_)
         | ArgumentValue::Step(_)
         | ArgumentValue::List(_)
@@ -230,7 +224,7 @@ pub(crate) fn substitute_argument_value(value: &mut ArgumentValue, bindings: &Bi
 pub(crate) fn unbound_parameter<'a>(
     value: &'a ArgumentValue,
     bindings: &Bindings,
-) -> Option<&'a crate::ryo_ql_syntax::types::WrittenParameter> {
+) -> Option<&'a WrittenParameter> {
     match value {
         ArgumentValue::Parameter(parameter) => {
             (!bindings.0.contains_key(parameter.as_ref())).then_some(parameter)
@@ -253,7 +247,7 @@ fn validate_names(
     source: &QuerySourceId,
     fragment: &FragmentProgram,
     call: &Call,
-    given: &BTreeMap<super::types::SuppliedName<'_>, &ArgumentValue>,
+    given: &BTreeMap<SuppliedName<'_>, &ArgumentValue>,
     trace: &[QueryTraceSite],
 ) -> Result<(), LinkingError> {
     let expected = fragment
@@ -268,7 +262,7 @@ fn validate_names(
         )
         .collect::<BTreeSet<_>>();
     if let Some(unexpected) = given.keys().find(|name| !expected.contains(name.0)) {
-        return Err(located(
+        return Err(linking::located(
             source,
             call.span,
             trace,
@@ -281,13 +275,13 @@ fn validate_names(
     Ok(())
 }
 
-impl std::borrow::Borrow<str> for FragmentBindingKey {
+impl Borrow<str> for FragmentBindingKey {
     fn borrow(&self) -> &str {
         &self.0
     }
 }
 
-impl std::borrow::Borrow<str> for super::types::SuppliedName<'_> {
+impl Borrow<str> for SuppliedName<'_> {
     fn borrow(&self) -> &str {
         self.0
     }

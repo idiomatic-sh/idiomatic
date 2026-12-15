@@ -1,6 +1,5 @@
 //! Relation lowering: context table calls, declared/bound descriptions, and interning.
-
-use crate::expansion::concepts::state::service::col_num;
+use crate::expansion::concepts::state::service as state;
 use crate::expansion::concepts::state::types::{
     ObservationVisibility, ObservedOutputKey, PackExpander, RelationDescriptor, RelationKeyRef,
     ResolvedRelation, ShapeSlot, StepBinding, UnboundStepKind,
@@ -18,16 +17,12 @@ use ryo_operators::{
     SelectArguments, SelectItem, SelectSource, SelectedColumns, SharedRows, SourceAlias,
     StepNumber,
 };
-use ryo_relations::{
-    catalog::interface::Catalog,
-    catalog::types::{NameRef, Relation, RelationLookup},
-    description::types::{HostedRelation, RelationName},
-};
-use ryo_ryoql::check::service::{observation_binding_name_text, observation_name_text};
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ColumnName, ShapeColumn},
-};
+use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::catalog::types::{NameRef, Relation, RelationLookup};
+use ryo_relations::description::types::{HostedRelation, RelationName};
+use ryo_ryoql::check::service as check;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 
 /// Classify a step binding missing from local scope against bound and rule observations.
 pub(crate) fn classify_unbound_step<'a>(
@@ -36,7 +31,7 @@ pub(crate) fn classify_unbound_step<'a>(
     name: StepBinding<'_>,
 ) -> UnboundStepKind<'a> {
     if expander.bound_observations.iter().any(|item| {
-        let binding: &str = observation_binding_name_text(&item.name).into();
+        let binding: &str = check::observation_binding_name_text(&item.name).into();
         binding == name.0
     }) {
         return UnboundStepKind::BoundObservation;
@@ -48,7 +43,7 @@ pub(crate) fn classify_unbound_step<'a>(
         .observations
         .iter()
         .find(|obs| {
-            let obs_name: &str = observation_name_text(&obs.name).into();
+            let obs_name: &str = check::observation_name_text(&obs.name).into();
             obs_name == name.0
         })
         .map_or(UnboundStepKind::Unknown, UnboundStepKind::RuleObservation)
@@ -137,7 +132,7 @@ pub(crate) fn describe_declared_or_bound(
         .iter()
         .enumerate()
         .find(|(_, item)| {
-            let binding: &str = observation_binding_name_text(&item.name).into();
+            let binding: &str = check::observation_binding_name_text(&item.name).into();
             binding == name.0
         })
     {
@@ -281,7 +276,7 @@ impl<C: Catalog, I: Instruments> RelationInputs<C, I> {
         for (col_idx, col) in host.columns.iter().enumerate() {
             let kind = self.catalog.host_cell_kind(col.kind);
             if kind == CellKind::File {
-                file_cols.push(col_num(ShapeSlot(col_idx)));
+                file_cols.push(state::col_num(ShapeSlot(col_idx)));
             }
             columns.push(ShapeColumn {
                 name: ColumnName::from(col.name.as_ref().to_owned()),

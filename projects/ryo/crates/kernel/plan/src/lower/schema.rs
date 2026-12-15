@@ -1,9 +1,8 @@
 //! Checked rule identifiers and the reserved identifier for a standalone query.
-
 use super::concepts::refusal::types::WrittenText;
 use super::constants::SYNTHETIC_QUERY;
 use super::errors::RuleIdSchemaError;
-use std::fmt;
+use std::fmt::{Display, Formatter, Result as FmtResult};
 
 /// A validated non-blank rule identifier.
 #[derive(Clone, Debug, PartialOrd, Ord, PartialEq, Eq, Hash)]
@@ -37,8 +36,8 @@ impl TryFrom<WrittenText> for RuleId {
     }
 }
 
-impl fmt::Display for RuleId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for RuleId {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.0)
     }
 }

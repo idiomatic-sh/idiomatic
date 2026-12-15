@@ -1,5 +1,4 @@
 //! Typing service: validates column kinds, scopes, closed words, and literal regexes in `judge`.
-
 use crate::lower::constants::{PlanCount, PlanPoint};
 use crate::typing::errors::TypingError;
 use crate::typing::interface::TypingServicePort;
@@ -12,17 +11,13 @@ use crate::typing_sessions::interface::{
 use instrumentation::{Instruments as _, MeasurementCount};
 use ryo_operators::StepScope;
 use ryo_relations::catalog::interface::ResolveCatalog;
-use ryo_relations::catalog::types::SourceLookup;
+use ryo_relations::catalog::types::{NameRef, RowScope, SourceLookup, TreeReading};
 use ryo_relations::description::interface::DescriptionServicePort;
-use ryo_relations::description::types::ColumnDescription;
-use ryo_relations::{
-    catalog::types::{NameRef, RowScope, TreeReading},
-    description::types::RelationName,
-    terms::interface::TermsServicePort,
-    terms::types::{Vocabulary, WordBlock},
-};
-use ryo_ryoql::check::service::observation_binding_name_text;
-use ryo_ryoql::ryo_ql_syntax::service::{written_literal_text, written_relation_text};
+use ryo_relations::description::types::{ColumnDescription, RelationName};
+use ryo_relations::terms::interface::TermsServicePort;
+use ryo_relations::terms::types::{Vocabulary, WordBlock};
+use ryo_ryoql::check::service as check;
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{
     ArgumentValue, Attribution, CheckError, CheckedQuery, Expression, Joining, RefusalMessage,
     SourceReference,
@@ -233,18 +228,24 @@ fn referenced_relation_names(query: &CheckedQuery) -> Vec<NameRef<'_>> {
         match &step.expression {
             Expression::Select(select) => {
                 if let SourceReference::Relation(rel) = &select.from.reference {
-                    names.push(NameRef::from(<&str>::from(written_relation_text(rel))));
+                    names.push(NameRef::from(<&str>::from(
+                        ryo_ql_syntax::written_relation_text(rel),
+                    )));
                 }
                 if let Joining::Joined(join) = &select.join
                     && let SourceReference::Relation(rel) = &join.source.reference
                 {
-                    names.push(NameRef::from(<&str>::from(written_relation_text(rel))));
+                    names.push(NameRef::from(<&str>::from(
+                        ryo_ql_syntax::written_relation_text(rel),
+                    )));
                 }
             }
             Expression::Call(call) => {
                 for arg in &call.arguments {
                     if let ArgumentValue::Text(rel) = &arg.value {
-                        names.push(NameRef::from(<&str>::from(written_literal_text(rel))));
+                        names.push(NameRef::from(<&str>::from(
+                            ryo_ql_syntax::written_literal_text(rel),
+                        )));
                     }
                 }
             }
@@ -253,14 +254,16 @@ fn referenced_relation_names(query: &CheckedQuery) -> Vec<NameRef<'_>> {
     for contract in &query.linked.fragment_contracts {
         for input in &contract.inputs {
             if let ArgumentValue::Text(rel) = &input.value {
-                names.push(NameRef::from(<&str>::from(written_literal_text(rel))));
+                names.push(NameRef::from(<&str>::from(
+                    ryo_ql_syntax::written_literal_text(rel),
+                )));
             }
         }
     }
     for obs in &query.observations {
-        names.push(NameRef::from(<&str>::from(observation_binding_name_text(
-            &obs.name,
-        ))));
+        names.push(NameRef::from(<&str>::from(
+            check::observation_binding_name_text(&obs.name),
+        )));
     }
     names
 }

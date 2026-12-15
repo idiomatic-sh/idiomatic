@@ -1,26 +1,28 @@
 //! Compose typing and lowering sessions borrowing the caller's recorder.
-
 use crate::expansion::interface::Expand;
 use crate::kind_check::interface::KindCheck;
 use crate::lower::concepts::{canonical, merge};
-use crate::lower::interface::CanonicalServicePort;
-use crate::lower::interface::MergeServicePort;
-use crate::lower::interface::{LowerServicePort, MergeSessionsServicePort};
+use crate::lower::interface::{
+    CanonicalServicePort, LowerServicePort, MergeServicePort, MergeSessionsServicePort,
+};
 use crate::lower::types::LowerParts;
+use crate::partition::concepts::crossings::interface::CrossingsServicePort;
+use crate::partition::concepts::demand::interface::DemandServicePort;
+use crate::partition::concepts::locality::interface::LocalityServicePort;
+use crate::partition::concepts::pushdown::interface::PushdownServicePort;
 use crate::partition::interface::PartitionServicePort;
 use crate::passes::interface::Passes;
-use crate::typing::interface::TypingServicePort;
-
 use crate::typing;
 use crate::typing::concepts::calls::interface::CallsServicePort;
 use crate::typing::concepts::select::interface::SelectServicePort;
 use crate::typing::concepts::{
     calls, checks, conditions, graph, grouping, patterns, reshape, resolve, select,
 };
-
+use crate::typing::interface::TypingServicePort;
 use crate::typing_sessions::interface::{StatementTypingServicePort, TypingSessionsServicePort};
 use instrumentation::Instruments;
-use ryo_relations::catalog::interface::CatalogServicePort;
+use ryo_operators::OperatorCatalog;
+use ryo_relations::catalog::interface::{Catalog, CatalogServicePort};
 
 /// Bind inputs for a planner component. The selected operation determines the contract.
 #[must_use = "Select the planner component to construct."]
@@ -78,8 +80,8 @@ impl<'i, I: Instruments> Planner<&'i I> {
 
 impl<'i, C, O, I, N> Planner<(&'i C, &'i O, &'i I, N)>
 where
-    C: ryo_relations::catalog::interface::Catalog,
-    O: ryo_operators::OperatorCatalog,
+    C: Catalog,
+    O: OperatorCatalog,
     I: Instruments,
     N: CanonicalServicePort + Clone,
 {
@@ -141,9 +143,7 @@ pub(crate) fn calls(instruments: &impl Instruments) -> impl CallsServicePort {
 }
 
 /// Wire the crossings policy and its direct collaborators.
-pub(crate) fn crossings(
-    instruments: impl Instruments,
-) -> impl crate::partition::concepts::crossings::interface::CrossingsServicePort {
+pub(crate) fn crossings(instruments: impl Instruments) -> impl CrossingsServicePort {
     crate::partition::concepts::crossings::factory::new(
         instruments.clone(),
         demand(instruments.clone()),
@@ -153,9 +153,7 @@ pub(crate) fn crossings(
 }
 
 /// Wire the demand policy and its direct collaborators.
-pub(crate) fn demand(
-    instruments: impl Instruments,
-) -> impl crate::partition::concepts::demand::interface::DemandServicePort {
+pub(crate) fn demand(instruments: impl Instruments) -> impl DemandServicePort {
     crate::partition::concepts::demand::factory::new(
         instruments.clone(),
         crate::partition::concepts::origin::factory::new(instruments),
@@ -163,9 +161,7 @@ pub(crate) fn demand(
 }
 
 /// Wire the locality policy and its direct collaborators.
-pub(crate) fn locality(
-    instruments: impl Instruments,
-) -> impl crate::partition::concepts::locality::interface::LocalityServicePort {
+pub(crate) fn locality(instruments: impl Instruments) -> impl LocalityServicePort {
     crate::partition::concepts::locality::factory::new(
         instruments.clone(),
         crate::partition::concepts::subtree::factory::new(instruments.clone()),
@@ -174,8 +170,6 @@ pub(crate) fn locality(
 }
 
 /// Wire the pushdown policy and its direct collaborators.
-pub(crate) fn pushdown(
-    instruments: impl Instruments,
-) -> impl crate::partition::concepts::pushdown::interface::PushdownServicePort {
+pub(crate) fn pushdown(instruments: impl Instruments) -> impl PushdownServicePort {
     crate::partition::concepts::pushdown::factory::new(instruments.clone(), locality(instruments))
 }

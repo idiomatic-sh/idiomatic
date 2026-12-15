@@ -1,21 +1,18 @@
 //! Syntax kind vocabulary checking over lowered steps.
-
 use crate::kind_check::constants::KIND_COLUMN;
 use crate::kind_check::interface::KindCheck;
 use crate::kind_check::types::{AskedKind, KindTest, KindVerdict};
 use crate::lower::constants::PlanPoint;
 use crate::lower::types::{PlanRelation, RelationSource, UnknownKind};
 use instrumentation::Instruments;
-use ryo_operators::compare::service::holds;
+use ryo_operators::compare::service as compare;
 use ryo_operators::{
     Comparator, CompareServicePort, Function, OperatorCall, PlanConstant, PlanExpression,
     PredicateOutcome, RowCondition, SelectArguments, SourceAlias,
 };
-use ryo_relations::{
-    catalog::interface::Catalog,
-    catalog::types::TreeReading,
-    description::types::{KindVocabularies, KindWord},
-};
+use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::catalog::types::TreeReading;
+use ryo_relations::description::types::{KindVocabularies, KindWord};
 
 /// Whether an expression reads the `kind` column of a node relation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +140,8 @@ where
                 };
                 vocabularies.0.iter().any(|vocabulary| {
                     vocabulary.kinds.iter().any(|kind| {
-                        holds(&bound, kind.as_ref().as_bytes().into()) == PredicateOutcome::Holds
+                        compare::holds(&bound, kind.as_ref().as_bytes().into())
+                            == PredicateOutcome::Holds
                     })
                 })
             }

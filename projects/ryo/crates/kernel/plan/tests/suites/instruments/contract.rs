@@ -1,11 +1,15 @@
 //! Contract tests verifying every measuring point and outcome of `ryo_plan`.
-
-use crate::fixtures::{
-    MergeSessions, alpha_kinds, check_query, first_binding_and_step, first_worker_rule, mixed_pack,
-    plan_service, standard_merge,
-};
+use crate::fixtures;
+use crate::fixtures::MergeSessions;
 use crate::recorder::{Event, EventLog, IsolatedRecorder};
-use ryo_plan::{lower::interface::LowerServicePort as _, lower::types::LowerRequest};
+use instrumentation::Instruments as _;
+use ryo_operators::RuleOrdinal;
+use ryo_plan::expansion::types::Steps;
+use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort};
+use ryo_plan::lower::types::{
+    LowerRequest, MergeKeys, PackPrograms, Plan, PreparedLogical, RuleEmit, SharedPlanData,
+    SplitRuleSteps, WorkerRule,
+};
 use std::collections::BTreeSet;
 
 /// Expected nested point for merge.
@@ -17,12 +21,15 @@ const NORMALIZE: &str = "ryo_plan::lower::concepts::canonical::service::normaliz
 #[test]
 fn plan_enters_every_point() {
     let log = EventLog::default();
-    let service = plan_service(log.clone(), standard_merge(log.clone(), log.clone()));
-    let kinds = alpha_kinds();
+    let service = fixtures::plan_service(
+        log.clone(),
+        fixtures::standard_merge(log.clone(), log.clone()),
+    );
+    let kinds = fixtures::alpha_kinds();
 
     let valid_rule = "import keep from \"shared/filter\";\nlet data = rows(from=[[\"first\",\"second\"]], columns=[\"one\",\"two\"]);\nlet hits = keep(nodes=\"syntax-tree\", wanted=\"alpha_node\");\nlet bounds = span-bounds(from=hits, span=\"span\", start-output=\"lo\", end-output=\"hi\");\nlet result = project(from=bounds, columns=[\"file\", \"span\"]);\nemit result subject \"file\" key(\"span\");";
     let bad_kind_rule = "let hits = select id, file, span from \"syntax-tree\" where kind = \"unknown_kind\";\nemit hits subject \"file\" key(\"span\");";
-    let pack = mixed_pack(valid_rule, bad_kind_rule);
+    let pack = fixtures::mixed_pack(valid_rule, bad_kind_rule);
 
     let plan = service.lower(LowerRequest {
         packs: &[pack],
@@ -33,12 +40,12 @@ fn plan_enters_every_point() {
     assert_eq!(plan.rules.len(), 1, "unplanned: {:?}", plan.unplanned);
     assert_eq!(plan.unplanned.len(), 1);
 
-    let worker_rules = first_worker_rule();
-    let (binding, step) = first_binding_and_step();
+    let worker_rules = fixtures::first_worker_rule();
+    let (binding, step) = fixtures::first_binding_and_step();
     let first_node = service.logical(&plan, &worker_rules, |_, nodes| nodes[(binding, step)]);
     assert_eq!(u32::from(first_node), 0_u32);
 
-    let accepted_checked = check_query(
+    let accepted_checked = fixtures::check_query(
         r#"let pair = join(left="syntax-tree", right="comment", left-on=["file"], right-on=["file"], output={id:["left", "id"], file:["left", "file"], span:["right", "span"]});
 let tagged = extend(from=pair, values={"tag": "ok"});
 let bounded = span-bounds(from=tagged, span="span", start-output="lo", end-output="hi");
@@ -53,7 +60,7 @@ emit replaced subject file key(span);
         .expect("valid query judges");
     assert!(u64::from(judged.steps) > 0);
 
-    let refused_checked = check_query(
+    let refused_checked = fixtures::check_query(
         "let hits = select id, file, span from \"syntax-tree\" where kind = 1;\nemit hits subject \"file\" key(\"span\");",
     );
     drop(
@@ -163,19 +170,22 @@ fn caller_selects_merge_implementation_and_normalization_recorder() {
     let outer = EventLog::default();
     let merge = EventLog::default();
     let normalization = EventLog::default();
-    let standard = plan_service(outer.clone(), standard_merge(outer.clone(), outer.clone()));
+    let standard = fixtures::plan_service(
+        outer.clone(),
+        fixtures::standard_merge(outer.clone(), outer.clone()),
+    );
     let audit = EventLog::default();
-    let alternate = plan_service(
+    let alternate = fixtures::plan_service(
         outer.clone(),
         Audited {
-            inner: standard_merge(
+            inner: fixtures::standard_merge(
                 IsolatedRecorder(merge.clone()),
                 IsolatedRecorder(normalization.clone()),
             ),
             audit: audit.clone(),
         },
     );
-    let pack = mixed_pack(
+    let pack = fixtures::mixed_pack(
         "let n = select id, file, span from \"syntax-tree\" where kind = \"alpha_node\";\nemit n subject file key(span);",
         "let n = select id, file, span from \"syntax-tree\" where kind = \"unknown_kind\";\nemit n subject file key(span);",
     );
@@ -204,31 +214,20 @@ fn caller_selects_merge_implementation_and_normalization_recorder() {
     assert_eq!(entered(&normalization, MERGE), 0);
 }
 
-fn check_merge(
-    service: &impl ryo_plan::lower::interface::LowerServicePort,
-    pack: &ryo_plan::lower::types::PackPrograms,
-) {
+fn check_merge(service: &impl LowerServicePort, pack: &PackPrograms) {
     let plan = service.lower(LowerRequest {
         packs: std::slice::from_ref(pack),
         hosted: &[],
         declared: &[],
-        kinds: &alpha_kinds(),
+        kinds: &fixtures::alpha_kinds(),
     });
     assert_eq!(plan.rules.len(), 1);
     assert_eq!(plan.unplanned.len(), 1);
-    service.logical(&plan, &first_worker_rule(), |_, nodes| {
-        let (binding, step) = first_binding_and_step();
+    service.logical(&plan, &fixtures::first_worker_rule(), |_, nodes| {
+        let (binding, step) = fixtures::first_binding_and_step();
         assert_eq!(u32::from(nodes[(binding, step)]), 0_u32);
     });
 }
-
-use instrumentation::Instruments as _;
-use ryo_plan::expansion::types::Steps;
-use ryo_plan::lower::interface::MergeServicePort;
-use ryo_plan::lower::types::MergeKeys;
-use ryo_plan::lower::types::{
-    Plan, PreparedLogical, RuleEmit, SharedPlanData, SplitRuleSteps, WorkerRule,
-};
 
 const AUDIT_PACK: &str = "test.audit.pack";
 const AUDIT_GRAPH: &str = "test.audit.graph";
@@ -266,7 +265,7 @@ impl<S: MergeServicePort> MergeServicePort for Audited<S> {
         plan: &Plan,
         keys: &MergeKeys,
         shared: &mut SharedPlanData,
-        ordinal: ryo_operators::RuleOrdinal,
+        ordinal: RuleOrdinal,
         emit: &RuleEmit,
     ) -> SplitRuleSteps {
         self.inner

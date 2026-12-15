@@ -1,13 +1,12 @@
 //! Resolve imported calls and retain their source trace in linked programs and diagnostics.
-
 use super::errors::LinkingError;
 use crate::program::types::ImportDeclaration;
-use crate::query_tokens::types::QueryOrigin;
-use crate::query_tokens::types::QuerySourceId;
-use crate::query_tokens::types::QuerySpan;
-use crate::query_tokens::types::QueryTrace;
-use crate::query_tokens::types::QueryTraceSite;
+use crate::query_tokens::types::{
+    QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryTraceSite, QueryView,
+};
+use crate::ryo_ql_syntax::schema::CheckedSourceId;
 use instrumentation::Instruments;
+use std::fmt::Display;
 use std::sync::Arc;
 
 /// Resolves the target module identifier written by an import.
@@ -15,8 +14,8 @@ pub(crate) fn source_id(
     source: &QuerySourceId,
     import: &ImportDeclaration,
 ) -> Result<QuerySourceId, LinkingError> {
-    let module = crate::query_tokens::types::QueryView::from(import.module.as_ref());
-    crate::ryo_ql_syntax::schema::CheckedSourceId::try_from(module)
+    let module = QueryView::from(import.module.as_ref());
+    CheckedSourceId::try_from(module)
         .map(|id| QuerySourceId::from(*id.as_ref()))
         .map_err(|error| {
             located(
@@ -46,7 +45,7 @@ pub(crate) fn located(
     source_id: &QuerySourceId,
     span: QuerySpan,
     trace: &[QueryTraceSite],
-    message: impl std::fmt::Display,
+    message: impl Display,
 ) -> LinkingError {
     LinkingError::Located {
         origin: QueryOrigin {

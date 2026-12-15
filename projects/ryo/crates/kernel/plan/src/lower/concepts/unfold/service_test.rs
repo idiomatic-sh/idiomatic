@@ -1,14 +1,15 @@
 //! Unit tests for 1-to-1 base-projection unfolding.
-
 use crate::cases::{TestEventLog, count_enters, count_leaves};
-use crate::cases::{sample_kinds, worker_rule};
 use crate::expansion::types::{Steps, StepsInner};
 use crate::lower::concepts::unfold::service::BaseProjections;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms};
-use crate::lower_fixture::{lower_service, pack_rule, parse_modules};
+use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms, RuleEmit};
+use crate::lower_fixture::pack_rule;
+use crate::{cases, lower_fixture};
 use ryo_operators::StepNumber;
+use ryo_table::table::schema::Shape;
 use ryo_table::table::types::Count;
+use std::collections::HashMap;
 
 #[test]
 fn unfold_base_projections_merges_helper_projected_and_direct_syntax_scans() {
@@ -18,35 +19,35 @@ fn unfold_base_projections_merges_helper_projected_and_direct_syntax_scans() {
     let r1 = "let hits = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";\n\
               emit hits subject \"file\" key(\"span\");";
 
-    let service = lower_service();
+    let service = lower_fixture::lower_service();
     let pack = PackPrograms {
         rules: vec![pack_rule(0, "r0", r0), pack_rule(1, "r1", r1)],
-        fragments: parse_modules(&[]),
+        fragments: lower_fixture::parse_modules(&[]),
     };
     let plan = service.lower(LowerRequest {
         packs: &[pack],
         hosted: &[],
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     assert_eq!(plan.rules.len(), 2);
     let rules = [
-        worker_rule(0, 0, None, BindingSlice::Ordinary),
-        worker_rule(1, 1, None, BindingSlice::Ordinary),
+        cases::worker_rule(0, 0, None, BindingSlice::Ordinary),
+        cases::worker_rule(1, 1, None, BindingSlice::Ordinary),
     ];
     service.logical(&plan, &rules, |_program, step_map| {
         let r0_emit = step_map[(
             BindingNumber(Count::from(0_usize)),
             match &plan.rules[0].emit {
-                crate::lower::types::RuleEmit::Written(written) => written.step,
-                crate::lower::types::RuleEmit::Unwritten => StepNumber::from(0_usize),
+                RuleEmit::Written(written) => written.step,
+                RuleEmit::Unwritten => StepNumber::from(0_usize),
             },
         )];
         let r1_emit = step_map[(
             BindingNumber(Count::from(1_usize)),
             match &plan.rules[1].emit {
-                crate::lower::types::RuleEmit::Written(written) => written.step,
-                crate::lower::types::RuleEmit::Unwritten => StepNumber::from(0_usize),
+                RuleEmit::Written(written) => written.step,
+                RuleEmit::Unwritten => StepNumber::from(0_usize),
             },
         )];
         assert_eq!(
@@ -63,11 +64,11 @@ fn unfold_base_projections_no_ops_on_empty_steps() {
         inputs: Vec::new(),
         readers: Vec::new(),
         emitted: Vec::new(),
-        emits: std::collections::HashMap::new(),
+        emits: HashMap::new(),
         shapes: Vec::new(),
         bases: Vec::new(),
-        unwritten: crate::lower::types::RuleEmit::Unwritten,
-        empty_shape: ryo_table::table::schema::Shape::from(Vec::new()),
+        unwritten: RuleEmit::Unwritten,
+        empty_shape: Shape::from(Vec::new()),
         file_inventory: None,
     });
     let log = TestEventLog::default();

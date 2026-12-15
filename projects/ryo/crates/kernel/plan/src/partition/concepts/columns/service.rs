@@ -1,8 +1,6 @@
 //! Shared column lookup, step indexing, and select expression resolution helpers.
-
 use super::interface::ColumnsServicePort;
-
-use crate::expansion::service::{calls, emit, shape};
+use crate::expansion::service as expansion;
 use crate::expansion::types::Steps;
 use crate::lower::types::RuleEmit;
 use crate::partition::concepts::columns::types::{
@@ -10,15 +8,14 @@ use crate::partition::concepts::columns::types::{
 };
 use crate::partition::types::{CrossingKey, KeyBytes};
 use instrumentation::Instruments;
-use ryo_operators::operator_catalog::service::items as select_items;
+use ryo_operators::operator_catalog::service as operator_catalog;
 use ryo_operators::{
     Comparator, ExpressionColumn, OperatorCall, PlanConstant, PlanExpression, RowCondition,
     RuleOrdinal, SelectArguments, SelectedColumns, SourceAlias, StepNumber,
 };
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, Count, NameText, ShapeColumn},
-};
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, Count, NameText, ShapeColumn};
 use std::collections::BTreeSet;
 
 /// Borrow the admitted columns of a [`Shape`].
@@ -125,9 +122,7 @@ pub(crate) fn symbol_literal_equality(
             let resolved = resolve_select_column(steps, select, col_ref)?;
             (resolved.source == target && resolved.kind == CellKind::Symbol).then(|| CrossingKey {
                 column: resolved.column,
-                text: KeyBytes::from(ryo_symbols::lookup::types::TextBytes::from(
-                    lit.as_ref().as_bytes(),
-                )),
+                text: KeyBytes::from(TextBytes::from(lit.as_ref().as_bytes())),
             })
         }
         _ => None,
@@ -145,7 +140,7 @@ pub(crate) fn select_output_column(
         SelectedColumns::All => {
             let mut offset = col_idx;
             for (src_idx, source) in select.sources.iter().enumerate() {
-                let src_cols = shape_columns(shape(steps, source.step));
+                let src_cols = shape_columns(expansion::shape(steps, source.step));
                 if let Some(col_item) = src_cols.get(offset) {
                     return Some(ResolvedColumn {
                         source: Count::from(src_idx),
@@ -158,7 +153,7 @@ pub(crate) fn select_output_column(
             None
         }
         SelectedColumns::Items(shared) => {
-            let item = select_items(shared).get(col_idx)?;
+            let item = operator_catalog::items(shared).get(col_idx)?;
             let PlanExpression::Column(col_ref) = &item.value else {
                 return None;
             };
@@ -180,7 +175,7 @@ pub(crate) fn resolve_select_column(
                 if let SourceAlias::Written(src_alias) = &source.alias
                     && src_alias == alias
                 {
-                    let src_shape = shape(steps, source.step);
+                    let src_shape = expansion::shape(steps, source.step);
                     let col = find_column_index(src_shape, col_name)?;
                     let col_item = shape_column(src_shape, col)?;
                     return Some(ResolvedColumn {
@@ -194,7 +189,7 @@ pub(crate) fn resolve_select_column(
         }
         SourceAlias::Unwritten => {
             for (src_idx, source) in select.sources.iter().enumerate() {
-                let src_shape = shape(steps, source.step);
+                let src_shape = expansion::shape(steps, source.step);
                 if let Some(col) = find_column_index(src_shape, col_name)
                     && let Some(col_item) = shape_column(src_shape, col)
                 {
@@ -280,10 +275,10 @@ impl<I: Instruments> ColumnsServicePort for ColumnsService<I> {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::compute_subject_scopes)).into(),
             || {
-                let count = calls(steps).len();
+                let count = expansion::calls(steps).len();
                 let mut uses = vec![SubjectUse::Unseen; count];
-                if let RuleEmit::Written(written) = emit(steps, rule) {
-                    let emit_shape = shape(steps, written.step);
+                if let RuleEmit::Written(written) = expansion::emit(steps, rule) {
+                    let emit_shape = expansion::shape(steps, written.step);
                     let col =
                         find_column_index(emit_shape, NameText::from(written.subject.as_ref()))
                             .filter(|&found| {
@@ -336,7 +331,7 @@ fn subject_input_columns(
     if step_inputs.is_empty() {
         return out;
     }
-    let Some(call) = calls(steps).get(usize::from(place)) else {
+    let Some(call) = expansion::calls(steps).get(usize::from(place)) else {
         return out;
     };
     if let OperatorCall::Select(select) = call {
@@ -350,7 +345,7 @@ fn subject_input_columns(
         }
         return out;
     }
-    let Some(col_name) = shape_column(shape(steps, place), col)
+    let Some(col_name) = shape_column(expansion::shape(steps, place), col)
         .map(|col_item| NameText::from(col_item.name.as_ref()))
     else {
         return out;
@@ -371,7 +366,7 @@ fn map_non_select_subject(
     col: ColumnNumber,
     col_name: NameText<'_>,
 ) -> Option<ColumnNumber> {
-    let src_shape = shape(steps, src);
+    let src_shape = expansion::shape(steps, src);
     let inherited = || {
         find_column_index(src_shape, col_name).filter(|&found| {
             shape_column(src_shape, found).is_some_and(|item| item.kind == CellKind::File)

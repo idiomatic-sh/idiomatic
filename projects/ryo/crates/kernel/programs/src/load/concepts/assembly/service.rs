@@ -1,5 +1,4 @@
 //! LowerServicePort compatible packs, classify their rules and assemble a shared prepared program.
-
 use super::interface::AssemblyServicePort;
 use super::types::{
     AssembledEntry, AssembledLoad, PreparedRuleAdmission, SharedPlanBuild, SliceRuleCoverage,
@@ -8,40 +7,32 @@ use crate::load::concepts::admission::interface::AdmissionServicePort;
 use crate::load::concepts::admission::types::{CandidateSlot, ClassifiedCandidates};
 use crate::load::concepts::catalog_parse::types::{ParsedLoad, RuleOrderEntry};
 use crate::load::constants::{EMPTY_BYTES, LINK_WORDS};
-use crate::load::service::compact_step_call as step_call;
-use crate::load::types::LinkedLanguage;
+use crate::load::service as load;
 use crate::load::types::{
-    AdmittedRecord, CompactCatalog, CompactPlannedRule, LayoutUse, LoadRequest, LoadedRules,
-    PlanLocation, ProgramBase, Programs, ProgramsCount, ProgramsOutcome, ProgramsPoint,
-    ProgramsState, RefusedRule, RuleRefusal, SharedLoadedPlan, SharedPrograms,
+    AdmittedRecord, CompactCatalog, CompactPlannedRule, LayoutUse, LinkedLanguage, LoadRequest,
+    LoadedRuleBinding, LoadedRules, PlanLocation, ProgramBase, Programs, ProgramsCount,
+    ProgramsOutcome, ProgramsPoint, ProgramsState, RefusedRule, RuleRefusal, SharedLoadedPlan,
+    SharedPrograms,
 };
-
+use instrumentation::Instruments;
 use ryo_operators::{
     OperatorCall, OperatorFault, PlanNodeId, Prepare, PreparedProgram, RuleOrdinal, StepNumber,
 };
-use ryo_plan::lower::types::DeclaredShape;
-use ryo_plan::{
-    lower::errors::PlanError,
-    lower::interface::LowerServicePort,
-    lower::types::{
-        BindingNumber, BindingSlice, LowerRequest, Plan, PlanEmit, RelationSource, RuleEmit,
-        StepNodes,
-    },
-    partition::types::{Crossing, Cut, RuleCut, RuleSlice},
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, DeclaredShape, LowerRequest, Plan, PlanEmit, RelationSource,
+    RuleEmit, StepNodes,
 };
-use ryo_relations::description::types::RelationName;
-use ryo_relations::{
-    description::types::{HostedRelation, KindVocabularies},
-    terms::interface::Terms,
-    terms::types::DeclaredTerm,
-};
-use ryo_symbols::{
-    intern::interface::InternServicePort as Dictionaries,
-    lookup::types::{FrozenDictionary, TextBytes, TextId},
-};
+use ryo_plan::partition::types::{Crossing, Cut, RuleCut, RuleSlice};
+use ryo_relations::description::types::{HostedRelation, KindVocabularies, RelationName};
+use ryo_relations::terms::interface::Terms;
+use ryo_relations::terms::types::DeclaredTerm;
+use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
 use ryo_table::table::types::Count;
-use std::collections::HashSet;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Convert a prepared graph [`PlanNodeId`] into a [`StepNumber`] index for `PlanEmit` and `Crossing`.
@@ -136,7 +127,7 @@ impl<
     T: Terms + Send + Sync,
     D: Dictionaries<Instruments = I>,
     A: AdmissionServicePort,
-    I: instrumentation::Instruments,
+    I: Instruments,
 > AssemblyService<L, P, T, D, A, I>
 {
     /// Construct the assembly owner when the application creates a loader.
@@ -161,7 +152,7 @@ impl<
     /// Seed the load dictionary with ordinary empty, link words, declared terms, and the absent sentinel.
     fn seed_dictionary(
         &self,
-        dictionary: &mut ryo_symbols::intern::types::Dictionary,
+        dictionary: &mut Dictionary,
         declared_terms: impl Iterator<Item = DeclaredTerm>,
     ) -> TextId {
         let _empty = self
@@ -198,7 +189,7 @@ impl<
         let mut rule_bases = Vec::new();
         let mut rule_hosted = Vec::new();
         for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
-            if let Some(OperatorCall::Base(input)) = step_call(catalog, pool_idx)
+            if let Some(OperatorCall::Base(input)) = load::compact_step_call(catalog, pool_idx)
                 && let Some(relation) = catalog
                     .relations
                     .get(usize::try_from(u32::from(*input)).unwrap_or(usize::MAX))
@@ -405,7 +396,7 @@ impl<
                 if let Ok(dense_raw) = u32::try_from(dense_idx) {
                     let _prev = rule_bindings.insert(
                         worker.rule,
-                        crate::load::types::LoadedRuleBinding {
+                        LoadedRuleBinding {
                             binding: worker.binding,
                             dense: RuleOrdinal::from(dense_raw),
                         },
@@ -434,7 +425,7 @@ impl<
     T: Terms + Send + Sync,
     D: Dictionaries<Instruments = I>,
     A: AdmissionServicePort,
-    I: instrumentation::Instruments,
+    I: Instruments,
 > AssemblyServicePort for AssemblyService<L, P, T, D, A, I>
 {
     /// Lower the parsed packs and materialize the admitted rule pool.

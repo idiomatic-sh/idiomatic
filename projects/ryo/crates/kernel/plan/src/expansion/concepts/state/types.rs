@@ -1,8 +1,8 @@
 //! Internal typed state, scope maps, and argument bags for pack expansion.
-
 use crate::expansion::types::{InternedStep, Steps};
 use crate::lower::types::{ContextObservation, DeclaredShape, PlanRelation, RelationSource};
 use crate::partition::types::BaseUse;
+use hashbrown::{DefaultHashBuilder, HashMap, HashTable};
 use ryo_operators::{ParameterName, PlanConstant, RelationInput, RuleOrdinal, StepNumber};
 use ryo_relations::description::types::{HostedRelation, RelationName};
 use ryo_ryoql::{BoundObservationInput, FragmentProgram, ObservationName, QuerySourceId};
@@ -103,11 +103,11 @@ pub(crate) struct ObservedOutputKey {
 #[derive(Default)]
 pub(crate) struct ProgramScope<'p> {
     /// Imported alias -> module id mapping.
-    pub imports: hashbrown::HashMap<FragmentAlias<'p>, ModuleRef<'p>>,
+    pub imports: HashMap<FragmentAlias<'p>, ModuleRef<'p>>,
     /// Local step name -> lowered step ordinal.
-    pub steps: hashbrown::HashMap<StepBinding<'p>, StepNumber>,
+    pub steps: HashMap<StepBinding<'p>, StepNumber>,
     /// Parameter name -> bound constant value.
-    pub parameters: hashbrown::HashMap<ParameterName, PlanConstant>,
+    pub parameters: HashMap<ParameterName, PlanConstant>,
 }
 
 /// One lowered call argument before operator parsing.
@@ -168,19 +168,19 @@ pub(crate) struct PackExpander<'a> {
     /// Accumulated steps and metadata.
     pub steps: Steps,
     /// Hash-consing index over `steps.calls`.
-    pub numbers: hashbrown::HashTable<InternedStep>,
+    pub numbers: HashTable<InternedStep>,
     /// Hasher for step interning.
-    pub hasher: hashbrown::DefaultHashBuilder,
+    pub hasher: DefaultHashBuilder,
     /// Declared relations indexed by `RelationInput`.
     pub relations: Vec<PlanRelation>,
     /// Relation lookup index by name.
-    pub relation_index: hashbrown::HashMap<RelationName, RelationInput>,
+    pub relation_index: HashMap<RelationName, RelationInput>,
     /// Parsed fragments for this pack.
     pub fragments: &'a BTreeMap<QuerySourceId, FragmentProgram>,
     /// Memoized fragment instantiations.
-    pub instances: hashbrown::HashMap<FragmentInstance, StepNumber>,
+    pub instances: HashMap<FragmentInstance, StepNumber>,
     /// Recorded producer observation outputs.
-    pub observed: hashbrown::HashMap<ObservedOutputKey, StepNumber>,
+    pub observed: HashMap<ObservedOutputKey, StepNumber>,
     /// Whether deferred observer pass has opened recorded observations.
     pub observations_open: ObservationVisibility,
     /// Hosted relations for the load.

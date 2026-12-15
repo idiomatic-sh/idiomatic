@@ -1,9 +1,7 @@
 //! The `syntax` port's failures.
-
-use crate::query_tokens::types::QueryOrigin;
-use crate::query_tokens::types::QuerySourceId;
-use crate::query_tokens::types::QuerySpan;
-use crate::query_tokens::types::RefusalMessage;
+use crate::query_tokens::types::{
+    ArgumentName, QueryOrigin, QuerySourceId, QuerySpan, RefusalMessage,
+};
 
 /// Why the `syntax` port failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -98,6 +96,6 @@ pub(crate) enum SyntaxPathFault {
     #[error("unknown argument `{}` in `syntax_path`", .name.as_ref())]
     UnknownArgument {
         /// The unexpected argument name.
-        name: crate::query_tokens::types::ArgumentName,
+        name: ArgumentName,
     },
 }

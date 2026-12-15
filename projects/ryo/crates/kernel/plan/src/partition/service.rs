@@ -1,22 +1,19 @@
 //! Partitioning service. decides each rule's file/cross-file cut, crossings, and file slice.
-
 use super::interface::PartitionServicePort;
-use crate::partition::concepts::anchors::interface::AnchorsServicePort;
-use crate::partition::concepts::crossings::interface::CrossingsServicePort;
-use crate::partition::concepts::locality::interface::LocalityServicePort;
-
-use crate::expansion::service::{bases, calls, emit, shape};
+use crate::expansion::service as expansion;
 use crate::expansion::types::Steps;
 use crate::lower::constants::{PlanCount, PlanPoint};
 use crate::lower::types::RuleEmit;
-use crate::partition::concepts::anchors::service::{all_bases_scope_only, has_unsliced_host};
+use crate::partition::concepts::anchors::interface::AnchorsServicePort;
+use crate::partition::concepts::anchors::service as anchors;
 use crate::partition::concepts::anchors::types::{
     AnchorMode, HeldRead, HeldShape, ScopeOnly, UnslicedHost,
 };
-use crate::partition::concepts::columns::service::{locality_at, shape_columns, step_inputs_of};
+use crate::partition::concepts::columns::service as columns;
 use crate::partition::concepts::columns::types::Locality;
+use crate::partition::concepts::crossings::interface::CrossingsServicePort;
+use crate::partition::concepts::locality::interface::LocalityServicePort;
 use crate::partition::constants::FILE_SUBJECT;
-
 use crate::partition::types::{
     BaseUse, FileSlice, KeyBytes, KeyStorage, PartitionedRule, PartitionedRuleData, RuleCut,
     RuleSlice,
@@ -24,6 +21,7 @@ use crate::partition::types::{
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_operators::{OperatorCall, RuleOrdinal, StepNumber, StepScope};
 use ryo_relations::catalog::types::Relation;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::{CellKind, NameText};
 
 /// Concrete [`PartitionServicePort`] service deciding cuts and slices from expanded [`Steps`].
@@ -75,12 +73,12 @@ impl<
     /// Compute whether the rule's held project relations can be sliced per file.
     fn compute_file_slice(&self, steps: &Steps, rule: RuleOrdinal, held: &[Relation]) -> RuleSlice {
         if held.is_empty()
-            || all_bases_scope_only(steps) == ScopeOnly::Yes
+            || anchors::all_bases_scope_only(steps) == ScopeOnly::Yes
             || all_held_are_file_keyed(steps, held) != HeldShape::FileKeyed
         {
             return RuleSlice::Unsliced;
         }
-        let RuleEmit::Written(written_emit) = emit(steps, rule) else {
+        let RuleEmit::Written(written_emit) = expansion::emit(steps, rule) else {
             return RuleSlice::Unsliced;
         };
         if NameText::from(written_emit.subject.as_ref()) != FILE_SUBJECT {
@@ -89,8 +87,8 @@ impl<
         let exact = self
             .locality
             .compute_local_steps(steps, rule, AnchorMode::Sliced, held);
-        if locality_at(&exact, written_emit.step) != Locality::Local
-            || has_unsliced_host(steps, &exact) == UnslicedHost::Present
+        if columns::locality_at(&exact, written_emit.step) != Locality::Local
+            || anchors::has_unsliced_host(steps, &exact) == UnslicedHost::Present
         {
             return RuleSlice::Unsliced;
         }
@@ -119,12 +117,12 @@ pub fn partitioned_rule(cut: RuleCut, slice: RuleSlice, scopes: Vec<StepScope>) 
 
 /// Borrow the bytes of a [`KeyBytes`] for interning at load time.
 #[must_use = "Inspecting key bytes without using them has no effect."]
-pub fn bytes(key: &KeyBytes) -> ryo_symbols::lookup::types::TextBytes<'_> {
-    ryo_symbols::lookup::types::TextBytes::from(key.as_ref().as_ref())
+pub fn bytes(key: &KeyBytes) -> TextBytes<'_> {
+    TextBytes::from(key.as_ref().as_ref())
 }
 
-impl<'a> From<ryo_symbols::lookup::types::TextBytes<'a>> for KeyBytes {
-    fn from(value: ryo_symbols::lookup::types::TextBytes<'a>) -> Self {
+impl<'a> From<TextBytes<'a>> for KeyBytes {
+    fn from(value: TextBytes<'a>) -> Self {
         let raw: &[u8] = value.into();
         Self::from(KeyStorage::from(Box::from(raw)))
     }
@@ -149,7 +147,9 @@ impl<
             &[
                 MeasurementCount {
                     name: PlanCount::RowsIn.into(),
-                    value: u64::try_from(calls(steps).len()).unwrap_or(u64::MAX).into(),
+                    value: u64::try_from(expansion::calls(steps).len())
+                        .unwrap_or(u64::MAX)
+                        .into(),
                 },
                 MeasurementCount {
                     name: PlanCount::RowsOut.into(),
@@ -164,21 +164,23 @@ impl<
 /// Verify every held project relation has exactly one File column and no Node or Span column.
 fn all_held_are_file_keyed(steps: &Steps, held: &[Relation]) -> HeldShape {
     for &relation in held {
-        let Some(place) = (0..calls(steps).len()).find(|&idx| {
-            bases(steps, StepNumber::from(idx)).iter().any(|base| {
-                matches!(
-                    base,
-                    BaseUse::Catalog {
-                        relation: candidate,
-                        ..
-                    } if *candidate == relation
-                )
-            })
+        let Some(place) = (0..expansion::calls(steps).len()).find(|&idx| {
+            expansion::bases(steps, StepNumber::from(idx))
+                .iter()
+                .any(|base| {
+                    matches!(
+                        base,
+                        BaseUse::Catalog {
+                            relation: candidate,
+                            ..
+                        } if *candidate == relation
+                    )
+                })
         }) else {
             return HeldShape::Unsliceable;
         };
-        let step_shape = shape(steps, StepNumber::from(place));
-        let cols = shape_columns(step_shape);
+        let step_shape = expansion::shape(steps, StepNumber::from(place));
+        let cols = columns::shape_columns(step_shape);
         let file_count = cols.iter().filter(|col| col.kind == CellKind::File).count();
         let has_tree_cell = cols
             .iter()
@@ -192,16 +194,16 @@ fn all_held_are_file_keyed(steps: &Steps, held: &[Relation]) -> HeldShape {
 
 /// Report whether any `rank` step transitively consumes one of the sliced project relations.
 fn rank_reads_held(steps: &Steps, held: &[Relation]) -> HeldRead {
-    let mut reads_slice: Vec<HeldRead> = Vec::with_capacity(calls(steps).len());
-    for (place, call) in calls(steps).iter().enumerate() {
+    let mut reads_slice: Vec<HeldRead> = Vec::with_capacity(expansion::calls(steps).len());
+    for (place, call) in expansion::calls(steps).iter().enumerate() {
         let step_num = StepNumber::from(place);
-        let direct = bases(steps, step_num).iter().any(|base| {
+        let direct = expansion::bases(steps, step_num).iter().any(|base| {
             matches!(
                 base,
                 BaseUse::Catalog { relation, .. } if held.contains(relation)
             )
         });
-        let indirect = step_inputs_of(steps, step_num).iter().any(|&src| {
+        let indirect = columns::step_inputs_of(steps, step_num).iter().any(|&src| {
             reads_slice
                 .get(usize::from(src))
                 .copied()

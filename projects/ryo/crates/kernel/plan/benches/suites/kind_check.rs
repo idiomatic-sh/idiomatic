@@ -1,30 +1,26 @@
 //! Restore multi-corpus inputs, construct lowering services, and replay syntax kind vocabulary checks.
-
-use crate::builder::matches_rows;
+use crate::builder;
 use instrumentation::{Instruments, Off};
 use ryo_operators::RuleOrdinal;
-use ryo_plan::{
-    lower::errors::PlanError,
-    lower::interface::LowerServicePort,
-    lower::types::{
-        DeclaredShape, LowerRequest, PackPrograms, PackRule, Plan, RuleContext, RuleId, RuleRole,
-        WrittenText,
-    },
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::{
+    DeclaredShape, LowerRequest, PackPrograms, PackRule, Plan, RuleContext, RuleId, RuleRole,
+    WrittenText,
 };
 use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_replay::{
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
+};
 use ryo_ryoql::parse::interface::ParseServicePort as _;
-use ryo_ryoql::ryo_ql_syntax::service::{
-    query_module_catalog_try_new, query_module_source_try_new, with_modules,
-};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{
-    NamedRelationSchema, QueryModuleCatalog, QueryRequest, QuerySourceId, QueryText, QueryView,
-    RuleProgram, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService,
+    NamedRelationSchema, ProgramIdentityService, ProgramLineService, ProgramTextService,
+    QueryModuleCatalog, QueryRequest, QuerySourceId, QuerySyntaxService, QueryText,
+    QueryTokensService, QueryView, RuleProgram, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService,
 };
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ShapeColumn},
-};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
@@ -61,16 +57,13 @@ pub(crate) struct CorpusInputs {
 pub(crate) struct PrepSyntaxEnv;
 
 impl RyoQlSyntaxEnv for PrepSyntaxEnv {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
+            QueryTokensService<Self::Instruments>,
             Self::Instruments,
         >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
     type Instruments = Off;
@@ -79,7 +72,7 @@ impl RyoQlSyntaxEnv for PrepSyntaxEnv {
 /// Load a module catalog from a tab-separated inventory file, or `-` for empty.
 fn catalog_from(capture: &Capture, list_path: &str) -> Result<QueryModuleCatalog, ReplayError> {
     if list_path == "-" {
-        return query_module_catalog_try_new([])
+        return ryo_ql_syntax::query_module_catalog_try_new([])
             .map_err(|error| ReplayError::new(error.to_string()));
     }
     let inventory = text(capture, list_path)?;
@@ -91,11 +84,12 @@ fn catalog_from(capture: &Capture, list_path: &str) -> Result<QueryModuleCatalog
                 .split_once('\t')
                 .ok_or_else(|| ReplayError::new("missing fragment identity or path"))?;
             let body = text(capture, path)?;
-            query_module_source_try_new(id.into(), body.into())
+            ryo_ql_syntax::query_module_source_try_new(id.into(), body.into())
                 .map_err(|error| ReplayError::new(error.to_string()))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    query_module_catalog_try_new(fragments).map_err(|error| ReplayError::new(error.to_string()))
+    ryo_ql_syntax::query_module_catalog_try_new(fragments)
+        .map_err(|error| ReplayError::new(error.to_string()))
 }
 
 /// Load any optional declared named relation schema from `named-schema.capture`.
@@ -197,7 +191,7 @@ pub(crate) fn load_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError
         rule_texts.push(RuleText::Written(QueryText::from(body.to_owned())));
         let modules = catalog_from(capture, frags)?;
         requests.push(QueryRequest {
-            text: with_modules(id.as_str().into(), body.into(), &modules)
+            text: ryo_ql_syntax::with_modules(id.as_str().into(), body.into(), &modules)
                 .map_err(|error| ReplayError::new(error.to_string()))?,
             named: named.clone(),
             hosted: Vec::new(),
@@ -333,14 +327,14 @@ where
             known.unplanned.len(),
             empty.rules.len(),
         )];
-        matches_rows(checks, "kind-check-known-and-unknown", expected, &found);
+        builder::matches_rows(checks, "kind-check-known-and-unknown", expected, &found);
     }
 }
 
 /// Identify the first unsatisfied word of the primary rule with no linked vocabulary.
 pub(crate) struct UnknownKindReplay;
 
-impl<L: LowerServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, L> for UnknownKindReplay {
+impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for UnknownKindReplay {
     const OPERATION: OperationId = OperationId::new("plan.unknown-kind");
     type Prepared = (L, CorpusInputs);
     type Expected = Vec<String>;
@@ -384,7 +378,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, L> for 
                 fault.languages.len()
             ));
         }
-        matches_rows(checks, "first-unrecognized-kind", expected, &found);
+        builder::matches_rows(checks, "first-unrecognized-kind", expected, &found);
     }
 }
 
@@ -444,13 +438,13 @@ pub(crate) fn fragment_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayE
 
 /// Wire the grammar for this fixture.
 pub(crate) const fn grammar() -> <PrepSyntaxEnv as RyoQlSyntaxEnv>::Documents {
-    ryo_ryoql::ProgramTextService::new(
-        ryo_ryoql::ProgramLineService::new(
-            ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),
-            ryo_ryoql::QueryTokensService::new(Off),
+    ProgramTextService::new(
+        ProgramLineService::new(
+            QuerySyntaxService::new(QueryTokensService::new(Off), Off),
+            QueryTokensService::new(Off),
             Off,
         ),
-        ryo_ryoql::ProgramIdentityService::new(Off),
+        ProgramIdentityService::new(Off),
         Off,
     )
 }

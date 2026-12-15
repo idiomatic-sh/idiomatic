@@ -1,5 +1,4 @@
 //! Merging prepared bindings, step-phase classification, and entry publishing.
-
 use super::interface::BindingMergeServicePort;
 use super::types::{
     BindingSlot, EngineSupply, FingerprintHasher, GivenOverlap, MergedBuild, PublishedEntry,
@@ -12,27 +11,27 @@ use crate::bind::types::{
     BindEntry, BoundEmit, BoundRule, FilledRead, RuleReads, SliceCacheOutcome,
     SlicePlanFingerprint, TreeNeed, WeakSlicePlan,
 };
-use crate::load::service::{compact_step_call, planned_rule};
+use crate::load::service as load;
+use crate::load::service::compact_step_call;
 use crate::load::types::{
     CompactCatalog, CompactPlannedRule, LoadedRuleBinding, Programs, RuleRefusal, SharedLoadedPlan,
 };
 use core::hash::{Hash as _, Hasher};
+use instrumentation::Instruments;
 use ryo_operators::{
     ColumnSet, Demand, OperatorCall, OperatorFault, PlanNodeId, PreparedProgram, RelationInput,
-    RuleOrdinal, StepScope,
+    RuleOrdinal, StepScope, SubjectScope,
 };
-use ryo_plan::{
-    lower::types::{
-        BindingNumber, BindingSlice, PlanEmit, RelationSource, RuleEmit, StepNodes, WorkerRule,
-    },
-    partition::types::{RuleCut, RuleSlice},
+use ryo_plan::lower::types::{
+    BindingNodes, BindingNumber, BindingSlice, PlanEmit, RelationSource, RuleEmit, StepNodes,
+    WorkerRule,
 };
+use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
-use ryo_table::table::{
-    schema::ColumnNumber,
-    types::{Count, NameText},
-};
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextCount, TextId};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{Count, NameText};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -260,13 +259,13 @@ pub(super) struct BindingMergeService<I> {
     /// Recorder shared with the binding owner.
     instruments: I,
 }
-impl<I: instrumentation::Instruments> BindingMergeService<I> {
+impl<I: Instruments> BindingMergeService<I> {
     /// Construct the publisher once per binding service.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: instrumentation::Instruments> BindingMergeServicePort for BindingMergeService<I> {
+impl<I: Instruments> BindingMergeServicePort for BindingMergeService<I> {
     fn publish_entries(
         &self,
         slots: Vec<BindingSlot>,
@@ -387,7 +386,7 @@ pub(crate) fn slice_plan_fingerprint(
     let mut hasher = FingerprintHasher::initial();
     let state = programs.as_ref();
     u32::from(state.absent).hash(&mut hasher);
-    let sym_count = u64::from(ryo_symbols::lookup::types::TextCount::from(&state.symbols));
+    let sym_count = u64::from(TextCount::from(&state.symbols));
     sym_count.hash(&mut hasher);
     for raw in 0_u64..sym_count {
         if let Ok(slot) = u32::try_from(raw) {
@@ -426,7 +425,7 @@ pub(crate) fn slice_plan_fingerprint(
 }
 
 /// Hashes every column name and cell kind of `shape`.
-fn hash_shape(shape: &ryo_table::table::schema::Shape, hasher: &mut FingerprintHasher) {
+fn hash_shape(shape: &Shape, hasher: &mut FingerprintHasher) {
     let cols = shape.as_ref();
     cols.len().hash(hasher);
     for col in cols {
@@ -484,8 +483,8 @@ fn hash_rule_cut(cut: &RuleCut, hasher: &mut FingerprintHasher) {
             for crossing in &split.crossing {
                 crossing.step.hash(hasher);
                 match crossing.subject {
-                    ryo_operators::SubjectScope::AllRows => 0_u8.hash(hasher),
-                    ryo_operators::SubjectScope::AdmittedBy(col) => {
+                    SubjectScope::AllRows => 0_u8.hash(hasher),
+                    SubjectScope::AdmittedBy(col) => {
                         1_u8.hash(hasher);
                         col.hash(hasher);
                     }
@@ -554,15 +553,12 @@ pub(crate) fn record_slice_cache(
 }
 
 /// Checks in O(1) without mutating `words` whether `words` was seeded from `seed`.
-pub(crate) fn words_match_seed(
-    seed: &FrozenDictionary,
-    words: &ryo_symbols::intern::types::Dictionary,
-) -> SeedMatch {
-    let seed_count = u64::from(ryo_symbols::lookup::types::TextCount::from(seed));
+pub(crate) fn words_match_seed(seed: &FrozenDictionary, words: &Dictionary) -> SeedMatch {
+    let seed_count = u64::from(TextCount::from(seed));
     if seed_count == 0_u64 {
         return SeedMatch::Matches;
     }
-    if u64::from(ryo_symbols::lookup::types::TextCount::from(words)) < seed_count {
+    if u64::from(TextCount::from(words)) < seed_count {
         return SeedMatch::Differs;
     }
     let Ok(last) = u32::try_from(seed_count - 1_u64) else {
@@ -582,7 +578,7 @@ pub(crate) fn worker_touches_given(programs: &Programs, worker: &WorkerRule) -> 
     if worker.given.is_empty() {
         return GivenOverlap::Disjoint;
     }
-    let Some(entry) = planned_rule(programs, worker.rule) else {
+    let Some(entry) = load::planned_rule(programs, worker.rule) else {
         return GivenOverlap::Overlaps;
     };
     let touches = entry.rule.step_indices.iter().any(|&pool_idx| {
@@ -615,11 +611,12 @@ pub(crate) fn bindings_eligible_for_slice_plan(
             return SlicePlanEligibility::Ineligible;
         }
         if worker.slice == BindingSlice::Ordinary {
-            let compatible =
-                planned_rule(programs, worker.rule).is_some_and(|entry| match &entry.rule.slice {
+            let compatible = load::planned_rule(programs, worker.rule).is_some_and(|entry| {
+                match &entry.rule.slice {
                     RuleSlice::Unsliced => true,
                     RuleSlice::Sliced(slice) => slice.steps == entry.rule.scopes,
-                });
+                }
+            });
             if !compatible {
                 return SlicePlanEligibility::Ineligible;
             }
@@ -637,8 +634,7 @@ pub(crate) fn remap_slice_plan(
     let mut dense_ordinals = Vec::with_capacity(merge_rules.len());
     for worker in merge_rules {
         let loaded = slice_plan.rule_bindings.get(&worker.rule)?;
-        let ryo_plan::lower::types::BindingNodes::Present(steps) =
-            ryo_plan::lower::types::BindingNodes::from((&slice_plan.nodes, loaded.binding))
+        let BindingNodes::Present(steps) = BindingNodes::from((&slice_plan.nodes, loaded.binding))
         else {
             return None;
         };
@@ -698,7 +694,7 @@ pub(crate) fn build_slice_workers(
 pub(crate) fn try_reuse_shared_plan(
     programs: &Programs,
     merge_rules: &[WorkerRule],
-    words: &ryo_symbols::intern::types::Dictionary,
+    words: &Dictionary,
 ) -> Option<MergedBuild> {
     if merge_rules.is_empty() {
         return None;
@@ -720,9 +716,11 @@ pub(crate) fn try_reuse_shared_plan(
         let slice_matches = match worker.slice {
             BindingSlice::Ordinary => true,
             BindingSlice::FileSlice => {
-                planned_rule(programs, worker.rule).is_some_and(|entry| match &entry.rule.slice {
-                    RuleSlice::Unsliced => true,
-                    RuleSlice::Sliced(slice) => slice.steps == entry.rule.scopes,
+                load::planned_rule(programs, worker.rule).is_some_and(|entry| {
+                    match &entry.rule.slice {
+                        RuleSlice::Unsliced => true,
+                        RuleSlice::Sliced(slice) => slice.steps == entry.rule.scopes,
+                    }
                 })
             }
         };
@@ -730,8 +728,7 @@ pub(crate) fn try_reuse_shared_plan(
             return None;
         }
         let loaded = shared.rule_bindings.get(&worker.rule)?;
-        let ryo_plan::lower::types::BindingNodes::Present(steps) =
-            ryo_plan::lower::types::BindingNodes::from((&shared.nodes, loaded.binding))
+        let BindingNodes::Present(steps) = BindingNodes::from((&shared.nodes, loaded.binding))
         else {
             return None;
         };

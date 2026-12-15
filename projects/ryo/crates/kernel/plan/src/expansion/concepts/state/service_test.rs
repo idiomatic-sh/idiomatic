@@ -1,9 +1,13 @@
 //! Unit tests for expansion state helpers and hash-consed step appending.
-
-use crate::expansion::concepts::state::service::{col_num, hash_call, lookup_step};
+use crate::cases::{TestEventLog, count_enters, count_leaves};
+use crate::expansion::concepts::state::service::{RuleScopes, col_num, hash_call, lookup_step};
 use crate::expansion::concepts::state::types::{ProgramScope, ShapeSlot, StepBinding};
+use crate::expansion::types::ExpandedFailure;
 use crate::lower::types::PlanLoweringError;
+use crate::lower_fixture;
+use hashbrown::DefaultHashBuilder;
 use ryo_operators::{OperatorCall, RelationInput, StepNumber};
+use ryo_ryoql::RuleProgram;
 use ryo_table::table::schema::ColumnNumber;
 
 #[test]
@@ -21,19 +25,14 @@ fn state_helpers_hash_calls_and_resolve_scope_steps() {
         Err(PlanLoweringError::UnknownStep(_))
     ));
     assert_eq!(col_num(ShapeSlot(2)), ColumnNumber::from(2_u32));
-    let hasher = hashbrown::DefaultHashBuilder::default();
+    let hasher = DefaultHashBuilder::default();
     let call = OperatorCall::Base(RelationInput::from(0_u32));
     assert_eq!(hash_call(&hasher, &call), hash_call(&hasher, &call));
 }
 
 #[test]
 fn prepare_rule_scope_refuses_a_missing_parameter_before_executing_statements() {
-    use crate::cases::{TestEventLog, count_enters, count_leaves};
-    use crate::expansion::concepts::state::service::RuleScopes;
-    use crate::expansion::types::ExpandedFailure;
-    use crate::lower_fixture::single_pack;
-    use ryo_ryoql::RuleProgram;
-    let pack = single_pack(
+    let pack = lower_fixture::single_pack(
         "r0",
         "param wanted: string; let n = select id, file, span from \"syntax-tree\" where kind = $wanted; emit n subject file key(span);",
     );

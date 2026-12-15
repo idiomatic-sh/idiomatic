@@ -1,17 +1,15 @@
 //! Unit tests for marking passes (`axes`, `counts`, `semijoins`, `joins`, and seam injection).
-
-use crate::cases::{LogEvent, TestEventLog, sample_kinds};
-use crate::expansion::service::{calls, emit, emitted, readers, shape};
+use crate::cases::{LogEvent, TestEventLog};
+use crate::expansion::service as expansion;
+use crate::expansion::service::emitted;
 use crate::expansion::types::Steps;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower_fixture::{lower_service, pack_rule, parse_modules, single_pack};
-
 use crate::lower::types::{LowerRequest, PackPrograms, RuleEmit, RuleRole};
 use crate::passes::interface::Passes;
 use crate::passes::service::PassesService;
+use crate::{cases, lower_fixture};
 use instrumentation::Off;
 use ryo_operators::{CountMark, OperatorCall, ProbeMark, RuleOrdinal, StepNumber};
-
 use ryo_tree::tree_read::types::Presence;
 use std::sync::{Arc, Mutex};
 
@@ -38,16 +36,16 @@ struct InspectingPasses {
 impl Passes for InspectingPasses {
     fn mark(&self, steps: &mut Steps) {
         self.inner.mark(steps);
-        let emit_step = match emit(steps, RuleOrdinal::from(0_u32)) {
+        let emit_step = match expansion::emit(steps, RuleOrdinal::from(0_u32)) {
             RuleEmit::Written(entry) => entry.step,
             RuleEmit::Unwritten => StepNumber::from(0_usize),
         };
         let is_emitted = matches!(emitted(steps, emit_step), Presence::Present);
-        let has_shape = !shape(steps, emit_step).as_ref().is_empty();
-        let reader_count = readers(steps, emit_step).len();
+        let has_shape = !expansion::shape(steps, emit_step).as_ref().is_empty();
+        let reader_count = expansion::readers(steps, emit_step).len();
         let mut guard = self.snapshot.lock().expect("lock");
         *guard = Some(PassSnapshot {
-            steps: calls(steps).len(),
+            steps: expansion::calls(steps).len(),
             is_emitted,
             has_shape,
             readers: reader_count,
@@ -62,11 +60,11 @@ let roots = select id, file, span from \"syntax-tree\" where kind = \"alpha-root
 let desc = axis(from=roots, relation=\"syntax-child\", direction=descendant, domain=\"syntax-tree\");
 let hit = select r.id, l.file, l.span from \"syntax-tree\" as l join desc as r on l.id = r.related where l.kind = \"alpha-item\";
 emit hit subject \"file\" key(\"span\");";
-    let plan = lower_service().lower(LowerRequest {
-        packs: &[single_pack("axis-mark", query)],
+    let plan = lower_fixture::lower_service().lower(LowerRequest {
+        packs: &[lower_fixture::single_pack("axis-mark", query)],
         hosted: &[],
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
     assert_eq!(plan.rules.len(), 1);
@@ -84,11 +82,11 @@ let items = select id, file, span from \"syntax-tree\" where kind = \"alpha-item
 let counts = group-count(from=items, keys=[\"file\"], count=\"total\");
 let big = select file, total from counts where total > 1;
 emit big subject \"file\" key(\"file\");";
-    let plan = lower_service().lower(LowerRequest {
-        packs: &[single_pack("count-mark", query)],
+    let plan = lower_fixture::lower_service().lower(LowerRequest {
+        packs: &[lower_fixture::single_pack("count-mark", query)],
         hosted: &[],
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
     let has_count_mark = plan.rules[0].steps.iter().any(|call| {
@@ -111,11 +109,11 @@ let a = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";
 let b = select id, file, span from \"syntax-tree\" where kind = \"alpha-item\";
 let matched = select l.id, l.file, l.span from a as l join b as r on l.file = r.file;
 emit matched subject \"file\" key(\"span\");";
-    let plan = lower_service().lower(LowerRequest {
-        packs: &[single_pack("semi-mark", query)],
+    let plan = lower_fixture::lower_service().lower(LowerRequest {
+        packs: &[lower_fixture::single_pack("semi-mark", query)],
         hosted: &[],
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
     let has_select = plan.rules[0]
@@ -132,11 +130,11 @@ let a = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";
 let b = select id, file, span from \"syntax-tree\" where kind = \"alpha-item\";
 let j = select l.id, l.file, l.span from a as l join b as r on l.file = r.file where r.id = l.id;
 emit j subject \"file\" key(\"span\");";
-    let marked_plan = lower_service().lower(LowerRequest {
-        packs: &[single_pack("join-mark", query)],
+    let marked_plan = lower_fixture::lower_service().lower(LowerRequest {
+        packs: &[lower_fixture::single_pack("join-mark", query)],
         hosted: &[],
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     assert!(
         marked_plan.unplanned.is_empty(),
@@ -144,17 +142,17 @@ emit j subject \"file\" key(\"span\");";
         marked_plan.unplanned
     );
 
-    let noop_service = crate::lower_fixture::lower_with(
+    let noop_service = lower_fixture::lower_with(
         Off,
         crate::factory::new(&Off).canonical(),
         NoopPasses,
         crate::factory::new(Off).partition(),
     );
     let unmarked_plan = noop_service.lower(LowerRequest {
-        packs: &[single_pack("join-noop", query)],
+        packs: &[lower_fixture::single_pack("join-noop", query)],
         hosted: &[],
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     assert!(
         unmarked_plan.unplanned.is_empty(),
@@ -177,16 +175,16 @@ emit items subject \"file\" key(\"span\");";
 let items = select id, file, span from \"syntax-tree\" where kind = \"alpha-item\";
 let filtered = select id, file, span from items where file = file;
 emit filtered subject \"file\" key(\"span\");";
-    let mut rule_a = pack_rule(0, "emit-producer", shared_step);
+    let mut rule_a = lower_fixture::pack_rule(0, "emit-producer", shared_step);
     rule_a.role = RuleRole::Emits;
-    let rule_b = pack_rule(1, "emit-reader", reader_rule);
+    let rule_b = lower_fixture::pack_rule(1, "emit-reader", reader_rule);
     let pack = PackPrograms {
         rules: vec![rule_a, rule_b],
-        fragments: parse_modules(&[]),
+        fragments: lower_fixture::parse_modules(&[]),
     };
     let log = TestEventLog::default();
     let snapshot = Arc::new(Mutex::new(None));
-    let service = crate::lower_fixture::lower_with(
+    let service = lower_fixture::lower_with(
         Off,
         crate::factory::new(&Off).canonical(),
         InspectingPasses {
@@ -199,7 +197,7 @@ emit filtered subject \"file\" key(\"span\");";
         packs: &[pack],
         hosted: &[],
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
     let guard = snapshot.lock().expect("lock");

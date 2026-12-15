@@ -1,29 +1,36 @@
 //! Original rooting phase observations reached through the public checker.
-use super::check::{Input, restore};
+use super::check;
+use super::check::Input;
+use super::linking::LinkingReplay;
 use instrumentation::Instruments;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
+use ryo_ryoql::{Attribution, CheckError, CheckedQuery};
 use std::marker::PhantomData;
+
 /// Replay the authenticated root emit attribution expectation.
 pub(crate) struct RootingReplay<I>(PhantomData<I>);
 impl<I: Instruments> ReplayCase<I> for RootingReplay<I> {
     const OPERATION: OperationId = OperationId::new("ryoql.rooting");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
-    type Output<'a> = Vec<Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>>;
+    type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
     fn prepare(
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        restore(capture, kit, "rooting")
+        check::restore(capture, kit, "rooting")
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        super::check::checked(state)
+        check::checked(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        super::check::compare(
+        check::compare(
             expected,
             actual,
             checks,
@@ -35,16 +42,16 @@ impl<I: Instruments> ReplayCase<I> for RootingReplay<I> {
 
 /// Attribute all linked step sites while preserving the root emit's own span.
 pub(crate) struct AttributionReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for AttributionReplay {
+impl ReplayCase<RecordingKit> for AttributionReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.root-sites");
-    type Prepared = Input<ryo_replay::ComponentKit>;
+    type Prepared = Input<ComponentKit>;
     type Expected = (Vec<String>, Vec<String>);
-    type Output<'a> = Vec<Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>>;
+    type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = super::check::primary(
+        let data = check::primary(
             capture,
             kit.at_point("ryo_ryoql::rooting::service::attribute_root"),
             "linking",
@@ -67,7 +74,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for AttributionReplay {
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        super::check::checked(state)
+        check::checked(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -77,25 +84,21 @@ impl ReplayCase<ryo_replay::RecordingKit> for AttributionReplay {
             [Ok(query)] => emit_site(query),
             _ => String::from("expected one admitted root"),
         };
-        super::check::matches_rows(checks, "root-emit-attribution", &expected.0, &[row]);
-        super::linking::LinkingReplay::<ryo_replay::ComponentKit>::verify(
-            &expected.1,
-            actual,
-            checks,
-        );
+        check::matches_rows(checks, "root-emit-attribution", &expected.0, &[row]);
+        LinkingReplay::<ComponentKit>::verify(&expected.1, actual, checks);
     }
 }
 
 /// Project one emit location with its owning document and byte range.
-fn emit_site(query: &ryo_ryoql::CheckedQuery) -> String {
+fn emit_site(query: &CheckedQuery) -> String {
     match &query.linked.emit_origin {
-        ryo_ryoql::Attribution::Located(origin) => format!(
+        Attribution::Located(origin) => format!(
             "rooting\t{}\t{}\t{}\t{}",
             query.source,
             origin.source_id,
             usize::from(origin.span.start),
             usize::from(origin.span.end)
         ),
-        ryo_ryoql::Attribution::Unlocated => String::from("missing emit origin"),
+        Attribution::Unlocated => String::from("missing emit origin"),
     }
 }

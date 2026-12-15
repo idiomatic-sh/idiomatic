@@ -1,13 +1,16 @@
 //! Real written expressions, operator arguments, precedence and column projections.
 use super::interface::{QueryExpressions as _, SelectGrammar as _};
 use crate::{
-    ArgumentValue as Argument, Columns, Condition, Expression, Filter, Joining, SourceReference,
-    Syntax as _, WrittenFunction, WrittenOperand, WrittenTest, cases::parser,
+    ArgumentValue as Argument, Columns, Condition, Expression, Filter, Joining, QuerySyntaxService,
+    QueryTokensService, QueryView, Renaming, Select, SelectedValue, SourceReference, Syntax as _,
+    WrittenFunction, WrittenOperand, WrittenTest, cases,
 };
-use crate::{Renaming, SelectedValue};
+use instrumentation::recording::Recorder;
 use ryo_table::table::types::ColumnName;
+use winnow::stream::LocatingSlice;
+
 /// The test at `place` of a select's `where`, which the row writes with no `or`.
-fn test_at(select: &crate::Select, place: usize) -> &Filter {
+fn test_at(select: &Select, place: usize) -> &Filter {
     let Condition::Test(filter) = &select.filters[place] else {
         panic!("the condition is a test");
     };
@@ -24,7 +27,7 @@ fn alternatives(condition: &Condition) -> Vec<usize> {
 
 #[test]
 fn a_parameter_and_a_where_filter_are_read() {
-    let program = parser().read("param max-lines: integer;\nlet long = select * from \"filesystem.line-count\" where lines > $max-lines;\nemit long subject path key(path);".into()).expect("original grammar accepts this input");
+    let program = cases::parser().read("param max-lines: integer;\nlet long = select * from \"filesystem.line-count\" where lines > $max-lines;\nemit long subject path key(path);".into()).expect("original grammar accepts this input");
     assert_eq!(program.steps.len(), 1);
     assert_eq!(program.parameters[0].parameter.as_ref(), "max-lines");
     assert_eq!(program.parameters[0].kind.as_ref(), "integer");
@@ -45,7 +48,7 @@ fn a_parameter_and_a_where_filter_are_read() {
 
 #[test]
 fn a_float_text_filter_is_read() {
-    let program = parser().read("let floats = select * from \"syntax-tree\" where float_text_gte(text, $limit);\nemit floats subject \"file\" key(\"span\");".into()).expect("original grammar accepts this input");
+    let program = cases::parser().read("let floats = select * from \"syntax-tree\" where float_text_gte(text, $limit);\nemit floats subject \"file\" key(\"span\");".into()).expect("original grammar accepts this input");
     assert_eq!(program.steps.len(), 1);
     let Expression::Select(select) = &program.steps[0].expression else {
         panic!("the step is a select");
@@ -62,7 +65,7 @@ fn a_float_text_filter_is_read() {
 
 #[test]
 fn affix_filters_and_nested_functions_are_read() {
-    let program = parser().read("let named = select * from \"defines\" where starts_with(name, \"Todo\") and name = concat(pascal(pkg), \"Service\") and ends_with(snake(name), kebab( camel(lower(pkg)) )) and matches(name, \"(?i)^todo\");\nemit named subject \"file\" key(\"span\");".into()).expect("original grammar accepts this input");
+    let program = cases::parser().read("let named = select * from \"defines\" where starts_with(name, \"Todo\") and name = concat(pascal(pkg), \"Service\") and ends_with(snake(name), kebab( camel(lower(pkg)) )) and matches(name, \"(?i)^todo\");\nemit named subject \"file\" key(\"span\");".into()).expect("original grammar accepts this input");
     assert_eq!(program.steps.len(), 1);
     let Expression::Select(select) = &program.steps[0].expression else {
         panic!("the step is a select");
@@ -100,7 +103,7 @@ fn affix_filters_and_nested_functions_are_read() {
 
 #[test]
 fn a_call_and_a_join_are_read() {
-    let program = parser().read("let functions = select * from \"syntax-tree\" where kind = \"fn\";\nlet descendants = axis(from=functions, relation=\"syntax-child\", direction=descendant, domain=\"syntax-tree\");\nlet nodes = select r.\"id\" as \"function\", l.\"id\" as \"id\" from \"syntax-tree\" as l join descendants as r on l.\"id\" = r.\"related\";\nemit nodes subject \"file\" key(\"span\");".into()).expect("original grammar accepts this input");
+    let program = cases::parser().read("let functions = select * from \"syntax-tree\" where kind = \"fn\";\nlet descendants = axis(from=functions, relation=\"syntax-child\", direction=descendant, domain=\"syntax-tree\");\nlet nodes = select r.\"id\" as \"function\", l.\"id\" as \"id\" from \"syntax-tree\" as l join descendants as r on l.\"id\" = r.\"related\";\nemit nodes subject \"file\" key(\"span\");".into()).expect("original grammar accepts this input");
     assert_eq!(program.steps.len(), 3);
     let Expression::Call(call) = &program.steps[1].expression else {
         panic!("the step is a call");
@@ -119,7 +122,7 @@ fn a_call_and_a_join_are_read() {
 
 #[test]
 fn lists_of_strings_are_read() {
-    let program = parser().read("let trait-files = project(from=traits, columns=[\"path\"]);\nlet free = antijoin(left=functions, right=trait-files, left-on=[\"path\"], right-on=[\"path\"]);\nemit free subject \"path\" key(\"span\");".into()).expect("original grammar accepts this input");
+    let program = cases::parser().read("let trait-files = project(from=traits, columns=[\"path\"]);\nlet free = antijoin(left=functions, right=trait-files, left-on=[\"path\"], right-on=[\"path\"]);\nemit free subject \"path\" key(\"span\");".into()).expect("original grammar accepts this input");
     assert_eq!(program.steps.len(), 2);
     let Expression::Call(call) = &program.steps[0].expression else {
         panic!("the step is a call");
@@ -132,7 +135,7 @@ fn lists_of_strings_are_read() {
 
 #[test]
 fn and_binds_tighter_than_or() {
-    let program = parser().read("let a = select * from \"syntax-tree\" where kind = \"a\" or kind = \"b\" and line > 1;\nemit a subject \"file\" key(\"span\");".into()).expect("original grammar accepts this input");
+    let program = cases::parser().read("let a = select * from \"syntax-tree\" where kind = \"a\" or kind = \"b\" and line > 1;\nemit a subject \"file\" key(\"span\");".into()).expect("original grammar accepts this input");
     assert_eq!(program.steps.len(), 1);
     let Expression::Select(select) = &program.steps[0].expression else {
         panic!("the step is a select");
@@ -143,7 +146,7 @@ fn and_binds_tighter_than_or() {
 
 #[test]
 fn parentheses_group_conditions() {
-    let program = parser().read("let a = select * from \"syntax-tree\" where (kind = \"a\" or kind = \"b\") and line > 1 and (line < 9 and line != 4);\nemit a subject \"file\" key(\"span\");".into()).expect("original grammar accepts this input");
+    let program = cases::parser().read("let a = select * from \"syntax-tree\" where (kind = \"a\" or kind = \"b\") and line > 1 and (line < 9 and line != 4);\nemit a subject \"file\" key(\"span\");".into()).expect("original grammar accepts this input");
     assert_eq!(program.steps.len(), 1);
     let Expression::Select(select) = &program.steps[0].expression else {
         panic!("the step is a select");
@@ -157,7 +160,7 @@ fn parentheses_group_conditions() {
 
 #[test]
 fn a_list_after_in_is_an_alternative_for_each_value_written() {
-    let program = parser().read("let found = select * from \"function\" where name in [\"a\", \"b\"] and name not in [\"c\", \"d\"]; emit found subject \"file\" key(\"span\");".into()).expect("original grammar accepts this input");
+    let program = cases::parser().read("let found = select * from \"function\" where name in [\"a\", \"b\"] and name not in [\"c\", \"d\"]; emit found subject \"file\" key(\"span\");".into()).expect("original grammar accepts this input");
     assert_eq!(program.steps.len(), 1);
     let Expression::Select(select) = &program.steps[0].expression else {
         panic!("the step is a select");
@@ -170,7 +173,7 @@ fn a_list_after_in_is_an_alternative_for_each_value_written() {
 
 #[test]
 fn a_select_keeps_a_column_computed_by_a_function_under_its_name() {
-    let program = parser().read("let paths = select check, concat(l.path, \".\", name) as path, file from \"attribute\" as l; emit paths subject \"file\" key(\"path\");".into()).expect("original grammar accepts this input");
+    let program = cases::parser().read("let paths = select check, concat(l.path, \".\", name) as path, file from \"attribute\" as l; emit paths subject \"file\" key(\"path\");".into()).expect("original grammar accepts this input");
     assert_eq!(program.steps.len(), 1);
     let Expression::Select(select) = &program.steps[0].expression else {
         panic!("the step is a select");
@@ -193,7 +196,7 @@ fn a_select_keeps_a_column_computed_by_a_function_under_its_name() {
 
 #[test]
 fn a_select_keeps_a_number_column_under_its_name() {
-    let program = parser().read("let ranks = select alias, 0 as priority, file from \"import\"; emit ranks subject \"file\" key(\"alias\");".into()).expect("original grammar accepts this input");
+    let program = cases::parser().read("let ranks = select alias, 0 as priority, file from \"import\"; emit ranks subject \"file\" key(\"alias\");".into()).expect("original grammar accepts this input");
     assert_eq!(program.steps.len(), 1);
     let Expression::Select(select) = &program.steps[0].expression else {
         panic!("the step is a select");
@@ -214,7 +217,7 @@ fn a_select_keeps_a_number_column_under_its_name() {
 
 #[test]
 fn a_where_negates_one_test_with_not() {
-    let program = parser().read("let caps = select * from \"name\" where form = \"a\" and not matches(name, \"^x\"); emit caps subject \"file\" key(\"id\");".into()).expect("original grammar accepts this input");
+    let program = cases::parser().read("let caps = select * from \"name\" where form = \"a\" and not matches(name, \"^x\"); emit caps subject \"file\" key(\"id\");".into()).expect("original grammar accepts this input");
     assert_eq!(program.steps.len(), 1);
     let Expression::Select(select) = &program.steps[0].expression else {
         panic!("the step is a select");
@@ -235,8 +238,8 @@ fn a_where_negates_one_test_with_not() {
 #[test]
 fn numeric_gte_reads_literal_and_parameter_operands_in_both_positions() {
     let query = "param limit: integer; let n = select * from \"numeric-literal\" where numeric_gte(value, $limit) and numeric_gte(86400, value); emit n subject file key(span);";
-    let program = parser()
-        .read(crate::QueryView::from(query))
+    let program = cases::parser()
+        .read(QueryView::from(query))
         .expect("numeric filter parses");
     let Expression::Select(select) = &program.steps[0].expression else {
         panic!("select")
@@ -258,7 +261,7 @@ fn numeric_gte_reads_literal_and_parameter_operands_in_both_positions() {
 
 #[test]
 fn integer_successor_reads_ordered_text_and_integer_operands() {
-    let program = parser().read(crate::QueryView::from("let a = select * from \"numeric-literal\" where integer_successor(value, 43); emit a subject file key(id);"))
+    let program = cases::parser().read(QueryView::from("let a = select * from \"numeric-literal\" where integer_successor(value, 43); emit a subject file key(id);"))
         .expect("successor predicate parses");
     let Expression::Select(select) = &program.steps[0].expression else {
         panic!("select")
@@ -272,7 +275,7 @@ fn integer_successor_reads_ordered_text_and_integer_operands() {
 
 #[test]
 fn natural_lt_reads_text_and_parameter_operands() {
-    let program = parser().read(crate::QueryView::from("param limit: string; let a = select * from \"function\" where natural_lt(name, $limit) and natural_lt(\"item2\", name); emit a subject file key(span);"))
+    let program = cases::parser().read(QueryView::from("param limit: string; let a = select * from \"function\" where natural_lt(name, $limit) and natural_lt(\"item2\", name); emit a subject file key(span);"))
         .expect("natural text predicate parses");
     let Expression::Select(select) = &program.steps[0].expression else {
         panic!("select")
@@ -287,8 +290,8 @@ fn natural_lt_reads_text_and_parameter_operands() {
 
 #[test]
 fn where_is_optional_but_a_written_where_requires_a_condition() {
-    let program = parser()
-        .read(crate::cases::ROOT.into())
+    let program = cases::parser()
+        .read(cases::ROOT.into())
         .expect("plain select");
     let Expression::Select(select) = &program.steps[0].expression else {
         panic!("expected select")
@@ -296,11 +299,11 @@ fn where_is_optional_but_a_written_where_requires_a_condition() {
     assert_eq!(select.filters, Vec::<Condition>::new());
     for suffix in [" where", " where ", " where kind ="] {
         let expression = format!("select * from \"function\"{suffix};");
-        let mut input = winnow::stream::LocatingSlice::new(expression.as_str());
+        let mut input = LocatingSlice::new(expression.as_str());
         assert!(
             matches!(
-                crate::QuerySyntaxService::new(
-                    crate::QueryTokensService::new(instrumentation::Off),
+                QuerySyntaxService::new(
+                    QueryTokensService::new(instrumentation::Off),
                     instrumentation::Off
                 )
                 .select(&mut input),
@@ -313,7 +316,7 @@ fn where_is_optional_but_a_written_where_requires_a_condition() {
         );
         assert!(
             matches!(
-                parser().read(query.as_str().into()),
+                cases::parser().read(query.as_str().into()),
                 Err(crate::SyntaxError::Unreadable { .. })
             ),
             "{suffix}"
@@ -323,10 +326,8 @@ fn where_is_optional_but_a_written_where_requires_a_condition() {
 
 #[test]
 fn expression_balances_both_alternatives_and_a_refusal() {
-    use winnow::stream::LocatingSlice;
-    let kit = instrumentation::recording::Recorder::default();
-    let reader =
-        crate::QuerySyntaxService::new(crate::QueryTokensService::new(kit.clone()), kit.clone());
+    let kit = Recorder::default();
+    let reader = QuerySyntaxService::new(QueryTokensService::new(kit.clone()), kit.clone());
     assert!(matches!(
         reader.expression(&mut LocatingSlice::new("select * from rows")),
         Ok(Expression::Select(_))

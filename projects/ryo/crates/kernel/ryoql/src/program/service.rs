@@ -5,18 +5,20 @@ use crate::check::types::{
     ObservationBindingName, ObservationName, RefusalMessage, RefusedKind, RefusedQuery,
 };
 use crate::program::types::{
-    CatalogDigestState, DigestBlock, DigestBuffered, DigestLength, DigestWords,
+    CatalogDigestState, DigestBlock, DigestBuffered, DigestLength, DigestWords, LetStep,
+    WrittenObservation,
 };
-use crate::program::types::{LetStep, WrittenObservation};
 use crate::query_syntax::types::{Expression, Joining, QuerySource, SourceReference};
-use crate::query_tokens::types::{Attribution, QuerySpan};
 use crate::query_tokens::types::{
-    QuerySourceId, QueryTrace, QueryTraceSite, QueryView, StepIdentity,
+    Attribution, QuerySourceId, QuerySpan, QueryTrace, QueryTraceSite, QueryView, StepIdentified,
+    StepIdentity, StepName,
 };
-use crate::query_tokens::types::{StepIdentified, StepName};
 use crate::ryo_ql_syntax::types::{CatalogDigest, ModuleIndex, QueryModuleSource, RyoQlQuery};
 use instrumentation::Instruments;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 impl From<Vec<QueryTraceSite>> for QueryTrace {
@@ -31,8 +33,8 @@ impl From<QueryView<'_>> for QuerySourceId {
         Self(<&str>::from(view).into())
     }
 }
-impl std::fmt::Display for QuerySourceId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for QuerySourceId {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.0)
     }
 }
@@ -58,29 +60,29 @@ impl PartialEq for ModuleIndex {
 }
 impl Eq for ModuleIndex {}
 impl PartialOrd for ModuleIndex {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 impl Ord for ModuleIndex {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+    fn cmp(&self, other: &Self) -> Ordering {
         if self.digest == other.digest {
-            std::cmp::Ordering::Equal
+            Ordering::Equal
         } else {
             self.modules.cmp(&other.modules)
         }
     }
 }
-impl std::hash::Hash for ModuleIndex {
+impl Hash for ModuleIndex {
     fn hash<H>(&self, state: &mut H)
     where
-        H: std::hash::Hasher,
+        H: Hasher,
     {
         state.write_u64(self.digest.0[0]);
     }
 }
-impl std::fmt::Display for RyoQlQuery {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for RyoQlQuery {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(&self.root.text.0)
     }
 }
@@ -355,8 +357,8 @@ impl From<BTreeMap<QuerySourceId, QueryModuleSource>> for ModuleIndex {
     }
 }
 
-impl std::fmt::Display for RefusalMessage {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for RefusalMessage {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.write_str(self.as_ref())
     }
 }
@@ -425,8 +427,8 @@ impl From<CheckError> for RefusedQuery {
         }
     }
 }
-impl std::fmt::Display for RefusedQuery {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for RefusedQuery {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         let message = &self.message;
         match self.kind {
             RefusedKind::Syntax => write!(f, "{message} at byte {}", usize::from(self.span.start)),

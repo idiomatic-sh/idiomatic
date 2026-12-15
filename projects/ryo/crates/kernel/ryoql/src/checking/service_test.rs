@@ -1,13 +1,14 @@
 //! Modules are checked for repeated step names and import aliases before any call is expanded.
-
-use super::service::{imports_for, validate_step_names};
+use super::service;
+use crate::cases::IMPORT;
 use crate::linking::errors::LinkingError;
-use crate::{Columns, Expression, Joining, QuerySource, Select, SourceReference};
-use crate::{ImportDeclaration, LetStep};
 use crate::{
-    QuerySourceId, QuerySpan, StepIdentified, StepName, WrittenLiteral, WrittenName,
-    WrittenRelation,
+    Check as _, CheckError, Columns, Expression, ImportDeclaration, Joining, LetStep, QuerySource,
+    QuerySourceId, QuerySpan, QueryView, Select, SourceReference, StepIdentified, StepName,
+    StepSpelling, WrittenLiteral, WrittenName, WrittenRelation, cases,
 };
+use instrumentation::recording::Recorder;
+use ryo_operators::SourceAlias;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy)]
@@ -26,13 +27,13 @@ type Failure = LinkingError;
 type Input = Scenario;
 
 fn fixture_span() -> QuerySpan {
-    crate::cases::span(3, 11)
+    cases::span(3, 11)
 }
 
 fn step(name: &str) -> LetStep {
     LetStep {
         name: StepName(
-            crate::StepSpelling::from(String::from(name)),
+            StepSpelling::from(String::from(name)),
             StepIdentified::Unassigned,
         ),
         expression: Expression::Select(Select {
@@ -41,7 +42,7 @@ fn step(name: &str) -> LetStep {
                 reference: SourceReference::Relation(WrittenRelation::from(String::from(
                     "function",
                 ))),
-                alias: ryo_operators::SourceAlias::Unwritten,
+                alias: SourceAlias::Unwritten,
                 span: fixture_span(),
             },
             join: Joining::Alone,
@@ -60,11 +61,13 @@ fn import(module: &str) -> ImportDeclaration {
 }
 
 fn subject(scenario: Input) -> Result<Value, Failure> {
-    let root = QuerySourceId::from(crate::QueryView::from("root"));
+    let root = QuerySourceId::from(QueryView::from("root"));
     match scenario {
-        Scenario::DistinctSteps => validate_step_names(&root, &[step("one"), step("two")]),
-        Scenario::RepeatedStep => validate_step_names(&root, &[step("one"), step("one")]),
-        Scenario::RepeatedAlias => imports_for(&root, &[import("one"), import("two")]).map(|_| ()),
+        Scenario::DistinctSteps => service::validate_step_names(&root, &[step("one"), step("two")]),
+        Scenario::RepeatedStep => service::validate_step_names(&root, &[step("one"), step("one")]),
+        Scenario::RepeatedAlias => {
+            service::imports_for(&root, &[import("one"), import("two")]).map(|_| ())
+        }
     }
 }
 
@@ -90,17 +93,16 @@ fn an_alias_written_twice_is_refused_at_the_second_import() {
 
 #[test]
 fn fragment_checks_skip_empty_catalogs_and_identify_the_duplicate_declaration() {
-    use crate::{
-        Check as _, CheckError,
-        cases::{IMPORT, catalog, checker, request},
-    };
-    let kit = instrumentation::recording::Recorder::default();
-    let check = checker(kit.clone());
+    let kit = Recorder::default();
+    let check = cases::checker(kit.clone());
     let _plain = check
-        .check(request(crate::cases::ROOT, &catalog(&[])))
+        .check(cases::request(cases::ROOT, &cases::catalog(&[])))
         .expect("empty catalog");
     let invalid = "output relation<file:file, file:file>; let hits=select file from \"function\"; return hits;";
-    let result = check.check(request(IMPORT, &catalog(&[("fragment", invalid)])));
+    let result = check.check(cases::request(
+        IMPORT,
+        &cases::catalog(&[("fragment", invalid)]),
+    ));
     let Err(CheckError::Located { origin, error }) = result else {
         panic!("expected duplicate column refusal")
     };

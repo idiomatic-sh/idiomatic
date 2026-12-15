@@ -1,15 +1,17 @@
 //! Replay both captured module catalogs and compare every original fragment signature.
-use super::check::matches_rows;
-use super::check::syntax;
-use super::ryo_ql_syntax::expected;
-use crate::fixtures::documents;
-use crate::fixtures::fixtures;
+use super::{check, ryo_ql_syntax};
+use crate::fixtures;
+use divan::Bencher;
 use instrumentation::Off;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_replay::{
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
+};
 use ryo_ryoql::parse::interface::ParseServicePort;
-use ryo_ryoql::{ParsedModules, QueryRequest, UnreadFragment, ryo_ql_syntax::service::modules};
-use ryo_ryoql::{RuleText, ryo_ql_syntax::service::root};
-use std::hint::black_box;
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax_service;
+use ryo_ryoql::{
+    ParsedModules, QueryRequest, QuerySourceId, RuleProgram, RuleText, UnreadFragment,
+};
+use std::hint;
 
 /// Module-admission workload over the original named catalogs.
 pub(crate) struct ParseReplay;
@@ -20,7 +22,7 @@ pub(crate) struct Catalogs<P> {
     /// Original queries in capture order.
     requests: Vec<QueryRequest>,
 }
-impl<P: ParseServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, P> for ParseReplay {
+impl<P: ParseServicePort + 'static> ReplayCase<RecordingKit, P> for ParseReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.parse.modules");
     type Prepared = Catalogs<P>;
     type Expected = Vec<String>;
@@ -35,16 +37,20 @@ impl<P: ParseServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, P> for 
         Ok(Preparation {
             prepared: Catalogs {
                 parser: kit,
-                requests: documents(capture)?,
+                requests: fixtures::documents(capture)?,
             },
-            expected: expected(capture, "FRAGMENT\t")?,
+            expected: ryo_ql_syntax::expected(capture, "FRAGMENT\t")?,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         state
             .requests
             .iter()
-            .map(|request| state.parser.modules(modules(&request.text)))
+            .map(|request| {
+                state
+                    .parser
+                    .modules(ryo_ql_syntax_service::modules(&request.text))
+            })
             .collect()
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -67,36 +73,44 @@ impl<P: ParseServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, P> for 
                 Err(error) => rows.push(error.to_string()),
             }
         }
-        matches_rows(checks, "all-imported-signatures", expected, &rows);
+        check::matches_rows(checks, "all-imported-signatures", expected, &rows);
     }
 }
 
 /// Measure the public parse modules operation per original input.
-pub(crate) fn parse_modules(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
-    let docs = fixtures()?;
-    let parser = ryo_ryoql::factory::new(syntax(), Off);
+pub(crate) fn parse_modules(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
+    let docs = fixtures::fixtures()?;
+    let parser = ryo_ryoql::factory::new(check::syntax(), Off);
     bencher.bench_local(|| {
         for doc in docs.iter().cycle().take(usize::from(size)) {
-            let _answer = black_box(parser.modules(black_box(modules(&doc.text))));
+            let _answer = hint::black_box(
+                parser.modules(hint::black_box(ryo_ql_syntax_service::modules(&doc.text))),
+            );
         }
     });
     Ok(())
 }
 
 /// Measure the public parse rules operation per original input.
-pub(crate) fn parse_rules(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
-    let docs = fixtures()?;
-    let parser = ryo_ryoql::factory::new(syntax(), Off);
+pub(crate) fn parse_rules(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
+    let docs = fixtures::fixtures()?;
+    let parser = ryo_ryoql::factory::new(check::syntax(), Off);
     let rules = docs
         .iter()
-        .map(|doc| RuleText::Written(<&str>::from(root(&doc.text)).to_owned().into()))
+        .map(|doc| {
+            RuleText::Written(
+                <&str>::from(ryo_ql_syntax_service::root(&doc.text))
+                    .to_owned()
+                    .into(),
+            )
+        })
         .collect::<Vec<_>>();
     let batch = rules
         .iter()
         .cycle()
         .take(usize::from(size))
         .collect::<Vec<_>>();
-    bencher.bench_local(|| black_box(parser.rules(black_box(&batch))));
+    bencher.bench_local(|| hint::black_box(parser.rules(hint::black_box(&batch))));
     Ok(())
 }
 
@@ -105,22 +119,19 @@ pub(crate) struct RulesInput<P> {
     /// Production batch admission.
     parser: P,
     /// Root source identities from the restored requests.
-    ids: [ryo_ryoql::QuerySourceId; 2],
+    ids: [QuerySourceId; 2],
     /// Owned texts backing the borrowed batch.
     rules: [RuleText; 2],
 }
 
 /// Time one batch parse and check both programs against their written declarations.
 pub(crate) struct RulesReplay;
-impl<P: ParseServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, P> for RulesReplay {
+impl<P: ParseServicePort + 'static> ReplayCase<RecordingKit, P> for RulesReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.parse.rules");
     type Prepared = RulesInput<P>;
     type Expected = (Vec<String>, Vec<String>);
     type Output<'a>
-        = (
-        &'a [ryo_ryoql::QuerySourceId; 2],
-        Vec<ryo_ryoql::RuleProgram>,
-    )
+        = (&'a [QuerySourceId; 2], Vec<RuleProgram>)
     where
         Self::Prepared: 'a;
     fn prepare(
@@ -128,7 +139,7 @@ impl<P: ParseServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, P> for 
         kit: P,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let pair: [QueryRequest; 2] =
-            documents(capture)?
+            fixtures::documents(capture)?
                 .try_into()
                 .map_err(|docs: Vec<QueryRequest>| {
                     ReplayError::new(format!("expected two rule texts, got {}", docs.len()))
@@ -136,16 +147,23 @@ impl<P: ParseServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, P> for 
         let ids = pair
             .each_ref()
             .map(|request| ryo_ryoql::ryo_ql_syntax::service::root_id(&request.text).clone());
-        let rules = pair
-            .each_ref()
-            .map(|request| RuleText::Written(<&str>::from(root(&request.text)).to_owned().into()));
+        let rules = pair.each_ref().map(|request| {
+            RuleText::Written(
+                <&str>::from(ryo_ql_syntax_service::root(&request.text))
+                    .to_owned()
+                    .into(),
+            )
+        });
         Ok(Preparation {
             prepared: RulesInput {
                 parser: kit,
                 ids,
                 rules,
             },
-            expected: (expected(capture, "ROOT\t")?, expected(capture, "STEP\t")?),
+            expected: (
+                ryo_ql_syntax::expected(capture, "ROOT\t")?,
+                ryo_ql_syntax::expected(capture, "STEP\t")?,
+            ),
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -163,15 +181,15 @@ impl<P: ParseServicePort + 'static> ReplayCase<ryo_replay::RecordingKit, P> for 
         }
         for (id, result) in ids.iter().zip(results) {
             match result {
-                ryo_ryoql::RuleProgram::Parsed(parsed) => {
-                    super::ryo_ql_syntax::record_root(id, parsed.as_ref(), &mut roots, &mut steps);
+                RuleProgram::Parsed(parsed) => {
+                    ryo_ql_syntax::record_root(id, parsed.as_ref(), &mut roots, &mut steps);
                 }
-                ryo_ryoql::RuleProgram::Unread(error) => {
+                RuleProgram::Unread(error) => {
                     roots.push(format!("{id}: {}", error.as_ref()));
                 }
             }
         }
-        matches_rows(checks, "parsed-roots", &expected.0, &roots);
-        matches_rows(checks, "step-names-and-source-offsets", &expected.1, &steps);
+        check::matches_rows(checks, "parsed-roots", &expected.0, &roots);
+        check::matches_rows(checks, "step-names-and-source-offsets", &expected.1, &steps);
     }
 }

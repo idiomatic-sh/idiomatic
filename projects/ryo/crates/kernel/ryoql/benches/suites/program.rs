@@ -1,29 +1,39 @@
 //! Original program phase observations reached through the public checker.
-use super::check::{Input, restore};
+use super::check;
+use super::check::Input;
+use super::ryo_ql_syntax::{ReadInput, ReadReplay};
 use instrumentation::Instruments;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
+use ryo_ryoql::{
+    CheckError, CheckedQuery, Expression, Joining, QuerySourceId, SourceReference, StepIdentified,
+    StepName, SyntaxError, WrittenProgram,
+};
 use std::marker::PhantomData;
+
 /// Replay the authenticated fragment identity boundaries expectation.
 pub(crate) struct ProgramReplay<I>(PhantomData<I>);
 impl<I: Instruments> ReplayCase<I> for ProgramReplay<I> {
     const OPERATION: OperationId = OperationId::new("ryoql.program");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
-    type Output<'a> = Vec<Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>>;
+    type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
     fn prepare(
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        restore(capture, kit, "program")
+        check::restore(capture, kit, "program")
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        super::check::checked(state)
+        check::checked(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        super::check::compare(
+        check::compare(
             expected,
             actual,
             checks,
@@ -45,19 +55,16 @@ impl<I: Instruments> ReplayCase<I> for ProgramReplay<I> {
 
 /// Check declaration order and every identity bound to a source, emit or observation.
 pub(crate) struct IdentityReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for IdentityReplay {
+impl ReplayCase<RecordingKit> for IdentityReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.identities");
-    type Prepared = super::ryo_ql_syntax::ReadInput<ryo_replay::ComponentKit>;
+    type Prepared = ReadInput<ComponentKit>;
     type Expected = Vec<String>;
-    type Output<'a> = (
-        &'a ryo_ryoql::QuerySourceId,
-        Result<ryo_ryoql::WrittenProgram, ryo_ryoql::SyntaxError>,
-    );
+    type Output<'a> = (&'a QuerySourceId, Result<WrittenProgram, SyntaxError>);
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = super::ryo_ql_syntax::ReadReplay::prepare(
+        let data = ReadReplay::prepare(
             capture,
             kit.at_point("ryo_ryoql::program::service::assign_root"),
         )?;
@@ -102,7 +109,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for IdentityReplay {
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        super::ryo_ql_syntax::ReadReplay::<ryo_replay::ComponentKit>::run(state)
+        ReadReplay::<ComponentKit>::run(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -112,26 +119,26 @@ impl ReplayCase<ryo_replay::RecordingKit> for IdentityReplay {
         if let Ok(program) = actual.1 {
             for step in &program.steps {
                 match step.name.1 {
-                    ryo_ryoql::StepIdentified::Assigned(id) => {
+                    StepIdentified::Assigned(id) => {
                         rows.push(format!("{}\t{}", u64::from(id), step.name.0));
                     }
-                    ryo_ryoql::StepIdentified::Unassigned => {
+                    StepIdentified::Unassigned => {
                         rows.push(String::from("missing identity"));
                     }
                 }
             }
-            if let ryo_ryoql::StepIdentified::Assigned(id) = program.emit.step.1 {
+            if let StepIdentified::Assigned(id) = program.emit.step.1 {
                 rows.push(format!("emit\t{}", u64::from(id)));
             }
             let root = actual.0;
             for step in &program.steps {
-                if let ryo_ryoql::Expression::Select(select) = &step.expression {
+                if let Expression::Select(select) = &step.expression {
                     let name = &step.name.0;
-                    if let ryo_ryoql::SourceReference::Step(source) = &select.from.reference {
+                    if let SourceReference::Step(source) = &select.from.reference {
                         rows.push(format!("{root}\t{name}\tfrom\t{}", binding(source)));
                     }
-                    if let ryo_ryoql::Joining::Joined(join) = &select.join
-                        && let ryo_ryoql::SourceReference::Step(source) = &join.source.reference
+                    if let Joining::Joined(join) = &select.join
+                        && let SourceReference::Step(source) = &join.source.reference
                     {
                         rows.push(format!("{root}\t{name}\tjoin\t{}", binding(source)));
                     }
@@ -144,14 +151,14 @@ impl ReplayCase<ryo_replay::RecordingKit> for IdentityReplay {
                 ));
             }
         }
-        super::check::matches_rows(checks, "step-identities", expected, &rows);
+        check::matches_rows(checks, "step-identities", expected, &rows);
     }
 }
 
 /// Preserve an unresolved reference as a mismatching row instead of dropping it.
-fn binding(step: &ryo_ryoql::StepName) -> String {
+fn binding(step: &StepName) -> String {
     match step.1 {
-        ryo_ryoql::StepIdentified::Assigned(id) => format!("{}\t{}", step.0, u64::from(id)),
-        ryo_ryoql::StepIdentified::Unassigned => format!("{}\tunassigned", step.0),
+        StepIdentified::Assigned(id) => format!("{}\t{}", step.0, u64::from(id)),
+        StepIdentified::Unassigned => format!("{}\tunassigned", step.0),
     }
 }

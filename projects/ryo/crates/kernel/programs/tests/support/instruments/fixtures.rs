@@ -1,55 +1,59 @@
 //! Minimal contract fixture exercising `LoadServicePort` and `BindService` measuring points.
-
 use crate::recorder::Recorder;
+use instrumentation::{Instruments, Off};
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     LogicalProgram, OperatorFault, PlanNodeId, Prepare, PreparedProgram, RuleOrdinal, StepNumber,
 };
-use ryo_plan::{
-    lower::errors::PlanError,
-    lower::interface::LowerServicePort,
-    lower::types::{
-        BindingNumber, BindingSlice, ContextObservation, EmitSubject, JudgedQuery, LowerRequest,
-        ObservationProducer, Plan, PlanEmit, PlannedRule, RuleEmit, RuleId, RuleRole, StepNodes,
-        UnplannedRule, WorkerRule, WrittenText,
-    },
-    partition::types::{RuleCut, RuleSlice},
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, ContextObservation, EmitSubject, JudgedQuery, LowerRequest,
+    ObservationProducer, Plan, PlanEmit, PlannedRule, RuleEmit, RuleId, RuleRole, StepNodes,
+    UnplannedRule, WorkerRule, WrittenText,
 };
+use ryo_plan::partition::types::{RuleCut, RuleSlice};
+use ryo_programs::bind::interface::BindServicePort;
+use ryo_programs::load::interface::LoadServicePort;
+use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
-
-use ryo_programs::symbols;
+use ryo_programs::selection::types::{BindParts, LoadParts, SnapshotParts};
 use ryo_programs::{
-    BindLanguage, BindRequest, LoadRequest, PackSource, RuleSource,
-    bind::interface::BindServicePort, load::interface::LoadServicePort,
+    BindLanguage, BindRequest, BoundPrograms, LoadRequest, LoadedRules, PackSource, Programs,
+    RuleSource,
 };
-use ryo_relations::{CatalogService, TermsService, description::types::KindVocabularies};
+use ryo_relations::description::types::KindVocabularies;
+use ryo_relations::{CatalogService, TermsService};
+use ryo_ryoql::parse::interface::ParseServicePort;
 use ryo_ryoql::{
-    CheckedQuery, ObservationName, QueryText, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService,
-    parse::interface::ParseServicePort,
+    CheckedQuery, ObservationName, ProgramIdentityService, ProgramLineService, ProgramTextService,
+    QuerySyntaxService, QueryText, QueryTokensService, RuleText, RyoQlSyntaxEnv,
+    RyoQlSyntaxService,
 };
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::table::{
-    schema::ColumnNumber,
-    types::{CellWord, Count},
-};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellWord, Count};
+use ryo_tree::trees::interface::TreesServicePort as _;
 use std::collections::{BTreeMap, HashMap};
 
 /// Syntax environment for the contract fixture's real parser.
 struct ContractSyntaxEnv;
 
 impl RyoQlSyntaxEnv for ContractSyntaxEnv {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
+            QueryTokensService<Self::Instruments>,
             Self::Instruments,
         >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Instruments = instrumentation::Off;
+    type Instruments = Off;
 }
 
 /// Minimal lowering double returning one planned rule (`ord0`) and one unplanned rule (`ord1`).
@@ -96,7 +100,7 @@ impl Prepare for ContractPrepare {
         &self,
         _program: &LogicalProgram<'_>,
         _kind_words: &[CellWord],
-        _symbols: &mut ryo_symbols::intern::types::Dictionary,
+        _symbols: &mut Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
         Ok(PreparedProgram::default())
     }
@@ -133,21 +137,18 @@ fn contract_plan(ord0: RuleOrdinal, ord1: RuleOrdinal) -> Plan {
 fn parser() -> impl ParseServicePort {
     ryo_ryoql::factory::new(
         RyoQlSyntaxService::<ContractSyntaxEnv>::new(
-            ryo_ryoql::ProgramTextService::new(
-                ryo_ryoql::ProgramLineService::new(
-                    ryo_ryoql::QuerySyntaxService::new(
-                        ryo_ryoql::QueryTokensService::new(instrumentation::Off),
-                        instrumentation::Off,
-                    ),
-                    ryo_ryoql::QueryTokensService::new(instrumentation::Off),
-                    instrumentation::Off,
+            ProgramTextService::new(
+                ProgramLineService::new(
+                    QuerySyntaxService::new(QueryTokensService::new(Off), Off),
+                    QueryTokensService::new(Off),
+                    Off,
                 ),
-                ryo_ryoql::ProgramIdentityService::new(instrumentation::Off),
-                instrumentation::Off,
+                ProgramIdentityService::new(Off),
+                Off,
             ),
-            instrumentation::Off,
+            Off,
         ),
-        instrumentation::Off,
+        Off,
     )
 }
 /// The same two ordinals drive loading and binding.
@@ -157,27 +158,27 @@ fn ordinals() -> [RuleOrdinal; 2] {
 /// Select the production loader after the fixtures have been assembled.
 pub(crate) fn loader<I>(kit: I) -> impl LoadServicePort
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     ryo_programs::factory::new(loader_parts(kit)).loader()
 }
 /// Provide selected collaborators separately to isolate assembly.
 pub(crate) fn loader_parts<I>(
     kit: I,
-) -> ryo_programs::selection::types::LoadParts<
+) -> LoadParts<
     impl ParseServicePort,
     impl LowerServicePort,
     impl Prepare + Send,
     TermsService,
     CatalogService,
-    impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    impl InternServicePort<Instruments = I>,
     I,
 >
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     let [ord0, ord1] = ordinals();
-    ryo_programs::selection::types::LoadParts {
+    LoadParts {
         parse: parser(),
         lower: ContractLower {
             plan: contract_plan(ord0, ord1),
@@ -190,9 +191,9 @@ where
     }
 }
 /// Install the selected lowerer and preparation policy.
-pub(crate) fn binder(kit: impl instrumentation::Instruments) -> impl BindServicePort {
+pub(crate) fn binder(kit: impl Instruments) -> impl BindServicePort {
     let [ord0, ord1] = ordinals();
-    ryo_programs::factory::new(ryo_programs::selection::types::BindParts {
+    ryo_programs::factory::new(BindParts {
         lower: ContractLower {
             plan: contract_plan(ord0, ord1),
         },
@@ -204,7 +205,7 @@ pub(crate) fn binder(kit: impl instrumentation::Instruments) -> impl BindService
     .binder()
 }
 /// Submit one planned rule and one authored refusal.
-pub(crate) fn load(service: &impl LoadServicePort) -> ryo_programs::LoadedRules {
+pub(crate) fn load(service: &impl LoadServicePort) -> LoadedRules {
     let [ord0, ord1] = ordinals();
     let catalog =
         ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new(std::iter::empty())
@@ -256,18 +257,15 @@ pub(crate) fn load(service: &impl LoadServicePort) -> ryo_programs::LoadedRules 
     })
 }
 /// Bind both rules to the same worker.
-pub(crate) fn bind(
-    binder: &impl BindServicePort,
-    programs: &ryo_programs::Programs,
-) -> ryo_programs::BoundPrograms {
+pub(crate) fn bind(binder: &impl BindServicePort, programs: &Programs) -> BoundPrograms {
     prepare_bind(binder, programs)()
 }
 
 /// Seed the worker dictionary before measuring ordinary bindings.
 pub(crate) fn prepare_bind<'a>(
     binder: &'a impl BindServicePort,
-    programs: &'a ryo_programs::Programs,
-) -> impl FnOnce() -> ryo_programs::BoundPrograms + 'a {
+    programs: &'a Programs,
+) -> impl FnOnce() -> BoundPrograms + 'a {
     let [ord0, ord1] = ordinals();
     let bind_rules = [
         WorkerRule {
@@ -283,7 +281,7 @@ pub(crate) fn prepare_bind<'a>(
             slice: BindingSlice::Ordinary,
         },
     ];
-    let mut dict = ryo_symbols::factory::new(instrumentation::Off).seeded(symbols(programs));
+    let mut dict = ryo_symbols::factory::new(Off).seeded(ryo_programs::symbols(programs));
     move || {
         binder.bind(
             programs,
@@ -303,16 +301,11 @@ pub(crate) fn run_contract_session(recorder: &Recorder) {
     let _bound = bind(&binder(recorder.clone()), &loaded.programs);
 }
 /// Assemble the real snapshot graph before measuring encoding.
-pub(crate) fn codec() -> impl ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort
-{
-    use instrumentation::Off;
-    use ryo_operators::worker::interface::WorkerServicePort as _;
-    use ryo_table::table::interface::TableServicePort as _;
-    use ryo_tree::trees::interface::TreesServicePort as _;
-    let tables = ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+pub(crate) fn codec() -> impl ProgramSnapshotServicePort {
+    let tables = ryo_table::factory::new(Off, IndexSpare::default());
     let trees = ryo_tree::factory::new(Off, tables.row_lookup());
     let plan_codec = ryo_operators::factory::new(Off, trees.lookup().clone()).snapshots();
-    ryo_programs::factory::new(ryo_programs::selection::types::SnapshotParts {
+    ryo_programs::factory::new(SnapshotParts {
         plan_codec,
         dictionaries: ryo_symbols::factory::new(Off),
         instruments: Off,
@@ -320,9 +313,9 @@ pub(crate) fn codec() -> impl ryo_programs::program_snapshot::interface::Program
     .snapshots()
 }
 /// A non-empty dictionary with a distinct reserved spelling.
-pub(crate) fn seeded() -> ryo_programs::Programs {
-    let dictionaries = ryo_symbols::factory::new(instrumentation::Off);
-    let mut words = dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+pub(crate) fn seeded() -> Programs {
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let mut words = dictionaries.layer(&FrozenDictionary::default());
     let _first = dictionaries.intern(&mut words, b"first".as_slice().into());
     let absent = dictionaries.reserve(&mut words, b"".as_slice().into());
     ryo_programs::programs(dictionaries.freeze(words), absent, Vec::new(), Vec::new())

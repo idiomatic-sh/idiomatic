@@ -1,11 +1,10 @@
 //! Per-rule step splitting and reachability counting.
-
-use crate::expansion::concepts::state::service::append_shared;
-use crate::expansion::service::{bases, calls, shape};
+use crate::expansion::concepts::state::service as state;
+use crate::expansion::service as expansion;
 use crate::expansion::types::{SharedSteps, Steps, StepsInner};
 use crate::lower::concepts::split::types::VisitState;
-use crate::lower::types::SplitRuleSteps;
-use crate::lower::types::{PlanEmit, RuleEmit};
+use crate::lower::types::{PlanEmit, RuleEmit, SplitRuleSteps};
+use hashbrown::{DefaultHashBuilder, HashTable};
 use instrumentation::Instruments;
 use ryo_operators::{RuleOrdinal, StepCount, StepNumber};
 use ryo_table::table::schema::Shape;
@@ -45,14 +44,14 @@ pub(crate) fn split_rule_steps(
             emit: RuleEmit::Unwritten,
         };
     };
-    let all_calls = calls(pack_steps);
+    let all_calls = expansion::calls(pack_steps);
     let all_inputs = &pack_steps.as_ref().inputs;
     let total = all_calls.len();
     let reached = reachable_steps(all_inputs, written.step);
     let mut shared = SharedSteps {
         steps: Vec::with_capacity(reached.len()),
-        numbers: hashbrown::HashTable::with_capacity(reached.len()),
-        hasher: hashbrown::DefaultHashBuilder::default(),
+        numbers: HashTable::with_capacity(reached.len()),
+        hasher: DefaultHashBuilder::default(),
     };
     let mut map = vec![StepNumber::from(0_usize); total];
     let mut shapes = Vec::with_capacity(reached.len());
@@ -63,7 +62,7 @@ pub(crate) fn split_rule_steps(
         let Some(call) = all_calls.get(old_idx) else {
             continue;
         };
-        let new_step = append_shared(&mut shared, call, |src| {
+        let new_step = state::append_shared(&mut shared, call, |src| {
             map.get(usize::from(src))
                 .copied()
                 .unwrap_or_else(|| StepNumber::from(0_usize))
@@ -73,8 +72,8 @@ pub(crate) fn split_rule_steps(
         }
         let new_idx = usize::from(new_step);
         if new_idx == shapes.len() {
-            shapes.push(shape(pack_steps, old).clone());
-            step_bases.push(bases(pack_steps, old).to_vec());
+            shapes.push(expansion::shape(pack_steps, old).clone());
+            step_bases.push(expansion::bases(pack_steps, old).to_vec());
             let remapped_ins = all_inputs.get(old_idx).map_or_else(Vec::new, |old_ins| {
                 old_ins
                     .iter()

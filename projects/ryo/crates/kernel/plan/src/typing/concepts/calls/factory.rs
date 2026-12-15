@@ -1,6 +1,6 @@
 //! Construct the component behind its contract.
-
 use super::interface::CallsServicePort;
+use super::service::CallsService;
 use crate::typing::concepts::graph::interface::GraphServicePort;
 use crate::typing::concepts::grouping::interface::GroupingServicePort;
 use crate::typing::concepts::patterns::interface::PatternsServicePort;
@@ -15,5 +15,5 @@ pub(crate) fn new(
     patterns: impl PatternsServicePort,
     reshape: impl ReshapeServicePort,
 ) -> impl CallsServicePort {
-    super::service::CallsService::new(instruments, graph, grouping, patterns, reshape)
+    CallsService::new(instruments, graph, grouping, patterns, reshape)
 }

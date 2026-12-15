@@ -1,20 +1,27 @@
 //! Replay for pack expansion step and relation counts.
-
-use crate::builder::{matches_rows, relation_rows, verify_scan};
-use crate::fixtures::PackInput;
-use crate::suites::kind_check::{CorpusInputs, expected_lines, load_inputs};
+use crate::builder;
+use crate::fixtures::{DecodingInput, PackInput};
+use crate::suites::kind_check;
+use crate::suites::kind_check::CorpusInputs;
 use instrumentation::{Instruments, Off};
-use ryo_operators::{OperatorCall, OperatorCatalogService, OperatorItems};
-use ryo_plan::expansion::{service::calls, types::ExpandedPack};
-use ryo_plan::{
-    lower::interface::LowerServicePort,
-    lower::types::{LowerRequest, Plan, PlanLoweringError, RelationSource, RuleEmit},
+use ryo_operators::operator_catalog::service as operator_catalog;
+use ryo_operators::{
+    Comparator, LiteralText, OperatorCall, OperatorCatalogService, OperatorItems, ParameterName,
+    PlanConstant, PlanExpression, RowCondition, SelectedColumns, SourceAlias,
 };
-use ryo_relations::{CatalogService, catalog::types::Relation};
+use ryo_plan::expansion::interface::{Expand as _, ExpandRequest};
+use ryo_plan::expansion::service as expansion;
+use ryo_plan::expansion::types::ExpandedPack;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::{LowerRequest, Plan, PlanLoweringError, RelationSource, RuleEmit};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError,
 };
+use ryo_ryoql::{Expression, RuleProgram};
+use ryo_table::table::schema::Shape;
 use std::marker::PhantomData;
 
 /// Replay case verifying expanded rule steps and relation declarations through [`LowerServicePort`].
@@ -44,11 +51,11 @@ where
         capture: &Capture,
         kit: L,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = load_inputs(capture)?;
+        let inputs = kind_check::load_inputs(capture)?;
         if capture.operation_count(<Self as ReplayCase<I, L>>::OPERATION)? != 1_u64 {
             return Err(ReplayError::new("expected one expansion load operation"));
         }
-        let expected = expected_lines(capture, "EXPANSION\t")?;
+        let expected = kind_check::expected_lines(capture, "EXPANSION\t")?;
         Ok(Preparation {
             prepared: ExpansionInput {
                 service: kit,
@@ -78,7 +85,7 @@ where
             actual.unplanned.len(),
             actual.relations.len(),
         )];
-        matches_rows(checks, "expansion-steps-and-relations", expected, &found);
+        builder::matches_rows(checks, "expansion-steps-and-relations", expected, &found);
     }
 }
 
@@ -98,7 +105,7 @@ pub(crate) struct PackExpected {
     rule_ids: Vec<String>,
 }
 
-impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for PackExpected {
+impl<Owner: ?Sized> Counterexample<Owner> for PackExpected {
     fn change(&mut self) -> Result<(), ReplayError> {
         crate::fixtures::change_heading(&mut self.headings)
     }
@@ -114,8 +121,8 @@ impl ReplayCase<RecordingKit> for ExpandPackReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = load_inputs(capture)?;
-        let headings = expected_lines(capture, "JUDGE\t")?
+        let inputs = kind_check::load_inputs(capture)?;
+        let headings = kind_check::expected_lines(capture, "JUDGE\t")?
             .into_iter()
             .map(|line| {
                 line.split('\t')
@@ -126,8 +133,8 @@ impl ReplayCase<RecordingKit> for ExpandPackReplay {
             .collect();
         Ok(Preparation {
             expected: PackExpected {
-                summary: expected_lines(capture, "SUMMARY\t")?,
-                relations: expected_lines(capture, "RELATION\t")?,
+                summary: kind_check::expected_lines(capture, "SUMMARY\t")?,
+                relations: kind_check::expected_lines(capture, "RELATION\t")?,
                 headings,
                 rule_ids: inputs.rule_ids.clone(),
             },
@@ -156,9 +163,9 @@ impl ReplayCase<RecordingKit> for ExpandPackReplay {
             actual.unplanned.len(),
             actual.relations.len()
         )];
-        matches_rows(checks, "expanded-roots", &expected.summary, &summary);
-        let relations = relation_rows(&actual.relations);
-        matches_rows(
+        builder::matches_rows(checks, "expanded-roots", &expected.summary, &summary);
+        let relations = builder::relation_rows(&actual.relations);
+        builder::matches_rows(
             checks,
             "expanded-declarations",
             &expected.relations,
@@ -177,7 +184,7 @@ impl ReplayCase<RecordingKit> for ExpandPackReplay {
                     return format!("missing emit for {id}");
                 };
                 let shape = ryo_plan::expansion::service::shape(&actual.steps, emit.step);
-                let names = ryo_table::table::schema::Shape::as_ref(shape)
+                let names = Shape::as_ref(shape)
                     .iter()
                     .map(|column| column.name.as_ref())
                     .collect::<Vec<_>>()
@@ -185,7 +192,7 @@ impl ReplayCase<RecordingKit> for ExpandPackReplay {
                 format!("JUDGE\t{id}\theadings={names}")
             })
             .collect::<Vec<_>>();
-        matches_rows(
+        builder::matches_rows(
             checks,
             "expanded-emit-columns",
             &expected.headings,
@@ -199,7 +206,6 @@ fn expand_pack<I>(state: &PackInput<I>) -> ExpandedPack
 where
     I: Instruments,
 {
-    use ryo_plan::expansion::interface::{Expand as _, ExpandRequest};
     state.expander.expand(ExpandRequest {
         pack: &state.inputs.pack,
         hosted: &[],
@@ -222,10 +228,7 @@ impl ReplayCase<RecordingKit> for PackOutputsReplay {
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         Ok(Preparation {
             prepared: PackInput {
-                inputs: crate::suites::kind_check::control_inputs(
-                    capture,
-                    "controls/direct.ryoql",
-                )?,
+                inputs: kind_check::control_inputs(capture, "controls/direct.ryoql")?,
                 expander: crate::fixtures::build_expansion(
                     CatalogService,
                     OperatorCatalogService::new(OperatorItems::all(), Off),
@@ -234,7 +237,7 @@ impl ReplayCase<RecordingKit> for PackOutputsReplay {
                     ),
                 ),
             },
-            expected: expected_lines(capture, "EMIT\t")?,
+            expected: kind_check::expected_lines(capture, "EMIT\t")?,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -262,7 +265,7 @@ impl ReplayCase<RecordingKit> for PackOutputsReplay {
                 u32::from(emit.subject_column)
             ));
         }
-        matches_rows(checks, "resolved-output", expected, &found);
+        builder::matches_rows(checks, "resolved-output", expected, &found);
     }
 }
 
@@ -278,13 +281,11 @@ impl ReplayCase<RecordingKit> for RuleScopesReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        use ryo_operators::{LiteralText, ParameterName, PlanConstant};
-        let mut inputs =
-            crate::suites::kind_check::control_inputs(capture, "controls/parameter.ryoql")?;
+        let mut inputs = kind_check::control_inputs(capture, "controls/parameter.ryoql")?;
         let [rule] = inputs.pack.rules.as_mut_slice() else {
             return Err(ReplayError::new("expected one parameterized root"));
         };
-        let kind = crate::suites::kind_check::text(capture, "controls/parameter.txt")?.trim();
+        let kind = kind_check::text(capture, "controls/parameter.txt")?.trim();
         let parameter = ParameterName::from("wanted".to_owned());
         let value = PlanConstant::Text(LiteralText::from(kind.to_owned()));
         drop(
@@ -305,7 +306,7 @@ impl ReplayCase<RecordingKit> for RuleScopesReplay {
                     ),
                 ),
             },
-            expected: expected_lines(capture, "DIRECT-INPUT\t")?,
+            expected: kind_check::expected_lines(capture, "DIRECT-INPUT\t")?,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -316,10 +317,10 @@ impl ReplayCase<RecordingKit> for RuleScopesReplay {
         Self::Prepared: 'a,
     {
         let steps = match (actual.rules.as_slice(), actual.unplanned.as_slice()) {
-            ([_], []) => calls(&actual.steps),
+            ([_], []) => expansion::calls(&actual.steps),
             _ => &[],
         };
-        verify_scan("bound-scan", "DIRECT-INPUT", expected, steps, checks);
+        builder::verify_scan("bound-scan", "DIRECT-INPUT", expected, steps, checks);
     }
 }
 
@@ -332,14 +333,14 @@ fn prepare_control(
 ) -> Result<Preparation<PackInput<ComponentKit>, Vec<String>>, ReplayError> {
     Ok(Preparation {
         prepared: PackInput {
-            inputs: crate::suites::kind_check::control_inputs(capture, path)?,
+            inputs: kind_check::control_inputs(capture, path)?,
             expander: crate::fixtures::build_expansion(
                 CatalogService,
                 OperatorCatalogService::new(OperatorItems::all(), Off),
                 kit,
             ),
         },
-        expected: expected_lines(capture, prefix)?,
+        expected: kind_check::expected_lines(capture, prefix)?,
     })
 }
 
@@ -376,7 +377,7 @@ impl ReplayCase<RecordingKit> for OperatorCallsReplay {
                 OperatorCall::Base(_),
                 OperatorCall::Select(_),
                 OperatorCall::Project(project),
-            ] = calls(&actual.steps)
+            ] = expansion::calls(&actual.steps)
         {
             let columns = project
                 .columns
@@ -390,7 +391,7 @@ impl ReplayCase<RecordingKit> for OperatorCallsReplay {
                 usize::from(emit.step)
             ));
         }
-        matches_rows(checks, "ordered-projection", expected, &found);
+        builder::matches_rows(checks, "ordered-projection", expected, &found);
     }
 }
 
@@ -456,9 +457,10 @@ impl ReplayCase<RecordingKit> for RelationInputsReplay {
             actual.unplanned.as_slice(),
             actual.relations.as_slice(),
         ) && let RelationSource::Catalog(Relation::SyntaxTree) = relation.source
-            && let [OperatorCall::Base(input), OperatorCall::Select(_)] = calls(&actual.steps)
+            && let [OperatorCall::Base(input), OperatorCall::Select(_)] =
+                expansion::calls(&actual.steps)
         {
-            let columns = ryo_table::table::schema::Shape::as_ref(&relation.shape)
+            let columns = Shape::as_ref(&relation.shape)
                 .iter()
                 .map(|column| format!("{}:{:?}", column.name.as_ref(), column.kind))
                 .collect::<Vec<_>>()
@@ -469,7 +471,7 @@ impl ReplayCase<RecordingKit> for RelationInputsReplay {
                 relation.name.as_ref()
             ));
         }
-        matches_rows(checks, "catalog-shape", expected, &found);
+        builder::matches_rows(checks, "catalog-shape", expected, &found);
     }
 }
 
@@ -500,10 +502,10 @@ impl ReplayCase<RecordingKit> for SelectConditionsReplay {
         Self::Prepared: 'a,
     {
         let steps = match (actual.rules.as_slice(), actual.unplanned.as_slice()) {
-            ([_], []) => calls(&actual.steps),
+            ([_], []) => expansion::calls(&actual.steps),
             _ => &[],
         };
-        verify_scan("written-filter", "DIRECT-INPUT", expected, steps, checks);
+        builder::verify_scan("written-filter", "DIRECT-INPUT", expected, steps, checks);
     }
 }
 
@@ -533,17 +535,13 @@ impl ReplayCase<RecordingKit> for JoinSelectsReplay {
     where
         Self::Prepared: 'a,
     {
-        use ryo_operators::operator_catalog::service::items;
-        use ryo_operators::{
-            Comparator, PlanExpression, RowCondition, SelectedColumns, SourceAlias,
-        };
         let mut found = Vec::new();
         if let ([_], []) = (actual.rules.as_slice(), actual.unplanned.as_slice())
             && let [
                 OperatorCall::Base(_),
                 OperatorCall::Base(_),
                 OperatorCall::Select(join),
-            ] = calls(&actual.steps)
+            ] = expansion::calls(&actual.steps)
             && let [left, right] = join.sources.as_slice()
             && let (SourceAlias::Written(lhs), SourceAlias::Written(rhs)) =
                 (&left.alias, &right.alias)
@@ -556,7 +554,7 @@ impl ReplayCase<RecordingKit> for JoinSelectsReplay {
             && second.alias == right.alias
             && let SelectedColumns::Items(outputs) = &join.columns
         {
-            let projected = items(outputs)
+            let projected = operator_catalog::items(outputs)
                 .iter()
                 .map(|item| {
                     if let PlanExpression::Column(column) = &item.value
@@ -584,7 +582,7 @@ impl ReplayCase<RecordingKit> for JoinSelectsReplay {
                 second.column.as_ref()
             ));
         }
-        matches_rows(checks, "join-sides", expected, &found);
+        builder::matches_rows(checks, "join-sides", expected, &found);
     }
 }
 
@@ -622,7 +620,7 @@ impl ReplayCase<RecordingKit> for TextCallsReplay {
                 OperatorCall::Base(_),
                 OperatorCall::Select(_),
                 OperatorCall::SpanBounds(bounds),
-            ] = calls(&actual.steps)
+            ] = expansion::calls(&actual.steps)
         {
             found.push(format!(
                 "BOUNDS\tfrom={}\tspan={}\tstart={}\tend={}",
@@ -632,7 +630,7 @@ impl ReplayCase<RecordingKit> for TextCallsReplay {
                 bounds.end_output.as_ref()
             ));
         }
-        matches_rows(checks, "span-outputs", expected, &found);
+        builder::matches_rows(checks, "span-outputs", expected, &found);
     }
 }
 
@@ -664,7 +662,7 @@ impl ReplayCase<RecordingKit> for ConstantRowsReplay {
     {
         let mut found = Vec::new();
         if let ([_], []) = (actual.rules.as_slice(), actual.unplanned.as_slice())
-            && let [OperatorCall::Rows(rows)] = calls(&actual.steps)
+            && let [OperatorCall::Rows(rows)] = expansion::calls(&actual.steps)
         {
             let args = ryo_operators::operator_catalog::service::arguments(rows);
             let columns = args
@@ -683,7 +681,7 @@ impl ReplayCase<RecordingKit> for ConstantRowsReplay {
                 found.push(format!("CONSTANT-ROW\tcolumns={columns}\tcells={cells}"));
             }
         }
-        matches_rows(checks, "ordered-cells", expected, &found);
+        builder::matches_rows(checks, "ordered-cells", expected, &found);
     }
 }
 
@@ -701,7 +699,7 @@ impl ReplayCase<RecordingKit> for FragmentScopesReplay {
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         Ok(Preparation {
             prepared: PackInput {
-                inputs: crate::suites::kind_check::fragment_inputs(capture)?,
+                inputs: kind_check::fragment_inputs(capture)?,
                 expander: crate::fixtures::build_expansion(
                     CatalogService,
                     OperatorCatalogService::new(OperatorItems::all(), Off),
@@ -710,7 +708,7 @@ impl ReplayCase<RecordingKit> for FragmentScopesReplay {
                     ),
                 ),
             },
-            expected: expected_lines(capture, "DIRECT-INPUT\t")?,
+            expected: kind_check::expected_lines(capture, "DIRECT-INPUT\t")?,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -721,10 +719,10 @@ impl ReplayCase<RecordingKit> for FragmentScopesReplay {
         Self::Prepared: 'a,
     {
         let steps = match (actual.rules.as_slice(), actual.unplanned.as_slice()) {
-            ([_], []) => calls(&actual.steps),
+            ([_], []) => expansion::calls(&actual.steps),
             _ => &[],
         };
-        verify_scan("fragment-scan", "DIRECT-INPUT", expected, steps, checks);
+        builder::verify_scan("fragment-scan", "DIRECT-INPUT", expected, steps, checks);
     }
 }
 
@@ -733,7 +731,7 @@ pub(crate) struct DecodingReplay;
 
 impl ReplayCase<RecordingKit> for DecodingReplay {
     const OPERATION: OperationId = OperationId::new("plan.expansion.decode-arguments");
-    type Prepared = crate::fixtures::DecodingInput;
+    type Prepared = DecodingInput;
     type Expected = Vec<String>;
     type Output<'a> = Result<Vec<String>, PlanLoweringError>;
 
@@ -741,10 +739,7 @@ impl ReplayCase<RecordingKit> for DecodingReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        use crate::fixtures::DecodingInput;
-        use crate::suites::kind_check::{control_programs, text};
-        use ryo_ryoql::{Expression, RuleProgram};
-        let programs = control_programs(capture, &["controls/repeated.ryoql"])?;
+        let programs = kind_check::control_programs(capture, &["controls/repeated.ryoql"])?;
         let [RuleProgram::Parsed(root)] = programs.as_slice() else {
             return Err(ReplayError::new("missing parsed projection"));
         };
@@ -755,10 +750,12 @@ impl ReplayCase<RecordingKit> for DecodingReplay {
         Ok(Preparation {
             prepared: DecodingInput::new(
                 call.arguments.clone(),
-                text(capture, "controls/parameter.txt")?.trim().to_owned(),
+                kind_check::text(capture, "controls/parameter.txt")?
+                    .trim()
+                    .to_owned(),
                 kit,
             ),
-            expected: expected_lines(capture, "DECODE\t")?,
+            expected: kind_check::expected_lines(capture, "DECODE\t")?,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -776,7 +773,7 @@ impl ReplayCase<RecordingKit> for DecodingReplay {
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => matches_rows(checks, "decoded-arguments", expected, &rows),
+            Ok(rows) => builder::matches_rows(checks, "decoded-arguments", expected, &rows),
             Err(error) => checks.check(
                 "decoded-arguments",
                 Err(ReplayError::new(format!("argument refusal: {error:?}"))),

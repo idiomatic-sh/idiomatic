@@ -1,5 +1,4 @@
 //! Typing for regex-backed source occurrence (`source-matches`) and text replacement (`replace`) calls.
-
 use super::interface::PatternsServicePort;
 use crate::expansion::constants::{
     ARG_BASE_LINE, ARG_CAPTURE, ARG_CAPTURE_LINE_OUTPUT, ARG_CAPTURE_OUTPUT,
@@ -7,20 +6,18 @@ use crate::expansion::constants::{
     ARG_REPLACEMENT, ARG_SPAN, ARG_TEXT,
 };
 use crate::lower::types::WrittenText;
-use crate::typing::concepts::checks::service::{
-    arg_word, check_unique_args, ensure_new_column, find_arg, find_column, has_call_arg, open_col,
-};
-use crate::typing::concepts::resolve::service::call_input;
+use crate::typing::concepts::checks::service as checks;
+use crate::typing::concepts::resolve::service as resolve;
 use crate::typing::errors::TypingError;
 use crate::typing::types::{
-    ArgPresence, ArgWord, CaptureGroup, CapturePresence, ColumnKey, NativeEdges, SlotName,
+    ArgPresence::Present, ArgWord, CaptureGroup, CapturePresence, ColumnKey, NativeEdges, SlotName,
     TypedStep, TypingState, UniqueArgError,
 };
 use instrumentation::Instruments;
 use regex_syntax::hir::{Hir, HirKind};
 use ryo_operators::StepScope;
 use ryo_relations::description::types::ColumnDescription;
-use ryo_ryoql::ryo_ql_syntax::service::written_literal_text;
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{ArgumentValue, Call, StepName};
 use ryo_table::table::types::CellKind;
 
@@ -62,16 +59,16 @@ impl<I: Instruments> PatternsServicePort for PatternTypingService<'_, I> {
     ) -> Result<TypedStep, TypingError> {
         let point = concat!(module_path!(), stringify!(::type_replace)).into();
         self.instruments.measure(point, || {
-            let mut from = call_input(state, call, SlotName(ARG_FROM))?;
-            let text_name = arg_word(call, SlotName(ARG_TEXT))?;
-            let text = find_column(&from.fields, ColumnKey(&text_name.0), call.span)?;
+            let mut from = resolve::call_input(state, call, SlotName(ARG_FROM))?;
+            let text_name = checks::arg_word(call, SlotName(ARG_TEXT))?;
+            let text = checks::find_column(&from.fields, ColumnKey(&text_name.0), call.span)?;
             if !matches!(text.kind, CellKind::Symbol | CellKind::File) {
                 return Err(TypingError::KindMismatch { span: call.span });
             }
-            let pattern = arg_word(call, SlotName(ARG_PATTERN))?;
-            let _replacement = arg_word(call, SlotName(ARG_REPLACEMENT))?;
-            let output = arg_word(call, SlotName(ARG_OUTPUT))?;
-            ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
+            let pattern = checks::arg_word(call, SlotName(ARG_PATTERN))?;
+            let _replacement = checks::arg_word(call, SlotName(ARG_REPLACEMENT))?;
+            let output = checks::arg_word(call, SlotName(ARG_OUTPUT))?;
+            checks::ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
             drop(
                 regex_automata::util::syntax::parse(&pattern.0).map_err(|err| {
                     TypingError::InvalidRegex {
@@ -80,7 +77,7 @@ impl<I: Instruments> PatternsServicePort for PatternTypingService<'_, I> {
                     }
                 })?,
             );
-            from.fields.push(open_col(output, CellKind::Symbol));
+            from.fields.push(checks::open_col(output, CellKind::Symbol));
             Ok(TypedStep {
                 name: Some(name.clone()),
                 fields: from.fields,
@@ -97,7 +94,7 @@ impl<I: Instruments> PatternsServicePort for PatternTypingService<'_, I> {
         name: &StepName,
         call: &Call,
     ) -> Result<TypedStep, TypingError> {
-        check_unique_args(
+        checks::check_unique_args(
             call,
             &[
                 SlotName(ARG_FROM),
@@ -114,38 +111,36 @@ impl<I: Instruments> PatternsServicePort for PatternTypingService<'_, I> {
             ],
             UniqueArgError::SourceMatches,
         )?;
-        let mut from = call_input(state, call, SlotName(ARG_FROM))?;
+        let mut from = resolve::call_input(state, call, SlotName(ARG_FROM))?;
         if from.scope != StepScope::PerFile {
             return Err(TypingError::CrossFileSourceMatches { span: call.span });
         }
-        let span_name = arg_word(call, SlotName(ARG_SPAN))?;
-        let span_col = find_column(&from.fields, ColumnKey(&span_name.0), call.span)?;
+        let span_name = checks::arg_word(call, SlotName(ARG_SPAN))?;
+        let span_col = checks::find_column(&from.fields, ColumnKey(&span_name.0), call.span)?;
         if span_col.kind != CellKind::Span {
             return Err(TypingError::KindMismatch { span: call.span });
         }
-        let pattern = arg_word(call, SlotName(ARG_PATTERN))?;
-        let output = arg_word(call, SlotName(ARG_OUTPUT))?;
-        let has_base_line = has_call_arg(call, SlotName(ARG_BASE_LINE)) == ArgPresence::Present;
-        let has_line_output = has_call_arg(call, SlotName(ARG_LINE_OUTPUT)) == ArgPresence::Present;
+        let pattern = checks::arg_word(call, SlotName(ARG_PATTERN))?;
+        let output = checks::arg_word(call, SlotName(ARG_OUTPUT))?;
+        let has_base_line = checks::has_call_arg(call, SlotName(ARG_BASE_LINE)) == Present;
+        let has_line_output = checks::has_call_arg(call, SlotName(ARG_LINE_OUTPUT)) == Present;
         if has_base_line != has_line_output {
             return Err(TypingError::SourceMatchesLinePair { span: call.span });
         }
         if has_base_line {
-            let base_name = arg_word(call, SlotName(ARG_BASE_LINE))?;
-            let base_line = find_column(&from.fields, ColumnKey(&base_name.0), call.span)?;
+            let base_name = checks::arg_word(call, SlotName(ARG_BASE_LINE))?;
+            let base_line = checks::find_column(&from.fields, ColumnKey(&base_name.0), call.span)?;
             if base_line.kind != CellKind::Number {
                 return Err(TypingError::KindMismatch { span: call.span });
             }
         }
         let line_output = has_line_output
-            .then(|| arg_word(call, SlotName(ARG_LINE_OUTPUT)))
+            .then(|| checks::arg_word(call, SlotName(ARG_LINE_OUTPUT)))
             .transpose()?;
-        let has_cap = has_call_arg(call, SlotName(ARG_CAPTURE)) == ArgPresence::Present;
-        let has_cap_out = has_call_arg(call, SlotName(ARG_CAPTURE_OUTPUT)) == ArgPresence::Present;
-        let has_cap_text =
-            has_call_arg(call, SlotName(ARG_CAPTURE_TEXT_OUTPUT)) == ArgPresence::Present;
-        let has_cap_line =
-            has_call_arg(call, SlotName(ARG_CAPTURE_LINE_OUTPUT)) == ArgPresence::Present;
+        let has_cap = checks::has_call_arg(call, SlotName(ARG_CAPTURE)) == Present;
+        let has_cap_out = checks::has_call_arg(call, SlotName(ARG_CAPTURE_OUTPUT)) == Present;
+        let has_cap_text = checks::has_call_arg(call, SlotName(ARG_CAPTURE_TEXT_OUTPUT)) == Present;
+        let has_cap_line = checks::has_call_arg(call, SlotName(ARG_CAPTURE_LINE_OUTPUT)) == Present;
         if has_cap != has_cap_out
             || (has_cap_text || has_cap_line) && !has_cap
             || has_cap_line && !has_base_line
@@ -153,16 +148,16 @@ impl<I: Instruments> PatternsServicePort for PatternTypingService<'_, I> {
             return Err(TypingError::SourceMatchesCapturePair { span: call.span });
         }
         let cap_name = has_cap
-            .then(|| arg_word(call, SlotName(ARG_CAPTURE)))
+            .then(|| checks::arg_word(call, SlotName(ARG_CAPTURE)))
             .transpose()?;
         let cap_span = has_cap_out
-            .then(|| arg_word(call, SlotName(ARG_CAPTURE_OUTPUT)))
+            .then(|| checks::arg_word(call, SlotName(ARG_CAPTURE_OUTPUT)))
             .transpose()?;
         let cap_text = has_cap_text
-            .then(|| arg_word(call, SlotName(ARG_CAPTURE_TEXT_OUTPUT)))
+            .then(|| checks::arg_word(call, SlotName(ARG_CAPTURE_TEXT_OUTPUT)))
             .transpose()?;
         let cap_line = has_cap_line
-            .then(|| arg_word(call, SlotName(ARG_CAPTURE_LINE_OUTPUT)))
+            .then(|| checks::arg_word(call, SlotName(ARG_CAPTURE_LINE_OUTPUT)))
             .transpose()?;
         let parsed = regex_automata::util::syntax::parse(&pattern.0).map_err(|err| {
             TypingError::InvalidRegex {
@@ -215,7 +210,7 @@ fn append_source_matches_outputs(
     .into_iter()
     .flatten()
     {
-        ensure_new_column(fields, ColumnKey(out_name), call.span)?;
+        checks::ensure_new_column(fields, ColumnKey(out_name), call.span)?;
         if added_names.contains(&out_name) {
             return Err(TypingError::DuplicateOutput {
                 name: WrittenText::from(out_name.to_owned()),
@@ -224,26 +219,29 @@ fn append_source_matches_outputs(
         }
         added_names.push(out_name);
     }
-    fields.push(open_col(outputs.output, CellKind::Span));
+    fields.push(checks::open_col(outputs.output, CellKind::Span));
     if let Some(col) = outputs.line_output {
-        fields.push(open_col(col, CellKind::Number));
+        fields.push(checks::open_col(col, CellKind::Number));
     }
     if let Some(col) = outputs.cap_span {
-        fields.push(open_col(col, CellKind::Span));
+        fields.push(checks::open_col(col, CellKind::Span));
     }
     if let Some(col) = outputs.cap_text {
-        fields.push(open_col(col, CellKind::Symbol));
+        fields.push(checks::open_col(col, CellKind::Symbol));
     }
     if let Some(col) = outputs.cap_line {
-        fields.push(open_col(col, CellKind::Number));
+        fields.push(checks::open_col(col, CellKind::Number));
     }
-    if let Ok(arg) = find_arg(call, SlotName(ARG_CAPTURE_TEXTS))
+    if let Ok(arg) = checks::find_arg(call, SlotName(ARG_CAPTURE_TEXTS))
         && let ArgumentValue::Map(entries) = &arg.value
     {
         for entry in entries {
             if let ArgumentValue::Text(col) = &entry.value {
-                let col_text: &str = written_literal_text(col).into();
-                fields.push(open_col(ArgWord(col_text.to_owned()), CellKind::Symbol));
+                let col_text: &str = ryo_ql_syntax::written_literal_text(col).into();
+                fields.push(checks::open_col(
+                    ArgWord(col_text.to_owned()),
+                    CellKind::Symbol,
+                ));
             }
         }
     }

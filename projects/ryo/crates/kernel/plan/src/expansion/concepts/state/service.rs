@@ -1,5 +1,4 @@
 //! Scope helpers, view extractors, and hash-consed step appending for pack expansion.
-
 use crate::expansion::concepts::state::types::{
     ArgKeyRef, FragmentAlias, ModuleRef, OperatorSpelling, PackExpander, ProgramScope,
     RelationKeyRef, ShapeSlot, StepBinding,
@@ -7,33 +6,32 @@ use crate::expansion::concepts::state::types::{
 use crate::expansion::types::{ExpandedFailure, InternedStep, SharedSteps, StepHash};
 use crate::lower::types::{PackRule, PlanLoweringError, WrittenText};
 use crate::partition::types::BaseUse;
+use hashbrown::{DefaultHashBuilder, HashMap};
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCall, ParameterName, StepInputs, StepNumber};
-use ryo_ryoql::ryo_ql_syntax::service::{
-    written_literal_text, written_name_text, written_parameter_text,
-};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{ImportDeclaration, QueryView, WrittenProgram};
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_tree::tree_read::types::Presence;
-use std::hash::{BuildHasher as _, Hash as _};
+use std::hash::{BuildHasher as _, Hash as _, Hasher};
 
 /// Hash one [`OperatorCall`] with `hasher`.
-pub(crate) fn hash_call(hasher: &hashbrown::DefaultHashBuilder, call: &OperatorCall) -> StepHash {
+pub(crate) fn hash_call(hasher: &DefaultHashBuilder, call: &OperatorCall) -> StepHash {
     let mut state = hasher.build_hasher();
     call.hash(&mut state);
-    StepHash(std::hash::Hasher::finish(&state))
+    StepHash(Hasher::finish(&state))
 }
 
 /// Build an import alias -> module id map from a document's imports.
 pub(crate) fn collect_imports(
     imports: &[ImportDeclaration],
-) -> hashbrown::HashMap<FragmentAlias<'_>, ModuleRef<'_>> {
+) -> HashMap<FragmentAlias<'_>, ModuleRef<'_>> {
     imports
         .iter()
         .map(|import| {
             (
-                FragmentAlias(written_name_text(&import.alias).into()),
-                ModuleRef(written_literal_text(&import.module).into()),
+                FragmentAlias(ryo_ql_syntax::written_name_text(&import.alias).into()),
+                ModuleRef(ryo_ql_syntax::written_literal_text(&import.module).into()),
             )
         })
         .collect()
@@ -293,12 +291,12 @@ impl<I: Instruments> RuleScopes<I> {
         self.instruments.measure(point, || {
             let mut scope = ProgramScope {
                 imports: collect_imports(&program.imports),
-                steps: hashbrown::HashMap::new(),
-                parameters: hashbrown::HashMap::new(),
+                steps: HashMap::new(),
+                parameters: HashMap::new(),
             };
             let given_params = rule.context.parameters.get(&rule.rule);
             for decl in &program.parameters {
-                let param = parameter_name(written_parameter_text(&decl.parameter));
+                let param = parameter_name(ryo_ql_syntax::written_parameter_text(&decl.parameter));
                 let value = given_params
                     .and_then(|map| map.get(&param))
                     .ok_or_else(|| {

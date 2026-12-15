@@ -1,35 +1,35 @@
 //! Unit tests for relation resolution, base steps, and context tables during expansion.
-
-use crate::expansion::concepts::relations::service::producer_select;
+use crate::cases::{TestEventLog, count_enters, count_leaves};
+use crate::expansion::concepts::relations::service as relations;
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
-use crate::lower::types::RelationSource;
-use crate::lower_fixture::single_pack;
+use crate::expansion::types::ExpandedFailure;
+use crate::lower::types::{PlanLoweringError, RelationSource};
+use crate::lower_fixture;
 use instrumentation::Off;
-use ryo_operators::{OperatorCall, OperatorCatalogService, StepNumber};
+use ryo_operators::{OperatorCall, OperatorCatalogService, OperatorItems, StepNumber};
 use ryo_relations::CatalogService;
 use ryo_table::table::types::ColumnName;
 
 #[test]
 fn relation_resolution_records_catalog_base_steps() {
-    let projected = producer_select(
+    let projected = relations::producer_select(
         StepNumber::from(0_usize),
         &[ColumnName::from(String::from("file"))],
     );
     assert!(matches!(projected, OperatorCall::Select(_)));
 
-    let pack = single_pack(
+    let pack = lower_fixture::single_pack(
         "r0",
         "let c = select id, file, span from \"comment\";\nemit c subject \"file\" key(\"span\");",
     );
-    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded =
-        crate::lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-            pack: &pack,
-            hosted: &[],
-            declared: &[],
-            bound_observations: &[],
-        });
+    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
     assert!(expanded.unplanned.is_empty());
     assert_eq!(expanded.relations.len(), 1);
     assert!(matches!(
@@ -45,17 +45,14 @@ fn relation_resolution_records_catalog_base_steps() {
 
 #[test]
 fn missing_relation_closes_resolution_without_interning_an_input() {
-    use crate::cases::{TestEventLog, count_enters, count_leaves};
-    use crate::expansion::types::ExpandedFailure;
-    use crate::lower::types::PlanLoweringError;
-    let pack = single_pack(
+    let pack = lower_fixture::single_pack(
         "r0",
         "let hits = select id, file, span from \"missing-relation\"; emit hits subject file key(span);",
     );
     let log = TestEventLog::default();
-    let owner = crate::lower_fixture::expansion(
+    let owner = lower_fixture::expansion(
         CatalogService,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        OperatorCatalogService::new(OperatorItems::all(), Off),
         log.clone(),
     );
     let point = "ryo_plan::expansion::concepts::relations::service::resolve_relation";

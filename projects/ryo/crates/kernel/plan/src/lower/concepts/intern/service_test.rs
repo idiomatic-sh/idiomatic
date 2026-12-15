@@ -1,18 +1,18 @@
 //! Unit tests for load-wide literal interning, placeholders, and relation remapping.
-
 use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::types::ExpandedFailure;
-use crate::lower::concepts::intern::service::{
-    StepInterner, failure_to_plan_error, placeholder_value,
-};
+use crate::lower::concepts::intern::service as intern;
+use crate::lower::concepts::intern::service::{StepInterner, placeholder_value};
 use crate::lower::errors::PlanError;
-use crate::lower::types::SharedPlanData;
-use crate::lower::types::{PlanLoweringError, WrittenText};
+use crate::lower::interface::SelectNormalizationServicePort;
+use crate::lower::types::{PlanLoweringError, SharedPlanData, WrittenText};
 use ryo_operators::{
-    CaptureArguments, CaptureSeparator, OperatorCall, PlanConstant, PlanNumber, StepNumber,
-    WholeNumber,
+    AliasName, CaptureArguments, CaptureSeparator, CountMark, OperatorCall, PlanConstant,
+    PlanNumber, ProbeMark, RowCondition, SelectArguments, SelectSource, SelectedColumns,
+    SourceAlias, StepNumber, WholeNumber,
 };
 use ryo_ryoql::ParameterType;
+use ryo_table::table::schema::Shape;
 use ryo_table::table::types::ColumnName;
 
 #[test]
@@ -43,7 +43,8 @@ fn intern_steps_fills_default_capture_separator_and_placeholders() {
         placeholder_value(ParameterType::Number),
         PlanConstant::Number(PlanNumber::Whole(WholeNumber::from(0_i64)))
     );
-    let err = failure_to_plan_error(&ExpandedFailure::Lowering(PlanLoweringError::UnnamedColumn));
+    let err =
+        intern::failure_to_plan_error(&ExpandedFailure::Lowering(PlanLoweringError::UnnamedColumn));
     assert!(matches!(
         err,
         PlanError::Unplanned(PlanLoweringError::UnnamedColumn)
@@ -53,22 +54,11 @@ fn intern_steps_fills_default_capture_separator_and_placeholders() {
 
 #[test]
 fn interning_uses_the_injected_normalizer_and_its_recorder() {
-    use crate::lower::interface::SelectNormalizationServicePort;
-    use ryo_operators::{
-        CountMark, ProbeMark, RowCondition, SelectArguments, SelectSource, SelectedColumns,
-        SourceAlias,
-    };
-
     struct MarkSelect;
     impl SelectNormalizationServicePort for MarkSelect {
-        fn normalize_select(
-            &self,
-            select: &mut SelectArguments,
-            shapes: &[ryo_table::table::schema::Shape],
-        ) {
+        fn normalize_select(&self, select: &mut SelectArguments, shapes: &[Shape]) {
             assert_eq!(shapes, []);
-            select.sources[0].alias =
-                SourceAlias::Written(ryo_operators::AliasName::from("marked".to_owned()));
+            select.sources[0].alias = SourceAlias::Written(AliasName::from("marked".to_owned()));
         }
     }
 
@@ -98,7 +88,7 @@ fn interning_uses_the_injected_normalizer_and_its_recorder() {
     };
     assert_eq!(
         executable.sources[0].alias,
-        SourceAlias::Written(ryo_operators::AliasName::from("$0".to_owned()))
+        SourceAlias::Written(AliasName::from("$0".to_owned()))
     );
     calls[0] = call;
     StepInterner::new(&log, MarkSelect).intern_steps(&mut shared, &mut calls, &[]);
@@ -107,7 +97,7 @@ fn interning_uses_the_injected_normalizer_and_its_recorder() {
     };
     assert_eq!(
         marked.sources[0].alias,
-        SourceAlias::Written(ryo_operators::AliasName::from("marked".to_owned()))
+        SourceAlias::Written(AliasName::from("marked".to_owned()))
     );
     assert_eq!(count_enters(&normalizer_log.events(), point), 1);
 }

@@ -1,8 +1,7 @@
 //! Contract test verifying every `ProgramsPoint`, paired exit, count, and typed outcome.
-
-use crate::fixtures::run_contract_session;
+use crate::fixtures;
 use crate::recorder::{Event, Recorder};
-use instrumentation::{MeasurementCount, PointName, count_literal, outcome_literal};
+use instrumentation::{MeasurementCount, PointName, count_literal};
 use ryo_programs::load::types::ProgramsPoint;
 
 /// Assert every `ProgramsPoint` enter/leave count, load measurement count, and typed outcome.
@@ -50,8 +49,8 @@ fn assert_contract_events(events: &[Event]) {
         )),
         "Load point reports rows_in=2, rows_out=1"
     );
-    let accepted = outcome_literal(b"accepted");
-    let refused = outcome_literal(b"refused");
+    let accepted = instrumentation::outcome_literal(b"accepted");
+    let refused = instrumentation::outcome_literal(b"refused");
     let count_outcome = |point: ProgramsPoint, outcome| {
         let target: PointName = point.into();
         events
@@ -84,14 +83,14 @@ fn assert_contract_events(events: &[Event]) {
 #[test]
 fn programs_enters_every_point() {
     let recorder = Recorder::default();
-    run_contract_session(&recorder);
+    fixtures::run_contract_session(&recorder);
     assert_contract_events(&recorder.snapshot());
 }
 
 #[test]
 fn assembly_finishes_before_each_operation_uses_the_same_recorder() {
     let recorder = Recorder::default();
-    run_contract_session(&recorder);
+    fixtures::run_contract_session(&recorder);
     let events = recorder.snapshot();
     for (selection, operation) in [
         (

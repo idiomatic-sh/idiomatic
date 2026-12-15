@@ -1,27 +1,30 @@
 //! Local collaborator fixtures for `ryo_plan` instrumentation contract tests.
-
 use crate::recorder::EventLog;
 use instrumentation::{Instruments, Off};
-use ryo_operators::{CompareService, OperatorCatalogService, RuleOrdinal, StepNumber};
+use ryo_operators::{
+    CompareService, FunctionItems, OperatorCatalogService, OperatorItems, RuleOrdinal, StepNumber,
+};
+use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, LowerParts, PackPrograms, PackRule, RuleContext, RuleId, RuleRole,
+    WorkerRule, WrittenText,
+};
 use ryo_plan::passes::service::PassesService;
+use ryo_plan::typing::interface::TypingServicePort;
+use ryo_plan::typing_sessions::interface::TypingSessionsServicePort;
 use ryo_plan::{
-    lower::types::LowerParts,
-    lower::types::{
-        BindingNumber, BindingSlice, PackPrograms, PackRule, RuleContext, RuleId, RuleRole,
-        WorkerRule, WrittenText,
-    },
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    TextOpsService,
 };
-use ryo_relations::{
-    CatalogService,
-    description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName},
-};
+use ryo_relations::CatalogService;
+use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
 use ryo_ryoql::parse::interface::ParseServicePort as _;
-use ryo_ryoql::ryo_ql_syntax::service::{
-    query_module_catalog_try_new, query_module_source_try_new, with_modules,
-};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{
-    Check as _, CheckEnv, CheckService, CheckedQuery, QueryRequest, QuerySourceId, QueryText,
-    QueryView, RuleProgram, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService,
+    Check as _, CheckEnv, CheckService, CheckedQuery, ConditionSitesService,
+    ObservationInputsService, ProgramIdentityService, ProgramLineService, ProgramTextService,
+    QueryRequest, QuerySourceId, QuerySyntaxService, QueryText, QueryTokensService, QueryView,
+    RuleProgram, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService, ValidationService,
 };
 use ryo_table::table::types::Count;
 
@@ -30,7 +33,7 @@ pub(crate) struct PlanEnv<S>(S);
 
 /// Selected by the external caller for this fixture's graph.
 pub(crate) trait MergeSessions: Send + Sync {
-    fn session(&self) -> impl ryo_plan::lower::interface::MergeServicePort;
+    fn session(&self) -> impl MergeServicePort;
 }
 
 /// Use the planner's standard services with caller-selected recorders.
@@ -45,14 +48,14 @@ pub(crate) struct StandardMerge<M, N> {
     normalization: N,
 }
 
-impl<S: MergeSessions> ryo_plan::lower::interface::MergeSessionsServicePort for PlanEnv<S> {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl<S: MergeSessions> MergeSessionsServicePort for PlanEnv<S> {
+    fn merge(&self) -> impl MergeServicePort {
         self.0.session()
     }
 }
 
 impl<M: Instruments, N: Instruments> MergeSessions for StandardMerge<M, N> {
-    fn session(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+    fn session(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.normalization).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -68,16 +71,13 @@ impl<M: Instruments, N: Instruments> MergeSessions for StandardMerge<M, N> {
 struct FixtureSyntaxEnv;
 
 impl RyoQlSyntaxEnv for FixtureSyntaxEnv {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
+            QueryTokensService<Self::Instruments>,
             Self::Instruments,
         >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
     type Instruments = Off;
@@ -91,10 +91,9 @@ impl CheckEnv for RyoqlCheckEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
-    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
-    type Validation =
-        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
+    type Conditions = ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ObservationInputsService<Self::Instruments>;
+    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
 }
 
 /// Bind the built-in graph to separate merge and normalization recorders.
@@ -105,17 +104,14 @@ where
 {
     StandardMerge {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        operators: OperatorCatalogService::new(OperatorItems::all(), Off),
         instruments: merge,
         normalization,
     }
 }
 
 /// Construct a recording lowerer with the selected merge provider.
-pub(crate) fn plan_service<S>(
-    log: EventLog,
-    sessions: S,
-) -> impl ryo_plan::lower::interface::LowerServicePort
+pub(crate) fn plan_service<S>(log: EventLog, sessions: S) -> impl LowerServicePort
 where
     S: MergeSessions,
 {
@@ -123,12 +119,12 @@ where
         sessions: PlanEnv(sessions),
         expand: expansion(
             CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            OperatorCatalogService::new(OperatorItems::all(), Off),
             log.clone(),
         ),
-        kind_check: ryo_plan::KindCheckService::new(
+        kind_check: KindCheckService::new(
             CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             log.clone(),
         ),
         typing: typing_checker(ryo_plan::factory::new(log.clone()).sessions()),
@@ -151,7 +147,7 @@ pub(crate) fn alpha_kinds() -> KindVocabularies {
 
 /// Build a two-rule pack containing one accepted rule and one unknown-kind refused rule.
 pub(crate) fn mixed_pack(valid_rule: &str, bad_kind_rule: &str) -> PackPrograms {
-    let fragment = query_module_source_try_new(
+    let fragment = ryo_ql_syntax::query_module_source_try_new(
         "shared/filter".into(),
         "input nodes: relation<id: node, kind: symbol, file: file, span: span>;
 param wanted: string;
@@ -162,7 +158,7 @@ return hits;
         .into(),
     )
     .expect("filter module");
-    let catalog = query_module_catalog_try_new([fragment]).expect("filter catalog");
+    let catalog = ryo_ql_syntax::query_module_catalog_try_new([fragment]).expect("filter catalog");
     let modules = ryo_ryoql::factory::new(
         RyoQlSyntaxService::<FixtureSyntaxEnv>::new(grammar(), Off),
         Off,
@@ -231,20 +227,21 @@ pub(crate) fn check_query(source: &str) -> CheckedQuery {
     let checker = CheckService::<RyoqlCheckEnv>::new(
         RyoQlSyntaxService::<FixtureSyntaxEnv>::new(grammar(), Off),
         CatalogService,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        ryo_ryoql::ConditionSitesService::new(Off),
-        ryo_ryoql::ObservationInputsService::new(Off),
-        ryo_ryoql::ValidationService::new(
+        OperatorCatalogService::new(OperatorItems::all(), Off),
+        ConditionSitesService::new(Off),
+        ObservationInputsService::new(Off),
+        ValidationService::new(
             CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            OperatorCatalogService::new(OperatorItems::all(), Off),
             Off,
         ),
         Off,
     );
-    let modules = query_module_catalog_try_new([]).expect("empty module catalog");
+    let modules = ryo_ql_syntax::query_module_catalog_try_new([]).expect("empty module catalog");
     checker
         .check(QueryRequest {
-            text: with_modules("contract".into(), source.into(), &modules).expect("query text"),
+            text: ryo_ql_syntax::with_modules("contract".into(), source.into(), &modules)
+                .expect("query text"),
             named: Vec::new(),
             hosted: Vec::new(),
             observations: Vec::new(),
@@ -254,46 +251,46 @@ pub(crate) fn check_query(source: &str) -> CheckedQuery {
 
 /// Wire the grammar for this fixture.
 const fn grammar() -> <FixtureSyntaxEnv as RyoQlSyntaxEnv>::Documents {
-    ryo_ryoql::ProgramTextService::new(
-        ryo_ryoql::ProgramLineService::new(
-            ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),
-            ryo_ryoql::QueryTokensService::new(Off),
+    ProgramTextService::new(
+        ProgramLineService::new(
+            QuerySyntaxService::new(QueryTokensService::new(Off), Off),
+            QueryTokensService::new(Off),
             Off,
         ),
-        ryo_ryoql::ProgramIdentityService::new(Off),
+        ProgramIdentityService::new(Off),
         Off,
     )
 }
 
 // Unit tests, contracts and replays mirror this wiring so each target selects its recorder.
 /// Structured argument parser selected for these fixtures.
-type FixtureParsers<I> = ryo_plan::ParsersService<ryo_plan::ArgumentsService<I>, I>;
+type FixtureParsers<I> = ParsersService<ArgumentsService<I>, I>;
 
 /// Operator builders sharing the fixture's recorder.
-type FixtureCalls<I> = ryo_plan::OperatorsService<
-    ryo_plan::ArgumentsService<I>,
+type FixtureCalls<I> = OperatorsService<
+    ArgumentsService<I>,
     FixtureParsers<I>,
-    ryo_plan::TextOpsService<ryo_plan::ArgumentsService<I>, FixtureParsers<I>, I>,
+    TextOpsService<ArgumentsService<I>, FixtureParsers<I>, I>,
     I,
 >;
 
 /// Plan expansion selected for these fixtures.
-type FixtureExpansion<I> = ryo_plan::ExpansionService<
+type FixtureExpansion<I> = ExpansionService<
     CatalogService,
     OperatorCatalogService<Off>,
-    ryo_plan::ArgumentsService<I>,
+    ArgumentsService<I>,
     FixtureCalls<I>,
     I,
 >;
 
 /// Wire the row parser and text builder to the same argument policy.
-fn operator_calls<I>(arguments: ryo_plan::ArgumentsService<I>, kit: I) -> FixtureCalls<I>
+fn operator_calls<I>(arguments: ArgumentsService<I>, kit: I) -> FixtureCalls<I>
 where
     I: Instruments,
 {
-    let parsers = ryo_plan::ParsersService::new(arguments.clone(), kit.clone());
-    let text = ryo_plan::TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
-    ryo_plan::OperatorsService::new(arguments, parsers, text, kit)
+    let parsers = ParsersService::new(arguments.clone(), kit.clone());
+    let text = TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
+    OperatorsService::new(arguments, parsers, text, kit)
 }
 
 /// Build the fixture expander with the selected instruments.
@@ -305,15 +302,13 @@ fn expansion<I>(
 where
     I: Instruments,
 {
-    let arguments = ryo_plan::ArgumentsService::new(kit.clone());
+    let arguments = ArgumentsService::new(kit.clone());
     let calls = operator_calls(arguments.clone(), kit.clone());
-    ryo_plan::ExpansionService::new(catalog, operators, arguments, calls, kit)
+    ExpansionService::new(catalog, operators, arguments, calls, kit)
 }
 
 /// Attach the selected session owner to the standard query catalog.
-pub(crate) fn typing_checker(
-    sessions: impl ryo_plan::typing_sessions::interface::TypingSessionsServicePort,
-) -> impl ryo_plan::typing::interface::TypingServicePort {
+pub(crate) fn typing_checker(sessions: impl TypingSessionsServicePort) -> impl TypingServicePort {
     ryo_plan::factory::new((
         ryo_relations::factory::new(sessions.instruments().clone()),
         sessions,

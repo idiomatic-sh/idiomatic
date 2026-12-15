@@ -1,13 +1,10 @@
 //! Typing for `select`, two-source `join`, and fragment relation contracts.
-
 use super::interface::SelectServicePort;
 use crate::lower::types::WrittenText;
-use crate::typing::concepts::checks::service::{
-    alias_text, kinds_equal_compatible, resolve_col_ref,
-};
+use crate::typing::concepts::checks::service as checks;
 use crate::typing::concepts::conditions::interface::ConditionsServicePort;
 use crate::typing::concepts::resolve::interface::ResolveServicePort;
-use crate::typing::concepts::resolve::service::{find_step, resolve_relation_step, step_identity};
+use crate::typing::concepts::resolve::service as resolve;
 use crate::typing::constants::{
     MSG_RETURNED_STEP_MISSING, TYPE_FILE, TYPE_FLAG, TYPE_INTEGER, TYPE_NODE, TYPE_NUMBER,
     TYPE_SPAN, TYPE_SYMBOL, TYPE_TEXT,
@@ -21,7 +18,7 @@ use instrumentation::Instruments;
 use ryo_operators::StepScope;
 use ryo_relations::description::types::ColumnDescription;
 use ryo_relations::terms::types::Vocabulary;
-use ryo_ryoql::ryo_ql_syntax::service::{type_name_text, written_literal_text, written_name_text};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{
     ArgumentValue, Columns, FragmentContract, Joining, ParameterType, QueryOrigin,
     RelationSignature, Renaming, Select, SelectedValue, StepName,
@@ -93,9 +90,14 @@ impl<'i, I: Instruments, S: ResolveServicePort, C: ConditionsServicePort>
                 for item in listed {
                     match &item.column {
                         SelectedValue::Column(col_ref) => {
-                            let mut col =
-                                resolve_col_ref(state.span, col_ref, fields, sides, known_aliases)?
-                                    .clone();
+                            let mut col = checks::resolve_col_ref(
+                                state.span,
+                                col_ref,
+                                fields,
+                                sides,
+                                known_aliases,
+                            )?
+                            .clone();
                             if let Renaming::Renamed(rename) = &item.rename {
                                 col.name = rename.clone();
                             }
@@ -167,8 +169,8 @@ impl<I: Instruments, S: ResolveServicePort, C: ConditionsServicePort> SelectServ
                 Joining::Alone => self.type_single_source(state, name, select, &left),
                 Joining::Joined(join) => {
                     let right = self.sources.resolve_source(state, &join.source)?;
-                    let left_alias = alias_text(&select.from.alias);
-                    let right_alias = alias_text(&join.source.alias);
+                    let left_alias = checks::alias_text(&select.from.alias);
+                    let right_alias = checks::alias_text(&join.source.alias);
                     let mut combined = left.fields.clone();
                     let left_len = combined.len();
                     combined.extend(right.fields.iter().cloned());
@@ -193,12 +195,20 @@ impl<I: Instruments, S: ResolveServicePort, C: ConditionsServicePort> SelectServ
                     let mut has_anchored_key = false;
                     let mut has_span_key = false;
                     let resolve = |column| {
-                        resolve_col_ref(state.span, column, &combined, &sides, &known_aliases)
+                        checks::resolve_col_ref(
+                            state.span,
+                            column,
+                            &combined,
+                            &sides,
+                            &known_aliases,
+                        )
                     };
                     for key in &join.on {
                         let l_kind = resolve(&key.left)?.kind;
                         let r_kind = resolve(&key.right)?.kind;
-                        if kinds_equal_compatible(l_kind, r_kind) == KindCompat::Incompatible {
+                        if checks::kinds_equal_compatible(l_kind, r_kind)
+                            == KindCompat::Incompatible
+                        {
                             return Err(TypingError::KindMismatch { span: state.span });
                         }
                         match l_kind {
@@ -254,23 +264,24 @@ impl<I: Instruments, S: ResolveServicePort, C: ConditionsServicePort> SelectServ
         for input in &contract.inputs {
             let mut origin = contract.origin.clone();
             origin.span = input.span;
-            let input_name: &str = written_name_text(&input.name).into();
+            let input_name: &str = ryo_ql_syntax::written_name_text(&input.name).into();
             let source_step = match &input.value {
                 ArgumentValue::Text(rel) => {
-                    let rel_name: &str = written_literal_text(rel).into();
-                    resolve_relation_step(state, RelationLookupKey(rel_name), input.span).map_err(
-                        |err| TypingError::FragmentContract {
-                            message: WrittenText::from(err.to_string()),
-                            origin: Box::new(origin.clone()),
-                        },
-                    )?
-                }
-                ArgumentValue::Step(step) => find_step(state, step).cloned().map_err(|err| {
-                    TypingError::FragmentContract {
+                    let rel_name: &str = ryo_ql_syntax::written_literal_text(rel).into();
+                    resolve::resolve_relation_step(state, RelationLookupKey(rel_name), input.span)
+                        .map_err(|err| TypingError::FragmentContract {
                         message: WrittenText::from(err.to_string()),
                         origin: Box::new(origin.clone()),
-                    }
-                })?,
+                    })?
+                }
+                ArgumentValue::Step(step) => {
+                    resolve::find_step(state, step).cloned().map_err(|err| {
+                        TypingError::FragmentContract {
+                            message: WrittenText::from(err.to_string()),
+                            origin: Box::new(origin.clone()),
+                        }
+                    })?
+                }
                 ArgumentValue::Word(_) => {
                     return Err(TypingError::FragmentContract {
                         message: WrittenText::from(format!(
@@ -307,7 +318,8 @@ impl<I: Instruments, S: ResolveServicePort, C: ConditionsServicePort> SelectServ
             .iter()
             .find_map(|step| {
                 let name = step.name.as_ref()?;
-                (step_identity(name) == Some(contract.result)).then_some(step.fields.as_slice())
+                (resolve::step_identity(name) == Some(contract.result))
+                    .then_some(step.fields.as_slice())
             })
             .ok_or_else(|| TypingError::FragmentContract {
                 message: WrittenText::from(MSG_RETURNED_STEP_MISSING.to_owned()),
@@ -324,7 +336,7 @@ fn check_relation_signature(
     origin: QueryOrigin,
 ) -> Result<(), TypingError> {
     for (place, expected_col) in expected.columns.iter().enumerate() {
-        let type_str: &str = type_name_text(&expected_col.kind).into();
+        let type_str: &str = ryo_ql_syntax::type_name_text(&expected_col.kind).into();
         let Some(expected_kind) = relation_cell_kind_named(TypeWord(type_str)) else {
             return Err(TypingError::FragmentContract {
                 message: WrittenText::from(format!("unknown relation cell type `{type_str}`")),

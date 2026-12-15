@@ -1,13 +1,11 @@
 //! Restore the original source IDs, files, and declared schema for the RyoQL replay.
 use ryo_replay::{Capture, ReplayError};
-use ryo_ryoql::{
-    QueryRequest,
-    ryo_ql_syntax::service::{
-        query_module_catalog_try_new, query_module_source_try_new, with_modules,
-    },
-};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
+use ryo_ryoql::{NamedRelationSchema, QueryModuleCatalog, QueryRequest};
+use ryo_table::table::types::{CellKind, ShapeColumn};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
 /// Locate the multi-corpus replay subject directory.
 pub(crate) fn subject_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/check")
@@ -86,12 +84,9 @@ pub(crate) fn mutations(capture: &Capture) -> Result<Mutations, ReplayError> {
     })
 }
 /// Load one module catalog from a manifest-listed fragment inventory file, or `-` for empty.
-fn catalog_from(
-    capture: &Capture,
-    list_path: &str,
-) -> Result<ryo_ryoql::QueryModuleCatalog, ReplayError> {
+fn catalog_from(capture: &Capture, list_path: &str) -> Result<QueryModuleCatalog, ReplayError> {
     if list_path == "-" {
-        return query_module_catalog_try_new([])
+        return ryo_ql_syntax::query_module_catalog_try_new([])
             .map_err(|error| ReplayError::new(error.to_string()));
     }
     let inventory = text(capture, list_path)?;
@@ -103,11 +98,12 @@ fn catalog_from(
                 .split_once('\t')
                 .ok_or_else(|| ReplayError::new("missing captured document identity or path"))?;
             let body = text(capture, path)?;
-            query_module_source_try_new(id.into(), body.into())
+            ryo_ql_syntax::query_module_source_try_new(id.into(), body.into())
                 .map_err(|error| ReplayError::new(error.to_string()))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    query_module_catalog_try_new(fragments).map_err(|error| ReplayError::new(error.to_string()))
+    ryo_ql_syntax::query_module_catalog_try_new(fragments)
+        .map_err(|error| ReplayError::new(error.to_string()))
 }
 /// Rebuild the two original document bundles and any declared named schema.
 pub(crate) fn documents(capture: &Capture) -> Result<Vec<QueryRequest>, ReplayError> {
@@ -120,24 +116,24 @@ pub(crate) fn documents(capture: &Capture) -> Result<Vec<QueryRequest>, ReplayEr
                         .split_once('\t')
                         .ok_or_else(|| ReplayError::new("missing column kind"))?;
                     let kind = match kind {
-                        "Node" => ryo_table::table::types::CellKind::Node,
-                        "Symbol" => ryo_table::table::types::CellKind::Symbol,
-                        "Number" => ryo_table::table::types::CellKind::Number,
-                        "File" => ryo_table::table::types::CellKind::File,
-                        "Span" => ryo_table::table::types::CellKind::Span,
+                        "Node" => CellKind::Node,
+                        "Symbol" => CellKind::Symbol,
+                        "Number" => CellKind::Number,
+                        "File" => CellKind::File,
+                        "Span" => CellKind::Span,
                         other => {
                             return Err(ReplayError::new(format!(
                                 "unexpected captured column kind {other}"
                             )));
                         }
                     };
-                    Ok(ryo_table::table::types::ShapeColumn {
+                    Ok(ShapeColumn {
                         name: name.to_owned().into(),
                         kind,
                     })
                 })
                 .collect::<Result<Vec<_>, ReplayError>>()?;
-            let relation = ryo_ryoql::NamedRelationSchema {
+            let relation = NamedRelationSchema {
                 name: "indent-region".to_owned().into(),
                 columns: shape,
             };
@@ -181,8 +177,12 @@ pub(crate) fn documents(capture: &Capture) -> Result<Vec<QueryRequest>, ReplayEr
         .map(|(id, file, frags)| {
             let modules = catalog_from(capture, &frags)?;
             Ok(QueryRequest {
-                text: with_modules(id.as_str().into(), text(capture, &file)?.into(), &modules)
-                    .map_err(|error| ReplayError::new(error.to_string()))?,
+                text: ryo_ql_syntax::with_modules(
+                    id.as_str().into(),
+                    text(capture, &file)?.into(),
+                    &modules,
+                )
+                .map_err(|error| ReplayError::new(error.to_string()))?,
                 named: named.clone(),
                 hosted: Vec::new(),
                 observations: Vec::new(),
@@ -199,7 +199,7 @@ pub(crate) fn fixtures() -> Result<Vec<QueryRequest>, ReplayError> {
 pub(crate) fn invocation(capture: &Capture) -> Result<QueryRequest, ReplayError> {
     let catalog = catalog_from(capture, "controls/module.list")?;
     let source = text(capture, "controls/invoke.ryoql")?;
-    let text = with_modules("invoke".into(), source.into(), &catalog)
+    let text = ryo_ql_syntax::with_modules("invoke".into(), source.into(), &catalog)
         .map_err(|error| ReplayError::new(error.to_string()))?;
     Ok(QueryRequest {
         text,

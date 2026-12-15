@@ -1,11 +1,12 @@
 //! Marking passes service over expanded steps: uses, semijoins, counts, axes, and pushdown.
-
 use crate::expansion::types::Steps;
 use crate::lower::constants::PlanPoint;
-use crate::passes::concepts::axis_marks::service::{AxisMarks, pushdown_axis_domains};
+use crate::passes::concepts::axis_marks::service as axis_marks;
+use crate::passes::concepts::axis_marks::service::AxisMarks;
 use crate::passes::concepts::expressions::service::FilterExpressions;
 use crate::passes::concepts::expressions::types::MarkCount;
-use crate::passes::concepts::select_marks::service::{SelectMarks, flatten_unions, mark_counts};
+use crate::passes::concepts::select_marks::service as select_marks;
+use crate::passes::concepts::select_marks::service::SelectMarks;
 use crate::passes::interface::Passes;
 use instrumentation::Instruments;
 
@@ -41,18 +42,18 @@ impl<I> PassesService<I> {
 impl<I: Instruments> Passes for PassesService<I> {
     fn mark(&self, steps: &mut Steps) {
         let uses_start = self.instruments.enter(PlanPoint::PassUses.into());
-        let _flattened = flatten_unions(steps);
+        let _flattened = select_marks::flatten_unions(steps);
         self.instruments.leave(uses_start, &[]);
 
         self.selects.mark_semijoins(steps);
 
         let count_start = self.instruments.enter(PlanPoint::PassCounts.into());
-        let counted = mark_counts(steps);
+        let counted = select_marks::mark_counts(steps);
         self.instruments.leave(count_start, &[counted.into()]);
 
         let axis_start = self.instruments.enter(PlanPoint::PassAxes.into());
         let marked_axes = MarkCount(
-            pushdown_axis_domains(steps).0
+            axis_marks::pushdown_axis_domains(steps).0
                 + self.axes.mark_axes(steps).0
                 + self.filters.mark_pushdowns(steps).0,
         );

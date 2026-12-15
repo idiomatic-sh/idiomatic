@@ -1,5 +1,4 @@
 //! Call operator dispatch plus set operations, `antijoin`, `as-of`, `ordered-match`, and `join`.
-
 use super::interface::CallsServicePort;
 use crate::expansion::constants::{
     ARG_BOUND, ARG_LEFT, ARG_LEFT_ON, ARG_LEFT_ORDER, ARG_OUTPUT, ARG_RIGHT, ARG_RIGHT_ON,
@@ -11,24 +10,20 @@ use crate::expansion::constants::{
     OP_SPAN_BETWEEN, OP_SPAN_BOUNDS, OP_SUBTREE_CLASS, OP_UNION, OP_WORDS, OP_WORKLIST,
 };
 use crate::lower::types::WrittenText;
-use crate::typing::concepts::checks::service::{
-    arg_word, arg_words, bad_arg, bad_op_arg, check_span_only_key, find_arg, find_column,
-    join_scopes, kinds_equal_compatible, scope_from_keys, value_word,
-};
+use crate::typing::concepts::checks::service as checks;
 use crate::typing::concepts::graph::interface::GraphServicePort;
 use crate::typing::concepts::grouping::interface::GroupingServicePort;
 use crate::typing::concepts::patterns::interface::PatternsServicePort;
 use crate::typing::concepts::reshape::interface::ReshapeServicePort;
-use crate::typing::concepts::resolve::service::call_input;
+use crate::typing::concepts::resolve::service as resolve;
 use crate::typing::constants::OP_SELECT;
 use crate::typing::errors::TypingError;
-use crate::typing::types::ArgumentFault;
 use crate::typing::types::{
-    ColumnKey, KindCompat, NativeEdges, OpName, SlotName, TypedStep, TypingState,
+    ArgumentFault, ColumnKey, KindCompat, NativeEdges, OpName, SlotName, TypedStep, TypingState,
 };
 use instrumentation::Instruments;
 use ryo_relations::description::types::ColumnDescription;
-use ryo_ryoql::ryo_ql_syntax::service::{argument_name_text, operation_name_text};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{ArgumentValue, Call, StepName};
 use ryo_table::table::types::{CellKind, ColumnName};
 
@@ -91,7 +86,7 @@ impl<
     ) -> Result<TypedStep, TypingError> {
         let point = concat!(module_path!(), stringify!(::type_call)).into();
         self.instruments.measure(point, || {
-            let op: &str = operation_name_text(&call.name).into();
+            let op: &str = ryo_ql_syntax::operation_name_text(&call.name).into();
             match op {
                 OP_RENDER_SYNTAX => self.grouping.type_render_syntax(state, name, call),
                 OP_FITS_RENDERED => self.grouping.type_fits_rendered(state, name, call),
@@ -119,8 +114,16 @@ impl<
                 | OP_CAPTURE | OP_SUBTREE_CLASS => {
                     self.reshape.type_reshape(state, name, OpName(op), call)
                 }
-                OP_SELECT => Err(bad_op_arg(call, OpName(op), ArgumentFault::NotACall)),
-                _ => Err(bad_op_arg(call, OpName(op), ArgumentFault::NoSuchOperation)),
+                OP_SELECT => Err(checks::bad_op_arg(
+                    call,
+                    OpName(op),
+                    ArgumentFault::NotACall,
+                )),
+                _ => Err(checks::bad_op_arg(
+                    call,
+                    OpName(op),
+                    ArgumentFault::NoSuchOperation,
+                )),
             }
         })
     }
@@ -132,8 +135,8 @@ fn type_set_op(
     name: &StepName,
     call: &Call,
 ) -> Result<TypedStep, TypingError> {
-    let left = call_input(state, call, SlotName(ARG_LEFT))?;
-    let right = call_input(state, call, SlotName(ARG_RIGHT))?;
+    let left = resolve::call_input(state, call, SlotName(ARG_LEFT))?;
+    let right = resolve::call_input(state, call, SlotName(ARG_RIGHT))?;
     let same = left.fields.len() == right.fields.len()
         && left.fields.iter().all(|lhs| {
             right
@@ -142,15 +145,15 @@ fn type_set_op(
                 .any(|rhs| rhs.name == lhs.name && rhs.kind == lhs.kind)
         });
     if !same {
-        return Err(bad_arg(
+        return Err(checks::bad_arg(
             call,
             SlotName(ARG_RIGHT),
             ArgumentFault::SameColumns,
         ));
     }
-    let input_scope = join_scopes(left.scope, right.scope);
-    check_span_only_key(input_scope, &left.fields, state.span)?;
-    let scope = scope_from_keys(input_scope, &left.fields);
+    let input_scope = checks::join_scopes(left.scope, right.scope);
+    checks::check_span_only_key(input_scope, &left.fields, state.span)?;
+    let scope = checks::scope_from_keys(input_scope, &left.fields);
     Ok(TypedStep {
         name: Some(name.clone()),
         fields: left.fields,
@@ -165,12 +168,12 @@ fn type_antijoin(
     name: &StepName,
     call: &Call,
 ) -> Result<TypedStep, TypingError> {
-    let left = call_input(state, call, SlotName(ARG_LEFT))?;
-    let right = call_input(state, call, SlotName(ARG_RIGHT))?;
-    let left_on = arg_words(call, SlotName(ARG_LEFT_ON))?;
-    let right_on = arg_words(call, SlotName(ARG_RIGHT_ON))?;
+    let left = resolve::call_input(state, call, SlotName(ARG_LEFT))?;
+    let right = resolve::call_input(state, call, SlotName(ARG_RIGHT))?;
+    let left_on = checks::arg_words(call, SlotName(ARG_LEFT_ON))?;
+    let right_on = checks::arg_words(call, SlotName(ARG_RIGHT_ON))?;
     if left_on.is_empty() || left_on.len() != right_on.len() {
-        return Err(bad_arg(
+        return Err(checks::bad_arg(
             call,
             SlotName(ARG_RIGHT_ON),
             ArgumentFault::MatchingKeys,
@@ -178,16 +181,16 @@ fn type_antijoin(
     }
     let mut key_cols = Vec::with_capacity(left_on.len());
     for (l_name, r_name) in left_on.iter().zip(&right_on) {
-        let l_col = find_column(&left.fields, ColumnKey(&l_name.0), call.span)?;
-        let r_col = find_column(&right.fields, ColumnKey(&r_name.0), call.span)?;
-        if kinds_equal_compatible(l_col.kind, r_col.kind) == KindCompat::Incompatible {
+        let l_col = checks::find_column(&left.fields, ColumnKey(&l_name.0), call.span)?;
+        let r_col = checks::find_column(&right.fields, ColumnKey(&r_name.0), call.span)?;
+        if checks::kinds_equal_compatible(l_col.kind, r_col.kind) == KindCompat::Incompatible {
             return Err(TypingError::KindMismatch { span: call.span });
         }
         key_cols.push(l_col.clone());
     }
-    let input_scope = join_scopes(left.scope, right.scope);
-    check_span_only_key(input_scope, &key_cols, state.span)?;
-    let scope = scope_from_keys(input_scope, &key_cols);
+    let input_scope = checks::join_scopes(left.scope, right.scope);
+    checks::check_span_only_key(input_scope, &key_cols, state.span)?;
+    let scope = checks::scope_from_keys(input_scope, &key_cols);
     Ok(TypedStep {
         name: Some(name.clone()),
         fields: left.fields,
@@ -203,12 +206,12 @@ fn type_ordered_or_join(
     op: OpName<'_>,
     call: &Call,
 ) -> Result<TypedStep, TypingError> {
-    let left = call_input(state, call, SlotName(ARG_LEFT))?;
-    let right = call_input(state, call, SlotName(ARG_RIGHT))?;
-    let left_on = arg_words(call, SlotName(ARG_LEFT_ON))?;
-    let right_on = arg_words(call, SlotName(ARG_RIGHT_ON))?;
+    let left = resolve::call_input(state, call, SlotName(ARG_LEFT))?;
+    let right = resolve::call_input(state, call, SlotName(ARG_RIGHT))?;
+    let left_on = checks::arg_words(call, SlotName(ARG_LEFT_ON))?;
+    let right_on = checks::arg_words(call, SlotName(ARG_RIGHT_ON))?;
     if left_on.is_empty() || left_on.len() != right_on.len() {
-        return Err(bad_arg(
+        return Err(checks::bad_arg(
             call,
             SlotName(ARG_RIGHT_ON),
             ArgumentFault::MatchingKeys,
@@ -216,17 +219,17 @@ fn type_ordered_or_join(
     }
     let mut key_cols = Vec::with_capacity(left_on.len());
     for (l_name, r_name) in left_on.iter().zip(&right_on) {
-        let l_col = find_column(&left.fields, ColumnKey(&l_name.0), call.span)?;
-        let r_col = find_column(&right.fields, ColumnKey(&r_name.0), call.span)?;
-        if kinds_equal_compatible(l_col.kind, r_col.kind) == KindCompat::Incompatible {
+        let l_col = checks::find_column(&left.fields, ColumnKey(&l_name.0), call.span)?;
+        let r_col = checks::find_column(&right.fields, ColumnKey(&r_name.0), call.span)?;
+        if checks::kinds_equal_compatible(l_col.kind, r_col.kind) == KindCompat::Incompatible {
             return Err(TypingError::KindMismatch { span: call.span });
         }
         key_cols.push(l_col.clone());
     }
     if op.0 == OP_AS_OF || op.0 == OP_ORDERED_MATCH {
-        let l_ord = arg_word(call, SlotName(ARG_LEFT_ORDER))?;
-        let r_ord = arg_word(call, SlotName(ARG_RIGHT_ORDER))?;
-        let l_col = find_column(&left.fields, ColumnKey(&l_ord.0), call.span)?;
+        let l_ord = checks::arg_word(call, SlotName(ARG_LEFT_ORDER))?;
+        let r_ord = checks::arg_word(call, SlotName(ARG_RIGHT_ORDER))?;
+        let l_col = checks::find_column(&left.fields, ColumnKey(&l_ord.0), call.span)?;
         if l_col.kind != CellKind::Number {
             return Err(TypingError::OrderNotNumber {
                 operator: WrittenText::from(op.0.to_owned()),
@@ -234,7 +237,7 @@ fn type_ordered_or_join(
                 span: call.span,
             });
         }
-        let r_col = find_column(&right.fields, ColumnKey(&r_ord.0), call.span)?;
+        let r_col = checks::find_column(&right.fields, ColumnKey(&r_ord.0), call.span)?;
         if r_col.kind != CellKind::Number {
             return Err(TypingError::OrderNotNumber {
                 operator: WrittenText::from(op.0.to_owned()),
@@ -244,12 +247,12 @@ fn type_ordered_or_join(
         }
     }
     if op.0 == OP_AS_OF {
-        let bound = arg_word(call, SlotName(ARG_BOUND))?;
+        let bound = checks::arg_word(call, SlotName(ARG_BOUND))?;
         if !matches!(
             bound.0.as_str(),
             BOUND_BEFORE | BOUND_AT_OR_BEFORE | BOUND_AFTER | BOUND_AT_OR_AFTER
         ) {
-            return Err(bad_arg(
+            return Err(checks::bad_arg(
                 call,
                 SlotName(ARG_BOUND),
                 ArgumentFault::ExpectedBound,
@@ -257,9 +260,9 @@ fn type_ordered_or_join(
         }
     }
     let fields = parse_join_output_map(call, &left.fields, &right.fields)?;
-    let input_scope = join_scopes(left.scope, right.scope);
-    check_span_only_key(input_scope, &key_cols, state.span)?;
-    let scope = scope_from_keys(input_scope, &key_cols);
+    let input_scope = checks::join_scopes(left.scope, right.scope);
+    checks::check_span_only_key(input_scope, &key_cols, state.span)?;
+    let scope = checks::scope_from_keys(input_scope, &key_cols);
     Ok(TypedStep {
         name: Some(name.clone()),
         fields,
@@ -274,8 +277,8 @@ fn parse_join_output_map(
     left_fields: &[ColumnDescription],
     right_fields: &[ColumnDescription],
 ) -> Result<Vec<ColumnDescription>, TypingError> {
-    let ArgumentValue::Map(entries) = &find_arg(call, SlotName(ARG_OUTPUT))?.value else {
-        return Err(bad_arg(
+    let ArgumentValue::Map(entries) = &checks::find_arg(call, SlotName(ARG_OUTPUT))?.value else {
+        return Err(checks::bad_arg(
             call,
             SlotName(ARG_OUTPUT),
             ArgumentFault::ExpectedMap,
@@ -284,28 +287,28 @@ fn parse_join_output_map(
     let mut fields = Vec::with_capacity(entries.len());
     for entry in entries {
         let ArgumentValue::List(pair) = &entry.value else {
-            return Err(bad_arg(
+            return Err(checks::bad_arg(
                 call,
                 SlotName(ARG_OUTPUT),
                 ArgumentFault::ExpectedSideAndColumn,
             ));
         };
         let [first_val, second_val] = pair.as_slice() else {
-            return Err(bad_arg(
+            return Err(checks::bad_arg(
                 call,
                 SlotName(ARG_OUTPUT),
                 ArgumentFault::ExpectedSideAndColumn,
             ));
         };
-        let side = value_word(first_val).ok_or_else(|| {
-            bad_arg(
+        let side = checks::value_word(first_val).ok_or_else(|| {
+            checks::bad_arg(
                 call,
                 SlotName(ARG_OUTPUT),
                 ArgumentFault::ExpectedSideAndColumn,
             )
         })?;
-        let col_name = value_word(second_val).ok_or_else(|| {
-            bad_arg(
+        let col_name = checks::value_word(second_val).ok_or_else(|| {
+            checks::bad_arg(
                 call,
                 SlotName(ARG_OUTPUT),
                 ArgumentFault::ExpectedSideAndColumn,
@@ -315,15 +318,16 @@ fn parse_join_output_map(
             ARG_LEFT => left_fields,
             ARG_RIGHT => right_fields,
             _ => {
-                return Err(bad_arg(
+                return Err(checks::bad_arg(
                     call,
                     SlotName(ARG_OUTPUT),
                     ArgumentFault::ExpectedSide,
                 ));
             }
         };
-        let mut out_col = find_column(src_fields, ColumnKey(&col_name.0), call.span)?.clone();
-        let entry_name: &str = argument_name_text(&entry.name).into();
+        let mut out_col =
+            checks::find_column(src_fields, ColumnKey(&col_name.0), call.span)?.clone();
+        let entry_name: &str = ryo_ql_syntax::argument_name_text(&entry.name).into();
         out_col.name = ColumnName::from(entry_name.to_owned());
         fields.push(out_col);
     }

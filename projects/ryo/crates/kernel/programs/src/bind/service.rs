@@ -1,5 +1,4 @@
 //! Owner-side binding service, `BoundPrograms` constructor, and read-only selectors.
-
 use super::interface::BindServicePort;
 use super::types::{
     BindEntry, BindLanguage, BindRequest, BoundCrossing, BoundEmit, BoundPlan, BoundPrograms,
@@ -7,31 +6,28 @@ use super::types::{
     WeakSlicePlan,
 };
 use crate::bind::concepts::binding_merge::interface::BindingMergeServicePort;
-use crate::bind::concepts::binding_merge::service::{
-    bindings_eligible_for_slice_plan, build_slice_workers, lookup_slice_cache, record_slice_cache,
-    relation_index, remap_slice_plan, slice_plan_fingerprint, try_reuse_shared_plan,
-    words_match_seed,
-};
+use crate::bind::concepts::binding_merge::service as binding_merge;
 use crate::bind::concepts::binding_merge::types::{
     MergedBuild, PublishedEntry, SeedMatch, SliceCacheHit, SlicePlanEligibility, SliceWorkers,
 };
 use crate::bind::concepts::classification::interface::ClassificationServicePort;
 use crate::bind::concepts::classification::types::ClassifiedBindings;
-use crate::load::service::materialize_plan_for_workers;
+use crate::load::service as load;
 use crate::load::types::{
     CompactCatalog, Programs, ProgramsCount, ProgramsOutcome, ProgramsPoint, RuleRefusal,
     SharedLoadedPlan,
 };
 use instrumentation::Instruments;
 use ryo_operators::{PlanNodeId, Prepare, PreparedProgram, RelationInput, RuleOrdinal, StepNumber};
-use ryo_plan::{
-    lower::interface::LowerServicePort,
-    lower::types::{BindingNumber, StepNodes, WorkerRule},
-    partition::types::RuleCut,
-};
-
-use ryo_table::table::types::Count;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::{BindingNumber, StepNodes, WorkerRule};
+use ryo_plan::partition::types::RuleCut;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::TextCount;
+use ryo_table::table::types::{CellWord, Count};
 use std::collections::BTreeMap;
+use std::ops::Index;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Concrete [`BindServicePort`] service holding its injected collaborators.
@@ -58,7 +54,7 @@ impl<
     P: Prepare + Send,
     C: ClassificationServicePort,
     M: BindingMergeServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
     I: Instruments,
 > BindService<L, P, C, M, D, I>
 {
@@ -88,10 +84,10 @@ impl<
         &self,
         compact: &CompactCatalog,
         merge_rules: &[WorkerRule],
-        kind_words: &[ryo_table::table::types::CellWord],
-        words: &mut ryo_symbols::intern::types::Dictionary,
+        kind_words: &[CellWord],
+        words: &mut Dictionary,
     ) -> MergedBuild {
-        let temp_plan = materialize_plan_for_workers(compact, merge_rules);
+        let temp_plan = load::materialize_plan_for_workers(compact, merge_rules);
         let (owned_logical, step_nodes) =
             self.lower
                 .logical(&temp_plan, merge_rules, |logical, step_nodes| {
@@ -126,7 +122,7 @@ impl<
         programs: &Programs,
         compact: &CompactCatalog,
         merge_rules: &[WorkerRule],
-        words: &ryo_symbols::intern::types::Dictionary,
+        words: &Dictionary,
     ) -> Option<MergedBuild> {
         if merge_rules.is_empty() {
             return None;
@@ -135,25 +131,28 @@ impl<
         if usize::from(ryo_operators::prepare::service::node_count(&shared.plan)) == 0_usize {
             return None;
         }
-        if words_match_seed(&programs.as_ref().symbols, words) != SeedMatch::Matches {
+        if binding_merge::words_match_seed(&programs.as_ref().symbols, words) != SeedMatch::Matches
+        {
             return None;
         }
-        if bindings_eligible_for_slice_plan(programs, shared, merge_rules)
+        if binding_merge::bindings_eligible_for_slice_plan(programs, shared, merge_rules)
             != SlicePlanEligibility::Eligible
         {
             return None;
         }
 
-        let fingerprint = slice_plan_fingerprint(programs, compact, shared);
+        let fingerprint = binding_merge::slice_plan_fingerprint(programs, compact, shared);
         let cached = {
             let mut guard = self
                 .slice_cache
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            lookup_slice_cache(&mut guard, fingerprint)
+            binding_merge::lookup_slice_cache(&mut guard, fingerprint)
         };
         match cached {
-            SliceCacheHit::Shared(slice_plan) => return remap_slice_plan(slice_plan, merge_rules),
+            SliceCacheHit::Shared(slice_plan) => {
+                return binding_merge::remap_slice_plan(slice_plan, merge_rules);
+            }
             SliceCacheHit::Failed => return None,
             SliceCacheHit::Miss => {}
         }
@@ -161,25 +160,25 @@ impl<
         let Some(SliceWorkers {
             workers: slice_workers,
             rule_bindings,
-        }) = build_slice_workers(compact, shared)
+        }) = binding_merge::build_slice_workers(compact, shared)
         else {
             let mut guard = self
                 .slice_cache
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            record_slice_cache(&mut guard, fingerprint, SliceCacheOutcome::Failed);
+            binding_merge::record_slice_cache(&mut guard, fingerprint, SliceCacheOutcome::Failed);
             return None;
         };
 
         let mut slice_dict = self.dictionaries.seeded(&programs.as_ref().symbols);
-        let seed_count = ryo_symbols::lookup::types::TextCount::from(&slice_dict);
+        let seed_count = TextCount::from(&slice_dict);
         let built = self.build_merged_program(compact, &slice_workers, &[], &mut slice_dict);
-        if ryo_symbols::lookup::types::TextCount::from(&slice_dict) != seed_count {
+        if TextCount::from(&slice_dict) != seed_count {
             let mut guard = self
                 .slice_cache
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            record_slice_cache(&mut guard, fingerprint, SliceCacheOutcome::Failed);
+            binding_merge::record_slice_cache(&mut guard, fingerprint, SliceCacheOutcome::Failed);
             return None;
         }
         let Ok(plan) = built.prepared else {
@@ -187,7 +186,7 @@ impl<
                 .slice_cache
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            record_slice_cache(&mut guard, fingerprint, SliceCacheOutcome::Failed);
+            binding_merge::record_slice_cache(&mut guard, fingerprint, SliceCacheOutcome::Failed);
             return None;
         };
         let slice_plan = Arc::new(SharedLoadedPlan {
@@ -200,13 +199,13 @@ impl<
                 .slice_cache
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            record_slice_cache(
+            binding_merge::record_slice_cache(
                 &mut guard,
                 fingerprint,
                 SliceCacheOutcome::Shared(Arc::downgrade(&slice_plan)),
             );
         }
-        remap_slice_plan(slice_plan, merge_rules)
+        binding_merge::remap_slice_plan(slice_plan, merge_rules)
     }
 }
 
@@ -215,7 +214,7 @@ impl<
     P: Prepare + Send,
     C: ClassificationServicePort,
     M: BindingMergeServicePort,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
     I: Instruments,
 > BindServicePort for BindService<L, P, C, M, D, I>
 {
@@ -223,7 +222,7 @@ impl<
         &self,
         programs: &Programs,
         request: BindRequest<'_>,
-        words: &mut ryo_symbols::intern::types::Dictionary,
+        words: &mut Dictionary,
     ) -> BoundPrograms {
         let bind_start = self.instruments.enter(ProgramsPoint::Bind.into());
         let ClassifiedBindings {
@@ -237,7 +236,9 @@ impl<
             BindLanguage::Claimed(_) => request.kind_words,
             BindLanguage::Unclaimed => &[],
         };
-        let build = if let Some(reused) = try_reuse_shared_plan(programs, &merge_rules, words) {
+        let build = if let Some(reused) =
+            binding_merge::try_reuse_shared_plan(programs, &merge_rules, words)
+        {
             reused
         } else if let Some(compact) = accum.merge_plan
             && let Some(reused_slice) =
@@ -366,8 +367,8 @@ fn bound_programs_shared(
 /// Panics if `binding` is unknown or was refused.
 fn bound_rule(bound_programs: &BoundPrograms, binding: BindingNumber) -> &BoundRule {
     let state = bound_programs.as_ref();
-    let position = std::ops::Index::index(&state.bound_index, &binding);
-    std::ops::Index::index(&state.bound_rules, usize::from(*position))
+    let position = Index::index(&state.bound_index, &binding);
+    Index::index(&state.bound_rules, usize::from(*position))
 }
 
 /// Lends the prepared merged graph shared by workers.
@@ -424,9 +425,9 @@ pub fn reads(
 ) -> Result<&RuleReads, &RuleRefusal> {
     let state = bound_programs.as_ref();
     if let Some(&position) = state.bound_index.get(&binding) {
-        return Ok(&std::ops::Index::index(&state.bound_rules, usize::from(position)).reads);
+        return Ok(&Index::index(&state.bound_rules, usize::from(position)).reads);
     }
-    Err(std::ops::Index::index(&state.refusals, &binding))
+    Err(Index::index(&state.refusals, &binding))
 }
 
 /// Lends the binding's gate-required versus tail-only read partition or its retained refusal.
@@ -456,7 +457,7 @@ pub fn gate_reads(
                 tail_tree: &split.tail_tree,
             });
         }
-        let reads = &std::ops::Index::index(&state.bound_rules, usize::from(position)).reads;
+        let reads = &Index::index(&state.bound_rules, usize::from(position)).reads;
         return Ok(GateReads {
             gate_filled: &reads.filled,
             tail_filled: &[],
@@ -464,7 +465,7 @@ pub fn gate_reads(
             tail_tree: &[],
         });
     }
-    Err(std::ops::Index::index(&state.refusals, &binding))
+    Err(Index::index(&state.refusals, &binding))
 }
 
 /// Resolves an ordinary unaliased input.
@@ -473,7 +474,7 @@ pub fn input(bound_programs: &BoundPrograms, input: RelationInput) -> InputSourc
     bound_programs
         .as_ref()
         .inputs
-        .get(usize::from(relation_index(input)))
+        .get(usize::from(binding_merge::relation_index(input)))
         .cloned()
         .unwrap_or(InputSource::Absent)
 }

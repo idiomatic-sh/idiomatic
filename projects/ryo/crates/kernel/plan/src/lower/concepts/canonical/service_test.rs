@@ -1,16 +1,20 @@
 //! Unit tests for predicate canonicalization and alpha-equivalence.
-
 use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::lower::interface::{
     MergeKeyServicePort, ProjectionColumnsServicePort, ScanConditionServicePort,
     SelectNormalizationServicePort,
 };
+use crate::lower::types::ProjectedColumns;
+use instrumentation::Off;
+use rustc_hash::FxHashMap;
 use ryo_operators::{
     AliasName, Comparator, CountMark, ExpressionColumn, ExpressionPair, LiteralText, PlanConstant,
-    PlanExpression, ProbeMark, RowComparison, RowCondition, SelectArguments, SelectItem,
-    SelectSource, SelectedColumns, SourceAlias, StepNumber,
+    PlanExpression, PlanNumber, ProbeMark, RowComparison, RowCondition, SelectArguments,
+    SelectItem, SelectSource, SelectedColumns, SourceAlias, StepNumber, WholeNumber,
 };
+use ryo_table::table::schema::Shape;
 use ryo_table::table::types::ColumnName;
+use ryo_tree::tree_read::types::Presence;
 
 fn col_expr(alias: SourceAlias, name: &str) -> PlanExpression {
     PlanExpression::Column(ExpressionColumn {
@@ -41,7 +45,7 @@ fn neq_text(alias: SourceAlias, col: &str, val: &str) -> PlanExpression {
 
 #[test]
 fn predicate_canonicalization_merges_or_into_in_and_preserves_not_equal_null_semantics() {
-    let owner = super::factory::new(&instrumentation::Off);
+    let owner = super::factory::new(&Off);
     let or_form = PlanExpression::Or(ExpressionPair {
         left: Box::new(eq_text(SourceAlias::Unwritten, "kind", "alpha-item")),
         right: Box::new(eq_text(SourceAlias::Unwritten, "kind", "alpha-root")),
@@ -82,7 +86,7 @@ fn predicate_canonicalization_merges_or_into_in_and_preserves_not_equal_null_sem
 
 #[test]
 fn alpha_equivalence_merges_distinct_source_aliases_but_not_mismatched_unknown_alias() {
-    let owner = super::factory::new(&instrumentation::Off);
+    let owner = super::factory::new(&Off);
     let key = |src_alias: SourceAlias, col_alias: SourceAlias| {
         let mut select = SelectArguments {
             sources: vec![SelectSource {
@@ -125,7 +129,7 @@ fn alpha_equivalence_merges_distinct_source_aliases_but_not_mismatched_unknown_a
 
 #[test]
 fn single_source_canonicalization_preserves_unwritten_literal_fallback() {
-    let source_shape = ryo_table::table::schema::Shape::from(vec![
+    let source_shape = Shape::from(vec![
         ryo_table::table::types::ShapeColumn {
             name: ColumnName::from("file".to_owned()),
             kind: ryo_table::table::types::CellKind::File,
@@ -220,7 +224,7 @@ fn single_source_canonicalization_preserves_unwritten_literal_fallback() {
 
 #[test]
 fn canonical_contract() {
-    check(&super::factory::new(&instrumentation::Off));
+    check(&super::factory::new(&Off));
 }
 
 fn check(
@@ -231,12 +235,11 @@ fn check(
          + ScanConditionServicePort
      ),
 ) {
-    use ryo_tree::tree_read::types::Presence;
     let alias = SourceAlias::Written(AliasName::from("s".to_owned()));
     let zero = SourceAlias::Written(AliasName::from("$0".to_owned()));
     let step = StepNumber::from(0_usize);
     let kind = ColumnName::from("kind".to_owned());
-    let shape = ryo_table::table::schema::Shape::from(vec![ryo_table::table::types::ShapeColumn {
+    let shape = Shape::from(vec![ryo_table::table::types::ShapeColumn {
         name: kind.clone(),
         kind: ryo_table::table::types::CellKind::Symbol,
     }]);
@@ -267,9 +270,9 @@ fn check(
     });
     assert_eq!(service.canonicalize_expr(&repeated), predicate);
     let named = select(alias.clone(), alias.clone());
-    let mut projection = rustc_hash::FxHashMap::default();
+    let mut projection = FxHashMap::default();
     let _previous = projection.insert(kind.clone(), ColumnName::from("category".to_owned()));
-    let projection = crate::lower::types::ProjectedColumns(projection);
+    let projection = ProjectedColumns(projection);
     assert_eq!(
         projection.iter().collect::<Vec<_>>(),
         [(&kind, &ColumnName::from("category".to_owned()))]
@@ -307,16 +310,15 @@ fn check(
 
 #[test]
 fn helper_projection_requires_one_matching_source_in_every_reference() {
-    use ryo_tree::tree_read::types::Presence;
-    let service = super::factory::new(&instrumentation::Off);
+    let service = super::factory::new(&Off);
     let alias = SourceAlias::Written(AliasName::from("helper".to_owned()));
     let second = SourceAlias::Written(AliasName::from("other".to_owned()));
-    let mut columns = rustc_hash::FxHashMap::default();
+    let mut columns = FxHashMap::default();
     let _previous = columns.insert(
         ColumnName::from("kind".to_owned()),
         ColumnName::from("category".to_owned()),
     );
-    let columns = crate::lower::types::ProjectedColumns(columns);
+    let columns = ProjectedColumns(columns);
     let predicate = eq_text(SourceAlias::Unwritten, "kind", "root");
     let mut select = SelectArguments {
         sources: vec![SelectSource {
@@ -370,7 +372,7 @@ fn helper_projection_requires_one_matching_source_in_every_reference() {
 
 #[test]
 fn membership_lists_compare_by_first_difference_then_length() {
-    let service = super::factory::new(&instrumentation::Off);
+    let service = super::factory::new(&Off);
     let has = |values: &[&str]| {
         PlanExpression::In(ExpressionPair {
             left: Box::new(col_expr(SourceAlias::Unwritten, "kind")),
@@ -392,9 +394,7 @@ fn membership_lists_compare_by_first_difference_then_length() {
 
 #[test]
 fn pure_conjunction_orders_expression_variants_and_literal_kinds() {
-    use ryo_operators::{PlanNumber, WholeNumber};
-
-    let service = super::factory::new(&instrumentation::Off);
+    let service = super::factory::new(&Off);
     let both = |left, right| {
         PlanExpression::And(ExpressionPair {
             left: Box::new(left),

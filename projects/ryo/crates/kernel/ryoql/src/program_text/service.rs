@@ -1,6 +1,5 @@
 //! Read complete root and fragment documents with their written steps and identities.
-use super::interface::ProgramGrammar;
-use super::interface::ReadDocuments;
+use super::interface::{ProgramGrammar, ReadDocuments};
 use crate::program::interface::StepIdentities;
 use crate::program::types::{FragmentProgram, ImportDeclaration, LetStep, WrittenProgram};
 use crate::program_line::interface::ProgramLines;
@@ -14,23 +13,26 @@ use crate::query_tokens::types::{
     Attribution, ByteOffset, Linking, QuerySpan, StepIdentified, StepName, StepSpelling,
     WrittenLiteral, WrittenRelation,
 };
-use crate::ryo_ql_syntax::constants::expectation;
-use crate::ryo_ql_syntax::errors::SyntaxError;
+use crate::ryo_ql_syntax::constants as ryo_ql_syntax_constants;
+use crate::ryo_ql_syntax::constants::{
+    SYNTAX_CHILD_RELATION, SYNTAX_PATH_STEP_PREFIX, SYNTAX_PATH_STEP_SEP, SYNTAX_TREE_RELATION,
+    SyntaxPathAlias, SyntaxPathArg, SyntaxPathColumn, SyntaxPathRole,
+};
+use crate::ryo_ql_syntax::errors::{SyntaxError, SyntaxPathError, SyntaxPathFault};
 use crate::ryo_ql_syntax::types::QueryView;
 use instrumentation::Instruments;
 use ryo_operators::{AliasName, SourceAlias};
 use ryo_table::table::types::ColumnName;
 use std::collections::{BTreeMap, BTreeSet};
 use winnow::ascii::multispace0;
-use winnow::combinator::{eof, opt};
-use winnow::error::{ContextError, ErrMode};
+use winnow::combinator;
+use winnow::combinator::eof;
+use winnow::error::{ContextError, ErrMode, ParseError};
 use winnow::prelude::*;
 use winnow::stream::LocatingSlice;
 
 /// Converts a parser failure into a source span and user-facing message.
-fn unreadable(
-    error: &winnow::error::ParseError<LocatingSlice<&'_ str>, ContextError>,
-) -> SyntaxError {
+fn unreadable(error: &ParseError<LocatingSlice<&'_ str>, ContextError>) -> SyntaxError {
     let said = error.inner().to_string();
     SyntaxError::Unreadable {
         span: QuerySpan {
@@ -38,7 +40,7 @@ fn unreadable(
             end: ByteOffset::from(error.offset()),
         },
         message: if said.is_empty() {
-            expectation().to_owned().into()
+            ryo_ql_syntax_constants::expectation().to_owned().into()
         } else {
             said.into()
         },
@@ -69,7 +71,7 @@ enum FromParameterMode {
 }
 
 /// Map a `syntax_path(...)` desugaring fault into a consistent `SyntaxError::Unreadable`.
-fn syntax_path_unreadable(error: &crate::ryo_ql_syntax::errors::SyntaxPathError) -> SyntaxError {
+fn syntax_path_unreadable(error: &SyntaxPathError) -> SyntaxError {
     SyntaxError::Unreadable {
         span: error.span,
         message: error.fault.to_string().into(),
@@ -109,8 +111,7 @@ fn has_syntax_path_call(steps: &[LetStep], imports: &[ImportDeclaration]) -> Syn
 fn desugar_steps(
     steps: Vec<LetStep>,
     from_parameter_mode: FromParameterMode,
-) -> Result<Vec<LetStep>, crate::ryo_ql_syntax::errors::SyntaxPathError> {
-    use crate::ryo_ql_syntax::constants::{SyntaxPathColumn, SyntaxPathRole};
+) -> Result<Vec<LetStep>, SyntaxPathError> {
     let mut used_names: BTreeSet<StepSpelling> =
         steps.iter().map(|step| step.name.0.clone()).collect();
     let mut expanded = Vec::with_capacity(steps.len());
@@ -202,9 +203,7 @@ fn desugar_steps(
 fn parse_syntax_path_args(
     call: &Call,
     from_parameter_mode: FromParameterMode,
-) -> Result<SyntaxPathArgs, crate::ryo_ql_syntax::errors::SyntaxPathError> {
-    use crate::ryo_ql_syntax::constants::{SyntaxPathArg, SyntaxPathColumn, syntax_path_arg};
-    use crate::ryo_ql_syntax::errors::{SyntaxPathError, SyntaxPathFault};
+) -> Result<SyntaxPathArgs, SyntaxPathError> {
     let fail = |fault| SyntaxPathError {
         span: call.span,
         fault,
@@ -213,7 +212,7 @@ fn parse_syntax_path_args(
     let mut id_column: Option<ColumnName> = None;
     let mut kinds: Option<Vec<WrittenLiteral>> = None;
     for argument in &call.arguments {
-        match syntax_path_arg(argument.name.as_ref().into()) {
+        match ryo_ql_syntax_constants::syntax_path_arg(argument.name.as_ref().into()) {
             Some(SyntaxPathArg::From) => {
                 if from.is_some() {
                     return Err(fail(SyntaxPathFault::DuplicateFrom));
@@ -303,18 +302,15 @@ fn fresh_step_name(
     used_names: &mut BTreeSet<StepSpelling>,
     output: &StepSpelling,
     hop: HopIndex,
-    role: crate::ryo_ql_syntax::constants::SyntaxPathRole,
+    role: SyntaxPathRole,
 ) -> StepSpelling {
-    use crate::ryo_ql_syntax::constants::{
-        SYNTAX_PATH_STEP_PREFIX, SYNTAX_PATH_STEP_SEP, syntax_path_role_text,
-    };
     let mut base = String::new();
     base.push_str(SYNTAX_PATH_STEP_PREFIX);
     base.push_str(output.as_ref());
     base.push_str(SYNTAX_PATH_STEP_SEP);
     base.push_str(&hop.0.to_string());
     base.push_str(SYNTAX_PATH_STEP_SEP);
-    base.push_str(syntax_path_role_text(role));
+    base.push_str(ryo_ql_syntax_constants::syntax_path_role_text(role));
     let first = StepSpelling(base.as_str().into());
     if used_names.insert(first.clone()) {
         return first;
@@ -342,22 +338,19 @@ enum KindProjection {
 }
 
 /// Builds a nominal `ColumnName` from a `syntax_path` column token.
-fn column_named(column: crate::ryo_ql_syntax::constants::SyntaxPathColumn) -> ColumnName {
+fn column_named(column: SyntaxPathColumn) -> ColumnName {
     ColumnName::from(crate::ryo_ql_syntax::constants::syntax_path_column_text(column).to_owned())
 }
 
 /// Builds a nominal `SourceAlias` from a `syntax_path` alias token.
-fn written_alias(alias: crate::ryo_ql_syntax::constants::SyntaxPathAlias) -> SourceAlias {
+fn written_alias(alias: SyntaxPathAlias) -> SourceAlias {
     SourceAlias::Written(AliasName::from(
         crate::ryo_ql_syntax::constants::syntax_path_alias_text(alias).to_owned(),
     ))
 }
 
 /// Builds a qualified column reference `alias.column`.
-fn qualified_column(
-    alias: crate::ryo_ql_syntax::constants::SyntaxPathAlias,
-    column: ColumnName,
-) -> ColumnReference {
+fn qualified_column(alias: SyntaxPathAlias, column: ColumnName) -> ColumnReference {
     ColumnReference {
         alias: written_alias(alias),
         column,
@@ -365,7 +358,7 @@ fn qualified_column(
 }
 
 /// Builds an unqualified column reference `column`.
-fn bare_column(column: crate::ryo_ql_syntax::constants::SyntaxPathColumn) -> ColumnReference {
+fn bare_column(column: SyntaxPathColumn) -> ColumnReference {
     ColumnReference {
         alias: SourceAlias::Unwritten,
         column: column_named(column),
@@ -374,9 +367,9 @@ fn bare_column(column: crate::ryo_ql_syntax::constants::SyntaxPathColumn) -> Col
 
 /// Builds a projected column `alias.column as rename`.
 fn renamed_column(
-    alias: crate::ryo_ql_syntax::constants::SyntaxPathAlias,
+    alias: SyntaxPathAlias,
     column: ColumnName,
-    rename: crate::ryo_ql_syntax::constants::SyntaxPathColumn,
+    rename: SyntaxPathColumn,
 ) -> SelectColumn {
     SelectColumn {
         column: SelectedValue::Column(qualified_column(alias, column)),
@@ -385,7 +378,7 @@ fn renamed_column(
 }
 
 /// Builds a projected unqualified column `column`.
-fn unchanged_column(column: crate::ryo_ql_syntax::constants::SyntaxPathColumn) -> SelectColumn {
+fn unchanged_column(column: SyntaxPathColumn) -> SelectColumn {
     SelectColumn {
         column: SelectedValue::Column(bare_column(column)),
         rename: Renaming::Unchanged,
@@ -401,9 +394,6 @@ fn build_edge_step(
     step_span: QuerySpan,
     call_span: QuerySpan,
 ) -> LetStep {
-    use crate::ryo_ql_syntax::constants::{
-        SYNTAX_CHILD_RELATION, SyntaxPathAlias, SyntaxPathColumn,
-    };
     LetStep {
         name: StepName(edge_name.clone(), StepIdentified::Unassigned),
         expression: Expression::Select(Select {
@@ -454,7 +444,6 @@ fn build_kind_step(
     step_span: QuerySpan,
     call_span: QuerySpan,
 ) -> LetStep {
-    use crate::ryo_ql_syntax::constants::{SYNTAX_TREE_RELATION, SyntaxPathColumn};
     let columns = match projection {
         KindProjection::IdOnly => vec![unchanged_column(SyntaxPathColumn::Id)],
         KindProjection::Full => vec![
@@ -494,7 +483,6 @@ fn build_join_step(
     step_span: QuerySpan,
     call_span: QuerySpan,
 ) -> LetStep {
-    use crate::ryo_ql_syntax::constants::{SyntaxPathAlias, SyntaxPathColumn};
     let columns = match projection {
         KindProjection::IdOnly => vec![
             renamed_column(
@@ -613,7 +601,7 @@ impl<
             let mut observations = Vec::new();
             loop {
                 multispace0.void().parse_next(input)?;
-                if opt(eof).parse_next(input)?.is_some() {
+                if combinator::opt(eof).parse_next(input)?.is_some() {
                     break;
                 }
                 match self.lines.line(input)? {
@@ -661,7 +649,7 @@ impl<
             let mut result = None;
             loop {
                 multispace0.void().parse_next(input)?;
-                if opt(eof).parse_next(input)?.is_some() {
+                if combinator::opt(eof).parse_next(input)?.is_some() {
                     break;
                 }
                 match self.lines.fragment_line(input)? {

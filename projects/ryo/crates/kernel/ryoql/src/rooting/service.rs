@@ -1,17 +1,16 @@
 //! The `rooting` service: free functions named by verb over the identities and origins the root of a bundle is given.
-
 use crate::check::types::ObservationBindingName;
 use crate::linking::errors::LinkingError;
-use crate::linking::service::located;
-use crate::operation_shapes::types::OperationShape;
-use crate::program::types::FragmentProgram;
-use crate::program::types::WrittenProgram;
-use crate::query_syntax::types::{ArgumentValue, Call, Expression, Select, SourceReference};
-use crate::query_tokens::types::QueryOrigin;
-use crate::query_tokens::types::QuerySourceId;
-use crate::query_tokens::types::QueryTrace;
-use crate::query_tokens::types::StepIdentified;
-use crate::query_tokens::types::StepIdentity;
+use crate::linking::service as linking;
+use crate::operation_shapes::types::{ArgumentRole, OperationShape};
+use crate::program::types::{FragmentProgram, WrittenProgram};
+use crate::query_syntax::types::{
+    ArgumentValue, Call, Expression, Joining, Select, SourceReference,
+};
+use crate::query_tokens::types::{
+    Attribution, QueryOrigin, QuerySourceId, QueryTrace, StepIdentified, StepIdentity,
+};
+use crate::ryo_ql_syntax::types::{WrittenLiteral, WrittenRelation};
 use instrumentation::Instruments;
 use std::collections::BTreeSet;
 
@@ -36,8 +35,8 @@ pub(crate) fn assign_root_identities(program: &mut WrittenProgram) {
             && let Expression::Select(select) = &mut step.expression
         {
             let sources = std::iter::once(&mut select.from).chain(match &mut select.join {
-                crate::query_syntax::types::Joining::Alone => None,
-                crate::query_syntax::types::Joining::Joined(join) => Some(&mut join.source),
+                Joining::Alone => None,
+                Joining::Joined(join) => Some(&mut join.source),
             });
             for source in sources {
                 if let SourceReference::Step(reference) = &mut source.reference
@@ -130,10 +129,10 @@ impl<'i, I: Instruments> RootAttribution<'i, I> {
                     span: output.span,
                     trace: QueryTrace::default(),
                 };
-                output.origin = crate::query_tokens::types::Attribution::Located(origin.clone());
+                output.origin = Attribution::Located(origin.clone());
                 program.origins.push(origin);
             }
-            program.emit_origin = crate::query_tokens::types::Attribution::Located(QueryOrigin {
+            program.emit_origin = Attribution::Located(QueryOrigin {
                 source_id: root.clone(),
                 span: program.emit.span,
                 trace: QueryTrace::default(),
@@ -151,7 +150,7 @@ pub(crate) fn check_declared_step_conflicts(
     for step in &root.steps {
         let step_name = step.name.0.as_ref();
         if names.iter().any(|declared| declared.as_ref() == step_name) {
-            return Err(located(
+            return Err(linking::located(
                 source,
                 step.span,
                 &[],
@@ -171,8 +170,8 @@ pub(crate) fn rewrite_select_declared_sources(
     names: &BTreeSet<&ObservationBindingName>,
 ) {
     let joined = match &mut select.join {
-        crate::query_syntax::types::Joining::Alone => None,
-        crate::query_syntax::types::Joining::Joined(join) => Some(&mut join.source),
+        Joining::Alone => None,
+        Joining::Joined(join) => Some(&mut join.source),
     };
     for input in std::iter::once(&mut select.from).chain(joined) {
         if let SourceReference::Step(name) = &input.reference
@@ -181,9 +180,7 @@ pub(crate) fn rewrite_select_declared_sources(
                 .iter()
                 .any(|declared| declared.as_ref() == name.0.as_ref())
         {
-            input.reference = SourceReference::Relation(
-                crate::ryo_ql_syntax::types::WrittenRelation(name.0.as_ref().into()),
-            );
+            input.reference = SourceReference::Relation(WrittenRelation(name.0.as_ref().into()));
         }
     }
 }
@@ -198,7 +195,7 @@ pub(crate) fn rewrite_call_declared_arguments(
     for argument in &mut call.arguments {
         let relation_input = shape.is_some_and(|shape| {
             crate::operation_shapes::service::is_input(shape.inputs, &argument.name)
-                == crate::operation_shapes::types::ArgumentRole::Input
+                == ArgumentRole::Input
         }) || fragment.is_some_and(|fragment| {
             fragment
                 .inputs
@@ -233,7 +230,7 @@ pub(crate) fn rewrite_call_declared_arguments(
             | ArgumentValue::Map(_) => None,
         };
         if let Some(name) = external {
-            argument.value = ArgumentValue::Text(crate::ryo_ql_syntax::types::WrittenLiteral(name));
+            argument.value = ArgumentValue::Text(WrittenLiteral(name));
         }
     }
 }

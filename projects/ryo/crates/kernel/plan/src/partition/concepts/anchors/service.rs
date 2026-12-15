@@ -1,22 +1,19 @@
 //! File-anchoring rules and base relation scope checks for rule partitioning.
-
 use super::interface::AnchorsServicePort;
-
-use crate::expansion::service::{bases, calls, shape};
+use crate::expansion::service as expansion;
 use crate::expansion::types::Steps;
 use crate::partition::concepts::anchors::types::{
     AnchorMode, AnchorStatus, BaseScope, HostedFileColumns, ScopeOnly, UnslicedHost,
 };
-use crate::partition::concepts::columns::service::{find_column_kind, shape_columns};
+use crate::partition::concepts::columns::service as columns;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::types::BaseUse;
 use instrumentation::Instruments;
 use ryo_operators::{EdgeKeys, StepNumber};
 use ryo_relations::catalog::types::{Relation, RowScope};
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ColumnName, NameText},
-};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, NameText};
+use ryo_tree::tree_read::types::Presence;
 
 /// Report whether a cell kind anchors rows to one file under `mode`.
 pub(crate) const fn anchors(mode: AnchorMode, kind: CellKind) -> AnchorStatus {
@@ -33,7 +30,7 @@ pub(crate) const fn anchors(mode: AnchorMode, kind: CellKind) -> AnchorStatus {
 
 /// Report whether a base step is project-wide under the given excluded held set.
 pub(crate) fn is_wide_base(steps: &Steps, step: StepNumber, sliced_held: &[Relation]) -> BaseScope {
-    let wide = bases(steps, step).iter().any(|base| match base {
+    let wide = expansion::bases(steps, step).iter().any(|base| match base {
         BaseUse::Catalog {
             relation,
             scope: RowScope::Project,
@@ -56,7 +53,7 @@ pub(crate) fn is_wide_base(steps: &Steps, step: StepNumber, sliced_held: &[Relat
 
 /// Report whether a base step is a hosted table carrying at least one file column.
 pub(crate) fn is_file_hosted(steps: &Steps, step: StepNumber) -> HostedFileColumns {
-    let has_file = bases(steps, step).iter().any(|base| match base {
+    let has_file = expansion::bases(steps, step).iter().any(|base| match base {
         BaseUse::Hosted { file_columns, .. } => !file_columns.is_empty(),
         BaseUse::Catalog { .. } | BaseUse::Declared(_) | BaseUse::Observation(_) => false,
     });
@@ -70,10 +67,10 @@ pub(crate) fn is_file_hosted(steps: &Steps, step: StepNumber) -> HostedFileColum
 /// Report whether every base in `steps` is project-held, hosted, or `filesystem.file`.
 pub(crate) fn all_bases_scope_only(steps: &Steps) -> ScopeOnly {
     let file_inventory = steps.as_ref().file_inventory;
-    let mut saw_base = ryo_tree::tree_read::types::Presence::Absent;
-    for place in 0..calls(steps).len() {
-        for base in bases(steps, StepNumber::from(place)) {
-            saw_base = ryo_tree::tree_read::types::Presence::Present;
+    let mut saw_base = Presence::Absent;
+    for place in 0..expansion::calls(steps).len() {
+        for base in expansion::bases(steps, StepNumber::from(place)) {
+            saw_base = Presence::Present;
             let scope_base = match base {
                 BaseUse::Hosted { .. }
                 | BaseUse::Catalog {
@@ -88,7 +85,7 @@ pub(crate) fn all_bases_scope_only(steps: &Steps) -> ScopeOnly {
             }
         }
     }
-    if saw_base == ryo_tree::tree_read::types::Presence::Present {
+    if saw_base == Presence::Present {
         ScopeOnly::Yes
     } else {
         ScopeOnly::No
@@ -115,9 +112,9 @@ pub(crate) fn keys_hold(
     keys: &[ColumnName],
     mode: AnchorMode,
 ) -> AnchorStatus {
-    let step_shape = shape(steps, step);
+    let step_shape = expansion::shape(steps, step);
     let held = keys.iter().any(|name| {
-        find_column_kind(step_shape, NameText::from(name.as_ref()))
+        columns::find_column_kind(step_shape, NameText::from(name.as_ref()))
             .is_some_and(|kind| anchors(mode, kind) == AnchorStatus::Anchored)
     });
     if held {
@@ -147,7 +144,7 @@ pub(crate) fn column_anchored(
     name: NameText<'_>,
     mode: AnchorMode,
 ) -> AnchorStatus {
-    let held = find_column_kind(shape(steps, step), name)
+    let held = columns::find_column_kind(expansion::shape(steps, step), name)
         .is_some_and(|kind| anchors(mode, kind) == AnchorStatus::Anchored);
     if held {
         AnchorStatus::Anchored
@@ -158,7 +155,7 @@ pub(crate) fn column_anchored(
 
 /// Report whether any column in `step_shape` is file-anchored under `mode`.
 pub(crate) fn shape_has_anchor(step_shape: &Shape, mode: AnchorMode) -> AnchorStatus {
-    let has = shape_columns(step_shape)
+    let has = columns::shape_columns(step_shape)
         .iter()
         .any(|col| anchors(mode, col.kind) == AnchorStatus::Anchored);
     if has {
@@ -189,8 +186,8 @@ impl<I: Instruments> AnchorsServicePort for AnchorsService<I> {
             concat!(module_path!(), stringify!(::project_catalog_relations)).into(),
             || {
                 let mut relations = Vec::new();
-                for place in 0..calls(steps).len() {
-                    for base in bases(steps, StepNumber::from(place)) {
+                for place in 0..expansion::calls(steps).len() {
+                    for base in expansion::bases(steps, StepNumber::from(place)) {
                         if let BaseUse::Catalog {
                             relation,
                             scope: RowScope::Project,

@@ -1,14 +1,13 @@
 //! Unit tests for crossing column projection and literal-key filter extraction.
-
 use super::types::CrossingProjection;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
-use crate::expansion::service::calls;
-use crate::lower_fixture::single_pack;
+use crate::expansion::service as expansion;
+use crate::lower_fixture;
 use crate::partition::concepts::filters::interface::FiltersServicePort;
 use crate::partition::types::{CrossingKey, KeyBytes};
 use instrumentation::Off;
-use ryo_operators::{OperatorCatalogService, RuleOrdinal, StepNumber};
+use ryo_operators::{ColumnSet, OperatorCatalogService, OperatorItems, RuleOrdinal, StepNumber};
 use ryo_relations::CatalogService;
 use ryo_table::table::schema::ColumnNumber;
 
@@ -27,19 +26,18 @@ fn check(service: &impl FiltersServicePort) {
                  let b = select id, text from \"syntax-tree\";\n\
                  let j = select a.id as id, a.file as file, a.span as span from a as a join b as b on a.text = b.text where a.text = \"target\";\n\
                  emit j subject \"file\" key(\"span\");";
-    let pack = single_pack("r0", query);
-    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded =
-        crate::lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-            pack: &pack,
-            hosted: &[],
-            declared: &[],
-            bound_observations: &[],
-        });
-    let last = StepNumber::from(calls(&expanded.steps).len() - 1);
+    let pack = lower_fixture::single_pack("r0", query);
+    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
+    let last = StepNumber::from(expansion::calls(&expanded.steps).len() - 1);
     let src = StepNumber::from(1_usize);
     let expected = CrossingProjection {
-        columns: ryo_operators::ColumnSet([0_u32, 1, 2, 3].map(ColumnNumber::from).into()),
+        columns: ColumnSet([0_u32, 1, 2, 3].map(ColumnNumber::from).into()),
         keys: vec![CrossingKey {
             column: ColumnNumber::from(1_u32),
             text: KeyBytes::from(ryo_symbols::lookup::types::TextBytes::from(

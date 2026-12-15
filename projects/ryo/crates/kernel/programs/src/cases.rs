@@ -1,35 +1,39 @@
 //! Shared unit-test helpers and local collaborator doubles for `ryo_programs`.
-
+use crate::bind::types::BoundPrograms;
+use crate::load::interface::LoadServicePort;
 use crate::load::types::{
-    LinkedLanguage, LoadRequest, LoadedRules, PackSource, RelationSupply, RuleSource, Supply,
+    LinkedLanguage, LoadRequest, LoadedRules, PackSource, RelationSupply, RuleRefusal, RuleSource,
+    Supply,
 };
 use instrumentation::Off;
 use ryo_operators::{
     LogicalProgram, OperatorCall, OperatorFault, Prepare, PreparedProgram, RelationInput,
     RuleOrdinal, StepNumber, StepScope,
 };
-use ryo_plan::{
-    lower::errors::PlanError,
-    lower::interface::LowerServicePort,
-    lower::types::{
-        BindingNumber, BindingSlice, DeclaredShape, EmitSubject, JudgedQuery, LowerRequest,
-        PackPrograms, Plan, PlanEmit, PlanRelation, PlannedRule, RelationSource, RuleEmit, RuleId,
-        RuleRole, StepNodes, UnplannedRule, WorkerRule, WrittenText,
-    },
-    partition::types::{RuleCut, RuleSlice},
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, DeclaredShape, EmitSubject, JudgedQuery, LowerRequest,
+    PackPrograms, Plan, PlanEmit, PlanRelation, PlannedRule, RelationSource, RuleEmit, RuleId,
+    RuleRole, StepNodes, UnplannedRule, WorkerRule, WrittenText,
 };
-use ryo_relations::{
-    CatalogService,
-    catalog::interface::Catalog as _,
-    catalog::types::Relation,
-    description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName},
+use ryo_plan::partition::types::{RuleCut, RuleSlice};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::{
+    KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName,
 };
-use ryo_ryoql::{CheckedQuery, QueryModuleCatalog, RuleText, RyoQlSyntaxEnv};
+use ryo_ryoql::{
+    CheckedQuery, ProgramIdentityService, ProgramLineService, ProgramTextService,
+    QueryModuleCatalog, QuerySyntaxService, QueryTokensService, RuleText, RyoQlSyntaxEnv,
+};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{CellKind, CellWord, ColumnName, Count, ShapeColumn},
-};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, ShapeColumn};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -40,16 +44,13 @@ pub(crate) const SAMPLE_QUERY: &str =
 /// Syntax fixture using the test grammar.
 pub(crate) struct TestEnv;
 impl RyoQlSyntaxEnv for TestEnv {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
+            QueryTokensService<Self::Instruments>,
             Self::Instruments,
         >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
     type Instruments = Off;
@@ -286,7 +287,7 @@ pub(crate) struct MockPrepare {
     /// Count of `prepare` calls.
     pub calls: Arc<AtomicUsize>,
     /// Queued scripted results.
-    pub answers: Arc<Mutex<std::collections::VecDeque<Result<PreparedProgram, OperatorFault>>>>,
+    pub answers: Arc<Mutex<VecDeque<Result<PreparedProgram, OperatorFault>>>>,
     /// Optional word to intern on every prepare call.
     pub intern_word: Option<WrittenText>,
 }
@@ -304,7 +305,7 @@ impl MockPrepare {
     /// Install the worker dictionary before the script runs.
     pub(crate) fn bind<D, P>(self, dictionaries: D, delegate: P) -> Scripted<D, P>
     where
-        D: ryo_symbols::intern::interface::InternServicePort,
+        D: InternServicePort,
         P: Prepare,
     {
         Scripted {
@@ -314,12 +315,12 @@ impl MockPrepare {
         }
     }
 }
-impl<D: ryo_symbols::intern::interface::InternServicePort, P: Prepare> Prepare for Scripted<D, P> {
+impl<D: InternServicePort, P: Prepare> Prepare for Scripted<D, P> {
     fn prepare(
         &self,
         program: &LogicalProgram<'_>,
         kind_words: &[CellWord],
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
+        symbols: &mut Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
         let _prev = self.script.calls.fetch_add(1, Ordering::Relaxed);
         if let Some(word) = &self.script.intern_word {
@@ -334,7 +335,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort, P: Prepare> Prepare f
 
 /// Run a single-pack load over `names`, `ordinals`, and `languages`.
 pub(crate) fn load_pack(
-    svc: &impl crate::load::interface::LoadServicePort,
+    svc: &impl LoadServicePort,
     names: &[&str],
     ords: &[RuleOrdinal],
     langs: &[LinkedLanguage],
@@ -368,13 +369,13 @@ pub(crate) fn load_pack(
 
 /// Wire the grammar for this fixture.
 pub(crate) const fn grammar() -> <TestEnv as RyoQlSyntaxEnv>::Documents {
-    ryo_ryoql::ProgramTextService::new(
-        ryo_ryoql::ProgramLineService::new(
-            ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),
-            ryo_ryoql::QueryTokensService::new(Off),
+    ProgramTextService::new(
+        ProgramLineService::new(
+            QuerySyntaxService::new(QueryTokensService::new(Off), Off),
+            QueryTokensService::new(Off),
             Off,
         ),
-        ryo_ryoql::ProgramIdentityService::new(Off),
+        ProgramIdentityService::new(Off),
         Off,
     )
 }
@@ -390,8 +391,6 @@ pub(crate) enum ExpectedLoad {
 
 impl PartialEq<ExpectedLoad> for LoadedRules {
     fn eq(&self, other: &ExpectedLoad) -> bool {
-        use crate::load::types::RuleRefusal;
-
         let state = self.programs.as_ref();
         if !state.admitted.is_empty() || !state.admitted_index.is_empty() {
             return false;
@@ -415,13 +414,13 @@ impl PartialEq<ExpectedLoad> for LoadedRules {
 #[derive(Debug)]
 pub(crate) struct MissingBinding(pub BindingNumber);
 
-impl PartialEq<MissingBinding> for crate::bind::types::BoundPrograms {
+impl PartialEq<MissingBinding> for BoundPrograms {
     fn eq(&self, other: &MissingBinding) -> bool {
         let state = self.as_ref();
         state.refusals.len() == 1
             && matches!(
                 state.refusals.get(&other.0),
-                Some(crate::load::types::RuleRefusal::NoEngineSchema)
+                Some(RuleRefusal::NoEngineSchema)
             )
             && state.bound_rules.is_empty()
             && state.bound_index.is_empty()

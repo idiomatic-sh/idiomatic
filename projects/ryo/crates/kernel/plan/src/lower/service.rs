@@ -1,31 +1,24 @@
 //! Plan lowering, logical program merging, and query judgment service.
-
 use crate::expansion::interface::{Expand, ExpandRequest};
-use crate::expansion::service::calls;
+use crate::expansion::service as expansion;
 use crate::expansion::types::{ExpandedPack, StepsInner};
 use crate::kind_check::interface::KindCheck;
 use crate::kind_check::types::KindVerdict;
-use crate::lower::concepts::bases::service::{assemble_logical_program, borrow_input};
-use crate::lower::concepts::intern::service::{
-    failure_to_plan_error, record_observing_pack_refusal, remap_pack_relations,
-};
+use crate::lower::concepts::bases::service as bases;
+use crate::lower::concepts::bases::service::borrow_input;
+use crate::lower::concepts::intern::service as intern;
 use crate::lower::concepts::intern::types::RelationKey;
 use crate::lower::concepts::judge::service::QueryPacks;
 use crate::lower::concepts::judge::types::JudgePack;
-use crate::lower::concepts::split::service::{
-    StepReachability, compact_disconnected, split_rule_steps,
-};
+use crate::lower::concepts::split::service as split;
+use crate::lower::concepts::split::service::StepReachability;
 use crate::lower::constants::{PlanCount, PlanOutcome, PlanPoint};
 use crate::lower::errors::PlanError;
-use crate::lower::interface::MergeServicePort as _;
-use crate::lower::interface::{LowerServicePort, MergeSessionsServicePort};
-use crate::lower::types::LowerParts;
-use crate::lower::types::PreparedLogical;
-use crate::lower::types::SharedPlanData;
-use crate::lower::types::SplitRuleSteps;
+use crate::lower::interface::{LowerServicePort, MergeServicePort as _, MergeSessionsServicePort};
 use crate::lower::types::{
-    BindingNodes, BindingNumber, JudgedQuery, LowerRequest, PackPrograms, Plan, PlannedRule,
-    RuleEmit, RuleRole, StepNodes, UnplannedRule, WorkerRule,
+    BindingNodes, BindingNumber, JudgedQuery, LowerParts, LowerRequest, MergeKeys, PackPrograms,
+    Plan, PlannedRule, PreparedLogical, RuleEmit, RuleRole, SharedPlanData, SplitRuleSteps,
+    StepNodes, UnplannedRule, WorkerRule,
 };
 use crate::partition::concepts::pushdown::interface::PushdownServicePort;
 use crate::partition::interface::PartitionServicePort;
@@ -38,7 +31,10 @@ use ryo_operators::{LogicalProgram, PlanInput, PlanNodeId, RelationInput, StepNu
 use ryo_relations::description::types::KindVocabularies;
 use ryo_ryoql::{CheckError, CheckedQuery};
 use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::Presence;
 use std::collections::HashMap;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
+use std::ops::Index;
 
 /// Collaborator environment required to construct a lowerer.
 pub(super) trait LowerEnv: Send + Sync {
@@ -112,9 +108,9 @@ struct PackFinishInput<'a> {
     /// Syntax kind vocabularies for kind checking.
     kinds: &'a KindVocabularies,
     /// Optional native unique-key column name per admitted plan relation.
-    unique_keys: &'a crate::lower::types::MergeKeys,
+    unique_keys: &'a MergeKeys,
     /// Whether rules that declare observations should be skipped after a pack-level refusal.
-    skip_observing: ryo_tree::tree_read::types::Presence,
+    skip_observing: Presence,
 }
 
 /// Concrete [`LowerServicePort`] service holding its injected collaborators.
@@ -129,12 +125,12 @@ pub(super) struct LowerService<E: LowerEnv> {
     query_packs: QueryPacks<E::Instruments>,
 }
 
-impl<E> std::fmt::Debug for LowerService<E>
+impl<E> Debug for LowerService<E>
 where
     E: LowerEnv,
-    E::Instruments: std::fmt::Debug,
+    E::Instruments: Debug,
 {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(LowerService))
             .field(stringify!(reachability), &self.reachability)
             .field(stringify!(query_packs), &self.query_packs)
@@ -199,12 +195,11 @@ impl<E: LowerEnv> LowerService<E> {
         };
         for failed in &expanded.unplanned {
             if failed.role != RuleRole::Emits
-                || (skip_observing == ryo_tree::tree_read::types::Presence::Present
-                    && is_observing(failed.ordinal))
+                || (skip_observing == Presence::Present && is_observing(failed.ordinal))
             {
                 continue;
             }
-            let error = failure_to_plan_error(&failed.failure);
+            let error = intern::failure_to_plan_error(&failed.failure);
             parts
                 .instruments
                 .outcome(PlanPoint::Lower.into(), PlanOutcome::Refused.into());
@@ -217,8 +212,7 @@ impl<E: LowerEnv> LowerService<E> {
 
         for rule in &expanded.rules {
             if rule.role != RuleRole::Emits
-                || (skip_observing == ryo_tree::tree_read::types::Presence::Present
-                    && is_observing(rule.ordinal))
+                || (skip_observing == Presence::Present && is_observing(rule.ordinal))
             {
                 continue;
             }
@@ -231,12 +225,12 @@ impl<E: LowerEnv> LowerService<E> {
                     emit: rule.emit.clone(),
                 }
             } else {
-                split_rule_steps(&expanded.steps, rule.ordinal, &rule.emit)
+                split::split_rule_steps(&expanded.steps, rule.ordinal, &rule.emit)
             };
             if let KindVerdict::Unknown(unknown) =
                 parts
                     .kind_check
-                    .check(calls(&rule_steps), &plan.relations, kinds)
+                    .check(expansion::calls(&rule_steps), &plan.relations, kinds)
             {
                 parts
                     .instruments
@@ -248,12 +242,12 @@ impl<E: LowerEnv> LowerService<E> {
                 continue;
             }
             if single_rule_pack {
-                compact_disconnected(&mut rule_steps, rule.ordinal, &mut rule_emit);
+                split::compact_disconnected(&mut rule_steps, rule.ordinal, &mut rule_emit);
             }
             if self
                 .cut_filters
                 .pushdown_cut_filters(&mut rule_steps, rule.ordinal, &mut rule_emit)
-                == ryo_tree::tree_read::types::Presence::Present
+                == Presence::Present
             {
                 let compacted = parts.sessions.merge().normalize_rewritten_rule(
                     &mut rule_steps,
@@ -311,7 +305,7 @@ impl<E: LowerEnv> LowerService<E> {
             bound_observations: &query.observations,
         });
         if let Some(failed) = expanded.unplanned.first() {
-            return Err(failure_to_plan_error(&failed.failure));
+            return Err(intern::failure_to_plan_error(&failed.failure));
         }
         self.parts.passes.mark(&mut expanded.steps);
         let Some(RuleEmit::Written(written_emit)) = expanded.rules.first().map(|rule| &rule.emit)
@@ -319,10 +313,11 @@ impl<E: LowerEnv> LowerService<E> {
             return Err(PlanError::MissingEmit);
         };
         if !kinds.0.is_empty()
-            && let KindVerdict::Unknown(unknown) =
-                self.parts
-                    .kind_check
-                    .check(calls(&expanded.steps), &expanded.relations, kinds)
+            && let KindVerdict::Unknown(unknown) = self.parts.kind_check.check(
+                expansion::calls(&expanded.steps),
+                &expanded.relations,
+                kinds,
+            )
         {
             return Err(PlanError::UnknownKind(unknown));
         }
@@ -365,7 +360,7 @@ impl<E: LowerEnv> LowerServicePort for LowerService<E> {
                 declared: request.declared,
                 bound_observations: &[],
             });
-            remap_pack_relations(&mut expanded, &mut plan.relations, &mut relation_map);
+            intern::remap_pack_relations(&mut expanded, &mut plan.relations, &mut relation_map);
             self.parts.passes.mark(&mut expanded.steps);
             let unique_keys = merge.normalize_pack(&mut expanded.steps, &plan, &mut shared_data);
             {
@@ -389,15 +384,15 @@ impl<E: LowerEnv> LowerServicePort for LowerService<E> {
                 .iter()
                 .any(|rule| rule.role == RuleRole::Observed);
             let skip_observing = if has_observers && !expanded.unplanned.is_empty() {
-                let refused = record_observing_pack_refusal(pack, &expanded, &mut plan);
+                let refused = intern::record_observing_pack_refusal(pack, &expanded, &mut plan);
                 for _ in 0..usize::from(refused) {
                     self.parts
                         .instruments
                         .outcome(PlanPoint::Lower.into(), PlanOutcome::Refused.into());
                 }
-                ryo_tree::tree_read::types::Presence::Present
+                Presence::Present
             } else {
-                ryo_tree::tree_read::types::Presence::Absent
+                Presence::Absent
             };
             plan.rules.reserve(emitting_in_pack);
             plan.indices.reserve(emitting_in_pack);
@@ -464,8 +459,13 @@ impl<E: LowerEnv> LowerServicePort for LowerService<E> {
             .iter()
             .map(|merged| merged.inputs.iter().map(borrow_input).collect())
             .collect();
-        let program =
-            assemble_logical_program(&declarations, &nodes, &borrowed_lists, &subjects, &emits);
+        let program = bases::assemble_logical_program(
+            &declarations,
+            &nodes,
+            &borrowed_lists,
+            &subjects,
+            &emits,
+        );
         let step_map = StepNodes::from(bindings);
         self.parts.instruments.leave(
             start,
@@ -521,12 +521,12 @@ impl<E: LowerEnv> LowerServicePort for LowerService<E> {
     }
 }
 
-impl std::ops::Index<(BindingNumber, StepNumber)> for StepNodes {
+impl Index<(BindingNumber, StepNumber)> for StepNodes {
     type Output = PlanNodeId;
 
     fn index(&self, (binding, step): (BindingNumber, StepNumber)) -> &Self::Output {
-        let steps = std::ops::Index::index(self.as_ref(), &binding);
-        std::ops::Index::index(steps, usize::from(step))
+        let steps = Index::index(self.as_ref(), &binding);
+        Index::index(steps, usize::from(step))
     }
 }
 

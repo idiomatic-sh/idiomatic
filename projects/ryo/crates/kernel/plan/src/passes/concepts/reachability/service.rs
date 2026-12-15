@@ -1,8 +1,7 @@
 //! Input roles, multiplicity blindness, and semijoin source analysis.
-
-use crate::expansion::service::{calls, readers};
+use crate::expansion::service as expansion;
 use crate::expansion::types::Steps;
-use crate::passes::concepts::expressions::service::{aliases_read, conjuncts, read_alias};
+use crate::passes::concepts::expressions::service as expressions;
 use crate::passes::concepts::expressions::types::ReadAlias;
 use crate::passes::concepts::reachability::types::{
     Distinctness, InputRole, JoinTestPolicy, KeptSource, MultiplicityView, ProbePatch, RowBehavior,
@@ -10,7 +9,7 @@ use crate::passes::concepts::reachability::types::{
 };
 use hashbrown::HashSet;
 use instrumentation::Instruments;
-use ryo_operators::operator_catalog::service::items as select_items;
+use ryo_operators::operator_catalog::service as operator_catalog;
 use ryo_operators::{
     CountedRows, OperatorCall, RowCondition, SelectArguments, SelectedColumns, SourceOrdinal,
     StepNumber,
@@ -182,9 +181,9 @@ pub(crate) fn multiplicity_view(
         Some(Worked::Fails) => return MultiplicityView::Observing,
         Some(Worked::Open) | None => {}
     }
-    let all_calls = calls(steps);
+    let all_calls = expansion::calls(steps);
     let mut view = MultiplicityView::Blind;
-    for &reader in readers(steps, step) {
+    for &reader in expansion::readers(steps, step) {
         let Some(read_step) = all_calls.get(usize::from(reader)) else {
             continue;
         };
@@ -276,24 +275,27 @@ pub(crate) fn kept_source(select: &SelectArguments, policy: JoinTestPolicy) -> O
     let [first, second] = select.sources.as_slice() else {
         return None;
     };
-    let aliases = [read_alias(&first.alias), read_alias(&second.alias)];
+    let aliases = [
+        expressions::read_alias(&first.alias),
+        expressions::read_alias(&second.alias),
+    ];
     let [first_alias, second_alias] = &aliases;
     if aliases.contains(&ReadAlias::Unaliased) || first_alias == second_alias {
         return None;
     }
     let mut read: HashSet<ReadAlias> = HashSet::new();
-    for item in select_items(items) {
-        read.extend(aliases_read(&item.value));
+    for item in operator_catalog::items(items) {
+        read.extend(expressions::aliases_read(&item.value));
     }
     if policy == JoinTestPolicy::Required {
         let both = match &select.condition {
             RowCondition::Every => false,
-            RowCondition::Tested(condition) => {
-                conjuncts(condition.as_ref()).into_iter().any(|test| {
-                    let reads = aliases_read(test);
+            RowCondition::Tested(condition) => expressions::conjuncts(condition.as_ref())
+                .into_iter()
+                .any(|test| {
+                    let reads = expressions::aliases_read(test);
                     aliases.iter().all(|alias| reads.contains(alias))
-                })
-            }
+                }),
         };
         if !both {
             return None;
@@ -324,7 +326,7 @@ impl<I: Instruments> SemijoinAnalysis<I> {
     pub(crate) fn find_probes(&self, steps: &Steps) -> Vec<ProbePatch> {
         let point = concat!(module_path!(), stringify!(::find_probes)).into();
         self.instruments.measure(point, || {
-            let all_calls = calls(steps);
+            let all_calls = expansion::calls(steps);
             let mut memo = vec![Worked::Open; all_calls.len()];
             all_calls
                 .iter()

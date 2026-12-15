@@ -1,20 +1,17 @@
 //! Parse compatible catalogs and rule texts at most once per load.
 use super::interface::CatalogParseServicePort;
 use super::types::{ParsedLoad, RuleOrderEntry};
-use crate::load::types::{ProgramsCount, ProgramsPoint};
-use ryo_ryoql::{
-    ParsedModules, QueryModuleCatalog, UnreadFragment, parse::interface::ParseServicePort,
-};
-
 use crate::load::constants::MISSING_QUERY_MESSAGE;
-use crate::load::types::{LoadRequest, RuleRefusal, RuleSource};
+use crate::load::types::{LoadRequest, ProgramsCount, ProgramsPoint, RuleRefusal, RuleSource};
+use instrumentation::Instruments;
 use ryo_operators::{ParameterName, PlanConstant, RuleOrdinal};
-use ryo_plan::{
-    lower::errors::PlanError,
-    lower::types::{PackPrograms, PackRule, PlanLoweringError, RuleContext, WrittenText},
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::types::{PackPrograms, PackRule, PlanLoweringError, RuleContext, WrittenText};
+use ryo_ryoql::parse::interface::ParseServicePort;
+use ryo_ryoql::{
+    ParsedModules, QueryModuleCatalog, QuerySourceId, QueryView, RuleProgram, RuleText,
+    UnreadFragment, UnreadQuery,
 };
-
-use ryo_ryoql::{QuerySourceId, QueryView, RuleProgram, RuleText, UnreadQuery};
 use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -178,15 +175,13 @@ pub(super) struct CatalogParseService<P, I> {
     /// Recorder shared with the load service.
     instruments: I,
 }
-impl<P: ParseServicePort, I: instrumentation::Instruments> CatalogParseService<P, I> {
+impl<P: ParseServicePort, I: Instruments> CatalogParseService<P, I> {
     /// Bind the parser and recorder for this loader.
     pub(super) fn new(parse: P, instruments: I) -> Self {
         Self { parse, instruments }
     }
 }
-impl<P: ParseServicePort, I: instrumentation::Instruments> CatalogParseServicePort
-    for CatalogParseService<P, I>
-{
+impl<P: ParseServicePort, I: Instruments> CatalogParseServicePort for CatalogParseService<P, I> {
     /// Parse each distinct catalog once and each non-blank rule once, grouping by compatible catalog.
     fn parse_packs(&self, request: &LoadRequest<'_>) -> ParsedLoad {
         let start = self.instruments.enter(ProgramsPoint::LoadParse.into());

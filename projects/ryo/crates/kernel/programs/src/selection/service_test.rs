@@ -1,38 +1,36 @@
 //! Exercise every selected component through its production service contract.
 use super::interface::SelectionServicePort;
 use super::types::{BindParts, LoadParts, SnapshotParts};
-use crate::bind::{
-    interface::BindServicePort as _,
-    types::{BindLanguage, BindRequest},
-};
+use crate::bind::interface::BindServicePort as _;
+use crate::bind::types::{BindLanguage, BindRequest};
+use crate::cases;
 use crate::cases::{
-    ExpectedLoad, MissingBinding, MockLower, MockPrepare, TestEnv, base, catalog_rel, local_rule,
-    make_plan, ordinary_worker,
+    ExpectedLoad, MissingBinding, MockLower, MockPrepare, TestEnv, base, catalog_rel,
 };
-
-use crate::load::{
-    interface::LoadServicePort as _,
-    types::{LoadRequest, PackSource, RuleSource},
-};
-use crate::program_snapshot::{
-    interface::ProgramSnapshotServicePort as _, types::ProgramsSnapshotFault,
-};
+use crate::load::interface::LoadServicePort as _;
+use crate::load::types::{LoadRequest, PackSource, RuleSource};
+use crate::program_snapshot::interface::ProgramSnapshotServicePort as _;
+use crate::program_snapshot::types::ProgramsSnapshotFault;
 use instrumentation::Off;
-use ryo_plan::lower::types::RuleRole;
+use ryo_operators::worker::interface::WorkerServicePort as _;
+use ryo_operators::{Prepare, SnapshotServicePort};
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::{BindingNumber, RuleRole};
 use ryo_relations::{CatalogService, TermsService};
-use ryo_ryoql::RuleText;
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::TextId;
+use ryo_ryoql::parse::interface::ParseServicePort;
+use ryo_ryoql::{RuleText, RyoQlSyntaxService};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
+use ryo_tree::trees::interface::TreesServicePort as _;
 
 #[test]
 fn selected_components_handle_real_requests() {
-    use ryo_operators::worker::interface::WorkerServicePort as _;
-    use ryo_table::table::interface::TableServicePort as _;
-    use ryo_tree::trees::interface::TreesServicePort as _;
     let dictionaries = ryo_symbols::factory::new(Off);
     let ordinal = 19_u32.into();
-    let planned = local_rule(ordinal, vec![base(0)], 0);
-    let plan = make_plan(
+    let planned = cases::local_rule(ordinal, vec![base(0)], 0);
+    let plan = cases::make_plan(
         vec![catalog_rel(
             ryo_relations::catalog::types::Relation::Function,
         )],
@@ -41,7 +39,7 @@ fn selected_components_handle_real_requests() {
     );
     let load_parts = |configured| LoadParts {
         parse: ryo_ryoql::factory::new(
-            ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+            RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off),
             Off,
         ),
         lower: MockLower::with_plan(crate::lower_fixture::real_lower(), configured),
@@ -55,7 +53,7 @@ fn selected_components_handle_real_requests() {
         instruments: Off,
     };
     let selected = super::factory::new(load_parts(plan), Off).loader();
-    let accepted = crate::cases::load_pack(&selected, &["selected"], &[ordinal], &[]);
+    let accepted = cases::load_pack(&selected, &["selected"], &[ordinal], &[]);
     assert!(accepted.refused.is_empty(), "{:?}", accepted.refused);
     let index = &accepted.programs.as_ref().admitted_index;
     assert_eq!(index.len(), 1);
@@ -69,7 +67,7 @@ fn selected_components_handle_real_requests() {
         0
     );
 
-    let loader = load_parts(make_plan(Vec::new(), Vec::new(), Vec::new()));
+    let loader = load_parts(cases::make_plan(Vec::new(), Vec::new(), Vec::new()));
     let binder = BindParts {
         lower: MockLower::empty(crate::lower_fixture::real_lower()),
         prepare: crate::lower_fixture::scripted_prepare(
@@ -80,7 +78,7 @@ fn selected_components_handle_real_requests() {
         dictionaries: dictionaries.clone(),
         instruments: Off,
     };
-    let tables = ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    let tables = ryo_table::factory::new(Off, IndexSpare::default());
     let trees = ryo_tree::factory::new(Off, tables.row_lookup());
     let snapshots = SnapshotParts {
         plan_codec: ryo_operators::factory::new(Off, trees.lookup().clone()).snapshots(),
@@ -106,16 +104,16 @@ fn check<R, L, P, D, C>(
     codec: impl SelectionServicePort<SnapshotParts<C, D, Off>>,
     second: impl SelectionServicePort<SnapshotParts<C, D, Off>>,
 ) where
-    R: ryo_ryoql::parse::interface::ParseServicePort,
-    L: ryo_plan::lower::interface::LowerServicePort,
-    P: ryo_operators::Prepare + Send,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    C: ryo_operators::SnapshotServicePort + Clone + Send + Sync,
+    R: ParseServicePort,
+    L: LowerServicePort,
+    P: Prepare + Send,
+    D: InternServicePort<Instruments = Off>,
+    C: SnapshotServicePort + Clone + Send + Sync,
 {
     let ordinal = 19_u32.into();
-    let modules = crate::cases::empty_catalog();
-    let id = crate::cases::rule_id("selected");
-    let text = RuleText::Written(crate::cases::SAMPLE_QUERY.to_owned().into());
+    let modules = cases::empty_catalog();
+    let id = cases::rule_id("selected");
+    let text = RuleText::Written(cases::SAMPLE_QUERY.to_owned().into());
     let rules = [RuleSource {
         rule: &id,
         role: RuleRole::Emits,
@@ -137,15 +135,14 @@ fn check<R, L, P, D, C>(
     let missing = ExpectedLoad::MissingEmit(ordinal);
     assert_eq!(loading.loader().load(request), missing);
     let empty = crate::programs(
-        ryo_symbols::lookup::types::FrozenDictionary::default(),
+        FrozenDictionary::default(),
         0_u32.into(),
         Vec::new(),
         Vec::new(),
     );
-    let binding = ryo_plan::lower::types::BindingNumber(5.into());
-    let workers = [ordinary_worker(73_u32.into(), binding)];
-    let mut words = ryo_symbols::factory::new(Off)
-        .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let binding = BindingNumber(5.into());
+    let workers = [cases::ordinary_worker(73_u32.into(), binding)];
+    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let bind_request = BindRequest {
         language: BindLanguage::Unclaimed,
         bindings: &workers,
@@ -159,7 +156,7 @@ fn check<R, L, P, D, C>(
         expected
     );
     let refused = crate::lower_fixture::load_plan(
-        make_plan(Vec::new(), Vec::new(), Vec::new()),
+        cases::make_plan(Vec::new(), Vec::new(), Vec::new()),
         &[ordinal],
         &[],
     );

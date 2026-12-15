@@ -1,6 +1,6 @@
 //! Construct the component behind its contract.
-
 use super::interface::SelectServicePort;
+use super::service::SelectService;
 use crate::typing::concepts::conditions::interface::ConditionsServicePort;
 use crate::typing::concepts::resolve::interface::ResolveServicePort;
 use instrumentation::Instruments;
@@ -11,5 +11,5 @@ pub(crate) fn new(
     sources: impl ResolveServicePort,
     conditions: impl ConditionsServicePort,
 ) -> impl SelectServicePort {
-    super::service::SelectService::new(instruments, sources, conditions)
+    SelectService::new(instruments, sources, conditions)
 }

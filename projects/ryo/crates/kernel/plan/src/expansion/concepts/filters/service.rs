@@ -1,19 +1,16 @@
 //! Scalar expressions, filters, projections, and constant argument lowering.
-
-use crate::expansion::concepts::state::service::parameter_name;
+use crate::expansion::concepts::state::service as state;
 use crate::expansion::concepts::state::types::{AliasText, ColumnText};
 use crate::expansion::constants::{MISSING_ALTERNATIVE, MISSING_NEGATED_CONDITION, TRUTH_WORDS};
 use crate::lower::types::{PlanLoweringError, WrittenText};
+use hashbrown::HashMap;
 use instrumentation::Instruments;
 use ryo_operators::{
     AliasName, Comparator, ConstantEntry, ConstantEntryKey, ExpressionColumn, ExpressionPair,
     Function, FunctionCall, LiteralText, ParameterName, PlanConstant, PlanExpression, PlanNumber,
     RowComparison, RowCondition, SelectItem, SelectedColumns, SourceAlias, WholeNumber,
 };
-use ryo_ryoql::ryo_ql_syntax::service::{
-    argument_name_text, step_spelling_text, word_text_text, written_literal_text,
-    written_parameter_text,
-};
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{
     ArgumentValue, ColumnReference, Columns, Condition, Filter, Joining, Renaming, Select,
     SelectedValue, WrittenApplied, WrittenFunction, WrittenOperand, WrittenTest,
@@ -23,7 +20,7 @@ use ryo_table::table::types::ColumnName;
 /// Lower a `select`'s column projection list.
 pub(crate) fn lower_selected_columns(
     columns: &Columns,
-    parameters: &hashbrown::HashMap<ParameterName, PlanConstant>,
+    parameters: &HashMap<ParameterName, PlanConstant>,
 ) -> Result<SelectedColumns, PlanLoweringError> {
     match columns {
         Columns::Every => Ok(SelectedColumns::All),
@@ -78,7 +75,7 @@ impl<I: Instruments> SelectConditions<I> {
     pub(crate) fn lower_select_condition(
         &self,
         select: &Select,
-        parameters: &hashbrown::HashMap<ParameterName, PlanConstant>,
+        parameters: &HashMap<ParameterName, PlanConstant>,
     ) -> Result<RowCondition, PlanLoweringError> {
         let point = concat!(module_path!(), stringify!(::lower_select_condition)).into();
         self.instruments.measure(point, || {
@@ -122,7 +119,7 @@ pub(crate) fn fold_expressions(
 /// Lower a list of `where` conditions into a left-to-right conjunction.
 fn lower_conjunction(
     conditions: &[Condition],
-    parameters: &hashbrown::HashMap<ParameterName, PlanConstant>,
+    parameters: &HashMap<ParameterName, PlanConstant>,
 ) -> Result<Option<PlanExpression>, PlanLoweringError> {
     let mut lowered = Vec::with_capacity(conditions.len());
     for condition in conditions {
@@ -155,7 +152,7 @@ fn lower_conjunction(
 /// Lower one filter test into a [`PlanExpression`].
 fn lower_filter(
     filter: &Filter,
-    parameters: &hashbrown::HashMap<ParameterName, PlanConstant>,
+    parameters: &HashMap<ParameterName, PlanConstant>,
 ) -> Result<PlanExpression, PlanLoweringError> {
     let left = lower_operand(&filter.left, parameters)?;
     let right = lower_operand(&filter.right, parameters)?;
@@ -206,7 +203,7 @@ fn lower_filter(
 /// Lower one filter operand (`true`/`false` bare columns become literal text constants).
 fn lower_operand(
     written: &WrittenOperand,
-    parameters: &hashbrown::HashMap<ParameterName, PlanConstant>,
+    parameters: &HashMap<ParameterName, PlanConstant>,
 ) -> Result<PlanExpression, PlanLoweringError> {
     match written {
         WrittenOperand::Column(reference) => {
@@ -221,11 +218,14 @@ fn lower_operand(
             }
         }
         WrittenOperand::Parameter(name) => {
-            let value = lookup_param(&parameter_name(written_parameter_text(name)), parameters)?;
+            let value = lookup_param(
+                &state::parameter_name(ryo_ql_syntax::written_parameter_text(name)),
+                parameters,
+            )?;
             Ok(constant_to_expr(value))
         }
         WrittenOperand::Text(text) => {
-            let literal: &str = written_literal_text(text).into();
+            let literal: &str = ryo_ql_syntax::written_literal_text(text).into();
             Ok(PlanExpression::Literal(PlanConstant::Text(
                 LiteralText::from(literal.to_owned()),
             )))
@@ -240,7 +240,7 @@ fn lower_operand(
 /// Lower a scalar function application (`concat`, `pascal`, `camel`, `snake`, `kebab`, `lower`).
 fn lower_applied(
     applied: &WrittenApplied,
-    parameters: &hashbrown::HashMap<ParameterName, PlanConstant>,
+    parameters: &HashMap<ParameterName, PlanConstant>,
 ) -> Result<PlanExpression, PlanLoweringError> {
     let function = match applied.function {
         WrittenFunction::Concat => Function::Concat,
@@ -292,27 +292,28 @@ pub(crate) fn aliased_col(column: ColumnText<'_>, alias: AliasText<'_>) -> PlanE
 /// Lower a constant call argument value, resolving `$param` references.
 pub(crate) fn lower_constant(
     value: &ArgumentValue,
-    parameters: &hashbrown::HashMap<ParameterName, PlanConstant>,
+    parameters: &HashMap<ParameterName, PlanConstant>,
 ) -> Result<PlanConstant, PlanLoweringError> {
     match value {
         ArgumentValue::Text(text) => {
-            let literal: &str = written_literal_text(text).into();
+            let literal: &str = ryo_ql_syntax::written_literal_text(text).into();
             Ok(PlanConstant::Text(LiteralText::from(literal.to_owned())))
         }
         ArgumentValue::Number(number) => Ok(PlanConstant::Number(PlanNumber::Whole(
             WholeNumber::from(i64::from(*number)),
         ))),
         ArgumentValue::Word(word) => {
-            let text: &str = word_text_text(word).into();
+            let text: &str = ryo_ql_syntax::word_text_text(word).into();
             Ok(PlanConstant::Text(LiteralText::from(text.to_owned())))
         }
         ArgumentValue::Step(step) => {
-            let text: &str = step_spelling_text(&step.0).into();
+            let text: &str = ryo_ql_syntax::step_spelling_text(&step.0).into();
             Ok(PlanConstant::Text(LiteralText::from(text.to_owned())))
         }
-        ArgumentValue::Parameter(name) => {
-            lookup_param(&parameter_name(written_parameter_text(name)), parameters)
-        }
+        ArgumentValue::Parameter(name) => lookup_param(
+            &state::parameter_name(ryo_ql_syntax::written_parameter_text(name)),
+            parameters,
+        ),
         ArgumentValue::List(items) => {
             let mut values = Vec::with_capacity(items.len());
             for item in items {
@@ -323,7 +324,7 @@ pub(crate) fn lower_constant(
         ArgumentValue::Map(arguments) => {
             let mut entries: Vec<ConstantEntry> = Vec::new();
             for arg in arguments {
-                let key_text: &str = argument_name_text(&arg.name).into();
+                let key_text: &str = ryo_ql_syntax::argument_name_text(&arg.name).into();
                 let key = ConstantEntryKey::from(key_text.to_owned());
                 let val = lower_constant(&arg.value, parameters)?;
                 if let Some(existing) = entries.iter_mut().find(|entry| entry.key == key) {
@@ -340,7 +341,7 @@ pub(crate) fn lower_constant(
 /// Look up a bound parameter value by name.
 fn lookup_param(
     name: &ParameterName,
-    parameters: &hashbrown::HashMap<ParameterName, PlanConstant>,
+    parameters: &HashMap<ParameterName, PlanConstant>,
 ) -> Result<PlanConstant, PlanLoweringError> {
     parameters.get(name).cloned().ok_or_else(|| {
         PlanLoweringError::UnknownParameter(WrittenText::from(name.as_ref().to_owned()))

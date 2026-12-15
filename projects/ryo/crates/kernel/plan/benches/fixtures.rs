@@ -1,21 +1,22 @@
 //! Construct plan replay inputs and independent counterexamples.
+use crate::suites::kind_check::CorpusInputs;
 use instrumentation::{Instruments, Off};
 use ryo_operators::{
-    CaptureSeparator, ConstantEntry, ConstantEntryKey, EdgeKeys, LiteralText, OperatorCall,
-    OperatorLookup, OperatorName, OptionalColumn, PlanConstant, PlanNumber, WholeNumber,
+    CaptureSeparator, CompareService, ConstantEntry, ConstantEntryKey, EdgeKeys, FunctionItems,
+    LiteralText, OperatorCall, OperatorCatalogService, OperatorItems, OperatorLookup, OperatorName,
+    OptionalColumn, PlanConstant, PlanNumber, WholeNumber,
 };
-use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::lower::types::LowerParts;
+use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
+use ryo_plan::lower::types::{LowerParts, PlanLoweringError};
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
     ArgKey, ArgKeyRef, ArgumentsService, BuildOperatorCall as _, BuildTextCall as _,
-    DeduplicateArguments as _, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling,
-    OperatorsService, ParseArguments as _, ParseCaptures as _, ParsersService, ReadArguments as _,
-    TextOpsService, lower::types::PlanLoweringError,
+    DeduplicateArguments as _, ExpansionService, GivenArgs, KindCheckService, LoweredArg,
+    LoweredArgValue, OperatorSpelling, OperatorsService, ParseArguments as _, ParseCaptures as _,
+    ParsersService, ReadArguments as _, TextOpsService,
 };
 use ryo_relations::CatalogService;
-use ryo_replay::RecordingKit;
-use ryo_replay::ReplayError;
+use ryo_replay::{RecordingKit, ReplayError};
 use ryo_ryoql::Argument;
 use ryo_table::table::types::ColumnName;
 
@@ -82,7 +83,7 @@ type FixtureCalls<I> = OperatorsService<
 >;
 
 /// Plan expansion selected for these fixtures.
-type FixtureExpansion<I> = ryo_plan::ExpansionService<
+type FixtureExpansion<I> = ExpansionService<
     CatalogService,
     OperatorCatalogService<Off>,
     ArgumentsService<I>,
@@ -95,7 +96,7 @@ pub(crate) struct PackInput<I: Instruments> {
     /// Public expansion service with the selected recorder.
     pub(crate) expander: FixtureExpansion<I>,
     /// Corpus declarations and compiled modules.
-    pub(crate) inputs: crate::suites::kind_check::CorpusInputs,
+    pub(crate) inputs: CorpusInputs,
 }
 
 /// Concrete merge session wiring real domain collaborators over `I`.
@@ -108,11 +109,11 @@ pub(crate) struct Environment<I> {
     instruments: I,
 }
 
-impl<I> ryo_plan::lower::interface::MergeSessionsServicePort for Environment<I>
+impl<I> MergeSessionsServicePort for Environment<I>
 where
     I: Instruments,
 {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -125,24 +126,24 @@ where
 }
 
 /// Construct the production lowerer over the supplied measuring kit.
-pub(crate) fn service<I>(kit: I) -> impl ryo_plan::lower::interface::LowerServicePort
+pub(crate) fn service<I>(kit: I) -> impl LowerServicePort
 where
     I: Instruments,
 {
     ryo_plan::factory::new(LowerParts {
         sessions: Environment {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
             instruments: kit.clone(),
         },
         expand: build_expansion(
             CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            OperatorCatalogService::new(OperatorItems::all(), Off),
             kit.clone(),
         ),
-        kind_check: ryo_plan::KindCheckService::new(
+        kind_check: KindCheckService::new(
             CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             kit.clone(),
         ),
         typing: ryo_plan::factory::new((
@@ -178,7 +179,7 @@ where
 {
     let arguments = ArgumentsService::new(kit.clone());
     let calls = operator_calls(arguments.clone(), kit.clone());
-    ryo_plan::ExpansionService::new(catalog, operators, arguments, calls, kit)
+    ExpansionService::new(catalog, operators, arguments, calls, kit)
 }
 
 /// Replay the same policies used by the expander, with direct access to each contract.

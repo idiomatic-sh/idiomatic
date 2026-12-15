@@ -1,7 +1,6 @@
 //! Local [`instrumentation::Instruments`] recorder capturing entries, exits, counts, and outcomes.
-
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// One recorded instrumentation event.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,7 +25,7 @@ impl Recorder {
     pub(crate) fn snapshot(&self) -> Vec<Event> {
         self.events
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 }
@@ -37,7 +36,7 @@ impl Instruments for Recorder {
     fn enter(&self, point: PointName) -> Self::Start {
         self.events
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .push(Event::Enter(point));
         point
     }
@@ -45,14 +44,14 @@ impl Instruments for Recorder {
     fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
         self.events
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .push(Event::Leave(start, counts.to_vec()));
     }
 
     fn outcome(&self, point: PointName, outcome: OutcomeName) {
         self.events
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .push(Event::Outcome(point, outcome));
     }
 }

@@ -1,5 +1,5 @@
 //! Merge slots, step-phase classification tags, and merged preparation results.
-
+use crate::bind::types::{BindEntry, FilledRead, TreeNeed};
 use crate::load::types::{LoadedRuleBinding, RuleRefusal, SharedLoadedPlan};
 use ryo_operators::{OperatorFault, PreparedProgram, RuleOrdinal};
 use ryo_plan::lower::types::{BindingNumber, StepNodes, WorkerRule};
@@ -108,7 +108,6 @@ pub(crate) enum SliceCacheHit {
     Miss,
 }
 
-use crate::bind::types::{BindEntry, FilledRead, TreeNeed};
 /// Owned gate-vs-tail split emitted only when a binding actually defers tail reads.
 #[derive(Debug)]
 pub(crate) struct PublishedTailSplit {

@@ -1,7 +1,18 @@
 //! Every original grammar production, keyword and punctuation mark has a working example.
-
-use crate::ryo_ql_syntax::constants::{Keyword, Mark, keyword_text, mark_text};
+use crate::program_line::interface::{DeclarationGrammar as _, ProgramLines as _};
+use crate::program_text::interface::ProgramGrammar as _;
+use crate::query_syntax::interface::{QueryExpressions as _, SelectGrammar as _};
+use crate::query_tokens::interface::{CallArgumentGrammar as _, QueryTokens as _};
+use crate::ryo_ql_syntax::constants as ryo_ql_syntax_constants;
+use crate::ryo_ql_syntax::constants::{Keyword, Mark};
 use crate::ryo_ql_syntax::service_test::GRAMMAR;
+use crate::{ProgramLineService, QuerySyntaxService, QueryTokensService};
+use instrumentation::Off;
+use winnow::combinator;
+use winnow::combinator::eof;
+use winnow::prelude::*;
+use winnow::stream::LocatingSlice;
+
 #[test]
 fn every_production_example_is_read_whole_by_its_parser() {
     assert_eq!(uncovered(Coverage::ExamplesRead), 0);
@@ -63,30 +74,21 @@ enum Coverage {
 
 /// Whether the parser fn `name` reads `text` to its end: 0 when it does, 1 when it does not or no parser fn has the name.
 fn misread(name: &str, text: &str) -> usize {
-    use winnow::combinator::{eof, terminated};
-    use winnow::prelude::*;
-    use winnow::stream::LocatingSlice;
     fn whole<'i, O>(
         parser: impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<O>,
         text: &'i str,
     ) -> usize {
-        terminated(parser, eof)
+        combinator::terminated(parser, eof)
             .parse(LocatingSlice::new(text))
             .map_or(1, |_| 0)
     }
-    use crate::{
-        program_line::interface::{DeclarationGrammar as _, ProgramLines as _},
-        program_text::interface::ProgramGrammar as _,
-        query_syntax::interface::{QueryExpressions as _, SelectGrammar as _},
-        query_tokens::interface::{CallArgumentGrammar as _, QueryTokens as _},
-    };
-    use instrumentation::Off;
+
     let documents = crate::cases::grammar(Off);
-    let tokens = crate::QueryTokensService::new(Off);
-    let expressions = crate::QuerySyntaxService::new(crate::QueryTokensService::new(Off), Off);
-    let lines = crate::ProgramLineService::new(
-        crate::QuerySyntaxService::new(crate::QueryTokensService::new(Off), Off),
-        crate::QueryTokensService::new(Off),
+    let tokens = QueryTokensService::new(Off);
+    let expressions = QuerySyntaxService::new(QueryTokensService::new(Off), Off);
+    let lines = ProgramLineService::new(
+        QuerySyntaxService::new(QueryTokensService::new(Off), Off),
+        QueryTokensService::new(Off),
         Off,
     );
     match name {
@@ -155,8 +157,12 @@ fn uncovered(coverage: Coverage) -> usize {
                 .collect();
             let missing = KEYWORDS
                 .iter()
-                .map(|keyword| keyword_text(*keyword))
-                .chain(MARKS.iter().map(|mark| mark_text(*mark)))
+                .map(|keyword| ryo_ql_syntax_constants::keyword_text(*keyword))
+                .chain(
+                    MARKS
+                        .iter()
+                        .map(|mark| ryo_ql_syntax_constants::mark_text(*mark)),
+                )
                 .filter(|text| !written.contains(text))
                 .count();
             // `keyword_text` and `mark_text` match every variant with no wildcard, so their arms count the variants.

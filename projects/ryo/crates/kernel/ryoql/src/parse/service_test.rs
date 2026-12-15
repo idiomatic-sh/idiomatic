@@ -1,19 +1,19 @@
 //! Exercise admission of an ordered rule batch and a shared module catalog.
 use super::types::{RuleProgram, RuleText};
+use crate::cases::{Environment, FRAGMENT, ROOT};
 use crate::parse::interface::ParseServicePort;
 use crate::{
-    RyoQlSyntaxService,
-    cases::{Environment, FRAGMENT, ROOT, catalog},
+    QueryOrigin, QuerySourceId, QueryView, RefusalMessage, RyoQlSyntaxService, SyntaxError,
+    UnreadFragment, cases,
 };
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
+
 #[test]
 fn ordered_rules_keep_parser_diagnostic_and_skip_missing_text() {
     let kit = Recorder::default();
     let service = crate::parse::factory::new(
-        RyoQlSyntaxService::<Environment<Recorder>>::new(
-            crate::cases::grammar(kit.clone()),
-            kit.clone(),
-        ),
+        RyoQlSyntaxService::<Environment<Recorder>>::new(cases::grammar(kit.clone()), kit.clone()),
         kit.clone(),
     );
     let inputs = [
@@ -51,14 +51,11 @@ fn ordered_rules_keep_parser_diagnostic_and_skip_missing_text() {
 fn unread_fragment_refuses_the_catalog_and_retains_its_id_and_offset() {
     let kit = Recorder::default();
     let service = crate::parse::factory::new(
-        RyoQlSyntaxService::<Environment<Recorder>>::new(
-            crate::cases::grammar(kit.clone()),
-            kit.clone(),
-        ),
+        RyoQlSyntaxService::<Environment<Recorder>>::new(cases::grammar(kit.clone()), kit.clone()),
         kit.clone(),
     );
     let error = service
-        .modules(&catalog(&[
+        .modules(&cases::catalog(&[
             ("alpha", FRAGMENT),
             ("beta", "broken"),
             ("gamma", FRAGMENT),
@@ -92,20 +89,20 @@ impl PartialEq<RuleAnswer> for Vec<RuleProgram> {
 }
 
 fn check(service: &impl ParseServicePort) {
-    let valid = catalog(&[]);
-    let invalid = catalog(&[("beta", "broken")]);
+    let valid = cases::catalog(&[]);
+    let invalid = cases::catalog(&[("beta", "broken")]);
     let root = RuleText::Written(ROOT.to_owned().into());
     let missing = RuleText::Missing;
     assert_eq!(service.modules(&valid), Ok(crate::ParsedModules::default()));
-    let refusal = crate::UnreadFragment {
-        id: crate::QuerySourceId::from(crate::QueryView::from("beta")),
-        error: crate::SyntaxError::Located {
-            origin: crate::QueryOrigin {
-                source_id: crate::QuerySourceId::from(crate::QueryView::from("beta")),
-                span: crate::cases::span(0, 0),
+    let refusal = UnreadFragment {
+        id: QuerySourceId::from(QueryView::from("beta")),
+        error: SyntaxError::Located {
+            origin: QueryOrigin {
+                source_id: QuerySourceId::from(QueryView::from("beta")),
+                span: cases::span(0, 0),
                 trace: Vec::new().into(),
             },
-            message: crate::RefusalMessage::from(
+            message: RefusalMessage::from(
                 "expected an `import`, `param`, `let`, `observe` or `emit` line".to_owned(),
             ),
         },
@@ -117,8 +114,5 @@ fn check(service: &impl ParseServicePort) {
 
 #[test]
 fn admits_and_refuses_documents_through_the_port() {
-    check(&super::factory::new(
-        crate::cases::parser(),
-        instrumentation::Off,
-    ));
+    check(&super::factory::new(cases::parser(), Off));
 }

@@ -1,19 +1,19 @@
 //! Bind the syntax reader separately from batch admission.
 use instrumentation::Off;
-use ryo_ryoql::{RyoQlSyntaxEnv, RyoQlSyntaxService, Syntax};
+use ryo_ryoql::{
+    ProgramIdentityService, ProgramLineService, ProgramTextService, QuerySyntaxService,
+    QueryTokensService, RyoQlSyntaxEnv, RyoQlSyntaxService, Syntax,
+};
 
 struct Environment;
 impl RyoQlSyntaxEnv for Environment {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
+            QueryTokensService<Self::Instruments>,
             Self::Instruments,
         >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
     type Instruments = Off;
@@ -21,13 +21,13 @@ impl RyoQlSyntaxEnv for Environment {
 
 pub(crate) fn reader() -> impl Syntax {
     RyoQlSyntaxService::<Environment>::new(
-        ryo_ryoql::ProgramTextService::new(
-            ryo_ryoql::ProgramLineService::new(
-                ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),
-                ryo_ryoql::QueryTokensService::new(Off),
+        ProgramTextService::new(
+            ProgramLineService::new(
+                QuerySyntaxService::new(QueryTokensService::new(Off), Off),
+                QueryTokensService::new(Off),
                 Off,
             ),
-            ryo_ryoql::ProgramIdentityService::new(Off),
+            ProgramIdentityService::new(Off),
             Off,
         ),
         Off,

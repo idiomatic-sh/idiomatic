@@ -1,5 +1,6 @@
 //! The names of the winnow adapter: the words and marks RyoQL is written with. Text enters the
 //! engine here; the parsers match on these variants, never on text of their own.
+use crate::query_tokens::types::QueryView;
 
 /// A word of the grammar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,9 +175,7 @@ pub(crate) enum SyntaxPathArg {
 }
 
 /// Maps a written argument spelling to its `syntax_path` slot.
-pub(crate) fn syntax_path_arg(
-    name: crate::query_tokens::types::QueryView<'_>,
-) -> Option<SyntaxPathArg> {
+pub(crate) fn syntax_path_arg(name: QueryView<'_>) -> Option<SyntaxPathArg> {
     match <&str>::from(name) {
         "from" => Some(SyntaxPathArg::From),
         "id" => Some(SyntaxPathArg::Id),

@@ -1,28 +1,22 @@
 //! Expansion service: lowers a pack's rules and fragments into numbered, hash-consed steps.
-
 use crate::expansion::concepts::deduplication::interface::DeduplicateArguments;
-use crate::expansion::concepts::filters::service::{
-    SelectConditions, lower_constant, lower_selected_columns,
-};
+use crate::expansion::concepts::filters::service as filters;
+use crate::expansion::concepts::filters::service::SelectConditions;
 use crate::expansion::concepts::join::service::JoinSelects;
 use crate::expansion::concepts::operators::interface::BuildOperatorCall;
-use crate::expansion::concepts::pack::service::{PackOutputs, new_expander, record_rule, rollback};
-use crate::expansion::concepts::relations::service::{
-    RelationInputs, classify_unbound_step, context_table_call, observation_producer_steps,
-    producer_select,
-};
-use crate::expansion::concepts::state::service::{
-    RuleScopes, arg_key_ref, find_existing_step, hash_call, input_shapes_for, lookup_step,
-    operator_spelling, record_admitted_step, relation_key_ref, step_binding,
-};
+use crate::expansion::concepts::pack::service as pack;
+use crate::expansion::concepts::pack::service::PackOutputs;
+use crate::expansion::concepts::relations::service as relations;
+use crate::expansion::concepts::relations::service::RelationInputs;
+use crate::expansion::concepts::state::service as state;
+use crate::expansion::concepts::state::service::RuleScopes;
 use crate::expansion::concepts::state::types::{
     ArgKey, ArgKeyRef, FragmentAlias, FragmentInstance, LoweredArg, LoweredArgValue, ModuleId,
     ModuleRef, ObservationVisibility, OperatorSpelling, PackExpander, ProgramScope, RelationKeyRef,
     RelationLen, RollbackMark, StepBinding, StepLen, UnboundStepKind,
 };
-use crate::expansion::concepts::statements::service::{
-    FragmentScopes, lookup_fragment, lower_fragment_parameters, require_named_arg,
-};
+use crate::expansion::concepts::statements::service as statements;
+use crate::expansion::concepts::statements::service::FragmentScopes;
 use crate::expansion::constants::{ARG_FROM, ARG_LEFT, ARG_RIGHT, RELATION_ARGUMENTS};
 use crate::expansion::interface::{Expand, ExpandRequest};
 use crate::expansion::types::{ExpandedFailure, ExpandedPack, Steps};
@@ -35,11 +29,8 @@ use ryo_operators::{
     ProbeMark, RuleOrdinal, SelectArguments, SelectSource, StepInputs, StepNumber, UnionArguments,
 };
 use ryo_relations::catalog::interface::Catalog;
-use ryo_ryoql::check::service::observation_name_text;
-use ryo_ryoql::ryo_ql_syntax::service::{
-    argument_name_text, operation_name_text, step_spelling_text, word_text_text,
-    written_literal_text, written_name_text, written_relation_text,
-};
+use ryo_ryoql::check::service as check;
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{
     Argument, ArgumentValue, Attribution, Call, Expression, FragmentProgram, Joining, LetStep,
     QuerySource, QuerySpan, RuleProgram, Select, SourceReference, WrittenProgram,
@@ -195,7 +186,7 @@ where
     /// Run the two-pass expansion (producers first, then deferred observers) for one pack.
     fn expand_pack_inner(&self, request: &ExpandRequest<'_>) -> ExpandedPack {
         let file_inventory = self.relations.file_inventory();
-        let mut expander = new_expander(request, file_inventory);
+        let mut expander = pack::new_expander(request, file_inventory);
         let mut rules = Vec::new();
         let mut unplanned = Vec::new();
         let mut deferred: Vec<&PackRule> = Vec::new();
@@ -208,21 +199,21 @@ where
             let lowered = self.lower_pack_rule(&mut expander, rule);
             if let Err(ExpandedFailure::Lowering(PlanLoweringError::UnknownStep(name))) = &lowered
                 && rule.context.observations.iter().any(|obs| {
-                    let obs_name: &str = observation_name_text(&obs.name).into();
+                    let obs_name: &str = check::observation_name_text(&obs.name).into();
                     obs_name == name.as_ref()
                 })
             {
-                rollback(&mut expander, &mark);
+                pack::rollback(&mut expander, &mark);
                 deferred.push(rule);
                 continue;
             }
-            record_rule(&mut expander, &mut rules, &mut unplanned, rule, lowered);
+            pack::record_rule(&mut expander, &mut rules, &mut unplanned, rule, lowered);
         }
 
         expander.observations_open = ObservationVisibility::Open;
         for rule in deferred {
             let lowered = self.lower_pack_rule(&mut expander, rule);
-            record_rule(&mut expander, &mut rules, &mut unplanned, rule, lowered);
+            pack::record_rule(&mut expander, &mut rules, &mut unplanned, rule, lowered);
         }
 
         ExpandedPack {
@@ -281,8 +272,8 @@ where
         origin: &Attribution,
         span: QuerySpan,
     ) -> Result<StepNumber, ExpandedFailure> {
-        let hash = hash_call(&expander.hasher, &call);
-        if let Some(existing) = find_existing_step(expander, hash, &call) {
+        let hash = state::hash_call(&expander.hasher, &call);
+        if let Some(existing) = state::find_existing_step(expander, hash, &call) {
             return Ok(existing);
         }
         let step_inputs = self.operators.inputs(&call);
@@ -290,7 +281,7 @@ where
         let admitted_shape = if let Some(explicit) = base_shape {
             explicit
         } else {
-            let input_shapes = input_shapes_for(expander, &step_inputs);
+            let input_shapes = state::input_shapes_for(expander, &step_inputs);
             self.operators
                 .shape(&call, &input_shapes)
                 .map_err(|fault| ExpandedFailure::Admission {
@@ -300,7 +291,7 @@ where
                     fault,
                 })?
         };
-        Ok(record_admitted_step(
+        Ok(state::record_admitted_step(
             expander,
             hash,
             call,
@@ -326,7 +317,7 @@ where
         {
             return self.push_step(
                 expander,
-                context_table_call(table),
+                relations::context_table_call(table),
                 None,
                 None,
                 origin,
@@ -354,21 +345,21 @@ where
         origin: &Attribution,
         span: QuerySpan,
     ) -> Result<StepNumber, ExpandedFailure> {
-        if let Ok(step) = lookup_step(scope, name) {
+        if let Ok(step) = state::lookup_step(scope, name) {
             return Ok(step);
         }
-        let seen = match classify_unbound_step(expander, context, name) {
+        let seen = match relations::classify_unbound_step(expander, context, name) {
             UnboundStepKind::BoundObservation => {
                 return self.lower_base(expander, context, RelationKeyRef(name.0), origin, span);
             }
             UnboundStepKind::Unknown => {
-                return lookup_step(scope, name).map_err(ExpandedFailure::Lowering);
+                return state::lookup_step(scope, name).map_err(ExpandedFailure::Lowering);
             }
             UnboundStepKind::RuleObservation(seen) => seen,
         };
         let mut parts = Vec::new();
-        for output in observation_producer_steps(expander, seen) {
-            let projected = producer_select(output, &seen.columns);
+        for output in relations::observation_producer_steps(expander, seen) {
+            let projected = relations::producer_select(output, &seen.columns);
             parts.push(self.push_step(expander, projected, None, None, origin, span)?);
         }
         match parts.as_slice() {
@@ -401,7 +392,7 @@ where
             ArgumentValue::Text(relation) => self.lower_base(
                 expander,
                 context,
-                relation_key_ref(written_literal_text(relation)),
+                state::relation_key_ref(ryo_ql_syntax::written_literal_text(relation)),
                 origin,
                 span,
             ),
@@ -409,7 +400,7 @@ where
                 expander,
                 scope,
                 context,
-                step_binding(word_text_text(word)),
+                state::step_binding(ryo_ql_syntax::word_text_text(word)),
                 origin,
                 span,
             ),
@@ -417,7 +408,7 @@ where
                 expander,
                 scope,
                 context,
-                step_binding(step_spelling_text(&name.0)),
+                state::step_binding(ryo_ql_syntax::step_spelling_text(&name.0)),
                 origin,
                 span,
             ),
@@ -448,7 +439,7 @@ where
                 origin,
                 step.span,
             )?;
-            let name = step_binding(step_spelling_text(&step.name.0));
+            let name = state::step_binding(ryo_ql_syntax::step_spelling_text(&step.name.0));
             let _prev = scope.steps.insert(name, step_num);
         }
         Ok(())
@@ -482,7 +473,7 @@ where
         origin: &Attribution,
         span: QuerySpan,
     ) -> Result<StepNumber, ExpandedFailure> {
-        let columns = lower_selected_columns(&select.columns, &scope.parameters)
+        let columns = filters::lower_selected_columns(&select.columns, &scope.parameters)
             .map_err(ExpandedFailure::Lowering)?;
         let mut sources =
             vec![self.lower_source(expander, scope, context, &select.from, origin)?];
@@ -516,7 +507,7 @@ where
             SourceReference::Relation(relation) => self.lower_base(
                 expander,
                 context,
-                relation_key_ref(written_relation_text(relation)),
+                state::relation_key_ref(ryo_ql_syntax::written_relation_text(relation)),
                 origin,
                 source.span,
             )?,
@@ -524,7 +515,7 @@ where
                 expander,
                 scope,
                 context,
-                step_binding(step_spelling_text(&name.0)),
+                state::step_binding(ryo_ql_syntax::step_spelling_text(&name.0)),
                 origin,
                 source.span,
             )?,
@@ -544,9 +535,9 @@ where
         call: &'p Call,
         origin: &Attribution,
     ) -> Result<StepNumber, ExpandedFailure> {
-        let operator = operator_spelling(operation_name_text(&call.name));
+        let operator = state::operator_spelling(ryo_ql_syntax::operation_name_text(&call.name));
         if let Some(&fragment_id) = scope.imports.get(&FragmentAlias(operator.0)) {
-            let program = lookup_fragment(expander.fragments, fragment_id)?;
+            let program = statements::lookup_fragment(expander.fragments, fragment_id)?;
             let invocation = FragmentCall {
                 name: fragment_id,
                 fragment: program,
@@ -572,7 +563,7 @@ where
         let mut lowered_args = Vec::with_capacity(deduped.len());
         let mut written_inputs = Vec::new();
         for arg in deduped {
-            let name = arg_key_ref(argument_name_text(&arg.name));
+            let name = state::arg_key_ref(ryo_ql_syntax::argument_name_text(&arg.name));
             let value = if RELATION_ARGUMENTS.contains(&name.0) && !(name.0 == ARG_FROM && is_rows)
             {
                 let step = self
@@ -580,7 +571,7 @@ where
                 written_inputs.push(step);
                 LoweredArgValue::Step(step)
             } else {
-                let val = lower_constant(&arg.value, &scope.parameters)
+                let val = filters::lower_constant(&arg.value, &scope.parameters)
                     .map_err(ExpandedFailure::Lowering)?;
                 LoweredArgValue::Constant(val)
             };
@@ -610,7 +601,7 @@ where
             expander,
             scope,
             context,
-            require_named_arg(arguments, ArgKeyRef(ARG_LEFT))?,
+            statements::require_named_arg(arguments, ArgKeyRef(ARG_LEFT))?,
             origin,
             span,
         )?;
@@ -618,7 +609,7 @@ where
             expander,
             scope,
             context,
-            require_named_arg(arguments, ArgKeyRef(ARG_RIGHT))?,
+            statements::require_named_arg(arguments, ArgKeyRef(ARG_RIGHT))?,
             origin,
             span,
         )?;
@@ -640,8 +631,8 @@ where
         let fragment = invocation.fragment;
         let mut inputs = Vec::with_capacity(fragment.inputs.len());
         for input in &fragment.inputs {
-            let input_name = arg_key_ref(written_name_text(&input.name));
-            let arg = require_named_arg(invocation.arguments, input_name)?;
+            let input_name = state::arg_key_ref(ryo_ql_syntax::written_name_text(&input.name));
+            let arg = statements::require_named_arg(invocation.arguments, input_name)?;
             inputs.push(self.lower_relation_arg(
                 expander,
                 caller,
@@ -651,7 +642,7 @@ where
                 invocation.span,
             )?);
         }
-        let values = lower_fragment_parameters(fragment, invocation.arguments, caller)?;
+        let values = statements::lower_fragment_parameters(fragment, invocation.arguments, caller)?;
         let shareable = context.tables.is_empty() && context.observations.is_empty();
         let instance = FragmentInstance {
             fragment: ModuleId(invocation.name.0.to_owned()),
@@ -669,9 +660,10 @@ where
             &fragment.steps,
             invocation.origin,
         )?;
-        let result_name = step_binding(step_spelling_text(&fragment.result.step.0));
+        let result_name =
+            state::step_binding(ryo_ql_syntax::step_spelling_text(&fragment.result.step.0));
         let result_step =
-            lookup_step(&inner_scope, result_name).map_err(ExpandedFailure::Lowering)?;
+            state::lookup_step(&inner_scope, result_name).map_err(ExpandedFailure::Lowering)?;
         if shareable {
             let _prev = expander.instances.insert(instance, result_step);
         }

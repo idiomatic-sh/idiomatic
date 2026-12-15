@@ -1,13 +1,13 @@
 //! Select real and refusing sessions through the same recorder boundary.
-use crate::fixtures::{check_query, typing_checker};
+use crate::fixtures;
 use crate::recorder::{Event, EventLog, IsolatedRecorder};
-use ryo_plan::factory::new;
-use ryo_plan::typing::types::{PreparedTyping, TypingRefusal};
+use ryo_plan::factory as ryo_plan_factory;
+use ryo_plan::typing::errors::TypingError;
+use ryo_plan::typing::interface::TypingServicePort as _;
+use ryo_plan::typing::types::{LocatedFault, PreparedTyping, TypedQuery, TypingRefusal};
 use ryo_plan::typing_sessions::interface::{StatementTypingServicePort, TypingSessionsServicePort};
-use ryo_plan::{
-    typing::errors::TypingError,
-    typing::interface::TypingServicePort as _,
-    typing::types::{LocatedFault, TypedQuery},
+use ryo_relations::description::types::{
+    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation,
 };
 
 /// Decorate the real session with a refusal after output checking.
@@ -47,14 +47,16 @@ impl<S: StatementTypingServicePort> StatementTypingServicePort for RefuseOutput<
 
 #[test]
 fn caller_selects_the_statement_session_and_its_recorder() {
-    let query = check_query(
+    let query = fixtures::check_query(
         "let n = select id, file, span from \"syntax-tree\";\nemit n subject file key(span);",
     );
     let standard_log = EventLog::default();
     let alternate_log = EventLog::default();
-    let standard = typing_checker(new(IsolatedRecorder(standard_log.clone())).sessions());
-    let alternate = typing_checker(RefusingSessions(
-        new(IsolatedRecorder(alternate_log.clone())).sessions(),
+    let standard = fixtures::typing_checker(
+        ryo_plan_factory::new(IsolatedRecorder(standard_log.clone())).sessions(),
+    );
+    let alternate = fixtures::typing_checker(RefusingSessions(
+        ryo_plan_factory::new(IsolatedRecorder(alternate_log.clone())).sessions(),
     ));
     let typed = standard.check(&query).expect("standard statement checker");
     let headings: Vec<&str> = typed.headings.iter().map(AsRef::as_ref).collect();
@@ -103,17 +105,13 @@ fn caller_selects_the_statement_session_and_its_recorder() {
 
 #[test]
 fn typing_counts_only_steps_completed_before_a_refusal() {
-    use ryo_relations::description::types::{
-        HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation,
-    };
-
-    let mut query = check_query(
+    let mut query = fixtures::check_query(
         "let n = select id, file, span, kind from \"syntax-tree\";\n\
          let bad = select file, span from n where kind = 1;\n\
          emit bad subject file key(span);",
     );
     let log = EventLog::default();
-    let standard = typing_checker(new(log.clone()).sessions());
+    let standard = fixtures::typing_checker(ryo_plan_factory::new(log.clone()).sessions());
     let fault = standard.check(&query).expect_err("invalid second step");
     assert!(matches!(fault.error, TypingError::KindMismatch { .. }));
     assert_eq!(

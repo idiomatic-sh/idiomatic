@@ -1,29 +1,22 @@
 //! Local `subtree-class` verification: ensures class values stay within file-local selects and are dropped before emit.
-
 use super::interface::SubtreeServicePort;
-
-use crate::expansion::service::{bases, calls, emit, shape};
+use crate::expansion::service as expansion;
 use crate::expansion::types::Steps;
 use crate::lower::types::RuleEmit;
-use crate::partition::concepts::columns::service::{
-    equality_columns, find_column_kind, flattened_condition, locality_at, reach_at,
-    resolve_select_column, shape_columns, step_inputs_of,
-};
+use crate::partition::concepts::columns::service as columns;
 use crate::partition::concepts::columns::types::{
     EqualityPair, Locality, ResolvedColumn, StepReach,
 };
 use crate::partition::concepts::subtree::types::{ClassCheck, ClassReference, NodeKeys};
 use crate::partition::types::BaseUse;
 use instrumentation::Instruments;
-use ryo_operators::operator_catalog::service::items as select_items;
+use ryo_operators::operator_catalog::service as operator_catalog;
 use ryo_operators::{
     CountMark, OperatorCall, PlanExpression, RuleOrdinal, SelectArguments, SelectedColumns,
     StepNumber, SubtreeClassArguments,
 };
-use ryo_table::table::{
-    schema::ColumnNumber,
-    types::{CellKind, NameText},
-};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, NameText};
 
 /// Verify all key columns of a `subtree-class` step carry `CellKind::Node`.
 pub(crate) fn subtree_class_has_node_keys(
@@ -31,14 +24,17 @@ pub(crate) fn subtree_class_has_node_keys(
     subtree: &SubtreeClassArguments,
 ) -> NodeKeys {
     let id = NameText::from(subtree.id.as_ref());
-    let from_ok = find_column_kind(shape(steps, subtree.from), id) == Some(CellKind::Node);
-    let labels_ok = find_column_kind(shape(steps, subtree.labels), id) == Some(CellKind::Node);
-    let leaves_ok = find_column_kind(shape(steps, subtree.leaves), id) == Some(CellKind::Node);
-    let rel_shape = shape(steps, subtree.relation);
-    let parent_ok = find_column_kind(rel_shape, NameText::from(subtree.parent.as_ref()))
+    let from_ok = columns::find_column_kind(expansion::shape(steps, subtree.from), id)
         == Some(CellKind::Node);
-    let child_ok =
-        find_column_kind(rel_shape, NameText::from(subtree.child.as_ref())) == Some(CellKind::Node);
+    let labels_ok = columns::find_column_kind(expansion::shape(steps, subtree.labels), id)
+        == Some(CellKind::Node);
+    let leaves_ok = columns::find_column_kind(expansion::shape(steps, subtree.leaves), id)
+        == Some(CellKind::Node);
+    let rel_shape = expansion::shape(steps, subtree.relation);
+    let parent_ok = columns::find_column_kind(rel_shape, NameText::from(subtree.parent.as_ref()))
+        == Some(CellKind::Node);
+    let child_ok = columns::find_column_kind(rel_shape, NameText::from(subtree.child.as_ref()))
+        == Some(CellKind::Node);
     if from_ok && labels_ok && leaves_ok && parent_ok && child_ok {
         NodeKeys::AllNodes
     } else {
@@ -75,17 +71,25 @@ impl<I: Instruments> SubtreeServicePort for SubtreeService<I> {
                 return ClassCheck::Escapes;
             }
             let origin_idx = usize::from(origin);
-            let Some(last) = shape_columns(shape(steps, origin)).len().checked_sub(1) else {
+            let Some(last) = columns::shape_columns(expansion::shape(steps, origin))
+                .len()
+                .checked_sub(1)
+            else {
                 return ClassCheck::Escapes;
             };
             let class_col = ColumnNumber::from(u32::try_from(last).unwrap_or(u32::MAX));
-            let mut classes: Vec<Vec<ColumnNumber>> = vec![Vec::new(); calls(steps).len()];
+            let mut classes: Vec<Vec<ColumnNumber>> =
+                vec![Vec::new(); crate::expansion::service::calls(steps).len()];
             if let Some(slot) = classes.get_mut(origin_idx) {
                 slot.push(class_col);
             }
-            for (place, call) in calls(steps).iter().enumerate().skip(origin_idx + 1) {
+            for (place, call) in expansion::calls(steps)
+                .iter()
+                .enumerate()
+                .skip(origin_idx + 1)
+            {
                 let step_num = StepNumber::from(place);
-                let reads_any = step_inputs_of(steps, step_num).iter().any(|&src| {
+                let reads_any = columns::step_inputs_of(steps, step_num).iter().any(|&src| {
                     classes
                         .get(usize::from(src))
                         .is_some_and(|cols| !cols.is_empty())
@@ -93,7 +97,7 @@ impl<I: Instruments> SubtreeServicePort for SubtreeService<I> {
                 if !reads_any {
                     continue;
                 }
-                if locality_at(local, step_num) != Locality::Local {
+                if columns::locality_at(local, step_num) != Locality::Local {
                     return ClassCheck::Escapes;
                 }
                 let OperatorCall::Select(select) = call else {
@@ -109,7 +113,7 @@ impl<I: Instruments> SubtreeServicePort for SubtreeService<I> {
                     *slot = carried;
                 }
             }
-            let dropped_before_emit = match emit(steps, rule) {
+            let dropped_before_emit = match expansion::emit(steps, rule) {
                 RuleEmit::Written(written) => classes
                     .get(usize::from(written.step))
                     .is_none_or(Vec::is_empty),
@@ -133,17 +137,19 @@ fn ancestry_bases_are_catalog(steps: &Steps, origin: StepNumber) -> ClassCheck {
     }
     for place in (0..=origin_idx).rev() {
         let step_num = StepNumber::from(place);
-        if reach_at(&reached, step_num) != StepReach::Reached {
+        if columns::reach_at(&reached, step_num) != StepReach::Reached {
             continue;
         }
-        if matches!(calls(steps).get(place), Some(OperatorCall::Base(_)))
-            && !bases(steps, step_num)
-                .iter()
-                .all(|base| matches!(base, BaseUse::Catalog { .. }))
+        if matches!(
+            crate::expansion::service::calls(steps).get(place),
+            Some(OperatorCall::Base(_))
+        ) && !expansion::bases(steps, step_num)
+            .iter()
+            .all(|base| matches!(base, BaseUse::Catalog { .. }))
         {
             return ClassCheck::Escapes;
         }
-        for &src in step_inputs_of(steps, step_num) {
+        for &src in columns::step_inputs_of(steps, step_num) {
             if let Some(slot) = reached.get_mut(usize::from(src)) {
                 *slot = StepReach::Reached;
             }
@@ -158,9 +164,9 @@ fn carry_local_class(
     select: &SelectArguments,
     classes: &[Vec<ColumnNumber>],
 ) -> Option<Vec<ColumnNumber>> {
-    for term in flattened_condition(&select.condition) {
+    for term in columns::flattened_condition(&select.condition) {
         if expr_reads_class(steps, select, term, classes) == ClassReference::Found {
-            let EqualityPair { left, right } = equality_columns(steps, select, term)?;
+            let EqualityPair { left, right } = columns::equality_columns(steps, select, term)?;
             if is_class_column(select, left, classes) != ClassReference::Found
                 || is_class_column(select, right, classes) != ClassReference::Found
             {
@@ -172,9 +178,9 @@ fn carry_local_class(
         SelectedColumns::All => Some(carry_all_select_columns(steps, select, classes)),
         SelectedColumns::Items(shared) => {
             let mut carried = Vec::new();
-            for (idx, item) in select_items(shared).iter().enumerate() {
+            for (idx, item) in operator_catalog::items(shared).iter().enumerate() {
                 if let PlanExpression::Column(col_ref) = &item.value
-                    && let Some(resolved) = resolve_select_column(steps, select, col_ref)
+                    && let Some(resolved) = columns::resolve_select_column(steps, select, col_ref)
                     && is_class_column(select, resolved, classes) == ClassReference::Found
                 {
                     carried.push(ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)));
@@ -201,7 +207,7 @@ fn carry_all_select_columns(
         let src_classes = classes
             .get(usize::from(source.step))
             .map_or(&[][..], Vec::as_slice);
-        let col_count = shape_columns(shape(steps, source.step)).len();
+        let col_count = columns::shape_columns(expansion::shape(steps, source.step)).len();
         for offset in 0..col_count {
             let src_col = ColumnNumber::from(u32::try_from(offset).unwrap_or(u32::MAX));
             if src_classes.contains(&src_col) {
@@ -245,7 +251,7 @@ fn expr_reads_class(
     while let Some(node) = stack.pop() {
         match node {
             PlanExpression::Column(col_ref) => {
-                if let Some(resolved) = resolve_select_column(steps, select, col_ref)
+                if let Some(resolved) = columns::resolve_select_column(steps, select, col_ref)
                     && is_class_column(select, resolved, classes) == ClassReference::Found
                 {
                     return ClassReference::Found;

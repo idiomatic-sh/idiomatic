@@ -1,6 +1,4 @@
 //! Sibling type proofs for `lower/types.rs` wrappers and conversions.
-
-use crate::cases::{sample_kinds, worker_rule};
 use crate::lower::errors::PlanError;
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::{
@@ -8,8 +6,8 @@ use crate::lower::types::{
     EmitSubject, LowerRequest, ObservationProducer, PackAlias, PackPrograms, RuleContext, RuleRole,
     StepNodes,
 };
-use crate::lower_fixture::{lower_service, pack_rule, parse_modules, single_pack};
 use crate::partition::types::{RuleCut, RuleSlice};
+use crate::{cases, lower_fixture};
 use ryo_operators::{OperatorCall, PlanNodeId, RuleOrdinal, StepNumber};
 use ryo_ryoql::ObservationName;
 use ryo_table::table::types::{ColumnName, Count};
@@ -66,8 +64,8 @@ fn binding_lookup_borrows_the_original_nodes_and_distinguishes_empty_from_absent
 
 #[test]
 fn producer_alias_order_independent_emitter_and_scope_only_cut() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let ok_prod = "\
 let roots = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";
 observe roots as \"seen-roots\";
@@ -82,11 +80,11 @@ emit items subject \"file\" key(\"span\");";
 let files = select file from \"filesystem.file\";
 emit files subject \"file\" key(\"file\");";
 
-    let mut prod0 = pack_rule(0, "p0", ok_prod);
+    let mut prod0 = lower_fixture::pack_rule(0, "p0", ok_prod);
     prod0.role = RuleRole::Observed;
-    let mut prod1 = pack_rule(1, "p1", bad_prod);
+    let mut prod1 = lower_fixture::pack_rule(1, "p1", bad_prod);
     prod1.role = RuleRole::Observed;
-    let mut observer = pack_rule(2, "obs", observer_src);
+    let mut observer = lower_fixture::pack_rule(2, "obs", observer_src);
     observer.context = RuleContext {
         parameters: BTreeMap::new(),
         tables: Vec::new(),
@@ -109,12 +107,12 @@ emit files subject \"file\" key(\"file\");";
             ],
         }],
     };
-    let independent = pack_rule(3, "indep", independent_src);
+    let independent = lower_fixture::pack_rule(3, "indep", independent_src);
 
     let plan = service.lower(LowerRequest {
         packs: &[PackPrograms {
             rules: vec![prod0, prod1, observer, independent],
-            fragments: parse_modules(&[]),
+            fragments: lower_fixture::parse_modules(&[]),
         }],
         hosted: &[],
         declared: &[],
@@ -146,8 +144,8 @@ emit files subject \"file\" key(\"file\");";
 
 #[test]
 fn logical_merges_equal_steps_at_different_local_indices_and_concat_arg0_reads_right() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let q_short = "\
 let a = select id, file, span, kind from \"syntax-tree\" where kind = \"alpha-root\";
 emit a subject \"file\" key(\"span\");";
@@ -159,12 +157,12 @@ emit u subject \"file\" key(\"span\");";
     let plan = service.lower(LowerRequest {
         packs: &[
             PackPrograms {
-                rules: vec![pack_rule(0, "short", q_short)],
-                fragments: parse_modules(&[]),
+                rules: vec![lower_fixture::pack_rule(0, "short", q_short)],
+                fragments: lower_fixture::parse_modules(&[]),
             },
             PackPrograms {
-                rules: vec![pack_rule(1, "padded", q_padded)],
-                fragments: parse_modules(&[]),
+                rules: vec![lower_fixture::pack_rule(1, "padded", q_padded)],
+                fragments: lower_fixture::parse_modules(&[]),
             },
         ],
         hosted: &[],
@@ -175,8 +173,8 @@ emit u subject \"file\" key(\"span\");";
     let short_idx = plan.rules[0].steps.len() - 1;
     let padded_a_idx = plan.rules[1].steps.len() - 2;
     let bindings = [
-        worker_rule(0, 0, None, BindingSlice::Ordinary),
-        worker_rule(1, 1, None, BindingSlice::Ordinary),
+        cases::worker_rule(0, 0, None, BindingSlice::Ordinary),
+        cases::worker_rule(1, 1, None, BindingSlice::Ordinary),
     ];
     let nodes = service.logical(&plan, &bindings, |_prog, slots| slots);
     assert_eq!(
@@ -197,7 +195,7 @@ let b = select id, file, span, text from \"syntax-tree\" where kind = \"alpha-it
 let j = select l.file, l.span, concat(r.text, l.kind) as label from a as l join b as r on l.id = r.id;
 emit j subject \"file\" key(\"span\");";
     let concat_plan = service.lower(LowerRequest {
-        packs: &[single_pack("concat-arg0", concat_q)],
+        packs: &[lower_fixture::single_pack("concat-arg0", concat_q)],
         hosted: &[],
         declared: &[],
         kinds: &kinds,

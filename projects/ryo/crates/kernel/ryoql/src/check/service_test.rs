@@ -1,30 +1,35 @@
 //! Real source checks, origin projection and recording across admission services.
-use super::{errors::CheckError, interface::Check as _};
-use crate::cases::{Environment, FRAGMENT, IMPORT, ROOT, catalog, checker, request, span};
+use super::errors::CheckError;
+use super::interface::Check as _;
+use crate::cases::{Environment, FRAGMENT, IMPORT, ROOT};
 use crate::parse::interface::ParseServicePort as _;
 use crate::{
-    Attribution, NamedRelationSchema, ParameterType, RefusedQuery, RuleText, RyoQlSyntaxService,
+    Attribution, BoundObservationInput, CatalogIdentity, CheckEnv, CheckService, Conditions,
+    Expression, NamedRelationSchema, ObservationInputsService, ParameterType, QueryView,
+    RefusedQuery, RuleText, RyoQlSyntaxService, ValidationService, WrittenProgram, cases,
 };
-use crate::{CheckEnv, CheckService, Conditions, ObservationInputsService, ValidationService};
-use instrumentation::{Off, recording::Recorder};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_operators::operator_catalog::service::OperatorCatalogService;
+use ryo_operators::{OperatorItems, StepScope};
 use ryo_relations::CatalogService;
+use ryo_relations::description::types::HostedRelation;
+use ryo_table::table::types::CellKind;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash as _, Hasher as _};
 
 #[test]
 fn check_parsed_equals_check_and_reads_only_the_root() {
     let kit = Recorder::default();
     let parser = crate::factory::new(
-        RyoQlSyntaxService::<Environment<Recorder>>::new(
-            crate::cases::grammar(kit.clone()),
-            kit.clone(),
-        ),
+        RyoQlSyntaxService::<Environment<Recorder>>::new(cases::grammar(kit.clone()), kit.clone()),
         kit.clone(),
     );
-    let check = checker(kit.clone());
-    let modules = catalog(&[("fragment", FRAGMENT)]);
+    let check = cases::checker(kit.clone());
+    let modules = cases::catalog(&[("fragment", FRAGMENT)]);
     let parsed = parser.modules(&modules).expect("fragment");
     assert_eq!(parsed.as_ref().len(), 1);
-    let raw = request(IMPORT, &modules);
+    let raw = cases::request(IMPORT, &modules);
     let from_bundle = check.check(raw.clone()).expect("valid imported root");
     let from_parsed = check
         .check_parsed(raw, &parsed)
@@ -33,7 +38,9 @@ fn check_parsed_equals_check_and_reads_only_the_root() {
     assert_eq!(from_parsed.source.to_string(), "<query>");
     assert_eq!(
         from_parsed,
-        checker(Off).check(request(IMPORT, &modules)).expect("Off")
+        cases::checker(Off)
+            .check(cases::request(IMPORT, &modules))
+            .expect("Off")
     );
     let Attribution::Located(origin) = check.locate(&from_parsed, "node".into()) else {
         panic!("missing comparison attribution");
@@ -86,10 +93,10 @@ fn check_parsed_equals_check_and_reads_only_the_root() {
 
 #[test]
 fn parameter_types_use_the_vocabulary_of_the_declaring_document() {
-    let check = checker(Off);
+    let check = cases::checker(Off);
     let raw = format!("param p: set<>; {ROOT}");
     let error = check
-        .check(request(&raw, &catalog(&[])))
+        .check(cases::request(&raw, &cases::catalog(&[])))
         .expect_err("invalid root parameter");
     let CheckError::Invalid {
         message,
@@ -107,12 +114,15 @@ fn parameter_types_use_the_vocabulary_of_the_declaring_document() {
     );
     let root_with_path = format!("param p: path; {ROOT}");
     let checked = check
-        .check(request(&root_with_path, &catalog(&[])))
+        .check(cases::request(&root_with_path, &cases::catalog(&[])))
         .expect("root accepts path");
     assert_eq!(checked.parameters[0].kind, ParameterType::Text);
     let fragment = format!("param p: path; {FRAGMENT}");
     let fragment_error = check
-        .check(request(IMPORT, &catalog(&[("fragment", &fragment)])))
+        .check(cases::request(
+            IMPORT,
+            &cases::catalog(&[("fragment", &fragment)]),
+        ))
         .expect_err("fragment rejects path");
     assert!(
         fragment_error
@@ -122,7 +132,7 @@ fn parameter_types_use_the_vocabulary_of_the_declaring_document() {
 }
 #[test]
 fn conflicting_named_schemas_are_checked_at_lookup_after_parsing_and_linking() {
-    let check = checker(Off);
+    let check = cases::checker(Off);
     let named = |kind| NamedRelationSchema {
         name: "custom".to_owned().into(),
         columns: vec![ryo_table::table::types::ShapeColumn {
@@ -130,10 +140,7 @@ fn conflicting_named_schemas_are_checked_at_lookup_after_parsing_and_linking() {
             kind,
         }],
     };
-    let columns = [
-        named(ryo_table::table::types::CellKind::File),
-        named(ryo_table::table::types::CellKind::Span),
-    ];
+    let columns = [named(CellKind::File), named(CellKind::Span)];
     for (root, expected) in [
         (ROOT, None),
         ("broken", Some("at byte")),
@@ -142,7 +149,7 @@ fn conflicting_named_schemas_are_checked_at_lookup_after_parsing_and_linking() {
             Some("no relation named `nothing`"),
         ),
     ] {
-        let mut req = request(root, &catalog(&[]));
+        let mut req = cases::request(root, &cases::catalog(&[]));
         req.named = columns.to_vec();
         match expected {
             Some(reason) => assert!(
@@ -165,7 +172,7 @@ fn conflicting_named_schemas_are_checked_at_lookup_after_parsing_and_linking() {
         }
     }
     let root = "let hits=select * from \"custom\"; emit hits subject file key(file);";
-    let mut req = request(root, &catalog(&[]));
+    let mut req = cases::request(root, &cases::catalog(&[]));
     req.named = vec![columns[0].clone(), columns[0].clone()];
     let result = check
         .check(req.clone())
@@ -183,12 +190,12 @@ fn conflicting_named_schemas_are_checked_at_lookup_after_parsing_and_linking() {
         panic!("unexpected error: {error}");
     };
     assert_eq!(message.to_string(), "incompatible named relation custom");
-    assert_eq!(location, span(0, root.len()));
+    assert_eq!(location, cases::span(0, root.len()));
 }
 
 #[test]
 fn front_refusals_distinguish_unreadable_source_from_missing_relation() {
-    let check = checker(Off);
+    let check = cases::checker(Off);
     for (root, syntax) in [
         ("let h=;", true),
         (
@@ -197,7 +204,7 @@ fn front_refusals_distinguish_unreadable_source_from_missing_relation() {
         ),
     ] {
         let error = check
-            .check(request(root, &catalog(&[])))
+            .check(cases::request(root, &cases::catalog(&[])))
             .expect_err("recorded refusal");
         let CheckError::Located {
             origin,
@@ -221,8 +228,8 @@ fn front_refusals_distinguish_unreadable_source_from_missing_relation() {
 
 #[test]
 fn checked_query_retains_the_original_root_and_caller_schemas() {
-    let modules = catalog(&[]);
-    let hosted = ryo_relations::description::types::HostedRelation {
+    let modules = cases::catalog(&[]);
+    let hosted = HostedRelation {
         name: "host.placed".to_owned().into(),
         columns: Vec::new(),
     };
@@ -230,19 +237,19 @@ fn checked_query_retains_the_original_root_and_caller_schemas() {
         name: "request.placed".to_owned().into(),
         columns: vec![ryo_table::table::types::ShapeColumn {
             name: "where".to_owned().into(),
-            kind: ryo_table::table::types::CellKind::Span,
+            kind: CellKind::Span,
         }],
     };
-    let mut raw = request(ROOT, &modules);
+    let mut raw = cases::request(ROOT, &modules);
     raw.hosted.push(hosted.clone());
     raw.named.push(named.clone());
-    let checked = checker(Off).check(raw).expect("admitted root");
+    let checked = cases::checker(Off).check(raw).expect("admitted root");
     assert_eq!(checked.hosted, [hosted]);
     assert_eq!(checked.named, [named]);
     assert_eq!(checked.source.to_string(), "<query>");
     assert_eq!(
         checked.root,
-        crate::Syntax::read(&crate::cases::parser(), ROOT.into()).expect("written root")
+        crate::Syntax::read(&cases::parser(), ROOT.into()).expect("written root")
     );
 }
 
@@ -252,7 +259,7 @@ const CAPTURE: &str =
 
 #[test]
 fn front_refusal_rows() {
-    let subject = checker(Off);
+    let subject = cases::checker(Off);
     assert_eq!(CAPTURE.lines().count(), 14);
     for row in CAPTURE.lines() {
         let columns: Vec<_> = row.split('\t').collect();
@@ -260,16 +267,18 @@ fn front_refusal_rows() {
             panic!("invalid captured refusal: {row}");
         };
         let modules = if fragment.is_empty() {
-            catalog(&[])
+            cases::catalog(&[])
         } else {
-            catalog(&[("fragment", fragment)])
+            cases::catalog(&[("fragment", fragment)])
         };
         let start = start.parse().expect("captured starting byte");
         let end = end.parse().expect("captured ending byte");
-        let error = subject.check(request(root, &modules)).expect_err(name);
+        let error = subject
+            .check(cases::request(root, &modules))
+            .expect_err(name);
         assert_eq!(error.to_string(), *display, "{name}");
         let refused = RefusedQuery::from(error);
-        crate::cases::check_span(refused.span, span(start, end), name);
+        cases::check_span(refused.span, cases::span(start, end), name);
         match refused.origin {
             Attribution::Located(origin) => {
                 assert_eq!(origin.source_id.to_string(), *source, "{name}");
@@ -281,10 +290,10 @@ fn front_refusal_rows() {
 
 #[test]
 fn syntax_path_passes_front_check_summary_locate_and_fragment_expansion() {
-    let subject = checker(Off);
+    let subject = cases::checker(Off);
     let single = "let roots = select id from \"syntax-tree\" where kind = \"mod\";\nlet out = syntax_path(from=roots, kinds=[\"fn\"]);\nemit out subject file key(span);";
     let checked = subject
-        .check(request(single, &catalog(&[])))
+        .check(cases::request(single, &cases::catalog(&[])))
         .expect("single-step syntax_path passes front check");
     let summary = subject.summary(&checked);
     assert_eq!(
@@ -313,7 +322,7 @@ fn syntax_path_passes_front_check_summary_locate_and_fragment_expansion() {
         "emit bounds subject file key(span);",
     );
     let checked_multi = subject
-        .check(request(multi, &catalog(&[])))
+        .check(cases::request(multi, &cases::catalog(&[])))
         .expect("multi-step syntax_path passes front check");
     assert_eq!(checked_multi.linked.steps.len(), 13);
     assert!(matches!(
@@ -334,14 +343,17 @@ fn syntax_path_passes_front_check_summary_locate_and_fragment_expansion() {
         "emit hits subject file key(span);",
     );
     let checked_fragment = subject
-        .check(request(root, &catalog(&[("walk_path", fragment)])))
+        .check(cases::request(
+            root,
+            &cases::catalog(&[("walk_path", fragment)]),
+        ))
         .expect("syntax_path inside an imported fragment passes front check");
     assert_eq!(checked_fragment.linked.steps.len(), 7);
 
     let refused = subject
-        .check(request(
+        .check(cases::request(
             "let r = select id from \"syntax-tree\"; let o = syntax_path(from=r, kinds=[]); emit o subject file key(span);",
-            &catalog(&[]),
+            &cases::catalog(&[]),
         ))
         .expect_err("empty kinds list is refused through Check::check");
     assert!(matches!(
@@ -352,7 +364,7 @@ fn syntax_path_passes_front_check_summary_locate_and_fragment_expansion() {
 
 #[test]
 fn syntax_path_matches_hand_written_syntax_child_chain_and_parameter_from_in_fragment() {
-    let subject = checker(Off);
+    let subject = cases::checker(Off);
     let sugar = concat!(
         "let traits = select id from \"syntax-tree\" where kind = \"trait\";\n",
         "let bounds = syntax_path(from=traits, kinds=[\"assoc-item-list\", \"type-bound\"]);\n",
@@ -369,10 +381,10 @@ fn syntax_path_matches_hand_written_syntax_child_chain_and_parameter_from_in_fra
         "emit bounds subject file key(span);",
     );
     let checked_sugar = subject
-        .check(request(sugar, &catalog(&[])))
+        .check(cases::request(sugar, &cases::catalog(&[])))
         .expect("sugar query checks cleanly");
     let checked_manual = subject
-        .check(request(manual, &catalog(&[])))
+        .check(cases::request(manual, &cases::catalog(&[])))
         .expect("manual query checks cleanly");
     assert_eq!(
         checked_sugar.linked.steps.len(),
@@ -386,7 +398,7 @@ fn syntax_path_matches_hand_written_syntax_child_chain_and_parameter_from_in_fra
     {
         assert_eq!(left.name, right.name);
         match (&left.expression, &right.expression) {
-            (crate::Expression::Select(left_sel), crate::Expression::Select(right_sel)) => {
+            (Expression::Select(left_sel), Expression::Select(right_sel)) => {
                 assert_eq!(left_sel.columns, right_sel.columns);
                 assert_eq!(left_sel.from.reference, right_sel.from.reference);
                 assert_eq!(left_sel.from.alias, right_sel.from.alias);
@@ -417,25 +429,25 @@ fn syntax_path_matches_hand_written_syntax_child_chain_and_parameter_from_in_fra
         "emit hits subject file key(span);",
     );
     let checked_param = subject
-        .check(request(root, &catalog(&[("walk_param", param_fragment)])))
+        .check(cases::request(
+            root,
+            &cases::catalog(&[("walk_param", param_fragment)]),
+        ))
         .expect("fragment syntax_path with from=$roots passes full front check");
     assert_eq!(checked_param.linked.steps.len(), 7);
 }
 
 #[test]
 fn catalog_identity_uses_deterministic_precomputed_content_digest() {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash as _, Hasher as _};
-
-    let first = catalog(&[(
+    let first = cases::catalog(&[(
         "a",
         "output relation<id: node>; let x = select id from \"syntax-tree\"; return x;",
     )]);
-    let second = catalog(&[(
+    let second = cases::catalog(&[(
         "a",
         "output relation<id: node>; let x = select id from \"syntax-tree\"; return x;",
     )]);
-    let different = catalog(&[(
+    let different = cases::catalog(&[(
         "a",
         "output relation<id: node>; let y = select id from \"syntax-tree\"; return y;",
     )]);
@@ -447,7 +459,7 @@ fn catalog_identity_uses_deterministic_precomputed_content_digest() {
     assert_eq!(id_first, id_second);
     assert_ne!(id_first, id_different);
 
-    let hash_of = |value: &crate::CatalogIdentity| {
+    let hash_of = |value: &CatalogIdentity| {
         let mut hasher = DefaultHasher::new();
         value.hash(&mut hasher);
         hasher.finish()
@@ -459,7 +471,7 @@ fn catalog_identity_uses_deterministic_precomputed_content_digest() {
 struct AlternateCheckEnv;
 struct EmitOriginLocator;
 impl Conditions for EmitOriginLocator {
-    fn located(&self, program: &crate::WrittenProgram, _: crate::QueryView<'_>) -> Attribution {
+    fn located(&self, program: &WrittenProgram, _: QueryView<'_>) -> Attribution {
         program.emit_origin.clone()
     }
 }
@@ -477,23 +489,23 @@ impl CheckEnv for AlternateCheckEnv {
 fn checker_uses_the_selected_locator_input_and_validation_services() {
     let recording = Recorder::default();
     let check = CheckService::<AlternateCheckEnv>::new(
-        RyoQlSyntaxService::new(crate::cases::grammar(Off), Off),
+        RyoQlSyntaxService::new(cases::grammar(Off), Off),
         CatalogService,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        OperatorCatalogService::new(OperatorItems::all(), Off),
         EmitOriginLocator,
         ObservationInputsService::new(recording.clone()),
         ValidationService::new(
             CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            OperatorCatalogService::new(OperatorItems::all(), Off),
             recording.clone(),
         ),
         Off,
     );
-    let mut input = request(ROOT, &catalog(&[]));
-    input.observations.push(crate::BoundObservationInput {
+    let mut input = cases::request(ROOT, &cases::catalog(&[]));
+    input.observations.push(BoundObservationInput {
         name: "observed".to_owned().into(),
         columns: Vec::new(),
-        scope: ryo_operators::StepScope::PerFile,
+        scope: StepScope::PerFile,
     });
     let query = check
         .check(input)

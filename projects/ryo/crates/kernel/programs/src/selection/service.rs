@@ -1,17 +1,17 @@
 //! Choose the configured program component.
+use super::interface::SelectionServicePort;
+use crate::bind::interface::BindServicePort;
 use crate::load::interface::LoadServicePort;
+use crate::program_snapshot::interface::ProgramSnapshotServicePort;
 use crate::selection::types::{BindParts, LoadParts, SnapshotParts};
 use instrumentation::Instruments;
-use ryo_operators::Prepare;
+use ryo_operators::{Prepare, SnapshotServicePort};
 use ryo_plan::lower::interface::LowerServicePort;
-use ryo_relations::{catalog::interface::Catalog, terms::interface::Terms};
+use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::terms::interface::Terms;
 use ryo_ryoql::parse::interface::ParseServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 
-use crate::bind::interface::BindServicePort;
-use crate::program_snapshot::interface::ProgramSnapshotServicePort;
-
-use super::interface::SelectionServicePort;
 /// A single set of dependencies, consumed by the chosen operation.
 pub(super) struct SelectionService<T, K> {
     /// Named inputs supplied at the composition root.
@@ -62,7 +62,7 @@ impl<T, K: Instruments> SelectionServicePort<T> for SelectionService<T, K> {
     ) -> impl ProgramSnapshotServicePort<Instruments = I> + Send + Sync + Clone
     where
         T: Into<SnapshotParts<P, D, I>>,
-        P: ryo_operators::SnapshotServicePort + Clone + Send + Sync,
+        P: SnapshotServicePort + Clone + Send + Sync,
         D: InternServicePort,
         I: Instruments,
     {

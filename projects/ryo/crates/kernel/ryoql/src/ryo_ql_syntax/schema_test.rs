@@ -1,6 +1,6 @@
 //! Owned and borrowed sources share a validation boundary.
 use super::errors::QueryBundleError;
-use super::schema::RyoQlQuery;
+use super::schema::{CheckedSourceId, RyoQlQuery};
 use super::types::{QueryText, QueryView};
 
 #[test]
@@ -22,7 +22,6 @@ fn checked_queries_agree_across_ownership() {
 
 #[test]
 fn checked_module_ids_reject_unicode_whitespace_and_preserve_authored_bytes() {
-    use super::schema::CheckedSourceId;
     for invalid in ["", " \t\n", "\u{2003}"] {
         assert!(matches!(
             CheckedSourceId::try_from(QueryView::from(invalid)),

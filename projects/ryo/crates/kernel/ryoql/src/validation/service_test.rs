@@ -1,56 +1,59 @@
 //! Validate complete programs through the validation contract and the checker.
-
 use super::errors::ValidationError;
-use crate::cases::{catalog, checker, request};
+use crate::cases::Environment;
 use crate::{
-    Call, Check as _, CheckError, Condition, Filter, ObservationName, OperationName, QueryOrigin,
-    QuerySourceId, QuerySpan, StepName, WrittenEmit, WrittenLiteral, WrittenObservation,
-    WrittenOperand, WrittenParameter, WrittenProgram, WrittenTest,
+    Attribution, Call, Check as _, CheckError, Condition, Expression, Filter, Linking,
+    NamedRelationSchema, ObservationName, OperationName, QueryOrigin, QuerySourceId, QuerySpan,
+    QueryView, RyoQlSyntaxService, StepIdentified, StepName, StepSpelling, Syntax as _,
+    Validation as _, ValidationService, WrittenEmit, WrittenLiteral, WrittenObservation,
+    WrittenOperand, WrittenParameter, WrittenProgram, WrittenTest, cases,
 };
-use crate::{Expression, RyoQlSyntaxService, Syntax as _, Validation as _, ValidationService};
-use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, Off};
+use ryo_operators::OperatorItems;
 use ryo_operators::operator_catalog::service::OperatorCatalogService;
 use ryo_relations::CatalogService;
 use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
+use std::collections::BTreeMap;
 
 fn fixture_span() -> QuerySpan {
-    crate::cases::span(3, 11)
+    cases::span(3, 11)
 }
 
 const SOURCE: &str = "let rows = select * from \"function\"; emit rows subject file key(span);";
 
 fn validator<I>(kit: I) -> ValidationService<CatalogService, OperatorCatalogService<I>, I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     ValidationService::new(
         CatalogService,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
+        OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
         kit,
     )
 }
 
 fn valid_program() -> WrittenProgram {
-    RyoQlSyntaxService::<crate::cases::Environment<Off>>::new(crate::cases::grammar(Off), Off)
+    RyoQlSyntaxService::<Environment<Off>>::new(cases::grammar(Off), Off)
         .read(SOURCE.into())
         .expect("valid step")
 }
 
 fn empty_program() -> WrittenProgram {
     WrittenProgram {
-        linked: crate::Linking::Unlinked,
+        linked: Linking::Unlinked,
         imports: Vec::new(),
         origins: Vec::new(),
         fragment_contracts: Vec::new(),
-        step_origins: std::collections::BTreeMap::new(),
+        step_origins: BTreeMap::new(),
         observations: Vec::new(),
-        emit_origin: crate::Attribution::Unlocated,
+        emit_origin: Attribution::Unlocated,
         parameters: Vec::new(),
         steps: Vec::new(),
         emit: WrittenEmit {
             step: StepName(
-                crate::StepSpelling::from(String::from("rows")),
-                crate::StepIdentified::Unassigned,
+                StepSpelling::from(String::from("rows")),
+                StepIdentified::Unassigned,
             ),
             subject: ColumnName::from(String::from("file")),
             key: vec![ColumnName::from(String::from("span"))],
@@ -62,21 +65,21 @@ fn empty_program() -> WrittenProgram {
 fn observation(name: &str) -> WrittenObservation {
     WrittenObservation {
         step: StepName(
-            crate::StepSpelling::from(String::from("rows")),
-            crate::StepIdentified::Unassigned,
+            StepSpelling::from(String::from("rows")),
+            StepIdentified::Unassigned,
         ),
         name: ObservationName::from(String::from(name)),
         span: fixture_span(),
-        origin: crate::Attribution::Unlocated,
+        origin: Attribution::Unlocated,
     }
 }
 
 #[test]
 fn typed_source_and_emit_are_admitted() {
-    let checked = checker(Off)
-        .check(request(
+    let checked = cases::checker(Off)
+        .check(cases::request(
             "let rows = select * from \"function\"; emit rows subject file key(span);",
-            &catalog(&[]),
+            &cases::catalog(&[]),
         ))
         .expect("original case succeeds");
     assert_eq!(checked.linked.steps.len(), 1);
@@ -84,10 +87,10 @@ fn typed_source_and_emit_are_admitted() {
 
 #[test]
 fn unknown_relation_keeps_name_and_span() {
-    let error = checker(Off)
-        .check(request(
+    let error = cases::checker(Off)
+        .check(cases::request(
             "let rows = select * from \"nothing\"; emit rows subject file key(span);",
-            &catalog(&[]),
+            &cases::catalog(&[]),
         ))
         .expect_err("unknown relation is refused");
     assert!(matches!(
@@ -105,9 +108,9 @@ fn unknown_relation_keeps_name_and_span() {
 #[test]
 fn missing_emit_step_keeps_name_and_span() {
     let program = empty_program();
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let error = validator(kit.clone())
-        .validate(&program, &request(SOURCE, &catalog(&[])))
+        .validate(&program, &cases::request(SOURCE, &cases::catalog(&[])))
         .expect_err("missing emit step is refused");
     let snapshot = kit.snapshot().expect("balanced output validation");
     let thread = &snapshot.threads[&std::thread::current().id()];
@@ -120,15 +123,15 @@ fn missing_emit_step_keeps_name_and_span() {
 
 #[test]
 fn duplicate_step_keeps_name_and_span() {
-    let error = checker(Off)
-        .check(request(
+    let error = cases::checker(Off)
+        .check(cases::request(
             "let rows = select * from \"function\"; let rows = select * from \"function\"; emit rows subject file key(span);",
-            &catalog(&[]),
+            &cases::catalog(&[]),
         ))
         .expect_err("duplicate step is refused");
     assert!(matches!(error, CheckError::Located { .. }));
     let direct = ValidationError::DuplicateStep {
-        name: crate::StepSpelling::from(String::from("rows")),
+        name: StepSpelling::from(String::from("rows")),
         span: fixture_span(),
     };
     assert!(matches!(direct, ValidationError::DuplicateStep { .. }));
@@ -139,7 +142,7 @@ fn blank_observation_keeps_span() {
     let mut program = valid_program();
     program.observations.push(observation(" \t"));
     let error = validator(Off)
-        .validate(&program, &request(SOURCE, &catalog(&[])))
+        .validate(&program, &cases::request(SOURCE, &cases::catalog(&[])))
         .expect_err("blank observation is refused");
     assert!(matches!(error, ValidationError::BlankObservation { span } if span == fixture_span()));
 }
@@ -151,7 +154,7 @@ fn duplicate_observation_keeps_name_and_span() {
     exported.step = program.emit.step.clone();
     program.observations = vec![exported.clone(), exported];
     let error = validator(Off)
-        .validate(&program, &request(SOURCE, &catalog(&[])))
+        .validate(&program, &cases::request(SOURCE, &cases::catalog(&[])))
         .expect_err("duplicate observation is refused");
     assert!(
         matches!(error, ValidationError::DuplicateObservation { name, span } if name.as_ref() == "exported" && span == fixture_span())
@@ -172,7 +175,7 @@ fn undeclared_parameter_keeps_name_and_span() {
     };
     select.filters = conditions;
     let error = validator(Off)
-        .validate(&program, &request(SOURCE, &catalog(&[])))
+        .validate(&program, &cases::request(SOURCE, &cases::catalog(&[])))
         .expect_err("undeclared parameter is refused");
     assert!(
         matches!(error, ValidationError::UnknownParameter { span, .. } if span == fixture_span())
@@ -181,10 +184,10 @@ fn undeclared_parameter_keeps_name_and_span() {
 
 #[test]
 fn unknown_operation_keeps_name_and_span() {
-    let error = checker(Off)
-        .check(request(
+    let error = cases::checker(Off)
+        .check(cases::request(
             "let rows = nothing(); emit rows subject file key(span);",
-            &catalog(&[]),
+            &cases::catalog(&[]),
         ))
         .expect_err("unknown operation is refused");
     assert!(matches!(error, CheckError::Located { .. }));
@@ -205,17 +208,17 @@ fn call_without_required_argument_keeps_span() {
     let mut program = valid_program();
     program.steps[0].expression = Expression::Call(call);
     let error = validator(Off)
-        .validate(&program, &request(SOURCE, &catalog(&[])))
+        .validate(&program, &cases::request(SOURCE, &cases::catalog(&[])))
         .expect_err("missing required argument is refused");
     assert!(matches!(error, ValidationError::MissingArgument { .. }));
 }
 
 #[test]
 fn join_of_every_column_keeps_span() {
-    let error = checker(Off)
-        .check(request(
+    let error = cases::checker(Off)
+        .check(cases::request(
             "let rows = select * from \"function\" as l join \"function\" as r on l.file = r.file; emit rows subject file key(span);",
-            &catalog(&[]),
+            &cases::catalog(&[]),
         ))
         .expect_err("select * on join is refused");
     assert!(matches!(error, CheckError::Located { .. }));
@@ -228,7 +231,7 @@ fn join_of_every_column_keeps_span() {
 #[test]
 fn step_error_names_the_origin_of_its_fragment() {
     let origin = QueryOrigin {
-        source_id: QuerySourceId::from(crate::QueryView::from("module")),
+        source_id: QuerySourceId::from(QueryView::from("module")),
         span: fixture_span(),
         trace: Vec::new().into(),
     };
@@ -246,7 +249,7 @@ fn step_error_names_the_origin_of_its_fragment() {
 fn conflicting_declarations_reject_the_named_relation_at_the_request_span() {
     let mut declarations = Vec::new();
     for kind in [CellKind::Span, CellKind::File] {
-        declarations.push(crate::NamedRelationSchema {
+        declarations.push(NamedRelationSchema {
             name: "function".to_owned().into(),
             columns: vec![ShapeColumn {
                 name: "column".to_owned().into(),
@@ -254,13 +257,13 @@ fn conflicting_declarations_reject_the_named_relation_at_the_request_span() {
             }],
         });
     }
-    let mut input = request(SOURCE, &catalog(&[]));
+    let mut input = cases::request(SOURCE, &cases::catalog(&[]));
     input.named = declarations;
     let program = valid_program();
     let why = validator(Off)
         .validate(&program, &input)
         .expect_err("duplicate mismatched declarations");
-    let root_span = crate::cases::span(0, SOURCE.len());
+    let root_span = cases::span(0, SOURCE.len());
     assert!(
         matches!(why, ValidationError::IncompatibleNamed { name, span } if name.as_ref() == "function" && span == root_span)
     );
@@ -273,12 +276,11 @@ fn conflicting_declarations_reject_the_named_relation_at_the_request_span() {
     );
     let unknown =
         "let rows = project(from=missing, columns=[file]); emit rows subject file key(span);";
-    let missing =
-        RyoQlSyntaxService::<crate::cases::Environment<Off>>::new(crate::cases::grammar(Off), Off)
-            .read(unknown.into())
-            .expect("a well-formed projection");
+    let missing = RyoQlSyntaxService::<Environment<Off>>::new(cases::grammar(Off), Off)
+        .read(unknown.into())
+        .expect("a well-formed projection");
     let missing_err = validator(Off)
-        .validate(&missing, &request(unknown, &catalog(&[])))
+        .validate(&missing, &cases::request(unknown, &cases::catalog(&[])))
         .expect_err("unknown step must be refused");
     assert!(
         matches!(missing_err, ValidationError::UnknownStep { .. }),
@@ -289,19 +291,18 @@ fn conflicting_declarations_reject_the_named_relation_at_the_request_span() {
 #[test]
 fn invalid_parameter_type_keeps_the_written_type_and_declaration_span() {
     let source = format!("param p: set<>; {SOURCE}");
-    let program =
-        RyoQlSyntaxService::<crate::cases::Environment<Off>>::new(crate::cases::grammar(Off), Off)
-            .read(source.as_str().into())
-            .expect("a syntactically valid declaration");
+    let program = RyoQlSyntaxService::<Environment<Off>>::new(cases::grammar(Off), Off)
+        .read(source.as_str().into())
+        .expect("a syntactically valid declaration");
     let error = validator(Off)
-        .validate(&program, &request(&source, &catalog(&[])))
+        .validate(&program, &cases::request(&source, &cases::catalog(&[])))
         .expect_err("unsupported parameter type");
     assert!(
         matches!(error, ValidationError::UnknownParameterType { kind, span }
         if kind.as_ref() == "set<>" && span == program.parameters[0].span)
     );
     assert!(matches!(
-        checker(Off).check(request(&source, &catalog(&[]))).expect_err("invalid declaration"),
+        cases::checker(Off).check(cases::request(&source, &cases::catalog(&[]))).expect_err("invalid declaration"),
         CheckError::Invalid { span, message }
             if span == program.parameters[0].span && message.to_string() == "no parameter type `set<>`"
     ));

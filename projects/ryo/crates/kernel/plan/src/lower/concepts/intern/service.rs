@@ -1,5 +1,4 @@
 //! Load-wide literal interning, relation remapping, and refusal formatting helpers.
-
 use crate::expansion::types::{ExpandedFailure, ExpandedPack};
 use crate::lower::concepts::intern::types::RelationKey;
 use crate::lower::constants::{
@@ -7,10 +6,9 @@ use crate::lower::constants::{
 };
 use crate::lower::errors::PlanError;
 use crate::lower::interface::SelectNormalizationServicePort;
-use crate::lower::types::SharedPlanData;
 use crate::lower::types::{
-    PackAlias, PackPrograms, Plan, PlanLoweringError, PlanRelation, RuleRole, UnplannedLine,
-    UnplannedPack, UnplannedRule, WrittenText,
+    PackAlias, PackPrograms, Plan, PlanLoweringError, PlanRelation, RuleRole, SharedPlanData,
+    UnplannedLine, UnplannedPack, UnplannedRule, WrittenText,
 };
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -19,7 +17,9 @@ use ryo_operators::{
     RowCondition, RuleOrdinal, SelectedColumns, WholeNumber,
 };
 use ryo_ryoql::ParameterType;
-use ryo_table::table::{schema::Shape, types::Count};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::Count;
+use std::hash::Hash;
 
 /// Intern literals and normalize select aliases for a batch of steps.
 #[derive(Debug)]
@@ -107,7 +107,7 @@ impl<'i, I: Instruments, N: SelectNormalizationServicePort> StepInterner<'i, I, 
 /// Replace `value` with an equal previously interned copy, or insert it.
 fn intern_set<T>(set: &mut FxHashSet<T>, value: &mut T)
 where
-    T: Clone + Eq + std::hash::Hash,
+    T: Clone + Eq + Hash,
 {
     if let Some(existing) = set.get(value) {
         value.clone_from(existing);

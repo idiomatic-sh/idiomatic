@@ -1,6 +1,5 @@
 //! Pack expansion: initialization, rollback, rule recording, and emit building.
-
-use crate::expansion::concepts::state::service::{col_num, lookup_step, step_binding};
+use crate::expansion::concepts::state::service as state;
 use crate::expansion::concepts::state::types::{
     ObservationVisibility, ObservedOutputKey, PackExpander, ProgramScope, RollbackMark, ShapeSlot,
 };
@@ -9,12 +8,14 @@ use crate::expansion::types::{
     ExpandedFailure, ExpandedRule, ExpandedUnplanned, Steps, StepsInner,
 };
 use crate::lower::types::{EmitSubject, PackRule, PlanEmit, RuleEmit, RuleRole};
+use hashbrown::{DefaultHashBuilder, HashMap as HashbrownHashMap, HashTable};
 use instrumentation::Instruments;
 use ryo_relations::catalog::types::Relation;
 use ryo_ryoql::WrittenProgram;
-use ryo_ryoql::ryo_ql_syntax::service::step_spelling_text;
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_table::table::schema::Shape;
 use ryo_tree::tree_read::types::Presence;
+use std::collections::HashMap;
 
 /// Construct a fresh [`PackExpander`] for one expansion pass.
 pub(crate) fn new_expander<'a>(
@@ -28,19 +29,19 @@ pub(crate) fn new_expander<'a>(
             inputs: Vec::new(),
             shapes: Vec::new(),
             emitted: Vec::new(),
-            emits: std::collections::HashMap::new(),
+            emits: HashMap::new(),
             bases: Vec::new(),
             unwritten: RuleEmit::Unwritten,
             empty_shape: Shape::from(Vec::new()),
             file_inventory,
         }),
-        numbers: hashbrown::HashTable::new(),
-        hasher: hashbrown::DefaultHashBuilder::default(),
+        numbers: HashTable::new(),
+        hasher: DefaultHashBuilder::default(),
         relations: Vec::new(),
-        relation_index: hashbrown::HashMap::new(),
+        relation_index: HashbrownHashMap::new(),
         fragments: request.pack.fragments.as_ref(),
-        instances: hashbrown::HashMap::new(),
-        observed: hashbrown::HashMap::new(),
+        instances: HashbrownHashMap::new(),
+        observed: HashbrownHashMap::new(),
         observations_open: ObservationVisibility::Closed,
         hosted: request.hosted,
         declared: request.declared,
@@ -135,8 +136,9 @@ impl<I: Instruments> PackOutputs<I> {
         let point = concat!(module_path!(), stringify!(::finish_written_program)).into();
         self.instruments.measure(point, || {
             for obs in &program.observations {
-                let step_name = step_binding(step_spelling_text(&obs.step.0));
-                let step = lookup_step(scope, step_name).map_err(ExpandedFailure::Lowering)?;
+                let step_name = state::step_binding(ryo_ql_syntax::step_spelling_text(&obs.step.0));
+                let step =
+                    state::lookup_step(scope, step_name).map_err(ExpandedFailure::Lowering)?;
                 let _prev = expander.observed.insert(
                     ObservedOutputKey {
                         rule: rule.ordinal,
@@ -145,8 +147,10 @@ impl<I: Instruments> PackOutputs<I> {
                     step,
                 );
             }
-            let emit_name = step_binding(step_spelling_text(&program.emit.step.0));
-            let emit_step = lookup_step(scope, emit_name).map_err(ExpandedFailure::Lowering)?;
+            let emit_name =
+                state::step_binding(ryo_ql_syntax::step_spelling_text(&program.emit.step.0));
+            let emit_step =
+                state::lookup_step(scope, emit_name).map_err(ExpandedFailure::Lowering)?;
             let inner = expander.steps.as_ref();
             let emit_shape = inner
                 .shapes
@@ -158,8 +162,8 @@ impl<I: Instruments> PackOutputs<I> {
                 .iter()
                 .position(|col| col.name.as_ref() == subject_str)
                 .map_or_else(
-                    || col_num(ShapeSlot(usize::default())),
-                    |index| col_num(ShapeSlot(index)),
+                    || state::col_num(ShapeSlot(usize::default())),
+                    |index| state::col_num(ShapeSlot(index)),
                 );
             Ok(RuleEmit::Written(PlanEmit {
                 step: emit_step,

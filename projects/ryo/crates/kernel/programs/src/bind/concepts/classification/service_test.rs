@@ -1,36 +1,31 @@
 //! Unit tests for file-step input classification, tree needs, and unclaimed/refusal semantics.
-
 use super::interface::ClassificationServicePort;
 use crate::bind::interface::BindServicePort as _;
-use crate::bind::service::{bindings, emit, gate_reads, input, node, reads};
-use crate::bind::types::{BindLanguage, BindRequest, InputSource, TreeNeed};
-use crate::cases::{
-    MockLower, MockPrepare, base, catalog_rel, local_rule, lock, ordinary_worker, plan_rel,
-    sample_language, simple_emit,
-};
-use crate::lower_fixture::{bind_with, build_programs};
+use crate::bind::service as bind;
+use crate::bind::service::{bindings, emit, input, node};
+use crate::bind::types::{BindLanguage, BindRequest, BoundPrograms, InputSource, TreeNeed};
+use crate::cases::{MockLower, MockPrepare, base, catalog_rel, local_rule, plan_rel, simple_emit};
 use crate::selection::interface::SelectionServicePort as _;
+use crate::selection::types::BindParts;
+use crate::{cases, lower_fixture};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_operators::{
-    FitsRenderedArguments, HostedNumber, OperatorCall, PreparedProgram, RelationInput,
-    RenderSyntaxArguments, RuleOrdinal, StepNumber, StepScope,
+    AntijoinArguments, FitsRenderedArguments, HostedNumber, OperatorCall, PreparedProgram,
+    RelationInput, RenderSyntaxArguments, RuleOrdinal, StepNumber, StepScope,
 };
-use ryo_plan::{
-    lower::types::{
-        BaseAlias, BindingNumber, BindingSlice, GivenBase, PlannedRule, RelationSource, RuleEmit,
-        WorkerRule,
-    },
-    partition::types::{Cut, RuleCut, RuleSlice},
+use ryo_plan::lower::types::{
+    BaseAlias, BindingNumber, BindingSlice, GivenBase, PlannedRule, RelationSource, RuleEmit,
+    WorkerRule,
 };
-use ryo_relations::{
-    CatalogService,
-    catalog::interface::Catalog,
-    catalog::types::{
-        Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, NameRef, NodeExtent, Relation,
-        RelationLookup, RowScope, TreeCoverage, TreeReading,
-    },
-    description::types::RelationName,
+use ryo_plan::partition::types::{Cut, FileSlice, RuleCut, RuleSlice};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::catalog::types::{
+    Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, NameRef, NodeExtent, Relation,
+    RelationLookup, RowScope, TreeCoverage, TreeReading,
 };
+use ryo_relations::description::types::{HostKind, RelationName};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::types::{CellKind, ColumnName, Count};
@@ -65,7 +60,7 @@ impl Catalog for ScopeOverrideCatalog {
     fn fact_form(&self, relation: Relation) -> FactForm {
         CatalogService.fact_form(relation)
     }
-    fn host_cell_kind(&self, kind: ryo_relations::description::types::HostKind) -> CellKind {
+    fn host_cell_kind(&self, kind: HostKind) -> CellKind {
         CatalogService.host_cell_kind(kind)
     }
     fn is_key(&self, column: Column) -> ColumnKeyness {
@@ -104,15 +99,15 @@ impl Catalog for ScopeOverrideCatalog {
 }
 
 /// Read the string form of a binding's refusal error, if any.
-fn err_text(bound: &crate::bind::types::BoundPrograms, binding: BindingNumber) -> Option<String> {
-    reads(bound, binding).err().map(ToString::to_string)
+fn err_text(bound: &BoundPrograms, binding: BindingNumber) -> Option<String> {
+    bind::reads(bound, binding).err().map(ToString::to_string)
 }
 
 #[test]
 fn reads_unclaimed() {
     let [o0, o1, o2, o3] = [0_u32, 1, 2, 3].map(RuleOrdinal::from);
     let [b0, b1, b2, b3] = [0_usize, 1, 2, 3].map(|i| BindingNumber(Count::from(i)));
-    let loaded = build_programs(
+    let loaded = lower_fixture::build_programs(
         vec![
             plan_rel("unknown-decl", RelationSource::Declared),
             catalog_rel(Relation::FilesystemExecutable),
@@ -133,9 +128,9 @@ fn reads_unclaimed() {
     let mut catalog = ScopeOverrideCatalog::default();
     let _p1 = catalog.scopes.insert(Relation::Function, RowScope::File);
     let _p2 = catalog.scopes.insert(Relation::Comment, RowScope::Project);
-    let binder = crate::factory::new(crate::selection::types::BindParts {
-        lower: MockLower::empty(crate::lower_fixture::real_lower()),
-        prepare: crate::lower_fixture::scripted_prepare(
+    let binder = crate::factory::new(BindParts {
+        lower: MockLower::empty(lower_fixture::real_lower()),
+        prepare: lower_fixture::scripted_prepare(
             MockPrepare::default(),
             ryo_symbols::factory::new(Off),
         ),
@@ -145,10 +140,10 @@ fn reads_unclaimed() {
     })
     .binder();
     let workers = [
-        ordinary_worker(o0, b0),
-        ordinary_worker(o1, b1),
-        ordinary_worker(o2, b2),
-        ordinary_worker(o3, b3),
+        cases::ordinary_worker(o0, b0),
+        cases::ordinary_worker(o1, b1),
+        cases::ordinary_worker(o2, b2),
+        cases::ordinary_worker(o3, b3),
     ];
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let bound = binder.bind(
@@ -160,7 +155,7 @@ fn reads_unclaimed() {
         },
         &mut words,
     );
-    let undeclared_reads = reads(&bound, b0).unwrap_or_else(|err| panic!("{err}"));
+    let undeclared_reads = bind::reads(&bound, b0).unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(
         undeclared_reads.declared.as_ref(),
         &[RelationName::from("unknown-decl".to_owned())]
@@ -169,7 +164,7 @@ fn reads_unclaimed() {
         input(&bound, RelationInput::from(0_u32)),
         InputSource::Named(RelationName::from("unknown-decl".to_owned()))
     );
-    let fs_reads = reads(&bound, b1).unwrap_or_else(|err| panic!("{err}"));
+    let fs_reads = bind::reads(&bound, b1).unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(
         (fs_reads.filled[0].relation, fs_reads.hosted.as_ref()),
         (
@@ -177,7 +172,7 @@ fn reads_unclaimed() {
             &[HostedNumber::from(0_u32)][..]
         )
     );
-    let file_reads = reads(&bound, b2).unwrap_or_else(|err| panic!("{err}"));
+    let file_reads = bind::reads(&bound, b2).unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(file_reads.filled[0].relation, Relation::Function);
     assert_eq!(
         input(&bound, RelationInput::from(3_u32)),
@@ -197,7 +192,7 @@ fn reads_unclaimed() {
 fn binding_refusals_keep_their_sentences() {
     let [ord, ord_proj] = [0_u32, 1].map(RuleOrdinal::from);
     let [b_ok, b_decl, b_proj] = [0_usize, 1, 2].map(|i| BindingNumber(Count::from(i)));
-    let loaded = build_programs(
+    let loaded = lower_fixture::build_programs(
         vec![
             plan_rel("undeclared-override", RelationSource::Declared),
             catalog_rel(Relation::PackageDependency),
@@ -222,7 +217,7 @@ fn binding_refusals_keep_their_sentences() {
             local_rule(ord_proj, vec![base(1)], 0),
         ],
     );
-    let lang = sample_language();
+    let lang = cases::sample_language();
     let workers = [
         WorkerRule {
             rule: ord,
@@ -233,10 +228,10 @@ fn binding_refusals_keep_their_sentences() {
             binding: b_ok,
             slice: BindingSlice::Ordinary,
         },
-        ordinary_worker(ord, b_decl),
-        ordinary_worker(ord_proj, b_proj),
+        cases::ordinary_worker(ord, b_decl),
+        cases::ordinary_worker(ord_proj, b_proj),
     ];
-    let bound = bind_with(
+    let bound = lower_fixture::bind_with(
         &loaded,
         BindLanguage::Claimed(&lang),
         &workers,
@@ -244,7 +239,7 @@ fn binding_refusals_keep_their_sentences() {
     );
     assert_eq!(bindings(&bound, ord), &[b_ok, b_decl]);
     assert_eq!(
-        reads(&bound, b_ok)
+        crate::bind::service::reads(&bound, b_ok)
             .unwrap_or_else(|err| panic!("{err}"))
             .tree
             .as_ref(),
@@ -254,7 +249,7 @@ fn binding_refusals_keep_their_sentences() {
         emit(&bound, b_ok).node,
         node(&bound, b_ok, StepNumber::from(2_usize))
     );
-    let decl_reads = reads(&bound, b_decl).unwrap_or_else(|err| panic!("{err}"));
+    let decl_reads = bind::reads(&bound, b_decl).unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(
         decl_reads.declared.as_ref(),
         &[RelationName::from("undeclared-override".to_owned())]
@@ -273,7 +268,7 @@ fn binding_refusals_keep_their_sentences() {
 fn clause_only_tree_need() {
     let [o0, o1, o2] = [0_u32, 1, 2].map(RuleOrdinal::from);
     let [b0, b1, b2] = [0_usize, 1, 2].map(|i| BindingNumber(Count::from(i)));
-    let loaded = build_programs(
+    let loaded = lower_fixture::build_programs(
         vec![catalog_rel(Relation::Function)],
         vec![
             local_rule(o0, vec![base(0)], 0),
@@ -308,29 +303,29 @@ fn clause_only_tree_need() {
         ],
     );
     let prepare = MockPrepare::default();
-    lock(&prepare.answers).push_back(Ok(PreparedProgram::default()));
-    let lang = sample_language();
+    cases::lock(&prepare.answers).push_back(Ok(PreparedProgram::default()));
+    let lang = cases::sample_language();
     let workers = [
-        ordinary_worker(o0, b0),
-        ordinary_worker(o1, b1),
-        ordinary_worker(o2, b2),
+        cases::ordinary_worker(o0, b0),
+        cases::ordinary_worker(o1, b1),
+        cases::ordinary_worker(o2, b2),
     ];
-    let bound = bind_with(&loaded, BindLanguage::Claimed(&lang), &workers, prepare);
+    let bound = lower_fixture::bind_with(&loaded, BindLanguage::Claimed(&lang), &workers, prepare);
     assert!(
-        reads(&bound, b0)
+        crate::bind::service::reads(&bound, b0)
             .unwrap_or_else(|err| panic!("{err}"))
             .tree
             .is_empty()
     );
     assert_eq!(
-        reads(&bound, b1)
+        crate::bind::service::reads(&bound, b1)
             .unwrap_or_else(|err| panic!("{err}"))
             .tree
             .as_ref(),
         &[TreeNeed::Render]
     );
     assert_eq!(
-        reads(&bound, b2)
+        crate::bind::service::reads(&bound, b2)
             .unwrap_or_else(|err| panic!("{err}"))
             .tree
             .as_ref(),
@@ -342,7 +337,7 @@ fn clause_only_tree_need() {
 fn project_only_input_and_unclaimed_node_table_and_unsliced_refusal() {
     let [ord_proj, ord_tree] = [0_u32, 1].map(RuleOrdinal::from);
     let [b0, b1, b2] = [0_usize, 1, 2].map(|i| BindingNumber(Count::from(i)));
-    let loaded = build_programs(
+    let loaded = lower_fixture::build_programs(
         vec![
             catalog_rel(Relation::PackageDependency),
             catalog_rel(Relation::SyntaxTree),
@@ -360,8 +355,8 @@ fn project_only_input_and_unclaimed_node_table_and_unsliced_refusal() {
         ],
     );
     let workers = [
-        ordinary_worker(ord_proj, b0),
-        ordinary_worker(ord_tree, b1),
+        cases::ordinary_worker(ord_proj, b0),
+        cases::ordinary_worker(ord_tree, b1),
         WorkerRule {
             rule: ord_tree,
             given: Vec::new(),
@@ -369,20 +364,20 @@ fn project_only_input_and_unclaimed_node_table_and_unsliced_refusal() {
             slice: BindingSlice::FileSlice,
         },
     ];
-    let bound = bind_with(
+    let bound = lower_fixture::bind_with(
         &loaded,
         BindLanguage::Unclaimed,
         &workers,
         MockPrepare::default(),
     );
     assert!(
-        reads(&bound, b0)
+        crate::bind::service::reads(&bound, b0)
             .unwrap_or_else(|err| panic!("{err}"))
             .filled
             .is_empty()
     );
     assert!(
-        reads(&bound, b1)
+        crate::bind::service::reads(&bound, b1)
             .unwrap_or_else(|err| panic!("{err}"))
             .filled
             .is_empty()
@@ -400,11 +395,9 @@ fn project_only_input_and_unclaimed_node_table_and_unsliced_refusal() {
 
 #[test]
 fn file_slice_accepts_sliced_project_catalog_relation_as_project_input() {
-    use ryo_plan::partition::types::FileSlice;
-
     let ord = RuleOrdinal::from(0_u32);
     let b_slice = BindingNumber(Count::from(0_usize));
-    let loaded = build_programs(
+    let loaded = lower_fixture::build_programs(
         vec![catalog_rel(Relation::ModuleIdentity)],
         vec![PlannedRule {
             rule: ord,
@@ -428,13 +421,13 @@ fn file_slice_accepts_sliced_project_catalog_relation_as_project_input() {
         binding: b_slice,
         slice: BindingSlice::FileSlice,
     }];
-    let bound = bind_with(
+    let bound = lower_fixture::bind_with(
         &loaded,
         BindLanguage::Unclaimed,
         &workers,
         MockPrepare::default(),
     );
-    let read_inputs = reads(&bound, b_slice).expect(
+    let read_inputs = bind::reads(&bound, b_slice).expect(
         "FileSlice binding reading a sliced project relation must be accepted, not refused",
     );
     assert!(
@@ -449,11 +442,9 @@ fn file_slice_accepts_sliced_project_catalog_relation_as_project_input() {
 
 #[test]
 fn tail_antijoin_partitions_gate_versus_tail_filled_and_tree_reads() {
-    use ryo_operators::AntijoinArguments;
-
     let ord = RuleOrdinal::from(0_u32);
     let b0 = BindingNumber(Count::from(0_usize));
-    let loaded = build_programs(
+    let loaded = lower_fixture::build_programs(
         vec![
             catalog_rel(Relation::Function),
             catalog_rel(Relation::SyntaxTree),
@@ -477,16 +468,16 @@ fn tail_antijoin_partitions_gate_versus_tail_filled_and_tree_reads() {
             4,
         )],
     );
-    let lang = sample_language();
-    let workers = [ordinary_worker(ord, b0)];
-    let bound = bind_with(
+    let lang = cases::sample_language();
+    let workers = [cases::ordinary_worker(ord, b0)];
+    let bound = lower_fixture::bind_with(
         &loaded,
         BindLanguage::Claimed(&lang),
         &workers,
         MockPrepare::default(),
     );
-    let all_reads = reads(&bound, b0).expect("binding succeeds");
-    let gate = gate_reads(&bound, b0).expect("gate_reads succeeds");
+    let all_reads = bind::reads(&bound, b0).expect("binding succeeds");
+    let gate = bind::gate_reads(&bound, b0).expect("gate_reads succeeds");
 
     // Full reads still cover every file step (for walker needs and partial-read checks).
     assert!(
@@ -532,7 +523,7 @@ fn tail_antijoin_partitions_gate_versus_tail_filled_and_tree_reads() {
 
 #[test]
 fn classify_bindings_retains_missing_rules_without_submitting_workers() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     check(
         &super::factory::new(
             CatalogService,
@@ -542,9 +533,9 @@ fn classify_bindings_retains_missing_rules_without_submitting_workers() {
         &kit,
     );
 }
-fn check(owner: &impl ClassificationServicePort, kit: &instrumentation::recording::Recorder) {
-    let programs = build_programs(Vec::new(), Vec::new());
-    let workers = [ordinary_worker(
+fn check(owner: &impl ClassificationServicePort, kit: &Recorder) {
+    let programs = lower_fixture::build_programs(Vec::new(), Vec::new());
+    let workers = [cases::ordinary_worker(
         RuleOrdinal::from(42_u32),
         BindingNumber(0.into()),
     )];
@@ -578,21 +569,21 @@ fn check(owner: &impl ClassificationServicePort, kit: &instrumentation::recordin
     assert_eq!(points["programs.bind.rule"].calls, 1);
 
     let accepted = RuleOrdinal::from(25_u32);
-    let loaded = build_programs(
+    let loaded = lower_fixture::build_programs(
         vec![catalog_rel(Relation::Function)],
         vec![local_rule(accepted, vec![base(0)], 0)],
     );
-    let lang = sample_language();
+    let lang = cases::sample_language();
     let requested = [
-        ordinary_worker(accepted, BindingNumber(4.into())),
-        ordinary_worker(RuleOrdinal::from(43_u32), BindingNumber(9.into())),
+        cases::ordinary_worker(accepted, BindingNumber(4.into())),
+        cases::ordinary_worker(RuleOrdinal::from(43_u32), BindingNumber(9.into())),
     ];
     let request = BindRequest {
         language: BindLanguage::Claimed(&lang),
         bindings: &requested,
         kind_words: &[],
     };
-    let expected = vec![ordinary_worker(accepted, BindingNumber(4.into()))];
+    let expected = vec![cases::ordinary_worker(accepted, BindingNumber(4.into()))];
     assert_eq!(
         owner
             .classify_bindings(&loaded, &request, &mut words)

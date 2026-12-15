@@ -1,16 +1,25 @@
 //! Unit tests for expansion: operator vocabulary coverage and constant `rows` parameters.
-
-use crate::cases::{check_query, sample_kinds};
+use crate::cases::{ALPHA_ROOT_QUERY, LogEvent, TestEventLog, count_enters, count_leaves};
+use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::service as expansion;
+use crate::expansion::types::ExpandedFailure;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::types::{LowerRequest, PackPrograms, RuleContext, RuleId, WrittenText};
-use crate::lower_fixture::{lower_service, pack_rule, parse_modules, single_pack};
-use crate::{ArgKeyRef, GivenArgPresence, GivenArgs, lower::types::PlanLoweringError};
-use instrumentation::Instruments as _;
-use ryo_operators::{
-    AsOfBound, CaptureSeparator, ConstantEntry, ConstantEntryKey, ConstantRow, Direction,
-    EdgeArguments, ExtendedValue, GroupOrderArguments, LiteralText, OperatorCall, OptionalColumn,
-    OrderComparison, OutputColumn, ParameterName, PlanConstant, StepNumber, WholeNumber,
+use crate::lower::types::{
+    LowerRequest, PackPrograms, PlanLoweringError, RuleContext, RuleId, WrittenText,
 };
+use crate::{
+    ArgKeyRef, ArgumentsService, ExpansionService, GivenArgPresence, GivenArgs, OperatorsService,
+    ParseArguments, ParseCaptures, ParsersService, ReadArguments, TextOpsService, cases,
+    lower_fixture,
+};
+use instrumentation::{Instruments as _, Off};
+use ryo_operators::{
+    AsOfBound, CaptureSeparator, CapturedText, ConstantEntry, ConstantEntryKey, ConstantRow,
+    Direction, EdgeArguments, ExtendedValue, GroupOrderArguments, LiteralText, OperatorCall,
+    OperatorCatalogService, OperatorItems, OptionalColumn, OrderComparison, OutputColumn,
+    ParameterName, PlanConstant, StepNumber, WholeNumber,
+};
+use ryo_relations::CatalogService;
 use ryo_table::table::types::ColumnName;
 use std::collections::BTreeMap;
 
@@ -20,7 +29,7 @@ fn pack_with_param(
     param: &str,
     value: PlanConstant,
 ) -> PackPrograms {
-    let mut rule = pack_rule(0, rule_name, source);
+    let mut rule = lower_fixture::pack_rule(0, rule_name, source);
     let rule_id = RuleId::try_from(WrittenText::from(rule_name.to_owned())).expect("rule id");
     let param_name = ParameterName::from(param.to_owned());
     rule.context = RuleContext {
@@ -30,7 +39,7 @@ fn pack_with_param(
     };
     PackPrograms {
         rules: vec![rule],
-        fragments: parse_modules(&[]),
+        fragments: lower_fixture::parse_modules(&[]),
     }
 }
 
@@ -45,8 +54,8 @@ type OpCase = (&'static str, fn(&OperatorCall) -> bool);
 
 #[test]
 fn every_supported_operation_lowers_with_expected_operator_and_arguments() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let queries: &[OpCase] = &[
         (
             "let a = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";\nemit a subject \"file\" key(\"span\");",
@@ -104,7 +113,7 @@ fn every_supported_operation_lowers_with_expected_operator_and_arguments() {
 
     for (idx, &(source, predicate)) in queries.iter().enumerate() {
         let plan = service.lower(LowerRequest {
-            packs: &[single_pack(&format!("op-{idx}"), source)],
+            packs: &[lower_fixture::single_pack(&format!("op-{idx}"), source)],
             hosted: &[],
             declared: &[],
             kinds: &kinds,
@@ -119,7 +128,7 @@ fn every_supported_operation_lowers_with_expected_operator_and_arguments() {
             "query #{idx} did not produce expected operator variant: {:?}",
             plan.rules[0].steps
         );
-        let checked = check_query(source);
+        let checked = cases::check_query(source);
         let judged = service
             .judge(&checked, &kinds)
             .unwrap_or_else(|err| panic!("query #{idx} failed to judge: {err:?}"));
@@ -132,8 +141,8 @@ fn every_supported_operation_lowers_with_expected_operator_and_arguments() {
 
 #[test]
 fn constant_rows_orders_keys_and_handles_empty_or_extra_keys() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let source = "\
 param entries: list<table<string>>;
 let r = rows(from=$entries, columns=[\"b\", \"a\"]);
@@ -201,8 +210,8 @@ emit r subject \"b\" key(\"a\");";
 
 #[test]
 fn constant_rows_refuses_missing_key_unbound_or_scalar() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let source = "\
 param entries: list<table<string>>;
 let r = rows(from=$entries, columns=[\"a\", \"z\"]);
@@ -237,7 +246,7 @@ emit r subject \"a\" key(\"z\");";
 
     // 2. Unbound parameter.
     let plan_unbound = service.lower(LowerRequest {
-        packs: &[single_pack("rows-unbound", source)],
+        packs: &[lower_fixture::single_pack("rows-unbound", source)],
         hosted: &[],
         declared: &[],
         kinds: &kinds,
@@ -261,24 +270,17 @@ emit r subject \"a\" key(\"z\");";
 
 #[test]
 fn expand_records_one_pack_and_preserves_the_ordinal_of_a_refused_root() {
-    use crate::cases::{ALPHA_ROOT_QUERY, LogEvent, TestEventLog};
-    use crate::expansion::interface::{Expand as _, ExpandRequest};
-    use crate::expansion::service::calls;
-    use crate::expansion::types::ExpandedFailure;
-    use instrumentation::Off;
-    use ryo_operators::OperatorCatalogService;
-    use ryo_relations::CatalogService;
     let pack = PackPrograms {
         rules: vec![
-            pack_rule(8, "broken", "let x = ;"),
-            pack_rule(16, "known", ALPHA_ROOT_QUERY),
+            lower_fixture::pack_rule(8, "broken", "let x = ;"),
+            lower_fixture::pack_rule(16, "known", ALPHA_ROOT_QUERY),
         ],
-        fragments: parse_modules(&[]),
+        fragments: lower_fixture::parse_modules(&[]),
     };
     let log = TestEventLog::default();
-    let service = crate::lower_fixture::expansion(
+    let service = lower_fixture::expansion(
         CatalogService,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        OperatorCatalogService::new(OperatorItems::all(), Off),
         log.clone(),
     );
     let expanded = service.expand(ExpandRequest {
@@ -299,7 +301,7 @@ fn expand_records_one_pack_and_preserves_the_ordinal_of_a_refused_root() {
         refused.failure,
         ExpandedFailure::Lowering(PlanLoweringError::Unread(_))
     ));
-    assert_eq!(calls(&expanded.steps).len(), 2);
+    assert_eq!(crate::expansion::service::calls(&expanded.steps).len(), 2);
     let scope = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope";
     let relation = "ryo_plan::expansion::concepts::relations::service::resolve_relation";
     let condition = "ryo_plan::expansion::concepts::filters::service::lower_select_condition";
@@ -340,10 +342,10 @@ fn expand_records_one_pack_and_preserves_the_ordinal_of_a_refused_root() {
 #[derive(Clone)]
 struct Observed<T> {
     inner: T,
-    log: crate::cases::TestEventLog,
+    log: TestEventLog,
 }
 
-impl<T: crate::ReadArguments> crate::ReadArguments for Observed<T> {
+impl<T: ReadArguments> ReadArguments for Observed<T> {
     fn arg_err(&self, given: &GivenArgs<'_>, name: ArgKeyRef<'_>) -> PlanLoweringError {
         self.inner.arg_err(given, name)
     }
@@ -429,7 +431,7 @@ impl<T: crate::ReadArguments> crate::ReadArguments for Observed<T> {
     }
 }
 
-impl<T: crate::ParseArguments> crate::ParseArguments for Observed<T> {
+impl<T: ParseArguments> ParseArguments for Observed<T> {
     fn take_direction(&self, given: &mut GivenArgs<'_>) -> Result<Direction, PlanLoweringError> {
         self.inner.take_direction(given)
     }
@@ -474,11 +476,11 @@ impl<T: crate::ParseArguments> crate::ParseArguments for Observed<T> {
     }
 }
 
-impl<T: crate::ParseCaptures> crate::ParseCaptures for Observed<T> {
+impl<T: ParseCaptures> ParseCaptures for Observed<T> {
     fn take_capture_texts(
         &self,
         given: &mut GivenArgs<'_>,
-    ) -> Result<Vec<ryo_operators::CapturedText>, PlanLoweringError> {
+    ) -> Result<Vec<CapturedText>, PlanLoweringError> {
         self.log.measure("fixture.take_capture_texts".into(), || {
             self.inner.take_capture_texts(given)
         })
@@ -487,16 +489,7 @@ impl<T: crate::ParseCaptures> crate::ParseCaptures for Observed<T> {
 
 #[test]
 fn expansion_uses_the_selected_capture_parser_for_source_matches() {
-    use crate::cases::{TestEventLog, count_enters, count_leaves};
-    use crate::expansion::service::calls;
-    use crate::{
-        ArgumentsService, ExpansionService, OperatorsService, ParsersService, TextOpsService,
-        expansion::interface::{Expand as _, ExpandRequest},
-    };
-    use ryo_operators::{OperatorCatalogService, OperatorItems};
-    use ryo_relations::CatalogService;
-
-    let pack = single_pack(
+    let pack = lower_fixture::single_pack(
         "matches",
         r#"let a = select id, file, span from "syntax-tree" where kind = "alpha-root";
 let sm = source-matches(from=a, span="span", pattern="(?P<name>todo)", output="hit", capture-texts={name:"matched"});
@@ -527,7 +520,7 @@ emit sm subject "file" key("span");"#,
         bound_observations: &[],
     });
     assert!(expanded.unplanned.is_empty(), "{:?}", expanded.unplanned);
-    let Some(OperatorCall::SourceMatches(result)) = calls(&expanded.steps).last() else {
+    let Some(OperatorCall::SourceMatches(result)) = expansion::calls(&expanded.steps).last() else {
         panic!("expected the source-matches call")
     };
     let [capture] = result.capture_texts.as_slice() else {
@@ -549,16 +542,6 @@ emit sm subject "file" key("span");"#,
 
 #[test]
 fn expansion_uses_selected_readers_and_row_parser_on_success_and_refusal() {
-    use crate::cases::{TestEventLog, count_enters, count_leaves};
-    use crate::expansion::service::calls;
-    use crate::{
-        ArgumentsService, ExpansionService, OperatorsService, ParsersService, TextOpsService,
-        expansion::interface::{Expand as _, ExpandRequest},
-        expansion::types::ExpandedFailure,
-    };
-    use ryo_operators::{OperatorCatalogService, OperatorItems};
-    use ryo_relations::CatalogService;
-
     let log = TestEventLog::default();
     let arguments = ArgumentsService::new(log.clone());
     let reader = Observed {
@@ -576,18 +559,18 @@ fn expansion_uses_selected_readers_and_row_parser_on_success_and_refusal() {
     let service = ExpansionService::new(CatalogService, catalog, arguments, builders, log.clone());
     let pack = PackPrograms {
         rules: vec![
-            pack_rule(
+            lower_fixture::pack_rule(
                 0,
                 "valid",
                 r#"let r = rows(from=[["west","east"]], columns=["a","b"]); emit r subject "a" key("b");"#,
             ),
-            pack_rule(
+            lower_fixture::pack_rule(
                 1,
                 "invalid",
                 r#"let r = rows(from=[["short"]], columns=["a","b"]); emit r subject "a" key("b");"#,
             ),
         ],
-        fragments: parse_modules(&[]),
+        fragments: lower_fixture::parse_modules(&[]),
     };
     let expanded = service.expand(ExpandRequest {
         pack: &pack,
@@ -595,7 +578,7 @@ fn expansion_uses_selected_readers_and_row_parser_on_success_and_refusal() {
         declared: &[],
         bound_observations: &[],
     });
-    let [OperatorCall::Rows(rows)] = calls(&expanded.steps) else {
+    let [OperatorCall::Rows(rows)] = expansion::calls(&expanded.steps) else {
         panic!("expected one admitted rows call")
     };
     let result = ryo_operators::operator_catalog::service::arguments(rows);

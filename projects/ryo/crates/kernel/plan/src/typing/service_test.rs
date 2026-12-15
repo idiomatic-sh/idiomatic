@@ -1,15 +1,23 @@
 //! Unit tests for typed query checking via `LowerServicePort::judge` (`domain/plan/tests.tsv` typing rows).
-
-use crate::cases::{check_query, check_query_with, sample_kinds};
+use super::interface::TypingServicePort;
 use crate::lower::errors::PlanError;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower_fixture::lower_service;
-use ryo_ryoql::CheckError;
+use crate::lower::types::WrittenText;
+use crate::typing::errors::TypingError;
+use crate::typing::types::{LocatedFault, NativeEdges, TypedQuery, TypedStep, TypingState};
+use crate::{cases, lower_fixture};
+use instrumentation::Off;
+use ryo_operators::{StepCount, StepScope};
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::description::types::ColumnDescription;
+use ryo_relations::terms::types::Vocabulary;
+use ryo_ryoql::{Call, CheckError, CheckedQuery, Expression, StepName};
+use ryo_table::table::types::{CellKind, ColumnName};
 
 fn assert_refused(source: &str, expected_substring: &str) {
-    let checked = check_query(source);
-    let err = lower_service()
-        .judge(&checked, &sample_kinds())
+    let checked = cases::check_query(source);
+    let err = lower_fixture::lower_service()
+        .judge(&checked, &cases::sample_kinds())
         .expect_err(&format!("expected refusal for query:\n{source}"));
     assert!(
         matches!(err, PlanError::Refused(CheckError::Located { .. })),
@@ -71,11 +79,11 @@ fn judge_refusal_rows_cover_argument_and_typing_faults() {
     );
 
     // Row 22: computed columns are typed and checking continues cleanly (not refused).
-    let computed = check_query(
+    let computed = cases::check_query(
         "let n = select id, file, span, concat(kind, \"_x\") as tagged from \"syntax-tree\";\nlet m = select id, file, span, tagged from n where starts_with(tagged, \"alpha\");\nemit m subject \"file\" key(\"span\");",
     );
-    let judged = lower_service()
-        .judge(&computed, &sample_kinds())
+    let judged = lower_fixture::lower_service()
+        .judge(&computed, &cases::sample_kinds())
         .expect("computed columns must continue typing cleanly");
     assert!(
         !judged.headings.is_empty(),
@@ -142,11 +150,11 @@ fn judge_refusal_rows_cover_argument_and_typing_faults() {
 #[test]
 fn judge_refuses_cross_file_source_matches() {
     // `source-dependency` is a project-scoped catalog relation: `source-matches` must refuse it.
-    let checked = check_query(
+    let checked = cases::check_query(
         "let p = select source, target, span from \"source-dependency\";\nlet s = source-matches(from=p, span=\"span\", pattern=\"todo\", output=\"hit\");\nemit s subject \"source\" key(\"span\");",
     );
-    let err = lower_service()
-        .judge(&checked, &sample_kinds())
+    let err = lower_fixture::lower_service()
+        .judge(&checked, &cases::sample_kinds())
         .expect_err("project-scoped input must be refused for source-matches");
     assert!(matches!(
         err,
@@ -156,11 +164,11 @@ fn judge_refuses_cross_file_source_matches() {
 
 #[test]
 fn judge_order_prioritizes_typed_refusals_before_unknown_kind() {
-    let both = check_query(
+    let both = cases::check_query(
         "let bad_kind = select id, file, span from \"syntax-tree\" where kind = \"gamma-unknown\";\nlet bad_type = select id, file, span from bad_kind where span = 1;\nemit bad_type subject \"file\" key(\"span\");",
     );
-    let err = lower_service()
-        .judge(&both, &sample_kinds())
+    let err = lower_fixture::lower_service()
+        .judge(&both, &cases::sample_kinds())
         .expect_err("typed fault must be reported");
     assert!(
         matches!(err, PlanError::Refused(_)),
@@ -182,15 +190,15 @@ let a = keep(nodes=base);
 let b = keep(nodes=base);
 let u = union(left=a, right=b);
 emit u subject \"file\" key(\"span\");";
-    let checked = check_query_with(
+    let checked = cases::check_query_with(
         root,
         &[("shared/keep", frag)],
         Vec::new(),
         Vec::new(),
         Vec::new(),
     );
-    let judged = lower_service()
-        .judge(&checked, &sample_kinds())
+    let judged = lower_fixture::lower_service()
+        .judge(&checked, &cases::sample_kinds())
         .expect("repeated fragment calls judge cleanly");
     assert!(u64::from(judged.steps) > 0);
     assert_eq!(judged.headings.len(), 3);
@@ -203,8 +211,8 @@ let a = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";
 let b = select span, id, file from \"syntax-tree\" where kind = \"alpha-item\";
 let u = union(left=a, right=b);
 emit u subject \"file\" key(\"span\");";
-    let judged = lower_service()
-        .judge(&check_query(query), &sample_kinds())
+    let judged = lower_fixture::lower_service()
+        .judge(&cases::check_query(query), &cases::sample_kinds())
         .expect("union with reordered columns of matching names and kinds must judge cleanly");
     let headings: Vec<&str> = judged.headings.iter().map(AsRef::as_ref).collect();
     assert_eq!(headings, vec!["id", "file", "span"]);
@@ -217,8 +225,8 @@ let n = select id, file, span, kind from \"syntax-tree\";
 let d = group-digest(from=n, keys=[\"file\"], distinct=\"kind\", digest=\"sig\", count=\"cnt\");
 let kept = select file, sig, cnt from d where sig = 3;
 emit kept subject \"file\" key(\"file\");";
-    let judged_digest = lower_service()
-        .judge(&check_query(digest_q), &sample_kinds())
+    let judged_digest = lower_fixture::lower_service()
+        .judge(&cases::check_query(digest_q), &cases::sample_kinds())
         .expect("group-digest digest column must be typed as Number");
     let digest_headings: Vec<&str> = judged_digest.headings.iter().map(AsRef::as_ref).collect();
     assert_eq!(digest_headings, vec!["file", "sig", "cnt"]);
@@ -234,8 +242,8 @@ let raw_edges = select parent, child, ordinal from \"syntax-child\";
 let edges = select l.file, r.parent, r.child, r.ordinal from nodes as l join raw_edges as r on l.id = r.parent;
 let walk = ordered-dfs(from=roots, edges=edges, keys=[\"file\"], root=\"id\", source=\"parent\", destination=\"child\", order=\"ordinal\", edge=\"child\", output=\"pos\");
 emit walk subject \"file\" key(\"pos\");";
-    let judged_dfs = lower_service()
-        .judge(&check_query(dfs_q), &sample_kinds())
+    let judged_dfs = lower_fixture::lower_service()
+        .judge(&cases::check_query(dfs_q), &cases::sample_kinds())
         .expect("ordered-dfs must judge cleanly");
     let dfs_headings: Vec<&str> = judged_dfs.headings.iter().map(AsRef::as_ref).collect();
     assert_eq!(
@@ -246,8 +254,6 @@ emit walk subject \"file\" key(\"pos\");";
 
 #[test]
 fn typing_service_accepts_a_query_with_select_and_call() {
-    use instrumentation::Off;
-    use ryo_relations::catalog::interface::CatalogServicePort as _;
     let catalog = ryo_relations::factory::new(Off);
     let description = catalog.description();
     let terms = catalog.terms();
@@ -259,12 +265,8 @@ fn typing_service_accepts_a_query_with_select_and_call() {
     ));
 }
 
-fn check(service: &impl super::interface::TypingServicePort) {
-    use crate::lower::types::WrittenText;
-    use crate::typing::errors::TypingError;
-    use crate::typing::types::{LocatedFault, TypedQuery};
-    use ryo_operators::StepCount;
-    let checked = check_query(
+fn check(service: &impl TypingServicePort) {
+    let checked = cases::check_query(
         "let n = select id, file, span from \"syntax-tree\";\nlet kept = project(from=n, columns=[\"span\",\"file\"]);\nemit kept subject file key(span);",
     );
     assert_eq!(
@@ -277,7 +279,7 @@ fn check(service: &impl super::interface::TypingServicePort) {
         })
     );
     assert_eq!(
-        service.check(&check_query(crate::cases::ALPHA_ROOT_QUERY)),
+        service.check(&cases::check_query(cases::ALPHA_ROOT_QUERY)),
         Ok(TypedQuery {
             steps: StepCount::from(1_u64),
             headings: ["id", "file", "span"]
@@ -298,13 +300,6 @@ fn check(service: &impl super::interface::TypingServicePort) {
         }))
     );
 }
-
-use crate::typing::types::{NativeEdges, TypedStep, TypingState};
-use ryo_operators::StepScope;
-use ryo_relations::description::types::ColumnDescription;
-use ryo_relations::terms::types::Vocabulary;
-use ryo_ryoql::{Call, CheckedQuery, Expression, StepName};
-use ryo_table::table::types::{CellKind, ColumnName};
 
 impl PartialEq for TypedStep {
     fn eq(&self, other: &Self) -> bool {
@@ -337,7 +332,7 @@ pub(super) fn local_step(name: &StepName, columns: &[(&str, CellKind)]) -> Typed
 
 /// Parse a real operator in a program with one named input.
 pub(super) fn operator_query(expression: &str) -> CheckedQuery {
-    check_query(&format!(
+    cases::check_query(&format!(
         r#"let n = select * from "syntax-tree";
 let result = {expression};
 emit result subject file key(span);"#
@@ -349,7 +344,7 @@ pub(super) fn operator_input<'q>(
     query: &'q CheckedQuery,
     columns: &[(&str, CellKind)],
 ) -> (TypingState<'q>, &'q StepName, &'q Call) {
-    let mut state = crate::lower_fixture::typing_state(query);
+    let mut state = lower_fixture::typing_state(query);
     let input = &query.linked.steps[0];
     let result = &query.linked.steps[1];
     let Expression::Call(call) = &result.expression else {
@@ -360,9 +355,9 @@ pub(super) fn operator_input<'q>(
 }
 
 /// The operator cannot read the named step before it is typed.
-pub(super) fn missing_input(state: &TypingState<'_>) -> crate::typing::errors::TypingError {
-    crate::typing::errors::TypingError::UnknownStep {
-        name: crate::lower::types::WrittenText::from("n".to_owned()),
+pub(super) fn missing_input(state: &TypingState<'_>) -> TypingError {
+    TypingError::UnknownStep {
+        name: WrittenText::from("n".to_owned()),
         span: state.span,
     }
 }

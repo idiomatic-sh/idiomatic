@@ -1,19 +1,15 @@
 //! Unit tests for `LowerService`: lowering, splitting, logical merging, judging, and observations.
-
-use crate::cases::{
-    ALPHA_ROOT_QUERY, LogEvent, TestEventLog, check_events, check_query, check_query_with,
-    count_enters, count_leaves, find_rows, sample_kinds, worker_rule,
-};
+use crate::cases::{ALPHA_ROOT_QUERY, LogEvent, TestEventLog, count_enters, count_leaves};
 use crate::lower::errors::PlanError;
 use crate::lower::interface::LowerServicePort;
 use crate::lower::types::{
     BindingNumber, BindingSlice, ContextObservation, LowerRequest, ObservationProducer,
-    PackPrograms, RuleContext, RuleRole,
-};
-use crate::lower_fixture::{
-    self, lower_service, pack_rule, parse_modules, recording_lower_service, single_pack,
+    PackPrograms, RuleContext, RuleRole, StepNodes,
 };
 use crate::partition::types::{RuleCut, RuleSlice};
+use crate::passes::service::PassesService;
+use crate::{cases, lower_fixture};
+use instrumentation::Off;
 use ryo_operators::{OperatorCall, PlanNodeId, RuleOrdinal, StepNumber, StepScope};
 use ryo_relations::description::types::{
     HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabularies,
@@ -26,12 +22,11 @@ use std::collections::BTreeMap;
 
 #[test]
 fn lower_judge_and_merge_a_single_syntax_selection() {
-    use instrumentation::Off;
     check(&super::factory::new(
         lower_fixture::lower_parts(
             Off,
             crate::factory::new(&Off).canonical(),
-            crate::passes::service::PassesService::new(Off),
+            PassesService::new(Off),
             crate::factory::new(Off).partition(),
         ),
         crate::factory::pushdown(Off),
@@ -39,8 +34,8 @@ fn lower_judge_and_merge_a_single_syntax_selection() {
 }
 
 fn check(service: &impl LowerServicePort) {
-    let kinds = sample_kinds();
-    let packs = [single_pack("selection", ALPHA_ROOT_QUERY)];
+    let kinds = cases::sample_kinds();
+    let packs = [lower_fixture::single_pack("selection", ALPHA_ROOT_QUERY)];
     let request = LowerRequest {
         packs: &packs,
         hosted: &[],
@@ -72,7 +67,7 @@ fn check(service: &impl LowerServicePort) {
             .collect::<Vec<_>>()),
         Vec::<BindingNumber>::new()
     );
-    let rules = [worker_rule(0, 0, None, BindingSlice::Ordinary)];
+    let rules = [cases::worker_rule(0, 0, None, BindingSlice::Ordinary)];
     assert_eq!(
         service.logical(&plan, &rules, |_, nodes| nodes
             .as_ref()
@@ -81,7 +76,7 @@ fn check(service: &impl LowerServicePort) {
             .collect::<Vec<_>>()),
         vec![BindingNumber(Count::from(0_usize))]
     );
-    let query = check_query(ALPHA_ROOT_QUERY);
+    let query = cases::check_query(ALPHA_ROOT_QUERY);
     assert_eq!(
         service.judge(&query, &kinds),
         Ok(crate::lower::types::JudgedQuery {
@@ -92,7 +87,7 @@ fn check(service: &impl LowerServicePort) {
                 .to_vec()
         })
     );
-    let reversed = check_query(
+    let reversed = cases::check_query(
         r#"let a = select span, file from "syntax-tree" where kind = "alpha-root"; emit a subject file key(span);"#,
     );
     assert_eq!(
@@ -104,7 +99,7 @@ fn check(service: &impl LowerServicePort) {
                 .to_vec()
         })
     );
-    let unsupported = check_query(
+    let unsupported = cases::check_query(
         r#"let a = select id, file, span from "syntax-tree" where kind = "gamma-root"; emit a subject file key(span);"#,
     );
     assert_eq!(
@@ -120,14 +115,14 @@ fn check(service: &impl LowerServicePort) {
 
 #[test]
 fn judge_headings_and_step_counts() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let query = "\
 let a = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";
 let b = select file, span, id as node_id from a;
 emit b subject \"file\" key(\"span\");";
     let judged = service
-        .judge(&check_query(query), &kinds)
+        .judge(&cases::check_query(query), &kinds)
         .expect("valid query judges");
     assert!(u64::from(judged.steps) >= 2);
     let names: Vec<&str> = judged.headings.iter().map(AsRef::as_ref).collect();
@@ -136,14 +131,17 @@ emit b subject \"file\" key(\"span\");";
 
 #[test]
 fn given_bases_merge_by_alias_and_logical_merges_equal_steps() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let query = "\
 let n = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";
 emit n subject \"file\" key(\"span\");";
     let pack = PackPrograms {
-        rules: vec![pack_rule(0, "r0", query), pack_rule(1, "r1", query)],
-        fragments: parse_modules(&[]),
+        rules: vec![
+            lower_fixture::pack_rule(0, "r0", query),
+            lower_fixture::pack_rule(1, "r1", query),
+        ],
+        fragments: lower_fixture::parse_modules(&[]),
     };
     let plan = service.lower(LowerRequest {
         packs: &[pack],
@@ -169,8 +167,8 @@ emit n subject \"file\" key(\"span\");";
     let b1 = BindingNumber(Count::from(1_usize));
 
     let same_alias = [
-        worker_rule(0, 0, Some((base_rel, 7)), BindingSlice::Ordinary),
-        worker_rule(1, 1, Some((base_rel, 7)), BindingSlice::Ordinary),
+        cases::worker_rule(0, 0, Some((base_rel, 7)), BindingSlice::Ordinary),
+        cases::worker_rule(1, 1, Some((base_rel, 7)), BindingSlice::Ordinary),
     ];
     let merged_same = service.logical(&plan, &same_alias, |_prog, slots| slots);
     assert_eq!(
@@ -179,8 +177,8 @@ emit n subject \"file\" key(\"span\");";
     );
 
     let diff_alias = [
-        worker_rule(0, 0, Some((base_rel, 1)), BindingSlice::Ordinary),
-        worker_rule(1, 1, Some((base_rel, 2)), BindingSlice::Ordinary),
+        cases::worker_rule(0, 0, Some((base_rel, 1)), BindingSlice::Ordinary),
+        cases::worker_rule(1, 1, Some((base_rel, 2)), BindingSlice::Ordinary),
     ];
     let merged_diff = service.logical(&plan, &diff_alias, |_prog, slots| slots);
     assert_ne!(
@@ -190,8 +188,7 @@ emit n subject \"file\" key(\"span\");";
 
     // Construction and lookup refer to the same merged identifier.
     let custom_node = PlanNodeId::from(42_u32);
-    let constructed =
-        crate::lower::types::StepNodes::from(BTreeMap::from([(b0, vec![custom_node])]));
+    let constructed = StepNodes::from(BTreeMap::from([(b0, vec![custom_node])]));
     assert_eq!(constructed[(b0, StepNumber::from(0_usize))], custom_node);
     assert_eq!(
         crate::lower::types::BindingNodes::from((&constructed, b0)),
@@ -202,8 +199,8 @@ emit n subject \"file\" key(\"span\");";
 
 #[test]
 fn split_per_query_and_literal_interning_across_packs() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let q_a = "\
 let a = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";
 emit a subject \"file\" key(\"span\");";
@@ -211,8 +208,11 @@ emit a subject \"file\" key(\"span\");";
 let b = select id, file, span from \"syntax-tree\" where kind = \"beta-row\";
 emit b subject \"file\" key(\"span\");";
     let pack = PackPrograms {
-        rules: vec![pack_rule(0, "rule-a", q_a), pack_rule(1, "rule-b", q_b)],
-        fragments: parse_modules(&[]),
+        rules: vec![
+            lower_fixture::pack_rule(0, "rule-a", q_a),
+            lower_fixture::pack_rule(1, "rule-b", q_b),
+        ],
+        fragments: lower_fixture::parse_modules(&[]),
     };
     let plan = service.lower(LowerRequest {
         packs: &[pack],
@@ -233,14 +233,17 @@ emit b subject \"file\" key(\"span\");";
 let r = rows(from=[[\"same\", \"cell\"]], columns=[\"k\", \"v\"]);
 emit r subject \"k\" key(\"v\");";
     let plan_rows = service.lower(LowerRequest {
-        packs: &[single_pack("p1", rows_q), single_pack("p2", rows_q)],
+        packs: &[
+            lower_fixture::single_pack("p1", rows_q),
+            lower_fixture::single_pack("p2", rows_q),
+        ],
         hosted: &[],
         declared: &[],
         kinds: &kinds,
     });
     assert!(plan_rows.unplanned.is_empty(), "{:?}", plan_rows.unplanned);
-    let rows_0 = find_rows(&plan_rows.rules[0].steps);
-    let rows_1 = find_rows(&plan_rows.rules[1].steps);
+    let rows_0 = cases::find_rows(&plan_rows.rules[0].steps);
+    let rows_1 = cases::find_rows(&plan_rows.rules[1].steps);
     assert!(
         std::ptr::eq(rows_0, rows_1),
         "equal literal rows across packs must share one Arc"
@@ -250,14 +253,14 @@ emit r subject \"k\" key(\"v\");";
 #[test]
 fn lower_enters_its_points_and_exposes_logical_columns() {
     let log = TestEventLog::default();
-    let plan = recording_lower_service(&log).lower(LowerRequest {
+    let plan = lower_fixture::recording_lower_service(&log).lower(LowerRequest {
         packs: &[
-            single_pack("pack-1", ALPHA_ROOT_QUERY),
-            single_pack("pack-2", ALPHA_ROOT_QUERY),
+            lower_fixture::single_pack("pack-1", ALPHA_ROOT_QUERY),
+            lower_fixture::single_pack("pack-2", ALPHA_ROOT_QUERY),
         ],
         hosted: &[],
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     assert_eq!(plan.rules.len(), 2);
     assert_ne!(plan.relations[0].shape.as_ref(), []);
@@ -265,7 +268,7 @@ fn lower_enters_its_points_and_exposes_logical_columns() {
     let [first, .., last] = events.as_slice() else {
         panic!("expected an enclosing lower call");
     };
-    check_events(
+    cases::check_events(
         &[first.clone(), last.clone()],
         &[
             LogEvent::Enter("plan.lower".to_owned()),
@@ -300,8 +303,8 @@ fn lower_enters_its_points_and_exposes_logical_columns() {
 
 #[test]
 fn observed_role_and_batch_producers_preserve_sparse_ordinals() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let producer_src = "\
 let roots = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";
 observe roots as \"seen-roots\";
@@ -310,9 +313,9 @@ emit roots subject \"file\" key(\"span\");";
 let items = select id, file, span from seen_roots;
 emit items subject \"file\" key(\"span\");";
 
-    let mut producer = pack_rule(10, "prod", producer_src);
+    let mut producer = lower_fixture::pack_rule(10, "prod", producer_src);
     producer.role = RuleRole::Observed;
-    let mut consumer = pack_rule(25, "cons", consumer_src);
+    let mut consumer = lower_fixture::pack_rule(25, "cons", consumer_src);
     consumer.context = RuleContext {
         parameters: BTreeMap::new(),
         tables: Vec::new(),
@@ -331,7 +334,7 @@ emit items subject \"file\" key(\"span\");";
     };
     let pack = PackPrograms {
         rules: vec![producer, consumer],
-        fragments: parse_modules(&[]),
+        fragments: lower_fixture::parse_modules(&[]),
     };
     let plan = service.lower(LowerRequest {
         packs: &[pack],
@@ -348,8 +351,8 @@ emit items subject \"file\" key(\"span\");";
 #[test]
 fn judge_with_observations_and_lower_and_judge_refuse_alike() {
     let log = TestEventLog::default();
-    let service = recording_lower_service(&log);
-    let kinds = sample_kinds();
+    let service = lower_fixture::recording_lower_service(&log);
+    let kinds = cases::sample_kinds();
     let obs = vec![BoundObservationInput {
         name: ObservationBindingName::from(String::from("obs-in")),
         columns: vec![
@@ -372,7 +375,7 @@ fn judge_with_observations_and_lower_and_judge_refuse_alike() {
 let unused = select id, file, span from \"syntax-tree\" where kind = \"alpha-item\";
 let used = select id, file, span from \"obs-in\";
 emit used subject \"file\" key(\"span\");";
-    let checked = check_query_with(query, &[], Vec::new(), Vec::new(), obs);
+    let checked = cases::check_query_with(query, &[], Vec::new(), Vec::new(), obs);
     let judged = service
         .judge(&checked, &kinds)
         .expect("query with observations judges");
@@ -394,7 +397,7 @@ emit used subject \"file\" key(\"span\");";
 
     let empty_vocab = KindVocabularies(Vec::new());
     let plan = service.lower(LowerRequest {
-        packs: &[single_pack("empty-kind", ALPHA_ROOT_QUERY)],
+        packs: &[lower_fixture::single_pack("empty-kind", ALPHA_ROOT_QUERY)],
         hosted: &[],
         declared: &[],
         kinds: &empty_vocab,
@@ -406,7 +409,7 @@ emit used subject \"file\" key(\"span\");";
     ));
     drop(
         service
-            .judge(&check_query(ALPHA_ROOT_QUERY), &empty_vocab)
+            .judge(&cases::check_query(ALPHA_ROOT_QUERY), &empty_vocab)
             .expect("empty vocab skips kind check"),
     );
 }
@@ -431,15 +434,15 @@ let n = select id, file, span, concat(kind, \"_tag\") as tag from \"syntax-tree\
 let p = select tag, group from \"project-tags\";
 let j = select l.file, l.span, r.group from n as l join p as r on l.tag = r.tag;
 emit j subject \"file\" key(\"span\");";
-    let plan = lower_service().lower(LowerRequest {
-        packs: &[single_pack("frontier-sub", split_q)],
+    let plan = lower_fixture::lower_service().lower(LowerRequest {
+        packs: &[lower_fixture::single_pack("frontier-sub", split_q)],
         hosted: &hosted,
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
     if let RuleCut::Split(cut) = &plan.rules[0].cut {
-        assert!(!cut.crossing.is_empty());
+        assert_ne!(cut.crossing.as_slice(), []);
         assert_ne!(cut.crossing[0].shape.as_ref(), []);
     }
 
@@ -448,11 +451,11 @@ let n = select id, file, span, text from \"syntax-tree\" where kind = \"alpha-ro
 let p = select tag, group from \"project-tags\";
 let j = select l.file, l.span from n as l join p as r on l.text = r.tag;
 emit j subject \"file\" key(\"span\");";
-    let slice_plan = lower_service().lower(LowerRequest {
-        packs: &[single_pack("sliced", slice_q)],
+    let slice_plan = lower_fixture::lower_service().lower(LowerRequest {
+        packs: &[lower_fixture::single_pack("sliced", slice_q)],
         hosted: &hosted,
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     assert!(
         slice_plan.unplanned.is_empty(),
@@ -465,15 +468,16 @@ emit j subject \"file\" key(\"span\");";
         BindingSlice::Ordinary
     };
     let bindings = [
-        worker_rule(
+        cases::worker_rule(
             0,
             u32::from(slice_plan.rules[0].rule),
             None,
             BindingSlice::Ordinary,
         ),
-        worker_rule(1, u32::from(slice_plan.rules[0].rule), None, chosen_slice),
+        cases::worker_rule(1, u32::from(slice_plan.rules[0].rule), None, chosen_slice),
     ];
-    let slots = lower_service().logical(&slice_plan, &bindings, |_prog, nodes| nodes);
+    let slots =
+        lower_fixture::lower_service().logical(&slice_plan, &bindings, |_prog, nodes| nodes);
     let base = StepNumber::from(0_usize);
     assert_eq!(
         slots[(BindingNumber(Count::from(1_usize)), base)],
@@ -492,10 +496,10 @@ let pair = union(left=a, right=b);
 let triple = union(left=pair, right=c);
 let result = union(left=triple, right=a);
 emit result subject "file" key("span");"#;
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let plan = service.lower(LowerRequest {
-        packs: &[single_pack("pack", query)],
+        packs: &[lower_fixture::single_pack("pack", query)],
         hosted: &[],
         declared: &[],
         kinds: &kinds,
@@ -521,7 +525,7 @@ emit result subject "file" key("span");"#;
         matches!(&rule.emit, crate::lower::types::RuleEmit::Written(emit) if usize::from(emit.step) == 4)
     );
     let verdict = service
-        .judge(&check_query(query), &kinds)
+        .judge(&cases::check_query(query), &kinds)
         .expect("valid union");
     assert_eq!(
         usize::try_from(u64::from(verdict.steps)),
@@ -537,11 +541,11 @@ fn single_rule_validates_unused_kinds_before_pruning_disconnected_steps() {
 let unused = select id, file, span from "syntax-tree" where kind = "absent-kind";
 let kept = select id, file, span from "syntax-tree" where kind = "alpha-root";
 emit kept subject "file" key("span");"#;
-    let plan = lower_service().lower(LowerRequest {
-        packs: &[single_pack("pack", query)],
+    let plan = lower_fixture::lower_service().lower(LowerRequest {
+        packs: &[lower_fixture::single_pack("pack", query)],
         hosted: &[],
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     assert!(plan.rules.is_empty());
     assert_eq!(plan.unplanned.len(), 1);

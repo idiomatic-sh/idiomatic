@@ -1,17 +1,17 @@
 //! Use-case contract for lowering, logical merging, and judging RyoQL queries.
-
+use crate::expansion::types::Steps;
 use crate::lower::errors::PlanError;
-use crate::lower::types::{JudgedQuery, LowerRequest, Plan, StepNodes, WorkerRule};
-use ryo_operators::LogicalProgram;
+use crate::lower::types::{
+    JudgedQuery, LowerRequest, MergeKeys, Plan, PreparedLogical, ProjectedColumns, RuleEmit,
+    SharedPlanData, SplitRuleSteps, StepNodes, WorkerRule,
+};
+use ryo_operators::{
+    LogicalProgram, PlanExpression, RuleOrdinal, SelectArguments, SourceAlias, StepNumber,
+};
 use ryo_relations::description::types::KindVocabularies;
 use ryo_ryoql::CheckedQuery;
-
-use crate::expansion::types::Steps;
-use crate::lower::types::{
-    MergeKeys, PreparedLogical, ProjectedColumns, RuleEmit, SharedPlanData, SplitRuleSteps,
-};
-use ryo_operators::{PlanExpression, RuleOrdinal, SelectArguments, SourceAlias, StepNumber};
-use ryo_table::table::{schema::Shape, types::ColumnName};
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{ColumnName, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
 
 /// The one plan interface: lower a load's packs, merge a worker's rule plans, judge one query.
@@ -114,7 +114,7 @@ pub trait ScanConditionServicePort {
         &self,
         expr: &PlanExpression,
         alias: &SourceAlias,
-        shape: &[ryo_table::table::types::ShapeColumn],
+        shape: &[ShapeColumn],
     ) -> Presence;
     /// Normalize the predicate of a single-source scan.
     fn scan_condition(

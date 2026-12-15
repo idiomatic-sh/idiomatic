@@ -1,31 +1,27 @@
 //! Admission flags and reverse reachability coverage derived from lowered plans.
-
+use super::interface::AdmissionServicePort;
 use super::types::{CandidateSlot, ClassifiedCandidates};
 use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
+use crate::load::service as load;
 use crate::load::types::{
     Admission, CompactCatalog, CompactPlannedRule, HostFiles, HostSlicing, InventoryNeed,
     LayoutUse, RuleCoverage, RuleRefusal,
 };
+use instrumentation::Instruments;
 use ryo_operators::{
     HostedNumber, OperatorCall, RelationInput, RuleOrdinal, StepNumber, StepScope,
 };
-use ryo_plan::{
-    lower::errors::PlanError,
-    lower::types::{
-        BindingNumber, BindingSlice, Plan, PlanEmit, RelationSource, RuleEmit, RuleRole, WorkerRule,
-    },
-    partition::types::RuleSlice,
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, Plan, PlanEmit, RelationSource, RuleEmit, RuleRole, WorkerRule,
 };
-use ryo_relations::{
-    catalog::interface::Catalog,
-    catalog::types::Relation,
-    description::types::{HostKind, HostedRelation, RelationName},
-};
+use ryo_plan::partition::types::RuleSlice;
+use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::{HostKind, HostedRelation, RelationName};
 use ryo_table::table::types::Count;
 use std::collections::{BTreeSet, HashMap};
 
-use super::interface::AdmissionServicePort;
-use crate::load::service::compact_step_call as step_call;
 /// Look up the [`OperatorCall`] at `step_index` inside `rule`.
 fn rule_step<'a>(
     catalog: &'a CompactCatalog,
@@ -33,7 +29,7 @@ fn rule_step<'a>(
     step_index: StepNumber,
 ) -> Option<&'a OperatorCall> {
     let &pool_idx = rule.step_indices.get(usize::from(step_index))?;
-    step_call(catalog, pool_idx)
+    load::compact_step_call(catalog, pool_idx)
 }
 
 /// Convert a [`RelationInput`] into a slice index.
@@ -65,7 +61,7 @@ fn host_slicing_for(
     scopes: &[StepScope],
 ) -> HostSlicing {
     for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
-        if let Some(OperatorCall::Base(input)) = step_call(catalog, pool_idx)
+        if let Some(OperatorCall::Base(input)) = load::compact_step_call(catalog, pool_idx)
             && let Some(relation) = catalog.relations.get(usize::from(relation_index(*input)))
             && let RelationSource::Hosted(number) = relation.source
             && host_file_keying(hosted, number) == HostFiles::Keyed
@@ -188,7 +184,7 @@ pub(super) struct AdmissionService<C, I> {
     /// Recorder shared by the loader and its assembly operations.
     instruments: I,
 }
-impl<C: Catalog + Send + Sync, I: instrumentation::Instruments> AdmissionService<C, I> {
+impl<C: Catalog + Send + Sync, I: Instruments> AdmissionService<C, I> {
     /// Bind the dependencies chosen at construction.
     pub(super) fn new(catalog: C, instruments: I) -> Self {
         Self {
@@ -197,9 +193,7 @@ impl<C: Catalog + Send + Sync, I: instrumentation::Instruments> AdmissionService
         }
     }
 }
-impl<C: Catalog + Send + Sync, I: instrumentation::Instruments> AdmissionServicePort
-    for AdmissionService<C, I>
-{
+impl<C: Catalog + Send + Sync, I: Instruments> AdmissionServicePort for AdmissionService<C, I> {
     /// Derive a rule's admission flags from its lowered steps, scopes, slice, and hosted schema.
     fn compute_admission(
         &self,
@@ -221,7 +215,7 @@ impl<C: Catalog + Send + Sync, I: instrumentation::Instruments> AdmissionService
             HostFiles::Keyed => host_slicing_for(catalog, planned, hosted, &planned.scopes),
         };
         let reads_inventory = planned.step_indices.iter().any(|&pool_idx| {
-            if let Some(OperatorCall::Base(input)) = step_call(catalog, pool_idx)
+            if let Some(OperatorCall::Base(input)) = load::compact_step_call(catalog, pool_idx)
                 && let Some(relation) = catalog.relations.get(usize::from(relation_index(*input)))
             {
                 return relation.source == RelationSource::Catalog(Relation::FilesystemFile)
@@ -324,7 +318,7 @@ impl<C: Catalog + Send + Sync, I: instrumentation::Instruments> AdmissionService
         let mut neg_file_list = Vec::new();
         let mut neg_project_list = Vec::new();
         for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
-            if let Some(OperatorCall::Base(input)) = step_call(catalog, pool_idx)
+            if let Some(OperatorCall::Base(input)) = load::compact_step_call(catalog, pool_idx)
                 && let Some(relation) = catalog.relations.get(usize::from(relation_index(*input)))
                 && matches!(relation.source, RelationSource::Catalog(_))
             {

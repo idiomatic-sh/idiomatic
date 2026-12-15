@@ -1,48 +1,39 @@
 //! The `remapping` service: free functions named by verb over the rewriting of a fragment step's identities, inputs and parameters at a call site.
-
 use super::types::ParameterCheck;
-use crate::binding::service::substitute_argument_value;
-use crate::binding::service::unbound_parameter;
-use crate::binding::types::Bindings;
-use crate::linking::errors::LinkingError;
-use crate::linking::service::located;
-use crate::operation_shapes::types::ArgumentSlot;
-use crate::query_syntax::types::ArgumentValue;
-use crate::query_syntax::types::Call;
-use crate::query_syntax::types::Condition;
-use crate::query_syntax::types::Filter;
-use crate::query_syntax::types::Select;
-use crate::query_syntax::types::SourceReference;
-use crate::query_syntax::types::WrittenApplied;
-use crate::query_syntax::types::WrittenOperand;
-use crate::query_tokens::types::QuerySourceId;
-use crate::query_tokens::types::QuerySpan;
-use crate::query_tokens::types::QueryTraceSite;
-use crate::query_tokens::types::StepIdentified;
-use crate::query_tokens::types::StepIdentity;
-use crate::query_tokens::types::StepName;
+use crate::binding::service as binding;
+use crate::binding::types::{Bindings, BoundArguments, FragmentBindingKey};
+use crate::linking::errors::{LinkFault, LinkingError};
+use crate::linking::service as linking;
+use crate::operation_shapes::types::{ArgumentRole, ArgumentSlot};
+use crate::query_syntax::types::{
+    ArgumentValue, Call, Condition, Filter, Joining, Select, SourceReference, WrittenApplied,
+    WrittenOperand,
+};
+use crate::query_tokens::types::{
+    QuerySourceId, QuerySpan, QueryTraceSite, StepIdentified, StepIdentity, StepName,
+};
+use crate::ryo_ql_syntax::types::{StepSpelling, WrittenRelation};
 use instrumentation::Instruments;
-
 use std::collections::BTreeMap;
 
 /// Substitutes fragment arguments and resolves relation inputs at a call site using pre-resolved input slots.
 pub(crate) fn remap_call_with_inputs(
     input_slots: &[ArgumentSlot],
     call: &mut Call,
-    bindings: &crate::binding::types::BoundArguments,
+    bindings: &BoundArguments,
     preceding: &[StepName],
     source: &QuerySourceId,
     trace: &[QueryTraceSite],
     strictness: ParameterCheck,
 ) -> Result<(), LinkingError> {
-    let crate::binding::types::BoundArguments { inputs, parameters } = bindings;
+    let BoundArguments { inputs, parameters } = bindings;
     if strictness == ParameterCheck::Strict
         && let Some(parameter) = call
             .arguments
             .iter()
-            .find_map(|argument| unbound_parameter(&argument.value, parameters))
+            .find_map(|argument| binding::unbound_parameter(&argument.value, parameters))
     {
-        return Err(located(
+        return Err(linking::located(
             source,
             call.span,
             trace,
@@ -53,11 +44,11 @@ pub(crate) fn remap_call_with_inputs(
         ));
     }
     for argument in &mut call.arguments {
-        substitute_argument_value(&mut argument.value, parameters);
+        binding::substitute_argument_value(&mut argument.value, parameters);
     }
     for argument in &mut call.arguments {
         let is_input = crate::operation_shapes::service::is_input(input_slots, &argument.name)
-            == crate::operation_shapes::types::ArgumentRole::Input;
+            == ArgumentRole::Input;
         if !is_input {
             continue;
         }
@@ -77,7 +68,7 @@ pub(crate) fn remap_call_with_inputs(
             argument.value,
             ArgumentValue::Text(_) | ArgumentValue::Step(_) | ArgumentValue::Word(_)
         ) {
-            return Err(located(
+            return Err(linking::located(
                 source,
                 call.span,
                 trace,
@@ -115,8 +106,8 @@ impl<'i, I: Instruments> SelectRemap<'i, I> {
         let point = concat!(module_path!(), stringify!(::remap_select)).into();
         self.instruments.measure(point, || {
             for query_source in std::iter::once(&mut select.from).chain(match &mut select.join {
-                crate::query_syntax::types::Joining::Alone => None,
-                crate::query_syntax::types::Joining::Joined(join) => Some(&mut join.source),
+                Joining::Alone => None,
+                Joining::Joined(join) => Some(&mut join.source),
             }) {
                 let SourceReference::Step(reference) = &query_source.reference else {
                     continue;
@@ -129,18 +120,17 @@ impl<'i, I: Instruments> SelectRemap<'i, I> {
                         ))
                     })
                 } else {
-                    let key =
-                        crate::binding::types::FragmentBindingKey(reference.0.as_ref().into());
+                    let key = FragmentBindingKey(reference.0.as_ref().into());
                     inputs
                         .0
                         .get(&key)
                         .and_then(|input| match input {
                             ArgumentValue::Text(name) => Some(SourceReference::Relation(
-                                crate::ryo_ql_syntax::types::WrittenRelation(name.as_ref().into()),
+                                WrittenRelation(name.as_ref().into()),
                             )),
                             ArgumentValue::Step(step) => Some(SourceReference::Step(step.clone())),
                             ArgumentValue::Word(word) => Some(SourceReference::Step(StepName(
-                                crate::ryo_ql_syntax::types::StepSpelling(word.as_ref().into()),
+                                StepSpelling(word.as_ref().into()),
                                 StepIdentified::Unassigned,
                             ))),
                             ArgumentValue::Number(_)
@@ -150,7 +140,7 @@ impl<'i, I: Instruments> SelectRemap<'i, I> {
                         })
                         .or_else(|| match parameters.0.get(&key) {
                             Some(ArgumentValue::Text(name)) => Some(SourceReference::Relation(
-                                crate::ryo_ql_syntax::types::WrittenRelation(name.as_ref().into()),
+                                WrittenRelation(name.as_ref().into()),
                             )),
                             _ => None,
                         })
@@ -215,7 +205,7 @@ pub(crate) fn remap_operand(
     match operand {
         WrittenOperand::Parameter(parameter) => {
             let value = parameters.0.get(parameter.as_ref()).ok_or_else(|| {
-                located(
+                linking::located(
                     source,
                     span,
                     trace,
@@ -230,11 +220,11 @@ pub(crate) fn remap_operand(
                 | ArgumentValue::Step(_)
                 | ArgumentValue::List(_)
                 | ArgumentValue::Map(_) => {
-                    return Err(located(
+                    return Err(linking::located(
                         source,
                         span,
                         trace,
-                        crate::linking::errors::LinkFault::InvalidFilterParameter,
+                        LinkFault::InvalidFilterParameter,
                     ));
                 }
             };

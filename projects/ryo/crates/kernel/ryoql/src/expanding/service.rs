@@ -1,24 +1,22 @@
 //! Pure fragment-expansion helpers: hygienic identity allocation and contract recording.
-
-use crate::binding::types::Bindings;
-use crate::linking::errors::LinkingError;
-use crate::linking::service::located;
-use crate::program::types::{FragmentContract, FragmentContractInput, FragmentProgram, LetStep};
-use crate::query_tokens::types::QueryTrace;
-use crate::query_tokens::types::{
-    QueryOrigin, QuerySourceId, QuerySpan, QueryTraceSite, StepIdentity, StepName,
+use crate::binding::types::{Bindings, BoundArguments};
+use crate::checking::service as checking;
+use crate::checking::types::{FragmentChecks, ImportIndex};
+use crate::linking::errors::{LinkFault, LinkingError};
+use crate::linking::service as linking;
+use crate::program::types::{
+    FragmentContract, FragmentContractInput, FragmentProgram, LetStep, ParameterDeclaration,
+    WrittenProgram,
 };
+use crate::query_syntax::types::Call;
+use crate::query_tokens::types::{
+    QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryTraceSite, StepIdentity, StepName,
+};
+use crate::rooting::service as rooting;
+use crate::ryo_ql_syntax::types::RyoQlQuery;
 use instrumentation::Instruments;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-
-use crate::checking::service::{
-    imports_for, reject_root_cycles, validate_import_targets, validate_step_names,
-};
-use crate::checking::types::{FragmentChecks, ImportIndex};
-use crate::program::types::WrittenProgram;
-use crate::rooting::service::assign_root_identities;
-use crate::ryo_ql_syntax::types::RyoQlQuery;
 
 /// Mutable work and immutable source lookup shared by all fragment expansions of one root.
 pub(crate) struct ExpansionState<'a> {
@@ -27,7 +25,7 @@ pub(crate) struct ExpansionState<'a> {
     /// Import bindings in each document.
     pub imports: &'a BTreeMap<QuerySourceId, ImportIndex>,
     /// Parameter declarations in the root scope.
-    pub root_parameters: &'a [crate::program::types::ParameterDeclaration],
+    pub root_parameters: &'a [ParameterDeclaration],
     /// Next unused hygienic identity.
     pub next: &'a mut StepIdentity,
     /// Origin in expansion order.
@@ -43,7 +41,7 @@ pub(crate) struct RemapContext<'a> {
     /// Local-to-hygienic step identity map for the current fragment invocation.
     pub identities: &'a BTreeMap<StepIdentity, StepIdentity>,
     /// Bound relation inputs and scalar parameters.
-    pub bindings: &'a crate::binding::types::BoundArguments,
+    pub bindings: &'a BoundArguments,
     /// Fragment source id for diagnostic attribution.
     pub source: &'a QuerySourceId,
     /// Preceding steps visible in this lexical frame.
@@ -57,13 +55,13 @@ pub(crate) struct FragmentInvocation<'a> {
     /// Target module id being expanded.
     pub source: &'a QuerySourceId,
     /// Written call expression.
-    pub call: &'a crate::query_syntax::types::Call,
+    pub call: &'a Call,
     /// Output step name bound at the call site.
     pub result_name: &'a StepName,
     /// Preceding steps visible in the caller's lexical frame.
     pub preceding: &'a [StepName],
     /// Inherited bindings from an enclosing fragment, if any.
-    pub inherited: &'a crate::binding::types::BoundArguments,
+    pub inherited: &'a BoundArguments,
     /// Shared import/call trace for origins emitted under this invocation.
     pub trace: &'a Arc<[QueryTraceSite]>,
 }
@@ -99,14 +97,14 @@ impl<'i, I: Instruments> RootLink<'i, I> {
         let point = concat!(module_path!(), stringify!(::prepare_root_link)).into();
         self.instruments.measure(point, || {
             let root_id = crate::ryo_ql_syntax::service::root_id(bundle).clone();
-            assign_root_identities(root);
-            validate_step_names(&root_id, &root.steps)?;
-            let root_imports = imports_for(&root_id, &root.imports)?;
+            rooting::assign_root_identities(root);
+            checking::validate_step_names(&root_id, &root.steps)?;
+            let root_imports = checking::imports_for(&root_id, &root.imports)?;
             if let Some(refused) = &checks.refused {
                 return Err(refused.clone());
             }
             let own = BTreeMap::from([(root_id.clone(), root_imports.clone())]);
-            let own_target = validate_import_targets(bundle, &own);
+            let own_target = checking::validate_import_targets(bundle, &own);
             match (&checks.target, own_target) {
                 (Some(target), Err(_)) if target.source < root_id => {
                     return Err(target.error.clone());
@@ -115,7 +113,7 @@ impl<'i, I: Instruments> RootLink<'i, I> {
                 (Some(target), Ok(())) => return Err(target.error.clone()),
                 (None, Ok(())) => {}
             }
-            reject_root_cycles(&root_id, &root_imports, &checks.imports)?;
+            checking::reject_root_cycles(&root_id, &root_imports, &checks.imports)?;
             if let Some(cycle) = &checks.cycle {
                 return Err(cycle.clone());
             }
@@ -147,31 +145,21 @@ pub(crate) fn identities(
 ) -> Result<BTreeMap<StepIdentity, StepIdentity>, LinkingError> {
     let result_identity =
         Option::<StepIdentity>::from(fragment.result.step.1).ok_or_else(|| {
-            located(
+            linking::located(
                 source,
                 fragment.result.span,
                 trace,
-                crate::linking::errors::LinkFault::UndeclaredReturnedStep,
+                LinkFault::UndeclaredReturnedStep,
             )
         })?;
     let mut identities = BTreeMap::new();
     for step in &fragment.steps {
         let identity = Option::<StepIdentity>::from(step.name.1).ok_or_else(|| {
-            located(
-                source,
-                step.span,
-                trace,
-                crate::linking::errors::LinkFault::MissingStepIdentity,
-            )
+            linking::located(source, step.span, trace, LinkFault::MissingStepIdentity)
         })?;
         let replacement = if identity == result_identity {
             Option::<StepIdentity>::from(result_name.1).ok_or_else(|| {
-                located(
-                    source,
-                    call_span,
-                    trace,
-                    crate::linking::errors::LinkFault::MissingCallIdentity,
-                )
+                linking::located(source, call_span, trace, LinkFault::MissingCallIdentity)
             })?
         } else {
             let fresh = *next;
@@ -197,19 +185,19 @@ pub(crate) fn contract(
         .first()
         .and_then(|step| Option::<StepIdentity>::from(step.name.1))
         .ok_or_else(|| {
-            located(
+            linking::located(
                 source,
                 fragment.output_span,
                 trace,
-                crate::linking::errors::LinkFault::EmptyFragment,
+                LinkFault::EmptyFragment,
             )
         })?;
     let result = Option::<StepIdentity>::from(result_name.1).ok_or_else(|| {
-        located(
+        linking::located(
             source,
             fragment.result.span,
             trace,
-            crate::linking::errors::LinkFault::MissingResultIdentity,
+            LinkFault::MissingResultIdentity,
         )
     })?;
     let input_contracts = fragment
@@ -217,7 +205,7 @@ pub(crate) fn contract(
         .iter()
         .map(|input| {
             let value = inputs.0.get(input.name.as_ref()).cloned().ok_or_else(|| {
-                located(
+                linking::located(
                     source,
                     input.span,
                     trace,

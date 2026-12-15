@@ -1,20 +1,17 @@
 //! Fixed-point step locality classification and file-hosted reader binding checks.
-
 use super::interface::LocalityServicePort;
 use super::types::OrdinaryScopes;
-use crate::partition::concepts::classify::interface::ClassifyServicePort;
-use crate::partition::concepts::subtree::interface::SubtreeServicePort;
-
-use crate::expansion::service::{calls, emit, readers, shape};
+use crate::expansion::service as expansion;
+use crate::expansion::service::emit;
 use crate::expansion::types::Steps;
 use crate::lower::types::RuleEmit;
-use crate::partition::concepts::anchors::service::{is_file_hosted, is_wide_base};
+use crate::partition::concepts::anchors::service as anchors;
 use crate::partition::concepts::anchors::types::{AnchorMode, BaseScope, HostedFileColumns};
+use crate::partition::concepts::classify::interface::ClassifyServicePort;
 use crate::partition::concepts::classify::types::LocalClassCandidate;
-use crate::partition::concepts::columns::service::{
-    equality_columns, find_column_kind, flattened_condition, locality_at,
-};
+use crate::partition::concepts::columns::service as columns;
 use crate::partition::concepts::columns::types::{EqualityPair, Locality};
+use crate::partition::concepts::subtree::interface::SubtreeServicePort;
 use crate::partition::concepts::subtree::types::ClassCheck;
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCall, RuleOrdinal, SelectArguments, StepNumber, StepScope};
@@ -63,7 +60,7 @@ impl<I: Instruments, Classes: SubtreeServicePort, Classifier: ClassifyServicePor
         sliced_held: &[Relation],
         excluded: &BTreeSet<StepNumber>,
     ) -> Vec<Locality> {
-        let classes: Vec<StepNumber> = calls(steps)
+        let classes: Vec<StepNumber> = expansion::calls(steps)
             .iter()
             .enumerate()
             .filter_map(|(idx, call)| {
@@ -79,7 +76,7 @@ impl<I: Instruments, Classes: SubtreeServicePort, Classifier: ClassifyServicePor
                 excluded,
                 LocalClassCandidate::At(*class_step),
             );
-            if locality_at(&local, *class_step) == Locality::Local
+            if columns::locality_at(&local, *class_step) == Locality::Local
                 && self
                     .classes
                     .is_local_class(steps, rule, &local, *class_step)
@@ -133,9 +130,12 @@ impl<I: Instruments, Classes: SubtreeServicePort, Classifier: ClassifyServicePor
             for (place, &loc) in local.iter().enumerate() {
                 let step_num = StepNumber::from(place);
                 if loc == Locality::Local
-                    && matches!(calls(steps).get(place), Some(OperatorCall::Base(_)))
-                    && is_wide_base(steps, step_num, sliced_held) == BaseScope::Wide
-                    && is_file_hosted(steps, step_num) == HostedFileColumns::HasFileColumn
+                    && matches!(
+                        crate::expansion::service::calls(steps).get(place),
+                        Some(OperatorCall::Base(_))
+                    )
+                    && anchors::is_wide_base(steps, step_num, sliced_held) == BaseScope::Wide
+                    && anchors::is_file_hosted(steps, step_num) == HostedFileColumns::HasFileColumn
                     && slice_readers_bind_file(steps, rule, step_num, &local)
                         == FileBinding::Unbound
                 {
@@ -160,20 +160,21 @@ fn slice_readers_bind_file(
     if matches!(emit(steps, rule), RuleEmit::Written(written) if written.step == base) {
         return FileBinding::Unbound;
     }
-    for &reader in readers(steps, base) {
-        if locality_at(local, reader) != Locality::Local {
+    for &reader in expansion::readers(steps, base) {
+        if columns::locality_at(local, reader) != Locality::Local {
             return FileBinding::Unbound;
         }
-        let Some(call) = calls(steps).get(usize::from(reader)) else {
+        let Some(call) = expansion::calls(steps).get(usize::from(reader)) else {
             return FileBinding::Unbound;
         };
         if let OperatorCall::Antijoin(anti) = call {
             if anti.right != base || anti.left == base {
                 return FileBinding::Unbound;
             }
-            let base_shape = shape(steps, base);
+            let base_shape = expansion::shape(steps, base);
             let keyed = anti.right_on.iter().any(|name| {
-                find_column_kind(base_shape, NameText::from(name.as_ref())) == Some(CellKind::File)
+                columns::find_column_kind(base_shape, NameText::from(name.as_ref()))
+                    == Some(CellKind::File)
             });
             if !keyed {
                 return FileBinding::Unbound;
@@ -198,14 +199,15 @@ fn select_binds_base_by_file(
     if select.sources.len() < 2 {
         return FileBinding::Unbound;
     }
-    let terms = flattened_condition(&select.condition);
+    let terms = columns::flattened_condition(&select.condition);
     let bound = select.sources.iter().enumerate().all(|(alias, source)| {
         if source.step != base {
             return true;
         }
         let target = Count::from(alias);
         terms.iter().any(|term| {
-            let Some(EqualityPair { left, right }) = equality_columns(steps, select, term) else {
+            let Some(EqualityPair { left, right }) = columns::equality_columns(steps, select, term)
+            else {
                 return false;
             };
             left.kind == CellKind::File

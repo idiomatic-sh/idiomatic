@@ -1,16 +1,19 @@
 //! Unit tests for cross-rule multi-query CSE: base-projection unfolding and projection-widening.
-
-use crate::cases::{
-    ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, sample_kinds, worker_rule,
-};
-use crate::lower::concepts::cse::service::build_wrapper_projection;
+use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
+use crate::lower::concepts::cse::service as cse;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms};
-use crate::lower_fixture::{lower_service, pack_rule, parse_modules, recording_lower_service};
+use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms, RuleEmit};
+use crate::lower_fixture::pack_rule;
+use crate::{cases, lower_fixture};
+use instrumentation::Off;
 use ryo_operators::{
-    CountMark, ExpressionColumn, OperatorCall, PlanExpression, PlanNodeId, ProbeMark, RowCondition,
-    SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias, StepNumber,
+    CompareService, CountMark, ExpressionColumn, FunctionItems, KernelsService, OperatorCall,
+    OperatorCatalogService, OperatorItems, PlanExpression, PlanNodeId, Prepare, PrepareService,
+    ProbeMark, RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
+    SourceAlias, StepNumber,
 };
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::types::{ColumnName, Count};
 
 #[test]
@@ -24,7 +27,7 @@ fn projection_widening_merges_syntax_scans_and_isolates_text_column() {
               emit t subject \"file\" key(\"span\");";
 
     let log = TestEventLog::default();
-    let service = recording_lower_service(&log);
+    let service = lower_fixture::recording_lower_service(&log);
     let point = "ryo_plan::lower::concepts::cse::service::build_widen_plan";
     assert_eq!(count_enters(&log.events(), point), 0);
     let pack = PackPrograms {
@@ -33,42 +36,36 @@ fn projection_widening_merges_syntax_scans_and_isolates_text_column() {
             pack_rule(1, "r1", r1),
             pack_rule(2, "r2", r2),
         ],
-        fragments: parse_modules(&[]),
+        fragments: lower_fixture::parse_modules(&[]),
     };
     let plan = service.lower(LowerRequest {
         packs: &[pack],
         hosted: &[],
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     assert_eq!(plan.rules.len(), 3);
     let rules = [
-        worker_rule(0, 0, None, BindingSlice::Ordinary),
-        worker_rule(1, 1, None, BindingSlice::Ordinary),
-        worker_rule(2, 2, None, BindingSlice::Ordinary),
+        cases::worker_rule(0, 0, None, BindingSlice::Ordinary),
+        cases::worker_rule(1, 1, None, BindingSlice::Ordinary),
+        cases::worker_rule(2, 2, None, BindingSlice::Ordinary),
     ];
     service.logical(&plan, &rules, |program, step_map| {
-        let prepare = ryo_operators::PrepareService::new(
-            ryo_operators::KernelsService::new(
-                &ryo_operators::OperatorCatalogService::new(
-                    ryo_operators::OperatorItems::all(),
-                    instrumentation::Off,
-                ),
-                ryo_operators::CompareService::new(
-                    ryo_operators::FunctionItems::all(),
-                    instrumentation::Off,
-                ),
-                ryo_symbols::factory::new(instrumentation::Off),
-                instrumentation::Off,
+        let prepare = PrepareService::new(
+            KernelsService::new(
+                &OperatorCatalogService::new(OperatorItems::all(), Off),
+                CompareService::new(FunctionItems::all(), Off),
+                ryo_symbols::factory::new(Off),
+                Off,
             ),
-            ryo_symbols::factory::new(instrumentation::Off),
-            instrumentation::Off,
+            ryo_symbols::factory::new(Off),
+            Off,
         );
-        let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
-            &ryo_symbols::factory::new(instrumentation::Off),
-            &ryo_symbols::lookup::types::FrozenDictionary::default(),
+        let mut dict = InternServicePort::layer(
+            &ryo_symbols::factory::new(Off),
+            &FrozenDictionary::default(),
         );
-        let prepared = ryo_operators::Prepare::prepare(&prepare, program, &[], &mut dict)
+        let prepared = Prepare::prepare(&prepare, program, &[], &mut dict)
             .expect("merged CSE program must prepare cleanly");
 
         let total_nodes = usize::from(ryo_operators::prepare::service::node_count(&prepared));
@@ -100,8 +97,8 @@ fn projection_widening_merges_syntax_scans_and_isolates_text_column() {
         let r0_emit_node = step_map[(
             BindingNumber(Count::from(0_usize)),
             match &plan.rules[0].emit {
-                crate::lower::types::RuleEmit::Written(written) => written.step,
-                crate::lower::types::RuleEmit::Unwritten => StepNumber::from(0_usize),
+                RuleEmit::Written(written) => written.step,
+                RuleEmit::Unwritten => StepNumber::from(0_usize),
             },
         )];
         assert!(usize::try_from(u32::from(r0_emit_node)).unwrap_or(usize::MAX) < total_nodes);
@@ -116,58 +113,52 @@ fn projection_widening_preserves_distinct_projection_via_wrapper() {
     let r1 = "let d = select file, span from \"syntax-tree\" where kind = \"alpha-root\";\n\
               emit d subject \"file\" key(\"span\");";
 
-    let service = lower_service();
+    let service = lower_fixture::lower_service();
     let pack = PackPrograms {
         rules: vec![pack_rule(0, "r0", r0), pack_rule(1, "r1", r1)],
-        fragments: parse_modules(&[]),
+        fragments: lower_fixture::parse_modules(&[]),
     };
     let plan = service.lower(LowerRequest {
         packs: &[pack],
         hosted: &[],
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     assert_eq!(plan.rules.len(), 2);
     let rules = [
-        worker_rule(0, 0, None, BindingSlice::Ordinary),
-        worker_rule(1, 1, None, BindingSlice::Ordinary),
+        cases::worker_rule(0, 0, None, BindingSlice::Ordinary),
+        cases::worker_rule(1, 1, None, BindingSlice::Ordinary),
     ];
     service.logical(&plan, &rules, |program, step_map| {
-        let prepare = ryo_operators::PrepareService::new(
-            ryo_operators::KernelsService::new(
-                &ryo_operators::OperatorCatalogService::new(
-                    ryo_operators::OperatorItems::all(),
-                    instrumentation::Off,
-                ),
-                ryo_operators::CompareService::new(
-                    ryo_operators::FunctionItems::all(),
-                    instrumentation::Off,
-                ),
-                ryo_symbols::factory::new(instrumentation::Off),
-                instrumentation::Off,
+        let prepare = PrepareService::new(
+            KernelsService::new(
+                &OperatorCatalogService::new(OperatorItems::all(), Off),
+                CompareService::new(FunctionItems::all(), Off),
+                ryo_symbols::factory::new(Off),
+                Off,
             ),
-            ryo_symbols::factory::new(instrumentation::Off),
-            instrumentation::Off,
+            ryo_symbols::factory::new(Off),
+            Off,
         );
-        let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
-            &ryo_symbols::factory::new(instrumentation::Off),
-            &ryo_symbols::lookup::types::FrozenDictionary::default(),
+        let mut dict = InternServicePort::layer(
+            &ryo_symbols::factory::new(Off),
+            &FrozenDictionary::default(),
         );
-        let prepared = ryo_operators::Prepare::prepare(&prepare, program, &[], &mut dict)
+        let prepared = Prepare::prepare(&prepare, program, &[], &mut dict)
             .expect("merged Distinct-wrapper program must prepare cleanly");
 
         let r0_emit = step_map[(
             BindingNumber(Count::from(0_usize)),
             match &plan.rules[0].emit {
-                crate::lower::types::RuleEmit::Written(written) => written.step,
-                crate::lower::types::RuleEmit::Unwritten => StepNumber::from(0_usize),
+                RuleEmit::Written(written) => written.step,
+                RuleEmit::Unwritten => StepNumber::from(0_usize),
             },
         )];
         let r1_emit = step_map[(
             BindingNumber(Count::from(1_usize)),
             match &plan.rules[1].emit {
-                crate::lower::types::RuleEmit::Written(written) => written.step,
-                crate::lower::types::RuleEmit::Unwritten => StepNumber::from(0_usize),
+                RuleEmit::Written(written) => written.step,
+                RuleEmit::Unwritten => StepNumber::from(0_usize),
             },
         )];
         assert_ne!(r0_emit, r1_emit);
@@ -211,7 +202,7 @@ fn wrapper_projection_maps_aliased_columns_onto_widened_scan() {
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     };
-    let wrapped = build_wrapper_projection(&orig).expect("items select must build wrapper");
+    let wrapped = cse::build_wrapper_projection(&orig).expect("items select must build wrapper");
     let OperatorCall::Select(select) = wrapped else {
         panic!("wrapper must be a Select");
     };
@@ -233,46 +224,40 @@ fn consumer_with_unqualified_literal_cannot_directly_reuse_widened_scan() {
     let r1 = "let h = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";\n\
               emit h subject \"file\" key(\"span\");";
 
-    let service = lower_service();
+    let service = lower_fixture::lower_service();
     let pack = PackPrograms {
         rules: vec![pack_rule(0, "r0", r0), pack_rule(1, "r1", r1)],
-        fragments: parse_modules(&[]),
+        fragments: lower_fixture::parse_modules(&[]),
     };
     let plan = service.lower(LowerRequest {
         packs: &[pack],
         hosted: &[],
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
     assert_eq!(plan.rules.len(), 2);
 
     let rules = [
-        worker_rule(0, 0, None, BindingSlice::Ordinary),
-        worker_rule(1, 1, None, BindingSlice::Ordinary),
+        cases::worker_rule(0, 0, None, BindingSlice::Ordinary),
+        cases::worker_rule(1, 1, None, BindingSlice::Ordinary),
     ];
     service.logical(&plan, &rules, |program, step_map| {
-        let prepare = ryo_operators::PrepareService::new(
-            ryo_operators::KernelsService::new(
-                &ryo_operators::OperatorCatalogService::new(
-                    ryo_operators::OperatorItems::all(),
-                    instrumentation::Off,
-                ),
-                ryo_operators::CompareService::new(
-                    ryo_operators::FunctionItems::all(),
-                    instrumentation::Off,
-                ),
-                ryo_symbols::factory::new(instrumentation::Off),
-                instrumentation::Off,
+        let prepare = PrepareService::new(
+            KernelsService::new(
+                &OperatorCatalogService::new(OperatorItems::all(), Off),
+                CompareService::new(FunctionItems::all(), Off),
+                ryo_symbols::factory::new(Off),
+                Off,
             ),
-            ryo_symbols::factory::new(instrumentation::Off),
-            instrumentation::Off,
+            ryo_symbols::factory::new(Off),
+            Off,
         );
-        let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
-            &ryo_symbols::factory::new(instrumentation::Off),
-            &ryo_symbols::lookup::types::FrozenDictionary::default(),
+        let mut dict = InternServicePort::layer(
+            &ryo_symbols::factory::new(Off),
+            &FrozenDictionary::default(),
         );
-        let prepared = ryo_operators::Prepare::prepare(&prepare, program, &[], &mut dict)
+        let prepared = Prepare::prepare(&prepare, program, &[], &mut dict)
             .expect("merged program must prepare cleanly");
 
         let r0_h_step = plan.rules[0]

@@ -1,6 +1,8 @@
 //! Isolated allocation cost of snapshot.
 use crate::fixtures;
+use dhat::{HeapStats, Profiler};
 use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort as _;
+
 #[test]
 fn allocation_budget() {
     if !crate::isolated(concat!(module_path!(), "::allocation_budget")) {
@@ -8,13 +10,13 @@ fn allocation_budget() {
     }
     let service = fixtures::codec();
     let programs = fixtures::seeded();
-    let _profiler = dhat::Profiler::builder().testing().build();
-    let before = dhat::HeapStats::get();
+    let _profiler = Profiler::builder().testing().build();
+    let before = HeapStats::get();
     {
         let _output =
             std::hint::black_box(service.snapshot_programs(&programs).expect("valid symbols"));
     }
-    let after = dhat::HeapStats::get();
+    let after = HeapStats::get();
     let blocks = after.total_blocks - before.total_blocks;
     assert!(
         (1..=3).contains(&blocks),

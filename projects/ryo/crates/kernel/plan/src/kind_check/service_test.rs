@@ -1,16 +1,15 @@
 //! Unit tests for syntax kind vocabulary validation (`domain/plan/tests.tsv` `kind_check` rows).
-
-use crate::cases::{check_query, sample_kinds};
+use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::lower::errors::PlanError;
-use crate::lower::interface::LowerServicePort as _;
+use crate::lower::interface::LowerServicePort;
 use crate::lower::types::LowerRequest;
-use crate::lower_fixture::{lower_service, single_pack};
+use crate::{cases, lower_fixture};
 use ryo_relations::description::types::KindVocabularies;
 
 #[test]
 fn kind_check_accepts_and_refuses_exact_and_pattern_queries() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
 
     // Exact equality, inequality, membership, and pattern functions that match at least one kind.
     let accepted_queries = [
@@ -28,7 +27,7 @@ fn kind_check_accepts_and_refuses_exact_and_pattern_queries() {
         "let d = select name, file, span from \"defines\" where kind = \"function\";\nemit d subject \"file\" key(\"span\");",
     ];
     for (idx, query) in accepted_queries.iter().enumerate() {
-        let pack = single_pack(&format!("ok-{idx}"), query);
+        let pack = lower_fixture::single_pack(&format!("ok-{idx}"), query);
         let plan = service.lower(LowerRequest {
             packs: &[pack],
             hosted: &[],
@@ -40,7 +39,7 @@ fn kind_check_accepts_and_refuses_exact_and_pattern_queries() {
             "expected accepted query #{idx} to lower cleanly, got {:?}",
             plan.unplanned
         );
-        let checked = check_query(query);
+        let checked = cases::check_query(query);
         let judged = service.judge(&checked, &kinds).unwrap_or_else(|err| {
             panic!("expected accepted query #{idx} to judge cleanly: {err:?}")
         });
@@ -90,7 +89,7 @@ fn kind_check_accepts_and_refuses_exact_and_pattern_queries() {
         ),
     ];
     for (query, expected_display) in refused_cases {
-        let pack = single_pack("bad-kind", query);
+        let pack = lower_fixture::single_pack("bad-kind", query);
         let plan = service.lower(LowerRequest {
             packs: &[pack],
             hosted: &[],
@@ -104,7 +103,7 @@ fn kind_check_accepts_and_refuses_exact_and_pattern_queries() {
         ));
         assert_eq!(plan.unplanned[0].reason.to_string(), expected_display);
 
-        let checked = check_query(query);
+        let checked = cases::check_query(query);
         let err = service
             .judge(&checked, &kinds)
             .expect_err("unknown kind must be refused by judge");
@@ -116,10 +115,10 @@ fn kind_check_accepts_and_refuses_exact_and_pattern_queries() {
     assert_empty_vocab_behaviour(&service);
 }
 
-fn assert_empty_vocab_behaviour(service: &impl crate::lower::interface::LowerServicePort) {
+fn assert_empty_vocab_behaviour(service: &impl LowerServicePort) {
     let empty_kinds = KindVocabularies(Vec::new());
     let empty_query = "let n = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";\nemit n subject \"file\" key(\"span\");";
-    let pack = single_pack("empty-vocab", empty_query);
+    let pack = lower_fixture::single_pack("empty-vocab", empty_query);
     let plan = service.lower(LowerRequest {
         packs: &[pack],
         hosted: &[],
@@ -132,7 +131,7 @@ fn assert_empty_vocab_behaviour(service: &impl crate::lower::interface::LowerSer
         PlanError::UnknownKind(_)
     ));
 
-    let checked = check_query(empty_query);
+    let checked = cases::check_query(empty_query);
     drop(
         service
             .judge(&checked, &empty_kinds)
@@ -142,11 +141,9 @@ fn assert_empty_vocab_behaviour(service: &impl crate::lower::interface::LowerSer
 
 #[test]
 fn kind_check_reports_the_first_unrecognized_word_with_one_balanced_entry() {
-    use crate::cases::{TestEventLog, count_enters, count_leaves};
-    use crate::lower_fixture::recording_lower_service;
     let log = TestEventLog::default();
-    let planner = recording_lower_service(&log);
-    let pack = single_pack(
+    let planner = lower_fixture::recording_lower_service(&log);
+    let pack = lower_fixture::single_pack(
         "missing",
         "let nodes = select id,file,span from \"syntax-tree\" where kind in [\"alpha-root\",\"missing-first\",\"missing-second\"];\nemit nodes subject \"file\" key(\"id\");",
     );
@@ -154,7 +151,7 @@ fn kind_check_reports_the_first_unrecognized_word_with_one_balanced_entry() {
         packs: &[pack],
         hosted: &[],
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     let [refused] = plan.unplanned.as_slice() else {
         panic!("expected one kind refusal")

@@ -1,10 +1,10 @@
 //! Every nominal query spelling round-trips its original UTF-8.
+use crate::check::service::{observation_binding_name_text, observation_name_text};
+use crate::ryo_ql_syntax::service::*;
+use crate::{QueryView, RefusalMessage};
 #[test]
 fn every_written_name_lends_its_exact_utf8_spelling() {
-    use crate::check::service::{observation_binding_name_text, observation_name_text};
-    use crate::ryo_ql_syntax::service::*;
-
-    fn round_trip<T>(borrow: fn(&T) -> crate::QueryView<'_>)
+    fn round_trip<T>(borrow: fn(&T) -> QueryView<'_>)
     where
         T: From<String> + AsRef<str>,
         String: From<T>,
@@ -37,7 +37,7 @@ fn every_written_name_lends_its_exact_utf8_spelling() {
 #[test]
 fn refusal_text_borrows_and_transfers_the_original_bytes() {
     let text = "Δ is not a step";
-    let refusal = crate::RefusalMessage::from(text.to_owned());
+    let refusal = RefusalMessage::from(text.to_owned());
     assert_eq!(refusal.as_ref(), text);
     assert_eq!(refusal.to_string(), text);
     let bytes = refusal.as_ref().as_ptr();

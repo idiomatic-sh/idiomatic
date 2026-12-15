@@ -1,9 +1,8 @@
 //! Unit tests for per-operator step locality classification.
-
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
-use crate::expansion::service::calls;
-use crate::lower_fixture::single_pack;
+use crate::expansion::service as expansion;
+use crate::lower_fixture;
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::classify::interface::ClassifyServicePort;
 use crate::partition::concepts::classify::service::classify_step;
@@ -12,7 +11,7 @@ use crate::partition::concepts::classify::types::{
 };
 use crate::partition::concepts::columns::types::Locality;
 use instrumentation::Off;
-use ryo_operators::{OperatorCatalogService, StepNumber};
+use ryo_operators::{OperatorCatalogService, OperatorItems, StepNumber};
 use ryo_relations::CatalogService;
 use std::collections::BTreeSet;
 
@@ -27,15 +26,14 @@ fn classify_step_marks_file_scoped_base_as_local() {
 }
 
 fn check(service: &impl ClassifyServicePort) {
-    let pack = single_pack("r0", ALPHA_ROOT_QUERY);
-    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded =
-        crate::lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-            pack: &pack,
-            hosted: &[],
-            declared: &[],
-            bound_observations: &[],
-        });
+    let pack = lower_fixture::single_pack("r0", ALPHA_ROOT_QUERY);
+    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
     let excluded = BTreeSet::new();
     assert_eq!(
         service.classify(
@@ -56,7 +54,7 @@ fn check(service: &impl ClassifyServicePort) {
         local_class: LocalClassCandidate::Absent,
         local: &local,
     };
-    let first = &calls(&expanded.steps)[0];
+    let first = &expansion::calls(&expanded.steps)[0];
     assert_eq!(
         classify_step(&ctx, StepNumber::from(0_usize), first, LiteralMix::Other),
         Locality::Local

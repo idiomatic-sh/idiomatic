@@ -1,37 +1,40 @@
 //! Unit tests for worker logical graph merging and node deduplication.
-
-use crate::cases::{
-    ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, sample_kinds, worker_rule,
-};
+use crate::cases::{ALPHA_ROOT_QUERY, NORMALIZE_SELECT, TestEventLog, count_enters, count_leaves};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
-use crate::lower::interface::LowerServicePort as _;
-use crate::lower::interface::MergeServicePort;
-use crate::lower::types::SharedPlanData;
-use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest};
-use crate::lower::types::{Plan, PlannedRule, RuleEmit};
-use crate::lower_fixture::{recording_lower_service, single_pack};
+use crate::lower::concepts::bases::types::NodeCall;
+use crate::lower::interface::{LowerServicePort as _, MergeServicePort};
+use crate::lower::types::{
+    BindingNumber, BindingSlice, EmitSubject, LowerRequest, MergeKeys, Plan, PlanEmit, PlannedRule,
+    RuleEmit, SharedPlanData,
+};
 use crate::partition::types::{RuleCut, RuleSlice};
+use crate::{PassesService, cases, lower_fixture};
 use instrumentation::Off;
-use ryo_operators::{OperatorCall, RelationInput, StepNumber, StepScope};
-use ryo_operators::{OperatorCatalogService, OperatorItems, PlanNodeId};
+use ryo_operators::{
+    AliasName, Comparator, ExpressionColumn, ExpressionPair, LiteralText, OperatorCall,
+    OperatorCatalogService, OperatorItems, PlanConstant, PlanExpression, PlanNodeId, RelationInput,
+    RowComparison, RowCondition, SourceAlias, StepNumber, StepScope,
+};
 use ryo_relations::CatalogService;
-use ryo_table::table::types::Count;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{ColumnName, Count};
+use std::collections::{BTreeMap, HashMap};
 
 #[test]
 fn build_logical_plan_merges_equal_steps_across_bindings() {
     let log = TestEventLog::default();
-    let service = recording_lower_service(&log);
+    let service = lower_fixture::recording_lower_service(&log);
     let point = "ryo_plan::lower::concepts::merge::service::build_logical_plan";
-    let pack = single_pack("r0", ALPHA_ROOT_QUERY);
+    let pack = lower_fixture::single_pack("r0", ALPHA_ROOT_QUERY);
     let plan = service.lower(LowerRequest {
         packs: &[pack],
         hosted: &[],
         declared: &[],
-        kinds: &sample_kinds(),
+        kinds: &cases::sample_kinds(),
     });
     let rules = [
-        worker_rule(0, 0, None, BindingSlice::Ordinary),
-        worker_rule(1, 0, None, BindingSlice::Ordinary),
+        cases::worker_rule(0, 0, None, BindingSlice::Ordinary),
+        cases::worker_rule(1, 0, None, BindingSlice::Ordinary),
     ];
     let step_count = plan.rules[0].steps.len();
     assert_eq!(count_enters(&log.events(), point), 0);
@@ -59,16 +62,15 @@ fn merge_contract() {
         &log,
         crate::lower::concepts::canonical::factory::new(&nested),
     ));
-    let point = crate::cases::NORMALIZE_SELECT;
+    let point = NORMALIZE_SELECT;
     assert_eq!(count_enters(&nested.events(), point), 2);
     assert_eq!(count_leaves(&nested.events(), point), 2);
     assert_eq!(count_enters(&log.events(), point), 0);
 }
 
 fn check(service: &impl MergeServicePort) {
-    use ryo_operators::{AliasName, SourceAlias};
-    let pack = single_pack("root", ALPHA_ROOT_QUERY);
-    let mut expanded = crate::lower_fixture::expansion(
+    let pack = lower_fixture::single_pack("root", ALPHA_ROOT_QUERY);
+    let mut expanded = lower_fixture::expansion(
         CatalogService,
         OperatorCatalogService::new(OperatorItems::all(), Off),
         Off,
@@ -91,13 +93,12 @@ fn check(service: &impl MergeServicePort) {
             slice: RuleSlice::Unsliced,
             emit: RuleEmit::Unwritten,
         }],
-        indices: std::collections::HashMap::from([(rule.ordinal, Count::from(0_usize))]),
+        indices: HashMap::from([(rule.ordinal, Count::from(0_usize))]),
         unplanned: Vec::new(),
     };
     let authored = expanded.steps.as_ref().calls.clone();
     let mut shared = SharedPlanData::default();
-    let keys =
-        crate::lower::types::MergeKeys(vec![Some(ryo_table::table::types::NameText::from("id"))]);
+    let keys = MergeKeys(vec![Some(ryo_table::table::types::NameText::from("id"))]);
     assert_eq!(
         service.normalize_pack(&mut expanded.steps, &plan, &mut shared),
         keys
@@ -109,11 +110,11 @@ fn check(service: &impl MergeServicePort) {
         select.sources[0].alias,
         SourceAlias::Written(AliasName::from("$0".to_owned()))
     );
-    let expected_emit = RuleEmit::Written(crate::lower::types::PlanEmit {
+    let expected_emit = RuleEmit::Written(PlanEmit {
         step: StepNumber::from(1_usize),
-        subject: crate::lower::types::EmitSubject::from("file".to_owned()),
-        key: vec![ryo_table::table::types::ColumnName::from("span".to_owned())],
-        subject_column: ryo_table::table::schema::ColumnNumber::from(1_u32),
+        subject: EmitSubject::from("file".to_owned()),
+        key: vec![ColumnName::from("span".to_owned())],
+        subject_column: ColumnNumber::from(1_u32),
     });
     assert_eq!(
         service
@@ -128,9 +129,8 @@ fn check(service: &impl MergeServicePort) {
             .emit,
         expected_emit
     );
-    let rules = [worker_rule(0, 0, None, BindingSlice::Ordinary)];
-    let expected =
-        std::collections::BTreeMap::from([(rules[0].binding, vec![PlanNodeId::from(0_u32); 2])]);
+    let rules = [cases::worker_rule(0, 0, None, BindingSlice::Ordinary)];
+    let expected = BTreeMap::from([(rules[0].binding, vec![PlanNodeId::from(0_u32); 2])]);
     assert_eq!(service.build_logical_plan(&plan, &rules).bindings, expected);
     let prepared = service.build_logical_plan(&plan, &rules);
     assert_eq!(prepared.nodes.len(), 1);
@@ -140,12 +140,6 @@ fn check(service: &impl MergeServicePort) {
 }
 
 fn assert_stored_alias(service: &impl MergeServicePort, plan: &mut Plan) {
-    use crate::lower::concepts::bases::types::NodeCall;
-    use ryo_operators::{
-        AliasName, Comparator, ExpressionColumn, ExpressionPair, LiteralText, PlanConstant,
-        PlanExpression, RowComparison, RowCondition, SourceAlias,
-    };
-
     let OperatorCall::Select(original) = &plan.rules[0].steps[1] else {
         panic!("expected authored select");
     };
@@ -155,7 +149,7 @@ fn assert_stored_alias(service: &impl MergeServicePort, plan: &mut Plan) {
         let predicate = PlanExpression::Compare(RowComparison {
             comparator: Comparator::Equal,
             left: Box::new(PlanExpression::Column(ExpressionColumn {
-                column: ryo_table::table::types::ColumnName::from("kind".to_owned()),
+                column: ColumnName::from("kind".to_owned()),
                 alias,
             })),
             right: Box::new(PlanExpression::Literal(PlanConstant::Text(
@@ -187,7 +181,7 @@ fn assert_stored_alias(service: &impl MergeServicePort, plan: &mut Plan) {
         OperatorCall::Select(unqualified),
     ]);
     rule.scopes.extend([StepScope::PerFile; 2]);
-    let rules = [worker_rule(0, 0, None, BindingSlice::Ordinary)];
+    let rules = [cases::worker_rule(0, 0, None, BindingSlice::Ordinary)];
     let merged = service.build_logical_plan(plan, &rules);
     assert_eq!(merged.nodes.len(), 2);
     assert_eq!(
@@ -202,31 +196,27 @@ fn assert_stored_alias(service: &impl MergeServicePort, plan: &mut Plan) {
 
 #[test]
 fn repeated_lowering_uses_the_normalizer_chosen_for_each_fixture() {
-    use crate::cases::NORMALIZE_SELECT;
-    use crate::lower_fixture::lower_with;
-    use ryo_operators::{AliasName, SourceAlias};
-
     let shared = TestEventLog::default();
     let first = TestEventLog::default();
     let second = TestEventLog::default();
-    let left = lower_with(
+    let left = lower_fixture::lower_with(
         shared.clone(),
         crate::factory::new(&first).canonical(),
-        crate::PassesService::new(Off),
+        PassesService::new(Off),
         crate::factory::new(Off).partition(),
     );
-    let right = lower_with(
+    let right = lower_fixture::lower_with(
         shared.clone(),
         crate::factory::new(&second).canonical(),
-        crate::PassesService::new(Off),
+        PassesService::new(Off),
         crate::factory::new(Off).partition(),
     );
     for (service, expected) in [(&left, [1, 0]), (&right, [1, 1]), (&left, [2, 1])] {
         let plan = service.lower(LowerRequest {
-            packs: &[single_pack("selected", ALPHA_ROOT_QUERY)],
+            packs: &[lower_fixture::single_pack("selected", ALPHA_ROOT_QUERY)],
             hosted: &[],
             declared: &[],
-            kinds: &sample_kinds(),
+            kinds: &cases::sample_kinds(),
         });
         assert!(plan.unplanned.is_empty());
         assert_eq!(plan.rules.len(), 1);

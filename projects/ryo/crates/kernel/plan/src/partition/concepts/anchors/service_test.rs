@@ -1,20 +1,18 @@
 //! Unit tests for file-anchoring rules and base relation scope checks.
-
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
-use crate::lower_fixture::single_pack;
+use crate::lower_fixture;
 use crate::partition::concepts::anchors::interface::AnchorsServicePort;
 use crate::partition::concepts::anchors::service::{
     all_bases_scope_only, anchors, is_wide_base, shape_has_anchor,
 };
 use crate::partition::concepts::anchors::types::{AnchorMode, AnchorStatus, BaseScope, ScopeOnly};
 use instrumentation::Off;
-use ryo_operators::{OperatorCatalogService, StepNumber};
-use ryo_relations::{CatalogService, catalog::types::Relation};
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, ColumnName, ShapeColumn},
-};
+use ryo_operators::{OperatorCatalogService, OperatorItems, StepNumber};
+use ryo_relations::CatalogService;
+use ryo_relations::catalog::types::Relation;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 
 #[test]
 fn anchor_rules_distinguish_ordinary_and_sliced_modes() {
@@ -34,15 +32,14 @@ fn anchor_rules_distinguish_ordinary_and_sliced_modes() {
         shape_has_anchor(&shape, AnchorMode::Ordinary),
         AnchorStatus::Free
     );
-    let pack = single_pack("r0", ALPHA_ROOT_QUERY);
-    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded =
-        crate::lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-            pack: &pack,
-            hosted: &[],
-            declared: &[],
-            bound_observations: &[],
-        });
+    let pack = lower_fixture::single_pack("r0", ALPHA_ROOT_QUERY);
+    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
     assert_eq!(all_bases_scope_only(&expanded.steps), ScopeOnly::No);
     assert_eq!(
         is_wide_base(&expanded.steps, StepNumber::from(0_usize), &[]),
@@ -61,7 +58,7 @@ fn collect_only_project_relations_across_local_and_repeated_reads() {
 }
 
 fn check(service: &impl AnchorsServicePort) {
-    let pack = single_pack(
+    let pack = lower_fixture::single_pack(
         "mixed",
         r#"
 let n = select id, file from "syntax-tree";
@@ -71,9 +68,9 @@ let joined = select l.file, l.id from n as l join a as r on l.file = r.file;
 let answer = select l.file, l.id from joined as l join b as r on l.file = r.file;
 emit answer subject file key(id);"#,
     );
-    let expanded = crate::lower_fixture::expansion(
+    let expanded = lower_fixture::expansion(
         CatalogService,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        OperatorCatalogService::new(OperatorItems::all(), Off),
         Off,
     )
     .expand(ExpandRequest {

@@ -1,34 +1,26 @@
 //! Crossing demand proofs: join domains, walk domains, ancestor domains, and reach bounds.
-
 use super::interface::DemandServicePort;
-use crate::partition::concepts::origin::interface::OriginServicePort;
-
-use crate::expansion::service::{calls, emit, readers, shape};
+use crate::expansion::service as expansion;
+use crate::expansion::service::emit;
 use crate::expansion::types::Steps;
 use crate::lower::types::RuleEmit;
-use crate::partition::concepts::columns::service::{
-    equality_columns, find_column_index, find_column_kind, flattened_condition, locality_at,
-    reach_at,
-};
+use crate::partition::concepts::columns::service as columns;
 use crate::partition::concepts::columns::types::{EqualityPair, Locality, StepReach};
 use crate::partition::concepts::demand::types::{DemandTotality, KeyedDemand};
-use crate::partition::concepts::origin::service::{
-    axis_orientation, native_child_extent, union_demands,
-};
+use crate::partition::concepts::origin::interface::OriginServicePort;
+use crate::partition::concepts::origin::service as origin;
 use crate::partition::concepts::origin::types::AxisOrientation;
 use crate::partition::constants::ID_COLUMN;
 use crate::partition::types::NodeDemand;
 use instrumentation::Instruments;
-use ryo_operators::operator_catalog::service::items as select_items;
+use ryo_operators::operator_catalog::service as operator_catalog;
 use ryo_operators::{
     Direction, Function, OperatorCall, PlanConstant, PlanExpression, RowCondition, RuleOrdinal,
     SelectArguments, SelectedColumns, StepNumber,
 };
 use ryo_relations::catalog::types::NodeExtent;
-use ryo_table::table::{
-    schema::ColumnNumber,
-    types::{CellKind, Count},
-};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, Count};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Infer how a crossing can restrict the set of requested nodes.
@@ -57,7 +49,7 @@ impl<I: Instruments, Origins: OriginServicePort> DemandService<I, Origins> {
         source: StepNumber,
         reader: StepNumber,
     ) -> Option<KeyedDemand> {
-        let OperatorCall::Select(select) = calls(steps).get(usize::from(reader))? else {
+        let OperatorCall::Select(select) = expansion::calls(steps).get(usize::from(reader))? else {
             return None;
         };
         let [first_src, second_src] = select.sources.as_slice() else {
@@ -71,9 +63,9 @@ impl<I: Instruments, Origins: OriginServicePort> DemandService<I, Origins> {
         } else {
             (Count::from(0_usize), second_src.step)
         };
-        let terms = flattened_condition(&select.condition);
+        let terms = columns::flattened_condition(&select.condition);
         terms.iter().find_map(|term| {
-            let EqualityPair { left, right } = equality_columns(steps, select, term)?;
+            let EqualityPair { left, right } = columns::equality_columns(steps, select, term)?;
             if left.kind != CellKind::Node
                 || right.kind != CellKind::Node
                 || left.source == right.source
@@ -100,19 +92,19 @@ impl<I: Instruments, Origins: OriginServicePort> DemandService<I, Origins> {
         reader: StepNumber,
         extent: NodeExtent,
     ) -> Option<KeyedDemand> {
-        let OperatorCall::Axis(axis) = calls(steps).get(usize::from(reader))? else {
+        let OperatorCall::Axis(axis) = expansion::calls(steps).get(usize::from(reader))? else {
             return None;
         };
         if axis.relation != source || axis.from == source || axis.domain == source {
             return None;
         }
-        let id_col = find_column_index(shape(steps, axis.from), ID_COLUMN)?;
+        let id_col = columns::find_column_index(expansion::shape(steps, axis.from), ID_COLUMN)?;
         let start = self.origins.node_origin(steps, local, axis.from, id_col)?;
         let (column, nodes) = match axis.direction {
             Direction::Child => (ColumnNumber::from(0_u32), start),
             Direction::Descendant => (
                 ColumnNumber::from(0_u32),
-                union_demands(vec![
+                origin::union_demands(vec![
                     start.clone(),
                     NodeDemand::Below(Box::new(start), extent),
                 ]),
@@ -120,7 +112,7 @@ impl<I: Instruments, Origins: OriginServicePort> DemandService<I, Origins> {
             Direction::Parent => (ColumnNumber::from(1_u32), start),
             Direction::Ancestor | Direction::NearestAncestor => (
                 ColumnNumber::from(1_u32),
-                union_demands(vec![
+                origin::union_demands(vec![
                     start.clone(),
                     NodeDemand::Above(Box::new(start), extent),
                 ]),
@@ -137,7 +129,7 @@ impl<I: Instruments, Origins: OriginServicePort> DemandService<I, Origins> {
         source: StepNumber,
         reader: StepNumber,
     ) -> Option<NodeDemand> {
-        let OperatorCall::Axis(axis) = calls(steps).get(usize::from(reader))? else {
+        let OperatorCall::Axis(axis) = expansion::calls(steps).get(usize::from(reader))? else {
             return None;
         };
         let count_in_axis = usize::from(axis.from == source)
@@ -146,14 +138,14 @@ impl<I: Instruments, Origins: OriginServicePort> DemandService<I, Origins> {
         if count_in_axis != 1 {
             return None;
         }
-        let orientation = axis_orientation(axis.direction)?;
-        let extent = native_child_extent(steps, axis.relation)?;
+        let orientation = origin::axis_orientation(axis.direction)?;
+        let extent = origin::native_child_extent(steps, axis.relation)?;
         if axis.from != source && axis.domain != source {
             return None;
         }
         let is_start = axis.from == source;
         let other = if is_start { axis.domain } else { axis.from };
-        let id_col = find_column_index(shape(steps, other), ID_COLUMN)?;
+        let id_col = columns::find_column_index(expansion::shape(steps, other), ID_COLUMN)?;
         let base = self.origins.node_origin(steps, local, other, id_col)?;
         Some(match (is_start, orientation) {
             (true, AxisOrientation::Ancestor) | (false, AxisOrientation::Descendant) => {
@@ -184,15 +176,15 @@ impl<I: Instruments, Origins: OriginServicePort> DemandServicePort for DemandSer
                 {
                     continue;
                 }
-                let extent = native_child_extent(steps, source);
+                let extent = origin::native_child_extent(steps, source);
                 let mut binding: Option<ColumnNumber> = None;
                 let mut parts = Vec::new();
-                let bounded = readers(steps, source)
+                let bounded = expansion::readers(steps, source)
                     .iter()
                     .copied()
                     .filter(|&reader| {
-                        reach_at(reached, reader) == StepReach::Reached
-                            && locality_at(local, reader) != Locality::Local
+                        columns::reach_at(reached, reader) == StepReach::Reached
+                            && columns::locality_at(local, reader) != Locality::Local
                     })
                     .all(|reader| {
                         let demand = self
@@ -212,7 +204,7 @@ impl<I: Instruments, Origins: OriginServicePort> DemandServicePort for DemandSer
                         source,
                         KeyedDemand {
                             column,
-                            nodes: union_demands(parts),
+                            nodes: origin::union_demands(parts),
                         },
                     ));
                 }
@@ -235,12 +227,12 @@ impl<I: Instruments, Origins: OriginServicePort> DemandServicePort for DemandSer
                 continue;
             }
             let mut parts = Vec::new();
-            let bounded = readers(steps, source)
+            let bounded = expansion::readers(steps, source)
                 .iter()
                 .copied()
                 .filter(|&reader| {
-                    reach_at(reached, reader) == StepReach::Reached
-                        && locality_at(local, reader) != Locality::Local
+                    columns::reach_at(reached, reader) == StepReach::Reached
+                        && columns::locality_at(local, reader) != Locality::Local
                 })
                 .all(|reader| {
                     let Some(demand) = self.reach_reader_demand(steps, local, source, reader)
@@ -251,7 +243,7 @@ impl<I: Instruments, Origins: OriginServicePort> DemandServicePort for DemandSer
                     true
                 });
             if bounded && !parts.is_empty() {
-                drop(found.insert(source, union_demands(parts)));
+                drop(found.insert(source, origin::union_demands(parts)));
             }
         }
         found
@@ -268,21 +260,23 @@ pub(crate) fn collect_ancestor_domains(
 ) -> BTreeMap<StepNumber, StepNumber> {
     let mut domains = BTreeMap::new();
     for &source in inputs {
-        if native_child_extent(steps, source).is_none()
+        if origin::native_child_extent(steps, source).is_none()
             || matches!(emit(steps, rule), RuleEmit::Written(written) if written.step == source)
         {
             continue;
         }
         let mut common: Option<StepNumber> = None;
-        let bounded = readers(steps, source)
+        let bounded = expansion::readers(steps, source)
             .iter()
             .copied()
             .filter(|&reader| {
-                reach_at(reached, reader) == StepReach::Reached
-                    && locality_at(local, reader) != Locality::Local
+                columns::reach_at(reached, reader) == StepReach::Reached
+                    && columns::locality_at(local, reader) != Locality::Local
             })
             .all(|reader| {
-                let Some(OperatorCall::Axis(axis)) = calls(steps).get(usize::from(reader)) else {
+                let Some(OperatorCall::Axis(axis)) =
+                    expansion::calls(steps).get(usize::from(reader))
+                else {
                     return false;
                 };
                 if axis.direction != Direction::Ancestor
@@ -292,8 +286,8 @@ pub(crate) fn collect_ancestor_domains(
                 {
                     return false;
                 }
-                locality_at(local, axis.domain) == Locality::Local
-                    && find_column_kind(shape(steps, axis.domain), ID_COLUMN)
+                columns::locality_at(local, axis.domain) == Locality::Local
+                    && columns::find_column_kind(expansion::shape(steps, axis.domain), ID_COLUMN)
                         == Some(CellKind::Node)
                     && *common.get_or_insert(axis.domain) == axis.domain
             });
@@ -312,7 +306,7 @@ fn select_is_total(select: &SelectArguments) -> DemandTotality {
     };
     let items_ok = match &select.columns {
         SelectedColumns::All => true,
-        SelectedColumns::Items(shared) => select_items(shared)
+        SelectedColumns::Items(shared) => operator_catalog::items(shared)
             .iter()
             .all(|item| expr_is_total(&item.value) == DemandTotality::Total),
     };

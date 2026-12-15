@@ -1,7 +1,7 @@
 //! Unit tests for [`super::types::Steps`] and [`super::types::SharedSteps`].
-
-use crate::expansion::concepts::state::service::{append_shared, intern_shared, remap_call};
-use crate::expansion::service::{bases, calls, emit, emitted, readers, replace, shape};
+use crate::expansion::concepts::state::service as state;
+use crate::expansion::service as expansion;
+use crate::expansion::service::{bases, calls, emit, emitted, readers, shape};
 use crate::expansion::types::{SharedSteps, Steps, StepsInner};
 use crate::lower::types::RuleEmit;
 use ryo_operators::{
@@ -98,7 +98,7 @@ fn steps_round_trips_inner_and_exposes_fallbacks() {
         right: StepNumber::from(0_usize),
         extra: Vec::new(),
     });
-    replace(
+    expansion::replace(
         &mut steps,
         StepNumber::from(2_usize),
         rewritten,
@@ -125,9 +125,10 @@ fn steps_round_trips_inner_and_exposes_fallbacks() {
 #[test]
 fn shared_steps_hash_cons_and_remap_inputs() {
     let mut shared = SharedSteps::default();
-    let first = intern_shared(&mut shared, OperatorCall::Base(RelationInput::from(0_u32)));
-    let duplicate = intern_shared(&mut shared, OperatorCall::Base(RelationInput::from(0_u32)));
-    let second = intern_shared(&mut shared, OperatorCall::Base(RelationInput::from(1_u32)));
+    let first = state::intern_shared(&mut shared, OperatorCall::Base(RelationInput::from(0_u32)));
+    let duplicate =
+        state::intern_shared(&mut shared, OperatorCall::Base(RelationInput::from(0_u32)));
+    let second = state::intern_shared(&mut shared, OperatorCall::Base(RelationInput::from(1_u32)));
     assert_eq!(
         first, duplicate,
         "identical calls should hash-cons to the same step"
@@ -142,21 +143,21 @@ fn shared_steps_hash_cons_and_remap_inputs() {
         right: StepNumber::from(11_usize),
         extra: Vec::new(),
     });
-    let remapped = remap_call(&raw_union, |step| {
+    let remapped = state::remap_call(&raw_union, |step| {
         if step == StepNumber::from(10_usize) {
             first
         } else {
             second
         }
     });
-    let merged_one = append_shared(&mut shared, &raw_union, |step| {
+    let merged_one = state::append_shared(&mut shared, &raw_union, |step| {
         if step == StepNumber::from(10_usize) {
             first
         } else {
             second
         }
     });
-    let merged_two = intern_shared(&mut shared, remapped);
+    let merged_two = state::intern_shared(&mut shared, remapped);
     assert_eq!(
         merged_one, merged_two,
         "append_shared should match remap_call + intern_shared"

@@ -1,9 +1,11 @@
 //! A call's arguments are read as the types their parameters declare, and bound parameters are substituted.
-
-use super::service::{scalar_matches, substitute_value};
+use super::service;
 use super::types::{Bindings, FragmentBindingKey, ScalarMatch};
-use crate::ArgumentValue;
-use crate::{TypeName, WrittenLiteral, WrittenParameter};
+use crate::{
+    ArgumentValue, Check as _, CheckError, Condition, Expression, TypeName, WrittenLiteral,
+    WrittenOperand, WrittenParameter, cases,
+};
+use instrumentation::recording::Recorder;
 use ryo_relations::cells::types::Integer;
 
 /// What a row asks of the service.
@@ -36,21 +38,22 @@ fn subject(scenario: Input) -> Value {
     assert!(previous.is_none());
     match scenario {
         Scenario::NumberForInteger => {
-            scalar_matches(&integer, &ArgumentValue::Number(Integer::from(1)), &[])
+            service::scalar_matches(&integer, &ArgumentValue::Number(Integer::from(1)), &[])
                 == ScalarMatch::Matches
         }
         Scenario::TextForInteger => {
-            scalar_matches(
+            service::scalar_matches(
                 &integer,
                 &ArgumentValue::Text(WrittenLiteral::from(String::from("x"))),
                 &[],
             ) == ScalarMatch::Matches
         }
         Scenario::BoundParameter => {
-            substitute_value(&parameter, &bindings) == ArgumentValue::Number(Integer::from(3))
+            service::substitute_value(&parameter, &bindings)
+                == ArgumentValue::Number(Integer::from(3))
         }
         Scenario::UnboundParameter => {
-            substitute_value(&parameter, &Bindings::default()) == parameter
+            service::substitute_value(&parameter, &Bindings::default()) == parameter
         }
     }
 }
@@ -77,28 +80,24 @@ fn an_unbound_parameter_is_left_as_written() {
 
 #[test]
 fn binding_keeps_the_scalar_type_and_refuses_a_missing_actual() {
-    use crate::{
-        Check as _, CheckError,
-        cases::{catalog, checker, request},
-    };
-    let kit = instrumentation::recording::Recorder::default();
-    let service = checker(kit.clone());
-    let modules = catalog(&[("filter", crate::cases::PARAMETERIZED_FILTER)]);
+    let kit = Recorder::default();
+    let service = cases::checker(kit.clone());
+    let modules = cases::catalog(&[("filter", cases::PARAMETERIZED_FILTER)]);
     let root = |args: &str| {
         format!(
             "import keep from \"filter\"; let result=keep({args}); emit result subject file key(file);"
         )
     };
     let answer = service
-        .check(request(&root("wanted=\"node\""), &modules))
+        .check(cases::request(&root("wanted=\"node\""), &modules))
         .expect("a string argument binds");
-    let crate::Expression::Select(select) = &answer.linked.steps[0].expression else {
+    let Expression::Select(select) = &answer.linked.steps[0].expression else {
         panic!("expected a linked select");
     };
-    let [crate::Condition::Test(filter)] = select.filters.as_slice() else {
+    let [Condition::Test(filter)] = select.filters.as_slice() else {
         panic!("expected exactly one filter");
     };
-    let crate::WrittenOperand::Text(value) = &filter.right else {
+    let WrittenOperand::Text(value) = &filter.right else {
         panic!("the bound argument must be a string");
     };
     assert_eq!(value.as_ref(), "node");
@@ -111,7 +110,7 @@ fn binding_keeps_the_scalar_type_and_refuses_a_missing_actual() {
         ),
     ] {
         let Err(CheckError::Located { origin, error }) =
-            service.check(request(&root(args), &modules))
+            service.check(cases::request(&root(args), &modules))
         else {
             panic!("expected a located binding refusal for {args}");
         };

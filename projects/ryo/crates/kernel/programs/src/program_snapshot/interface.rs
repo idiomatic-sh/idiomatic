@@ -1,10 +1,12 @@
 //! Validate and persist program catalogs and their shared plans.
 use super::types::{ProgramsRestoreFault, ProgramsSnapshot, ProgramsSnapshotFault};
 use crate::load::types::Programs;
+use instrumentation::Instruments;
+
 /// Conversion in both directions for one chosen program format.
 pub trait ProgramSnapshotServicePort {
     /// Recorder installed at composition.
-    type Instruments: instrumentation::Instruments;
+    type Instruments: Instruments;
     /// Extract a portable catalog and its pooled plans.
     /// # Errors
     /// Refused and unplanned rules cannot be persisted.

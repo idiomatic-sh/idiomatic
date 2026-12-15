@@ -1,53 +1,49 @@
 //! Front checks composed with the caller's syntax, relation catalog, operator catalog and instruments.
-use super::{
-    errors::CheckError,
-    interface::Check,
-    types::{
-        BoundObservationInput, CheckedQuery, ObservationBindingName, ObservationName, QueryRequest,
-        QuerySummary,
-    },
+use super::errors::CheckError;
+use super::interface::Check;
+use super::types::{
+    BoundObservationInput, CheckedQuery, ObservationBindingName, ObservationName, QueryRequest,
+    QuerySummary,
 };
 use crate::binding::service::ArgumentBinder;
 use crate::binding::types::BoundArguments;
+use crate::check::types::NamedRelationSchema;
 use crate::checking::service::FragmentChecker;
 use crate::checking::types::{FragmentChecks, ImportIndex};
 use crate::conditions::interface::Conditions;
+use crate::expanding::service as expanding;
 use crate::expanding::service::{
-    ExpansionState, FragmentInvocation, PreparedRootLink, RemapContext, RootLink, contract,
-    identities,
+    ExpansionState, FragmentInvocation, PreparedRootLink, RemapContext, RootLink,
 };
 use crate::linking::errors::LinkingError;
-use crate::linking::service::{CallLinks, LinkedCall, located, source_id};
+use crate::linking::service as linking;
+use crate::linking::service::{CallLinks, LinkedCall};
 use crate::observation_inputs::errors::ObservationInputsError;
 use crate::observation_inputs::interface::ObservationInputs;
-use crate::operation_shapes::service::{OperatorUses, is_input, record_unique_relation, shape_for};
+use crate::operation_shapes::service as operation_shapes;
+use crate::operation_shapes::service::OperatorUses;
 use crate::operation_shapes::types::{ArgumentRole, OperationShape};
 use crate::parse::types::{ParsedModules, RyoqlOutcome, RyoqlPoint};
 use crate::program::types::{FragmentProgram, LetStep, WrittenProgram};
 use crate::query_syntax::types::{ArgumentValue, Call, Expression, Joining, SourceReference};
-use crate::query_tokens::types::QueryTrace;
-use crate::query_tokens::types::StepIdentified;
 use crate::query_tokens::types::{
-    Attribution, Linking, OperationName, QueryOrigin, QuerySourceId, QueryTraceSite, QueryView,
-    StepName,
+    Attribution, Linking, OperationName, QueryOrigin, QuerySourceId, QueryTrace, QueryTraceSite,
+    QueryView, StepIdentified, StepName,
 };
-use crate::remapping::service::{SelectRemap, remap_call_with_inputs};
+use crate::remapping::service as remapping;
+use crate::remapping::service::SelectRemap;
 use crate::remapping::types::ParameterCheck;
-use crate::rooting::service::{
-    RootAttribution, check_declared_step_conflicts, rewrite_call_declared_arguments,
-    rewrite_select_declared_sources,
-};
+use crate::rooting::service as rooting;
+use crate::rooting::service::RootAttribution;
 use crate::ryo_ql_syntax::errors::SyntaxError;
 use crate::ryo_ql_syntax::interface::Syntax;
 use crate::ryo_ql_syntax::types::RyoQlQuery;
 use crate::validation::interface::Validation;
 use instrumentation::{Instruments, PointName};
 use ryo_operators::{OperatorCatalog, OperatorLookup};
-use ryo_relations::{
-    catalog::interface::Catalog,
-    catalog::types::RelationLookup,
-    description::types::{HostedRelation, RelationName},
-};
+use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::catalog::types::RelationLookup;
+use ryo_relations::description::types::{HostedRelation, RelationName};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -116,14 +112,14 @@ impl<E: CheckEnv> CheckService<E> {
         let OperatorLookup::Named(operator) = self.operators.find(name.as_ref().into()) else {
             return None;
         };
-        shape_for(operator)
+        operation_shapes::shape_for(operator)
     }
 
     /// Resolve a written relation name against `&self.catalog` or declared named schemas.
     fn record_relation(
         &self,
         relations: &mut Vec<RelationName>,
-        named: &[crate::check::types::NamedRelationSchema],
+        named: &[NamedRelationSchema],
         written: QueryView<'_>,
     ) {
         let resolved = match self.catalog.relation_named(<&str>::from(written).into()) {
@@ -141,13 +137,13 @@ impl<E: CheckEnv> CheckService<E> {
                 schema.name.clone()
             }
         };
-        record_unique_relation(relations, resolved);
+        operation_shapes::record_unique_relation(relations, resolved);
     }
 
     /// Collect all catalog or named relations read by `program` in first-use order.
     fn relations_read(
         &self,
-        named: &[crate::check::types::NamedRelationSchema],
+        named: &[NamedRelationSchema],
         program: &WrittenProgram,
     ) -> Vec<RelationName> {
         let mut relations = Vec::new();
@@ -168,9 +164,10 @@ impl<E: CheckEnv> CheckService<E> {
                         .shape_named(&call.name)
                         .map_or(&[][..], |shape| shape.inputs);
                     for argument in &call.arguments {
-                        if let (ArgumentRole::Input, ArgumentValue::Text(text)) =
-                            (is_input(inputs, &argument.name), &argument.value)
-                        {
+                        if let (ArgumentRole::Input, ArgumentValue::Text(text)) = (
+                            operation_shapes::is_input(inputs, &argument.name),
+                            &argument.value,
+                        ) {
                             self.record_relation(&mut relations, named, text.as_ref().into());
                         }
                     }
@@ -183,7 +180,7 @@ impl<E: CheckEnv> CheckService<E> {
     /// Validate bound observation inputs against local duplicates, hosted/named names, and `&self.catalog`.
     fn validate_inputs(
         &self,
-        named: &[crate::check::types::NamedRelationSchema],
+        named: &[NamedRelationSchema],
         hosted: &[HostedRelation],
         inputs: &[BoundObservationInput],
     ) -> Result<(), ObservationInputsError> {
@@ -217,19 +214,21 @@ impl<E: CheckEnv> CheckService<E> {
         if names.is_empty() {
             return Ok(());
         }
-        check_declared_step_conflicts(root, &names, source)?;
+        rooting::check_declared_step_conflicts(root, &names, source)?;
         for step in &mut root.steps {
             match &mut step.expression {
-                Expression::Select(select) => rewrite_select_declared_sources(select, &names),
+                Expression::Select(select) => {
+                    rooting::rewrite_select_declared_sources(select, &names);
+                }
                 Expression::Call(call) => {
                     let shape = self.shape_named(&call.name);
                     let fragment = imports
                         .0
                         .get(call.name.as_ref())
-                        .map(|import| source_id(source, import))
+                        .map(|import| linking::source_id(source, import))
                         .transpose()?
                         .and_then(|id| fragments.get(&id));
-                    rewrite_call_declared_arguments(call, shape, fragment, &names);
+                    rooting::rewrite_call_declared_arguments(call, shape, fragment, &names);
                 }
             }
         }
@@ -288,7 +287,7 @@ impl<E: CheckEnv> CheckService<E> {
         let input_slots = self
             .shape_named(&call.name)
             .map_or(&[][..], |shape| shape.inputs);
-        remap_call_with_inputs(
+        remapping::remap_call_with_inputs(
             input_slots,
             call,
             bindings,
@@ -399,7 +398,7 @@ impl<E: CheckEnv> CheckService<E> {
             trace,
         } = *invocation;
         let fragment = state.fragments.get(source).ok_or_else(|| {
-            located(
+            linking::located(
                 source,
                 call.span,
                 trace,
@@ -412,7 +411,7 @@ impl<E: CheckEnv> CheckService<E> {
         let bound = ArgumentBinder::new(&self.instruments, state.root_parameters)
             .bind_arguments(source, fragment, call, preceding, inherited, trace)?;
         let step_identities =
-            identities(fragment, source, result_name, trace, state.next, call.span)?;
+            expanding::identities(fragment, source, result_name, trace, state.next, call.span)?;
         let mut expanded = Vec::new();
         let mut visible = Vec::new();
         for original in &fragment.steps {
@@ -467,7 +466,7 @@ impl<E: CheckEnv> CheckService<E> {
             }
             visible.push(StepName(original.name.0.clone(), seen));
         }
-        state.contracts.push(contract(
+        state.contracts.push(expanding::contract(
             fragment,
             source,
             result_name,

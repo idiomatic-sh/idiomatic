@@ -1,30 +1,23 @@
 //! Per-operator locality classification for steps whose inputs are already classified.
-
 use super::interface::ClassifyServicePort;
-
-use crate::expansion::service::{bases, calls, shape};
+use crate::expansion::service as expansion;
 use crate::expansion::types::Steps;
-use crate::partition::concepts::anchors::service::{
-    anchors, column_anchored, edge_keys_hold, is_file_hosted, is_wide_base, keys_hold,
-    shape_has_anchor,
-};
+use crate::partition::concepts::anchors::service as anchors_service;
 use crate::partition::concepts::anchors::types::{
     AnchorMode, AnchorStatus, BaseScope, HostedFileColumns,
 };
 use crate::partition::concepts::classify::types::{
     ClassifyContext, LiteralMix, LocalClassCandidate,
 };
-use crate::partition::concepts::columns::service::{
-    constant_at, equality_columns, flattened_condition, locality_at, shape_columns, step_inputs_of,
-};
+use crate::partition::concepts::columns::service as columns;
 use crate::partition::concepts::columns::types::{Constantness, EqualityPair, Locality};
-use crate::partition::concepts::subtree::service::subtree_class_has_node_keys;
+use crate::partition::concepts::subtree::service as subtree;
 use crate::partition::concepts::subtree::types::NodeKeys;
 use crate::partition::types::BaseUse;
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCall, SelectArguments, StepNumber};
 use ryo_relations::catalog::types::Relation;
-use ryo_table::table::types::NameText;
+use ryo_table::table::types::{ColumnName, NameText};
 use std::collections::BTreeSet;
 
 /// Decide locality for one step whose inputs are already classified.
@@ -38,8 +31,9 @@ pub(crate) fn classify_step(
     let mode = ctx.mode;
     let is_local = match call {
         OperatorCall::Base(_) => {
-            is_wide_base(steps, step, ctx.sliced_held) == BaseScope::Local
-                || (is_file_hosted(steps, step) == HostedFileColumns::HasFileColumn
+            anchors_service::is_wide_base(steps, step, ctx.sliced_held) == BaseScope::Local
+                || (anchors_service::is_file_hosted(steps, step)
+                    == HostedFileColumns::HasFileColumn
                     && !ctx.excluded.contains(&step))
         }
         OperatorCall::Rows(_) => false,
@@ -47,48 +41,60 @@ pub(crate) fn classify_step(
             return classify_select(steps, select, mode, ctx.local);
         }
         OperatorCall::Project(project) => {
-            shape_has_anchor(shape(steps, step), mode) == AnchorStatus::Anchored
-                || shape_has_anchor(shape(steps, project.from), mode) == AnchorStatus::Free
+            anchors_service::shape_has_anchor(expansion::shape(steps, step), mode)
+                == AnchorStatus::Anchored
+                || anchors_service::shape_has_anchor(expansion::shape(steps, project.from), mode)
+                    == AnchorStatus::Free
         }
         OperatorCall::Union(args) => {
-            shape_has_anchor(shape(steps, args.left), mode) == AnchorStatus::Anchored
-                && shape_has_anchor(shape(steps, args.right), mode) == AnchorStatus::Anchored
+            anchors_service::shape_has_anchor(expansion::shape(steps, args.left), mode)
+                == AnchorStatus::Anchored
+                && anchors_service::shape_has_anchor(expansion::shape(steps, args.right), mode)
+                    == AnchorStatus::Anchored
                 && args.extra.iter().all(|&extra| {
-                    shape_has_anchor(shape(steps, extra), mode) == AnchorStatus::Anchored
+                    anchors_service::shape_has_anchor(expansion::shape(steps, extra), mode)
+                        == AnchorStatus::Anchored
                 })
         }
         OperatorCall::Difference(set) | OperatorCall::Intersection(set) => {
-            shape_has_anchor(shape(steps, set.left), mode) == AnchorStatus::Anchored
-                && shape_has_anchor(shape(steps, set.right), mode) == AnchorStatus::Anchored
+            anchors_service::shape_has_anchor(expansion::shape(steps, set.left), mode)
+                == AnchorStatus::Anchored
+                && anchors_service::shape_has_anchor(expansion::shape(steps, set.right), mode)
+                    == AnchorStatus::Anchored
         }
         OperatorCall::Antijoin(_) if with_literals == LiteralMix::LocalWithLiterals => true,
         OperatorCall::Antijoin(anti) => {
-            keys_hold(steps, anti.left, &anti.left_on, mode) == AnchorStatus::Anchored
-                && keys_hold(steps, anti.right, &anti.right_on, mode) == AnchorStatus::Anchored
+            anchors_service::keys_hold(steps, anti.left, &anti.left_on, mode)
+                == AnchorStatus::Anchored
+                && anchors_service::keys_hold(steps, anti.right, &anti.right_on, mode)
+                    == AnchorStatus::Anchored
         }
         OperatorCall::AsOf(as_of) => {
-            keys_hold(steps, as_of.left, &as_of.left_on, mode) == AnchorStatus::Anchored
-                && keys_hold(steps, as_of.right, &as_of.right_on, mode) == AnchorStatus::Anchored
+            anchors_service::keys_hold(steps, as_of.left, &as_of.left_on, mode)
+                == AnchorStatus::Anchored
+                && anchors_service::keys_hold(steps, as_of.right, &as_of.right_on, mode)
+                    == AnchorStatus::Anchored
         }
         OperatorCall::OrderedMatch(ordered) => {
-            keys_hold(steps, ordered.left, &ordered.left_on, mode) == AnchorStatus::Anchored
-                && keys_hold(steps, ordered.right, &ordered.right_on, mode)
+            anchors_service::keys_hold(steps, ordered.left, &ordered.left_on, mode)
+                == AnchorStatus::Anchored
+                && anchors_service::keys_hold(steps, ordered.right, &ordered.right_on, mode)
                     == AnchorStatus::Anchored
         }
         OperatorCall::Order(args) => {
-            keys_hold(steps, args.from, &args.keys, mode) == AnchorStatus::Anchored
+            anchors_service::keys_hold(steps, args.from, &args.keys, mode) == AnchorStatus::Anchored
         }
         OperatorCall::GroupCount(args) => {
-            keys_hold(steps, args.from, &args.keys, mode) == AnchorStatus::Anchored
+            anchors_service::keys_hold(steps, args.from, &args.keys, mode) == AnchorStatus::Anchored
         }
         OperatorCall::GroupDigest(args) => {
-            keys_hold(steps, args.from, &args.keys, mode) == AnchorStatus::Anchored
+            anchors_service::keys_hold(steps, args.from, &args.keys, mode) == AnchorStatus::Anchored
         }
         OperatorCall::GroupMin(args) | OperatorCall::GroupMax(args) => {
-            keys_hold(steps, args.from, &args.keys, mode) == AnchorStatus::Anchored
+            anchors_service::keys_hold(steps, args.from, &args.keys, mode) == AnchorStatus::Anchored
         }
         OperatorCall::GroupOrdinal(args) => {
-            keys_hold(steps, args.from, &args.keys, mode) == AnchorStatus::Anchored
+            anchors_service::keys_hold(steps, args.from, &args.keys, mode) == AnchorStatus::Anchored
         }
         OperatorCall::Rank(_)
         | OperatorCall::Extend(_)
@@ -126,16 +132,17 @@ fn classify_graph_step(
     let mode = ctx.mode;
     let is_local = match call {
         OperatorCall::Closure(edge) | OperatorCall::Follow(edge) => {
-            column_anchored(
+            anchors_service::column_anchored(
                 steps,
                 edge.edges,
                 NameText::from(edge.source.as_ref()),
                 mode,
             ) == AnchorStatus::Anchored
-                || edge_keys_hold(steps, edge.edges, &edge.keys, mode) == AnchorStatus::Anchored
+                || anchors_service::edge_keys_hold(steps, edge.edges, &edge.keys, mode)
+                    == AnchorStatus::Anchored
         }
         OperatorCall::Cycles(cycles) => {
-            column_anchored(
+            anchors_service::column_anchored(
                 steps,
                 cycles.edges,
                 NameText::from(cycles.source.as_ref()),
@@ -176,7 +183,7 @@ fn classify_graph_step(
         }
         OperatorCall::SubtreeClass(subtree) => {
             ctx.local_class == LocalClassCandidate::At(step)
-                && subtree_class_has_node_keys(steps, subtree) == NodeKeys::AllNodes
+                && subtree::subtree_class_has_node_keys(steps, subtree) == NodeKeys::AllNodes
         }
         OperatorCall::Antijoin(_)
         | OperatorCall::AsOf(_)
@@ -220,10 +227,10 @@ fn anchored_graph_side(
     mode: AnchorMode,
     input: StepNumber,
     endpoint: NameText<'_>,
-    keys: &[ryo_table::table::types::ColumnName],
+    keys: &[ColumnName],
 ) -> AnchorStatus {
-    if column_anchored(steps, input, endpoint, mode) == AnchorStatus::Anchored
-        || keys_hold(steps, input, keys, mode) == AnchorStatus::Anchored
+    if anchors_service::column_anchored(steps, input, endpoint, mode) == AnchorStatus::Anchored
+        || anchors_service::keys_hold(steps, input, keys, mode) == AnchorStatus::Anchored
     {
         AnchorStatus::Anchored
     } else {
@@ -242,11 +249,14 @@ fn classify_select(
         return Locality::Local;
     }
     let mut components: Vec<usize> = (0..select.sources.len()).collect();
-    for term in flattened_condition(&select.condition) {
-        let Some(EqualityPair { left, right }) = equality_columns(steps, select, term) else {
+    for term in columns::flattened_condition(&select.condition) {
+        let Some(EqualityPair { left, right }) = columns::equality_columns(steps, select, term)
+        else {
             continue;
         };
-        if left.kind != right.kind || anchors(mode, left.kind) != AnchorStatus::Anchored {
+        if left.kind != right.kind
+            || anchors_service::anchors(mode, left.kind) != AnchorStatus::Anchored
+        {
             continue;
         }
         let Some(&left_comp) = components.get(usize::from(left.source)) else {
@@ -266,7 +276,7 @@ fn classify_select(
         .iter()
         .zip(components)
         .filter_map(|(src, comp)| {
-            (locality_at(local, src.step) == Locality::Local).then_some(comp)
+            (columns::locality_at(local, src.step) == Locality::Local).then_some(comp)
         });
     let connected = file_components
         .next()
@@ -303,19 +313,19 @@ impl<I: Instruments> ClassifyServicePort for ClassifyService<I> {
     ) -> Vec<Locality> {
         let point = concat!(module_path!(), stringify!(::classify)).into();
         self.instruments.measure(point, || {
-            let count = calls(steps).len();
+            let count = expansion::calls(steps).len();
             let mut local = Vec::with_capacity(count);
             let mut literal = Vec::with_capacity(count);
-            for (place, call) in calls(steps).iter().enumerate() {
+            for (place, call) in expansion::calls(steps).iter().enumerate() {
                 let step_num = StepNumber::from(place);
-                let step_inputs = step_inputs_of(steps, step_num);
+                let step_inputs = columns::step_inputs_of(steps, step_num);
                 let constant_base = is_constant_host_base(steps, step_num, mode);
                 let constant = if matches!(call, OperatorCall::Rows(_))
                     || constant_base == Constantness::Constant
                     || (!step_inputs.is_empty()
-                        && step_inputs
-                            .iter()
-                            .all(|&src| constant_at(&literal, src) == Constantness::Constant)
+                        && step_inputs.iter().all(|&src| {
+                            columns::constant_at(&literal, src) == Constantness::Constant
+                        })
                         && is_literal_preserving_op(call) == Constantness::Constant)
                 {
                     Constantness::Constant
@@ -325,7 +335,7 @@ impl<I: Instruments> ClassifyServicePort for ClassifyService<I> {
                 literal.push(constant);
                 let local_inputs = step_inputs
                     .iter()
-                    .all(|&src| locality_at(&local, src) == Locality::Local);
+                    .all(|&src| columns::locality_at(&local, src) == Locality::Local);
                 let with_literals = is_local_with_literals(call, step_inputs, &local, &literal);
                 let here = if constant == Constantness::Constant
                     || !(local_inputs || with_literals == LiteralMix::LocalWithLiterals)
@@ -351,12 +361,12 @@ impl<I: Instruments> ClassifyServicePort for ClassifyService<I> {
 
 /// Report whether a base step is a host table carrying no file-anchoring columns.
 fn is_constant_host_base(steps: &Steps, step: StepNumber, mode: AnchorMode) -> Constantness {
-    let is_hosted = bases(steps, step)
+    let is_hosted = expansion::bases(steps, step)
         .iter()
         .any(|base| matches!(base, BaseUse::Hosted { .. }));
-    let unanchored = shape_columns(shape(steps, step))
+    let unanchored = columns::shape_columns(expansion::shape(steps, step))
         .iter()
-        .all(|col| anchors(mode, col.kind) == AnchorStatus::Free);
+        .all(|col| anchors_service::anchors(mode, col.kind) == AnchorStatus::Free);
     if is_hosted && unanchored {
         Constantness::Constant
     } else {
@@ -414,14 +424,14 @@ fn is_local_with_literals(
     let mixed = if let OperatorCall::Select(_) = call {
         inputs
             .iter()
-            .any(|&src| locality_at(local, src) == Locality::Local)
+            .any(|&src| columns::locality_at(local, src) == Locality::Local)
             && inputs.iter().all(|&src| {
-                locality_at(local, src) == Locality::Local
-                    || constant_at(literal, src) == Constantness::Constant
+                columns::locality_at(local, src) == Locality::Local
+                    || columns::constant_at(literal, src) == Constantness::Constant
             })
     } else if let OperatorCall::Antijoin(anti) = call {
-        locality_at(local, anti.left) == Locality::Local
-            && constant_at(literal, anti.right) == Constantness::Constant
+        columns::locality_at(local, anti.left) == Locality::Local
+            && columns::constant_at(literal, anti.right) == Constantness::Constant
     } else {
         false
     };

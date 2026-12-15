@@ -1,27 +1,25 @@
 //! Merge worker rules into one logical graph, interning nodes and recording emits.
-
-use crate::expansion::concepts::state::service::remap_call;
+use crate::expansion::concepts::state::service as state;
 use crate::expansion::types::Steps;
 use crate::lower::concepts::bases::service::BaseInputs;
 use crate::lower::concepts::bases::types::{
     LogicalEmitRecord, LogicalSubjectRecord, MergedNode, NodeCall, OwnedDeclaration, OwnedInput,
     ResolvedWorkerBase,
 };
-use crate::lower::concepts::cse::service::{ScanWidening, build_wrapper_projection};
+use crate::lower::concepts::cse::service as cse;
+use crate::lower::concepts::cse::service::ScanWidening;
 use crate::lower::concepts::cse::types::{
     RuleIndex, RuleStepKey, WidenPlan, WidenReuse, WidenedRuleMeta,
 };
 use crate::lower::concepts::intern::service::StepInterner;
 use crate::lower::concepts::merge::types::{LogicalBuilder, MergedNodeKey};
-use crate::lower::concepts::split::service::split_rule_steps;
+use crate::lower::concepts::split::service as split;
 use crate::lower::concepts::unfold::service::BaseProjections;
-use crate::lower::interface::CanonicalServicePort;
-use crate::lower::interface::MergeServicePort;
-use crate::lower::types::MergeKeys;
-use crate::lower::types::PreparedLogical;
-use crate::lower::types::SharedPlanData;
-use crate::lower::types::SplitRuleSteps;
-use crate::lower::types::{BindingSlice, Plan, PlannedRule, RuleEmit, WorkerRule};
+use crate::lower::interface::{CanonicalServicePort, MergeServicePort};
+use crate::lower::types::{
+    BindingSlice, MergeKeys, Plan, PlannedRule, PreparedLogical, RuleEmit, SharedPlanData,
+    SplitRuleSteps, WorkerRule,
+};
 use crate::partition::types::{RuleCut, RuleSlice};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -342,7 +340,7 @@ where
                     WidenReuse::Direct => widened_id,
                     WidenReuse::Project => {
                         if let OperatorCall::Select(orig_select) = call
-                            && let Some(wrapper) = build_wrapper_projection(orig_select)
+                            && let Some(wrapper) = cse::build_wrapper_projection(orig_select)
                         {
                             self.intern_merged_node_owned(
                                 builder,
@@ -394,7 +392,7 @@ where
 
     /// Build an alpha-normalized, predicate-canonicalized [`OperatorCall`] for [`MergedNodeKey`].
     fn canonicalize_call_for_key(&self, call: &OperatorCall) -> OperatorCall {
-        let mut remapped = remap_call(call, |_| StepNumber::from(0_usize));
+        let mut remapped = state::remap_call(call, |_| StepNumber::from(0_usize));
         let OperatorCall::Select(select) = &mut remapped else {
             return remapped;
         };
@@ -452,7 +450,7 @@ where
         emit: &RuleEmit,
     ) -> SplitRuleSteps {
         self.normalize_steps(steps, plan, &keys.0, shared);
-        split_rule_steps(steps, ordinal, emit)
+        split::split_rule_steps(steps, ordinal, emit)
     }
 
     /// Build the merged logical graph for `rules` over `plan`.

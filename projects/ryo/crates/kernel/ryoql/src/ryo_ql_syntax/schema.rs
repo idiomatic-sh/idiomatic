@@ -1,6 +1,6 @@
 //! Checked source documents for query submission.
 use super::errors::QueryBundleError;
-use super::service::standalone;
+use super::service;
 use super::types::{QueryModuleCatalog, QueryModuleSource, QueryText, QueryView};
 
 /// A source identifier checked for both imported modules and directly supplied documents.
@@ -35,12 +35,12 @@ pub struct RyoQlQuery {
 impl TryFrom<QueryView<'_>> for RyoQlQuery {
     type Error = QueryBundleError;
     fn try_from(value: QueryView<'_>) -> Result<Self, Self::Error> {
-        standalone(value)
+        service::standalone(value)
     }
 }
 impl TryFrom<QueryText> for RyoQlQuery {
     type Error = QueryBundleError;
     fn try_from(value: QueryText) -> Result<Self, Self::Error> {
-        standalone(value.as_ref().into())
+        service::standalone(value.as_ref().into())
     }
 }

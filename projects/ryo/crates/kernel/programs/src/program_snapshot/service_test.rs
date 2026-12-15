@@ -1,43 +1,47 @@
 //! Round-trip parity, shared-plan reuse, and fail-closed restore tests for [`ProgramsSnapshot`].
-
-use super::types::{PlanLocationSnapshot, PlanPoolId, ProgramsRestoreFault, ProgramsSnapshotFault};
-use crate::bind::interface::BindServicePort as _;
-use crate::selection::interface::SelectionServicePort as _;
-
 use super::interface::ProgramSnapshotServicePort;
+use super::types::{PlanLocationSnapshot, PlanPoolId, ProgramsRestoreFault, ProgramsSnapshotFault};
+use crate::bind::interface::BindServicePort;
 use crate::bind::types::{BindLanguage, BindRequest};
-use crate::cases::{TestEnv, rule_id, sample_language};
-use crate::load::interface::LoadServicePort as _;
-use crate::load::service::{
-    absent_word, admission, bases, coverage, cut, emit, hosted, plan, symbols,
+use crate::cases::TestEnv;
+use crate::load::interface::LoadServicePort;
+use crate::load::service as load;
+use crate::load::service::{absent_word, admission, bases, coverage, emit, hosted, plan};
+use crate::load::types::{
+    LinkedLanguage, LoadEntry, LoadRequest, PackSource, RuleRefusal, RuleSource,
 };
-use crate::load::types::{LoadRequest, PackSource, RuleSource};
-use instrumentation::Off;
+use crate::selection::interface::SelectionServicePort as _;
+use crate::selection::types::{BindParts, LoadParts, SnapshotParts};
+use crate::{Programs, cases};
+use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, Off};
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
+    CompareService, FunctionItems, KernelsService, OperatorCatalogService, OperatorItems,
+    PrepareService, RuleOrdinal, SnapshotServicePort,
 };
-
 use ryo_plan::lower::types::{BindingNumber, BindingSlice, RuleRole, WorkerRule};
 use ryo_relations::{CatalogService, TermsService};
-use ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new;
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{QueryText, RuleText, RyoQlSyntaxService};
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_table::row_lookup::types::IndexSpare;
+use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::types::Count;
+use ryo_tree::trees::interface::TreesServicePort as _;
 use std::sync::Arc;
 
 /// Construct a real [`LoadServicePort`] and `BindServicePort` backed by all kernel services.
-fn real_services() -> (
-    impl crate::load::interface::LoadServicePort,
-    impl crate::bind::interface::BindServicePort,
-) {
-    let syntax = RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off);
+fn real_services() -> (impl LoadServicePort, impl BindServicePort) {
+    let syntax = RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off);
     let parse = ryo_ryoql::factory::new(syntax, Off);
-    let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
+    let compare = CompareService::new(FunctionItems::all(), Off);
     let lower_load = crate::lower_fixture::real_lower();
     let lower_bind = crate::lower_fixture::real_lower();
     let prepare_load = PrepareService::new(
         KernelsService::new(
-            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            &OperatorCatalogService::new(OperatorItems::all(), Off),
             compare.clone(),
             ryo_symbols::factory::new(Off),
             Off,
@@ -47,7 +51,7 @@ fn real_services() -> (
     );
     let prepare_bind = PrepareService::new(
         KernelsService::new(
-            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            &OperatorCatalogService::new(OperatorItems::all(), Off),
             compare,
             ryo_symbols::factory::new(Off),
             Off,
@@ -56,7 +60,7 @@ fn real_services() -> (
         Off,
     );
     (
-        crate::factory::new(crate::selection::types::LoadParts {
+        crate::factory::new(LoadParts {
             parse,
             lower: lower_load,
             prepare: prepare_load,
@@ -66,7 +70,7 @@ fn real_services() -> (
             instruments: Off,
         })
         .loader(),
-        crate::factory::new(crate::selection::types::BindParts {
+        crate::factory::new(BindParts {
             lower: lower_bind,
             prepare: prepare_bind,
             catalog: CatalogService,
@@ -78,13 +82,10 @@ fn real_services() -> (
 }
 
 /// Compiles two valid `syntax-tree` rules using `loader` and returns the loaded `Programs`.
-fn load_two_sample_rules(
-    loader: &impl crate::load::interface::LoadServicePort,
-    language: &crate::load::types::LinkedLanguage,
-) -> crate::Programs {
-    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
-    let r0_id = rule_id("rule_a");
-    let r1_id = rule_id("rule_b");
+fn load_two_sample_rules(loader: &impl LoadServicePort, language: &LinkedLanguage) -> Programs {
+    let catalog = ryo_ql_syntax::query_module_catalog_try_new(Vec::new()).expect("empty catalog");
+    let r0_id = cases::rule_id("rule_a");
+    let r1_id = cases::rule_id("rule_b");
     let r0_text = RuleText::Written(QueryText::from(
         r#"let items = select id, kind, text, file, span from "syntax-tree" where kind = "entry"; emit items subject "file" key("span");"#.to_owned(),
     ));
@@ -128,12 +129,12 @@ fn load_two_sample_rules(
 #[test]
 fn snapshot_and_restore_round_trips_shared_plan_and_hits_try_reuse_shared_plan() {
     let (loader, binder) = real_services();
-    let language = sample_language();
+    let language = cases::sample_language();
     let original = load_two_sample_rules(&loader, &language);
 
-    let kit = instrumentation::recording::Recorder::default();
-    let plan_kit = instrumentation::recording::Recorder::default();
-    let selected = crate::factory::new(crate::selection::types::SnapshotParts {
+    let kit = Recorder::default();
+    let plan_kit = Recorder::default();
+    let selected = crate::factory::new(SnapshotParts {
         plan_codec: plan_snapshots(plan_kit.clone()),
         dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
@@ -172,8 +173,8 @@ fn snapshot_and_restore_round_trips_shared_plan_and_hits_try_reuse_shared_plan()
     );
     assert_eq!(absent_word(&restored), absent_word(&original));
     assert_eq!(
-        ryo_symbols::lookup::types::TextCount::from(symbols(&restored)),
-        ryo_symbols::lookup::types::TextCount::from(symbols(&original))
+        ryo_symbols::lookup::types::TextCount::from(crate::load::service::symbols(&restored)),
+        ryo_symbols::lookup::types::TextCount::from(crate::load::service::symbols(&original))
     );
 
     // Verify Arc sharing between shared_build.plan and every admitted[i].plan.
@@ -201,11 +202,11 @@ fn snapshot_and_restore_round_trips_shared_plan_and_hits_try_reuse_shared_plan()
             ryo_operators::prepare::service::node_count(plan(&restored, ordinal)),
             ryo_operators::prepare::service::node_count(plan(&original, ordinal))
         );
-        let _cut = cut(&restored, ordinal);
+        let _cut = load::cut(&restored, ordinal);
     }
 
     // Verify Bind::bind hits try_reuse_shared_plan on restored Programs and shares the exact PreparedProgram pointer.
-    let mut words = ryo_symbols::factory::new(Off).layer(symbols(&restored));
+    let mut words = ryo_symbols::factory::new(Off).layer(load::symbols(&restored));
     let merge_rules = vec![
         WorkerRule {
             rule: RuleOrdinal::from(0_u32),
@@ -239,8 +240,8 @@ fn snapshot_and_restore_round_trips_shared_plan_and_hits_try_reuse_shared_plan()
 #[test]
 fn snapshot_rejects_refused_load_before_plan_encoding() {
     let (loader, _binder) = real_services();
-    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
-    let bad_id = rule_id("broken_rule");
+    let catalog = ryo_ql_syntax::query_module_catalog_try_new(Vec::new()).expect("empty catalog");
+    let bad_id = cases::rule_id("broken_rule");
     let bad_text = RuleText::Missing;
     let rules = [RuleSource {
         rule: &bad_id,
@@ -255,17 +256,17 @@ fn snapshot_rejects_refused_load_before_plan_encoding() {
         modules: &catalog,
         rules: &rules,
     }];
-    let languages = [sample_language()];
+    let languages = [cases::sample_language()];
     let refused_load = loader.load(LoadRequest {
         packs: &packs,
         hosted: &[],
         languages: &languages,
     });
     assert!(!refused_load.refused.is_empty());
-    let kit = instrumentation::recording::Recorder::default();
-    let plan_kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
+    let plan_kit = Recorder::default();
     assert_eq!(
-        crate::factory::new(crate::selection::types::SnapshotParts {
+        crate::factory::new(SnapshotParts {
             plan_codec: plan_snapshots(plan_kit.clone()),
             dictionaries: ryo_symbols::factory::new(kit.clone()),
             instruments: kit.clone(),
@@ -299,10 +300,10 @@ fn snapshot_rejects_refused_load_before_plan_encoding() {
 #[test]
 fn restore_rejects_corrupted_indices() {
     let (loader, _binder) = real_services();
-    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
-    let languages = [sample_language()];
+    let catalog = ryo_ql_syntax::query_module_catalog_try_new(Vec::new()).expect("empty catalog");
+    let languages = [cases::sample_language()];
     // Valid baseline load to mutate into invalid snapshots.
-    let ok_id = rule_id("ok_rule");
+    let ok_id = cases::rule_id("ok_rule");
     let ok_text = RuleText::Written(QueryText::from(
         r#"let items = select id, file, span from "syntax-tree"; emit items subject "file" key("span");"#.to_owned(),
     ));
@@ -324,7 +325,7 @@ fn restore_rejects_corrupted_indices() {
         hosted: &[],
         languages: &languages,
     });
-    let codec = crate::factory::new(crate::selection::types::SnapshotParts {
+    let codec = crate::factory::new(SnapshotParts {
         plan_codec: plan_snapshots(Off),
         dictionaries: ryo_symbols::factory::new(Off),
         instruments: Off,
@@ -335,7 +336,7 @@ fn restore_rejects_corrupted_indices() {
         .expect("valid snapshot");
 
     let mut bad_absent = valid.clone();
-    bad_absent.absent = ryo_symbols::lookup::types::TextId::from(u32::MAX);
+    bad_absent.absent = TextId::from(u32::MAX);
     assert_eq!(
         codec.restore_programs(bad_absent).unwrap_err(),
         ProgramsRestoreFault::InvalidAbsentWord
@@ -361,16 +362,8 @@ fn restore_rejects_corrupted_indices() {
 }
 
 /// Use the same worker configuration for the graph and both codec directions.
-fn plan_snapshots(
-    kit: impl instrumentation::Instruments,
-) -> impl ryo_operators::SnapshotServicePort + Clone + Send + Sync {
-    use ryo_operators::worker::interface::WorkerServicePort as _;
-    use ryo_table::table::interface::TableServicePort as _;
-    use ryo_tree::trees::interface::TreesServicePort as _;
-    let tables = ryo_table::factory::new(
-        kit.clone(),
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    );
+fn plan_snapshots(kit: impl Instruments) -> impl SnapshotServicePort + Clone + Send + Sync {
+    let tables = ryo_table::factory::new(kit.clone(), IndexSpare::default());
     let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
     ryo_operators::factory::new(kit, trees.lookup().clone()).snapshots()
 }
@@ -384,10 +377,7 @@ fn snapshot_rejects_refusals_and_validates_the_reserved_word() {
     ));
 }
 fn check(service: &impl ProgramSnapshotServicePort) {
-    use crate::load::service::programs;
-    use crate::load::types::{LoadEntry, RuleRefusal};
-    use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
-    let refused = programs(
+    let refused = load::programs(
         FrozenDictionary::default(),
         0_u32.into(),
         Vec::new(),
@@ -396,7 +386,7 @@ fn check(service: &impl ProgramSnapshotServicePort) {
             result: Err(RuleRefusal::NoEngineSchema),
         }],
     );
-    let empty = programs(
+    let empty = load::programs(
         FrozenDictionary::default(),
         0_u32.into(),
         Vec::new(),

@@ -1,22 +1,19 @@
 //! Downstream column-use reachability and axis exists-marking pass.
-
 use crate::expansion::constants::{ARG_CHILD, ARG_ID};
-use crate::expansion::service::{calls, emitted, readers, replace, shape};
+use crate::expansion::service as expansion;
 use crate::expansion::types::Steps;
 use crate::passes::concepts::axis_marks::types::ColumnUse;
-use crate::passes::concepts::expressions::service::{
-    any_column, conjuncts, mentions_column, read_alias, step_inputs,
-};
+use crate::passes::concepts::expressions::service as expressions;
 use crate::passes::concepts::expressions::types::{ColumnTarget, MarkCount, Mention, ReadAlias};
-use crate::passes::concepts::reachability::service::{multiplicity_view, row_behavior};
+use crate::passes::concepts::reachability::service as reachability;
 use crate::passes::concepts::reachability::types::{MultiplicityView, RowBehavior, Worked};
 use crate::passes::constants::RELATED_COLUMN;
 use instrumentation::Instruments;
-use ryo_operators::operator_catalog::service::items as select_items;
+use ryo_operators::operator_catalog::service as operator_catalog;
 use ryo_operators::{
-    Comparator, Direction, ExistsMark, OperatorCall, PlanConstant, PlanExpression, ProbeMark,
-    RowComparison, RowCondition, SelectArguments, SelectedColumns, SourceAlias, StepInputs,
-    StepNumber,
+    AxisArguments, Comparator, Direction, ExistsMark, OperatorCall, PlanConstant, PlanExpression,
+    ProbeMark, RowComparison, RowCondition, SelectArguments, SelectedColumns, SourceAlias,
+    StepInputs, StepNumber,
 };
 use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
@@ -36,7 +33,7 @@ fn is_universal_child_domain(
     relation: StepNumber,
     domain: StepNumber,
 ) -> ChildDomainCoverage {
-    let Some(OperatorCall::Select(sel)) = calls(steps).get(usize::from(domain)) else {
+    let Some(OperatorCall::Select(sel)) = expansion::calls(steps).get(usize::from(domain)) else {
         return ChildDomainCoverage::Narrow;
     };
     let [source] = sel.sources.as_slice() else {
@@ -51,7 +48,7 @@ fn is_universal_child_domain(
     let SelectedColumns::Items(items) = &sel.columns else {
         return ChildDomainCoverage::Narrow;
     };
-    if select_items(items).iter().any(|item| {
+    if operator_catalog::items(items).iter().any(|item| {
         item.name.as_ref() == ARG_ID
             && matches!(
                 &item.value,
@@ -69,7 +66,7 @@ fn find_narrow_axis_domain(
     steps: &Steps,
     all_calls: &[OperatorCall],
     axis_step: StepNumber,
-    axis: &ryo_operators::AxisArguments,
+    axis: &AxisArguments,
 ) -> Option<StepNumber> {
     if !matches!(
         axis.direction,
@@ -77,7 +74,7 @@ fn find_narrow_axis_domain(
     ) {
         return None;
     }
-    if emitted(steps, axis_step) == Presence::Present
+    if expansion::emitted(steps, axis_step) == Presence::Present
         || is_universal_child_domain(steps, axis.relation, axis.domain)
             != ChildDomainCoverage::Universal
     {
@@ -85,13 +82,13 @@ fn find_narrow_axis_domain(
     }
     let mut cur = axis_step;
     let mut rel_col = String::from(RELATED_COLUMN);
-    if let [next] = readers(steps, cur)
-        && emitted(steps, *next) == Presence::Absent
+    if let [next] = expansion::readers(steps, cur)
+        && expansion::emitted(steps, *next) == Presence::Absent
         && let Some(OperatorCall::Select(rename)) = all_calls.get(usize::from(*next))
         && rename.sources.len() == 1
         && matches!(rename.condition, RowCondition::Every)
         && let SelectedColumns::Items(items) = &rename.columns
-        && let Some(mapped) = select_items(items).iter().find(|item| {
+        && let Some(mapped) = operator_catalog::items(items).iter().find(|item| {
             matches!(
                 &item.value,
                 PlanExpression::Column(col) if col.column.as_ref() == rel_col.as_str()
@@ -101,7 +98,7 @@ fn find_narrow_axis_domain(
         rel_col = mapped.name.as_ref().to_owned();
         cur = *next;
     }
-    let [join_step] = readers(steps, cur) else {
+    let [join_step] = expansion::readers(steps, cur) else {
         return None;
     };
     let OperatorCall::Select(join) = all_calls.get(usize::from(*join_step))? else {
@@ -126,7 +123,7 @@ fn find_narrow_axis_domain(
     {
         return None;
     }
-    let other_has_node_id = shape(steps, other.step)
+    let other_has_node_id = expansion::shape(steps, other.step)
         .as_ref()
         .iter()
         .any(|col| col.name.as_ref() == ARG_ID && col.kind == CellKind::Node);
@@ -139,36 +136,38 @@ fn find_narrow_axis_domain(
     let alias_matches = |written: &SourceAlias, expected: &SourceAlias| {
         *written != SourceAlias::Unwritten && written == expected
     };
-    let joined_on_id = conjuncts(cond.as_ref()).into_iter().any(|conj| {
-        let PlanExpression::Compare(RowComparison {
-            comparator: Comparator::Equal,
-            left,
-            right,
-        }) = conj
-        else {
-            return false;
-        };
-        let (PlanExpression::Column(lhs), PlanExpression::Column(rhs)) =
-            (left.as_ref(), right.as_ref())
-        else {
-            return false;
-        };
-        (alias_matches(&lhs.alias, cur_alias)
-            && lhs.column.as_ref() == rel_col.as_str()
-            && alias_matches(&rhs.alias, &other.alias)
-            && rhs.column.as_ref() == ARG_ID)
-            || (alias_matches(&rhs.alias, cur_alias)
-                && rhs.column.as_ref() == rel_col.as_str()
-                && alias_matches(&lhs.alias, &other.alias)
-                && lhs.column.as_ref() == ARG_ID)
-    });
+    let joined_on_id = expressions::conjuncts(cond.as_ref())
+        .into_iter()
+        .any(|conj| {
+            let PlanExpression::Compare(RowComparison {
+                comparator: Comparator::Equal,
+                left,
+                right,
+            }) = conj
+            else {
+                return false;
+            };
+            let (PlanExpression::Column(lhs), PlanExpression::Column(rhs)) =
+                (left.as_ref(), right.as_ref())
+            else {
+                return false;
+            };
+            (alias_matches(&lhs.alias, cur_alias)
+                && lhs.column.as_ref() == rel_col.as_str()
+                && alias_matches(&rhs.alias, &other.alias)
+                && rhs.column.as_ref() == ARG_ID)
+                || (alias_matches(&rhs.alias, cur_alias)
+                    && rhs.column.as_ref() == rel_col.as_str()
+                    && alias_matches(&lhs.alias, &other.alias)
+                    && lhs.column.as_ref() == ARG_ID)
+        });
     joined_on_id.then_some(other.step)
 }
 
 /// Narrow universal `axis(..., direction=child|descendant|deep, domain=tree_children)` steps
 /// when their sole consumer joins `related` against an earlier selective `id: Node` table.
 pub(crate) fn pushdown_axis_domains(steps: &mut Steps) -> MarkCount {
-    let all_calls = calls(steps);
+    let all_calls = expansion::calls(steps);
     let patches: Vec<(StepNumber, StepNumber)> = all_calls
         .iter()
         .enumerate()
@@ -182,11 +181,12 @@ pub(crate) fn pushdown_axis_domains(steps: &mut Steps) -> MarkCount {
         })
         .collect();
     for &(axis_step, new_domain) in &patches {
-        if let Some(OperatorCall::Axis(axis)) = calls(steps).get(usize::from(axis_step)) {
+        if let Some(OperatorCall::Axis(axis)) = expansion::calls(steps).get(usize::from(axis_step))
+        {
             let mut next = *axis;
             next.domain = new_domain;
             let inputs = StepInputs(vec![next.from, next.relation, next.domain]);
-            replace(steps, axis_step, OperatorCall::Axis(next), inputs);
+            expansion::replace(steps, axis_step, OperatorCall::Axis(next), inputs);
         }
     }
     MarkCount(patches.len())
@@ -208,7 +208,7 @@ impl<I: Instruments> AxisMarks<I> {
     pub(crate) fn mark_axes(&self, steps: &mut Steps) -> MarkCount {
         let point = concat!(module_path!(), stringify!(::mark_axes)).into();
         self.instruments.measure(point, || {
-            let all_calls = calls(steps);
+            let all_calls = expansion::calls(steps);
             let mut blind_memo = vec![Worked::Open; all_calls.len()];
             let mut used_memo = vec![Worked::Open; all_calls.len()];
             let marks: Vec<StepNumber> = all_calls
@@ -235,19 +235,22 @@ impl<I: Instruments> AxisMarks<I> {
                     {
                         return None;
                     }
-                    let admitted = multiplicity_view(steps, &mut blind_memo, step_number)
-                        == MultiplicityView::Blind
-                        || direction == Direction::NearestAncestor;
+                    let admitted =
+                        reachability::multiplicity_view(steps, &mut blind_memo, step_number)
+                            == MultiplicityView::Blind
+                            || direction == Direction::NearestAncestor;
                     admitted.then_some(step_number)
                 })
                 .collect();
             for &step_number in &marks {
-                if let Some(OperatorCall::Axis(axis)) = calls(steps).get(usize::from(step_number)) {
+                if let Some(OperatorCall::Axis(axis)) =
+                    expansion::calls(steps).get(usize::from(step_number))
+                {
                     let mut next = *axis;
                     next.exists = ExistsMark::Marked;
                     let call = OperatorCall::Axis(next);
-                    let next_inputs = step_inputs(steps, step_number);
-                    replace(steps, step_number, call, next_inputs);
+                    let next_inputs = expressions::step_inputs(steps, step_number);
+                    expansion::replace(steps, step_number, call, next_inputs);
                 }
             }
             MarkCount(marks.len())
@@ -262,7 +265,7 @@ pub(crate) fn column_use(
     step: StepNumber,
     column: ColumnTarget<'_>,
 ) -> ColumnUse {
-    if emitted(steps, step) == Presence::Present {
+    if expansion::emitted(steps, step) == Presence::Present {
         return ColumnUse::Used;
     }
     let index = usize::from(step);
@@ -271,9 +274,9 @@ pub(crate) fn column_use(
         Some(Worked::Fails) => return ColumnUse::Unused,
         Some(Worked::Open) | None => {}
     }
-    let all_calls = calls(steps);
+    let all_calls = expansion::calls(steps);
     let mut use_state = ColumnUse::Unused;
-    for &reader in readers(steps, step) {
+    for &reader in expansion::readers(steps, step) {
         let Some(reading) = all_calls.get(usize::from(reader)) else {
             continue;
         };
@@ -315,7 +318,7 @@ fn reader_reads_column(
             }
         }
         OperatorCall::Axis(axis) if axis.from == step => {
-            if mentions_column(reading, column) == Mention::Found
+            if expressions::mentions_column(reading, column) == Mention::Found
                 || column.0 == ARG_ID
                 || column_use(steps, memo, reader, column) == ColumnUse::Used
             {
@@ -332,9 +335,9 @@ fn reader_reads_column(
         | OperatorCall::Capture(_)
         | OperatorCall::RenderSyntax(_)
         | OperatorCall::FitsRendered(_))
-            if row_behavior(other) == RowBehavior::RowWise =>
+            if reachability::row_behavior(other) == RowBehavior::RowWise =>
         {
-            if mentions_column(other, column) == Mention::Found
+            if expressions::mentions_column(other, column) == Mention::Found
                 || column_use(steps, memo, reader, column) == ColumnUse::Used
             {
                 ColumnUse::Used
@@ -343,7 +346,7 @@ fn reader_reads_column(
             }
         }
         OperatorCall::GroupCount(_) | OperatorCall::GroupOrdinal(_) => {
-            match mentions_column(reading, column) {
+            match expressions::mentions_column(reading, column) {
                 Mention::Found => ColumnUse::Used,
                 Mention::Absent => ColumnUse::Unused,
             }
@@ -394,7 +397,7 @@ fn selects_column(
         .sources
         .iter()
         .filter(|source| source.step == step)
-        .map(|source| read_alias(&source.alias))
+        .map(|source| expressions::read_alias(&source.alias))
         .collect();
     let single = select.sources.len() == 1;
     let reads = |alias: &ReadAlias, name: &PlanConstant| {
@@ -408,7 +411,7 @@ fn selects_column(
     };
     let in_condition = match &select.condition {
         RowCondition::Every => Mention::Absent,
-        RowCondition::Tested(condition) => any_column(condition.as_ref(), &reads),
+        RowCondition::Tested(condition) => expressions::any_column(condition.as_ref(), &reads),
     };
     match &select.columns {
         SelectedColumns::All => {
@@ -422,9 +425,9 @@ fn selects_column(
         }
         SelectedColumns::Items(items) => {
             if in_condition == Mention::Found
-                || select_items(items)
+                || operator_catalog::items(items)
                     .iter()
-                    .any(|item| any_column(&item.value, &reads) == Mention::Found)
+                    .any(|item| expressions::any_column(&item.value, &reads) == Mention::Found)
             {
                 ColumnUse::Used
             } else {

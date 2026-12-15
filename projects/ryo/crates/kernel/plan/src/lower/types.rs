@@ -1,31 +1,27 @@
 //! Request, plan, rule, and measuring-point types owned by lowering.
-
+pub use super::schema::RuleId;
 pub use crate::lower::concepts::refusal::types::{
     PackAlias, PlanLoweringError, UnknownKind, UnplannedLine, UnplannedPack, WrittenText,
 };
-use crate::lower::errors::PlanError;
-use crate::partition::types::{RuleCut, RuleSlice};
-use ryo_operators::{
-    HostedNumber, ObservationBindingId, OperatorCall, ParameterName, PlanConstant, PlanNodeId,
-    RelationInput, RuleOrdinal, StepCount, StepNumber, StepScope,
-};
-use ryo_relations::{
-    catalog::types::Relation,
-    description::types::{HostedRelation, KindVocabularies, RelationName},
-};
-use ryo_ryoql::{ObservationName, ParsedModules, QuerySourceId, RuleProgram};
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{ColumnName, Count},
-};
-use std::collections::{BTreeMap, HashMap};
 
 use crate::expansion::types::Steps;
 use crate::lower::concepts::bases::types::{
     LogicalEmitRecord, LogicalSubjectRecord, MergedNode, OwnedDeclaration,
 };
-use rustc_hash::FxHashSet;
-use ryo_operators::{SharedExpression, SharedItems, SharedRows};
+use crate::lower::errors::PlanError;
+use crate::partition::types::{RuleCut, RuleSlice};
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_operators::{
+    HostedNumber, ObservationBindingId, OperatorCall, ParameterName, PlanConstant, PlanNodeId,
+    RelationInput, RuleOrdinal, SharedExpression, SharedItems, SharedRows, StepCount, StepNumber,
+    StepScope,
+};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::{HostedRelation, KindVocabularies, RelationName};
+use ryo_ryoql::{ObservationName, ParsedModules, QuerySourceId, RuleProgram};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{ColumnName, Count, NameText};
+use std::collections::{BTreeMap, HashMap};
 
 /// What one load hands to [`crate::lower::interface::LowerServicePort::lower`].
 #[derive(Clone, Copy, Debug)]
@@ -154,8 +150,6 @@ pub struct DeclaredShape {
     /// Its columns and kinds.
     pub shape: Shape,
 }
-
-pub use super::schema::RuleId;
 
 /// What [`crate::lower::interface::LowerServicePort::lower`] returns for one load.
 #[derive(Clone, Debug)]
@@ -370,7 +364,7 @@ pub enum BindingNodes<'a> {
 
 /// Native keys retained between normalization passes for one pack.
 #[derive(Debug, PartialEq, Eq)]
-pub struct MergeKeys(pub(crate) Vec<Option<ryo_table::table::types::NameText<'static>>>);
+pub struct MergeKeys(pub(crate) Vec<Option<NameText<'static>>>);
 
 /// Intermediate owned logical graph built inside [`crate::lower::interface::LowerServicePort::logical`]'s frame.
 #[derive(Debug)]
@@ -409,7 +403,7 @@ pub struct SplitRuleSteps {
 
 /// Projected output names paired with the base columns they represent.
 #[derive(Debug)]
-pub struct ProjectedColumns(pub(crate) rustc_hash::FxHashMap<ColumnName, ColumnName>);
+pub struct ProjectedColumns(pub(crate) FxHashMap<ColumnName, ColumnName>);
 
 impl ProjectedColumns {
     /// Iterate over output names and their corresponding base columns.

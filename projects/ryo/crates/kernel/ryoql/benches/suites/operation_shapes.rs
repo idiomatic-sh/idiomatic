@@ -1,25 +1,31 @@
 //! Compare the authentic first-use operator vocabulary for each fully linked program.
-use super::check::{Input, checked, restore};
+use super::check;
+use super::check::Input;
 use instrumentation::{Instruments, Off};
-use ryo_operators::{OperatorCatalog as _, operator_catalog::service::OperatorCatalogService};
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::{Check as _, QuerySourceId, QuerySummary};
+use ryo_operators::operator_catalog::service::OperatorCatalogService;
+use ryo_operators::{OperatorCatalog as _, OperatorItems};
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
+use ryo_ryoql::{Check as _, CheckError, QuerySourceId, QuerySummary};
 use std::marker::PhantomData;
+
 /// Replay public operator names obtained from the linked operation descriptors.
 pub(crate) struct OperationShapesReplay<I>(PhantomData<I>);
 impl<I: Instruments> ReplayCase<I> for OperationShapesReplay<I> {
     const OPERATION: OperationId = OperationId::new("ryoql.operation_shapes");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
-    type Output<'a> = Vec<Result<(QuerySourceId, QuerySummary), ryo_ryoql::CheckError>>;
+    type Output<'a> = Vec<Result<(QuerySourceId, QuerySummary), CheckError>>;
     fn prepare(
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        restore(capture, kit, "operation_shapes")
+        check::restore(capture, kit, "operation_shapes")
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        checked(state)
+        check::checked(state)
             .into_iter()
             .map(|result| {
                 result.map(|query| {
@@ -33,7 +39,7 @@ impl<I: Instruments> ReplayCase<I> for OperationShapesReplay<I> {
     where
         Self::Prepared: 'a,
     {
-        let catalog = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
+        let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
         let found = actual
             .into_iter()
             .map(|result| {
@@ -53,34 +59,34 @@ impl<I: Instruments> ReplayCase<I> for OperationShapesReplay<I> {
                 )
             })
             .collect::<Vec<_>>();
-        super::check::matches_rows(checks, "first-use-operator-roles", expected, &found);
+        check::matches_rows(checks, "first-use-operator-roles", expected, &found);
     }
 }
 
 /// Time the first-use walk over one complete linked program.
 pub(crate) struct FirstUseReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for FirstUseReplay {
+impl ReplayCase<RecordingKit> for FirstUseReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.first-use");
-    type Prepared = Input<ryo_replay::ComponentKit>;
+    type Prepared = Input<ComponentKit>;
     type Expected = Vec<String>;
-    type Output<'a> = Vec<Result<(QuerySourceId, QuerySummary), ryo_ryoql::CheckError>>;
+    type Output<'a> = Vec<Result<(QuerySourceId, QuerySummary), CheckError>>;
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        super::check::primary(
+        check::primary(
             capture,
             kit.at_point("ryo_ryoql::operation_shapes::service::operators_used"),
             "operation_shapes",
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        OperationShapesReplay::<ryo_replay::ComponentKit>::run(state)
+        OperationShapesReplay::<ComponentKit>::run(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        OperationShapesReplay::<ryo_replay::ComponentKit>::verify(expected, actual, checks);
+        OperationShapesReplay::<ComponentKit>::verify(expected, actual, checks);
     }
 }

@@ -2,26 +2,26 @@
 use super::super::Behavior;
 use cucumber::{given, then, when};
 use instrumentation::Off;
-use ryo_operators::OperatorCatalogService;
+use ryo_operators::{OperatorCatalogService, OperatorItems};
 use ryo_relations::CatalogService;
 use ryo_ryoql::{
-    Check as _, CheckEnv, CheckService, QueryRequest, QueryView, RyoQlSyntaxEnv, RyoQlSyntaxService,
+    Check as _, CheckEnv, CheckService, ConditionSitesService, ObservationInputsService,
+    ProgramIdentityService, ProgramLineService, ProgramTextService, QueryBundleError, QueryRequest,
+    QuerySyntaxService, QueryTokensService, QueryView, RyoQlSyntaxEnv, RyoQlSyntaxService,
+    ValidationService,
 };
 
 /// Uses the production service implementations with observations disabled.
 struct Environment;
 
 impl RyoQlSyntaxEnv for Environment {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
+            QueryTokensService<Self::Instruments>,
             Self::Instruments,
         >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
     type Instruments = Off;
@@ -31,10 +31,9 @@ impl CheckEnv for Environment {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
-    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
-    type Validation =
-        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
+    type Conditions = ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ObservationInputsService<Self::Instruments>;
+    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
 }
 
 /// Resolve a named legacy fixture into the query it originally supplied.
@@ -55,30 +54,27 @@ fn input(world: &mut Behavior, name: String) -> Result<(), String> {
 
 /// Parse, link and summarize the retained query.
 #[when("typecheck runs")]
-fn run(world: &mut Behavior) -> Result<(), ryo_ryoql::QueryBundleError> {
+fn run(world: &mut Behavior) -> Result<(), QueryBundleError> {
     let checker = CheckService::<Environment>::new(
         RyoQlSyntaxService::new(
-            ryo_ryoql::ProgramTextService::new(
-                ryo_ryoql::ProgramLineService::new(
-                    ryo_ryoql::QuerySyntaxService::new(
-                        ryo_ryoql::QueryTokensService::new(Off),
-                        Off,
-                    ),
-                    ryo_ryoql::QueryTokensService::new(Off),
+            ProgramTextService::new(
+                ProgramLineService::new(
+                    QuerySyntaxService::new(QueryTokensService::new(Off), Off),
+                    QueryTokensService::new(Off),
                     Off,
                 ),
-                ryo_ryoql::ProgramIdentityService::new(Off),
+                ProgramIdentityService::new(Off),
                 Off,
             ),
             Off,
         ),
         CatalogService,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        ryo_ryoql::ConditionSitesService::new(Off),
-        ryo_ryoql::ObservationInputsService::new(Off),
-        ryo_ryoql::ValidationService::new(
+        OperatorCatalogService::new(OperatorItems::all(), Off),
+        ConditionSitesService::new(Off),
+        ObservationInputsService::new(Off),
+        ValidationService::new(
             CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            OperatorCatalogService::new(OperatorItems::all(), Off),
             Off,
         ),
         Off,

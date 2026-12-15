@@ -1,33 +1,37 @@
 //! Shared corpus restoration, production service builders, and oracle checks for programs.
 use instrumentation::{Instruments, Off};
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
+    CompareService, FunctionItems, KernelsService, OperatorCatalogService, OperatorItems, Prepare,
+    PrepareService, RuleOrdinal,
 };
+use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, DeclaredShape, LowerParts, RuleId, RuleRole, WorkerRule,
+    WrittenText,
+};
+use ryo_plan::partition::types::RuleCut;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    lower::types::LowerParts,
-    lower::types::{
-        BindingNumber, BindingSlice, DeclaredShape, RuleId, RuleRole, WorkerRule, WrittenText,
-    },
-    partition::types::RuleCut,
+    ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
+    TextOpsService,
 };
+use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
-
+use ryo_programs::selection::types::LoadParts;
 use ryo_programs::{LinkedLanguage, LoadRequest, LoadedRules, PackSource, RuleSource};
-use ryo_relations::{
-    CatalogService, TermsService,
-    description::types::{KindVocabulary, KindWord, LanguageName},
-};
+use ryo_relations::description::types::{KindVocabulary, KindWord, LanguageName};
+use ryo_relations::{CatalogService, TermsService};
 use ryo_replay::{Capture, OracleChecks, ReplayError};
-use ryo_ryoql::ryo_ql_syntax::service::{
-    query_module_catalog_try_new, query_module_source_try_new,
+use ryo_ryoql::parse::interface::ParseServicePort;
+use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
+use ryo_ryoql::{
+    ProgramIdentityService, ProgramLineService, ProgramTextService, QueryModuleCatalog,
+    QuerySyntaxService, QueryText, QueryTokensService, RuleText, RyoQlSyntaxEnv,
+    RyoQlSyntaxService,
 };
-use ryo_ryoql::{QueryModuleCatalog, QueryText, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService};
-use ryo_table::table::{
-    schema::Shape,
-    types::{CellKind, Count, ShapeColumn},
-};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, Count, ShapeColumn};
 use std::path::{Path, PathBuf};
 
 /// Locate the multi-corpus replay subject directory.
@@ -44,16 +48,13 @@ pub(crate) fn text<'a>(capture: &'a Capture, name: &str) -> Result<&'a str, Repl
 pub(crate) struct BenchSyntaxEnv;
 
 impl RyoQlSyntaxEnv for BenchSyntaxEnv {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
+            QueryTokensService<Self::Instruments>,
             Self::Instruments,
         >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        ProgramIdentityService<Self::Instruments>,
         Self::Instruments,
     >;
     type Instruments = Off;
@@ -69,8 +70,8 @@ pub(crate) struct BenchLowerEnv {
     instruments: Off,
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for BenchLowerEnv {
-    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+impl MergeSessionsServicePort for BenchLowerEnv {
+    fn merge(&self) -> impl MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -83,11 +84,11 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for BenchLowerEnv {
 }
 
 /// Construct the production lowerer with zero-cost instrumentation.
-pub(crate) fn build_lower() -> impl ryo_plan::lower::interface::LowerServicePort {
+pub(crate) fn build_lower() -> impl LowerServicePort {
     ryo_plan::factory::new(LowerParts {
         sessions: BenchLowerEnv {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
             instruments: Off,
         },
         expand: {
@@ -95,17 +96,17 @@ pub(crate) fn build_lower() -> impl ryo_plan::lower::interface::LowerServicePort
             let parsers = ParsersService::new(arguments.clone(), Off);
             let text = TextOpsService::new(arguments.clone(), parsers.clone(), Off);
             let calls = OperatorsService::new(arguments.clone(), parsers, text, Off);
-            ryo_plan::ExpansionService::new(
+            ExpansionService::new(
                 CatalogService,
-                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+                OperatorCatalogService::new(OperatorItems::all(), Off),
                 arguments,
                 calls,
                 Off,
             )
         },
-        kind_check: ryo_plan::KindCheckService::new(
+        kind_check: KindCheckService::new(
             CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             Off,
         ),
         typing: ryo_plan::factory::new((
@@ -121,7 +122,7 @@ pub(crate) fn build_lower() -> impl ryo_plan::lower::interface::LowerServicePort
 }
 
 /// Construct the production [`LoadServicePort`] over measuring adapter `kit`.
-pub(crate) fn build_loader<I>(kit: I) -> impl ryo_programs::load::interface::LoadServicePort
+pub(crate) fn build_loader<I>(kit: I) -> impl LoadServicePort
 where
     I: Instruments,
 {
@@ -131,13 +132,13 @@ where
 /// Construct collaborators outside the selection measurement.
 pub(crate) fn loader_parts<I>(
     kit: I,
-) -> ryo_programs::selection::types::LoadParts<
-    impl ryo_ryoql::parse::interface::ParseServicePort,
-    impl ryo_plan::lower::interface::LowerServicePort,
-    impl ryo_operators::Prepare + Send,
+) -> LoadParts<
+    impl ParseServicePort,
+    impl LowerServicePort,
+    impl Prepare + Send,
     TermsService,
     CatalogService,
-    impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    impl InternServicePort<Instruments = I>,
     I,
 >
 where
@@ -145,16 +146,13 @@ where
 {
     let parse = ryo_ryoql::factory::new(
         RyoQlSyntaxService::<BenchSyntaxEnv>::new(
-            ryo_ryoql::ProgramTextService::new(
-                ryo_ryoql::ProgramLineService::new(
-                    ryo_ryoql::QuerySyntaxService::new(
-                        ryo_ryoql::QueryTokensService::new(Off),
-                        Off,
-                    ),
-                    ryo_ryoql::QueryTokensService::new(Off),
+            ProgramTextService::new(
+                ProgramLineService::new(
+                    QuerySyntaxService::new(QueryTokensService::new(Off), Off),
+                    QueryTokensService::new(Off),
                     Off,
                 ),
-                ryo_ryoql::ProgramIdentityService::new(Off),
+                ProgramIdentityService::new(Off),
                 Off,
             ),
             Off,
@@ -164,15 +162,15 @@ where
     let dictionaries = ryo_symbols::factory::new(kit.clone());
     let prepare = PrepareService::new(
         KernelsService::new(
-            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            &OperatorCatalogService::new(OperatorItems::all(), Off),
+            CompareService::new(FunctionItems::all(), Off),
             dictionaries.clone(),
             Off,
         ),
         dictionaries.clone(),
         Off,
     );
-    ryo_programs::selection::types::LoadParts {
+    LoadParts {
         parse,
         lower: build_lower(),
         prepare,
@@ -204,7 +202,7 @@ pub(crate) struct CorpusInputs {
 /// Load a module catalog from a tab-separated inventory file, or `-` for empty.
 fn catalog_from(capture: &Capture, list_path: &str) -> Result<QueryModuleCatalog, ReplayError> {
     if list_path == "-" {
-        return query_module_catalog_try_new([])
+        return ryo_ql_syntax::query_module_catalog_try_new([])
             .map_err(|error| ReplayError::new(error.to_string()));
     }
     let fragments = text(capture, list_path)?
@@ -214,11 +212,12 @@ fn catalog_from(capture: &Capture, list_path: &str) -> Result<QueryModuleCatalog
             let (id, path) = row
                 .split_once('\t')
                 .ok_or_else(|| ReplayError::new("missing fragment identity or path"))?;
-            query_module_source_try_new(id.into(), text(capture, path)?.into())
+            ryo_ql_syntax::query_module_source_try_new(id.into(), text(capture, path)?.into())
                 .map_err(|error| ReplayError::new(error.to_string()))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    query_module_catalog_try_new(fragments).map_err(|error| ReplayError::new(error.to_string()))
+    ryo_ql_syntax::query_module_catalog_try_new(fragments)
+        .map_err(|error| ReplayError::new(error.to_string()))
 }
 
 /// Load optional language-declared relation shapes from `named-schema.capture`.
@@ -346,7 +345,7 @@ pub(crate) fn generate_rules(size: u32) -> Result<CorpusInputs, ReplayError> {
             slice: BindingSlice::Ordinary,
         });
     }
-    let modules = query_module_catalog_try_new(std::iter::empty())
+    let modules = ryo_ql_syntax::query_module_catalog_try_new(std::iter::empty())
         .map_err(|err| ReplayError::new(format!("invalid empty catalog: {err}")))?;
     Ok(CorpusInputs {
         modules,
@@ -369,10 +368,7 @@ pub(crate) fn generate_rules(size: u32) -> Result<CorpusInputs, ReplayError> {
 }
 
 /// Execute one [`LoadServicePort::load`] call over `inputs`.
-pub(crate) fn run_corpus_load(
-    loader: &impl ryo_programs::load::interface::LoadServicePort,
-    inputs: &CorpusInputs,
-) -> LoadedRules {
+pub(crate) fn run_corpus_load(loader: &impl LoadServicePort, inputs: &CorpusInputs) -> LoadedRules {
     let sources: Vec<RuleSource<'_>> = inputs
         .rule_ids
         .iter()

@@ -1,13 +1,15 @@
 //! Check step references, parameters, observations, and non-catalog relation declarations.
-
-use super::errors::{ValidationError, attributed};
+use super::errors;
+use super::errors::ValidationError;
 use super::interface::Validation;
 use super::types::{DeclaredRelationStatus, Known};
-use crate::check::types::{BoundObservationInput, PlanParameter, QueryRequest};
-use crate::operation_shapes::constants::slot_name;
+use crate::check::errors::CheckError;
+use crate::check::types::{
+    BoundObservationInput, NamedRelationSchema, PlanParameter, QueryRequest,
+};
+use crate::operation_shapes::types::{ArgumentRole, OperationShape};
 use crate::operation_shapes::{
-    service::{is_input, shape_for},
-    types::{ArgumentRole, OperationShape},
+    constants as operation_shapes_constants, service as operation_shapes,
 };
 use crate::parse::types::RyoqlPoint;
 use crate::program::types::{ParameterDeclaration, WrittenProgram};
@@ -15,18 +17,19 @@ use crate::query_syntax::types::{
     ArgumentValue, Call, Columns, Condition, Expression, Filter, Joining, QuerySource, Select,
     SourceReference, WrittenOperand,
 };
-use crate::query_tokens::types::StepIdentity;
-use crate::query_tokens::types::{Attribution, Linking, QuerySpan, QueryView, StepName};
+use crate::query_tokens::types::{
+    Attribution, Linking, QuerySpan, QueryView, StepIdentity, StepName,
+};
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCatalog, OperatorLookup};
-use ryo_relations::{
-    catalog::interface::Catalog, catalog::types::RelationLookup, description::types::HostedRelation,
-};
+use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::catalog::types::RelationLookup;
+use ryo_relations::description::types::HostedRelation;
 use std::collections::BTreeSet;
+
 /// Project validation errors into public checker diagnostics.
-impl From<ValidationError> for crate::check::errors::CheckError {
+impl From<ValidationError> for CheckError {
     fn from(error: ValidationError) -> Self {
-        use crate::check::errors::CheckError;
         match error {
             ValidationError::Located { origin, error } => CheckError::Located {
                 origin,
@@ -77,7 +80,7 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> ValidationService<C, O, I> 
         &self,
         program: &WrittenProgram,
         hosted: &[HostedRelation],
-        named: &[crate::check::types::NamedRelationSchema],
+        named: &[NamedRelationSchema],
         root_span: QuerySpan,
         observations: &[BoundObservationInput],
     ) -> Result<(), ValidationError> {
@@ -109,7 +112,7 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> ValidationService<C, O, I> 
                 if matches!(error, ValidationError::IncompatibleNamed { .. }) {
                     return error;
                 }
-                attributed(
+                errors::attributed(
                     error,
                     Option::<StepIdentity>::from(step.name.1)
                         .and_then(|identity| program.step_origins.get(&identity)),
@@ -176,7 +179,7 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> ValidationService<C, O, I> 
         parameters: &[ParameterDeclaration],
     ) -> Result<(), ValidationError> {
         let shape = match self.operators.find(call.name.as_ref().into()) {
-            OperatorLookup::Named(operator) => shape_for(operator),
+            OperatorLookup::Named(operator) => operation_shapes::shape_for(operator),
             OperatorLookup::Unknown => None,
         };
         let Some(shape) = shape else {
@@ -188,7 +191,7 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> ValidationService<C, O, I> 
         check_required_arguments(call, shape)?;
         for argument in &call.arguments {
             check_value(&argument.value, parameters, call)?;
-            if is_input(shape.inputs, &argument.name) == ArgumentRole::Input {
+            if operation_shapes::is_input(shape.inputs, &argument.name) == ArgumentRole::Input {
                 if let ArgumentValue::Text(text) = &argument.value {
                     self.check_relation(QueryView::from(text.as_ref()), call.span, known)?;
                 } else {
@@ -225,7 +228,7 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> ValidationService<C, O, I> 
                     None
                 };
                 if let Some(error) = error {
-                    return Err(attributed(
+                    return Err(errors::attributed(
                         error,
                         match &output.origin {
                             Attribution::Located(site) => Some(site),
@@ -239,7 +242,7 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> ValidationService<C, O, I> 
                     name: program.emit.step.0.clone(),
                     span: program.emit.span,
                 };
-                return Err(attributed(
+                return Err(errors::attributed(
                     error,
                     match &program.emit_origin {
                         Attribution::Located(site) => Some(site),
@@ -415,10 +418,9 @@ fn check_call_step_argument(
 /// Reject the first missing input or required argument.
 fn check_required_arguments(call: &Call, shape: &OperationShape) -> Result<(), ValidationError> {
     for required in shape.inputs.iter().chain(shape.required) {
-        let given = call
-            .arguments
-            .iter()
-            .any(|argument| argument.name.as_ref() == slot_name(*required));
+        let given = call.arguments.iter().any(|argument| {
+            argument.name.as_ref() == operation_shapes_constants::slot_name(*required)
+        });
         if !given {
             return Err(ValidationError::MissingArgument {
                 operation: call.name.clone(),

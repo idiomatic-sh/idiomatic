@@ -1,20 +1,19 @@
 //! Unit tests for cut-boundary single-source selection pushdown.
-
-use crate::cases::{
-    ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, sample_kinds, worker_rule,
-};
+use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::calls;
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms};
-use crate::lower_fixture::{lower_service, pack_rule, parse_modules, single_pack};
+use crate::lower_fixture::pack_rule;
 use crate::partition::concepts::pushdown::interface::PushdownServicePort;
 use crate::partition::types::{RuleCut, RuleSlice};
 use crate::passes::interface::Passes as _;
 use crate::passes::service::PassesService;
+use crate::{cases, lower_fixture};
 use instrumentation::Off;
 use ryo_operators::{
-    OperatorCall, OperatorCatalogService, ProbeMark, RowCondition, RuleOrdinal, StepScope,
+    OperatorCall, OperatorCatalogService, OperatorItems, ProbeMark, RowCondition, RuleOrdinal,
+    StepScope,
 };
 use ryo_relations::CatalogService;
 use ryo_table::table::types::Count;
@@ -34,10 +33,10 @@ fn pushdown_cut_filters_is_noop_on_file_local_query() {
 }
 
 fn check(service: &impl PushdownServicePort) {
-    let pack = single_pack("local-only", ALPHA_ROOT_QUERY);
-    let mut expanded = crate::lower_fixture::expansion(
+    let pack = lower_fixture::single_pack("local-only", ALPHA_ROOT_QUERY);
+    let mut expanded = lower_fixture::expansion(
         CatalogService,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        OperatorCatalogService::new(OperatorItems::all(), Off),
         Off,
     )
     .expand(ExpandRequest {
@@ -55,8 +54,8 @@ fn check(service: &impl PushdownServicePort) {
 
 #[test]
 fn pushes_single_source_equality_in_or_and_glob_any_across_cut() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let query = "\
 let nodes = select id, file, span, kind, text from \"syntax-tree\";
 let deps = select source, target, span from \"source-dependency\";
@@ -64,7 +63,7 @@ let joined = select l.id, l.file, l.span, r.target from nodes as l join deps as 
 emit joined subject \"file\" key(\"span\");";
 
     let plan = service.lower(LowerRequest {
-        packs: &[single_pack("push-filters", query)],
+        packs: &[lower_fixture::single_pack("push-filters", query)],
         hosted: &[],
         declared: &[],
         kinds: &kinds,
@@ -110,8 +109,8 @@ emit joined subject \"file\" key(\"span\");";
 
 #[test]
 fn self_join_pushes_each_alias_independently_without_conflation() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     // Self-join on non-anchoring `text` across two aliases of `syntax-tree` is CrossFile.
     let query = "\
 let nodes = select id, file, span, kind, text from \"syntax-tree\";
@@ -119,7 +118,7 @@ let pairs = select l.id, l.file, l.span, r.id as other_id from nodes as l join n
 emit pairs subject \"file\" key(\"span\");";
 
     let plan = service.lower(LowerRequest {
-        packs: &[single_pack("self-join", query)],
+        packs: &[lower_fixture::single_pack("self-join", query)],
         hosted: &[],
         declared: &[],
         kinds: &kinds,
@@ -149,8 +148,8 @@ emit pairs subject \"file\" key(\"span\");";
 
 #[test]
 fn refuses_pushdown_for_fallible_regex_and_counted_selects() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
 
     // 1. Fallible regex (`matches`) in the outer select must NOT push predicates across the cut.
     let regex_query = "\
@@ -159,7 +158,7 @@ let deps = select source, target, span from \"source-dependency\";
 let joined = select l.id, l.file, l.span, r.target from nodes as l join deps as r on l.file = r.source where l.kind = \"alpha-root\" and matches(l.text, \"[\");
 emit joined subject \"file\" key(\"span\");";
     let regex_plan = service.lower(LowerRequest {
-        packs: &[single_pack("regex-refuse", regex_query)],
+        packs: &[lower_fixture::single_pack("regex-refuse", regex_query)],
         hosted: &[],
         declared: &[],
         kinds: &kinds,
@@ -190,7 +189,7 @@ let joined = select l.file, l.span from nodes as l join deps as r on l.file = r.
 let counts = group-count(from=joined, keys=[\"file\"], count=\"n\");
 emit counts subject \"file\" key(\"n\");";
     let counted_plan = service.lower(LowerRequest {
-        packs: &[single_pack("counted-refuse", counted_query)],
+        packs: &[lower_fixture::single_pack("counted-refuse", counted_query)],
         hosted: &[],
         declared: &[],
         kinds: &kinds,
@@ -216,8 +215,8 @@ emit counts subject \"file\" key(\"n\");";
 
 #[test]
 fn identical_pushed_filters_deduplicate_across_rules_in_logical_merge() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let q0 = "\
 let n0 = select id, file, span, kind from \"syntax-tree\";
 let d0 = select source, target, span from \"source-dependency\";
@@ -231,7 +230,7 @@ emit j1 subject \"file\" key(\"span\");";
 
     let pack = PackPrograms {
         rules: vec![pack_rule(0, "r0", q0), pack_rule(1, "r1", q1)],
-        fragments: parse_modules(&[]),
+        fragments: lower_fixture::parse_modules(&[]),
     };
     let plan = service.lower(LowerRequest {
         packs: &[pack],
@@ -250,8 +249,8 @@ emit j1 subject \"file\" key(\"span\");";
     let cross1 = cut1.crossing[0].step;
 
     let workers = [
-        worker_rule(0, 0, None, BindingSlice::Ordinary),
-        worker_rule(1, 1, None, BindingSlice::Ordinary),
+        cases::worker_rule(0, 0, None, BindingSlice::Ordinary),
+        cases::worker_rule(1, 1, None, BindingSlice::Ordinary),
     ];
     let merged = service.logical(&plan, &workers, |_prog, slots| slots);
     let node0 = merged[(BindingNumber(Count::from(0_usize)), cross0)];
@@ -264,8 +263,8 @@ emit j1 subject \"file\" key(\"span\");";
 
 #[test]
 fn pushes_probe_filtered_and_preserves_file_slice() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
 
     let filtered_probe_q = "\
 let nodes = select id, file, span, kind from \"syntax-tree\";
@@ -273,10 +272,10 @@ let mods = select file, path from \"module-identity\";
 let joined = select l.id, l.file, l.span, l.kind, r.path from nodes as l join mods as r on l.file = r.file;
 let only_roots = select id, file, span, path from joined where kind = \"alpha-root\";
 emit only_roots subject \"file\" key(\"span\");";
-    let fp_pack = single_pack("probe-filtered", filtered_probe_q);
-    let mut fp_expanded = crate::lower_fixture::expansion(
+    let fp_pack = lower_fixture::single_pack("probe-filtered", filtered_probe_q);
+    let mut fp_expanded = lower_fixture::expansion(
         CatalogService,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        OperatorCatalogService::new(OperatorItems::all(), Off),
         Off,
     )
     .expand(ExpandRequest {
@@ -339,15 +338,15 @@ emit only_roots subject \"file\" key(\"span\");";
 
 #[test]
 fn pushes_probed_semijoin_predicates() {
-    let service = lower_service();
-    let kinds = sample_kinds();
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     let probed_q = "\
 let nodes = select id, file, span, kind from \"syntax-tree\";
 let deps = select source, target, span from \"source-dependency\";
 let joined = select l.id, l.file, l.span from nodes as l join deps as r on l.file = r.source where l.kind = \"alpha-root\";
 emit joined subject \"file\" key(\"span\");";
     let probed_plan = service.lower(LowerRequest {
-        packs: &[single_pack("probe-semijoin", probed_q)],
+        packs: &[lower_fixture::single_pack("probe-semijoin", probed_q)],
         hosted: &[],
         declared: &[],
         kinds: &kinds,

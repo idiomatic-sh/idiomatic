@@ -1,27 +1,22 @@
 //! Crossing column projection and literal-key filter extraction across cross-file readers.
-
 use super::interface::FiltersServicePort;
 use super::types::CrossingProjection;
-
-use crate::expansion::service::{calls, emit, shape};
+use crate::expansion::service as expansion;
+use crate::expansion::service::emit;
 use crate::expansion::types::Steps;
 use crate::lower::types::RuleEmit;
-use crate::partition::concepts::columns::service::{
-    find_column_index, flattened_condition, resolve_select_column, shape_columns,
-    symbol_literal_equality,
-};
+use crate::partition::concepts::columns::service as columns;
+use crate::partition::concepts::columns::service::shape_columns;
 use crate::partition::constants::{CHILD_COLUMN, PARENT_COLUMN};
 use crate::partition::types::{CrossingKey, KeyBytes};
 use instrumentation::Instruments;
-use ryo_operators::operator_catalog::service::items as select_items;
+use ryo_operators::operator_catalog::service as operator_catalog;
 use ryo_operators::{
     ColumnSet, OperatorCall, PlanExpression, RowCondition, RuleOrdinal, SelectArguments,
     SelectedColumns, StepNumber,
 };
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::{Count, NameText},
-};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{Count, NameText};
 use std::collections::BTreeSet;
 
 /// Whether a crossing source column is inspected by any cross-file reader.
@@ -91,7 +86,7 @@ fn crossing_columns(
     source: StepNumber,
     cross_readers: &[StepNumber],
 ) -> ColumnSet {
-    let source_shape = shape(steps, source);
+    let source_shape = expansion::shape(steps, source);
     let mut used = vec![ColumnUsage::Unused; shape_columns(source_shape).len()];
     if matches!(emit(steps, rule), RuleEmit::Written(written) if written.step == source) {
         used.fill(ColumnUsage::Used);
@@ -123,7 +118,7 @@ fn mark_reader_columns(
     reader: StepNumber,
     used: &mut [ColumnUsage],
 ) -> ReaderColumns {
-    let Some(call) = calls(steps).get(usize::from(reader)) else {
+    let Some(call) = expansion::calls(steps).get(usize::from(reader)) else {
         return ReaderColumns::RequiresAll;
     };
     if let OperatorCall::Select(select) = call {
@@ -157,7 +152,7 @@ fn mark_named_columns(
     used: &mut [ColumnUsage],
 ) -> ReaderColumns {
     for &name in names {
-        let Some(col) = find_column_index(source_shape, name) else {
+        let Some(col) = columns::find_column_index(source_shape, name) else {
             return ReaderColumns::RequiresAll;
         };
         mark_column(used, col);
@@ -191,7 +186,7 @@ fn mark_select_source_columns(
         match &select.columns {
             SelectedColumns::All => used.fill(ColumnUsage::Used),
             SelectedColumns::Items(shared) => {
-                for item in select_items(shared) {
+                for item in operator_catalog::items(shared) {
                     mark_expr_columns(steps, select, &item.value, target, used);
                 }
             }
@@ -211,7 +206,7 @@ fn mark_expr_columns(
     while let Some(node) = stack.pop() {
         match node {
             PlanExpression::Column(col_ref) => {
-                if let Some(resolved) = resolve_select_column(steps, select, col_ref)
+                if let Some(resolved) = columns::resolve_select_column(steps, select, col_ref)
                     && resolved.source == target
                 {
                     mark_column(used, resolved.column);
@@ -244,7 +239,7 @@ fn crossing_keys(
     cross_readers: &[StepNumber],
 ) -> Vec<CrossingKey> {
     if matches!(
-        calls(steps).get(usize::from(source)),
+        crate::expansion::service::calls(steps).get(usize::from(source)),
         Some(OperatorCall::Base(_))
     ) || matches!(emit(steps, rule), RuleEmit::Written(written) if written.step == source)
     {
@@ -252,10 +247,11 @@ fn crossing_keys(
     }
     let mut alternatives = BTreeSet::new();
     for &reader in cross_readers {
-        let Some(OperatorCall::Select(select)) = calls(steps).get(usize::from(reader)) else {
+        let Some(OperatorCall::Select(select)) = expansion::calls(steps).get(usize::from(reader))
+        else {
             return Vec::new();
         };
-        let terms = flattened_condition(&select.condition);
+        let terms = columns::flattened_condition(&select.condition);
         for (alias, src) in select.sources.iter().enumerate() {
             if src.step != source {
                 continue;
@@ -263,7 +259,7 @@ fn crossing_keys(
             let target = Count::from(alias);
             let found = terms
                 .iter()
-                .find_map(|term| symbol_literal_equality(steps, select, term, target));
+                .find_map(|term| columns::symbol_literal_equality(steps, select, term, target));
             match found {
                 Some(key) => {
                     let _inserted = alternatives.insert(OrderedKey {

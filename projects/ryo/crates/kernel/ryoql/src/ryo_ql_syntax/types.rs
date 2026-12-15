@@ -1,4 +1,5 @@
 //! Values crossing the syntax boundary.
+pub use super::schema::RyoQlQuery;
 pub use crate::program::types::{
     FragmentContract, FragmentContractInput, FragmentInput, FragmentProgram, FragmentReturn,
     ImportDeclaration, LetStep, ParameterDeclaration, ParsedQueryBundle, RelationSignature,
@@ -17,14 +18,18 @@ pub use crate::query_tokens::types::{
 pub use crate::query_tokens::types::{
     Attribution, Linking, QueryOrigin, QueryTraceSite, StepIdentified, StepName,
 };
-use std::{collections::BTreeMap, sync::Arc};
+
+use crate::query_tokens::types::SourceBytes;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 /// Named source bytes of a checked module.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct QueryModuleSource {
     /// Name used in query diagnostics.
     pub(crate) id: QuerySourceId,
     /// Complete unmodified UTF-8 source bytes.
-    pub(crate) text: crate::query_tokens::types::SourceBytes,
+    pub(crate) text: SourceBytes,
 }
 /// Deterministic 256-bit SHA-256 content digest computed once when a catalog is built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,7 +71,6 @@ pub struct CatalogSource<'a> {
     /// Source identifier.
     pub name: &'a QuerySourceId,
 }
-pub use super::schema::RyoQlQuery;
 
 /// What a parameter holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
