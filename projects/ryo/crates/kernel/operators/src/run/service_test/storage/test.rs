@@ -187,7 +187,7 @@ fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), cr
                 .count(),
             prepares
         );
-        assert_eq!(worker.as_ref().store.pooled_tables(), 1);
+        assert_eq!(worker.store.pooled_tables(), 1);
         drop(output);
         crate::run::service::ended(&mut worker);
     }
@@ -239,7 +239,7 @@ fn failed_native_projection_returns_its_partial_writer() -> Result<(), crate::Op
             crate::run::service::table(&worker, work.node),
             NodeTable::Absent
         ));
-        assert_eq!(worker.as_ref().store.pooled_tables(), 1);
+        assert_eq!(worker.store.pooled_tables(), 1);
         assert_eq!(
             trace
                 .iter()
@@ -403,8 +403,8 @@ fn nested_native_inputs_return_to_their_own_frames() -> Result<(), crate::Operat
         .position(|call| *call == PortCall::Read(*inner))
         .expect("inner read");
     assert!(outer_read < inner_read, "{calls:?}");
-    assert_eq!(worker.as_ref().temporaries.len(), 0);
-    assert_eq!(worker.as_ref().store.pooled_tables(), 1);
+    assert_eq!(worker.scratch.temporaries.len(), 0);
+    assert_eq!(worker.store.pooled_tables(), 1);
     Ok(())
 }
 
@@ -427,7 +427,7 @@ fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
 
     let mut worker = crate::FileBuffers::from(Store::<false>::default());
     {
-        let state = worker.as_mut();
+        let state = &mut worker.scratch;
         state.lines.resize(SOFT_CAP_LINES * 4, Count::from(0_usize));
         state.spelling.0.resize(SOFT_CAP_SPELLING_BYTES * 4, b'a');
         state
@@ -448,7 +448,7 @@ fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
         state.projected.len = 1_usize;
     }
     crate::run::service::ended(&mut worker);
-    let state = worker.as_ref();
+    let state = &worker.scratch;
     assert!(state.lines.capacity() <= SOFT_CAP_LINES);
     assert!(state.spelling.0.capacity() <= SOFT_CAP_SPELLING_BYTES);
     assert!(state.numbers.capacity() <= SOFT_CAP_NUMBERS);

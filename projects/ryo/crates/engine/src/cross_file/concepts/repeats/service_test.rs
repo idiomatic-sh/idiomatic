@@ -10,6 +10,7 @@ use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::service_test::fake_store::Store;
 use ryo_operators::{HostedNumber, InputNumber, PlanNodeId, RelationInput};
 use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_table::{
     table::{
         schema::Shape,
@@ -34,8 +35,8 @@ fn make_table(
         })
         .collect();
     let shape = Shape::from(cols);
-    let prep = ryo_operators::run::service::prepare(buffers, &shape);
-    let mut writer = ryo_operators::run::service::write(buffers, &prep, RowCount::from(rows));
+    let prep = buffers.as_mut().prepare(&shape);
+    let mut writer = buffers.as_mut().write(&prep, RowCount::from(rows));
     let mut row_buf = Vec::with_capacity(width);
     for row_idx in 0_usize..rows {
         row_buf.clear();

@@ -526,7 +526,7 @@ impl<
         match self.resolve_input(run, owner, ordinal, slot)? {
             ResolvedInput::Ready(reader) => Ok(reader),
             ResolvedInput::Fact(fact) => {
-                let reader = if run.buffers.as_ref().fills.contains(&fact.relation) {
+                let reader = if run.buffers.scratch.fills.contains(&fact.relation) {
                     read_filled_fact(run.buffers, run.inputs, fact, slot)?
                 } else {
                     let start = self
@@ -1188,11 +1188,11 @@ impl<
             store_recipe(run.buffers, id, bound, built)?
         };
         let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
-            run.buffers.as_mut().store.release(filtered);
+            run.buffers.store.release(filtered);
             return Err(OperatorFault::WrongOperation);
         };
         let result = {
-            let state = run.buffers.as_mut();
+            let state = &mut run.buffers.scratch;
             let slot_res = state
                 .prepared
                 .get(&id)
@@ -1207,12 +1207,12 @@ impl<
             match slot_res {
                 Ok(prepared) => {
                     let next_readers = keyed::open_restricted_readers(
-                        &state.store,
+                        &run.buffers.store,
                         handles,
                         term.source,
                         &filtered,
                     );
-                    let mut out = lazy_writer_from(&mut state.store, prepared, 0.into());
+                    let mut out = lazy_writer_from(&mut run.buffers.store, prepared, 0.into());
                     let mut scratch = crate::kernels::schema::SelectScratch {
                         seen: &mut state.projected,
                         answers: &mut state.answers,
@@ -1235,7 +1235,7 @@ impl<
                 Err(fault) => Err(fault),
             }
         };
-        run.buffers.as_mut().store.release(filtered);
+        run.buffers.store.release(filtered);
         result.map(Some)
     }
 
@@ -1274,12 +1274,12 @@ impl<
                 .enter(crate::kernels::constants::SELECT_BAND.into())
         });
         let result = {
-            let state = run.buffers.as_mut();
+            let state = &mut run.buffers.scratch;
             let &slot = state.prepared.get(&run.node).ok_or(OperatorFault::NotRun)?;
             let Some(prepared) = state.prepared_shapes.get(slot.0) else {
                 return Err(OperatorFault::NotRun);
             };
-            let mut out = lazy_writer_from(&mut state.store, prepared, 0.into());
+            let mut out = lazy_writer_from(&mut run.buffers.store, prepared, 0.into());
             let mut scratch = crate::kernels::schema::SelectScratch {
                 seen: &mut state.projected,
                 answers: &mut state.answers,
@@ -1355,7 +1355,7 @@ impl<
             keys,
             policy,
         )?;
-        let filtered_rows = run.buffers.as_ref().store.read(&filtered_left).rows();
+        let filtered_rows = run.buffers.store.read(&filtered_left).rows();
         if usize::from(filtered_rows) == 0 {
             crate::run::service::counted(run.buffers, target_id);
             probe.phase = Some(PairProbePhase::Unwind {
@@ -1390,7 +1390,7 @@ impl<
                 filtered_rows,
             )? == crate::kernels::concepts::keyed::schema::ProbeEligibility::Eligible)
                 .then(|| {
-                    let next_keys = run.buffers.as_ref().store.each_key(&filtered_left, left_on);
+                    let next_keys = run.buffers.store.each_key(&filtered_left, left_on);
                     (*right_id, right_on, next_keys)
                 })
         } else {
@@ -1465,9 +1465,9 @@ impl<
             keys,
             policy,
         )?;
-        let filtered_rows = run.buffers.as_ref().store.read(&filtered_source).rows();
+        let filtered_rows = run.buffers.store.read(&filtered_source).rows();
         if usize::from(filtered_rows) == 0 {
-            run.buffers.as_mut().store.release(filtered_source);
+            run.buffers.store.release(filtered_source);
             crate::run::service::counted(run.buffers, target_id);
             let empty = keyed::empty_table_of(run.buffers, target_id, &target_node.shape)?;
             probe.phase = Some(PairProbePhase::Unwind {
@@ -1490,11 +1490,7 @@ impl<
                 filtered_rows,
             )? == crate::kernels::concepts::keyed::schema::ProbeEligibility::Eligible
         {
-            let next_keys = run
-                .buffers
-                .as_ref()
-                .store
-                .each_key(&filtered_source, eq_cols.kept);
+            let next_keys = run.buffers.store.each_key(&filtered_source, eq_cols.kept);
             Some((*other_id, eq_cols.partner, next_keys))
         } else {
             None
@@ -1532,19 +1528,20 @@ impl<
         P: PlanInputs<Store>,
         R: Resources,
     {
-        let st = run.buffers.as_mut();
-        let slot = crate::run::concepts::writers::service::ensure_output_slot(
+        let st = &mut run.buffers.scratch;
+        let slot = crate::run::concepts::writers::service::ensure_shape(
+            &mut run.buffers.store,
             st,
-            frame.id,
+            crate::run::types::WriterSlot::Output(frame.id),
             &frame.node.shape,
         );
         let Some(prepared) = st.prepared_shapes.get(slot.0) else {
             return Err(OperatorFault::NotRun);
         };
-        let filtered_read = st.store.read(filtered_source);
+        let filtered_read = run.buffers.store.read(filtered_source);
         let readers =
             select_order::order_pair_readers(frame.other_source, filtered_read, other_read);
-        let mut out = lazy_writer_from(&mut st.store, prepared, 0.into());
+        let mut out = lazy_writer_from(&mut run.buffers.store, prepared, 0.into());
         let mut scratch = crate::kernels::schema::SelectScratch {
             seen: &mut st.projected,
             answers: &mut st.answers,
@@ -1570,7 +1567,7 @@ impl<
     {
         let next = if let Some(right_owned) = current {
             let out = {
-                let right_read = run.buffers.as_ref().store.read(&right_owned);
+                let right_read = run.buffers.store.read(&right_owned);
                 self.finish_restricted_anti_elided(
                     run.buffers,
                     id,
@@ -1580,7 +1577,7 @@ impl<
                     &right_read,
                 )
             };
-            run.buffers.as_mut().store.release(right_owned);
+            run.buffers.store.release(right_owned);
             out
         } else {
             let slot = OnceCell::new();
@@ -1596,7 +1593,7 @@ impl<
                 Err(fault) => Err(fault),
             }
         };
-        run.buffers.as_mut().store.release(filtered_left);
+        run.buffers.store.release(filtered_left);
         let table = next?;
         crate::run::service::counted(run.buffers, id);
         Ok(table)
@@ -1647,7 +1644,7 @@ impl<
                 reaches: [ryo_table::table::types::KeyReach::EveryPiece; 2],
             };
             if let Some(other_owned) = current.as_ref() {
-                let other_read = run.buffers.as_ref().store.read(other_owned);
+                let other_read = run.buffers.store.read(other_owned);
                 self.run_restricted_pair_table(run, frame, spec, &filtered_source, other_read)
             } else {
                 let slot = OnceCell::new();
@@ -1656,9 +1653,9 @@ impl<
             }
         });
         if let Some(other_owned) = current {
-            run.buffers.as_mut().store.release(other_owned);
+            run.buffers.store.release(other_owned);
         }
-        run.buffers.as_mut().store.release(filtered_source);
+        run.buffers.store.release(filtered_source);
         let table = result?;
         crate::run::service::counted(run.buffers, frame.id);
         Ok(table)
@@ -1790,17 +1787,18 @@ impl<
             self.run_restricted_pair_table(run, frame, spec, filtered_source, other_read)
                 .map(Some)
         } else {
-            let st = run.buffers.as_mut();
-            let slot = crate::run::concepts::writers::service::ensure_output_slot(
+            let st = &mut run.buffers.scratch;
+            let slot = crate::run::concepts::writers::service::ensure_shape(
+                &mut run.buffers.store,
                 st,
-                entry.entry_id,
+                crate::run::types::WriterSlot::Output(entry.entry_id),
                 &entry.entry_node.shape,
             );
             let Some(prepared) = st.prepared_shapes.get(slot.0) else {
                 return Err(OperatorFault::NotRun);
             };
-            let filtered_read = st.store.read(filtered_source);
-            let mut out = lazy_writer_from(&mut st.store, prepared, 0.into());
+            let filtered_read = run.buffers.store.read(filtered_source);
+            let mut out = lazy_writer_from(&mut run.buffers.store, prepared, 0.into());
             let mut scratch = crate::kernels::schema::SelectScratch {
                 seen: &mut st.projected,
                 answers: &mut st.answers,
@@ -1885,12 +1883,12 @@ impl<
                 }
             };
         let built_table = self.run_partition_entry_select(run, &entry, &filtered_source);
-        run.buffers.as_mut().store.release(filtered_source);
+        run.buffers.store.release(filtered_source);
         let installed = match built_table? {
             None => NodeTable::Empty,
             Some(table) => {
-                if usize::from(run.buffers.as_ref().store.read(&table).rows()) == 0 {
-                    run.buffers.as_mut().store.release(table);
+                if usize::from(run.buffers.store.read(&table).rows()) == 0 {
+                    run.buffers.store.release(table);
                     NodeTable::Empty
                 } else {
                     NodeTable::Materialized(TableHandle::Owned(table))
@@ -2063,7 +2061,7 @@ impl<
         else {
             return Ok(PairProbeOutcome::Fallback);
         };
-        let kept_rows = run.buffers.as_ref().store.read(kept_table).rows();
+        let kept_rows = run.buffers.store.read(kept_table).rows();
         if self.pair_probe_eligibility(
             run.program,
             run.buffers,
@@ -2075,11 +2073,7 @@ impl<
         {
             return Ok(PairProbeOutcome::Fallback);
         }
-        let keys = run
-            .buffers
-            .as_ref()
-            .store
-            .each_key(kept_table, eq_cols.kept);
+        let keys = run.buffers.store.each_key(kept_table, eq_cols.kept);
         let probe = state.pair_probe.insert(Box::new(PairProbeState {
             phase: Some(PairProbePhase::Descend {
                 target_id: *partner_id,
@@ -2184,9 +2178,9 @@ impl<
             }
             PairProbeOutcome::Restricted(restricted) => {
                 let table = partner_slot.get_or_init(|| restricted);
-                run.buffers.as_mut().temporaries.push(table.clone());
+                run.buffers.scratch.temporaries.push(table.clone());
                 Ok(PairPartner::Ready {
-                    reader: run.buffers.as_ref().store.read(table),
+                    reader: run.buffers.store.read(table),
                     bucket: None,
                 })
             }
@@ -2270,11 +2264,7 @@ impl<
                 run.frame_slots[0].get(),
                 run.frame_slots[1].get(),
             );
-            select_candidate_reaches(
-                &run.buffers.as_ref().store,
-                &select.candidates,
-                &source_tables,
-            )
+            select_candidate_reaches(&run.buffers.store, &select.candidates, &source_tables)
         } else {
             [ryo_table::table::types::KeyReach::EveryPiece; 2]
         };
@@ -2316,7 +2306,7 @@ impl<
                 .instruments()
                 .enter(crate::kernels::constants::ADJACENCY.into());
             let dest = select_kernel::index_seeded::<Store>(
-                &mut run.buffers.as_mut().graph,
+                &mut run.buffers.scratch.graph,
                 &target,
                 &edges,
             );
@@ -2356,7 +2346,7 @@ impl<
                 crate::run::types::RunPhase::AfterLastFile(_)
             ) {
                 select_candidate_reaches(
-                    &run.buffers.as_ref().store,
+                    &run.buffers.store,
                     &select.candidates,
                     &[slot.get(), None],
                 )
@@ -2685,15 +2675,15 @@ impl<
                 if let Some(id) = execute::missing_node(run, owner, 0.into())? {
                     return Ok(KernelProgress::NeedNode(id));
                 }
-                let mark = run.buffers.as_ref().temporaries.len().into();
+                let mark = run.buffers.scratch.temporaries.len().into();
                 let slot = OnceCell::new();
                 let rows = self.pull_ready(run, owner, 0.into(), &slot)?.rows();
-                let temporaries = run.buffers.as_ref().temporaries.len().into();
+                let temporaries = run.buffers.scratch.temporaries.len().into();
                 self.finish_base(slot, rows, mark, temporaries, |table| {
                     use operators::base::types::BaseTable;
                     match table {
                         BaseTable::Promote(result) => {
-                            drop(run.buffers.as_mut().temporaries.pop());
+                            drop(run.buffers.scratch.temporaries.pop());
                             crate::run::service::publish(run, result);
                         }
                         BaseTable::Lend(result) => {
@@ -2788,7 +2778,7 @@ impl<
             current: Some(owned),
         }) = state.anti_phase.take()
         {
-            run.buffers.as_mut().store.release(owned);
+            run.buffers.store.release(owned);
         }
         keyed::release_pending(run.buffers, std::mem::take(&mut state.anti_stack));
         if let Some(mut probe) = state.pair_probe.take() {
@@ -2796,7 +2786,7 @@ impl<
                 Some(PairProbePhase::Unwind {
                     current: Some(owned),
                 }) => {
-                    run.buffers.as_mut().store.release(owned);
+                    run.buffers.store.release(owned);
                 }
                 Some(PairProbePhase::RunSubgraph { subgraph_nodes, .. }) => {
                     crate::run::service::clear_temporary_subgraph(run.buffers, subgraph_nodes);

@@ -31,6 +31,7 @@ use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_table::{
     stored_read::interface::StoredReadServicePort as _,
     table::{
@@ -197,7 +198,7 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
             &mut buffers,
             &mut dict,
         );
-        let reader = ryo_operators::run::service::read(&mut buffers, &missing_res.table);
+        let reader = buffers.as_ref().read(&missing_res.table);
         match kind {
             EngineRelationKind::ReadFailure => {
                 assert_eq!(reader.rows(), RowCount::from(1_usize));
@@ -230,7 +231,7 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
             &mut buffers,
             &mut dict,
         );
-        let present_reader = ryo_operators::run::service::read(&mut buffers, &present_res.table);
+        let present_reader = buffers.as_ref().read(&present_res.table);
         match kind {
             EngineRelationKind::ReadFailure => {
                 assert_eq!(present_reader.rows(), RowCount::from(0_usize));
@@ -314,7 +315,7 @@ fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_file
             &mut dict,
         );
         assert!(res.partial.is_none());
-        let reader = ryo_operators::run::service::read(&mut buffers, &res.table);
+        let reader = buffers.as_ref().read(&res.table);
         assert_eq!(reader.rows(), RowCount::from(expected.len()));
         for (row_idx, &(exp_line, exp_start, exp_end, exp_text)) in expected.iter().enumerate() {
             let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
@@ -355,16 +356,15 @@ fn extent_validation_detects_all_four_provider_faults() {
             kind: CellKind::File,
         },
     ]);
-    let prepared = ryo_operators::run::service::prepare(&mut buffers, &shape);
-    let mut writer =
-        ryo_operators::run::service::write(&mut buffers, &prepared, RowCount::from(1_usize));
+    let prepared = buffers.as_mut().prepare(&shape);
+    let mut writer = buffers.as_mut().write(&prepared, RowCount::from(1_usize));
     writer.row(&[
         CellWord::from((2_u64 << 32_u32) | 1_u64),
         CellWord::from((10_u64 << 32_u32) | 5_u64),
         CellWord::from(9_u64),
     ]);
     let table = writer.finish();
-    let reader = ryo_operators::run::service::read(&mut buffers, &table);
+    let reader = buffers.as_ref().read(&table);
     let bounds = ExtentBounds {
         home: FileId::from(1_u32),
         elements: Count::from(4_usize),
@@ -404,15 +404,14 @@ fn extent_validation_detects_all_four_provider_faults() {
         Some(ProviderFault::FileNotVisited)
     );
 
-    let mut out_of_range =
-        ryo_operators::run::service::write(&mut buffers, &prepared, RowCount::from(1_usize));
+    let mut out_of_range = buffers.as_mut().write(&prepared, RowCount::from(1_usize));
     out_of_range.row(&[
         CellWord::from((1_u64 << 32_u32) | 0x0063_u64),
         CellWord::from(0_u64),
         CellWord::from(1_u64),
     ]);
     let oor_table = out_of_range.finish();
-    let oor_reader = ryo_operators::run::service::read(&mut buffers, &oor_table);
+    let oor_reader = buffers.as_ref().read(&oor_table);
     assert_eq!(
         check_column_extent(
             CellKind::Node,
@@ -462,7 +461,7 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
     )
     .fill_job_host_tables(&[good, bad], &suppliers, &mut buffers, &mut dict);
     let good_table = loaded.get(&good).expect("good host").as_ref().expect("ok");
-    let reader = ryo_operators::run::service::read(&mut buffers, good_table);
+    let reader = buffers.as_ref().read(good_table);
     assert_eq!(reader.rows(), RowCount::from(1_usize));
     let bad_err = loaded
         .get(&bad)

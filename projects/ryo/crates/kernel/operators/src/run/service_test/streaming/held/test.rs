@@ -141,7 +141,7 @@ fn restricted_right_tables_are_recycled_on_success_and_refusal() -> Result<(), c
                 assert_eq!(out.rows_as_words(), [[4, 21]]);
                 Some(std::sync::Arc::as_ptr(out.as_ref()).addr())
             };
-            assert_private_tables_recycled(&calls, &lent, public, &worker.as_ref().store);
+            assert_private_tables_recycled(&calls, &lent, public, &worker.store);
             if warm {
                 assert!(
                     !calls.contains(&PortCall::Prepare),
@@ -278,7 +278,7 @@ fn nested_restricted_union_aligns_columns_and_returns_both_private_results()
         &calls,
         &lent,
         Some(std::sync::Arc::as_ptr(out.as_ref()).addr()),
-        &worker.as_ref().store,
+        &worker.store,
     );
     Ok(())
 }

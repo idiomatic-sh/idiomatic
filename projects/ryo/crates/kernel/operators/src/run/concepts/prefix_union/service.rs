@@ -289,7 +289,7 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
         for branch in ctx.branches {
             let b_mid = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
             let initial = {
-                let scratch = buffers.as_ref().prefix_ref()?;
+                let scratch = buffers.scratch.prefix_ref()?;
                 let &entry = scratch.states.get(b_mid)?;
                 if entry.epoch != scratch.file_epoch
                     || scratch.evaluated_fingerprint != prefix.fingerprint
@@ -363,7 +363,7 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
     {
         let count = usize::from(rows_emitted);
         if count == 0 {
-            buffers.as_mut().store.release(raw_table);
+            buffers.store.release(raw_table);
             return Ok(NodeTable::Empty);
         }
         if skip_dedup == Presence::Present || count == 1 {
@@ -423,8 +423,7 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
                         .collect();
                 let mut rows_emitted = 0_usize;
                 let mut kind_scratch: Vec<Position> = Vec::new();
-                let hit_positions =
-                    std::mem::take(&mut buffers.as_mut().prefix_mut().hit_positions);
+                let hit_positions = std::mem::take(&mut buffers.scratch.prefix_mut().hit_positions);
                 let written = (|| -> Result<(), OperatorFault> {
                     for (branch, &state) in ctx.branches.iter().zip(&resolved.states) {
                         let b_mid = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
@@ -470,7 +469,7 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
                     }
                     Ok(())
                 })();
-                buffers.as_mut().prefix_mut().hit_positions = hit_positions;
+                buffers.scratch.prefix_mut().hit_positions = hit_positions;
                 for mut field in fields {
                     if written.is_err() {
                         field.clear();
@@ -479,7 +478,7 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
                 }
                 let raw_table = out.finish();
                 if let Err(fault) = written {
-                    buffers.as_mut().store.release(raw_table);
+                    buffers.store.release(raw_table);
                     return Err(fault);
                 }
                 self.finish_union_table(

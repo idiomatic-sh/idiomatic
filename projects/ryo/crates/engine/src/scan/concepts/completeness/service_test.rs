@@ -19,6 +19,7 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_table::{
     stored_read::interface::StoredReadServicePort as _,
     table::{
@@ -157,12 +158,10 @@ impl Run<TestStore> for RecordingRunner {
         _resources: &mut impl Resources,
     ) -> Result<(), OperatorFault> {
         let shape = ryo_operators::prepare::service::shape(program, node);
-        let prepared = ryo_operators::run::service::prepare(buffers, shape);
-        let mut writer = ryo_operators::run::service::write(
-            buffers,
-            &prepared,
-            RowCount::from(self.run_rows.len()),
-        );
+        let prepared = buffers.as_mut().prepare(shape);
+        let mut writer = buffers
+            .as_mut()
+            .write(&prepared, RowCount::from(self.run_rows.len()));
         for &(file, val) in &self.run_rows {
             writer.row(&[CellWord::from(file), CellWord::from(val)]);
         }
@@ -184,9 +183,8 @@ impl Run<TestStore> for RecordingRunner {
             .expect("lock")
             .extend(excluded_files.iter().copied().map(u64::from));
         let shape = ryo_operators::prepare::service::shape(program, node);
-        let prepared = ryo_operators::run::service::prepare(buffers, shape);
-        let writer =
-            ryo_operators::run::service::write(buffers, &prepared, RowCount::from(0_usize));
+        let prepared = buffers.as_mut().prepare(shape);
+        let writer = buffers.as_mut().write(&prepared, RowCount::from(0_usize));
         ryo_operators::run::service::seed(buffers, node, writer.finish());
         Ok(())
     }
@@ -311,7 +309,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
         )
         .expect("file-phase restrict");
     if let NodeTable::Materialized(table) = ryo_operators::run::service::table(&buffers, anti) {
-        let reader = ryo_operators::run::service::read(&mut buffers, &table);
+        let reader = buffers.as_ref().read(&table);
         assert_eq!(reader.rows(), RowCount::from(0_usize));
     } else {
         panic!("expected materialized empty table");
@@ -335,7 +333,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
         )
         .expect("cross-file restrict");
     if let NodeTable::Materialized(table) = ryo_operators::run::service::table(&buffers, anti) {
-        let reader = ryo_operators::run::service::read(&mut buffers, &table);
+        let reader = buffers.as_ref().read(&table);
         assert_eq!(reader.rows(), RowCount::from(1_usize));
         assert_eq!(
             u64::from(reader.cell(RowNumber::from(0_u32), ColumnNumber::from(0_u32))),

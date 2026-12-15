@@ -117,7 +117,7 @@ where
     S: Tables,
 {
     let columns = Shape::as_ref(shape);
-    let reader = ryo_operators::run::service::read(buffers, table);
+    let reader = buffers.as_ref().read(table);
     let row_count = usize::from(reader.rows());
     let loc_cols: Vec<LocationColumnSpec> = columns
         .iter()

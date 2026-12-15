@@ -12,22 +12,14 @@ use crate::run::types::{
 };
 use crate::steps::types::PlanNodeId;
 use ryo_table::{
-    pack_tables::interface::PackTablesServicePort as PackTables,
-    stored_read::interface::StoredReadServicePort as StoredRead,
-    table::{
-        errors::TableError,
-        schema::Shape,
-        types::{CellWord, PackedColumn, PopulationEquality, RowCount, WordMap},
-    },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
+    stored_read::interface::StoredReadServicePort as _, table::types::WordMap,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
 
 impl<S: Tables> From<S> for FileBuffers<S> {
     /// Own the store opened on this worker's thread and start with an empty frame and memo.
     fn from(store: S) -> Self {
-        Self::from(super::types::WorkerStorage {
-            store,
+        Self { store, scratch: super::types::WorkerStorage {
             frame: Vec::new(),
             frame_dirty: Vec::new(),
             coloring: FrameColoring::Identity,
@@ -60,7 +52,7 @@ impl<S: Tables> From<S> for FileBuffers<S> {
                 nodes_made: 0.into(),
                 step_runs: 0.into(),
             },
-        })
+        }}
     }
 }
 
@@ -70,8 +62,8 @@ where
     S: Tables,
 {
     RunCounts {
-        nodes_made: buffers.as_ref().counts.nodes_made,
-        step_runs: buffers.as_ref().counts.step_runs,
+        nodes_made: buffers.scratch.counts.nodes_made,
+        step_runs: buffers.scratch.counts.step_runs,
     }
 }
 /// Retrieve the current result with a borrowed view; distinguish zero rows from an unrequested node.
@@ -83,7 +75,7 @@ where
         NodeTable::Absent => NodeRows::Absent,
         NodeTable::Empty => NodeRows::Empty,
         NodeTable::Materialized(value) => {
-            NodeRows::Materialized(buffers.as_ref().store.read(value.as_ref()))
+            NodeRows::Materialized(buffers.store.read(value.as_ref()))
         }
     }
 }
@@ -103,10 +95,10 @@ pub fn seed<S>(buffers: &mut FileBuffers<S>, node: PlanNodeId, value: S::Table)
 where
     S: Tables,
 {
-    let state = buffers.as_mut();
+    let state = &mut buffers.scratch;
     clear_known(&mut state.known, &mut state.known_epoch);
     let _replaced = replace_constant(
-        &mut state.store,
+        &mut buffers.store,
         &mut state.constants,
         node,
         NodeTable::Materialized(TableHandle::Owned(value)),
@@ -118,7 +110,7 @@ pub fn set_coloring<S>(buffers: &mut FileBuffers<S>, coloring: FrameColoring)
 where
     S: Tables,
 {
-    let state = buffers.as_mut();
+    let state = &mut buffers.scratch;
     let unchanged = match (&state.coloring, &coloring) {
         (FrameColoring::Identity, FrameColoring::Identity) => true,
         (FrameColoring::Colored(current), FrameColoring::Colored(next)) => {
@@ -131,7 +123,7 @@ where
     if unchanged {
         return;
     }
-    clear_dirty(&mut state.store, &mut state.frame, &mut state.frame_dirty);
+    clear_dirty(&mut buffers.store, &mut state.frame, &mut state.frame_dirty);
     #[cfg(debug_assertions)]
     state.released_nodes.clear();
     clear_known(&mut state.known, &mut state.known_epoch);
@@ -167,8 +159,8 @@ where
         SOFT_CAP_SPELLING_BYTES, SOFT_CAP_TEMPORARIES,
     };
 
-    let state = buffers.as_mut();
-    clear_dirty(&mut state.store, &mut state.frame, &mut state.frame_dirty);
+    let state = &mut buffers.scratch;
+    clear_dirty(&mut buffers.store, &mut state.frame, &mut state.frame_dirty);
     #[cfg(debug_assertions)]
     state.released_nodes.clear();
     state.fills.clear();
@@ -217,8 +209,8 @@ pub fn clear_file_memo<S>(buffers: &mut FileBuffers<S>)
 where
     S: Tables,
 {
-    let state = buffers.as_mut();
-    clear_dirty(&mut state.store, &mut state.frame, &mut state.frame_dirty);
+    let state = &mut buffers.scratch;
+    clear_dirty(&mut buffers.store, &mut state.frame, &mut state.frame_dirty);
     #[cfg(debug_assertions)]
     state.released_nodes.clear();
     state.fills.clear();
@@ -235,8 +227,8 @@ pub fn request_ended<S>(buffers: &mut FileBuffers<S>)
 where
     S: Tables,
 {
-    let state = buffers.as_mut();
-    clear_constants(&mut state.store, &mut state.constants);
+    let state = &mut buffers.scratch;
+    clear_constants(&mut buffers.store, &mut state.constants);
     state.protected.clear();
     state.prepared.clear();
     state.steps.clear();
@@ -250,7 +242,7 @@ pub fn protect<S>(buffers: &mut FileBuffers<S>, nodes: &[PlanNodeId])
 where
     S: Tables,
 {
-    let state = buffers.as_mut();
+    let state = &mut buffers.scratch;
     for &node in nodes {
         let old_slot = frame_slot_of(&state.coloring, &state.protected, node);
         if !state.protected.insert(node) {
@@ -266,7 +258,7 @@ where
                 entry.owner = PlanNodeId::from(u32::MAX);
                 let moved = std::mem::replace(&mut entry.value, NodeTable::Absent);
                 let _replaced = replace_frame(
-                    &mut state.store,
+                    &mut buffers.store,
                     &mut state.frame,
                     &mut state.frame_dirty,
                     new_slot,
@@ -283,7 +275,7 @@ pub fn release_frame_nodes<S>(buffers: &mut FileBuffers<S>, nodes: &[PlanNodeId]
 where
     S: Tables,
 {
-    let state = buffers.as_mut();
+    let state = &mut buffers.scratch;
     for &node in nodes {
         if state.protected.contains(&node) {
             continue;
@@ -297,7 +289,7 @@ where
             if let NodeTable::Materialized(TableHandle::Owned(table)) =
                 std::mem::replace(&mut entry.value, NodeTable::Absent)
             {
-                state.store.release(table);
+                buffers.store.release(table);
             }
         }
         #[cfg(debug_assertions)]
@@ -312,7 +304,7 @@ pub(crate) fn clear_temporary_subgraph<S>(buffers: &mut FileBuffers<S>, nodes: &
 where
     S: Tables,
 {
-    let state = buffers.as_mut();
+    let state = &mut buffers.scratch;
     for &node in nodes {
         let slot_idx = usize::try_from(frame_slot_of(&state.coloring, &state.protected, node).0)
             .unwrap_or(usize::MAX);
@@ -323,7 +315,7 @@ where
             if let NodeTable::Materialized(TableHandle::Owned(table)) =
                 std::mem::replace(&mut entry.value, NodeTable::Absent)
             {
-                state.store.release(table);
+                buffers.store.release(table);
             }
         }
         if let Some(known) = state
@@ -342,7 +334,7 @@ pub fn with_restricted_frame<S, R>(
 where
     S: Tables,
 {
-    let state = buffers.as_mut();
+    let state = &mut buffers.scratch;
     let original = std::mem::take(&mut state.frame);
     let original_dirty = std::mem::take(&mut state.frame_dirty);
     #[cfg(debug_assertions)]
@@ -353,12 +345,12 @@ where
     let prefix = state.prefix_mut();
     prefix.suspended_depth.0 = prefix.suspended_depth.0.saturating_add(1);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| visit(buffers)));
-    let restored = buffers.as_mut();
+    let restored = &mut buffers.scratch;
     if let Some(restored_prefix) = restored.prefix.as_deref_mut() {
         restored_prefix.suspended_depth.0 = restored_prefix.suspended_depth.0.saturating_sub(1);
     }
     clear_dirty(
-        &mut restored.store,
+        &mut buffers.store,
         &mut restored.frame,
         &mut restored.frame_dirty,
     );
@@ -375,65 +367,6 @@ where
         Err(panic) => std::panic::resume_unwind(panic),
     }
 }
-/// Prepare a worker-local store representation of the shared shape.
-pub fn prepare<S>(buffers: &mut FileBuffers<S>, shape: &Shape) -> S::Prepared
-where
-    S: Tables,
-{
-    buffers.as_mut().store.prepare(shape)
-}
-/// Open the ordinary reusable output writer.
-pub fn write<S>(buffers: &mut FileBuffers<S>, shape: &S::Prepared, room: RowCount) -> S::Writer
-where
-    S: Tables,
-{
-    buffers.as_mut().store.write(shape, room)
-}
-/// Open a writer for copied source columns followed by computed columns.
-pub fn write_prefix<S>(
-    buffers: &mut FileBuffers<S>,
-    shape: &S::Prepared,
-    source: &impl StoredRead,
-) -> S::Writer
-where
-    S: Tables,
-{
-    buffers
-        .as_mut()
-        .store
-        .write_prefix(shape, source.width(), source.rows())
-}
-/// Open the store's raw provider fill.
-pub fn write_filled<S>(buffers: &mut FileBuffers<S>, shape: &S::Prepared) -> S::Filler
-where
-    S: Tables,
-{
-    buffers.as_mut().store.write_filled(shape)
-}
-/// Validate fill widths and lengths before exposing its words.
-///
-/// # Errors
-/// Returns the store error if filled columns do not agree with their prepared schema.
-pub fn filled<S>(
-    _buffers: &mut FileBuffers<S>,
-    filler: S::Filler,
-) -> Result<S::Validated, TableError>
-where
-    S: Tables,
-{
-    ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler)
-}
-/// Borrow untranslated sequential columns from a validated fill.
-pub fn raw<'t, Store>(
-    buffers: &FileBuffers<Store>,
-    slot: &'t Store::Validated,
-) -> impl TableColumns + Copy + 't + use<'t, Store>
-where
-    Store: 't,
-    Store: Tables,
-{
-    buffers.as_ref().store.raw(slot)
-}
 /// Install the worker's word map only on the first whole bind.
 pub fn bind_words<S>(
     buffers: &mut FileBuffers<S>,
@@ -442,97 +375,13 @@ pub fn bind_words<S>(
 ) where
     S: Tables,
 {
-    if buffers.as_ref().store.words_bound(slot) == ryo_table::table::types::WordBinding::Unbound {
-        buffers.as_mut().store.bind_words(slot, make());
+    if buffers.store.words_bound(slot) == ryo_table::table::types::WordBinding::Unbound {
+        buffers.store.bind_words(slot, make());
     }
 }
-/// Return the translated table handle.
-pub fn bound<S>(buffers: &FileBuffers<S>, slot: &S::Validated) -> S::Table
-where
-    S: Tables,
-{
-    buffers.as_ref().store.bound(slot)
-}
-/// Lend a full reader independently of the lifetime of the worker borrow.
-pub fn read<'t, S>(buffers: &mut FileBuffers<S>, value: &'t S::Table) -> S::Reader<'t>
-where
-    S: 't,
-    S: Tables,
-{
-    buffers.as_ref().store.read(value)
-}
-/// Open a writer for packed rule answers.
-pub fn write_answers<S>(
-    buffers: &mut FileBuffers<S>,
-    shape: &S::Prepared,
-    room: RowCount,
-) -> S::AnswerWriter
-where
-    S: Tables,
-{
-    buffers.as_mut().store.write_answers(shape, room)
-}
-/// Compose ordered pieces of a population, preserving structural refusals.
-///
-/// # Errors
-/// Returns the store error if a packed column cannot populate the requested shape.
-pub fn population<S>(
-    buffers: &mut FileBuffers<S>,
-    shape: &S::Prepared,
-    packed: &[&S::Packed],
-) -> Result<S::Table, TableError>
-where
-    S: Tables,
-{
-    buffers.as_mut().store.population(shape, packed)
-}
-/// Compare actual rows through the store's equality contract.
-pub fn same_rows<S>(
-    buffers: &FileBuffers<S>,
-    left: &S::Table,
-    right: &S::Table,
-) -> PopulationEquality
-where
-    S: Tables,
-{
-    buffers.as_ref().store.same_rows(left, right)
-}
-/// Release a table to the worker.
-pub fn release<S>(buffers: &mut FileBuffers<S>, value: S::Table)
-where
-    S: Tables,
-{
-    buffers.as_mut().store.release(value);
-}
-
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::run::types::SlotReplacement;
 use instrumentation::Instruments;
-
-impl<S: Tables> PackTables for FileBuffers<S> {
-    type Table = S::Table;
-    type Packed = S::Packed;
-    fn packed<'a>(&self, packed: &'a Self::Packed) -> impl StoredRead + 'a + use<'a, S>
-    where
-        Self: 'a,
-    {
-        self.as_ref().store.packed(packed)
-    }
-    fn columns<'t>(&self, table: &'t S::Table) -> impl TableColumns + Copy + 't + use<'t, S>
-    where
-        Self: 't,
-    {
-        self.as_ref().store.columns(table)
-    }
-    fn pack(
-        &mut self,
-        table: &S::Table,
-        origin: CellWord,
-        columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
-    ) -> Result<S::Packed, TableError> {
-        self.as_mut().store.pack(table, origin, columns)
-    }
-}
 
 /// Demand-driven evaluator; immutable collaborators are installed once.
 #[derive(Clone, Debug)]
@@ -644,10 +493,10 @@ impl<Owner: OperationInstruments> crate::run::concepts::evaluate::interface::Out
         let point = concat!(module_path!(), stringify!(::install)).into();
         let start = kit.enter(point);
 
-        let state = buffers.as_mut();
+        let state = &mut buffers.scratch;
         let overwritten = match scope {
             StepScope::CrossFile => {
-                replace_constant(&mut state.store, &mut state.constants, node, value)
+                replace_constant(&mut buffers.store, &mut state.constants, node, value)
             }
             StepScope::PerFile => {
                 #[cfg(debug_assertions)]
@@ -659,7 +508,7 @@ impl<Owner: OperationInstruments> crate::run::concepts::evaluate::interface::Out
                 }
                 let slot = frame_slot_of(&state.coloring, &state.protected, node);
                 replace_frame(
-                    &mut state.store,
+                    &mut buffers.store,
                     &mut state.frame,
                     &mut state.frame_dirty,
                     slot,
@@ -767,7 +616,7 @@ where
     S: Tables,
 {
     use super::types::Materialization::{Counted, Unseen};
-    let state = buffers.as_mut();
+    let state = &mut buffers.scratch;
     let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
     let first_run = if let Some(made) = state.made.get_mut(ordinal) {
         std::mem::replace(made, Counted) == Unseen
@@ -789,8 +638,8 @@ pub(crate) fn publish<D, S, P, R>(
 ) where
     S: Tables,
 {
-    if usize::from(run.buffers.as_ref().store.read(&value).rows()) == 0 {
-        run.buffers.as_mut().store.release(value);
+    if usize::from(run.buffers.store.read(&value).rows()) == 0 {
+        run.buffers.store.release(value);
         run.output = NodeTable::Empty;
     } else {
         run.output = NodeTable::Materialized(TableHandle::Owned(value));

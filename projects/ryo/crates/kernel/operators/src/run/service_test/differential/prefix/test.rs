@@ -1394,7 +1394,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     assert!(matches!(rows(&buffers, second_node), NodeRows::Absent));
     assert!(
         buffers
-            .as_ref()
+            .scratch
             .prefix_ref()
             .expect("prefix")
             .hit_positions
@@ -1417,13 +1417,13 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     };
     with_restricted_frame(&mut buffers, |buf| {
         assert_eq!(
-            buf.as_ref().prefix_ref().expect("prefix").suspended_depth.0,
+            buf.scratch.prefix_ref().expect("prefix").suspended_depth.0,
             1
         );
     });
     assert_eq!(
         buffers
-            .as_ref()
+            .scratch
             .prefix_ref()
             .expect("prefix")
             .suspended_depth
@@ -1449,7 +1449,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     assert_eq!(tbl_second.rows_as_words().len(), 1_usize);
 
     ended(&mut buffers);
-    let after = buffers.as_ref().prefix_ref().expect("prefix");
+    let after = buffers.scratch.prefix_ref().expect("prefix");
     assert!(after.hit_positions.capacity() <= SOFT_CAP_PREFIX_HITS);
 }
 

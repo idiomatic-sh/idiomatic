@@ -115,7 +115,7 @@ fn graph_specific_shared_recipes() {
                     panic!("missing projection")
                 };
                 assert_eq!(result.rows_as_words(), [vec![expected]]);
-                assert!(work.worker.as_ref().steps.is_empty());
+                assert!(work.worker.scratch.steps.is_empty());
                 crate::run::service::ended(&mut work.worker);
             }
         }

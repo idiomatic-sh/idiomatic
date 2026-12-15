@@ -370,3 +370,68 @@ fn ending_the_file_releases_its_node_and_keeps_the_returned_table_readable() {
     ));
     assert_eq!(output.rows_as_words(), [[0, 0], [0, 1], [1, 2]]);
 }
+
+/// A failed restricted run must return only its own output and restore the borrowed normal frame.
+#[test]
+fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_temporary()
+-> Result<(), OperatorFault> {
+    use crate::run::service::{table, with_restricted_frame};
+    use std::sync::Arc;
+    let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
+    let NodeTable::Materialized(loan) = test_worker::execute(&mut work)? else {
+        panic!("expected projected rows");
+    };
+    let mut temporary = None;
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        with_restricted_frame(&mut work.worker, |buffers| {
+            work.driver
+                .run(
+                    &work.plan,
+                    work.node,
+                    buffers,
+                    &mut work.input,
+                    &mut work.context,
+                )
+                .unwrap();
+            let NodeTable::Materialized(owned) = table(buffers, work.node) else {
+                panic!("expected temporary projected rows");
+            };
+            assert!(!Arc::ptr_eq(loan.as_ref(), owned.as_ref()));
+            temporary = Some(Arc::as_ptr(owned.as_ref()).addr());
+            panic!("restricted consumer failed");
+        });
+    }))
+    .unwrap_err();
+    assert_eq!(
+        failure.downcast_ref::<&str>(),
+        Some(&"restricted consumer failed")
+    );
+    let NodeTable::Materialized(restored) = table(&work.worker, work.node) else {
+        panic!("expected the prior frame after unwinding");
+    };
+    assert!(Arc::ptr_eq(loan.as_ref(), restored.as_ref()));
+    assert_eq!(restored.rows_as_words(), [[0, 0], [0, 1], [1, 2]]);
+    let recycled = temporary.unwrap();
+    assert!(
+        work.worker
+            .as_ref()
+            .pooled_addresses()
+            .any(|addr| addr == recycled)
+    );
+    let next = with_restricted_frame(&mut work.worker, |buffers| {
+        work.driver.run(
+            &work.plan,
+            work.node,
+            buffers,
+            &mut work.input,
+            &mut work.context,
+        )?;
+        Ok::<_, OperatorFault>(table(buffers, work.node))
+    })?;
+    let NodeTable::Materialized(next) = next else {
+        panic!("expected a second temporary");
+    };
+    assert_eq!(Arc::as_ptr(next.as_ref()).addr(), recycled);
+    assert_eq!(next.rows_as_words(), loan.rows_as_words());
+    Ok(())
+}

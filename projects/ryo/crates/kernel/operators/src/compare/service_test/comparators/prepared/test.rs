@@ -22,7 +22,7 @@ const PREPARED: &str =
 fn joined_filter_keeps_its_owner_pattern_before_workers_start() {
     let mut work = prepared_select(&["αα", "ordinary"], "α+", Function::Matches, true);
     assert!(work.plan.as_ref().nodes[0].binding.is_some());
-    assert!(work.worker.as_ref().steps.is_empty());
+    assert!(work.worker.scratch.steps.is_empty());
     let id = u64::from(u32::from(work.context.intern_word("αα".as_bytes().into())));
     let rows = kept(&mut work);
     crate::cases::check(
@@ -66,7 +66,7 @@ fn replacement_owns_the_compiled_pattern_before_workers_start() {
         panic!("expected replacement pattern")
     };
     assert!(pattern.is_match("αα".as_bytes()));
-    assert!(work.worker.as_ref().steps.is_empty());
+    assert!(work.worker.scratch.steps.is_empty());
     let literal_replacement =
         u64::from(u32::from(work.context.intern_word(b"$1".as_slice().into())));
     let rows = kept(&mut work);
@@ -90,7 +90,7 @@ fn bad_shared_pattern_is_reported_only_by_workers_that_reach_it() {
         .binding
         .clone()
         .expect("prepared once");
-    assert!(work.worker.as_ref().steps.is_empty());
+    assert!(work.worker.scratch.steps.is_empty());
     for _file in 0_u8..2 {
         let error = test_worker::execute(&mut work).expect_err("invalid reached regex");
         let crate::OperatorFault::InvalidPattern(detail) = error else {
@@ -291,7 +291,7 @@ fn concurrent_literal_users_initialize_one_slot() {
                 };
                 let id = u64::from(u32::from(work.context.intern_word("αα".as_bytes().into())));
                 assert_eq!(data.rows_as_words(), vec![vec![id]]);
-                Arc::clone(work.worker.as_ref().steps[0].as_ref().unwrap())
+                Arc::clone(work.worker.scratch.steps[0].as_ref().unwrap())
             })
         })
         .take(4)
@@ -391,7 +391,7 @@ fn axis_reads_the_domain_filtered_by_its_prepared_regex() {
         work.plan.as_ref().nodes[0].binding.is_some(),
         "upstream regex bound by the owner"
     );
-    assert!(work.worker.as_ref().steps.is_empty());
+    assert!(work.worker.scratch.steps.is_empty());
     let rows = kept(&mut work);
     crate::cases::check(
         PREPARED,

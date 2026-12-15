@@ -193,7 +193,7 @@ where
         }
         _ => None,
     };
-    if relation.is_some_and(|id| !buffers.as_ref().fills.contains(&id)) {
+    if relation.is_some_and(|id| !buffers.scratch.fills.contains(&id)) {
         UnfilledRelation::Unfilled
     } else {
         UnfilledRelation::Other

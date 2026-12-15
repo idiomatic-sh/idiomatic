@@ -32,6 +32,7 @@ use crate::run::concepts::evaluate::interface::OutputInstallation as _;
 use crate::test_streams::all_selected;
 use crate::{NodeRows, NodeTable, OperatorCall, PlanInput, ProjectArguments};
 use instrumentation::Off;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_table::{
     stored_read::interface::StoredReadServicePort as _,
     table::{
@@ -311,12 +312,25 @@ fn packed_reader_exposes_the_packers_rewritten_cells() {
     let original = TestTable::from_rows(&shape, &[&[2], &[5]]);
     let packed = work
         .worker
+        .store
         .pack(&original, 0.into(), [PackedColumn::Constant(23.into())])
         .expect("one column");
-    let reader = work.worker.packed(&packed);
+    let reader = work.worker.store.packed(&packed);
     assert_eq!(reader.rows(), 2.into());
     assert_eq!(reader.cell(1.into(), 0.into()), 23.into());
     assert_eq!(original.cell(1.into(), 0.into()), 5.into());
+}
+
+fn worker_shape(fields: &[(&str, CellKind)]) -> Shape {
+    Shape::from(
+        fields
+            .iter()
+            .map(|&(name, kind)| ShapeColumn {
+                name: name.to_owned().into(),
+                kind,
+            })
+            .collect::<Vec<_>>(),
+    )
 }
 
 #[test]
@@ -331,30 +345,22 @@ fn worker_storage_retains_column_order_and_bind_identity() {
         table_fill::interface::TableFillServicePort as TableFill,
         table_write::interface::TableWriteServicePort as TableWrite,
     };
-    let shape = |fields: &[(&str, CellKind)]| {
-        Shape::from(
-            fields
-                .iter()
-                .map(|&(name, kind)| ShapeColumn {
-                    name: name.to_owned().into(),
-                    kind,
-                })
-                .collect::<Vec<_>>(),
-        )
-    };
     let mut work = projections(&[]);
     let buffers = &mut work.worker;
-    let one = worker::prepare(buffers, &shape(&[("name", CellKind::Symbol)]));
-    let mut bad = worker::write_filled(buffers, &one);
+    let one = buffers
+        .store
+        .prepare(&worker_shape(&[("name", CellKind::Symbol)]));
+    let mut bad = buffers.store.write_filled(&one);
     assert_eq!(bad.take().len(), 0);
     assert!(matches!(
-        worker::filled(buffers, bad),
+        ryo_table::fill_writer::interface::FillWriterServicePort::filled(bad),
         Err(ryo_table::table::errors::TableError::WrongColumnCount { .. })
     ));
-    let mut filled = worker::write_filled(buffers, &one);
+    let mut filled = buffers.store.write_filled(&one);
     TableFill::column(&mut filled, vec![1.into(), 0.into()]);
-    let slot = worker::filled(buffers, filled).expect("one complete column");
-    let raw = worker::raw(buffers, &slot);
+    let slot = ryo_table::fill_writer::interface::FillWriterServicePort::filled(filled)
+        .expect("one complete column");
+    let raw = buffers.store.raw(&slot);
     assert_eq!(raw.cell(0.into(), 0.into()), 1.into());
     let tables = ryo_table::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
     worker::bind_words(buffers, &slot, || {
@@ -366,48 +372,54 @@ fn worker_storage_retains_column_order_and_bind_identity() {
     worker::bind_words(buffers, &slot, || {
         panic!("the same slot is bound only once")
     });
-    let mapped = worker::bound(buffers, &slot);
+    let mapped = buffers.store.bound(&slot);
     assert_eq!(raw.cell(0.into(), 0.into()), 1.into());
     assert_eq!(
-        worker::read(buffers, &mapped).cell(0.into(), 0.into()),
+        buffers.store.read(&mapped).cell(0.into(), 0.into()),
         31.into()
     );
     assert_eq!(mapped.rows_as_words(), [vec![31], vec![47]]);
-    let mut normal = worker::write(buffers, &one, 1.into());
+    let mut normal = buffers.store.write(&one, 1.into());
     normal.row(&[73.into()]);
     let suffix = TableWrite::finish(normal);
-    let combined = worker::population(buffers, &one, &[&mapped, &suffix]).expect("same schema");
+    let combined = buffers
+        .store
+        .population(&one, &[&mapped, &suffix])
+        .expect("same schema");
     assert_eq!(combined.rows_as_words(), [vec![31], vec![47], vec![73]]);
     assert_eq!(
-        worker::same_rows(buffers, &combined, &mapped),
+        buffers.store.same_rows(&combined, &mapped),
         PopulationEquality::Different
     );
     assert_eq!(
-        worker::same_rows(buffers, &mapped, &mapped),
+        buffers.store.same_rows(&mapped, &mapped),
         PopulationEquality::Same
     );
-    let two = worker::prepare(
-        buffers,
-        &shape(&[("name", CellKind::Symbol), ("rank", CellKind::Number)]),
-    );
-    let reader = worker::read(buffers, &mapped);
-    let opened = TableWrite::finish(worker::write_prefix(buffers, &two, &reader));
+    let two = buffers.store.prepare(&worker_shape(&[
+        ("name", CellKind::Symbol),
+        ("rank", CellKind::Number),
+    ]));
+    let reader = buffers.store.read(&mapped);
+    let opened = TableWrite::finish(buffers.store.write_prefix(
+        &two,
+        reader.width(),
+        reader.rows(),
+    ));
     assert_eq!(opened.rows_as_words(), Vec::<Vec<u64>>::new());
-    let mut prefix = worker::write_prefix(buffers, &two, &reader);
+    let mut prefix = buffers
+        .store
+        .write_prefix(&two, reader.width(), reader.rows());
     crate::operator_catalog::concepts::columns::interface::RowWrite::append(&mut prefix, &reader);
     TableWrite::column(&mut prefix, vec![11.into(), 13.into()]);
     let extended = TableWrite::finish(prefix);
     assert_eq!(extended.rows_as_words(), [vec![31, 11], vec![47, 13]]);
-    let _mismatch = worker::population(buffers, &one, &[&extended]).unwrap_err();
-    let three = worker::prepare(
-        buffers,
-        &shape(&[
-            ("rule", CellKind::Number),
-            ("line", CellKind::Number),
-            ("column", CellKind::Number),
-        ]),
-    );
-    let mut answers = worker::write_answers(buffers, &three, 1.into());
+    let _mismatch = buffers.store.population(&one, &[&extended]).unwrap_err();
+    let three = buffers.store.prepare(&worker_shape(&[
+        ("rule", CellKind::Number),
+        ("line", CellKind::Number),
+        ("column", CellKind::Number),
+    ]));
+    let mut answers = buffers.store.write_answers(&three, 1.into());
     answers.answer(
         vec![19.into()].into_boxed_slice(),
         AnswerLocation {
@@ -418,7 +430,7 @@ fn worker_storage_retains_column_order_and_bind_identity() {
     let answer = AnswerWrite::finish(answers);
     assert_eq!(answer.rows_as_words(), [vec![19, 21, 23]]);
     for table in [answer, extended, combined, suffix, mapped] {
-        worker::release(buffers, table);
+        buffers.store.release(table);
     }
 }
 
@@ -465,7 +477,7 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
         slot_count: ryo_table::table::types::Count::from(2_usize),
     }));
     set_coloring(buffers, coloring.clone());
-    assert_eq!(buffers.as_ref().frame.len(), 2_usize);
+    assert_eq!(buffers.scratch.frame.len(), 2_usize);
 
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("id").into(),
@@ -508,7 +520,7 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
         NodeTable::Materialized(TableHandle::Owned(table_a)),
         StepScope::PerFile,
     );
-    assert_eq!(buffers.as_ref().frame.len(), 2_usize);
+    assert_eq!(buffers.scratch.frame.len(), 2_usize);
     assert!(matches!(
         rows(buffers, PlanNodeId::from(1_u32)),
         NodeRows::Materialized(_)
@@ -530,7 +542,7 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
         NodeRows::Absent
     ));
     set_coloring(buffers, FrameColoring::Identity);
-    assert_eq!(buffers.as_ref().frame.len(), 0_usize);
+    assert_eq!(buffers.scratch.frame.len(), 0_usize);
 }
 
 #[test]
@@ -583,10 +595,10 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
     assert_eq!(n1.rows_as_words(), [vec![22]]);
 
     // Releasing and re-writing slot-mate node 1 must not push duplicate FrameSlot(0) entries.
-    let dirty_before = buffers.as_ref().frame_dirty.len();
+    let dirty_before = buffers.scratch.frame_dirty.len();
     release_frame_nodes(buffers, &[PlanNodeId::from(1_u32)]);
     ended(buffers);
-    assert_eq!(buffers.as_ref().frame_dirty.len(), 0_usize);
+    assert_eq!(buffers.scratch.frame_dirty.len(), 0_usize);
     assert!(dirty_before <= 2_usize);
 
     // Case 2: install node 1 into colored slot, then protect AFTER install, then overwrite with node 0.
@@ -673,7 +685,7 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
         panic!("missing program 1 output")
     };
     assert_eq!(res_one.rows_as_words(), [vec![10]]);
-    assert_eq!(work_one.worker.as_ref().prepared_shapes.len(), 1_usize);
+    assert_eq!(work_one.worker.scratch.prepared_shapes.len(), 1_usize);
 
     // Move the same FileBuffers to program 2 (2-column PlanNodeId(0)) across request_ended.
     ended(&mut work_one.worker);
@@ -683,7 +695,7 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
         panic!("missing program 2 output")
     };
     assert_eq!(res_two.rows_as_words(), [vec![20, 99]]);
-    assert_eq!(work_two.worker.as_ref().prepared_shapes.len(), 2_usize);
+    assert_eq!(work_two.worker.scratch.prepared_shapes.len(), 2_usize);
 
     // Re-running program 2 after request_ended reuses cached prepared_shapes without adding duplicates.
     ended(&mut work_two.worker);
@@ -692,5 +704,5 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
         panic!("missing second program 2 output")
     };
     assert_eq!(res_two_again.rows_as_words(), [vec![20, 99]]);
-    assert_eq!(work_two.worker.as_ref().prepared_shapes.len(), 2_usize);
+    assert_eq!(work_two.worker.scratch.prepared_shapes.len(), 2_usize);
 }

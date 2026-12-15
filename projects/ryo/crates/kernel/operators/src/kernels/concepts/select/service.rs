@@ -48,7 +48,7 @@ where
         .nodes
         .get(crate::prepare::concepts::demands::service::plan_index(*closure_id).0)?;
     if closure_node.consumers != crate::prepare::types::Consumers::Single
-        || buffers.as_ref().protected.contains(closure_id)
+        || buffers.scratch.protected.contains(closure_id)
         || !matches!(
             crate::run::service::rows(buffers, *closure_id),
             NodeRows::Absent
@@ -275,13 +275,13 @@ where
         run.node,
         ryo_table::stored_read::interface::StoredReadServicePort::rows(driving),
     )?;
-    let state = run.buffers.as_mut();
+    let state = &mut run.buffers.scratch;
     let table = seeded_closure(
         &target.projection,
         driving,
         destination,
         &mut state.graph,
-        &mut state.store,
+        &mut run.buffers.store,
         out,
     )?;
     crate::run::service::publish(run, table);

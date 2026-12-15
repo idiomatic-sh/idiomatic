@@ -58,7 +58,7 @@ fn deduplicates_prepared_shapes_across_many_plan_nodes_and_sources() {
             .expect("source writer");
     }
     assert_eq!(
-        buffers.as_ref().prepared_shapes.len(),
+        buffers.scratch.prepared_shapes.len(),
         2,
         "identical canonical shapes across 32 nodes and sources must prepare only once each"
     );

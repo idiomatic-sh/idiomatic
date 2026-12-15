@@ -93,7 +93,6 @@ fn keyed_antijoin_does_not_make_its_right_whole() {
         };
         let yielded = work
             .worker
-            .as_ref()
             .store
             .each_key(&lhs, 0.into())
             .map(u64::from)
@@ -101,7 +100,6 @@ fn keyed_antijoin_does_not_make_its_right_whole() {
         assert_eq!(yielded, unique_keys);
         let before = work
             .worker
-            .as_ref()
             .store
             .key_reads()
             .load(std::sync::atomic::Ordering::Relaxed);
@@ -112,7 +110,6 @@ fn keyed_antijoin_does_not_make_its_right_whole() {
         assert!(matches!(rows(&work.worker, 0.into()), NodeRows::Absent));
         assert_eq!(
             work.worker
-                .as_ref()
                 .store
                 .key_reads()
                 .load(std::sync::atomic::Ordering::Relaxed)
@@ -173,7 +170,7 @@ fn producer_not_read_is_absent() {
         NodeTable::Empty
     ));
     assert!(matches!(rows(&work.worker, 0.into()), NodeRows::Absent));
-    assert!(!work.worker.as_ref().fills.contains(&1.into()));
+    assert!(!work.worker.scratch.fills.contains(&1.into()));
 }
 
 const SOURCE: &str =

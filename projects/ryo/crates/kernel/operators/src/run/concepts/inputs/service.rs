@@ -63,7 +63,7 @@ pub(crate) fn stored<S>(
 where
     S: Tables,
 {
-    let state = buffers.as_ref();
+    let state = &buffers.scratch;
     let slot_idx = usize::try_from(frame_slot_of(&state.coloring, &state.protected, node).0)
         .unwrap_or(usize::MAX);
     if let Some(entry) = state.frame.get(slot_idx)
@@ -90,7 +90,7 @@ where
     match stored(buffers, node) {
         NodeTable::Empty => crate::stops::types::StopAnswer::Empty,
         NodeTable::Materialized(table)
-            if usize::from(buffers.as_ref().store.read(table.as_ref()).rows()) == 0 =>
+            if usize::from(buffers.store.read(table.as_ref()).rows()) == 0 =>
         {
             crate::stops::types::StopAnswer::Empty
         }
@@ -134,7 +134,7 @@ where
 {
     match PlanInputs::<S>::facts(inputs, source.relation) {
         FactRows::Lent(table) => {
-            let reader = read_held(&buffers.as_ref().store, slot, table)?;
+            let reader = read_held(&buffers.store, slot, table)?;
             if usize::from(reader.width()) == source.shape.as_ref().len() {
                 Ok(reader)
             } else {
@@ -179,10 +179,10 @@ where
         .find(|entry| entry.input == source.relation)
         .map_or(&Demand::Exists, |entry| &entry.demand);
     inputs.fill(source.relation, demand, buffers, resources.symbols())?;
-    let newly_filled = buffers.as_mut().fills.insert(source.relation);
+    let newly_filled = buffers.scratch.fills.insert(source.relation);
     let reader = read_filled_fact(buffers, inputs, source, slot)?;
     if newly_filled && usize::from(reader.rows()) == 0 {
-        let state = buffers.as_mut();
+        let state = &mut buffers.scratch;
         let rel_ord = u32::from(source.relation);
         if rel_ord < u64::BITS {
             state.empty_fills_mask.0 |= 1_u64 << rel_ord;
@@ -316,7 +316,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                         }
                     },
                 };
-                let reader = read_held(&run.buffers.as_ref().store, slot, result)?;
+                let reader = read_held(&run.buffers.store, slot, result)?;
                 count_input(&mut run.rows_in, reader.rows());
                 Ok(ResolvedInput::Ready(reader))
             },
@@ -344,9 +344,9 @@ where
         return Err(OperatorFault::NotRun);
     };
     #[cfg(debug_assertions)]
-    if matches!(run.buffers.as_ref().coloring, FrameColoring::Colored(_)) {
+    if matches!(run.buffers.scratch.coloring, FrameColoring::Colored(_)) {
         debug_assert!(
-            !run.buffers.as_ref().released_nodes.contains(&producer),
+            !run.buffers.scratch.released_nodes.contains(&producer),
             "reading PlanNodeId({producer:?}) after static release in same file"
         );
     }
@@ -360,7 +360,7 @@ where
             crate::run::concepts::writers::service::empty_source(run.buffers, producer, shape)?
         }
     };
-    let reader = read_held(&run.buffers.as_ref().store, slot, result)?;
+    let reader = read_held(&run.buffers.store, slot, result)?;
     count_input(&mut run.rows_in, reader.rows());
     Ok(reader)
 }
