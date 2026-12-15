@@ -496,6 +496,16 @@ impl Observations {
         if self.measured_component(capture, operation).is_some() {
             let calls = self.batch.map_or(1, |(_, count)| count);
             let result = match capture.operation_count(operation) {
+                Ok(_)
+                    if !capture
+                        .reference()
+                        .components
+                        .contains_key(<&str>::from(operation)) =>
+                {
+                    Err(ReplayError::new(
+                        "component dispatch requires a declared production source",
+                    ))
+                }
                 Ok(count) if count == calls => Ok(()),
                 Ok(count) => Err(ReplayError::new(format!(
                     "declared {count} operations for {calls} measured component dispatches"

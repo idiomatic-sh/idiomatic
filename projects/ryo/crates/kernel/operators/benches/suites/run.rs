@@ -907,7 +907,7 @@ use ryo_table::{
 };
 
 /// The benchmark owns this dispatch point. It is distinct from store instrumentation.
-pub(crate) const PACK: &str = "operators.worker.loan.pack";
+const PACK: &str = "operators.worker.loan.pack";
 
 /// One restored union output, ready for transport.
 pub(crate) struct Transfer {
@@ -918,7 +918,7 @@ pub(crate) struct Transfer {
     /// Validated input to the measured call.
     source: TestTable,
     /// Selected by the benchmark root.
-    kit: ryo_replay::ComponentKit,
+    kit: ryo_replay::RecordingKit,
     /// Actual work in the source, independent of the archived answer.
     input: MeasurementCount,
 }
@@ -948,7 +948,7 @@ pub(crate) struct WorkerWriteReplay;
 impl<
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
     Words: ryo_symbols::intern::interface::InternServicePort,
-> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::ComponentKit, Words, Tree)>
+> ReplayCase<ryo_replay::RecordingKit, (ryo_replay::RecordingKit, Words, Tree)>
     for WorkerWriteReplay
 {
     const OPERATION: OperationId = OperationId::new("worker.pack");
@@ -958,7 +958,7 @@ impl<
 
     fn prepare(
         capture: &Capture,
-        (kit, dictionaries, tree): (ryo_replay::ComponentKit, Words, Tree),
+        (kit, dictionaries, tree): (ryo_replay::RecordingKit, Words, Tree),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let Preparation {
             mut prepared,
@@ -1018,7 +1018,7 @@ impl<
         let packed =
             state
                 .kit
-                .measure_component(PACK.into(), std::slice::from_ref(&state.input), || {
+                .measure_with_counts(PACK.into(), std::slice::from_ref(&state.input), || {
                     state.worker.writes().pack(
                         &state.source,
                         0.into(),

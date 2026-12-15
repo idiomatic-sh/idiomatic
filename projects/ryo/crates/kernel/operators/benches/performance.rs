@@ -69,10 +69,7 @@ fn replay() -> Result<(), ReplayError> {
             fixtures::bind_worker,
         )?;
     suite.run_corpus_matrix_with::<run::UnionReplay, _>(&run_dir, fixtures::bind_worker)?;
-    suite.run_corpus_matrix_with::<run::WorkerWriteReplay, _>(&run_dir, |kit| {
-        let (kit, words, tree) = fixtures::bind_worker(kit);
-        (kit.at_point(run::PACK), words, tree)
-    })?;
+    suite.run_corpus_matrix_with::<run::WorkerWriteReplay, _>(&run_dir, fixtures::bind_worker)?;
     suite
         .run_corpus_matrix_with::<run::BoundItemReplay<true>, _>(&run_dir, fixtures::bind_worker)?;
     suite.run_corpus_matrix_with::<run::BoundItemReplay<false>, _>(
