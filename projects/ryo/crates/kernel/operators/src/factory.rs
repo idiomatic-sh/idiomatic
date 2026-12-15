@@ -37,7 +37,7 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, snapshot, step_snapshot};
-use crate::run::concepts::resources::interface::Resources as ResourcesResources;
+use crate::run::concepts::resources::interface::Resources as FileResources;
 use crate::run::concepts::{
     prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
     prefix_union,
@@ -141,7 +141,7 @@ where
     ) -> impl UnaryServicePort<'scan, Writer = Writer> + 'scan
     where
         Source: TableRead,
-        File: ResourcesResources,
+        File: FileResources,
         Writer: RowWriteServicePort,
     {
         crate::kernels::concepts::unary::factory::new(self, source, file, writer)
@@ -239,7 +239,7 @@ impl<Owner: ObservationServicePort + EvaluationBindingServicePort> SelectionBind
     where
         S: TableRead,
         W: ProjectionWriterServicePort,
-        R: ResourcesResources,
+        R: FileResources,
     {
         crate::kernels::concepts::selection_scan::factory::new(
             self, inputs, resources, writer, scratch,
@@ -263,7 +263,7 @@ where
         Store: Tables + 'r,
         D: Run<Store>,
         P: PlanInputs<Store>,
-        R: ResourcesResources,
+        R: FileResources,
     {
         crate::kernels::factory::new(self, run)
     }
