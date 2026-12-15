@@ -1106,7 +1106,7 @@ impl<K: Instruments> Fillers for MiniWalk<K> {
     fn function(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<K>,
+        words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {

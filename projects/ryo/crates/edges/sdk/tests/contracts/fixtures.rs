@@ -167,7 +167,7 @@ impl<K: Instruments> Fillers for DemoWalk<K> {
     fn function(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<K>,
+        words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
@@ -425,7 +425,7 @@ impl Fillers for BetaWalk {
     fn function(
         &self,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary<Off>,
+        words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
