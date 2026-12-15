@@ -23,4 +23,6 @@ where
     const ID: Relation;
     /// One-based position of the column whose values are unique under the declared form.
     const UNIQUE_ORDINAL: Option<core::num::NonZeroU32>;
+    /// Zero-based index of the typed column in this declaration.
+    fn ordinal(&self, column: Self::Column) -> ryo_table::table::schema::ColumnNumber;
 }

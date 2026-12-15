@@ -18,7 +18,7 @@ use ryo_plan::partition::interface::Partition;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::partition::types::{CrossingBound, NodeDemand, PartitionedRule, RuleCut};
 use ryo_plan::passes::service::PassesService;
-use ryo_relations::{CatalogService, DescriptionService, TermsService};
+use ryo_relations::CatalogService;
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
@@ -83,9 +83,7 @@ fn unpack_partitions(inputs: &CorpusInputs, results: Vec<PartitionedRule>) -> Pl
         expand: crate::fixtures::build_expansion(CatalogService, operators, Off),
         kind_check: ryo_plan::KindCheckService::new(CatalogService, compare, Off),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(Off),
             ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),

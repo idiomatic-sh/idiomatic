@@ -13,7 +13,7 @@ use ryo_plan::{
     },
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService,
     description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName},
 };
 use ryo_ryoql::parse::interface::ParseServicePort as _;
@@ -315,5 +315,9 @@ where
 pub(crate) fn typing_checker(
     sessions: impl ryo_plan::typing_sessions::interface::TypingSessionsServicePort,
 ) -> impl ryo_plan::typing::interface::TypingServicePort {
-    ryo_plan::factory::new((CatalogService, DescriptionService, TermsService, sessions)).typing()
+    ryo_plan::factory::new((
+        ryo_relations::factory::new(sessions.instruments().clone()),
+        sessions,
+    ))
+    .typing()
 }

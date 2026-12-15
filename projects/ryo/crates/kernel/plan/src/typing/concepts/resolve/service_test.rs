@@ -16,7 +16,13 @@ fn typing_resolve_initializes_state_and_resolves_catalog_relation() {
         checked.linked.emit.span,
     )
     .expect("syntax-tree catalog relation");
-    assert!(!step.fields.is_empty());
+    assert_eq!(
+        step.fields
+            .iter()
+            .map(|field| field.name.as_ref())
+            .collect::<Vec<_>>(),
+        ["id", "kind", "text", "file", "span"]
+    );
     assert!(step_identity(&checked.linked.steps[0].name).is_some());
 }
 

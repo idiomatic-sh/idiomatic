@@ -92,7 +92,7 @@ use ryo_programs::{
     LoadedRules, RuleCoverage, programs,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService, DescriptionService,
     catalog::types::Relation,
     description::types::{
         HostColumnName, HostKind, HostRelationName, HostedColumn, KindVocabularies, LanguageName,
@@ -763,9 +763,7 @@ impl LoadOutboundPort for MatrixLoad {
                 rec.clone(),
             ),
             typing: ryo_plan::factory::new((
-                CatalogService,
-                DescriptionService,
-                TermsService,
+                ryo_relations::factory::new(rec.clone()),
                 ryo_plan::factory::new(rec.clone()).sessions(),
             ))
             .typing(),

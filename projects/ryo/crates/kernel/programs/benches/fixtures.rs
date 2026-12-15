@@ -16,7 +16,7 @@ use ryo_plan::{
 
 use ryo_programs::{LinkedLanguage, LoadRequest, LoadedRules, PackSource, RuleSource};
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService, TermsService,
     description::types::{KindVocabulary, KindWord, LanguageName},
 };
 use ryo_replay::{Capture, OracleChecks, ReplayError};
@@ -109,9 +109,7 @@ pub(crate) fn build_lower() -> impl ryo_plan::lower::interface::LowerServicePort
             Off,
         ),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(Off),
             ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),

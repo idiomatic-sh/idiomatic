@@ -329,7 +329,7 @@ where
         };
         assert_eq!(
             mention.name,
-            ryo_language::name_ref_literal(b"mention"),
+            ryo_language::NameRef("mention"),
             "the Rust workload requires mention"
         );
         let consumer = BenchVisit {

@@ -158,7 +158,7 @@ where
         let mut whole = self.writer.source_whole(syntax.completeness);
         if let Demand::Key { column, key } = demand {
             let key_pos =
-                <ryo_language::RawFormatSegment as ryo_language::RelationsItem>::columns()
+                <ryo_language::RawFormatSegment as ryo_language::RelationsItem>::TYPED_COLUMNS
                     .iter()
                     .position(|col| {
                         Column::RawFormatSegment(*col)

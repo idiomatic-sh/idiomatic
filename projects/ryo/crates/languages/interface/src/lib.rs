@@ -143,7 +143,6 @@ pub use instrumentation::{CountName, Instruments, MeasurementCount, OutcomeName,
 pub use ryo_operators::{
     ColumnSet, Demand, RenderContext, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
 };
-pub use ryo_relations::catalog::service::name_ref_literal;
 pub use ryo_relations::catalog::types::{
     AnalyzedSource, AnalyzedSourceColumn, AnalyzedSourceRow, Annotates, AnnotatesColumn,
     AnnotatesRow, AnnotationEvaluation, AnnotationEvaluationColumn, AnnotationEvaluationRow,
@@ -197,9 +196,6 @@ pub use ryo_relations::catalog::types::{
     VisibilityColumn, VisibilityRow, WorkspaceMember, WorkspaceMemberColumn, WorkspaceMemberRow,
 };
 pub use ryo_relations::cells::service::{file_id_from_le_bytes, integer_from_le_bytes};
-pub use ryo_relations::terms::service::{
-    reason_name_literal, symbol_from_le_bytes, unknown_reason_from_le_bytes,
-};
 pub use ryo_relations::{
     CatalogService, CellsService, NO_FILE, NO_SYMBOL, TermsService,
     catalog::interface::Catalog,

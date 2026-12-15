@@ -22,6 +22,6 @@ pub(crate) const POINT_WALK_FINISHED: &str = "css.walk.finished";
 /// The reasons a name column holds an unknown value: an `@import` brings in every rule of the stylesheet it names, and binds no name
 /// it could list. The language's numbers are 48 to 63.
 pub(crate) const UNKNOWN_REASONS: &[ryo_language::UnknownName] = &[ryo_language::UnknownName {
-    reason: ryo_language::unknown_reason_from_le_bytes(48_u8.to_le_bytes()),
-    text: ryo_language::reason_name_literal(b"imports-every-rule"),
+    reason: ryo_language::UnknownReason(48_u8),
+    text: ryo_language::ReasonName("imports-every-rule"),
 }];

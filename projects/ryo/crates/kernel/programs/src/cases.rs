@@ -27,7 +27,7 @@ use ryo_plan::{
     partition::types::{RuleCut, RuleSlice},
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService, TermsService,
     catalog::interface::Catalog as _,
     catalog::types::Relation,
     description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName},
@@ -308,9 +308,7 @@ pub(crate) fn lower_with(
             Off,
         ),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(Off),
             ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),

@@ -43,7 +43,7 @@ use ryo_programs::{
 };
 
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService, TermsService,
     catalog::types::Relation,
     description::types::{
         HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabulary,
@@ -182,9 +182,7 @@ fn counting_real_load(
         },
         kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(Off),
             ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),

@@ -81,7 +81,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 
 use ryo_language::FileTrees;
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService, DescriptionService,
     catalog::types::Relation,
     description::types::{KindVocabularies, RelationName},
 };
@@ -768,9 +768,7 @@ fn admit_planned_rules(
             InnerOff,
         ),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(InnerOff),
             ryo_plan::factory::new(InnerOff).sessions(),
         ))
         .typing(),

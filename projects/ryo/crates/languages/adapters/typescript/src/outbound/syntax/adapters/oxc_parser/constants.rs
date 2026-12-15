@@ -1,6 +1,6 @@
 //! The text the `oxc_parser` adapter reads with.
 
-use ryo_language::{DeclaredColumn, Spelling, name_ref_literal};
+use ryo_language::{DeclaredColumn, NameRef, Spelling};
 
 /// Catalog columns whose identifier spellings come strictly from `Node::Identifier` tokens and
 /// therefore appear verbatim in TypeScript's raw token words (aside from `\u{...}` unicode-escape
@@ -12,23 +12,23 @@ use ryo_language::{DeclaredColumn, Spelling, name_ref_literal};
 /// are intentionally excluded because `FileColumns` preserves raw source text on token spans.
 pub(super) const TYPESCRIPT_SOURCE_WORD_COLUMNS: &[DeclaredColumn] = &[
     DeclaredColumn {
-        relation: name_ref_literal(b"parameter"),
-        column: name_ref_literal(b"name"),
+        relation: NameRef("parameter"),
+        column: NameRef("name"),
         spelling: Spelling::Whole,
     },
     DeclaredColumn {
-        relation: name_ref_literal(b"binding-read"),
-        column: name_ref_literal(b"name"),
+        relation: NameRef("binding-read"),
+        column: NameRef("name"),
         spelling: Spelling::Whole,
     },
     DeclaredColumn {
-        relation: name_ref_literal(b"resolves"),
-        column: name_ref_literal(b"name"),
+        relation: NameRef("resolves"),
+        column: NameRef("name"),
         spelling: Spelling::Whole,
     },
     DeclaredColumn {
-        relation: name_ref_literal(b"static-import"),
-        column: name_ref_literal(b"binding"),
+        relation: NameRef("static-import"),
+        column: NameRef("binding"),
         spelling: Spelling::Whole,
     },
 ];

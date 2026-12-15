@@ -20,7 +20,7 @@ use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsServic
 use ryo_programs::bind::service::{BindEnv, BindService};
 use ryo_programs::{LinkedLanguage, RelationSupply, Supply};
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService, DescriptionService,
     catalog::types::{Expansions, Relation},
     description::types::{KindVocabulary, LanguageName},
 };
@@ -94,9 +94,7 @@ pub(crate) fn build_lower() -> impl ryo_plan::lower::interface::LowerServicePort
             Off,
         ),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(Off),
             ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),

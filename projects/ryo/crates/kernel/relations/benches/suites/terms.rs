@@ -2,9 +2,10 @@
 use super::catalog::lines;
 use super::catalog::{check_length, verdict};
 use instrumentation::Instruments;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::{
     TermsService,
-    terms::interface::Terms as _,
+    terms::interface::{Terms as _, TermsServicePort},
     terms::types::{Symbol, SymbolMeaning},
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -77,8 +78,9 @@ use ryo_relations::terms::types::{
 };
 use strum::IntoEnumIterator as _;
 
-/// Price one `Terms::words_of` per logical input.
+/// Price one `TermsServicePort::words_of` per logical input.
 pub(crate) fn terms_words_of(bencher: divan::Bencher<'_, '_>, size: u32) {
+    let reader = ryo_relations::factory::new(instrumentation::Off).terms();
     let inputs = [
         WordBlock::Declaration,
         WordBlock::Parameter,
@@ -92,12 +94,13 @@ pub(crate) fn terms_words_of(bencher: divan::Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(TermsService.words_of(*input));
+            let _answer = std::hint::black_box(reader.words_of(*input));
         }
     });
 }
-/// Price one `Terms::owner_of` per logical input.
+/// Price one `TermsServicePort::owner_of` per logical input.
 pub(crate) fn terms_owner_of(bencher: divan::Bencher<'_, '_>, size: u32) {
+    let reader = ryo_relations::factory::new(instrumentation::Off).terms();
     let inputs = [
         WordBlock::Declaration,
         WordBlock::Parameter,
@@ -111,7 +114,7 @@ pub(crate) fn terms_owner_of(bencher: divan::Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         for input in workload.inputs() {
             let input = std::hint::black_box(input);
-            let _answer = std::hint::black_box(TermsService.owner_of(*input));
+            let _answer = std::hint::black_box(reader.owner_of(*input));
         }
     });
 }
@@ -226,18 +229,17 @@ pub(crate) fn terms_declared_terms(bencher: divan::Bencher<'_, '_>, size: u32) {
     });
 }
 
-use ryo_relations::terms::service::VocabularyReader;
-use ryo_replay::{ComponentKit, RecordingKit};
+use ryo_replay::RecordingKit;
 
 /// Bound worker and the selected block.
-type BlockInput = (VocabularyReader<ComponentKit>, WordBlock);
+type BlockInput<W> = (W, WordBlock);
 
 /// Resolve a requested closed block using its pinned ordinal spellings.
-fn vocabulary(
+fn vocabulary<W>(
     capture: &Capture,
-    kit: ComponentKit,
+    kit: W,
     index: usize,
-) -> Result<Preparation<BlockInput, Vec<String>>, ReplayError> {
+) -> Result<Preparation<BlockInput<W>, Vec<String>>, ReplayError> {
     let block = match lines(capture, "input.capture")?.nth(index) {
         Some("declaration") => WordBlock::Declaration,
         Some("parameter") => WordBlock::Parameter,
@@ -258,7 +260,7 @@ fn vocabulary(
         return Err(ReplayError::new("empty reference block"));
     }
     Ok(Preparation {
-        prepared: (VocabularyReader::new(kit), block),
+        prepared: (kit, block),
         expected,
     })
 }
@@ -268,17 +270,21 @@ macro_rules! projection {
     ($name:ident,$point:literal,$index:literal) => {
         #[doc=concat!("Check the complete ordinal projection for ",$point,".")]
         pub(crate) struct $name;
-        impl ReplayCase<RecordingKit> for $name {
-            const OPERATION: OperationId = OperationId::new($point);
-            type Prepared = BlockInput;
+        impl $name {
+            /// Select exactly the production point priced by this replay.
+            pub(crate) const POINT: &'static str = $point;
+        }
+        impl<W: TermsServicePort + 'static> ReplayCase<RecordingKit, W> for $name {
+            const OPERATION: OperationId = OperationId::new(Self::POINT);
+            type Prepared = BlockInput<W>;
             type Expected = Vec<String>;
             type Output<'a> = Vec<ryo_table::table::types::NameText<'static>>;
             fn prepare(
                 capture: &Capture,
-                kit: RecordingKit,
+                kit: W,
             ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-                check_length(capture, Self::OPERATION, 1)?;
-                vocabulary(capture, kit.at_point($point), $index)
+                check_length(capture, <Self as ReplayCase<RecordingKit, W>>::OPERATION, 1)?;
+                vocabulary(capture, kit, $index)
             }
             fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
                 state.0.words_of(state.1)

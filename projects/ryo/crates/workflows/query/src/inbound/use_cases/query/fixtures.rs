@@ -65,7 +65,7 @@ use ryo_programs::{
     LoadedRules, RefusedRule, RuleCoverage, RuleRefusal, programs,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService, DescriptionService,
     catalog::types::Relation,
     description::types::{KindVocabularies, RelationName},
 };
@@ -680,9 +680,7 @@ impl LoadOutboundPort for CountingKernelLoad {
                 rec.clone(),
             ),
             typing: ryo_plan::factory::new((
-                CatalogService,
-                DescriptionService,
-                TermsService,
+                ryo_relations::factory::new(rec.clone()),
                 ryo_plan::factory::new(rec.clone()).sessions(),
             ))
             .typing(),

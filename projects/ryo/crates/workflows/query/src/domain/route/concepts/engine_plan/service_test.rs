@@ -941,9 +941,7 @@ fn build_lower_service() -> impl ryo_plan::lower::interface::LowerServicePort {
             Off,
         ),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(Off),
             ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),

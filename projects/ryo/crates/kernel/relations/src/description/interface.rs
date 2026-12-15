@@ -7,7 +7,7 @@ use crate::terms::types::Vocabulary;
 
 /// What is said of a relation beyond its shape: class, folder, provenance, promise, notes and vocabularies. Read by
 /// screen (`class_of`), project (`needs_notes`), the language and programs (the promise), per request or at link.
-pub trait Description: DescribeColumns {
+pub trait Description {
     /// The relation's class (code, document, manifest, ..), which screen groups by.
     fn class_of(&self, relation: Relation) -> Class;
     /// The folder the relation's item lives in.
@@ -36,7 +36,7 @@ pub trait Description: DescribeColumns {
 }
 
 /// Produce an owned schema from the catalog's field stream.
-pub trait DescribeColumns {
+pub trait DescriptionServicePort: Description {
     /// Keep declaration order and resolve the vocabulary of every field.
     fn describe(
         &self,

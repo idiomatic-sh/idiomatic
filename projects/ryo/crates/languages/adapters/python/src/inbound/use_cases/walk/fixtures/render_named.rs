@@ -5,9 +5,9 @@ use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::fixtures::contracts::walk as python_walk;
 use ryo_language::walk::interface::WalkProviderServicePort as _;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, Offset, ProjectUse, Relation,
-    RenderContext, RenderOutcome, RenderRequest, SourcePath, TableFill, VisitRequest, WalkError,
-    WalkRequest, WordRequest, name_ref_literal, unknown_reason_from_le_bytes,
+    ByteSlice, FieldRequest, FileId, LanguageNaming, NameRef, NoteRequest, Offset, ProjectUse,
+    Relation, RenderContext, RenderOutcome, RenderRequest, SourcePath, TableFill, UnknownReason,
+    VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
 /// Verifies `uses_project()` reports `ProjectUse::Reads` both directly and via `linked()`.
@@ -74,7 +74,7 @@ fn check_unsupported_render_reason(
         ) {
             Ok(outcome) => {
                 let expected = RenderOutcome::Unsupported(ryo_language::RenderReason::from(
-                    u8::from(unknown_reason_from_le_bytes((24_u8).to_le_bytes())),
+                    u8::from(UnknownReason(24_u8)),
                 ));
                 if format!("{outcome:?}") != format!("{expected:?}") {
                     faults.push(format!("expected {expected:?}, got {outcome:?}"));
@@ -225,7 +225,7 @@ pub(in super::super) fn check_ordered_named_results() -> Result<String, WalkErro
 
     let mut symbols = ryo_language::Symbols::default();
     let unknown_decl = ryo_language::FileRelation {
-        name: name_ref_literal(b"no-such-named-relation"),
+        name: NameRef("no-such-named-relation"),
         columns: &[],
     };
     let both = [INDENT_REGION, unknown_decl];

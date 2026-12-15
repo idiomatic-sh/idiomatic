@@ -27,7 +27,7 @@ pub(crate) fn declared_keys(relation: Relation) -> Vec<(Column, usize, CellKind)
         T::KEYS
             .iter()
             .filter_map(|key| {
-                let place = T::columns()
+                let place = T::TYPED_COLUMNS
                     .iter()
                     .position(|column| wrap(*column) == *key)?;
                 let kind = T::kinds().get(place)?;

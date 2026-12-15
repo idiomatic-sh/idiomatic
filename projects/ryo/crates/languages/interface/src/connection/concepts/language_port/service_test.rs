@@ -249,10 +249,10 @@ compact_methods! {
     fn dep(path: &str, state: ProjectDependencyState) -> ProjectDependency { ProjectDependency { path: file_path(path), state } }
     fn verify_linked_adapter() {
         macro_rules! unk {
-            ($code:expr, $text:expr) => { UnknownName { reason: ryo_relations::terms::service::unknown_reason_from_le_bytes([$code]), text: ryo_relations::terms::service::reason_name_literal($text) } };
+            ($code:expr, $text:expr) => { UnknownName { reason: ryo_relations::terms::types::UnknownReason($code), text: ryo_relations::terms::types::ReasonName($text) } };
         }
-        static REASONS_A: &[UnknownName] = &[unk!(1_u8, b"dynamic-ref")];
-        static REASONS_B: &[UnknownName] = &[unk!(1_u8, b"dynamic-ref"), unk!(2_u8, b"macro-ref")];
+        static REASONS_A: &[UnknownName] = &[unk!(1_u8, "dynamic-ref")];
+        static REASONS_B: &[UnknownName] = &[unk!(1_u8, "dynamic-ref"), unk!(2_u8, "macro-ref")];
         static MANIFESTS_A: &[ManifestName] = &[ManifestName::literal(b"pkg.cfg")];
         let refused = vec![Refused { path: file_path("bad/pkg.cfg"), reason: tool_msg("syntax issue") }];
         let first = make_conn(("alpha", "1.0.0"), REASONS_A, MANIFESTS_A, &["b.cfg", "a.cfg"], NoteLog::default(), ok_mode(refused, Vec::new(), true));

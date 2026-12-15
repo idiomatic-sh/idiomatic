@@ -276,7 +276,7 @@ pub(crate) fn catalog_host_cell_kind(bencher: divan::Bencher<'_, '_>, size: u32)
         ryo_relations::description::types::HostKind::Text,
     ];
     // Verify the query-facing view against each hosted kind before timing the catalog.
-    let reader = CatalogReader::new(CatalogService, instrumentation::Off);
+    let reader = ryo_relations::factory::new(instrumentation::Off);
     for kind in inputs {
         assert_eq!(
             reader.host_kind(kind),
@@ -331,25 +331,28 @@ where
     }
 }
 
-use ryo_relations::catalog::interface::ResolveCatalog as _;
-use ryo_relations::catalog::service::CatalogReader;
+use ryo_relations::catalog::interface::ResolveCatalog;
 use ryo_relations::catalog::types::SourceLookup;
-use ryo_replay::{ComponentKit, RecordingKit};
+use ryo_replay::RecordingKit;
 
 /// Resolve the requested relation, scope and tree reading.
 pub(crate) struct ResolveReplay;
-impl ReplayCase<RecordingKit> for ResolveReplay {
-    const OPERATION: OperationId = OperationId::new("relations.catalog.resolve");
-    type Prepared = (CatalogReader<CatalogService, ComponentKit>, String);
+impl ResolveReplay {
+    /// Select exactly the production point priced by this replay.
+    pub(crate) const POINT: &'static str = "relations.catalog.resolve";
+}
+impl<W: ResolveCatalog + 'static> ReplayCase<RecordingKit, W> for ResolveReplay {
+    const OPERATION: OperationId = OperationId::new(Self::POINT);
+    type Prepared = (W, String);
     type Expected = String;
     type Output<'a> = SourceLookup;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: W,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let single = |file| {
             let mut rows = lines(capture, file)?;
-            check_length(capture, Self::OPERATION, 1)?;
+            check_length(capture, <Self as ReplayCase<RecordingKit, W>>::OPERATION, 1)?;
             let value = rows
                 .next()
                 .ok_or_else(|| ReplayError::new("missing source record"))?;
@@ -359,10 +362,7 @@ impl ReplayCase<RecordingKit> for ResolveReplay {
             Ok(value.to_owned())
         };
         Ok(Preparation {
-            prepared: (
-                CatalogReader::new(CatalogService, kit.at_point("relations.catalog.resolve")),
-                single("input.capture")?,
-            ),
+            prepared: (kit, single("input.capture")?),
             expected: single("sources.capture")?,
         })
     }

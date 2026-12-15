@@ -286,10 +286,10 @@ compact_methods! {
     }
     fn verify_named_relations() {
         static_items! {
-            use ryo_relations::catalog::service::name_ref_literal as lit;
-            static COLS: &[FileColumn] = &[FileColumn { name: lit(b"label"), kind: CellKind::Symbol }, FileColumn { name: lit(b"file"), kind: CellKind::File }, FileColumn { name: lit(b"rank"), kind: CellKind::Number }];
-            static SCHEMA_A: FileRelation = FileRelation { name: lit(b"alpha"), columns: COLS };
-            static SCHEMA_B: FileRelation = FileRelation { name: lit(b"beta"), columns: COLS };
+            use ryo_relations::catalog::types::NameRef;
+            static COLS: &[FileColumn] = &[FileColumn { name: NameRef("label"), kind: CellKind::Symbol }, FileColumn { name: NameRef("file"), kind: CellKind::File }, FileColumn { name: NameRef("rank"), kind: CellKind::Number }];
+            static SCHEMA_A: FileRelation = FileRelation { name: NameRef("alpha"), columns: COLS };
+            static SCHEMA_B: FileRelation = FileRelation { name: NameRef("beta"), columns: COLS };
         }
         let probe = FillProbe::default();
         let mut store = test_tables::open_worker(probe.clone());

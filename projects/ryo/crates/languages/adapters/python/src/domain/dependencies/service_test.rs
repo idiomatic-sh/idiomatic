@@ -331,7 +331,7 @@ fn check(service: &impl DependenciesServicePort) {
     requirement.exact = Flag::Lowered;
     let term = ryo_language::Terms::unknown_symbol(
         &ryo_language::TermsService,
-        ryo_language::unknown_reason_from_le_bytes([22]),
+        ryo_language::UnknownReason(22),
     );
     assert_eq!(
         service.dependencies_of(&unnamed),

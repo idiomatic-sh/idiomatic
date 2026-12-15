@@ -37,8 +37,7 @@ fn subject((): Input) -> Result<Value, Failure> {
         || declared.get(..reasons.len()) != Some(reasons.as_slice())
         || declared.len() != reasons.len() + 1
         || declared.last() != Some(&"semantic-rendering-unsupported")
-        || UNKNOWN_REASONS[reasons.len()].reason
-            != ryo_language::unknown_reason_from_le_bytes((24_u8).to_le_bytes())
+        || UNKNOWN_REASONS[reasons.len()].reason != ryo_language::UnknownReason(24_u8)
         || UnresolvedNamesService.unknown(Unresolved::WildcardImport)
             == UnresolvedNamesService.unknown(Unresolved::StarBase)
     {
@@ -51,7 +50,7 @@ fn subject((): Input) -> Result<Value, Failure> {
 fn check(service: &impl OriginSymbolsServicePort) {
     let expected = ryo_language::Terms::unknown_symbol(
         &ryo_language::TermsService,
-        ryo_language::unknown_reason_from_le_bytes([23]),
+        ryo_language::UnknownReason(23),
     );
     assert_eq!(service.unknown_path(), expected);
 }

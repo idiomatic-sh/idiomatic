@@ -3,7 +3,7 @@
 
 use super::interface::UnresolvedNames;
 use super::types::Unresolved;
-use ryo_language::{Symbol, Terms as _, TermsService, UnknownReason, unknown_reason_from_le_bytes};
+use ryo_language::{Symbol, Terms as _, TermsService, UnknownReason};
 
 /// Numeric unknown-reason code for `reason` in the language's reserved 16..=31 range.
 const fn reason_code(reason: Unresolved) -> UnknownReason {
@@ -17,7 +17,7 @@ const fn reason_code(reason: Unresolved) -> UnknownReason {
         Unresolved::UnnamedRequirement => 22_u8,
         Unresolved::QualifiedOrigin => 23_u8,
     };
-    unknown_reason_from_le_bytes(raw.to_le_bytes())
+    UnknownReason(raw)
 }
 
 /// The `unresolved_names` concept's implementation.

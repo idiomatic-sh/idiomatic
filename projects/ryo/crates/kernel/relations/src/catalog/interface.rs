@@ -9,7 +9,7 @@ use crate::description::types::HostKind;
 
 /// What a query and a plan read of each relation: names, columns, kinds, form, scope and keys. Every call is total
 /// and answers from compile-time data on the unit service `CatalogService`; read once per relation per load or binding.
-pub trait Catalog: ResolveCatalog {
+pub trait Catalog {
     /// Every relation of the catalog, in declaration order.
     fn all(&self) -> &'static [Relation];
     /// The relation's name as rule text writes it.
@@ -161,6 +161,8 @@ where
     const NOTES: RelationNotes;
     /// How rows come about; carries the extent or the size.
     const FORM: FactForm;
+    /// Columns in the order encoded by this relation.
+    const TYPED_COLUMNS: &'static [Self::Column];
     /// The same column order as the typed item, tagged with the relation.
     const COLUMNS: &'static [Column];
     /// The columns a fill by key is promised on (not uniqueness).
@@ -171,16 +173,18 @@ where
     fn words(row: Self::Row) -> Self::Words;
     /// The relation this item declares.
     fn relation() -> Relation;
-    /// The item's columns in row order, a static slice.
-    fn columns() -> &'static [Self::Column];
     /// The cell kinds in row order.
     fn kinds() -> &'static [ryo_table::table::types::CellKind];
-    /// The cell kind of one column.
-    fn kind(column: Self::Column) -> ryo_table::table::types::CellKind;
+    /// The cell kind declared by this item for a typed column.
+    fn kind(&self, column: Self::Column) -> ryo_table::table::types::CellKind;
 }
 
-/// Position of a typed column in the declaration stored by the catalog.
-pub(crate) trait ColumnOrdinal {
-    /// Erase the typed identity to its zero-based position.
-    fn ordinal(self) -> ryo_table::table::schema::ColumnNumber;
+/// Select the readers used to bind declared schemas and closed vocabulary.
+pub trait CatalogServicePort: Catalog + ResolveCatalog {
+    /// Describe the schema of a resolved source.
+    fn description(
+        &self,
+    ) -> impl crate::description::interface::DescriptionServicePort + Send + Sync + use<Self>;
+    /// Project closed vocabulary blocks for typed columns.
+    fn terms(&self) -> impl crate::terms::interface::TermsServicePort + Send + Sync + use<Self>;
 }

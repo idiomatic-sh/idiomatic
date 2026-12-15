@@ -35,40 +35,58 @@ macro_rules! provenance {
 /// Implement metadata lookups for every declared relation.
 macro_rules! description {
     ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident $capability:ident ; )* } )*) => {
-        impl Description for DescriptionService {
-            #[inline]
-            fn class_of(&self, relation: Relation) -> Class {
-                match relation { $($(Relation::$item => crate::catalog::types::$item::CLASS,)*)* }
-            }
-            fn needs_notes(&self, relation: Relation) -> RelationNotes {
-                let needs_notes = false $($(|| (matches!(crate::catalog::types::$item::NOTES, RelationNotes::Needed)
-                    && matches!(relation, Relation::$item)))*)*;
-                if needs_notes { RelationNotes::Needed } else { RelationNotes::Unneeded }
-            }
-            fn folder_of(&self, relation: Relation) -> Folder {
-                match relation { $($(Relation::$item => Folder::from(stringify!($module)),)*)* }
-            }
-            fn promise_of(&self, relation: Relation) -> RelationPromise {
-                match relation { $($(Relation::$item => promise!($capability $item),)*)* }
-            }
-            fn provenance_of(&self, relation: Relation) -> Provenance {
-                match relation { $($(Relation::$item => provenance!($group),)*)* }
-            }
-            fn vocabulary_of(&self, column: Column) -> Vocabulary {
-                match column {
-                    Column::Defines(crate::catalog::types::DefinesColumn::Kind) => Vocabulary::Closed(WordBlock::Declaration),
-                    Column::Parameter(crate::catalog::types::ParameterColumn::Kind) => Vocabulary::Closed(WordBlock::Parameter),
-                    Column::Entry(crate::catalog::types::EntryColumn::Kind) | Column::SequenceElement(crate::catalog::types::SequenceElementColumn::Kind) => Vocabulary::Closed(WordBlock::Value),
-                    Column::Mapping(crate::catalog::types::MappingColumn::Kind) => Vocabulary::Closed(WordBlock::Mapping),
-                    Column::PackageDependency(crate::catalog::types::PackageDependencyColumn::Kind) => Vocabulary::Closed(WordBlock::Dependency),
-                    Column::PackageDependency(crate::catalog::types::PackageDependencyColumn::Origin) => Vocabulary::Closed(WordBlock::Origin),
-                    _ => Vocabulary::Open,
+        #[inline]
+        fn class_of(&self, relation: Relation) -> Class {
+            match relation { $($(Relation::$item => crate::catalog::types::$item::CLASS,)*)* }
+        }
+        fn needs_notes(&self, relation: Relation) -> RelationNotes {
+            let needs_notes = false $($(|| (matches!(crate::catalog::types::$item::NOTES, RelationNotes::Needed)
+                && matches!(relation, Relation::$item)))*)*;
+            if needs_notes { RelationNotes::Needed } else { RelationNotes::Unneeded }
+        }
+        fn folder_of(&self, relation: Relation) -> Folder {
+            match relation { $($(Relation::$item => Folder::from(stringify!($module)),)*)* }
+        }
+        fn promise_of(&self, relation: Relation) -> RelationPromise {
+            match relation { $($(Relation::$item => promise!($capability $item),)*)* }
+        }
+        fn provenance_of(&self, relation: Relation) -> Provenance {
+            match relation { $($(Relation::$item => provenance!($group),)*)* }
+        }
+        fn vocabulary_of(&self, column: Column) -> Vocabulary {
+            match column {
+                Column::Defines(crate::catalog::types::DefinesColumn::Kind) => {
+                    Vocabulary::Closed(WordBlock::Declaration)
                 }
+                Column::Parameter(crate::catalog::types::ParameterColumn::Kind) => {
+                    Vocabulary::Closed(WordBlock::Parameter)
+                }
+                Column::Entry(crate::catalog::types::EntryColumn::Kind)
+                | Column::SequenceElement(crate::catalog::types::SequenceElementColumn::Kind) => {
+                    Vocabulary::Closed(WordBlock::Value)
+                }
+                Column::Mapping(crate::catalog::types::MappingColumn::Kind) => {
+                    Vocabulary::Closed(WordBlock::Mapping)
+                }
+                Column::PackageDependency(crate::catalog::types::PackageDependencyColumn::Kind) => {
+                    Vocabulary::Closed(WordBlock::Dependency)
+                }
+                Column::PackageDependency(crate::catalog::types::PackageDependencyColumn::Origin) => {
+                    Vocabulary::Closed(WordBlock::Origin)
+                }
+                $($(Column::$item(_) => Vocabulary::Open,)*)*
             }
         }
     };
 }
-each_relation!(@declared description);
+
+impl Description for DescriptionService {
+    each_relation!(@declared description);
+}
+
+impl<I> Description for DescriptionReader<I> {
+    each_relation!(@declared description);
+}
 
 /// Reverse lookup of an admitted optional capability.
 #[cfg(test)]
@@ -128,26 +146,9 @@ impl core::fmt::Display for crate::description::types::HostRelationName {
     }
 }
 
-use super::interface::DescribeColumns;
+use super::interface::DescriptionServicePort;
 use super::types::{ColumnDescription, DescriptionPoint};
 use crate::catalog::types::CatalogField;
-
-impl<D: Description> DescribeColumns for D {
-    fn describe(
-        &self,
-        fields: impl ExactSizeIterator<Item = CatalogField>,
-    ) -> Vec<ColumnDescription> {
-        fields
-            .map(|field| ColumnDescription {
-                name: ryo_table::table::types::ColumnName::from(
-                    <&str>::from(field.name).to_owned(),
-                ),
-                kind: field.kind,
-                words: self.vocabulary_of(field.column),
-            })
-            .collect()
-    }
-}
 
 impl From<DescriptionPoint> for instrumentation::PointName {
     fn from(point: DescriptionPoint) -> Self {
@@ -157,31 +158,34 @@ impl From<DescriptionPoint> for instrumentation::PointName {
 
 /// Resolve a complete column schema on the query worker.
 #[derive(Debug, Clone, Copy)]
-pub struct DescriptionReader<D, I> {
-    /// Vocabulary metadata for each field.
-    description: D,
+pub(super) struct DescriptionReader<I> {
     /// Worker instrumentation selected at composition.
     instruments: I,
 }
 
-impl<D: Description, I: instrumentation::Instruments> DescriptionReader<D, I> {
-    /// Bind the metadata source and its worker.
-    pub const fn new(description: D, instruments: I) -> Self {
-        Self {
-            description,
-            instruments,
-        }
+impl<I: instrumentation::Instruments> DescriptionReader<I> {
+    /// Bind the selected worker recorder.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<D: Description, I: instrumentation::Instruments> DescribeColumns for DescriptionReader<D, I> {
+impl<I: instrumentation::Instruments> DescriptionServicePort for DescriptionReader<I> {
     fn describe(
         &self,
         fields: impl ExactSizeIterator<Item = CatalogField>,
     ) -> Vec<ColumnDescription> {
         self.instruments
             .measure(DescriptionPoint::Columns.into(), || {
-                self.description.describe(fields)
+                fields
+                    .map(|field| ColumnDescription {
+                        name: ryo_table::table::types::ColumnName::from(
+                            <&str>::from(field.name).to_owned(),
+                        ),
+                        kind: field.kind,
+                        words: self.vocabulary_of(field.column),
+                    })
+                    .collect()
             })
     }
 }

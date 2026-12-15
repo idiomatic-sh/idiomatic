@@ -1,14 +1,16 @@
-//! Bind vocabulary projections to the query worker’s instruments.
+//! Compose the query's schema and vocabulary readers with one recorder.
 
+use crate::catalog::interface::CatalogServicePort;
 use crate::terms::collections::vocabularies;
-use crate::terms::interface::Terms;
-use crate::terms::service::VocabularyReader;
 use instrumentation::Instruments;
 use vocabularies::interface::{CollectWords, VocabulariesItem, VocabularyProjectionServicePort};
 
-/// Read terms using the worker's recorder for ordered vocabulary projections.
-pub const fn new(instruments: impl Instruments) -> impl Terms {
-    VocabularyReader::new(instruments)
+/// Resolve declared sources and bind their column descriptions and closed vocabulary.
+#[must_use = "use the worker's catalog to resolve a source or select its readers"]
+pub fn new(instruments: impl Instruments) -> impl CatalogServicePort + Send + Sync {
+    let description = crate::description::factory::new(instruments.clone());
+    let terms = crate::terms::factory::new(instruments.clone());
+    crate::catalog::factory::new(description, terms, instruments)
 }
 
 /// The stateless catalog and the measured reader select the same wire codec.

@@ -8,14 +8,11 @@ This crate turns checked RyoQL rules into plans. Use `lower::interface::LowerSer
 use instrumentation::Off;
 use ryo_plan::typing::interface::TypingServicePort as _;
 use ryo_plan::typing::types::{LocatedFault, TypedQuery};
-use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_ryoql::CheckedQuery;
 
 fn validate(query: &CheckedQuery) -> Result<TypedQuery, Box<LocatedFault>> {
     let checker = ryo_plan::factory::new((
-        CatalogService,
-        DescriptionService,
-        TermsService,
+        ryo_relations::factory::new(Off),
         ryo_plan::factory::new(Off).sessions(),
     )).typing();
     checker.check(query)

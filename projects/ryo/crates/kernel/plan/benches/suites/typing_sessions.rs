@@ -5,7 +5,6 @@ use ryo_plan::typing::{
     types::{LocatedFault, PreparedTyping, TypedQuery, TypingRefusal},
 };
 use ryo_plan::typing_sessions::interface::{StatementTypingServicePort, TypingSessionsServicePort};
-use ryo_relations::CatalogService;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::sync::{
     Arc,
@@ -62,9 +61,7 @@ pub(crate) fn observed_checker(
         runs: Arc::clone(&runs),
     };
     let checker = ryo_plan::factory::new((
-        CatalogService,
-        ryo_relations::DescriptionService,
-        ryo_relations::TermsService,
+        ryo_relations::factory::new(owner.instruments().clone()),
         owner,
     ))
     .typing();

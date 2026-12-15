@@ -141,34 +141,38 @@ pub(crate) fn description_vocabulary_of(bencher: divan::Bencher<'_, '_>, size: u
     });
 }
 
-use ryo_relations::catalog::interface::ResolveCatalog as _;
+use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::RelationLookup;
-use ryo_relations::description::interface::DescribeColumns as _;
-use ryo_relations::description::service::DescriptionReader;
+use ryo_relations::description::interface::DescriptionServicePort;
 use ryo_relations::description::types::ColumnDescription;
-use ryo_replay::{ComponentKit, RecordingKit};
+use ryo_replay::RecordingKit;
 
 /// Resolve the declared storage and vocabulary of every requested field.
 pub(crate) struct ColumnsReplay;
-impl ReplayCase<RecordingKit> for ColumnsReplay {
-    const OPERATION: OperationId = OperationId::new("relations.description.columns");
-    type Prepared = (
-        DescriptionReader<DescriptionService, ComponentKit>,
-        Relation,
-    );
+impl ColumnsReplay {
+    /// Select exactly the production point priced by this replay.
+    pub(crate) const POINT: &'static str = "relations.description.columns";
+}
+impl<C: CatalogServicePort + 'static, W: DescriptionServicePort + 'static>
+    ReplayCase<RecordingKit, (C, W)> for ColumnsReplay
+{
+    const OPERATION: OperationId = OperationId::new(Self::POINT);
+    type Prepared = (W, C, Relation);
     type Expected = Vec<String>;
     type Output<'a> = Vec<ColumnDescription>;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: (C, W),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_length(capture, Self::OPERATION, 1)?;
+        check_length(
+            capture,
+            <Self as ReplayCase<RecordingKit, (C, W)>>::OPERATION,
+            1,
+        )?;
         let name = lines(capture, "input.capture")?
             .next()
             .ok_or_else(|| ReplayError::new("missing schema source"))?;
-        let RelationLookup::Found(relation) =
-            ryo_relations::CatalogService.relation_named(name.into())
-        else {
+        let RelationLookup::Found(relation) = kit.0.relation_named(name.into()) else {
             return Err(ReplayError::new("unknown schema source"));
         };
         let expected = lines(capture, "columns.capture")?
@@ -178,22 +182,17 @@ impl ReplayCase<RecordingKit> for ColumnsReplay {
             return Err(ReplayError::new("empty column reference"));
         }
         Ok(Preparation {
-            prepared: (
-                DescriptionReader::new(
-                    DescriptionService,
-                    kit.at_point("relations.description.columns"),
-                ),
-                relation,
-            ),
+            prepared: (kit.1, kit.0, relation),
             expected,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         state.0.describe(
-            ryo_relations::CatalogService
-                .declared_fields(state.1)
+            state
+                .1
+                .declared_fields(state.2)
                 .iter()
-                .map(|&column| ryo_relations::CatalogService.field(column)),
+                .map(|&column| state.1.field(column)),
         )
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

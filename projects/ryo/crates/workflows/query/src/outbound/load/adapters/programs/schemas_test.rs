@@ -25,7 +25,7 @@ use ryo_programs::{
     load::interface::LoadServicePort as _,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService, TermsService,
     catalog::types::Relation,
     description::types::{KindVocabulary, KindWord, LanguageName},
 };
@@ -131,9 +131,7 @@ fn sample_programs() -> Programs {
         },
         kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
         typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
+            ryo_relations::factory::new(Off),
             ryo_plan::factory::new(Off).sessions(),
         ))
         .typing(),

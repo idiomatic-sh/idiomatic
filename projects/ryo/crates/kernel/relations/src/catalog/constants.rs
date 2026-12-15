@@ -1,9 +1,6 @@
 //! Catalog spellings shared by multiple declarations.
 use super::types::{NameRef, wrap_name_ref};
 
-/// Neutral representation in the checked UTF-8 literal constructor.
-pub(super) const EMPTY_NAME: &str = "";
-
 /// Shared catalog spelling `argument-kind`.
 pub(crate) const ARGUMENT_KIND: NameRef<'static> = wrap_name_ref("argument-kind");
 /// Shared catalog spelling `binding`.

@@ -20,9 +20,7 @@ use crate::typing::concepts::{
 
 use crate::typing_sessions::interface::{StatementTypingServicePort, TypingSessionsServicePort};
 use instrumentation::Instruments;
-use ryo_relations::catalog::interface::ResolveCatalog;
-use ryo_relations::description::interface::DescribeColumns;
-use ryo_relations::terms::interface::Terms;
+use ryo_relations::catalog::interface::CatalogServicePort;
 
 /// Bind inputs for a planner component. The selected operation determines the contract.
 #[must_use = "Select the planner component to construct."]
@@ -37,17 +35,17 @@ pub struct Planner<T> {
     inputs: T,
 }
 
-impl<C, D, T, S> Planner<(C, D, T, S)>
+impl<C, S> Planner<(C, S)>
 where
-    C: ResolveCatalog + Send + Sync,
-    D: DescribeColumns + Send + Sync,
-    T: Terms + Send + Sync,
+    C: CatalogServicePort + Send + Sync,
     S: TypingSessionsServicePort,
 {
     /// Bind catalog lookup, vocabulary checks and statement sessions.
     #[must_use = "The typing service must be used to validate a query."]
     pub fn typing(self) -> impl TypingServicePort {
-        let (catalog, description, terms, sessions) = self.inputs;
+        let (catalog, sessions) = self.inputs;
+        let description = catalog.description();
+        let terms = catalog.terms();
         typing::factory::new(catalog, description, terms, sessions)
     }
 }

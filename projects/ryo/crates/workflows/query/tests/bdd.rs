@@ -68,7 +68,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 
 use ryo_language::FileTrees;
 use ryo_relations::{
-    CatalogService, DescriptionService, TermsService,
+    CatalogService, DescriptionService,
     catalog::types::Relation,
     description::types::{HostedRelation, KindVocabularies, RelationName},
     row_writer::types::Missing,
@@ -689,9 +689,7 @@ impl LoadOutboundPort for BddLoad {
                 rec.clone(),
             ),
             typing: ryo_plan::factory::new((
-                CatalogService,
-                DescriptionService,
-                TermsService,
+                ryo_relations::factory::new(rec.clone()),
                 ryo_plan::factory::new(rec.clone()).sessions(),
             ))
             .typing(),

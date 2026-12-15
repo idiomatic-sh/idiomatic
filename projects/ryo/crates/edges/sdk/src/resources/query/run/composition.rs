@@ -73,9 +73,6 @@ use ryo_query::{
     RunRequest, SchedulerError, SchedulerOutboundPort, SessionReportOutboundPort,
     SkippedDirectories, WorkerCount,
 };
-use ryo_relations::catalog::service::CatalogReader;
-use ryo_relations::description::service::DescriptionReader;
-use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     description::types::{HostedRelation, KindVocabularies},
@@ -1299,9 +1296,7 @@ impl<K: Instruments> RunComposer<K> {
                     self.kit.clone(),
                 ),
                 typing: ryo_plan::factory::new((
-                    CatalogReader::new(CatalogService, self.kit.clone()),
-                    DescriptionReader::new(DescriptionService, self.kit.clone()),
-                    VocabularyReader::new(self.kit.clone()),
+                    ryo_relations::factory::new(self.kit.clone()),
                     ryo_plan::factory::new(self.kit.clone()).sessions(),
                 ))
                 .typing(),
