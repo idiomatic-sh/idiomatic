@@ -18,7 +18,7 @@ use crate::domain::validation_languages::service_test::{
 use crate::outbound::check::fixtures::fake::{
     CallLog, CallStep, CheckFake, NoopInstruments, RootAnswer, real_check_service,
 };
-use crate::outbound::judge::fixtures::fake::{JudgeFake, real_lower_service};
+use crate::outbound::judge::fixtures::fake::{JudgeFake, real_judge, real_lower_service};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_language::{FileColumn, FileRelation};
 use ryo_operators::{OperatorName, StepCount, StepScope};
@@ -557,10 +557,7 @@ fn validator_accepts_interchangeable_declaration_sources() {
                 real_check_service(),
                 NoopInstruments,
             ),
-            crate::outbound::judge::adapters::plan::factory::new(
-                crate::factory::bind_judge(real_lower_service()),
-                NoopInstruments,
-            ),
+            crate::outbound::judge::adapters::plan::factory::new(real_judge(), NoopInstruments),
             language,
             NoopInstruments,
         );
@@ -638,10 +635,7 @@ fn duplicate_named_declarations_resolve_first_match() {
             real_check_service(),
             NoopInstruments,
         ),
-        crate::outbound::judge::adapters::plan::factory::new(
-            crate::factory::bind_judge(real_lower_service()),
-            NoopInstruments,
-        ),
+        crate::outbound::judge::adapters::plan::factory::new(real_judge(), NoopInstruments),
         crate::domain::validation_languages::factory::new(
             ScriptedLanguage::new(
                 KindVocabularies(Vec::new()),
@@ -719,10 +713,7 @@ fn multi_language_unknown_kind_lists_all_languages() {
             real_check_service(),
             NoopInstruments,
         ),
-        crate::outbound::judge::adapters::plan::factory::new(
-            crate::factory::bind_judge(real_lower_service()),
-            NoopInstruments,
-        ),
+        crate::outbound::judge::adapters::plan::factory::new(real_judge(), NoopInstruments),
         resolver,
         NoopInstruments,
     );

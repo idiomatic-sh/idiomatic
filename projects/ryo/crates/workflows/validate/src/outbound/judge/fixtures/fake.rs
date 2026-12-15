@@ -32,6 +32,14 @@ use ryo_table::table::{schema::Shape, types::ColumnName};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
+/// Exercise the adapter with a real planner, independent of the validator factory.
+pub(crate) fn real_judge()
+-> impl Fn(&CheckedQuery, &KindVocabularies) -> Result<JudgedQuery, PlanError> + Send + Sync {
+    use ryo_plan::lower::interface::LowerServicePort as _;
+    let lower = real_lower_service();
+    move |checked, kinds| lower.judge(checked, kinds)
+}
+
 /// Lowering environment used by [`real_lower_service`].
 pub(crate) struct ContractLowerEnv {
     /// Source of relation descriptions.
