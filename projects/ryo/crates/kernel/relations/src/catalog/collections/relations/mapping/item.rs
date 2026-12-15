@@ -44,7 +44,7 @@ macro_rules! mapping {
                 /// The mapping: its file and where it starts.
                 id Id: NodeId => Node;
                 /// How it is written.
-                kind Kind: MappingKind => Symbol(term_symbol);
+                kind Kind: MappingKind => Symbol($crate::terms::types::Symbol::from);
                 /// Its place in a sequence of mappings, otherwise zero.
                 ordinal Ordinal: Integer => Number;
                 /// The entry or sequence element that holds it: its file and where it starts.

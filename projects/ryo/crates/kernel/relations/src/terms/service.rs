@@ -6,6 +6,7 @@ use super::constants::{
 };
 use super::interface::{Term, Terms, TermsServicePort};
 use super::types::{ReasonName, ReasonSpelling};
+use crate::TermsService as StaticTerms;
 use crate::terms::collections::vocabularies::interface::{
     CollectWords, VocabulariesItem, VocabularyPoint, VocabularyProjectionServicePort,
 };
@@ -17,9 +18,6 @@ use instrumentation::{Instruments, PointName};
 use ryo_table::table::types::NameText;
 use strum::IntoEnumIterator as _;
 
-/// Resolves each closed term to its declared text and number.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct TermsService;
 /// First reserved symbol assigned to this vocabulary block.
 const fn start_of(block: WordBlock) -> Symbol {
     super::types::wrap_symbol(
@@ -36,12 +34,10 @@ const fn start_of(block: WordBlock) -> Symbol {
                 },
     )
 }
-/// Encode the closed word using its block and ordinal.
-pub(crate) fn term_symbol<T>(term: T) -> Symbol
-where
-    T: Term,
-{
-    (u32::from(start_of(T::BLOCK)) + u32::from(term.number())).into()
+impl<T: Term> From<T> for Symbol {
+    fn from(term: T) -> Self {
+        (u32::from(start_of(T::BLOCK)) + u32::from(term.number())).into()
+    }
 }
 impl<R> Terms for R
 where
@@ -51,7 +47,7 @@ where
     where
         T: Term,
     {
-        term_symbol(term)
+        Symbol::from(term)
     }
     fn unknown_symbol(&self, reason: UnknownReason) -> Symbol {
         (u32::from(start_of(WordBlock::Unknown)) + u32::from(u8::from(reason))).into()
@@ -91,7 +87,7 @@ where
             T: Term,
         {
             DeclaredTerm {
-                symbol: term_symbol(term),
+                symbol: Symbol::from(term),
                 text: term.text(),
             }
         }
@@ -122,19 +118,19 @@ impl From<VocabularyPoint> for PointName {
 
 /// Read closed vocabularies during typing using the query worker's measurement adapter.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct VocabularyReader<I> {
+pub(super) struct TermsService<I> {
     /// The worker's kit, shared only with this owner’s vocabulary implementations.
     instruments: I,
 }
 
-impl<I: Instruments> VocabularyReader<I> {
+impl<I: Instruments> TermsService<I> {
     /// Bind the query worker's instruments.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl VocabularyProjectionServicePort for &TermsService {
+impl VocabularyProjectionServicePort for &StaticTerms {
     fn project<V>(&self, words: impl Iterator<Item = NameText<'static>>) -> Vec<NameText<'static>>
     where
         V: VocabulariesItem,
@@ -143,7 +139,7 @@ impl VocabularyProjectionServicePort for &TermsService {
     }
 }
 
-impl<I: Instruments> VocabularyProjectionServicePort for &VocabularyReader<I> {
+impl<I: Instruments> VocabularyProjectionServicePort for &TermsService<I> {
     #[track_caller]
     fn project<V>(&self, words: impl Iterator<Item = NameText<'static>>) -> Vec<NameText<'static>>
     where
@@ -154,7 +150,7 @@ impl<I: Instruments> VocabularyProjectionServicePort for &VocabularyReader<I> {
     }
 }
 
-impl<I: Instruments> TermsServicePort for VocabularyReader<I> {
+impl<I: Instruments> TermsServicePort for TermsService<I> {
     fn owner_of(&self, block: WordBlock) -> NameText<'static> {
         vocabulary_owner(block)
     }

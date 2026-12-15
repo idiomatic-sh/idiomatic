@@ -51,13 +51,13 @@ macro_rules! package_dependency {
                 /// The name of the package depended on.
                 package Package: Symbol => Symbol;
                 /// How it is depended on.
-                kind Kind: DependencyKind => Symbol(term_symbol);
+                kind Kind: DependencyKind => Symbol($crate::terms::types::Symbol::from);
                 /// What must hold for the dependency to apply, empty when nothing. Source text: a platform expression as the manifest writes it.
                 condition Condition: Symbol => Symbol;
                 /// Whether it is needed only when asked for.
                 optional Optional: Optionality => Flag(optionality_flag);
                 /// Where the manifest says the package comes from: `registry`, `path`, `git`, `url` or `workspace`.
-                origin Origin: DependencyOrigin => Symbol(term_symbol);
+                origin Origin: DependencyOrigin => Symbol($crate::terms::types::Symbol::from);
                 /// The version requirement as the manifest writes it, empty when it writes none (a dependency on a path or a git revision alone,
                 /// or a name with no version).
                 /// written, operators included.

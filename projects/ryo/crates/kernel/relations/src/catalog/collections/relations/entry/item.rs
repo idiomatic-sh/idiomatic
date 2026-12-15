@@ -46,7 +46,7 @@ macro_rules! entry {
                 /// The key, decoded.
                 key Key: Symbol => Symbol;
                 /// What the value is.
-                kind Kind: ValueKind => Symbol(term_symbol);
+                kind Kind: ValueKind => Symbol($crate::terms::types::Symbol::from);
                 /// The entry: its file and where it starts.
                 occurrence Occurrence: NodeId => Node;
                 /// Its place within its owner.

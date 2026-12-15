@@ -44,7 +44,7 @@ macro_rules! sequence_element {
                 /// The value decoded when it is text, otherwise empty. Free text: a decoded string is whatever the file says.
                 decoded Decoded: Symbol => Symbol;
                 /// What the value is.
-                kind Kind: ValueKind => Symbol(term_symbol);
+                kind Kind: ValueKind => Symbol($crate::terms::types::Symbol::from);
                 /// The element: its file and where it starts.
                 occurrence Occurrence: NodeId => Node;
                 /// Its place in the sequence.

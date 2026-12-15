@@ -1,6 +1,7 @@
 //! Relation descriptions and promises.
 use super::interface::DescriptionServicePort;
 use super::types::{ColumnDescription, DescriptionPoint};
+use crate::DescriptionService as StaticDescription;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::{
     CatalogField, Class, Column, Folder, OptionalCapability, Provenance, Relation, RelationNotes,
@@ -12,10 +13,6 @@ use crate::terms::types::{Vocabulary, WordBlock};
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::{Instruments, PointName};
 use ryo_table::table::types::ColumnName;
-
-/// Describes the catalog's provenance and language obligations.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DescriptionService;
 
 /// Resolve the declared optional or baseline language capability.
 macro_rules! promise {
@@ -86,11 +83,11 @@ macro_rules! description {
     };
 }
 
-impl Description for DescriptionService {
+impl Description for StaticDescription {
     each_relation!(@declared description);
 }
 
-impl<I> Description for DescriptionReader<I> {
+impl<I> Description for DescriptionService<I> {
     each_relation!(@declared description);
 }
 
@@ -160,19 +157,19 @@ impl From<DescriptionPoint> for PointName {
 
 /// Resolve a complete column schema on the query worker.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct DescriptionReader<I> {
+pub(super) struct DescriptionService<I> {
     /// Worker instrumentation selected at composition.
     instruments: I,
 }
 
-impl<I: Instruments> DescriptionReader<I> {
+impl<I: Instruments> DescriptionService<I> {
     /// Bind the selected worker recorder.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> DescriptionServicePort for DescriptionReader<I> {
+impl<I: Instruments> DescriptionServicePort for DescriptionService<I> {
     fn describe(
         &self,
         fields: impl ExactSizeIterator<Item = CatalogField>,

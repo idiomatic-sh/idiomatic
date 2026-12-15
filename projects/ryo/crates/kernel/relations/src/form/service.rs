@@ -8,7 +8,6 @@ use crate::cells::interface::EncodeRow;
 use crate::cells::types::{FileId, Flag};
 use crate::row_writer::interface::{ReportDelivery, Rows};
 use crate::row_writer::types::{Missing, ReportScope, ReportText};
-use crate::terms::service::term_symbol;
 use crate::terms::types::Optionality;
 use instrumentation::{Instruments, PointName};
 

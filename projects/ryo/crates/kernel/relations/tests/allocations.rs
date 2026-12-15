@@ -13,5 +13,9 @@ mod catalog;
 mod suites;
 
 fn main() -> Result<()> {
-    ryo_replay::run_allocations(&[suites::catalog::allocations::ALLOCATION_CASES])
+    ryo_replay::run_allocations(&[
+        suites::terms::allocations::ALLOCATION_CASES,
+        suites::description::allocations::ALLOCATION_CASES,
+        suites::catalog::allocations::ALLOCATION_CASES,
+    ])
 }

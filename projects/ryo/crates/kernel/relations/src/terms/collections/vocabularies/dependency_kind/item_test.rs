@@ -1,7 +1,7 @@
 //! Verify the ordered vocabulary encoded in the original catalog.
 use super::super::interface::VocabulariesItem as _;
+use crate::TermsService;
 use crate::terms::interface::{Term as _, Terms as _};
-use crate::terms::service::TermsService;
 use crate::terms::types::DependencyKind;
 use strum::IntoEnumIterator as _;
 

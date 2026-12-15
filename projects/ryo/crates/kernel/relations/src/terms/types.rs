@@ -1,7 +1,26 @@
 //! Terms data and conversions.
-pub use super::collections::vocabularies::interface::WordBlock;
 
 use ryo_table::table::types::NameText;
+
+/// Where each closed set's words begin among the numbers a name can have: a word is a name that
+/// no file has to write down, so it is found by its number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum WordBlock {
+    /// The words of `DeclarationKind`.
+    Declaration,
+    /// A name a callable binds to an argument or to a result.
+    Parameter,
+    /// The words of `ValueKind`.
+    Value,
+    /// The words of `MappingKind`.
+    Mapping,
+    /// The words of `DependencyKind`.
+    Dependency,
+    /// The reasons a language declares for a value it cannot resolve statically, by their place in its list.
+    Unknown,
+    /// The words of `DependencyOrigin`.
+    Origin,
+}
 
 /// What a declaration declares: the closed set of abstractions every language maps its own
 /// declaration kinds onto, keeping its own distinction in the row's refinement.

@@ -1,10 +1,21 @@
 //! The terms contract.
-pub use super::collections::vocabularies::interface::Term;
 
 use crate::terms::types::{
     AbsenceCause, DeclaredTerm, Symbol, SymbolMeaning, UnknownReason, WordBlock, Wordness,
 };
 use ryo_table::table::types::NameText;
+use ryo_tree::tree_read::types::ChildOrdinal;
+
+/// The handle of `Terms`: each closed word set implements it, so `term_symbol` takes any of them. Implemented by
+/// `DeclarationKind`, `ParameterKind`, `ValueKind`, `MappingKind`, `DependencyKind` and `DependencyOrigin`.
+pub trait Term: Copy {
+    /// The block of numbers the set's words are in.
+    const BLOCK: WordBlock;
+    /// The word's number within its set.
+    fn number(self) -> ChildOrdinal;
+    /// The word as text, for where it leaves the engine.
+    fn text(self) -> NameText<'static>;
+}
 
 /// What a `Symbol` cell stands for and how a language writes the closed words. Per cell, so every call is two
 /// subtractions and a `match` that inline.

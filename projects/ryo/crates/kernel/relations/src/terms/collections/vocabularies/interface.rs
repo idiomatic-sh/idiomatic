@@ -1,37 +1,7 @@
 //! The contract and number blocks shared by the closed term vocabularies.
+use crate::terms::interface::Term;
 use ryo_table::table::types::NameText;
 use ryo_tree::tree_read::types::ChildOrdinal;
-
-/// Where each closed set's words begin among the numbers a name can have: a word is a name that
-/// no file has to write down, so it is found by its number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum WordBlock {
-    /// The words of `DeclarationKind`.
-    Declaration,
-    /// A name a callable binds to an argument or to a result.
-    Parameter,
-    /// The words of `ValueKind`.
-    Value,
-    /// The words of `MappingKind`.
-    Mapping,
-    /// The words of `DependencyKind`.
-    Dependency,
-    /// The reasons a language declares for a value it cannot resolve statically, by their place in its list.
-    Unknown,
-    /// The words of `DependencyOrigin`.
-    Origin,
-}
-
-/// The handle of `Terms`: each closed word set implements it, so `term_symbol` takes any of them. Implemented by
-/// `DeclarationKind`, `ParameterKind`, `ValueKind`, `MappingKind`, `DependencyKind` and `DependencyOrigin`.
-pub trait Term: Copy {
-    /// The block of numbers the set's words are in.
-    const BLOCK: WordBlock;
-    /// The word's number within its set.
-    fn number(self) -> ChildOrdinal;
-    /// The word as text, for where it leaves the engine.
-    fn text(self) -> NameText<'static>;
-}
 
 /// Projection of a closed vocabulary requested by a query.
 #[derive(strum::IntoStaticStr)]

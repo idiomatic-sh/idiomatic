@@ -1,6 +1,7 @@
 //! Static catalog access.
 use super::interface::{CatalogServicePort, ResolveCatalog};
 use super::types::{CatalogField, LookupPoint, NameSpelling, RelationShape, SourceLookup};
+use crate::CatalogService as StaticCatalog;
 use crate::catalog::collections::relations;
 use crate::catalog::collections::relations::interface::ErasedColumns as _;
 use crate::catalog::interface::{Catalog, RelationsItem};
@@ -15,10 +16,6 @@ use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::{Instruments, PointName};
 use ryo_table::table::types::{CellKind, Count};
 use std::path::Path;
-
-/// Answers catalog lookups from static declarations.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CatalogService;
 
 /// Give each catalog variant one static descriptor position shared by its ordinal and name.
 macro_rules! ordinals {
@@ -131,11 +128,11 @@ macro_rules! catalog_methods {
         }
     };
 }
-impl Catalog for CatalogService {
+impl Catalog for StaticCatalog {
     each_relation!(catalog_methods);
 }
 
-impl<D, T, I> Catalog for CatalogReader<D, T, I> {
+impl<D, T, I> Catalog for CatalogService<D, T, I> {
     each_relation!(catalog_methods);
 }
 impl Display for Folder {
@@ -164,7 +161,7 @@ impl From<LookupPoint> for PointName {
 
 /// Resolve named relations on the query worker.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct CatalogReader<D, T, I> {
+pub(super) struct CatalogService<D, T, I> {
     /// Selected column metadata reader.
     description: D,
     /// Selected closed vocabulary reader.
@@ -173,7 +170,7 @@ pub(super) struct CatalogReader<D, T, I> {
     instruments: I,
 }
 
-impl<D, T, I: Instruments> CatalogReader<D, T, I> {
+impl<D, T, I: Instruments> CatalogService<D, T, I> {
     /// Bind the typed catalog and its worker.
     pub(super) const fn new(description: D, terms: T, instruments: I) -> Self {
         Self {
@@ -184,7 +181,7 @@ impl<D, T, I: Instruments> CatalogReader<D, T, I> {
     }
 }
 
-impl<D, T, I: Instruments> ResolveCatalog for CatalogReader<D, T, I> {
+impl<D, T, I: Instruments> ResolveCatalog for CatalogService<D, T, I> {
     fn resolve(&self, name: NameRef<'_>) -> SourceLookup {
         self.instruments.measure(LookupPoint::Resolve.into(), || {
             let RelationLookup::Found(relation) = self.relation_named(name) else {
@@ -222,7 +219,7 @@ macro_rules! admissions {
 }
 each_relation!(admissions);
 
-impl<D, T, I> CatalogServicePort for CatalogReader<D, T, I>
+impl<D, T, I> CatalogServicePort for CatalogService<D, T, I>
 where
     D: DescriptionServicePort + Clone + Send + Sync,
     T: TermsServicePort + Clone + Send + Sync,

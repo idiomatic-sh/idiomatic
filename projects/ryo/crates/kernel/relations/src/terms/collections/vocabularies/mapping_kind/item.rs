@@ -1,5 +1,7 @@
 //! The mapping kind vocabulary.
-use super::super::interface::{Term, VocabulariesItem, WordBlock};
+use super::super::interface::VocabulariesItem;
+use crate::terms::interface::Term;
+use crate::terms::types::WordBlock;
 use ryo_table::table::types::NameText;
 use ryo_tree::tree_read::types::ChildOrdinal;
 

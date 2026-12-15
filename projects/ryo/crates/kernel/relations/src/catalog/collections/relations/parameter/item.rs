@@ -44,7 +44,7 @@ macro_rules! parameter {
                 /// The parameter: its file and where it starts.
                 id Id: NodeId => Node;
                 /// How it takes its argument.
-                kind Kind: ParameterKind => Symbol(term_symbol);
+                kind Kind: ParameterKind => Symbol($crate::terms::types::Symbol::from);
                 /// What it is in the language's own words.
                 refinement Refinement: Symbol => Symbol;
                 /// The name, as written.

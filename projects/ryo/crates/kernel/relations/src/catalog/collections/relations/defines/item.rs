@@ -44,7 +44,7 @@ macro_rules! defines {
                 /// The declaration: its file and where it starts.
                 id Id: NodeId => Node;
                 /// What it declares, from the shared closed set.
-                kind Kind: DeclarationKind => Symbol(term_symbol);
+                kind Kind: DeclarationKind => Symbol($crate::terms::types::Symbol::from);
                 /// What it is in the language's own words.
                 refinement Refinement: Symbol => Symbol;
                 /// The name, as written.
