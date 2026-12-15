@@ -312,8 +312,9 @@ fn parser_uses_the_selected_source_reader() {
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
 }
 
-/// A caller-selected base policy for a document with no explicit base element.
-struct Outside;
+/// A caller-selected resolver that checks the document base before handling targets.
+#[derive(Clone, Copy)]
+struct Outside(Option<&'static str>);
 
 impl crate::domain::bases::interface::ReadBase for Outside {
     fn based<'a>(
@@ -321,7 +322,7 @@ impl crate::domain::bases::interface::ReadBase for Outside {
         file: ryo_language::SourcePath<'a>,
         href: Option<ryo_language::WrittenTarget<'_>>,
     ) -> crate::domain::bases::types::Targeting<'a> {
-        assert!(href.is_none());
+        assert_eq!(href.map(|value| <&str>::from(value.0)), self.0);
         crate::domain::bases::types::Targeting {
             file,
             base: crate::domain::bases::types::Base::Outside,
@@ -335,7 +336,7 @@ impl crate::domain::bases::interface::Bases for Outside {
     where
         I: ryo_language::Instruments,
     {
-        Self
+        *self
     }
 
     fn resolved<'a>(
@@ -346,29 +347,39 @@ impl crate::domain::bases::interface::Bases for Outside {
         scratch: &'a mut crate::domain::bases::types::UrlBuffer,
     ) -> ryo_language::NameText<'a> {
         assert_eq!(at.base, crate::domain::bases::types::Base::Outside);
-        assert_eq!(whose, crate::domain::bases::types::Whose::Other);
         scratch.0.clear();
-        scratch.0.push_str("outside/");
+        scratch.0.push_str(match whose {
+            crate::domain::bases::types::Whose::Base => "base/",
+            crate::domain::bases::types::Whose::Other => "outside/",
+        });
         scratch.0.push_str(<&str>::from(written.0));
         ryo_language::NameText::from(scratch.0.as_str())
     }
 }
 
-/// Both nested attributes must use the selected base and resolver on the real writer.
+/// Check nested targets, then reuse the scratch buffer for a shorter URL in a template.
 fn selected_targets() {
+    check_targets(
+        None,
+        b"<a href=' link '><img src='image'></a>",
+        &["outside/link", "outside/image"],
+    );
+    check_targets(
+        Some("assets/"),
+        b"<base href='assets/'><a href='long-name.html'></a><template><img src='i'></template>",
+        &["base/assets/", "outside/long-name.html", "outside/i"],
+    );
+}
+
+fn check_targets(base: Option<&'static str>, source: &[u8], expected: &[&str]) {
     use crate::domain::nodes::types::Node;
     use crate::domain::syntax::{constants::TARGET_PROPERTY, types::Kind};
     use ryo_language::{FileTrees as _, NameText, PropertyText, TreeLookup as _};
-    let parser = super::factory::new(QuietKit, Outside, ryo_language::LosslessTreesService);
+    let parser = super::factory::new(QuietKit, Outside(base), ryo_language::LosslessTreesService);
     let trees = ryo_language::testing::trees::factory::new(QuietKit);
     let mut tree = trees.empty();
     let builder = tree.writer(Count::from(64_usize));
-    read(
-        &parser,
-        builder,
-        &request("site.html", b"<a href=' link '><img src='image'></a>"),
-    )
-    .expect("parse nested URLs");
+    read(&parser, builder, &request("site.html", source)).expect("parse nested URLs");
     let published = builder.finished();
     let table = published.as_ref();
     let targets = table[kind_bits(Kind::Node(Node::Attribute))]
@@ -377,9 +388,9 @@ fn selected_targets() {
         .collect::<Vec<_>>();
     assert_eq!(
         targets,
-        [
-            PropertyText::Recorded(NameText::from("outside/link")),
-            PropertyText::Recorded(NameText::from("outside/image"))
-        ]
+        expected
+            .iter()
+            .map(|&target| PropertyText::Recorded(NameText::from(target)))
+            .collect::<Vec<_>>()
     );
 }
