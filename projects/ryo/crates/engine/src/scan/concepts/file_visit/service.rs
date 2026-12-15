@@ -411,7 +411,11 @@ where
             catalog,
             upfront,
             registrar,
-        }: super::types::GroupPreparation<Cat, I>,
+        }: super::types::GroupPreparation<
+            ScanCatalog<Cat, I>,
+            UpfrontIndexer<I>,
+            CrossingRegistrar<I>,
+        >,
         terms: T,
         dictionaries: D,
         hosts: crate::scan::concepts::file_relations::service::RelationWords<D, Tab>,
