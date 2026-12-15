@@ -47,7 +47,7 @@ fn rejects_absent_and_list_comparison_operands() {
             crate::PlanConstant::List(vec![]),
         ),
     ] {
-        let result = crate::compare::concepts::binding::service::PureBinder::new(
+        let result = crate::compare::concepts::binding::service_test::PureBinder::new(
             ryo_symbols::factory::new(instrumentation::Off),
             instrumentation::Off,
         )

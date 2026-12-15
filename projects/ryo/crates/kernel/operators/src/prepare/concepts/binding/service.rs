@@ -367,7 +367,7 @@ impl<
     Owner: ObservationServicePort
         + OperatorShape<OperatorCall>
         + crate::prepare::concepts::demands::interface::DemandsServicePort
-        + crate::compare::concepts::binding::interface::BindingServicePort,
+        + crate::compare::concepts::select_binding::interface::SelectBindingServicePort,
 > super::interface::BindingServicePort for Owner
 {
     fn build_graph(

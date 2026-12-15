@@ -306,7 +306,7 @@ fn a_number_the_query_wrote_is_that_number() {
     let authored = crate::PlanExpression::Literal(crate::PlanConstant::Number(
         crate::PlanNumber::Whole(7.into()),
     ));
-    let bound = crate::compare::concepts::binding::service::PureBinder::new(
+    let bound = crate::compare::concepts::binding::service_test::PureBinder::new(
         ryo_symbols::factory::new(Off),
         Off,
     )

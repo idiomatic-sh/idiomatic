@@ -1,13 +1,13 @@
 // ignore: idiomatic.arch/file-length - scalar expression binder state machine (descend/resume/finish across PlanExpression variants) is one cohesive unit; splitting would drill mutable BindingState across files
 //! Bind source-column references and scalar calls once before scanning rows.
+use super::interface::BindingServicePort;
 #[cfg(test)]
 use crate::compare::interface::ScalarDispatchServicePort as _;
-#[cfg(test)]
-use crate::compare::service::ScalarFunctions;
 use crate::compare::types::{
     ExpressionColumn, LiteralText, PlanConstant, PlanExpression, Scalar, SourceAlias,
 };
 use crate::operator_catalog::errors::OperatorFault;
+use instrumentation::Instruments;
 
 use ryo_table::table::{schema::Shape, types::CellKind};
 
@@ -110,38 +110,40 @@ fn start_columns(binder: &mut super::schema::SelectBinder<'_>, condition: Scalar
 }
 
 /// Start resumable binding of a `SelectArguments` condition and projected columns.
-pub(crate) fn begin_select(
-    arguments: &crate::operator_catalog::types::SelectArguments,
-) -> super::schema::SelectBinder<'_> {
-    use super::schema::{BindFrame, SelectBinder, SelectStage};
-    use crate::operands::types::{ProbeMark, RowCondition};
-    let mut binder = SelectBinder {
-        arguments,
-        pending: None,
-        frames: Vec::new(),
-        admission: None,
-        stage: SelectStage::Condition,
-    };
-    let pushed = match &arguments.probe {
-        ProbeMark::Filtered(extra) => Some(extra.as_ref()),
-        ProbeMark::Unmarked | ProbeMark::Probed(_) => None,
-    };
-    match (&arguments.condition, pushed) {
-        (RowCondition::Tested(expr), Some(extra)) => {
-            binder.frames.push(BindFrame::AndLeft(extra));
-            binder.pending = Some(crate::compare::service::expression(expr));
+impl<'a> From<&'a crate::operator_catalog::types::SelectArguments>
+    for super::schema::SelectBinder<'a>
+{
+    fn from(arguments: &'a crate::operator_catalog::types::SelectArguments) -> Self {
+        use super::schema::{BindFrame, SelectBinder, SelectStage};
+        use crate::operands::types::{ProbeMark, RowCondition};
+        let mut binder = SelectBinder {
+            arguments,
+            pending: None,
+            frames: Vec::new(),
+            admission: None,
+            stage: SelectStage::Condition,
+        };
+        let pushed = match &arguments.probe {
+            ProbeMark::Filtered(extra) => Some(extra.as_ref()),
+            ProbeMark::Unmarked | ProbeMark::Probed(_) => None,
+        };
+        match (&arguments.condition, pushed) {
+            (RowCondition::Tested(expr), Some(extra)) => {
+                binder.frames.push(BindFrame::AndLeft(extra));
+                binder.pending = Some(crate::compare::service::expression(expr));
+            }
+            (RowCondition::Tested(expr), None) => {
+                binder.pending = Some(crate::compare::service::expression(expr));
+            }
+            (RowCondition::Every, Some(extra)) => {
+                binder.pending = Some(extra);
+            }
+            (RowCondition::Every, None) => {
+                start_columns(&mut binder, Scalar::Value(CellKind::Flag, 1.into()));
+            }
         }
-        (RowCondition::Tested(expr), None) => {
-            binder.pending = Some(crate::compare::service::expression(expr));
-        }
-        (RowCondition::Every, Some(extra)) => {
-            binder.pending = Some(extra);
-        }
-        (RowCondition::Every, None) => {
-            start_columns(&mut binder, Scalar::Value(CellKind::Flag, 1.into()));
-        }
+        binder
     }
-    binder
 }
 
 /// Apply a compiled predicate result from `Compare::bind` / `Compare::bind_globs` to the top frame.
@@ -365,11 +367,22 @@ fn reduce_list_frame<'a>(
     }
 }
 
-impl<
-    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-        + crate::compare::concepts::binding::interface::BindingServicePort,
-> crate::compare::concepts::select_binding::interface::SelectBindingServicePort for Owner
-{
+/// Resume an expression traversal with the same dictionary across binding requests.
+pub(super) struct BindingService<'a, I, L> {
+    /// Operation recorder borrowed from the selecting worker.
+    kit: &'a I,
+    /// The worker's configured literal and column resolver.
+    literals: &'a L,
+}
+
+impl<'a, I: Instruments, L: ScalarLiteralsServicePort> BindingService<'a, I, L> {
+    /// Bind once before starting a selection, including all resumed steps.
+    pub(super) const fn new(kit: &'a I, literals: &'a L) -> Self {
+        Self { kit, literals }
+    }
+}
+
+impl<I: Instruments, L: ScalarLiteralsServicePort> BindingServicePort for BindingService<'_, I, L> {
     fn bind_select_step(
         &self,
         binder: &mut super::schema::SelectBinder<'_>,
@@ -378,11 +391,11 @@ impl<
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<super::schema::SelectBindStep, OperatorFault> {
         use super::schema::SelectBindStep;
-        use instrumentation::Instruments as _;
-        let kit = self.operation_observer();
+        let kit = self.kit;
         let point = concat!(module_path!(), stringify!(::bind_select_step)).into();
         let start = kit.enter(point);
         let result = self
+            .literals
             .step_select_inner(binder, compiled, shapes, symbols)
             .map_err(|later| binder.admission.take().map_or(later, |first| *first));
         let outcome = match &result {
@@ -701,41 +714,21 @@ fn finish_stage_expr(
     }
 }
 
-impl<R: crate::run::concepts::resources::interface::Resources>
-    super::interface::ScalarWordsServicePort for R
-{
-    fn path(
-        &self,
-        file: ryo_table::table::types::CellWord,
-    ) -> ryo_symbols::lookup::types::TextBytes<'_> {
-        crate::run::concepts::resources::interface::Resources::path(self, file)
-    }
-    fn intern_word(
-        &mut self,
-        text: ryo_symbols::lookup::types::TextBytes<'_>,
-    ) -> ryo_symbols::lookup::types::TextId {
-        crate::run::concepts::resources::interface::Resources::intern_word(self, text)
-    }
-    fn symbols(&mut self) -> &mut ryo_symbols::intern::types::Dictionary {
-        crate::run::concepts::resources::interface::Resources::symbols(self)
-    }
-}
+#[cfg(test)]
+use super::service_test::PureBinder;
 
-/// Test-owned pure binding with explicitly chosen scalar instruments.
 #[cfg(test)]
-pub(crate) struct PureBinder<I, Words> {
-    dictionaries: Words,
-    functions: ScalarFunctions<I>,
-}
-#[cfg(test)]
-impl<I: instrumentation::Instruments, Words: ryo_symbols::intern::interface::InternServicePort>
+impl<I: Instruments, Words: ryo_symbols::intern::interface::InternServicePort>
     PureBinder<I, Words>
 {
     /// Construct a pure test binder with its selected kit.
     pub(crate) fn new(dictionaries: Words, instruments: I) -> Self {
         Self {
             dictionaries,
-            functions: ScalarFunctions::new(crate::FunctionItems::all(), instruments),
+            functions: crate::compare::service::ScalarFunctions::new(
+                crate::FunctionItems::all(),
+                instruments,
+            ),
         }
     }
     /// Bind a call expression using pure literal compilation (for unit tests).
@@ -941,8 +934,8 @@ impl<I: instrumentation::Instruments, Words: ryo_symbols::intern::interface::Int
     }
 }
 
-use super::interface::ScalarLiteralsServicePort;
-impl<Owner: crate::compare::concepts::binding::interface::BindingServicePort>
+use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServicePort;
+impl<Owner: crate::compare::concepts::select_binding::interface::SelectBindingServicePort>
     ScalarLiteralsServicePort for Owner
 {
     fn column<'a>(
@@ -1210,7 +1203,8 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 
 #[cfg(test)]
 impl<I, Words: ryo_symbols::intern::interface::InternServicePort>
-    crate::compare::concepts::binding::interface::BindingServicePort for PureBinder<I, Words>
+    crate::compare::concepts::select_binding::interface::SelectBindingServicePort
+    for PureBinder<I, Words>
 {
     type Words = Words;
     fn literals(&self) -> &Words {

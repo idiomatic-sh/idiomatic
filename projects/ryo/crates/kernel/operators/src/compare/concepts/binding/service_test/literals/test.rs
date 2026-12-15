@@ -1,9 +1,9 @@
 //! Exercise the configured literal binder and the resumable selection state.
 use super::super::super::{
-    interface::ScalarLiteralsServicePort,
+    schema::SelectBinder,
     schema::{BindFrame, BoundColumns, BoundSelect, SelectBindStep},
-    service::begin_select,
 };
+use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServicePort;
 use crate::compare::types::{
     ExpressionColumn, Function, FunctionCall, PlanConstant, PlanExpression, Scalar, SourceAlias,
 };
@@ -85,7 +85,7 @@ fn check(
 
     let expr = PlanExpression::Literal(PlanConstant::Text("shared".to_owned().into()));
     let call = literal_match(&expr);
-    let mut binder = begin_select(args);
+    let mut binder = SelectBinder::from(args);
     let Ok(Some(Err(SelectBindStep::NeedLiteral(function, pattern)))) =
         service.descend_call(&mut binder, &call, &[], words)
     else {
@@ -103,7 +103,7 @@ fn check(
     );
     let invalid = nested_globs(&expr);
     let list = PlanExpression::List(vec![]);
-    let mut fresh = begin_select(args);
+    let mut fresh = SelectBinder::from(args);
     assert_eq!(
         service.descend_call(&mut fresh, &invalid, &[], words).err(),
         Some(OperatorFault::WrongBinding)

@@ -35,7 +35,7 @@ fn binds_columns_literals_and_patterns() {
             PlanExpression::Literal(PlanConstant::Text(String::from("^a+$").into())),
         ],
     });
-    let bound = crate::compare::concepts::binding::service::PureBinder::new(
+    let bound = PureBinder::new(
         ryo_symbols::factory::new(instrumentation::Off),
         instrumentation::Off,
     )
@@ -54,7 +54,7 @@ fn binds_columns_literals_and_patterns() {
             PlanExpression::Literal(PlanConstant::Text(String::from("[unclosed").into())),
         ],
     });
-    let deferred = crate::compare::concepts::binding::service::PureBinder::new(
+    let deferred = PureBinder::new(
         ryo_symbols::factory::new(instrumentation::Off),
         instrumentation::Off,
     )
@@ -109,7 +109,7 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
         });
     }
 
-    let bound = crate::compare::concepts::binding::service::PureBinder::new(
+    let bound = PureBinder::new(
         ryo_symbols::factory::new(instrumentation::Off),
         instrumentation::Off,
     )
@@ -190,7 +190,7 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
         })),
     });
 
-    let bound = crate::compare::concepts::binding::service::PureBinder::new(
+    let bound = PureBinder::new(
         ryo_symbols::factory::new(instrumentation::Off),
         instrumentation::Off,
     )
@@ -244,7 +244,7 @@ fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
     let kit = instrumentation::recording::Recorder::default();
     let kernels =
         crate::test_worker::kernels(ryo_symbols::factory::new(instrumentation::Off), kit.clone());
-    check(&kernels);
+    check(&super::factory::new(&kit, &kernels));
     let snapshot = kit.snapshot().expect("binding faults close their own call");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::compare::concepts::binding::service::bind_select_step"];
     assert_eq!(point.calls, 6);
@@ -253,11 +253,9 @@ fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
     assert_eq!(point.outcomes["Failed"], 3);
 }
 
-fn check(
-    service: &impl crate::compare::concepts::select_binding::interface::SelectBindingServicePort,
-) {
+fn check(service: &impl super::interface::BindingServicePort) {
+    use super::schema::SelectBinder;
     use super::schema::{BoundColumns, BoundSelect, SelectBindStep};
-    use super::service::begin_select;
     use crate::{CountMark, ProbeMark, RowCondition, SelectArguments, SelectedColumns};
     let mut symbols =
         ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
@@ -275,7 +273,7 @@ fn check(
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     };
-    let mut binder = begin_select(&args);
+    let mut binder = SelectBinder::from(&args);
     assert!(matches!(
         service.bind_select_step(
             &mut binder,
@@ -286,7 +284,7 @@ fn check(
         Err(OperatorFault::WrongBinding)
     ));
     for first in [None, Some(OperatorFault::SourceNotText)] {
-        let mut active = begin_select(&args);
+        let mut active = SelectBinder::from(&args);
         active.admission = first.clone().map(Box::new);
         let Ok(SelectBindStep::NeedGlobs(patterns)) =
             service.bind_select_step(&mut active, None, &[], &mut symbols)
@@ -312,7 +310,7 @@ fn check(
         condition: RowCondition::Every,
         ..args
     };
-    let mut all = begin_select(&every);
+    let mut all = SelectBinder::from(&every);
     let Ok(SelectBindStep::Done(BoundSelect {
         condition: Scalar::Value(kind, word),
         columns: BoundColumns::All,
@@ -322,4 +320,12 @@ fn check(
         panic!("an unfiltered selection binds every row without a predicate");
     };
     assert_eq!((kind, word), (CellKind::Flag, 1_u64.into()));
+}
+
+use crate::compare::service::ScalarFunctions;
+/// Test-owned pure binding with explicitly chosen scalar instruments.
+#[cfg(test)]
+pub(crate) struct PureBinder<I, Words> {
+    pub(super) dictionaries: Words,
+    pub(super) functions: ScalarFunctions<I>,
 }

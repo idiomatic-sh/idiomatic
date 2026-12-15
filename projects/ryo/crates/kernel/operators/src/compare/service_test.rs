@@ -340,8 +340,8 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
 #[test]
 fn symbol_set_and_hoisted_constant_predicate_binding() {
     use super::service::{MembershipHit, build_symbol_set, symbol_set_contains};
-    use crate::compare::concepts::binding::service::begin_select;
-    use crate::compare::concepts::select_binding::interface::SelectBindingServicePort as _;
+    use crate::compare::concepts::binding::interface::BindingServicePort as _;
+    use crate::compare::concepts::binding::schema::SelectBinder;
     use crate::compare::types::{
         ExpressionColumn, ExpressionPair, FunctionCall, PlanConstant, PlanExpression, PlanNumber,
         Scalar, SourceAlias, WholeNumber,
@@ -409,10 +409,11 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kit = instrumentation::recording::Recorder::default();
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
-    let mut binder = begin_select(&args);
+    let resolver = crate::compare::concepts::binding::factory::new(&kit, &kernels);
+    let mut binder = SelectBinder::from(&args);
     let mut compiled = None;
     let bound = loop {
-        match kernels
+        match resolver
             .bind_select_step(&mut binder, compiled.take(), &[&shape], &mut symbols)
             .expect("bind")
         {
@@ -451,7 +452,7 @@ struct DynamicTestWords<Words> {
 }
 
 impl<Words: ryo_symbols::intern::interface::InternServicePort>
-    super::concepts::binding::interface::ScalarWordsServicePort for DynamicTestWords<Words>
+    super::concepts::scalar_words::interface::ScalarWordsServicePort for DynamicTestWords<Words>
 {
     fn intern_word(
         &mut self,

@@ -3,7 +3,7 @@
 use crate::compare::collections::functions::interface::{
     FunctionKind, KernelBindingServicePort, PredicateMode, ScalarBindings, ScalarFamily,
 };
-use crate::compare::concepts::binding::interface::ScalarWordsServicePort;
+use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::interface::{
     Compare, ScalarDispatchServicePort as _, ScalarSelectionServicePort,
 };
@@ -2894,7 +2894,7 @@ where
 }
 
 impl<C, I, Ops, Fns, Words: ryo_symbols::intern::interface::InternServicePort>
-    crate::compare::concepts::binding::interface::BindingServicePort
+    crate::compare::concepts::select_binding::interface::SelectBindingServicePort
     for KernelsService<C, I, Words, Ops, Fns>
 {
     type Words = Words;

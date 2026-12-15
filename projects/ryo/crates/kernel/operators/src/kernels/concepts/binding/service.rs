@@ -292,9 +292,9 @@ impl<
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
         use crate::compare::collections::functions::interface::KernelBindingServicePort as _;
+        use crate::compare::concepts::binding::interface::BindingServicePort as _;
+        use crate::compare::concepts::binding::schema::SelectBinder;
         use crate::compare::concepts::binding::schema::{BoundColumns, SelectBindStep};
-        use crate::compare::concepts::binding::service::begin_select;
-        use crate::compare::concepts::select_binding::interface::SelectBindingServicePort as _;
         use crate::kernels::concepts::select::interface::SelectServicePort as _;
         use crate::kernels::concepts::select::service as select_kernel;
         use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
@@ -317,10 +317,19 @@ impl<
                         &arguments.pattern,
                     )))
                 } else if let Call::Select(arguments) = operation {
-                    let mut binder = begin_select(arguments);
+                    let resolver = crate::compare::concepts::binding::factory::new(
+                        self.operation_observer(),
+                        self,
+                    );
+                    let mut binder = SelectBinder::from(arguments);
                     let mut compiled = None;
                     loop {
-                        match self.bind_select_step(&mut binder, compiled.take(), inputs, symbols) {
+                        match resolver.bind_select_step(
+                            &mut binder,
+                            compiled.take(),
+                            inputs,
+                            symbols,
+                        ) {
                             Ok(SelectBindStep::Done(bound)) => {
                                 let values = match bound.columns {
                                     BoundColumns::All => {

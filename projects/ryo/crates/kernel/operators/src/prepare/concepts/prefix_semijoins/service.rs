@@ -264,7 +264,7 @@ fn record_probed_upstream_buckets(
 
 impl<
     Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
-        + crate::compare::concepts::binding::interface::BindingServicePort,
+        + crate::compare::concepts::select_binding::interface::SelectBindingServicePort,
 > super::interface::PrefixSemijoinsServicePort for Owner
 {
     fn unify_single_reg_probed(

@@ -830,7 +830,7 @@ pub(crate) fn retain(expr: &mut Scalar, bank: &mut super::types::AnswerBank) {
     }
 }
 
-use super::concepts::binding::interface::ScalarWordsServicePort;
+use super::concepts::scalar_words::interface::ScalarWordsServicePort;
 use super::constants::{FALSE, TRUE};
 use super::schema::{ScalarCell, WordSpelling};
 use super::types::{AnswerScope, Comparator, Scalar};

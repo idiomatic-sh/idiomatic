@@ -1,16 +1,8 @@
-//! Resume expression binding after compiling a predicate.
-use crate::compare::concepts::binding::schema::{SelectBindStep, SelectBinder};
-use crate::compare::types::BoundComparison;
-use crate::operator_catalog::errors::OperatorFault;
-
-/// Advance an expression binder between requests for compiled literals.
+//! Select the dictionary used while binding expressions.
+/// Word operations selected by the owner at construction.
 pub(crate) trait SelectBindingServicePort {
-    /// Preserve the earliest admission error if expression binding fails.
-    fn bind_select_step(
-        &self,
-        binder: &mut SelectBinder<'_>,
-        compiled: Option<Result<BoundComparison, OperatorFault>>,
-        shapes: &[&ryo_table::table::schema::Shape],
-        symbols: &mut ryo_symbols::intern::types::Dictionary,
-    ) -> Result<SelectBindStep, OperatorFault>;
+    /// Dictionary service for binding and lookup.
+    type Words: ryo_symbols::intern::interface::InternServicePort;
+    /// Borrow the service installed on the owner.
+    fn literals(&self) -> &Self::Words;
 }
