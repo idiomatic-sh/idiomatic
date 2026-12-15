@@ -29,11 +29,12 @@ fn main() -> Result<(), FixedNamesError> {
     };
     // The testing feature exposes production dictionary wiring for standalone examples.
     let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
+    let trees = ryo_language::testing::trees::factory::new(kit.clone());
     let provider = ryo_python::factory::new(
         kit,
         dependencies,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, trees),
         settings,
     )?;
     let path = "api/client.pyi".into();
