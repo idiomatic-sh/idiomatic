@@ -7,9 +7,10 @@ use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServiceP
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::operands::types::{FileDomain, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
-use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
 use crate::operator_catalog::concepts::columns::service::{first, ordinals, row_numbers};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
 
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
@@ -19,7 +20,7 @@ use ryo_table::{
         schema::{ColumnNumber, Shape},
         types::{CellKind, CellWord, DirectSlice, KeyReach, RowCount, RowNumber},
     },
-    table_columns::interface::TableColumnsServicePort as TableColumns,
+    table_columns::interface::TableColumnsServicePort as _,
     table_read::interface::TableReadServicePort as TableRead,
 };
 
@@ -213,34 +214,6 @@ fn unmatched_left_groups(
         }))
 }
 
-/// Dispatch the remaining left rows from `start_row` to the smaller-side composite hash table.
-fn run_composite_from<L, R>(
-    left: &L,
-    right: &R,
-    lhs: &[L::Cursor<'_>],
-    rhs: &[R::Cursor<'_>],
-    output_columns: &[L::Cursor<'_>],
-    start_row: RowNumber,
-    writer: &mut impl RowWriteServicePort,
-) -> Result<(), OperatorFault>
-where
-    L: TableColumns,
-    R: TableColumns,
-{
-    let (left_len, right_len) = (usize::from(left.rows()), usize::from(right.rows()));
-    let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(left_len);
-    if right_len <= left_len.saturating_sub(start_idx) {
-        for number in unmatched_against_right(left.rows(), right.rows(), lhs, rhs, start_row)? {
-            writer.append(&left.selected(output_columns, number));
-        }
-    } else {
-        for number in unmatched_left_groups(left.rows(), right.rows(), lhs, rhs, start_row)? {
-            writer.append(&left.selected(output_columns, number));
-        }
-    }
-    Ok(())
-}
-
 /// Maximum right-side row count scanned linearly before building a postings index via `right.find`.
 const SMALL_SCAN_RIGHT_LIMIT: usize = 4;
 
@@ -295,169 +268,6 @@ fn scan_decision(policy: ProbePolicy, left_rows: RowCount, right_rows: RowCount)
     } else {
         ScanDecision::ProbeRight
     }
-}
-
-/// Probe `right.find` on the most selective column first, switching seamlessly to composite hash
-/// on skewed buckets or asymmetric cross-file `EveryPiece` populations.
-fn run_multi_key_probe<L, R>(
-    left: &L,
-    right: &R,
-    policy: ProbePolicy,
-    ordered_right: &[ColumnNumber],
-    lhs: &[L::Cursor<'_>],
-    output_columns: &[L::Cursor<'_>],
-    writer: &mut impl RowWriteServicePort,
-) -> Result<(), OperatorFault>
-where
-    L: TableColumns,
-    R: TableRead,
-{
-    const BUCKET_SKEW_LIMIT: usize = 64;
-    const MIN_REMAINING_FOR_FALLBACK: usize = 16;
-    const EXTRA_PROBES_LIMIT: usize = 1_024;
-    let (left_len, right_len) = (usize::from(left.rows()), usize::from(right.rows()));
-    let rhs = right.cursors(ordered_right);
-    if (right_len <= SMALL_SCAN_RIGHT_LIMIT
-        || left_len.saturating_mul(right_len) <= SMALL_SCAN_PRODUCT_LIMIT)
-        && (policy.phase == PairPhase::CrossFile
-            || rhs
-                .iter()
-                .all(|col| matches!(col.direct_slice(), DirectSlice::Contiguous(_))))
-    {
-        for number in row_numbers(left.rows())? {
-            let matched = row_numbers(right.rows())?
-                .any(|row| composite_equal(lhs, number, &rhs, row) == KeyEquality::Same);
-            if !matched {
-                writer.append(&left.selected(output_columns, number));
-            }
-        }
-        return Ok(());
-    }
-    let low_card_primary = matches!(policy.kind, PairKind::Same(CellKind::Flag));
-    if scan_decision(policy, left.rows(), right.rows()) == ScanDecision::BuildLeftScanRight
-        || (low_card_primary && left_len > 32 && right_len > 32)
-    {
-        return run_composite_from(left, right, lhs, &rhs, output_columns, 0_u32.into(), writer);
-    }
-    let (Some(primary_left), Some(&primary_right), Some(rest_left), Some(rest_right)) = (
-        lhs.first(),
-        ordered_right.first(),
-        lhs.get(1..),
-        rhs.get(1..),
-    ) else {
-        return Ok(());
-    };
-    let mut fallback_start: Option<RowNumber> = None;
-    let mut checked = 0_usize;
-    let mut extra_probes = 0_usize;
-    for (idx, number) in row_numbers(left.rows())?.enumerate() {
-        let remaining_left = left_len.saturating_sub(idx);
-        let mut bucket_visits = 0_usize;
-        let mut skewed = false;
-        let hit = right
-            .find(primary_right, primary_left.at(number))
-            .any(|right_row| {
-                bucket_visits += 1;
-                if composite_equal(rest_left, number, rest_right, right_row) == KeyEquality::Same {
-                    true
-                } else if bucket_visits > BUCKET_SKEW_LIMIT
-                    && remaining_left > MIN_REMAINING_FOR_FALLBACK
-                {
-                    skewed = true;
-                    true
-                } else {
-                    false
-                }
-            });
-        if skewed {
-            fallback_start = Some(number);
-            break;
-        }
-        if !hit {
-            writer.append(&left.selected(output_columns, number));
-        }
-        checked += 1;
-        extra_probes = extra_probes.saturating_add(bucket_visits.saturating_sub(1));
-        if extra_probes > EXTRA_PROBES_LIMIT
-            && extra_probes > checked.saturating_mul(4)
-            && remaining_left.saturating_sub(1) > 32
-        {
-            fallback_start = Some(RowNumber::from(u32::from(number).saturating_add(1)));
-            break;
-        }
-    }
-    if let Some(start_row) = fallback_start {
-        run_composite_from(left, right, lhs, &rhs, output_columns, start_row, writer)?;
-    }
-    Ok(())
-}
-
-/// Execute a single-key antijoin using tiny-table linear scan, build-left/scan-right for
-/// asymmetric cross-file `EveryPiece` probes, or `right.find`.
-fn run_single_key<L, R>(
-    left: &L,
-    right: &R,
-    left_col: L::Cursor<'_>,
-    right_ord: ColumnNumber,
-    policy: ProbePolicy,
-    output_columns: &[L::Cursor<'_>],
-    writer: &mut impl RowWriteServicePort,
-) -> Result<(), OperatorFault>
-where
-    L: TableColumns,
-    R: TableRead,
-{
-    let (left_len, right_len) = (usize::from(left.rows()), usize::from(right.rows()));
-    if right_len <= SMALL_SCAN_RIGHT_LIMIT
-        || left_len.saturating_mul(right_len) <= SMALL_SCAN_PRODUCT_LIMIT
-    {
-        let right_col = right.column(right_ord);
-        let mut tiny = [CellWord::from(u64::MAX); SMALL_SCAN_RIGHT_LIMIT];
-        let contiguous = match right_col.direct_slice() {
-            DirectSlice::Contiguous(slice) => Some(slice.get(..right_len).unwrap_or(slice)),
-            DirectSlice::Translated if policy.phase == PairPhase::CrossFile => {
-                if right_len > SMALL_SCAN_RIGHT_LIMIT {
-                    for number in row_numbers(left.rows())? {
-                        let key = left_col.at(number);
-                        if !row_numbers(right.rows())?.any(|row| right_col.at(row) == key) {
-                            RowWriteServicePort::append(
-                                writer,
-                                &left.selected(output_columns, number),
-                            );
-                        }
-                    }
-                    return Ok(());
-                }
-                for (slot, row) in tiny.iter_mut().zip(row_numbers(right.rows())?) {
-                    *slot = right_col.at(row);
-                }
-                tiny.get(..right_len)
-            }
-            DirectSlice::Translated => None,
-        };
-        if let Some(slice) = contiguous {
-            for number in row_numbers(left.rows())? {
-                if !slice.contains(&left_col.at(number)) {
-                    writer.append(&left.selected(output_columns, number));
-                }
-            }
-            return Ok(());
-        }
-    }
-    if scan_decision(policy, left.rows(), right.rows()) == ScanDecision::BuildLeftScanRight {
-        for number in
-            unmatched_single_keys(left.rows(), right.rows(), left_col, right.column(right_ord))?
-        {
-            writer.append(&left.selected(output_columns, number));
-        }
-        return Ok(());
-    }
-    for number in row_numbers(left.rows())? {
-        if right.find(right_ord, left_col.at(number)).next().is_none() {
-            writer.append(&left.selected(output_columns, number));
-        }
-    }
-    Ok(())
 }
 
 /// Classify, elide redundant single-file `File` pairs, and place the most selective key pair first.
@@ -536,13 +346,9 @@ where
         self.recorder().measure(
             concat!(module_path!(), stringify!(::run_with_context)).into(),
             || {
-                use ryo_table::stored_read::interface::StoredReadServicePort as _;
-                let PairIo {
-                    left,
-                    right,
-                    writer,
-                    related: [],
-                } = self.active_pair();
+                let io = self.active_pair();
+                let left = io.left;
+                let right = io.right;
                 if arguments.left_on.len() != arguments.right_on.len() {
                     return Err(OperatorFault::ShapeMismatch);
                 }
@@ -551,11 +357,11 @@ where
                 if usize::from(left.rows()) == 0 {
                     return Ok(());
                 }
-                let output_columns = left.all_columns()?;
                 if usize::from(right.rows()) == 0 {
+                    let output_columns = left.all_columns()?;
                     for number in row_numbers(left.rows())? {
                         RowWriteServicePort::append(
-                            writer,
+                            io.writer,
                             &left.selected(&output_columns, number),
                         );
                     }
@@ -571,15 +377,7 @@ where
                             .unwrap_or(KeyReach::EveryPiece),
                         phase: ctx.phase,
                     };
-                    return run_single_key(
-                        left,
-                        right,
-                        left.column(*left_ord),
-                        *right_ord,
-                        policy,
-                        &output_columns,
-                        writer,
-                    );
+                    return self.probe_single(*left_ord, *right_ord, policy);
                 }
                 let pairs = order_key_pairs(left_ords, right_ords, shapes.left, shapes.right, ctx);
                 let policy = ProbePolicy {
@@ -593,29 +391,185 @@ where
                     .into_iter()
                     .map(|pair| (pair.left, pair.right))
                     .unzip();
-                let lhs = left.cursors(&ordered_left);
-                match (lhs.as_slice(), ordered_right.as_slice()) {
-                    ([], []) => Ok(()),
-                    ([left_col], [right_col]) => run_single_key(
-                        left,
-                        right,
-                        *left_col,
-                        *right_col,
-                        policy,
-                        &output_columns,
-                        writer,
-                    ),
-                    _ => run_multi_key_probe(
-                        left,
-                        right,
-                        policy,
-                        &ordered_right,
-                        &lhs,
-                        &output_columns,
-                        writer,
-                    ),
+                match (ordered_left.as_slice(), ordered_right.as_slice()) {
+                    // Even when every key was elided the source width must still be addressable.
+                    ([], []) => left.all_columns().map(drop),
+                    ([left_col], [right_col]) => self.probe_single(*left_col, *right_col, policy),
+                    _ => self.probe_multiple(&ordered_left, &ordered_right, policy),
                 }
             },
         )
+    }
+    /// Probe one key through a tiny scan, reversed hash lookup or the right-hand index.
+    fn probe_single(
+        &mut self,
+        left_ord: ColumnNumber,
+        right_ord: ColumnNumber,
+        policy: ProbePolicy,
+    ) -> Result<(), OperatorFault> {
+        let io = self.active_pair();
+        let (left, right, writer) = (io.left, io.right, io.writer);
+        let output_columns = left.all_columns()?;
+        let output_columns = output_columns.as_slice();
+        let left_col = left.column(left_ord);
+        let (left_len, right_len) = (usize::from(left.rows()), usize::from(right.rows()));
+        if right_len <= SMALL_SCAN_RIGHT_LIMIT
+            || left_len.saturating_mul(right_len) <= SMALL_SCAN_PRODUCT_LIMIT
+        {
+            let right_col = right.column(right_ord);
+            let mut tiny = [CellWord::from(u64::MAX); SMALL_SCAN_RIGHT_LIMIT];
+            let contiguous = match right_col.direct_slice() {
+                DirectSlice::Contiguous(slice) => Some(slice.get(..right_len).unwrap_or(slice)),
+                DirectSlice::Translated if policy.phase == PairPhase::CrossFile => {
+                    if right_len > SMALL_SCAN_RIGHT_LIMIT {
+                        for number in row_numbers(left.rows())? {
+                            let key = left_col.at(number);
+                            if !row_numbers(right.rows())?.any(|row| right_col.at(row) == key) {
+                                RowWriteServicePort::append(
+                                    writer,
+                                    &left.selected(output_columns, number),
+                                );
+                            }
+                        }
+                        return Ok(());
+                    }
+                    for (slot, row) in tiny.iter_mut().zip(row_numbers(right.rows())?) {
+                        *slot = right_col.at(row);
+                    }
+                    tiny.get(..right_len)
+                }
+                DirectSlice::Translated => None,
+            };
+            if let Some(slice) = contiguous {
+                for number in row_numbers(left.rows())? {
+                    if !slice.contains(&left_col.at(number)) {
+                        writer.append(&left.selected(output_columns, number));
+                    }
+                }
+                return Ok(());
+            }
+        }
+        if scan_decision(policy, left.rows(), right.rows()) == ScanDecision::BuildLeftScanRight {
+            for number in
+                unmatched_single_keys(left.rows(), right.rows(), left_col, right.column(right_ord))?
+            {
+                writer.append(&left.selected(output_columns, number));
+            }
+            return Ok(());
+        }
+        for number in row_numbers(left.rows())? {
+            if right.find(right_ord, left_col.at(number)).next().is_none() {
+                writer.append(&left.selected(output_columns, number));
+            }
+        }
+        Ok(())
+    }
+    /// Probe all keys in selectivity order, switching to a composite hash for skewed runs.
+    fn probe_multiple(
+        &mut self,
+        ordered_left: &[ColumnNumber],
+        ordered_right: &[ColumnNumber],
+        policy: ProbePolicy,
+    ) -> Result<(), OperatorFault> {
+        const BUCKET_SKEW_LIMIT: usize = 64;
+        const MIN_REMAINING_FOR_FALLBACK: usize = 16;
+        const EXTRA_PROBES_LIMIT: usize = 1_024;
+        let io = self.active_pair();
+        let (left, right, writer) = (io.left, io.right, io.writer);
+        let output_columns = left.all_columns()?;
+        let output_columns = output_columns.as_slice();
+        let lhs = left.cursors(ordered_left);
+        let lhs = lhs.as_slice();
+        let (left_len, right_len) = (usize::from(left.rows()), usize::from(right.rows()));
+        let rhs = right.cursors(ordered_right);
+        if (right_len <= SMALL_SCAN_RIGHT_LIMIT
+            || left_len.saturating_mul(right_len) <= SMALL_SCAN_PRODUCT_LIMIT)
+            && (policy.phase == PairPhase::CrossFile
+                || rhs
+                    .iter()
+                    .all(|col| matches!(col.direct_slice(), DirectSlice::Contiguous(_))))
+        {
+            for number in row_numbers(left.rows())? {
+                let matched = row_numbers(right.rows())?
+                    .any(|row| composite_equal(lhs, number, &rhs, row) == KeyEquality::Same);
+                if !matched {
+                    writer.append(&left.selected(output_columns, number));
+                }
+            }
+            return Ok(());
+        }
+        let low_card_primary = matches!(policy.kind, PairKind::Same(CellKind::Flag));
+        let start_row = if scan_decision(policy, left.rows(), right.rows())
+            == ScanDecision::BuildLeftScanRight
+            || (low_card_primary && left_len > 32 && right_len > 32)
+        {
+            0_u32.into()
+        } else {
+            let (Some(primary_left), Some(&primary_right), Some(rest_left), Some(rest_right)) = (
+                lhs.first(),
+                ordered_right.first(),
+                lhs.get(1..),
+                rhs.get(1..),
+            ) else {
+                return Ok(());
+            };
+            let mut fallback_start: Option<RowNumber> = None;
+            let mut checked = 0_usize;
+            let mut extra_probes = 0_usize;
+            for (idx, number) in row_numbers(left.rows())?.enumerate() {
+                let remaining_left = left_len.saturating_sub(idx);
+                let mut bucket_visits = 0_usize;
+                let mut skewed = false;
+                let hit = right
+                    .find(primary_right, primary_left.at(number))
+                    .any(|right_row| {
+                        bucket_visits += 1;
+                        if composite_equal(rest_left, number, rest_right, right_row)
+                            == KeyEquality::Same
+                        {
+                            true
+                        } else if bucket_visits > BUCKET_SKEW_LIMIT
+                            && remaining_left > MIN_REMAINING_FOR_FALLBACK
+                        {
+                            skewed = true;
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                if skewed {
+                    fallback_start = Some(number);
+                    break;
+                }
+                if !hit {
+                    writer.append(&left.selected(output_columns, number));
+                }
+                checked += 1;
+                extra_probes = extra_probes.saturating_add(bucket_visits.saturating_sub(1));
+                if extra_probes > EXTRA_PROBES_LIMIT
+                    && extra_probes > checked.saturating_mul(4)
+                    && remaining_left.saturating_sub(1) > 32
+                {
+                    fallback_start = Some(RowNumber::from(u32::from(number).saturating_add(1)));
+                    break;
+                }
+            }
+            let Some(start) = fallback_start else {
+                return Ok(());
+            };
+            start
+        };
+        let rhs = rhs.as_slice();
+        let start_idx = usize::try_from(u32::from(start_row)).unwrap_or(left_len);
+        if right_len <= left_len.saturating_sub(start_idx) {
+            for number in unmatched_against_right(left.rows(), right.rows(), lhs, rhs, start_row)? {
+                writer.append(&left.selected(output_columns, number));
+            }
+        } else {
+            for number in unmatched_left_groups(left.rows(), right.rows(), lhs, rhs, start_row)? {
+                writer.append(&left.selected(output_columns, number));
+            }
+        }
+        Ok(())
     }
 }

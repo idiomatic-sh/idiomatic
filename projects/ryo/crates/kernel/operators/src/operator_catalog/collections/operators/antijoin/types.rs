@@ -120,13 +120,13 @@ pub(super) enum SelectivityRank {
 
 /// Execution phase and primary-column metadata passed into single- and multi-key probe helpers.
 #[derive(Clone, Copy)]
-pub(super) struct ProbePolicy {
+pub(crate) struct ProbePolicy {
     /// Primary column kind classification (for multi-key low-cardinality detection).
-    pub kind: PairKind,
+    pub(super) kind: PairKind,
     /// Piece-routing reach of `right` on the primary probe column.
-    pub reach: KeyReach,
+    pub(super) reach: KeyReach,
     /// Single-file vs cross-file execution phase.
-    pub phase: PairPhase,
+    pub(super) phase: PairPhase,
 }
 
 /// Whether an asymmetric cross-file `EveryPiece` antijoin should index `left` and scan `right`.
