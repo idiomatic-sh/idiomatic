@@ -10,7 +10,6 @@ use ryo_table::pack_tables::interface::PackTablesServicePort as _;
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
-use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::CellWord;
 use ryo_table::table::types::Count;
@@ -43,7 +42,7 @@ fn columns(
     reader: &impl TableColumnsServicePort,
 ) -> impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>> {
     (0..usize::from(reader.width())).map(|i| {
-        let cursor = reader.column(ColumnNumber::from(u32::try_from(i).expect("column")));
+        let cursor = reader.column(u32::try_from(i).expect("column").into());
         (0..usize::from(reader.rows()))
             .map(move |j| cursor.at(RowNumber::from(u32::try_from(j).expect("row"))))
     })
@@ -97,15 +96,15 @@ where
     assert_eq!(wide_r.width(), Count::from(3));
     assert_eq!(wide_r.rows(), RowCount::from(rows));
     assert_eq!(
-        wide_r.cell(RowNumber::from(511), ColumnNumber::from(0)),
+        wide_r.cell(RowNumber::from(511), 0.into()),
         CellWord::from(511_u64)
     );
     assert_eq!(
-        wide_r.cell(RowNumber::from(511), ColumnNumber::from(1)),
+        wide_r.cell(RowNumber::from(511), 1.into()),
         CellWord::from(1511_u64)
     );
     assert_eq!(
-        wide_r.cell(RowNumber::from(511), ColumnNumber::from(2)),
+        wide_r.cell(RowNumber::from(511), 2.into()),
         CellWord::from(2511_u64)
     );
     store.release(wide);
@@ -132,7 +131,7 @@ fn store_reads_empty_and_multi_piece_populations() {
         Err(error) => panic!("empty population failed: {error:?}"),
     };
     assert_eq!(store.read(&empty_pop).rows(), RowCount::from(0));
-    assert_eq!(store.each_key(&empty_pop, ColumnNumber::from(1)).len(), 0);
+    assert_eq!(store.each_key(&empty_pop, 1.into()).len(), 0);
 
     let mut w1 = store.write(&prepared, RowCount::from(2));
     w1.row(&[CellWord::from(1_u64), CellWord::from(30_u64)]);
@@ -166,11 +165,11 @@ fn store_reads_empty_and_multi_piece_populations() {
     assert_eq!(
         store
             .read(&multi)
-            .rows_of(ColumnNumber::from(1), CellWord::from(999_u64))
+            .rows_of(1.into(), CellWord::from(999_u64))
             .0,
         &[]
     );
-    let keys: Vec<CellWord> = store.each_key(&multi, ColumnNumber::from(1)).collect();
+    let keys: Vec<CellWord> = store.each_key(&multi, 1.into()).collect();
     assert_eq!(
         keys,
         vec![
@@ -232,14 +231,12 @@ fn the_facts_finish_reads_a_stored_population_without_copying_its_words() {
     let by0 = bytes();
     let live_before = live_bytes();
     let mut checksum = 0_u64;
-    for piece in store.pieces(&pop, ColumnNumber::from(0), CellWord::from(1_u64)) {
-        let cursor = piece.column(ColumnNumber::from(1));
+    for piece in store.pieces(&pop, 0.into(), CellWord::from(1_u64)) {
+        let cursor = piece.column(1.into());
         for row in 0..u32::try_from(row_count).expect("rows fit u32") {
             checksum += u64::from(cursor.at(RowNumber::from(row)));
         }
-        let hit = piece
-            .find(ColumnNumber::from(0), CellWord::from(1_u64))
-            .next();
+        let hit = piece.find(0.into(), CellWord::from(1_u64)).next();
         assert!(hit.is_some());
     }
     let delta_blocks = blocks() - b0;
@@ -259,10 +256,8 @@ fn the_facts_finish_reads_a_stored_population_without_copying_its_words() {
         "retained bytes ({}) must stay below word payload ({word_bytes})",
         live_after.saturating_sub(live_before),
     );
-    for piece in store.pieces(&pop, ColumnNumber::from(0), CellWord::from(1_u64)) {
-        let hit = piece
-            .find(ColumnNumber::from(0), CellWord::from(1_u64))
-            .next();
+    for piece in store.pieces(&pop, 0.into(), CellWord::from(1_u64)) {
+        let hit = piece.find(0.into(), CellWord::from(1_u64)).next();
         assert!(hit.is_some());
     }
     let live_after_repeat = live_bytes();
@@ -293,7 +288,7 @@ fn allocations_do_not_grow_with_rows_or_the_graph() {
     let shape = make_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
     let prepared = store.prepare(&shape);
     let row_indices: Vec<RowNumber> = (0_u32..32).map(RowNumber::from).collect();
-    let col_indices = [ColumnNumber::from(0), ColumnNumber::from(1)];
+    let col_indices = [0.into(), 1.into()];
 
     let mut run_cycle = |iterations: usize| -> u64 {
         let start = blocks();
@@ -451,22 +446,20 @@ fn worker_reads_and_clones_reuse_storage() {
         ]);
     }
     let table = writer.finish();
-    let _warm = store
-        .read(&table)
-        .rows_of(ColumnNumber::from(0), CellWord::from(1_u64));
+    let _warm = store.read(&table).rows_of(0.into(), CellWord::from(1_u64));
 
     let before_reads = blocks();
     let cloned = table.clone();
     let reader = store.read(&cloned);
     let reader_copy = reader;
-    let cursor = reader_copy.column(ColumnNumber::from(0));
+    let cursor = reader_copy.column(0.into());
     let cursor_copy = cursor;
     let mut sum = 0_u64;
     for row in 0_u32..8 {
-        sum += u64::from(reader.cell(RowNumber::from(row), ColumnNumber::from(1)));
+        sum += u64::from(reader.cell(RowNumber::from(row), 1.into()));
         sum += u64::from(cursor_copy.at(RowNumber::from(row)));
     }
-    let hit = reader.rows_of(ColumnNumber::from(0), CellWord::from(1_u64));
+    let hit = reader.rows_of(0.into(), CellWord::from(1_u64));
     assert_eq!(hit.0.len(), 4);
     assert!(sum > 0);
     assert_eq!(blocks() - before_reads, 0);
@@ -512,11 +505,11 @@ fn workers_keep_separate_tables() {
     let reader_b = worker_b.read(&table_b);
     assert_eq!(reader_b.rows(), RowCount::from(2));
     assert_eq!(
-        reader_b.cell(RowNumber::from(0), ColumnNumber::from(0)),
+        reader_b.cell(RowNumber::from(0), 0.into()),
         CellWord::from(201_u64)
     );
     assert_eq!(
-        reader_b.cell(RowNumber::from(1), ColumnNumber::from(0)),
+        reader_b.cell(RowNumber::from(1), 0.into()),
         CellWord::from(202_u64)
     );
     worker_b.release(table_b);

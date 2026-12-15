@@ -15,7 +15,6 @@ use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::interface::TableServicePort as _;
-use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::AnswerLocation;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::CellWord;
@@ -52,7 +51,7 @@ fn columns(
     reader: &impl TableColumnsServicePort,
 ) -> impl ExactSizeIterator<Item = impl Iterator<Item = CellWord>> {
     (0..usize::from(reader.width())).map(|i| {
-        let cursor = reader.column(ColumnNumber::from(u32::try_from(i).expect("column")));
+        let cursor = reader.column(u32::try_from(i).expect("column").into());
         (0..usize::from(reader.rows()))
             .map(move |j| cursor.at(RowNumber::from(u32::try_from(j).expect("row"))))
     })
@@ -129,13 +128,10 @@ fn store_reads_filled_cells_in_place() {
         };
         let bound = store.bound(&slot);
         let reader = store.read(&bound);
-        let cursor = reader.column(ColumnNumber::from(1));
+        let cursor = reader.column(1.into());
         for row in 0..count {
             let ord = RowNumber::from(row);
-            assert_eq!(
-                reader.cell(ord, ColumnNumber::from(0)),
-                CellWord::from(u64::from(row))
-            );
+            assert_eq!(reader.cell(ord, 0.into()), CellWord::from(u64::from(row)));
             assert_eq!(cursor.at(ord), CellWord::from(u64::from(row) * 3));
         }
     }
@@ -146,9 +142,7 @@ fn store_reads_filled_cells_in_place() {
     writer.row(&[CellWord::from(1_u64), CellWord::from(2_u64)]);
     let owned = writer.finish();
     assert_eq!(
-        store
-            .read(&owned)
-            .cell(RowNumber::from(0), ColumnNumber::from(1)),
+        store.read(&owned).cell(RowNumber::from(0), 1.into()),
         CellWord::from(2_u64)
     );
     assert_eq!(kit.pair(StorePoint::PoolTake), (3, 3));
@@ -240,19 +234,17 @@ fn exercise_pack_population_and_answers<S>(
         Some(TableError::ShapesDiffer)
     );
     let piece = store
-        .pieces(&pop_ok, ColumnNumber::from(1), CellWord::from(10_u64))
+        .pieces(&pop_ok, 1.into(), CellWord::from(10_u64))
         .next()
         .expect("piece");
-    let _hit = piece
-        .find(ColumnNumber::from(1), CellWord::from(10_u64))
-        .next();
+    let _hit = piece.find(1.into(), CellWord::from(10_u64)).next();
     let mut found = vec![RowNumber::from(99)];
-    piece.matching(ColumnNumber::from(1), CellWord::from(10_u64), &mut found);
+    piece.matching(1.into(), CellWord::from(10_u64), &mut found);
     assert_eq!(found, [RowNumber::from(1)]);
-    let _full_col = store.read(&pop_ok).column(ColumnNumber::from(0));
+    let _full_col = store.read(&pop_ok).column(0.into());
     let _full_rows = store
         .read(&pop_ok)
-        .rows_of(ColumnNumber::from(1), CellWord::from(10_u64));
+        .rows_of(1.into(), CellWord::from(10_u64));
 
     let mut ans = store.write_answers(prepared, RowCount::from(1));
     ans.answer(
@@ -303,7 +295,7 @@ fn store_enters_every_point() {
     let table_c = writer_c.finish();
     let _rows = store
         .read(&table_c)
-        .rows_of(ColumnNumber::from(0), CellWord::from(10_u64));
+        .rows_of(0.into(), CellWord::from(10_u64));
 
     let deduped = store.distinct(table_a);
     store.release(deduped);
@@ -323,7 +315,7 @@ fn store_enters_every_point() {
         Err(error) => panic!("filled ok failed: {error:?}"),
     };
     let bound = store.bound(&slot);
-    let _translated_col = store.read(&bound).column(ColumnNumber::from(0));
+    let _translated_col = store.read(&bound).column(0.into());
 
     let mut fill_bad = store.write_filled(&prepared);
     fill_bad.column(vec![CellWord::from(1_u64)]);
@@ -418,9 +410,7 @@ fn stores_take_and_give_columns_through_the_injected_pool() {
         let extended = prefix_writer.finish();
         assert_eq!(store.read(&extended).width(), Count::from(3));
         assert_eq!(
-            store
-                .read(&extended)
-                .cell(RowNumber::from(1), ColumnNumber::from(2)),
+            store.read(&extended).cell(RowNumber::from(1), 2.into()),
             CellWord::from(400_u64)
         );
 
@@ -480,11 +470,11 @@ where
     S: WorkerTablesServicePort,
 {
     let reader = store.read(view);
-    let cursor = reader.column(ColumnNumber::from(2));
+    let cursor = reader.column(2.into());
     for row in 0_u32..rows {
         let ord = RowNumber::from(row);
         let expected = CellWord::from(u64::from(row) + 1000);
-        assert_eq!(reader.cell(ord, ColumnNumber::from(2)), expected);
+        assert_eq!(reader.cell(ord, 2.into()), expected);
         assert_eq!(cursor.at(ord), expected);
     }
     assert_eq!(kit.pair(StorePoint::ReaderTranslate), (2, 2));
@@ -548,15 +538,13 @@ fn a_lent_column_is_translated_once_inside_the_store() {
             store.read(&view_b)
         };
         assert_eq!(
-            reader.cell(RowNumber::from(ask), ColumnNumber::from(0)),
+            reader.cell(RowNumber::from(ask), 0.into()),
             CellWord::from(u64::from(ask))
         );
     }
     assert_eq!(kit.pair(StorePoint::ReaderTranslate), (0, 0));
     assert_eq!(
-        store
-            .read(&view_b)
-            .cell(RowNumber::from(15), ColumnNumber::from(0)),
+        store.read(&view_b).cell(RowNumber::from(15), 0.into()),
         CellWord::from(15_u64)
     );
     assert_eq!(kit.pair(StorePoint::ReaderTranslate), (1, 1));
@@ -564,9 +552,7 @@ fn a_lent_column_is_translated_once_inside_the_store() {
     // Warm reads on both views do not translate again.
     for row in 0_u32..rows {
         assert_eq!(
-            store
-                .read(&view_a)
-                .cell(RowNumber::from(row), ColumnNumber::from(0)),
+            store.read(&view_a).cell(RowNumber::from(row), 0.into()),
             CellWord::from(u64::from(row))
         );
     }
@@ -579,7 +565,7 @@ fn a_lent_column_is_translated_once_inside_the_store() {
         } else {
             store.read(&view_b)
         };
-        let cursor = reader.column(ColumnNumber::from(1));
+        let cursor = reader.column(1.into());
         assert_eq!(
             cursor.at(RowNumber::from(ask)),
             CellWord::from(u64::from(ask) + 500)
@@ -587,7 +573,7 @@ fn a_lent_column_is_translated_once_inside_the_store() {
     }
     assert_eq!(kit.pair(StorePoint::ReaderTranslate), (1, 1));
     let reader_install = store.read(&view_a);
-    let installed_cursor = reader_install.column(ColumnNumber::from(1));
+    let installed_cursor = reader_install.column(1.into());
     assert_eq!(
         installed_cursor.at(RowNumber::from(127)),
         CellWord::from(627_u64)
@@ -596,7 +582,7 @@ fn a_lent_column_is_translated_once_inside_the_store() {
 
     // Repeated warm column asks do not translate again.
     let reader_warm = store.read(&view_b);
-    let warm_cursor = reader_warm.column(ColumnNumber::from(1));
+    let warm_cursor = reader_warm.column(1.into());
     assert_eq!(warm_cursor.at(RowNumber::from(42)), CellWord::from(542_u64));
     assert_eq!(kit.pair(StorePoint::ReaderTranslate), (2, 2));
 
