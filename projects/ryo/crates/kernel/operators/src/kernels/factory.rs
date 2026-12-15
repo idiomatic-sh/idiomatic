@@ -1,43 +1,43 @@
-//! Construct a kernel execution with the selected worker and its recorder.
-use super::concepts::select_order::interface::SelectOrderServicePort;
-use super::service::KernelExecutionService;
-use crate::kernel_prepare::interface::KernelPrepareServicePort;
-use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
-use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
-use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
-use crate::kernels::types::Evaluation;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::run::concepts::evaluate::interface::EvaluateServicePort;
-use crate::run::concepts::inputs::interface::InputsServicePort;
-use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
-use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::run_driver::interface::RunDriverServicePort;
-use crate::run::interface::PlanInputs;
+//! Assemble a worker from independently chosen kernel policies.
+use super::service::KernelsService;
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
+use crate::compare::interface::CompareServicePort;
+use crate::kernels::concepts::select::interface::SelectServicePort;
+use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
+use crate::operator_catalog::collections::operators::interface::{
+    OperatorBindings, OperatorSelection,
+};
+use crate::operator_catalog::types::OperatorCall;
 use instrumentation::Instruments;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_symbols::intern::interface::InternServicePort;
 
-/// Borrow one frame for a complete invocation, including recursive producer requests.
-pub(crate) fn new<'scope, 'r, I, O, D, Store, P, R>(
-    owner: &'scope O,
-    evaluator: impl EvaluateServicePort + 'scope,
-    resolver: impl InputsServicePort + 'scope,
-    native: impl NativeKeyedServicePort + 'scope,
-    order: impl SelectOrderServicePort + 'scope,
-    run: &'scope mut Evaluation<'r, D, Store, P, R>,
-) -> impl KernelExecutionServicePort<'scope, 'r, Store = Store> + 'scope
+/// Select the worker's catalog, scalar implementation, dictionary and projection policies.
+pub fn new<C, I, Words, Select, Uniqueness, Ops, Fns>(
+    catalog: &impl OperatorSelection<Items = Ops>,
+    compare: C,
+    dictionaries: Words,
+    instruments: I,
+    select: Select,
+    uniqueness: Uniqueness,
+) -> KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 where
+    Select: SelectServicePort,
+    Uniqueness: SelectUniquenessServicePort,
+    C: CompareServicePort + Clone + Send + Sync + ScalarBindingsServicePort<Selection = Fns>,
     I: Instruments,
-    O: ObservationServicePort<Kit = I>
-        + KernelPrepareServicePort
-        + UnaryBindingServicePort
-        + PairedBindingServicePort
-        + SelectionBindingServicePort,
-    Store: Tables + 'r,
-    D: RunDriverServicePort<Store>,
-    P: PlanInputs<Store>,
-    R: Resources,
+    Words: InternServicePort,
+    Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
+    Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 {
-    let kit = owner.operation_observer();
-    KernelExecutionService::new(kit, owner, evaluator, resolver, native, order, run)
+    let items = compare.selected_functions().clone();
+    KernelsService {
+        compare,
+        dictionaries,
+        operators: catalog.selected_operators().clone(),
+        select,
+        uniqueness,
+        items,
+        instruments,
+    }
 }

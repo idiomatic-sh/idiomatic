@@ -1,12 +1,15 @@
 //! Run the real dispatch boundary with a foreign prepared item and with one swapped operation.
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
+use crate::kernels::concepts::active_kernel::interface::{
+    ActiveKernelFactory, ActiveKernelServicePort,
+};
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::interface::KernelsServicePort;
-use crate::kernels::types::Evaluation;
+use crate::kernels::types::{Evaluation, KernelOutcome};
 use crate::prepare::service as prepare;
 use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::concepts::writers::service as writers;
@@ -63,28 +66,28 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
     let step = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
     let frame_slots = [const { OnceCell::new() }; 2];
     let (driver, buffers) = work.worker.split_frame();
-    let mut run = KernelRun::from(Evaluation {
-        driver,
-        program: &work.plan,
-        node: work.node,
-        buffers,
-        inputs: &mut work.input,
-        resources: &mut work.context,
-        excluded: None,
-        frame_slots: &frame_slots,
-        primary_reader: None,
-        rows_in: 0_u64.into(),
-        output: NodeTable::Absent,
-    });
     let kit = Recorder::default();
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
-    assert_eq!(
-        kernels.kernel(step, &mut run),
-        Err(OperatorFault::WrongOperation)
-    );
-    for node in [u32::MAX, 0] {
-        run.as_mut().node = node.into();
-        assert_eq!(kernels.kernel(step, &mut run), Err(OperatorFault::NotRun));
+    for (node, expected) in [
+        (work.node, OperatorFault::WrongOperation),
+        (u32::MAX.into(), OperatorFault::NotRun),
+        (0.into(), OperatorFault::NotRun),
+    ] {
+        let run = KernelRun {
+            program: &work.plan,
+            node,
+            buffers,
+            excluded: None,
+            frame_slots: &frame_slots,
+            primary_reader: None,
+            rows_in: 0_u64.into(),
+            output: NodeTable::Absent,
+        };
+        let refused =
+            ActiveKernelFactory::new(&kernels, driver, &mut work.input, &mut work.context)
+                .kernel(step, run);
+        assert_eq!(refused.answer, Err(expected));
+        assert!(matches!(refused.output, NodeTable::Absent));
     }
     let snapshot = kit.snapshot().expect("all refused dispatches closed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
@@ -92,7 +95,6 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
     let dispatch = &points["ryo_operators::kernels::service::kernel"];
     assert_eq!(dispatch.calls, 3);
     assert_eq!(dispatch.outcomes["Failed"], 3);
-    assert!(matches!(run.as_ref().output, NodeTable::Absent));
 }
 
 #[derive(Clone)]
@@ -121,19 +123,27 @@ impl KernelPrepareServicePort for RefusingProject {
             .prepare(program, node, inputs, kind_words, symbols)
     }
 }
-impl KernelsServicePort<Store> for RefusingProject {
-    fn kernel<D, P, R>(
-        &self,
-        step: &PreparedStep,
-        _run: &mut KernelRun<'_, D, Store, P, R>,
-    ) -> Result<(), OperatorFault>
+impl KernelsServicePort<Store> for RefusingProject {}
+impl ActiveKernelFactory<Store> for RefusingProject {
+    fn new<'a, D, P, R>(
+        kernels: &'a Self,
+        _driver: &'a D,
+        _inputs: &'a mut P,
+        _resources: &'a mut R,
+    ) -> impl ActiveKernelServicePort<'a, Store> + 'a
     where
         D: RunDriverServicePort<Store>,
         P: PlanInputs<Store>,
         R: Resources,
+        Store: 'a,
     {
+        kernels.clone()
+    }
+}
+impl<'a> ActiveKernelServicePort<'a, Store> for RefusingProject {
+    fn kernel(self, step: &PreparedStep, _run: KernelRun<'a, Store>) -> KernelOutcome<TestTable> {
         assert_eq!(step.as_ref().name, OperatorName::Project);
-        Err(OperatorFault::WrongBinding)
+        OperatorFault::WrongBinding.into()
     }
 }
 

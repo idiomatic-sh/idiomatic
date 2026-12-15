@@ -1,7 +1,8 @@
 //! Derived requests now bind to a typed kernel and borrow the worker's equality postings.
 #![cfg(test)]
-use crate::kernels::interface::KernelsServicePort as _;
-use crate::kernels::types::Evaluation;
+use crate::kernels::concepts::active_kernel::interface::{
+    ActiveKernelFactory, ActiveKernelServicePort as _,
+};
 use crate::prepare::service;
 use crate::run::interface::FrameAccess as _;
 use crate::test_tables::TestTable;
@@ -175,31 +176,31 @@ fn mismatched_recipe_preserves_the_output_slot() {
     let binding = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
     let frame_slots = [const { OnceCell::new() }; 2];
     let (driver, buffers) = work.worker.split_frame();
-    let mut run = KernelRun::from(Evaluation {
-        driver,
-        program: &work.plan,
-        node: work.node,
-        buffers,
-        inputs: &mut work.input,
-        resources: &mut work.context,
-        excluded: None,
-        frame_slots: &frame_slots,
-        primary_reader: None,
-        rows_in: 0_u64.into(),
-        output: NodeTable::Absent,
-    });
     for (origin, label) in [
         (DISPATCH, "inputs_of_another_kind_are_the_wrong_operation"),
         (BUILD, "inputs_of_another_kind_are_the_wrong_operation"),
         (VIEW, "a_payload_of_another_kind_is_the_wrong_operation"),
     ] {
+        let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+        let run = KernelRun {
+            program: &work.plan,
+            node: work.node,
+            buffers,
+            excluded: None,
+            frame_slots: &frame_slots,
+            primary_reader: None,
+            rows_in: 0_u64.into(),
+            output: NodeTable::Absent,
+        };
+        let result = ActiveKernelFactory::new(&kernels, driver, &mut work.input, &mut work.context)
+            .kernel(binding, run);
         cases::check(
             origin,
             label,
             &Err(OperatorFault::WrongOperation),
-            &test_worker::kernels(ryo_symbols::factory::new(Off), Off).kernel(binding, &mut run),
+            &result.answer,
         );
-        assert!(matches!(run.as_ref().output, NodeTable::Absent));
+        assert!(matches!(result.output, NodeTable::Absent));
     }
 }
 

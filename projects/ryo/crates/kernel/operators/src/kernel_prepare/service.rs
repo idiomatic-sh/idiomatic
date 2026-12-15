@@ -1,8 +1,9 @@
 //! Route each operation to its selected binder and executor.
 use super::interface::KernelPrepareServicePort;
 use crate::compare::collections::functions::interface::ScalarFamily;
+use crate::kernels::concepts::active_kernel::interface::ActiveKernelServicePort;
 use crate::kernels::interface::KernelsServicePort;
-use crate::kernels::types::{KernelRun, PreparedStep};
+use crate::kernels::types::{KernelOutcome, KernelRun, PreparedStep};
 use crate::operator_catalog::collections::operators::interface::OperatorShape;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::service as operator_catalog;
@@ -23,25 +24,13 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 #[derive(Clone, Debug)]
 pub(super) struct KernelPrepareService<K, X, I> {
     /// Handles all operators except the selected name.
-    primary: K,
+    pub(super) primary: K,
     /// Identity shared by preparation and execution.
-    name: OperatorName,
+    pub(super) name: OperatorName,
     /// Handles the selected operation.
-    replacement: X,
+    pub(super) replacement: X,
     /// Record the selected branch on the composing worker.
-    kit: I,
-}
-
-impl<K, X, I: Instruments> KernelPrepareService<K, X, I> {
-    /// Keep both implementations and the same routing decision for the worker's lifetime.
-    pub(super) const fn new(primary: K, name: OperatorName, replacement: X, kit: I) -> Self {
-        Self {
-            primary,
-            name,
-            replacement,
-            kit,
-        }
-    }
+    pub(super) kit: I,
 }
 
 impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort> OperatorShape<Call>
@@ -94,23 +83,76 @@ impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>
 impl<I: Instruments, Store: Tables, K: KernelsServicePort<Store>, X: KernelsServicePort<Store>>
     KernelsServicePort<Store> for KernelPrepareService<K, X, I>
 {
-    fn kernel<D, P, R>(
-        &self,
-        step: &PreparedStep,
-        run: &mut KernelRun<'_, D, Store, P, R>,
-    ) -> Result<(), OperatorFault>
-    where
-        D: RunDriverServicePort<Store>,
-        P: PlanInputs<Store>,
-        R: Resources,
-    {
-        self.kit
-            .measure_result(concat!(module_path!(), stringify!(::kernel)).into(), || {
-                if step.as_ref().name == self.name {
-                    self.replacement.kernel(step, run)
-                } else {
-                    self.primary.kernel(step, run)
-                }
-            })
+}
+
+/// Exclusive resources for a single operation.
+pub(super) struct RoutedKernelService<'a, K, X, I, D, P, R> {
+    /// Kernel choice used for this request.
+    kernels: &'a KernelPrepareService<K, X, I>,
+    /// Recursive upstream execution.
+    driver: &'a D,
+    /// File-local providers.
+    inputs: &'a mut P,
+    /// Dictionary and rendering resources.
+    resources: &'a mut R,
+}
+
+impl<'a, K, X, I, D, P, R> RoutedKernelService<'a, K, X, I, D, P, R> {
+    /// Retain the selected providers only through the requested step.
+    pub(super) const fn new(
+        kernels: &'a KernelPrepareService<K, X, I>,
+        driver: &'a D,
+        inputs: &'a mut P,
+        resources: &'a mut R,
+    ) -> Self {
+        Self {
+            kernels,
+            driver,
+            inputs,
+            resources,
+        }
+    }
+}
+
+impl<'a, S, K, X, I, D, P, R> ActiveKernelServicePort<'a, S>
+    for RoutedKernelService<'a, K, X, I, D, P, R>
+where
+    S: Tables + 'a,
+    K: KernelsServicePort<S>,
+    X: KernelsServicePort<S>,
+    I: Instruments,
+    D: RunDriverServicePort<S>,
+    P: PlanInputs<S>,
+    R: Resources,
+{
+    fn kernel(self, step: &PreparedStep, run: KernelRun<'a, S>) -> KernelOutcome<S::Table> {
+        let point = concat!(module_path!(), stringify!(::kernel)).into();
+        let kit = &self.kernels.kit;
+        kit.measure(point, || {
+            let result = if step.as_ref().name == self.kernels.name {
+                X::new(
+                    &self.kernels.replacement,
+                    self.driver,
+                    self.inputs,
+                    self.resources,
+                )
+                .kernel(step, run)
+            } else {
+                K::new(
+                    &self.kernels.primary,
+                    self.driver,
+                    self.inputs,
+                    self.resources,
+                )
+                .kernel(step, run)
+            };
+            let outcome = if result.answer.is_ok() {
+                stringify!(Succeeded)
+            } else {
+                stringify!(Failed)
+            };
+            kit.outcome(point, outcome.into());
+            result
+        })
     }
 }

@@ -1,7 +1,9 @@
 //! Preparation and execution must select the same worker.
-mod selection;
+use crate::kernels::concepts::active_kernel::interface::{
+    ActiveKernelFactory, ActiveKernelServicePort as _,
+};
 use crate::kernels::interface::KernelsServicePort;
-use crate::kernels::types::{Evaluation, KernelRun};
+use crate::kernels::types::KernelRun;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::concepts::writers::service as writers;
@@ -12,6 +14,7 @@ use crate::test_tables::Store;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use std::cell::OnceCell;
+mod selection;
 
 #[test]
 fn replacement_handles_both_binding_and_dispatch() {
@@ -69,30 +72,39 @@ fn check(service: &impl KernelsServicePort<Store>) {
     assert_eq!(step.as_ref().name, OperatorName::Project);
     let slots = [const { OnceCell::new() }; 2];
     let (driver, buffers) = work.worker.split_frame();
-    let mut run = KernelRun::from(Evaluation {
-        driver,
+    let missing = KernelRun {
         program: &work.plan,
         node: u32::MAX.into(),
         buffers,
-        inputs: &mut work.input,
-        resources: &mut work.context,
         excluded: None,
         frame_slots: &slots,
         primary_reader: None,
         rows_in: 0_u64.into(),
         output: NodeTable::Absent,
-    });
-    assert_eq!(service.kernel(&step, &mut run), Err(OperatorFault::NotRun));
-    assert!(matches!(run.as_ref().output, NodeTable::Absent));
-    let frame = run.as_mut();
-    frame.node = work.node;
-    let output = &crate::prepare::service::bound_node(frame.program, frame.node).shape;
+    };
+    let refused = ActiveKernelFactory::new(service, driver, &mut work.input, &mut work.context)
+        .kernel(&step, missing);
+    assert_eq!(refused.answer, Err(OperatorFault::NotRun));
+    assert!(matches!(refused.output, NodeTable::Absent));
+    let output = &crate::prepare::service::bound_node(&work.plan, work.node).shape;
     let _slot = writers::ensure_output_slot(
-        &mut frame.buffers.store,
-        &mut frame.buffers.scratch,
-        WriterSlot::Output(frame.node),
+        &mut buffers.store,
+        &mut buffers.scratch,
+        WriterSlot::Output(work.node),
         output,
     );
-    assert_eq!(service.kernel(&step, &mut run), Ok(()));
-    assert!(matches!(run.as_ref().output, NodeTable::Materialized(_)));
+    let ready = KernelRun {
+        program: &work.plan,
+        node: work.node,
+        buffers,
+        excluded: None,
+        frame_slots: &slots,
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    };
+    let result = ActiveKernelFactory::new(service, driver, &mut work.input, &mut work.context)
+        .kernel(&step, ready);
+    assert_eq!(result.answer, Ok(()));
+    assert!(matches!(result.output, NodeTable::Materialized(_)));
 }

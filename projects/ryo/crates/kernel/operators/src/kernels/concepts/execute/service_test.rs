@@ -4,7 +4,6 @@ use crate::NodeTable;
 use crate::compare::service::CompareService;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
-use crate::kernels::service::KernelsService;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
@@ -17,7 +16,7 @@ use std::cell::OnceCell;
 #[test]
 fn check_step_ready_rejects_unprepared_worker_shape() {
     let mut work = test_operations::workload(OperatorName::Rows, 1, Off).expect("rows workload");
-    let kernels = KernelsService::new(
+    let kernels = crate::kernels::factory::new(
         &OperatorCatalogService::new(OperatorItems::all(), Off),
         CompareService::new(FunctionItems::all(), Off),
         ryo_symbols::factory::new(Off),

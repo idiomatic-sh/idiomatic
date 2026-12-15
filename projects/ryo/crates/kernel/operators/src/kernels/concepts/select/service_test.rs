@@ -10,7 +10,6 @@ use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServ
 use crate::kernels::concepts::select_uniqueness::types::ProjectionFacts;
 use crate::kernels::concepts::select_uniqueness::types::RowDelivery;
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort as _;
-use crate::kernels::service::KernelsService;
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
 };
@@ -206,7 +205,7 @@ impl SelectUniquenessServicePort for Deduplicate {
 fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
     let work = test_operations::workload(OperatorName::Select, 1, Off).unwrap();
     let node = crate::prepare::service::bound_node(&work.plan, work.node);
-    let planner = KernelsService::new(
+    let planner = crate::kernels::factory::new(
         &OperatorCatalogService::new(OperatorItems::all(), Off),
         CompareService::new(FunctionItems::all(), Off),
         ryo_symbols::factory::new(Off),

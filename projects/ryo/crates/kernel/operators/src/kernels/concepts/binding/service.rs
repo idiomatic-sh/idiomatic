@@ -188,14 +188,14 @@ fn store_cached_globs(
     }
 }
 
-impl<D, S: Tables, P, R> Debug for KernelRun<'_, D, S, P, R> {
+impl<S: Tables> Debug for KernelRun<'_, S> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(KernelRun))
-            .field(stringify!(node), &self.as_ref().node)
-            .field(stringify!(rows_in), &self.as_ref().rows_in)
+            .field(stringify!(node), &self.node)
+            .field(stringify!(rows_in), &self.rows_in)
             .field(
                 stringify!(excluded_keys),
-                &self.as_ref().excluded.map(<[CellWord]>::len),
+                &self.excluded.map(<[CellWord]>::len),
             )
             .finish_non_exhaustive()
     }

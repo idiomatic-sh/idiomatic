@@ -1,6 +1,5 @@
 // ignore: idiomatic.arch/file-length - KernelsService owns all inherent &self methods using its injected compare and instruments collaborators in one module (clippy::multiple_inherent_impl forbids splitting inherent impls across files)
 //! Invoke the selected operator implementation over bound schemas and worker tables.
-use super::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use super::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
 use super::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use super::concepts::kernel_inputs::interface::KernelInputsServicePort;
@@ -63,12 +62,10 @@ use crate::kernels::concepts::subgraph::schema::{PartitionEntry, SlotAvailabilit
 use crate::kernels::concepts::subgraph::service as subgraph;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::schema::SelectScratch;
-use crate::kernels::types::{Evaluation, KernelRun};
+use crate::kernels::types::Evaluation;
 use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators;
-use crate::operator_catalog::collections::operators::interface::{
-    OperatorSelection, OperatorShape,
-};
+use crate::operator_catalog::collections::operators::interface::OperatorShape;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
@@ -114,19 +111,19 @@ use std::cell::OnceCell;
 pub struct KernelsService<C, I, Words, Select, Uniqueness, Ops = OperatorItems, Fns = FunctionItems>
 {
     /// Candidate access path selected by the caller.
-    select: Select,
+    pub(super) select: Select,
     /// Duplicate handling selected by the caller.
-    uniqueness: Uniqueness,
+    pub(super) uniqueness: Uniqueness,
     /// Scalar evaluation supplied by the composition root.
-    compare: C,
+    pub(super) compare: C,
     /// Resolve literals for this worker.
-    dictionaries: Words,
+    pub(super) dictionaries: Words,
     /// Operator recipes selected with the worker.
-    operators: Ops,
+    pub(super) operators: Ops,
     /// Scalar operations bound to the worker's selected instrumentation.
-    instruments: I,
+    pub(super) instruments: I,
     /// Scalar selection supplied by the caller for this worker.
-    items: Fns,
+    pub(super) items: Fns,
 }
 impl<Select, Uniqueness, C, I, Words: InternServicePort, Ops: OperatorBindings<OperatorCall>, Fns>
     OperatorShape<OperatorCall> for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
@@ -198,41 +195,6 @@ impl<Select, Uniqueness, C, I, Words, Ops, Fns> ScalarFamily
 }
 
 impl<
-    Select: SelectServicePort,
-    Uniqueness: SelectUniquenessServicePort,
-    C: CompareServicePort + Clone + Send + Sync,
-    I: Instruments,
-    Words: InternServicePort,
-    Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
-    Fns: ScalarSelectionServicePort + Clone + Send + Sync,
-> KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
-{
-    /// Use the catalog's operator definitions and the binder's scalar selection for this worker.
-    pub fn new(
-        catalog: &impl OperatorSelection<Items = Ops>,
-        compare: C,
-        dictionaries: Words,
-        instruments: I,
-        select: Select,
-        uniqueness: Uniqueness,
-    ) -> Self
-    where
-        C: ScalarBindingsServicePort<Selection = Fns>,
-    {
-        let items = compare.selected_functions().clone();
-        Self {
-            compare,
-            dictionaries,
-            operators: catalog.selected_operators().clone(),
-            select,
-            uniqueness,
-            items,
-            instruments,
-        }
-    }
-}
-
-impl<
     Store: Tables,
     Select: SelectServicePort,
     Uniqueness: SelectUniquenessServicePort,
@@ -243,18 +205,6 @@ impl<
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 > KernelsServicePort<Store> for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 {
-    fn kernel<D, P, R>(
-        &self,
-        step: &PreparedStep,
-        run: &mut KernelRun<'_, D, Store, P, R>,
-    ) -> Result<(), OperatorFault>
-    where
-        D: RunDriverServicePort<Store>,
-        P: PlanInputs<Store>,
-        R: Resources,
-    {
-        self.execution(run.as_mut()).execute(step)
-    }
 }
 
 impl<Select, Uniqueness, C, I, Ops, Fns, Words: InternServicePort> BindingWordsServicePort
