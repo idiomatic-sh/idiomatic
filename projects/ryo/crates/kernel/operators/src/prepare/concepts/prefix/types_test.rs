@@ -1,8 +1,19 @@
-//! Check how the compiler resumes or stops after a lowering decision.
-use super::types::Lowering;
+//! A witness retains both its register and the requested polarity.
+use super::types::{CheckPolarity, ExistentialCheck, PrefixReg};
+use crate::prepare::concepts::prefix_fields::service::always_node_check;
 
 #[test]
-fn only_a_compiled_stage_supplies_a_value() {
-    assert_eq!(Option::<u32>::from(Lowering::Compiled(17)), Some(17));
-    assert_eq!(Option::<u32>::from(Lowering::Declined), None);
+fn witness_projection_preserves_the_register_and_each_polarity() {
+    for polarity in [CheckPolarity::Exists, CheckPolarity::NotExists] {
+        let check = ExistentialCheck {
+            host: PrefixReg(1),
+            polarity,
+            host_cond: always_node_check(),
+            steps: Box::new([]),
+        };
+        assert_eq!(
+            <(PrefixReg, CheckPolarity)>::from(&check),
+            (PrefixReg(1), polarity)
+        );
+    }
 }

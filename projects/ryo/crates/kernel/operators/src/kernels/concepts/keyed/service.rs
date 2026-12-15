@@ -50,7 +50,7 @@ fn form<'a>(
                 })
                 && !matches!(node.producers.as_slice(), [Producer::Node(first), Producer::Node(other)] if first == other) =>
         {
-            let term = Option::<ProjectedColumn>::from(ProjectionKey(bound,column))?;
+            let term = Option::<ProjectedColumn>::from(ProjectionKey(bound, column))?;
             if let ProbeMark::Probed(probed) = arguments.probe
                 && term.source == probed
             {

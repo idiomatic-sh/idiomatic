@@ -1,10 +1,10 @@
 //! Internal compiler state, deduplication keys, and intermediate prefix pattern graphs.
 
 use super::types::{
-    AxisPatternDir, BytePredicate, ChildCountSpec, ExistentialCheck, FieldCondition, NodeCheck,
-    PatternGuard, PrefixAtom, PrefixCondition, PrefixDedup, PrefixMatcher, PrefixMatcherId,
-    PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPatternBytes, PrefixPredicateId,
-    PrefixReg, PrefixTextId, TreePattern, UnionBranch,
+    AxisPatternDir, BytePredicate, CheckPolarity, ChildCountSpec, ExistentialCheck, FieldCondition,
+    Lowering, NodeCheck, PatternGuard, PrefixAtom, PrefixCondition, PrefixDedup, PrefixMatcher,
+    PrefixMatcherId, PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPatternBytes,
+    PrefixPredicateId, PrefixReg, PrefixTextId, TreePattern, UnionBranch,
 };
 use crate::compare::types::LiteralWord;
 use crate::operands::types::ExistsMark;
@@ -251,5 +251,21 @@ impl AsRef<[PrefixOutCol]> for ChainState {
 impl AsRef<[ExistentialCheck]> for ChainState {
     fn as_ref(&self) -> &[ExistentialCheck] {
         &self.checks
+    }
+}
+
+impl<T> From<Lowering<T>> for Option<T> {
+    fn from(decision: Lowering<T>) -> Self {
+        match decision {
+            Lowering::Compiled(value) => Some(value),
+            Lowering::Declined => None,
+        }
+    }
+}
+
+/// Inspect which register a witness constrains and whether it must exist.
+impl From<&ExistentialCheck> for (PrefixReg, CheckPolarity) {
+    fn from(check: &ExistentialCheck) -> Self {
+        (check.host, check.polarity)
     }
 }

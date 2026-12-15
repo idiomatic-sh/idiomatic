@@ -530,19 +530,3 @@ pub enum Lowering<T> {
     /// Leave this operation to the general evaluator.
     Declined,
 }
-
-impl<T> From<Lowering<T>> for Option<T> {
-    fn from(decision: Lowering<T>) -> Self {
-        match decision {
-            Lowering::Compiled(value) => Some(value),
-            Lowering::Declined => None,
-        }
-    }
-}
-
-/// Inspect which register a witness constrains and whether it must exist.
-impl From<&ExistentialCheck> for (PrefixReg, CheckPolarity) {
-    fn from(check: &ExistentialCheck) -> Self {
-        (check.host, check.polarity)
-    }
-}
