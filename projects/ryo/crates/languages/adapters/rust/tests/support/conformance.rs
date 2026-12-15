@@ -5,7 +5,7 @@
 //! - walks every pinned `.rs` file in `tests/fixtures/suite/` and `tests/fixtures/corpus/`.
 
 use super::contract::{
-    Cell, Point, QuietKit, all_columns, decode_columns, decoded_collected_with_bytes,
+    self, Cell, FixtureLanguage, Point, QuietKit, all_columns, decode_columns,
     load_unreachable_kinds, offset_to_point, record_spelled_kinds, verify_spelled_kind_coverage,
 };
 use super::relations::{catalog_fixtures, mention_expected};
@@ -261,7 +261,7 @@ pub(crate) fn validate_fill(
 /// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids,
 /// recording every spelled token kind seen into `seen_spelled`.
 pub(crate) fn read_catalog_fixture(
-    linked: &crate::support::contract::FixtureLanguage,
+    linked: &FixtureLanguage,
     relation: Relation,
     shown: &str,
     source: &[u8],
@@ -331,7 +331,7 @@ pub(crate) fn read_catalog_fixture(
 
 /// Walks `relations/mention/input.rs` and decodes Rust's named `mention` relation rows.
 pub(super) fn read_mention_fixture(
-    linked: &crate::support::contract::FixtureLanguage,
+    linked: &FixtureLanguage,
     shown: &str,
     source: &[u8],
 ) -> Result<Vec<Vec<Cell>>, String> {
@@ -497,10 +497,7 @@ const fn expected_coverage(relation: Relation) -> (Coverage, Coverage) {
 }
 
 /// Checks exact `(walk, project)` coverage verdicts across the entire catalog for Rust.
-fn check_catalog_coverage(
-    linked: &crate::support::contract::FixtureLanguage,
-    covered: &[Relation],
-) {
+fn check_catalog_coverage(linked: &FixtureLanguage, covered: &[Relation]) {
     let walk = linked.walk();
     let project = linked.project();
     let mut answered = 0_usize;
@@ -915,10 +912,7 @@ where
 
 /// Runs manifest project fixtures (`packages`, `patched`, `invalid-manifest`) through
 /// `linked.project()`, verifying exact decoded rows for all 6 manifest relations.
-fn check_manifest_fixtures(
-    linked: &crate::support::contract::FixtureLanguage,
-    fixtures_root: &Path,
-) -> Result<(), String> {
+fn check_manifest_fixtures(linked: &FixtureLanguage, fixtures_root: &Path) -> Result<(), String> {
     let manifests_root = fixtures_root.join("manifests");
     let mut reader = linked.walk().open();
     let mut walk_symbols = Symbols::default();
@@ -960,7 +954,14 @@ fn check_manifest_fixtures(
         rows.drain_into(&mut out);
         let file_strs: Vec<&str> = loaded.files.iter().map(AsRef::<str>::as_ref).collect();
         let decode = |rel| {
-            decoded_collected_with_bytes(&out, &symbols, &file_strs, &loaded.file_bytes, "", rel)
+            contract::decoded_collected_with_bytes(
+                &out,
+                &symbols,
+                &file_strs,
+                &loaded.file_bytes,
+                "",
+                rel,
+            )
         };
         assert_eq!(
             !resolved.refused.is_empty(),
@@ -1005,7 +1006,7 @@ fn check_manifest_fixtures(
 /// Walks every `.rs` file in `spelled/`, `suite/`, and `corpus/` to verify zero panics, valid
 /// trees, and spelled-kind coverage.
 fn check_suite_and_corpus(
-    linked: &crate::support::contract::FixtureLanguage,
+    linked: &FixtureLanguage,
     fixtures_root: &Path,
     seen_spelled: &mut BTreeSet<String>,
 ) -> Result<(), String> {
@@ -1065,7 +1066,7 @@ fn check_suite_and_corpus(
 
 /// Runs the full Rust conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
-    let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
+    let linked = FixtureLanguage::linked(QuietKit)
         .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
     assert_eq!(
         linked.name().as_ref(),
@@ -1134,7 +1135,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
 
 /// Prepare the same input inventory and walk notes used by the project's conformance cases.
 pub(super) fn load_replay_manifest(
-    linked: &crate::support::contract::FixtureLanguage,
+    linked: &FixtureLanguage,
     capture: &ryo_replay::Capture,
     folder: &str,
 ) -> Result<LoadedManifestCase, String> {
@@ -1150,4 +1151,4 @@ pub(super) fn load_replay_manifest(
     )
 }
 
-ryo_replay::decoded_manifest_rows!(LoadedManifestCase);
+ryo_replay::decoded_manifest_rows!(LoadedManifestCase, contract::decoded_collected_with_bytes);

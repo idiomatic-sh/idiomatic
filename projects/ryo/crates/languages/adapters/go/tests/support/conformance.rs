@@ -7,8 +7,8 @@
 //!   `tests/fixtures/spelled/`, and verifies `unreachable_kinds.tsv` spelled-kind coverage.
 
 use super::contract::{
-    Cell, Point, QuietKit, all_columns, decode_columns, decoded_collected_with_bytes,
-    dfs_order_map, load_unreachable_kinds, offset_to_point, record_spelled_kinds, remap_nodes,
+    self, Cell, Point, QuietKit, all_columns, decode_columns, dfs_order_map,
+    load_unreachable_kinds, offset_to_point, record_spelled_kinds, remap_nodes,
     verify_spelled_kind_coverage,
 };
 use super::relations::catalog_fixtures;
@@ -663,7 +663,14 @@ fn check_manifest_fixtures(
         rows.drain_into(&mut out);
         let file_strs: Vec<&str> = loaded.files.iter().map(AsRef::<str>::as_ref).collect();
         let decode = |rel| {
-            decoded_collected_with_bytes(&out, &symbols, &file_strs, &loaded.file_bytes, "", rel)
+            contract::decoded_collected_with_bytes(
+                &out,
+                &symbols,
+                &file_strs,
+                &loaded.file_bytes,
+                "",
+                rel,
+            )
         };
         assert_eq!(
             !resolved.refused.is_empty(),
@@ -835,4 +842,4 @@ pub(super) fn load_replay_manifest(
     )
 }
 
-ryo_replay::decoded_manifest_rows!(LoadedManifestCase);
+ryo_replay::decoded_manifest_rows!(LoadedManifestCase, contract::decoded_collected_with_bytes);

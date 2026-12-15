@@ -690,6 +690,9 @@ macro_rules! manifest_cases {
 #[macro_export]
 macro_rules! decoded_manifest_rows {
     ($loaded:ty) => {
+        $crate::decoded_manifest_rows!($loaded, decoded_collected_with_bytes);
+    };
+    ($loaded:ty, $decode:path) => {
         /// Read just the selected relation, retaining all decoded columns and partial reports.
         pub(super) fn replay_manifest(
             linked: &ryo_language::LanguageConnection,
@@ -725,7 +728,7 @@ macro_rules! decoded_manifest_rows {
                 .project(&request, &mut symbols, &mut rows)
                 .map_err(|error| error.to_string())?;
             rows.drain_into(&mut out);
-            let answer = decoded_collected_with_bytes(
+            let answer = $decode(
                 &out,
                 &symbols,
                 &paths,

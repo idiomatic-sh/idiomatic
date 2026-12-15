@@ -5,7 +5,7 @@
 //! - walks every pinned file in `tests/fixtures/spelled/`, `tests/fixtures/suite/`, and `tests/fixtures/corpus/`.
 
 use super::contract::{
-    Cell, Point, QuietKit, all_columns, decoded_collected_with_bytes, dfs_order_map,
+    self, Cell, FixtureLanguage, Point, QuietKit, all_columns, dfs_order_map,
     load_unreachable_kinds, offset_to_point, reading, record_spelled_kinds, remap_nodes,
     verify_spelled_kind_coverage,
 };
@@ -137,7 +137,7 @@ fn project_tree_relation(view: &TreeView<'_>, which: NativeTreeRelation) -> Vec<
 
 /// Walks one fixture input file and decodes all rows of `relation`, remapping node ids to DFS order.
 pub(super) fn read_relation_file(
-    linked: &crate::support::contract::FixtureLanguage,
+    linked: &FixtureLanguage,
     relation: Relation,
     shown: &str,
     source: &[u8],
@@ -352,7 +352,7 @@ fn expected_coverage(relation: Relation) -> (Coverage, Coverage) {
 }
 
 /// Verifies `walk.coverage(rel)` and `project.coverage(rel)` for every relation in the catalog.
-fn check_catalog_coverage(linked: &crate::support::contract::FixtureLanguage) {
+fn check_catalog_coverage(linked: &FixtureLanguage) {
     let walk = linked.walk();
     let project = linked.project();
     for &rel in CatalogService.all() {
@@ -407,7 +407,7 @@ fn walk_dir_sorted(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()
 /// Walks `root` to build the file inventory, manifests, raw bytes, and per-file notes for one
 /// manifest fixture.
 fn collect_project_fixture(
-    linked: &crate::support::contract::FixtureLanguage,
+    linked: &FixtureLanguage,
     root: &Path,
     replay: Option<(&ryo_replay::Capture, &str)>,
 ) -> Result<CollectedProject, String> {
@@ -479,7 +479,7 @@ fn collect_project_fixture(
 
 /// Runs `linked.project().project(...)` on a fixture directory and returns decoded rows per relation.
 fn run_project_fixture(
-    linked: &crate::support::contract::FixtureLanguage,
+    linked: &FixtureLanguage,
     root: &Path,
 ) -> Result<(CollectedProject, Collect, Symbols), String> {
     let collected = collect_project_fixture(linked, root, None)?;
@@ -743,14 +743,21 @@ fn assert_rows_eq(label: &str, actual: &[Vec<Cell>], mut expected: Vec<Vec<Cell>
 
 /// Verifies `tests/fixtures/manifests/workspace/` cell-for-cell across all 6 manifest relations.
 fn check_workspace_manifest_fixture(
-    linked: &crate::support::contract::FixtureLanguage,
+    linked: &FixtureLanguage,
     fixtures_root: &Path,
 ) -> Result<(), String> {
     let root = fixtures_root.join("manifests/workspace");
     let (collected, out, symbols) = run_project_fixture(linked, &root)?;
     let files: Vec<&str> = collected.files.iter().map(String::as_str).collect();
     let decode = |rel: Relation| {
-        decoded_collected_with_bytes(&out, &symbols, &files, &collected.file_bytes, "", rel)
+        contract::decoded_collected_with_bytes(
+            &out,
+            &symbols,
+            &files,
+            &collected.file_bytes,
+            "",
+            rel,
+        )
     };
 
     assert_rows_eq(
@@ -834,13 +841,13 @@ fn check_workspace_manifest_fixture(
 
 /// Verifies `tests/fixtures/manifests/invalid-manifest/` emits the exact diagnostic row.
 fn check_invalid_manifest_fixture(
-    linked: &crate::support::contract::FixtureLanguage,
+    linked: &FixtureLanguage,
     fixtures_root: &Path,
 ) -> Result<(), String> {
     let root = fixtures_root.join("manifests/invalid-manifest");
     let (collected, out, symbols) = run_project_fixture(linked, &root)?;
     let files: Vec<&str> = collected.files.iter().map(String::as_str).collect();
-    let actual = decoded_collected_with_bytes(
+    let actual = contract::decoded_collected_with_bytes(
         &out,
         &symbols,
         &files,
@@ -867,7 +874,7 @@ fn check_invalid_manifest_fixture(
 /// Walks every recognized source file in `spelled/`, `suite/`, and `corpus/` to verify zero
 /// panics, valid trees, and spelled-kind coverage.
 fn walk_pinned_directories(
-    linked: &crate::support::contract::FixtureLanguage,
+    linked: &FixtureLanguage,
     fixtures_root: &Path,
     seen_spelled: &mut BTreeSet<String>,
 ) -> Result<(), String> {
@@ -924,7 +931,7 @@ fn walk_pinned_directories(
 
 /// Runs the full TypeScript conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
-    let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
+    let linked = FixtureLanguage::linked(QuietKit)
         .map_err(|err| format!("ryo_typescript::factory::new failed: {err}"))?;
     check_catalog_coverage(&linked);
 
@@ -981,7 +988,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
 
 /// Prepare the same input inventory and walk notes used by the project's conformance cases.
 pub(super) fn load_replay_manifest(
-    linked: &crate::support::contract::FixtureLanguage,
+    linked: &FixtureLanguage,
     capture: &ryo_replay::Capture,
     folder: &str,
 ) -> Result<CollectedProject, String> {
@@ -991,4 +998,4 @@ pub(super) fn load_replay_manifest(
     collect_project_fixture(linked, &root, Some((capture, folder)))
 }
 
-ryo_replay::decoded_manifest_rows!(CollectedProject);
+ryo_replay::decoded_manifest_rows!(CollectedProject, contract::decoded_collected_with_bytes);
