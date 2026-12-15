@@ -120,6 +120,16 @@ fn assert_lifo_and_paired(events: &[Event], expected_runs: usize) {
 
 /// Runs the TOML instrumentation points check across valid and declined walks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    // A matching row set alone cannot certify either a fill or a tree projection.
+    let complete = FactAnswer::Answered(FillExtent::Asked);
+    assert!(
+        !contract::matches_answer(Relation::Comment, None),
+        "a fill must report coverage"
+    );
+    assert!(
+        !contract::matches_answer(Relation::SyntaxTree, Some(&complete)),
+        "a tree projection must have no fill answer"
+    );
     check_value_writers()?;
     let log = PointLog::default();
     let linked = contract::provider(log.clone())

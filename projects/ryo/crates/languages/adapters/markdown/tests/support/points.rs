@@ -118,6 +118,16 @@ fn assert_lifo_and_paired(events: &[Event], expected_files: usize) {
 
 /// Runs the Markdown instrumentation point check across valid and declined files.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    // A matching row set alone cannot certify either a fill or a tree projection.
+    let complete = FactAnswer::Answered(FillExtent::Asked);
+    assert!(
+        !contract::matches_answer(Relation::Comment, None),
+        "a fill must report coverage"
+    );
+    assert!(
+        !contract::matches_answer(Relation::SyntaxTree, Some(&complete)),
+        "a tree projection must have no fill answer"
+    );
     check_writer_rounds()?;
     let log = PointLog::default();
     let linked = contract::provider(log.clone())

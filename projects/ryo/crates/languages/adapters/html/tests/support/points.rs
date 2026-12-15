@@ -116,6 +116,16 @@ fn assert_all_points_lifo_balanced(events: &[Event]) {
 
 /// Runs the HTML instrumentation point balance check across valid and declined walks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    // A matching row set alone cannot certify either a fill or a tree projection.
+    let complete = FactAnswer::Answered(FillExtent::Asked);
+    assert!(
+        !contract::matches_answer(Relation::Comment, None),
+        "a fill must report coverage"
+    );
+    assert!(
+        !contract::matches_answer(Relation::SyntaxTree, Some(&complete)),
+        "a tree projection must have no fill answer"
+    );
     check_writer_rounds()?;
     let log = PointLog::default();
     let linked = contract::provider(log.clone())
