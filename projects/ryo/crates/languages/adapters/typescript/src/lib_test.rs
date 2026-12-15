@@ -512,10 +512,11 @@ where
             lookup: lookup.clone(),
             cells: CellsService,
             source: SourceTextService::owned(observer.clone()),
-            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
+            diagnostics: DiagnosticRowsService::new(observer.clone(), words.clone()),
             relations: FlowRoles {
                 keys: KeysService,
                 flow_source: LosslessTreesService,
+                decoded: ryo_language::factory::new(observer).decoded(),
             },
         },
     })

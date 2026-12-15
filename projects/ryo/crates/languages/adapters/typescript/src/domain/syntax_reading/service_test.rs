@@ -1,4 +1,4 @@
-//! Unit cases for `crate::fixtures::contracts::tree_readers(QuietKit).1` and `WordSink`.
+//! Unit cases for `contracts::tree_readers(QuietKit).1` and `WordSink`.
 use super::interface::SyntaxReadingServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -11,11 +11,11 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, Leaf, PatternNode};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::contracts::Written;
+use crate::fixtures::contracts::{self, Written};
 use ryo_language::{
     ByteSlice, Count, DiagnosticRowsService, Dictionaries, FieldCode, FileId, FileTrees, Flag,
-    FrozenDictionary, Instruments, NameText, NodeId, Offset, ParameterKind, Position, Symbol,
-    TextBytes, TreeRead, TreeWrite as _,
+    FrozenDictionary, Instruments, NameText, NodeId, Offset, ParameterKind, Position,
+    ProjectInputsServicePort as _, Symbol, TextBytes, TreeRead, TreeWrite as _,
 };
 use ryo_replay::PointProbe;
 use strum::EnumCount as _;
@@ -67,6 +67,7 @@ fn succeeds() {
     check(
         &super::factory::new(
             QuietKit,
+            ryo_language::factory::new(QuietKit).decoded(),
             ryo_language::testing::dictionaries::factory::new(QuietKit),
             FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
             crate::domain::file_view::factory::new(
@@ -89,6 +90,7 @@ fn succeeds() {
             check(
                 &super::factory::new(
                     point.worker(),
+                    ryo_language::factory::new(point.worker()).decoded(),
                     ryo_language::testing::dictionaries::factory::new(point.worker()),
                     FileTrees::lookup(&ryo_language::testing::trees::factory::new(point.worker()))
                         .clone(),
@@ -107,6 +109,7 @@ fn succeeds() {
         .expect("one projection recorded by the worker");
     let service = super::factory::new(
         QuietKit,
+        ryo_language::factory::new(QuietKit).decoded(),
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
         crate::domain::file_view::factory::new(
@@ -118,6 +121,7 @@ fn succeeds() {
             ),
         ),
     );
+    plain_integer_float_is_exact(&service);
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
     let mut words = Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
@@ -182,7 +186,7 @@ fn subject(
 }
 
 /// Record the numeric value separately from the token's source spelling.
-fn literal<T>(table: &mut T) -> &mut T
+fn literal<'a, T>(table: &'a mut T, value: NameText<'static>, end: Offset) -> &'a mut T
 where
     T: TreeRead,
 {
@@ -192,10 +196,9 @@ where
     );
     let literal_kind = Kind::Node(Node::Literal);
     let start = 0_u32.into();
-    let end = 3_u32.into();
     builder.enter_node(syntax_types::kind_bits(literal_kind), 0.into(), start);
     builder.node_property(NUMERIC_KIND, "float".into());
-    builder.node_property(NUMERIC_VALUE, "10".into());
+    builder.node_property(NUMERIC_VALUE, value);
     builder.token(
         syntax_types::kind_bits(Kind::Token(Token::Numeric)),
         0.into(),
@@ -212,7 +215,7 @@ where
     I: Instruments,
 {
     let mut table = ryo_language::testing::trees::factory::new(storage.clone()).empty();
-    let builder = literal(&mut table);
+    let builder = literal(&mut table, "10".into(), 3_u32.into());
     let literal_kind = Kind::Node(Node::Literal);
     let start = 0_u32.into();
     let end = 3_u32.into();
@@ -253,8 +256,7 @@ where
         service.parameter_kind(&input, root),
         ParameterKind::Positional
     );
-    let mut words =
-        crate::fixtures::contracts::dictionary(storage, &["float", "10", "1_0", "literal"]);
+    let mut words = contracts::dictionary(storage, &["float", "10", "1_0", "literal"]);
     let mut buf = WordBuffer::default();
     buf.0.push_str("stale");
     assert_eq!(
@@ -287,7 +289,7 @@ where
         rows: vec![ryo_language::NumericLiteralRow {
             id: NodeId::from(0x0003_0000_0000_u64),
             file: FileId::from(3_u32),
-            span: crate::fixtures::contracts::span(0, 3),
+            span: contracts::span(0, 3),
             kind: Symbol::from(0_u32),
             value: Symbol::from(1_u32),
             exact_digits: Flag::Raised,
@@ -298,4 +300,27 @@ where
     assert_ne!(out, expected);
     service.numeric_literal_rows(&input, &mut words, &mut out);
     assert_eq!(out, expected);
+}
+
+/// Read the exact decimal spelling through the same numeric relation as the worker.
+fn plain_integer_float_is_exact(service: &impl SyntaxReadingServicePort) {
+    let mut table = ryo_language::testing::trees::factory::new(QuietKit).empty();
+    let builder = literal(&mut table, "1".into(), 1_u32.into());
+    let input = TypeScriptFile {
+        table: TreeRead::finished(builder).as_ref(),
+        source: b"1".as_slice().into(),
+        file: FileId::from(0_u32),
+        model: &mut ReadIndexes::default(),
+        semantics: None,
+        flow: None,
+        patterns: None,
+        decoded: &TokenSpellings::default(),
+    };
+    let mut words = contracts::dictionary(QuietKit, &[]);
+    let mut out = contracts::rows([]);
+    service.numeric_literal_rows(&input, &mut words, &mut out);
+    assert_eq!(out.rows.len(), 1);
+    let literal = out.rows.first().expect("one number");
+    assert_eq!(literal.exact_digits, Flag::Raised);
+    assert_eq!(out.partial, 0);
 }

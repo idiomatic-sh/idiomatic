@@ -131,6 +131,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             relations: FlowRoles {
                 keys: KeysService,
                 flow_source: LosslessTreesService,
+                decoded: ryo_language::factory::new(observer).decoded(),
             },
         },
     })

@@ -377,6 +377,7 @@ fn link_provider(workload: Workload<'_, '_>) {
             relations: FlowRoles {
                 keys: KeysService,
                 flow_source: LosslessTreesService,
+                decoded: ryo_language::factory::new(observer).decoded(),
             },
         },
     })

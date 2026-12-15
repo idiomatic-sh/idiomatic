@@ -547,7 +547,7 @@ pub(in super::super) trait PatternCollection {
     );
 }
 
-impl<I: Instruments, R> PatternCollection for OxcPasses<I, R> {
+impl<I: Instruments, R, D> PatternCollection for OxcPasses<I, R, D> {
     fn pattern_facts(
         &self,
         bytes: ByteSlice<'_>,

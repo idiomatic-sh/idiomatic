@@ -392,7 +392,9 @@ pub(crate) struct NodePositions(pub Vec<WrittenNodePosition>);
 
 /// File-level parser passes bound to the adapter's single instrument kit.
 #[derive(Debug)]
-pub(super) struct OxcPasses<I, R> {
+pub(super) struct OxcPasses<I, R, D> {
+    /// Selected number formatter shared with the syntax reader.
+    pub(super) decoder: D,
     /// Worker-bound child role classifier.
     pub(super) roles: R,
     /// The instrument kit supplied by the language composition root.

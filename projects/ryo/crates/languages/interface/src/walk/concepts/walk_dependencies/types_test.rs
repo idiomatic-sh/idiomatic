@@ -76,6 +76,7 @@ fn flow_reparse_uses_the_valid_utf8_prefix() {
     let roles = FlowRoles {
         keys: KeysService,
         flow_source: LosslessTreesService,
+        decoded: crate::factory::new(Off).decoded(),
     };
     let input = ByteSlice::from(b"word\xff".as_slice());
     assert_eq!(

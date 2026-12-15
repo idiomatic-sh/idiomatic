@@ -13,8 +13,10 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{
     ByteSlice, Count, FileColumns, FileSummary, FileTrees, Instruments, LosslessTreesService,
-    MeasurementCount, OutcomeName, PointName, SourceTextService, TreeRead,
+    MeasurementCount, OutcomeName, PointName, ProjectInputsServicePort as _, SourceTextService,
+    TreeRead,
 };
+use ryo_replay::PointProbe;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use strum::EnumCount as _;
@@ -102,6 +104,7 @@ fn diff_root(actual_root: &str, dump: &str) -> Option<String> {
 fn subject(ask: Input) -> Value {
     let adapter = super::factory::new(
         QuietKit,
+        ryo_language::factory::new(QuietKit).decoded(),
         crate::fixtures::contracts::numbered_fields(QuietKit),
         LosslessTreesService,
         LosslessTreesService,
@@ -394,21 +397,30 @@ fn succeeds() {
     flow_uses_its_own_source_reader();
     let adapter = super::factory::new(
         QuietKit,
+        ryo_language::factory::new(QuietKit).decoded(),
         crate::fixtures::contracts::numbered_fields(QuietKit),
         LosslessTreesService,
         LosslessTreesService,
     );
     crate::outbound::syntax::fixtures::contract::check(&adapter);
     let log = OxcPassLog::default();
+    let formatter =
+        "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text";
+    let point = PointProbe::new(formatter);
     let measured = super::factory::new(
         QuietKit,
+        ryo_language::factory::new(point.worker().at_point(formatter)).decoded(),
         crate::fixtures::contracts::numbered_fields(QuietKit),
         SourceTextService::owned(log.clone()),
         LosslessTreesService,
     );
     let sample = "const café = 1;";
     assert_eq!(
-        crate::outbound::syntax::fixtures::contract::elements_of(&measured, sample),
+        point
+            .verify_once(|| crate::outbound::syntax::fixtures::contract::elements_of(
+                &measured, sample
+            ))
+            .expect("the selected decoder formats the one numeric literal"),
         crate::outbound::syntax::fixtures::contract::elements_of(&adapter, sample)
     );
     assert_eq!(log.completed(), [PointName::from("language.source.prefix")]);
@@ -420,6 +432,7 @@ fn flow_uses_its_own_source_reader() {
     let log = OxcPassLog::default();
     let adapter = super::factory::new(
         QuietKit,
+        ryo_language::factory::new(QuietKit).decoded(),
         crate::fixtures::contracts::numbered_fields(QuietKit),
         LosslessTreesService,
         SourceTextService::owned(log.clone()),
@@ -459,6 +472,7 @@ fn recording_adapter(log: &OxcPassLog) -> impl ScriptParserServicePort<OxcPassLo
     let reader = SourceTextService::owned(log.clone());
     super::factory::new(
         log.clone(),
+        ryo_language::factory::new(log.clone()).decoded(),
         crate::fixtures::contracts::numbered_fields(log.clone()),
         reader,
         LosslessTreesService,

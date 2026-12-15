@@ -24,8 +24,8 @@ enum Question {
     Extra(Extra),
     /// How many extras there are.
     Extras,
-    /// Whether doc-comment and numeric-exactness helpers behave as expected.
-    Helpers,
+    /// Whether a doc comment is distinguished from an empty block.
+    Documentation,
 }
 
 /// What a row asks.
@@ -55,9 +55,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value("3"),
     },
     Case {
-        name: CaseName("doc_comments_and_exact_numeric_digits_are_classified"),
+        name: CaseName("documentation_comments_are_classified"),
         word: Word::Succeeds,
-        input: || Question::Helpers,
+        input: || Question::Documentation,
         expect: Expect::Value("true"),
     },
 ];
@@ -76,15 +76,10 @@ fn subject(question: Input) -> Value {
             .filter(|kind| matches!(kind, Kind::Extra(_)))
             .count()
             .to_string(),
-        Question::Helpers => {
+        Question::Documentation => {
             let doc = service::documentation_of(NameText::from("/** docs */")) == Flag::Raised
                 && service::documentation_of(NameText::from("/**/")) == Flag::Lowered;
-            let exact = service::exactness_of(
-                Some(NameText::from("float")),
-                Some(NameText::from("1")),
-                NameText::from("1"),
-            ) == Flag::Raised;
-            (doc && exact).to_string()
+            doc.to_string()
         }
     };
     Box::leak(answer.into_boxed_str())

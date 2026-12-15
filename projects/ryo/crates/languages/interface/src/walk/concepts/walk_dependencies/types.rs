@@ -57,13 +57,15 @@ pub struct BaseRoles<L, B> {
     pub base: B,
 }
 
-/// Independent structural key and flow reparse policies.
+/// Worker policies for structural keys, flow reparsing, and literal decoding.
 #[derive(Debug, Clone)]
-pub struct FlowRoles<K, S> {
+pub struct FlowRoles<K, S, D> {
     /// Index keys for the current file.
     pub keys: K,
     /// Read the same input while constructing the flow graph.
     pub flow_source: S,
+    /// Decode numeric literals for both tree writing and syntax reading.
+    pub decoded: D,
 }
 
 /// Worker policies for resolving names and expanding syntax in source order.

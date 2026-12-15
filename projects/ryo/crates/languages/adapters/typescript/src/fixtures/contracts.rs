@@ -54,10 +54,11 @@ where
             lookup: lookup.clone(),
             cells: CellsService,
             source: SourceTextService::owned(observer.clone()),
-            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
+            diagnostics: DiagnosticRowsService::new(observer.clone(), words.clone()),
             relations: FlowRoles {
                 keys: KeysService,
                 flow_source: LosslessTreesService,
+                decoded: ryo_language::factory::new(observer).decoded(),
             },
         },
     })
@@ -119,6 +120,7 @@ pub(crate) fn selected_walk() -> impl WalkProviderServicePort<Instruments = Quie
                 relations: FlowRoles {
                     keys: KeysService,
                     flow_source: LosslessTreesService,
+                    decoded: ryo_language::factory::new(QuietKit).decoded(),
                 },
             },
             constructors: (
@@ -395,10 +397,11 @@ where
             lookup: lookup.clone(),
             cells: CellsService,
             source: SourceTextService::owned(observer.clone()),
-            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
+            diagnostics: DiagnosticRowsService::new(observer.clone(), words.clone()),
             relations: FlowRoles {
                 keys: KeysService,
                 flow_source: LosslessTreesService,
+                decoded: ryo_language::factory::new(observer).decoded(),
             },
         },
     })
@@ -424,7 +427,8 @@ where
         DiagnosticRowsService::new(instruments.clone(), dictionaries.clone()),
     );
     let syntax = crate::domain::syntax_reading::factory::new(
-        instruments,
+        instruments.clone(),
+        ryo_language::factory::new(instruments).decoded(),
         dictionaries,
         lookup,
         views.clone(),

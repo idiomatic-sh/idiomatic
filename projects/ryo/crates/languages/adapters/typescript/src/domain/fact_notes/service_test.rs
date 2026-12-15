@@ -23,8 +23,8 @@ use ryo_language::{
     ByteSlice, Bytes, CellsService, Count, DiagnosticRowsService, Dictionary, FieldCode,
     FieldRequest, FileId, FileNotes, FileTrees, Fillers, Flag, FlowRoles, KeysService, KindBits,
     LosslessTreesService, NameText, NumericLiteralRow, Offset, ParameterKind, ParsedFile,
-    ParsedVisitServicePort, Position, PropertyId, Rows, SourcePath, SourceTextService, Symbol,
-    TextRoles, TreeRead, TreeWrite as _, WalkParts, WalkRequest,
+    ParsedVisitServicePort, Position, ProjectInputsServicePort as _, PropertyId, Rows, SourcePath,
+    SourceTextService, Symbol, TextRoles, TreeRead, TreeWrite as _, WalkParts, WalkRequest,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -365,6 +365,7 @@ fn check_reader_selection() {
                 relations: FlowRoles {
                     keys: KeysService,
                     flow_source: LosslessTreesService,
+                    decoded: ryo_language::factory::new(QuietKit).decoded(),
                 },
             },
             constructors: (
@@ -378,9 +379,10 @@ fn check_reader_selection() {
                 ),
                 postcard::factory::new,
                 crate::domain::file_view::factory::new,
-                move |kit, dictionaries, selected_lookup, views| TracedSyntax {
+                move |kit, decoder, dictionaries, selected_lookup, views| TracedSyntax {
                     reader: crate::domain::syntax_reading::factory::new(
                         kit,
+                        decoder,
                         dictionaries,
                         selected_lookup,
                         views,

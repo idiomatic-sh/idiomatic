@@ -667,7 +667,7 @@ pub(in super::super) trait LeafProjection {
         out: &mut NumberedWriter<'_, '_, impl TreeRead>,
     );
 }
-impl<I: Instruments, R> LeafProjection for OxcPasses<I, R> {
+impl<I: Instruments, R, D> LeafProjection for OxcPasses<I, R, D> {
     fn attach_leaves(
         &self,
         parsed: &ParserReturn<'_>,

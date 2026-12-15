@@ -262,7 +262,7 @@ pub(in super::super) trait SemanticAnalysis {
     );
 }
 
-impl<I: Instruments, R> SemanticAnalysis for OxcPasses<I, R> {
+impl<I: Instruments, R, D> SemanticAnalysis for OxcPasses<I, R, D> {
     fn semantic_facts(
         &self,
         script: ScriptInput<'_>,

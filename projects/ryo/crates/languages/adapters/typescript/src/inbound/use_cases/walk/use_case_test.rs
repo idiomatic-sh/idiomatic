@@ -27,10 +27,10 @@ use ryo_language::{
     Demand, Dictionaries, FactAnswer, FactSource as _, FieldRequest, FileColumns, FileId,
     FileTrees, Fillers, FrozenDictionary, IdentifierClassifier, Instruments, KeysService,
     LanguageNaming, Lookup, LosslessTreesService, NameText, NoteRequest, NumberedFile, Offset,
-    ParsedFile, ParsedVisitServicePort, ProjectUse, Recognition, Relation, SourcePath,
-    SourceTextService, SourceWords, Spelling, Symbol, SymbolTable as _, SymbolTableService,
-    SymbolText, Symbols, TextBytes, TextId, TextLookup, TreeRead, VisitRequest, WalkError,
-    WalkRequest, WordForm, WordRequest,
+    ParsedFile, ParsedVisitServicePort, ProjectInputsServicePort as _, ProjectUse, Recognition,
+    Relation, SourcePath, SourceTextService, SourceWords, Spelling, Symbol, SymbolTable as _,
+    SymbolTableService, SymbolText, Symbols, TextBytes, TextId, TextLookup, TreeRead, VisitRequest,
+    WalkError, WalkRequest, WordForm, WordRequest,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -525,6 +525,7 @@ fn mixed_hosts() -> Result<Outcome, WalkError> {
     let walk = fixtures::host_walk(
         oxc_parser::factory::new(
             WalkQuietInstruments,
+            ryo_language::factory::new(WalkQuietInstruments).decoded(),
             crate::fixtures::contracts::numbered_fields(WalkQuietInstruments),
             SourceTextService::owned(WalkQuietInstruments),
             LosslessTreesService,
@@ -913,6 +914,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
     let syntax = CountingSyntax {
         inner: oxc_parser::factory::new(
             QuietKit,
+            ryo_language::factory::new(QuietKit).decoded(),
             crate::fixtures::contracts::numbered_fields(QuietKit),
             SourceTextService::owned(QuietKit),
             LosslessTreesService,

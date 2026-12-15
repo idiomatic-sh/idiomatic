@@ -5,18 +5,22 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{TokenOrdinal, TypeScriptFile};
 use crate::domain::model::types::WordBuffer;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE, RECEIVER, REQUIRE};
+use crate::domain::syntax::constants::{
+    FLOAT_NUMBER, LEGACY_OCTAL_PREFIX, NUMERIC_KIND, NUMERIC_VALUE, RECEIVER, REQUIRE,
+};
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, Leaf};
-use crate::domain::syntax::{service as syntax, types as syntax_types};
 use ryo_language::{
-    Dictionaries, Dictionary, Element, FileSummary, Flag, Instruments, KindBits, NameText,
-    NumericLiteralRow, Offset, ParameterKind, PointName, Position, PropertyId, PropertyText, Rows,
-    Symbol, TextBytes, TextId, TreeLookup,
+    Decoded, Dictionaries, Dictionary, Element, FileSummary, Flag, FloatBits, Instruments,
+    KindBits, NameText, NumericLiteralRow, Offset, ParameterKind, PointName, Position, PropertyId,
+    PropertyText, Rows, Symbol, TextBytes, TextId, TreeLookup, WRITTEN_DIGITS_BYTES,
 };
 
-/// Reads syntax reading with the dependencies selected for this worker.
+/// Reads syntax with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
-pub(super) struct SyntaxReadingService<I, V, D, L> {
+pub(super) struct SyntaxReadingService<I, V, D, L, N> {
+    /// Checks significant digits against the selected binary64 representation.
+    decoder: N,
     /// Resolves the selected parser properties.
     lookup: L,
     /// Resolve worker-local spellings.
@@ -27,23 +31,77 @@ pub(super) struct SyntaxReadingService<I, V, D, L> {
     views: V,
 }
 
-impl<D: Dictionaries, I, V, L: TreeLookup> SyntaxReadingService<I, V, D, L>
+impl<D: Dictionaries, I, V, L: TreeLookup, N: Decoded> SyntaxReadingService<I, V, D, L, N>
 where
     I: Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
-    pub(super) const fn new(instruments: I, dictionaries: D, lookup: L, views: V) -> Self {
+    pub(super) const fn new(
+        instruments: I,
+        decoder: N,
+        dictionaries: D,
+        lookup: L,
+        views: V,
+    ) -> Self {
         Self {
+            decoder,
             lookup,
             dictionaries,
             instruments,
             views,
         }
     }
+
+    /// Whether a numeric literal written as `raw`, of the parser's `kind` and `value`, writes digits its value gives back.
+    #[must_use = "returns whether the literal digits round-trip exactly"]
+    fn exactness_of(&self, kind: NameText<'_>, value: NameText<'_>, raw: NameText<'_>) -> Flag {
+        if <&str>::from(kind) != FLOAT_NUMBER {
+            return Flag::Raised;
+        }
+        let Ok(parsed_value) = <&str>::from(value).parse::<f64>() else {
+            return Flag::Lowered;
+        };
+        let raw = <&str>::from(raw).as_bytes();
+        let (prefix, rest) = match raw {
+            [
+                b'0',
+                prefix @ (b'x' | b'X' | b'o' | b'O' | b'b' | b'B'),
+                rest @ ..,
+            ] => (Some([b'0', prefix.to_ascii_lowercase()]), rest),
+            [b'0', rest @ ..]
+                if !rest.is_empty() && rest.iter().all(|byte| matches!(byte, b'0'..=b'7')) =>
+            {
+                (Some(LEGACY_OCTAL_PREFIX), rest)
+            }
+            decimal => (None, decimal),
+        };
+        let decimal = prefix.is_none();
+        let mut digits = [0_u8; WRITTEN_DIGITS_BYTES.0];
+        let mut length = 0;
+        let significant = rest
+            .iter()
+            .take_while(|byte| !decimal || !matches!(byte, b'e' | b'E'))
+            .filter(|byte| **byte != b'_')
+            .skip_while(|byte| **byte == b'0');
+        for byte in prefix.iter().flatten().chain(significant) {
+            let Some(slot) = digits.get_mut(length) else {
+                return Flag::Lowered;
+            };
+            *slot = *byte;
+            length += 1;
+        }
+        match digits.get(..length).map(std::str::from_utf8) {
+            Some(Ok(text)) => self.decoder.exact_digits(
+                NameText::from(text),
+                FloatBits::from(parsed_value.to_bits()),
+            ),
+            Some(Err(_)) | None => Flag::Lowered,
+        }
+    }
 }
 
-impl<D: Dictionaries, I, V, L: TreeLookup> SyntaxReadingServicePort
-    for SyntaxReadingService<I, V, D, L>
+impl<D: Dictionaries, I, V, L: TreeLookup, N: Decoded + Clone + Send + Sync + 'static>
+    SyntaxReadingServicePort for SyntaxReadingService<I, V, D, L, N>
 where
     I: Instruments,
     V: FileViewServicePort<Instruments = I>,
@@ -266,11 +324,7 @@ where
                 id: self.views.node_cell(file, at),
                 kind: self.views.word(words, kind),
                 value: self.views.word(words, value),
-                exact_digits: syntax::exactness_of(
-                    Some(kind),
-                    Some(value),
-                    self.views.written(file, at),
-                ),
+                exact_digits: self.exactness_of(kind, value, self.views.written(file, at)),
                 file: file.file,
                 span: self.views.span_at(file, at),
             });

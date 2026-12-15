@@ -10,8 +10,8 @@ use crate::outbound::syntax::fixtures::fake::SyntaxFake;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     CellsService, DiagnosticRowsService, FieldNames, FileTrees, FlowRoles, Instruments,
-    KeysService, LosslessTreesService, MeasurementCount, OutcomeName, PointName, SourceTextService,
-    TextRoles, WalkParts,
+    KeysService, LosslessTreesService, MeasurementCount, OutcomeName, PointName,
+    ProjectInputsServicePort as _, SourceTextService, TextRoles, WalkParts,
 };
 
 /// Silent `Instruments` implementation for `walk` unit tests.
@@ -93,14 +93,15 @@ where
                 lookup: lookup.clone(),
                 cells: CellsService,
                 source: SourceTextService::owned(kit.clone()),
-                diagnostics: DiagnosticRowsService::new(kit, words.clone()),
+                diagnostics: DiagnosticRowsService::new(kit.clone(), words.clone()),
                 relations: FlowRoles {
                     keys: KeysService,
                     flow_source: LosslessTreesService,
+                    decoded: ryo_language::factory::new(kit).decoded(),
                 },
             },
             constructors: (
-                move |_, _, _, _| syntax,
+                move |_, _, _, _, _| syntax,
                 crate::domain::language::factory::new,
                 crate::domain::syntax::factory::new,
                 crate::inbound::use_cases::walk::readers::fills::factory::new,

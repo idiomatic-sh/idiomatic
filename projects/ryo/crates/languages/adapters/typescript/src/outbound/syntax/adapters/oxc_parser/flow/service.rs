@@ -421,7 +421,7 @@ pub(in super::super) trait OxcGraphCollection {
     fn project_graph(&self, semantic: &Semantic<'_>, out: &mut FlowFacts);
 }
 
-impl<I: Instruments, R> OxcGraphCollection for OxcPasses<I, R> {
+impl<I: Instruments, R, D> OxcGraphCollection for OxcPasses<I, R, D> {
     fn project_graph(&self, semantic: &Semantic<'_>, out: &mut FlowFacts) {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),

@@ -39,10 +39,11 @@ fn main() -> Result<(), FixedNamesError> {
             lookup: lookup.clone(),
             cells: ryo_language::CellsService,
             source: ryo_language::SourceTextService::owned(observer.clone()),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
+            diagnostics: ryo_language::DiagnosticRowsService::new(observer.clone(), words.clone()),
             relations: ryo_language::FlowRoles {
                 keys: ryo_language::KeysService,
                 flow_source: ryo_language::LosslessTreesService,
+                decoded: ryo_language::factory::new(observer).decoded(),
             },
         },
     })

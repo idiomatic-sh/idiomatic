@@ -42,15 +42,15 @@ use oxc_semantic::SemanticBuilder;
 use oxc_span::{GetSpan as _, SourceType, Span};
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{
-    ByteSlice, Count, FileColumns, IdentifierTest, Instruments, NameText, Offset, PointName,
-    SourceWords, SyntaxAcceptance, TreeRead, Trees, WalkError, WalkRequest, WordForm,
+    ByteSlice, Count, Decoded, FileColumns, IdentifierTest, Instruments, NameText, Offset,
+    PointName, SourceWords, SyntaxAcceptance, TreeRead, Trees, WalkError, WalkRequest, WordForm,
 };
 
 /// The Oxc syntax adapter.
 #[derive(Debug)]
-pub(super) struct SyntaxOxcParserAdapter<I, T, F, R> {
+pub(super) struct SyntaxOxcParserAdapter<I, T, F, R, D> {
     /// File-level passes sharing the adapter instrument kit.
-    passes: OxcPasses<I, R>,
+    passes: OxcPasses<I, R, D>,
     /// Reads the valid UTF-8 prefix for the initial parse.
     source: T,
     /// Reads the same bytes when a lazy control-flow pass requests them.
@@ -289,19 +289,20 @@ fn collect_decoded_for_node(stack: &mut VisitorStack<'_>, kind: AstKind<'_>) {
 
 impl<
     I: Instruments,
+    D: Decoded + Send + Sync + 'static,
     R: NumberedFieldsServicePort<Instruments = I>,
     T: Trees + Send + Sync + 'static,
     F: Trees + Send + Sync + 'static,
-> SyntaxOutboundPort<I> for SyntaxOxcParserAdapter<I, T, F, R>
+> SyntaxOutboundPort<I> for SyntaxOxcParserAdapter<I, T, F, R, D>
 {
     type Scratch = ParserScratch<OxcWalkScratch>;
-    type Reader<'a, Tree: TreeRead> = SyntaxOxcParserReader<'a, Tree, I, T, F, R>;
+    type Reader<'a, Tree: TreeRead> = SyntaxOxcParserReader<'a, Tree, I, T, F, R, D>;
 }
 
 /// A single visit to a file using the worker's parser storage.
-pub(super) struct SyntaxOxcParserReader<'a, Tree, I, T, F, R> {
+pub(super) struct SyntaxOxcParserReader<'a, Tree, I, T, F, R, D> {
     /// Parser and instruments selected by the worker.
-    parser: &'a SyntaxOxcParserAdapter<I, T, F, R>,
+    parser: &'a SyntaxOxcParserAdapter<I, T, F, R, D>,
     /// The walk resolves the grammar for the current file before reading.
     dialect: Option<Dialect>,
     /// Numbered syntax output.
@@ -310,16 +311,16 @@ pub(super) struct SyntaxOxcParserReader<'a, Tree, I, T, F, R> {
     scratch: &'a mut ParserScratch<OxcWalkScratch>,
 }
 
-impl<'a, Tree, I, T, F, R>
+impl<'a, Tree, I, T, F, R, D>
     From<(
-        &'a SyntaxOxcParserAdapter<I, T, F, R>,
+        &'a SyntaxOxcParserAdapter<I, T, F, R, D>,
         &'a mut Tree,
         &'a mut ParserScratch<OxcWalkScratch>,
-    )> for SyntaxOxcParserReader<'a, Tree, I, T, F, R>
+    )> for SyntaxOxcParserReader<'a, Tree, I, T, F, R, D>
 {
     fn from(
         (parser, builder, scratch): (
-            &'a SyntaxOxcParserAdapter<I, T, F, R>,
+            &'a SyntaxOxcParserAdapter<I, T, F, R, D>,
             &'a mut Tree,
             &'a mut ParserScratch<OxcWalkScratch>,
         ),
@@ -335,10 +336,11 @@ impl<'a, Tree, I, T, F, R>
 
 impl<
     I: Instruments,
+    D: Decoded + Send + Sync + 'static,
     R: NumberedFieldsServicePort<Instruments = I>,
     T: Trees + Send + Sync + 'static,
     F: Trees + Send + Sync + 'static,
-> ScriptParserServicePort<I> for SyntaxOxcParserAdapter<I, T, F, R>
+> ScriptParserServicePort<I> for SyntaxOxcParserAdapter<I, T, F, R, D>
 {
     fn with_dialect<Tree>(
         reader: Self::Reader<'_, Tree>,
@@ -357,10 +359,11 @@ impl<
 impl<
     Tree: TreeRead,
     I: Instruments,
+    D: Decoded + Send + Sync + 'static,
     R: NumberedFieldsServicePort<Instruments = I>,
     T: Trees + Send + Sync + 'static,
     F: Trees + Send + Sync + 'static,
-> SyntaxReadServicePort for SyntaxOxcParserReader<'_, Tree, I, T, F, R>
+> SyntaxReadServicePort for SyntaxOxcParserReader<'_, Tree, I, T, F, R, D>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let dialect = self
@@ -392,10 +395,11 @@ impl<
 
 impl<
     I: Instruments,
+    D: Decoded + Send + Sync + 'static,
     R: NumberedFieldsServicePort<Instruments = I>,
     T: Trees + Send + Sync + 'static,
     F: Trees + Send + Sync + 'static,
-> LazyFactsServicePort for SyntaxOxcParserAdapter<I, T, F, R>
+> LazyFactsServicePort for SyntaxOxcParserAdapter<I, T, F, R, D>
 {
     type Projection = OxcWalkScratch;
 
@@ -507,13 +511,23 @@ fn project_flow_root(
     projection.root.unwrap_or(NodeIndex(0_u32))
 }
 
-impl<I: Instruments, R: NumberedFieldsServicePort<Instruments = I>, T: Trees, F: Trees>
-    SyntaxOxcParserAdapter<I, T, F, R>
+impl<I: Instruments, R: NumberedFieldsServicePort<Instruments = I>, T: Trees, F: Trees, D: Decoded>
+    SyntaxOxcParserAdapter<I, T, F, R, D>
 {
     /// Bind all Oxc passes to the kit supplied by the composition root.
-    pub(super) const fn new(instruments: I, roles: R, source: T, flow_source: F) -> Self {
+    pub(super) const fn new(
+        instruments: I,
+        decoder: D,
+        roles: R,
+        source: T,
+        flow_source: F,
+    ) -> Self {
         Self {
-            passes: OxcPasses { roles, instruments },
+            passes: OxcPasses {
+                decoder,
+                roles,
+                instruments,
+            },
             source,
             flow_source,
         }

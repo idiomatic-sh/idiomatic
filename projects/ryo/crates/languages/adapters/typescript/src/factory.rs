@@ -23,14 +23,14 @@ use crate::types::ProjectPorts;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
-    BoundWalkServicePort as _, Cells as CellsPort, DiagnosticRows, Dictionaries, FilesServicePort,
-    FixedNamesError, FlowRoles, Instruments, Keys as KeysPort, LanguageRegistration,
-    NoPerFileProject, ProjectContextServicePort, ProjectDependencies, TextRoles, TreeLookup, Trees,
-    WalkDependenciesServicePort, WalkFactoryServicePort,
+    BoundWalkServicePort as _, Cells as CellsPort, Decoded, DiagnosticRows, Dictionaries,
+    FilesServicePort, FixedNamesError, FlowRoles, Instruments, Keys as KeysPort,
+    LanguageRegistration, NoPerFileProject, ProjectContextServicePort, ProjectDependencies,
+    TextRoles, TreeLookup, Trees, WalkDependenciesServicePort, WalkFactoryServicePort,
 };
 
 /// Bind the selected inputs once and construct a walk for each reader.
-pub(crate) fn build_walk<I, D, Words, Lookup, Cells, Text, Keys, Flow, Diagnostics>(
+pub(crate) fn build_walk<I, D, Words, Lookup, Cells, Text, Keys, Flow, Decoder, Diagnostics>(
     instruments: I,
     dependencies: D,
 ) -> impl WalkFactoryServicePort<
@@ -39,7 +39,7 @@ pub(crate) fn build_walk<I, D, Words, Lookup, Cells, Text, Keys, Flow, Diagnosti
 where
     I: Instruments,
     D: WalkDependenciesServicePort<I>,
-    D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, Text, Diagnostics, FlowRoles<Keys, Flow>>
+    D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, Text, Diagnostics, FlowRoles<Keys, Flow, Decoder>>
         + Send
         + Sync
         + 'static,
@@ -48,6 +48,7 @@ where
     Cells: CellsPort + Clone + Send + Sync + 'static,
     Text: Trees + Send + Sync + 'static,
     Keys: KeysPort + Clone + Send + Sync + 'static,
+    Decoder: Decoded + Clone + Send + Sync + 'static,
     Flow: Trees + Send + Sync + 'static,
     Diagnostics: DiagnosticRows + Clone + Send + Sync + 'static,
 {
@@ -243,7 +244,7 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if TypeScript's fixed vocabulary contains an empty or duplicate entry.
-pub fn new<I, F, C, R, D, Words, Lookup, Cells, Text, Keys, Flow, Diagnostics>(
+pub fn new<I, F, C, R, D, Words, Lookup, Cells, Text, Keys, Flow, Decoder, Diagnostics>(
     instruments: I,
     dependencies: D,
     dictionaries: impl Dictionaries<Instruments = I>,
@@ -255,7 +256,7 @@ where
     C: ProjectContextServicePort + Send + Sync + 'static,
     D: WalkDependenciesServicePort<I>,
     D::Project: Fn() -> ProjectDependencies<F, C>,
-    D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, Text, Diagnostics, FlowRoles<Keys, Flow>>
+    D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, Text, Diagnostics, FlowRoles<Keys, Flow, Decoder>>
         + Send
         + Sync
         + 'static,
@@ -264,6 +265,7 @@ where
     Cells: CellsPort + Clone + Send + Sync + 'static,
     Text: Trees + Send + Sync + 'static,
     Keys: KeysPort + Clone + Send + Sync + 'static,
+    Decoder: Decoded + Clone + Send + Sync + 'static,
     Flow: Trees + Send + Sync + 'static,
     Diagnostics: DiagnosticRows + Clone + Send + Sync + 'static,
     R: LanguageRegistration<I>,

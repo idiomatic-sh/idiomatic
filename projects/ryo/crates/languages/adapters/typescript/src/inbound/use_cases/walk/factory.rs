@@ -12,7 +12,7 @@ use crate::outbound::notes::interface::NotesOutboundPort;
 use ryo_language::walk::interface::{
     LanguageServicePort, SyntaxServicePort, WalkProviderServicePort,
 };
-use ryo_language::{FieldNames, FlowRoles, Instruments, TextRoles, WalkParts};
+use ryo_language::{Decoded, FieldNames, FlowRoles, Instruments, TextRoles, WalkParts};
 
 /// Construct the worker with its caller's ports and bound readers.
 pub(crate) fn new<
@@ -32,6 +32,7 @@ pub(crate) fn new<
     Numbered,
     F,
     Items,
+    Decoder,
     ParserFactory,
     LanguageFactory,
     VocabularyFactory,
@@ -81,7 +82,8 @@ where
         FactsFactory,
         ReadersFactory,
     )>,
-    ParserFactory: FnOnce(I, Numbered, Source, Flow) -> S,
+    Decoder: Decoded + Clone + Send + Sync + 'static,
+    ParserFactory: FnOnce(I, Decoder, Numbered, Source, Flow) -> S,
     LanguageFactory: FnOnce(I) -> L,
     VocabularyFactory: FnOnce(I, Cells, Lookup, Fields, fn(&Fields) -> FieldNames) -> K,
     FillsFactory: FnOnce(I, Items) -> R,
@@ -89,7 +91,7 @@ where
     SvelteFactory: FnOnce(I) -> H,
     CodecFactory: FnOnce(I) -> N,
     ViewsFactory: FnOnce(I, Words, Diagnostics) -> T,
-    SyntaxFactory: FnOnce(I, Words, Lookup, T) -> Syntax,
+    SyntaxFactory: FnOnce(I, Decoder, Words, Lookup, T) -> Syntax,
     FieldsFactory: FnOnce(I) -> Fields,
     ModelFactory: FnOnce(I, Keys) -> M,
     PlacingFactory: FnOnce(I) -> Placing,
@@ -102,7 +104,7 @@ where
     Placing: Clone,
     Syntax: Clone,
     Fields: FieldsServicePort,
-    Policies: Into<FlowRoles<Keys, Flow>>,
+    Policies: Into<FlowRoles<Keys, Flow, Decoder>>,
     Keys: Clone,
     L: LanguageServicePort + Send + Sync + 'static,
     S: ScriptParserServicePort<I>,
@@ -142,10 +144,20 @@ where
         diagnostics,
         relations,
     } = parts.roles;
-    let FlowRoles { keys, flow_source } = relations.into();
+    let FlowRoles {
+        keys,
+        flow_source,
+        decoded,
+    } = relations.into();
     let kit = || instruments.clone();
     let views = views(kit(), dictionaries.clone(), diagnostics);
-    let syntax = syntax(kit(), dictionaries.clone(), lookup.clone(), views.clone());
+    let syntax = syntax(
+        kit(),
+        decoded.clone(),
+        dictionaries.clone(),
+        lookup.clone(),
+        views.clone(),
+    );
     let vocabulary = vocabulary(kit(), cells, lookup, fields(kit()), Fields::names);
     let indexes = model(kit(), keys.clone());
     let items = readers(
@@ -165,7 +177,7 @@ where
         fills: fills(kit(), items),
         language: language(kit()),
         views,
-        syntax: parser(kit(), numbered, source, flow_source),
+        syntax: parser(kit(), decoded, numbered, source, flow_source),
         vue: vue(kit()),
         svelte: svelte(kit()),
         notes: WalkNotes {
