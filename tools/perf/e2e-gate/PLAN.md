@@ -27,6 +27,14 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**[Integrated enforcement scan](https://github.com/idiomatic-sh/idiomatic/commit/189388f3ea869cc1d9290243e015aec70c5090ec).** TM found **9,547 active and 30 suppressed** across 20 crates. Relative to #1051 the scan cleared 32 private reader reports, five query fixture placements, three fixture column reports and two store contract tests. No reports were added. Since the 9,627 baseline the two scans cleared 80 reports. The remaining two cell ownership findings are the optional loan case in the [asset ledger](TASTEMAKER.md#asset-bugs).
+
+**Published and local evidence.** [#1054](https://github.com/idiomatic-sh/idiomatic/pull/1054) tightened the service rule after this snapshot. Its 328 native scenarios and all 395 definitions passed. The scoped store result remained 18 to 16. The Rust source at the integration revision matches the combined head. Asymptote passed repository checks, formatting, all-target Clippy and the full workspace nextest suite locally. A new workspace scan including the tighter rule is due with the next batch.
+
+**Fixture contracts.** Go, Python and TypeScript fixture readers already borrowed their cells. They now accept column slices without requiring vector storage. All three borrowed-slice probes failed to compile before and passed after. The providers passed 326 unit tests, route and conformance checks, 4,491 replay audit checks and 4,128 sample checks. Opus reviewed the diff. No production speed or allocation change is claimed.
+
+**Remote gates.** [#1036](https://github.com/idiomatic-sh/idiomatic/actions/runs/49513748528) failed four distinct Python compiler-feature timing comparisons, all four boundary checks and the FileTrees compile check subsequently addressed in #1040. The head PRs still need their own remote results. Continue enforcement before tuning.
+
 **Store publication.** [#1053](https://github.com/idiomatic-sh/idiomatic/pull/1053) published the reader checks. The store’s scoped contract findings fell from 18 to 16 with no added findings. An untouched reserved writer now has a capacity check. A populated writer has independent checks for pending rows and the final schema, values and locations. Its consumer still requires readable production output. A test publisher can inspect the actual values supplied by the writer.
 
 **Local verification.** All 89 store tests and docs passed with strict all-target Clippy and formatting. Mutations caught a missing reservation, dropped values and an unreadable production result. All 328 rule scenarios and 395 definitions passed. Opus prompted stricter pairing on checker and observation identity. The [combined snapshot](https://github.com/idiomatic-sh/idiomatic/commit/189388f3e) predates this final tightening. The scoped store check was repeated on the revised rule. Keep the snapshot and final head distinct.
@@ -221,7 +229,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 |---|---|---:|---:|
 | Adapters | `engine` | 1,312 | 9 |
 | Adapters | `languages/interface` | 794 | 10 |
-| Adapters | `kernel/table/adapters/store` | 18 | 0 |
+| Adapters | `kernel/table/adapters/store` | 16 | 0 |
 | Adapters | `kernel/table/adapters/column_pool` | 0 | 0 |
 | Edges | `edges/sdk` | 575 | 3 |
 | Edges | `edges/cli` | 342 | 2 |
@@ -233,18 +241,18 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Kernel | `kernel/table/interface` | 0 | 0 |
 | Kernel | `kernel/tree` | 0 | 0 |
 | Kernel | `kernel/symbols` | 0 | 0 |
-| Providers | `languages/adapters/python` | 1,010 | 0 |
-| Providers | `languages/adapters/rust` | 591 | 0 |
-| Providers | `languages/adapters/typescript` | 327 | 0 |
-| Providers | `languages/adapters/go` | 265 | 0 |
-| Providers | `languages/adapters/toml` | 93 | 0 |
-| Providers | `languages/adapters/html` | 90 | 0 |
+| Providers | `languages/adapters/python` | 1,005 | 0 |
+| Providers | `languages/adapters/rust` | 587 | 0 |
+| Providers | `languages/adapters/typescript` | 322 | 0 |
+| Providers | `languages/adapters/go` | 260 | 0 |
+| Providers | `languages/adapters/toml` | 89 | 0 |
+| Providers | `languages/adapters/html` | 86 | 0 |
 | Providers | `languages/adapters/css` | 81 | 0 |
-| Providers | `languages/adapters/markdown` | 65 | 0 |
-| Providers | `languages/adapters/json` | 10 | 0 |
-| Workflows | `workflows/query` | 587 | 1 |
+| Providers | `languages/adapters/markdown` | 61 | 0 |
+| Providers | `languages/adapters/json` | 6 | 0 |
+| Workflows | `workflows/query` | 582 | 1 |
 | Workflows | `workflows/validate` | 0 | 0 |
-| **Total** | **20 crates with remaining work** | **9,589** | **30** |
+| **Total** | **20 crates with remaining work** | **9,547** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 

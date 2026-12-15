@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 87 | 5 |
+| [Asset bugs](#asset-bugs) | 87 | 6 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [ ] **An optional worker loan looks like an owned table column** · In the engine file lending test, scratch.core holds an Option of worker state. Two cell ownership diagnostics identify the loan as a column solely because the fill operation is named take. A disposable copy reproduced both. Spelling the same call as Option::take(&mut scratch.core) removed both. Resolve the receiver in the rule and retain negative controls for real column ownership, including qualified calls. No implementation change or suppression.
 - [x] **A verified write invalidated the consuming result in the same checker** · [Service contract 0.1.13](../../../tastemaker/rules/service-contract-test/0.1.13/rule.toml) binds the command, observation site and checker before admitting one later independent result from the same receiver. Unrelated actions, nested writes, shadowing, circular answers, missing observations and incomplete fallible results remain invalid. The store checks now prove both reservation and terminal publication.
 - [x] **Stale table port identities rejected real storage owners** · The table crate removed the old root exports. Use the actual table service contracts for the worker, reader, writer and factory. Check the fill port or its language re-export explicitly. A renamed field or a matching trait name in a different crate cannot grant storage. TM scenarios cover the imported lifetime-bound reader, changed associations, unrelated aliases and unguarded modules. The full Ryo scan cleared 38 findings without new ones.
 - [ ] **Generated kind collector constructs its own service** · The shared kinds! expansion currently constructs KindIndexService from the supplied worker kit. Select the collector once at construction and use the bound contract without losing the service measurement point. Current placement checks inspect written macro calls and cannot prove the expanded dependency graph.
