@@ -141,24 +141,62 @@ where
 }
 
 /// Prepared state for [`PipelineReplay`].
-pub(crate) struct PipelineState<I> {
+pub(crate) struct PipelineState<S> {
     /// Decoded corpus fixture.
     fixture: CorpusFixture,
     /// Materialized repository directory.
     repo_dir: TempDir,
-    /// Recording measurement kit.
-    kit: I,
+    /// Workflow service bound to this sample's recorder and syntax lookup.
+    service: S,
 }
 
 /// Replay case for `PipelineService::execute`.
-pub(crate) struct PipelineReplay<I>(PhantomData<I>);
+pub(crate) struct PipelineReplay;
 
-impl<I> ReplayCase<I> for PipelineReplay<I>
+/// Construct the file-backed pipeline over the materialized corpus.
+pub(crate) fn bind_pipeline<I>(root: &Path, kit: I) -> impl PipelineServicePort + use<I>
 where
-    I: Instruments + 'static,
+    I: Instruments,
+{
+    let root_str = root.to_string_lossy().into_owned();
+    ryo_query::factory::new((
+        PipelineParts::<ReplayPipelineEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
+            scan: ReplayScan::default(),
+            cross_file: replay_cross_file(
+                ryo_engine::factory::new(kit.clone()),
+                kit.clone(),
+                ryo_symbols::factory::new(kit.clone()),
+                ryo_language::testing::trees::factory::new(kit.clone()),
+            ),
+            language: LanguagePortService::new(Languages::default(), kit.clone()),
+            load: programs_load(ReplayProgramsLoad, kit.clone()),
+            corpus: ignore_corpus(
+                RootPath::from(root_str),
+                Vec::new(),
+                SkippedDirectories::default(),
+                kit.clone(),
+            ),
+            path_globs: globset_globs(kit.clone()),
+            cache: memory_cache(kit.clone()),
+            session_report: off_report(kit.clone()),
+            refusal: unspanned_refusal(kit.clone()),
+            scheduler: sequential_scheduler(kit.clone()),
+            instruments: kit.clone(),
+        },
+        ryo_engine::RowKeeping::OnePerKey,
+        ryo_query::application::pipeline::types::UnclaimedPolicy::Ignore,
+    ))
+    .pipeline()
+}
+
+impl<I, S, Bind> ReplayCase<RecordingKit, (I, Bind)> for PipelineReplay
+where
+    I: Instruments,
+    S: PipelineServicePort + 'static,
+    Bind: FnOnce(&Path, I) -> S,
 {
     const OPERATION: OperationId = OperationId::new("query.pipeline");
-    type Prepared = PipelineState<I>;
+    type Prepared = PipelineState<S>;
     type Expected = Vec<String>;
     type Output<'a>
         = Result<Vec<String>, ReplayError>
@@ -167,52 +205,24 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        (kit, bind): (I, Bind),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let fixture = load_corpus(capture)?;
         let expected = expected_lines(capture, "query.pipeline\t")?;
         let repo_dir = materialize_corpus(&fixture)?;
+        let service = bind(repo_dir.path(), kit);
         Ok(Preparation {
             prepared: PipelineState {
                 fixture,
                 repo_dir,
-                kit,
+                service,
             },
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let root_str = state.repo_dir.path().to_string_lossy().into_owned();
-        let service = ryo_query::factory::new((
-            PipelineParts::<ReplayPipelineEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
-                scan: ReplayScan::default(),
-                cross_file: replay_cross_file(
-                    ryo_engine::factory::new(state.kit.clone()),
-                    state.kit.clone(),
-                    ryo_symbols::factory::new(state.kit.clone()),
-                    ryo_language::testing::trees::factory::new(state.kit.clone()),
-                ),
-                language: LanguagePortService::new(Languages::default(), state.kit.clone()),
-                load: programs_load(ReplayProgramsLoad, state.kit.clone()),
-                corpus: ignore_corpus(
-                    RootPath::from(root_str),
-                    Vec::new(),
-                    SkippedDirectories::default(),
-                    state.kit.clone(),
-                ),
-                path_globs: globset_globs(state.kit.clone()),
-                cache: memory_cache(state.kit.clone()),
-                session_report: off_report(state.kit.clone()),
-                refusal: unspanned_refusal(state.kit.clone()),
-                scheduler: sequential_scheduler(state.kit.clone()),
-                instruments: state.kit.clone(),
-            },
-            ryo_engine::RowKeeping::OnePerKey,
-            ryo_query::application::pipeline::types::UnclaimedPolicy::Ignore,
-        ))
-        .pipeline();
-        execute_pipeline(&service, &state.fixture, state.repo_dir.path())
+        execute_pipeline(&state.service, &state.fixture, state.repo_dir.path())
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -780,7 +790,13 @@ where
 }
 
 /// Use a stable logical root and the given file modes, independent of disk or temporary paths.
-fn observed_scope<I>(fixture: &CorpusFixture, kit: I) -> Result<(Vec<String>, String), ReplayError>
+pub(crate) fn bind_scope<I>(
+    fixture: &CorpusFixture,
+    kit: I,
+) -> (
+    impl PipelineServicePort + use<I>,
+    Arc<impl CacheOutboundPort + use<I>>,
+)
 where
     I: Instruments,
 {
@@ -812,7 +828,16 @@ where
         ryo_query::application::pipeline::types::UnclaimedPolicy::Ignore,
     ))
     .pipeline();
-    let report = execute_pipeline(&service, fixture, Path::new("corpus"))?;
+    (service, cache)
+}
+
+/// Read back the persisted key from this sample's store after executing the query.
+fn observed_scope(
+    fixture: &CorpusFixture,
+    service: &impl PipelineServicePort,
+    cache: &impl CacheOutboundPort,
+) -> Result<(Vec<String>, String), ReplayError> {
+    let report = execute_pipeline(service, fixture, Path::new("corpus"))?;
     let kept = cache
         .read()
         .map_err(|error| ReplayError::new(error.to_string()))?;
@@ -832,32 +857,44 @@ where
 /// Price one scope-key operation and observe the complete persisted key through the cache port.
 pub(crate) struct ScopeReplay<const PROJECT: bool>;
 
-impl<const PROJECT: bool> ReplayCase<RecordingKit> for ScopeReplay<PROJECT> {
+impl<S, C, Bind, const PROJECT: bool> ReplayCase<RecordingKit, (RecordingKit, Bind)>
+    for ScopeReplay<PROJECT>
+where
+    S: PipelineServicePort + 'static,
+    C: CacheOutboundPort + 'static,
+    Bind: FnOnce(&CorpusFixture, ComponentKit) -> (S, Arc<C>),
+{
     const OPERATION: OperationId = OperationId::new(if PROJECT {
         "query.project_digest"
     } else {
         "query.scope_key"
     });
-    type Prepared = (CorpusFixture, ComponentKit);
+    type Prepared = (CorpusFixture, S, Arc<C>);
     type Expected = (Vec<String>, String);
     type Output<'a> = Result<(Vec<String>, String), ReplayError>;
 
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        (kit, bind): (RecordingKit, Bind),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let fixture = load_corpus(capture)?;
         let report = expected_lines(capture, "query.pipeline\t")?;
         let key = crate::outbound::corpus::memory::text(capture, "scope-key.capture")?
             .trim_end()
             .to_owned();
+        let (service, cache) = bind(
+            &fixture,
+            kit.at_point(
+                <Self as ReplayCase<RecordingKit, (RecordingKit, Bind)>>::OPERATION.into(),
+            ),
+        );
         Ok(Preparation {
-            prepared: (fixture, kit.at_point(Self::OPERATION.into())),
+            prepared: (fixture, service, cache),
             expected: (report, key),
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        observed_scope(&state.0, state.1.clone())
+        observed_scope(&state.0, &state.1, state.2.as_ref())
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

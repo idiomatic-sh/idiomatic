@@ -14,7 +14,7 @@ use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_query::RunRequest;
 use ryo_query::domain::decode::types::RowLimit;
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
-use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
+use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::inbound::use_cases::rows::types::RowsEnv;
 use ryo_query::inbound::use_cases::rows::types::RowsPorts;
 use ryo_query::outbound::cache::factory::{discard as discard_cache, file as file_cache};
@@ -42,8 +42,7 @@ use ryo_query::outbound::session_report::factory::{
 use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
 
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
 use std::marker::PhantomData;
 use std::path::Path;
@@ -102,12 +101,8 @@ where
     type Instruments = I;
 }
 
-/// Builds a `RowsUseCase` over `root` for `RowsReplay` and `rows_growth`.
-fn make_rows_use_case<I>(
-    root: &Path,
-    cache_dir: &Path,
-    kit: I,
-) -> impl ryo_query::inbound::use_cases::rows::interface::RowsUseCase
+/// Bind a complete row reader before starting its replay.
+pub(crate) fn bind_rows<I>(root: &Path, cache_dir: &Path, kit: I) -> impl RowsUseCase + use<I>
 where
     I: Instruments + 'static,
 {
@@ -156,26 +151,28 @@ where
 }
 
 /// Prepared state for [`RowsReplay`].
-pub(crate) struct RowsState<I> {
+pub(crate) struct RowsState<U> {
     /// Decoded corpus fixture.
     fixture: CorpusFixture,
     /// Materialized repository directory.
     repo_dir: TempDir,
-    /// Temporary cache directory.
-    cache_dir: TempDir,
-    /// Recording measurement kit.
-    kit: I,
+    /// Keep the backing cache alive as long as its row reader.
+    _cache_dir: TempDir,
+    /// Row reader with the selected instrumented graph.
+    service: U,
 }
 
 /// Replay case for `RowsUseCase::rows` across all four corpora.
-pub(crate) struct RowsReplay<I>(PhantomData<I>);
+pub(crate) struct RowsReplay;
 
-impl<I> ReplayCase<I> for RowsReplay<I>
+impl<I, U, Bind> ReplayCase<RecordingKit, (I, Bind)> for RowsReplay
 where
-    I: Instruments + 'static,
+    I: Instruments,
+    U: RowsUseCase + 'static,
+    Bind: FnOnce(&Path, &Path, I) -> U,
 {
     const OPERATION: OperationId = OperationId::new("query.rows");
-    type Prepared = RowsState<I>;
+    type Prepared = RowsState<U>;
     type Expected = Vec<String>;
     type Output<'a>
         = Result<Vec<String>, ReplayError>
@@ -184,29 +181,25 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        (kit, bind): (I, Bind),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let fixture = load_corpus(capture)?;
         let expected = expected_lines(capture, "query.rows\t")?;
         let repo_dir = materialize_corpus(&fixture)?;
         let cache_dir = TempDir::new().map_err(|err| ReplayError::new(err.to_string()))?;
+        let service = bind(repo_dir.path(), cache_dir.path(), kit);
         Ok(Preparation {
             prepared: RowsState {
                 fixture,
                 repo_dir,
-                cache_dir,
-                kit,
+                _cache_dir: cache_dir,
+                service,
             },
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let uc = make_rows_use_case(
-            state.repo_dir.path(),
-            state.cache_dir.path(),
-            state.kit.clone(),
-        );
         let queries: Vec<_> = state
             .fixture
             .rules
@@ -214,7 +207,8 @@ where
             .filter(|spec| !spec.query.contains("???"))
             .map(|spec| make_query(&spec.query))
             .collect();
-        let report = uc
+        let report = state
+            .service
             .rows(RunRequest {
                 root: state.repo_dir.path().to_path_buf(),
                 queries,
@@ -248,38 +242,6 @@ where
             Ok(rows) => matches_rows(checks, "query.rows summary", expected, &rows),
             Err(err) => checks.check("query.rows summary", Err(err)),
         }
-    }
-}
-
-/// Select one production phase of the same captured run and verify its finished table.
-pub(crate) struct RowsPhaseReplay<const REPORT: bool>;
-
-impl<const REPORT: bool> ReplayCase<RecordingKit> for RowsPhaseReplay<REPORT> {
-    const OPERATION: OperationId = OperationId::new(if REPORT {
-        "query.rows.report"
-    } else {
-        "query.rows.request"
-    });
-    type Prepared = RowsState<ComponentKit>;
-    type Expected = Vec<String>;
-    type Output<'a> = Result<Vec<String>, ReplayError>;
-
-    fn prepare(
-        capture: &Capture,
-        kit: RecordingKit,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        RowsReplay::prepare(capture, kit.at_point(Self::OPERATION.into()))
-    }
-
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        RowsReplay::run(state)
-    }
-
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        RowsReplay::<ComponentKit>::verify(expected, actual, checks);
     }
 }
 

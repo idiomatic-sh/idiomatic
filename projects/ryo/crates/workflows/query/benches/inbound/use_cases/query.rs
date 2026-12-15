@@ -12,7 +12,7 @@ use ryo_query::domain::admit::types::SourceLanguage;
 use ryo_query::domain::route::types::SourceText;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
-use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::PipelineEnv;
 use ryo_query::inbound::use_cases::query::types::PipelineParts;
 use ryo_query::outbound::cache::factory::{discard as discard_cache, file as file_cache};
@@ -37,11 +37,16 @@ use ryo_query::outbound::session_report::factory::{
 use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
 
 use ryo_relations::description::types::LanguageName;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_replay::{
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
+};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use tempfile::TempDir;
 
 /// Base input count for paired Divan growth benchmarks; large size is `4 * BASE_INPUTS`.
@@ -103,72 +108,79 @@ where
 }
 
 /// Prepared state for [`QueryReplay`].
-pub(crate) struct QueryState<I> {
+pub(crate) struct QueryState<U> {
     /// Decoded corpus fixture.
     fixture: CorpusFixture,
     /// Materialized repository directory.
     repo_dir: TempDir,
-    /// Temporary cache directory.
-    cache_dir: TempDir,
-    /// Recording measurement kit.
-    kit: I,
+    /// Keep both observations on one on-disk cache for the entire sample.
+    _cache_dir: TempDir,
+    /// First request and its independent scan count.
+    first: QueryPass<U>,
+    /// Fresh caller over the same files for cache reuse and invalidation.
+    second: Option<QueryPass<U>>,
 }
 
 /// Replay case for `QueryUseCase::query` across all four corpora.
-pub(crate) struct QueryReplay<I>(PhantomData<I>);
+pub(crate) struct QueryReplay;
 
-/// Builds one replay `QueryUseCase` over `repo_dir` and `cache_dir`.
-fn build_replay_query_uc<Trees, I, D>(
+/// An independently bound use case and the counter of its scan adapter.
+pub(crate) struct QueryPass<U> {
+    /// Typed query service with its prepared operator graph.
+    service: U,
+    /// Count only scans made by this pass.
+    calls: Arc<AtomicUsize>,
+}
+
+/// Use the selected recorder for the operators, the syntax lookup and the workflow.
+pub(crate) fn bind_query(
     repo_dir: &TempDir,
     cache_dir: &TempDir,
-    kit: &I,
-    scan: ReplayScan<Trees, I, D>,
-    dictionaries: D,
-    trees: Trees,
+    kit: RecordingKit,
     build_id: &'static str,
-) -> impl ryo_query::inbound::use_cases::query::interface::QueryUseCase
-where
-    Trees: ryo_language::FileTrees,
-    I: Instruments + 'static,
-    D: ryo_language::Dictionaries<Instruments = I>,
-{
+) -> QueryPass<impl QueryUseCase + use<>> {
+    let scan = ReplayScan::default();
+    let calls = Arc::clone(&scan.calls);
+    let dictionaries = ryo_symbols::factory::new(kit.clone());
+    let trees = ryo_language::testing::trees::factory::new(kit.clone());
     let root_str = repo_dir.path().to_string_lossy().into_owned();
     let conn = CheckSessionLineConnection::new();
-    ryo_query::factory::new(
-        PipelineParts::<ReplayQueryEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
-            scan,
-            cross_file: replay_cross_file(
-                ryo_engine::factory::new(kit.clone()),
-                kit.clone(),
-                dictionaries,
-                trees,
-            ),
-            language: ryo_language::LanguagePortService::new(
-                ryo_language::Languages::default(),
-                kit.clone(),
-            ),
-            load: programs_load(ReplayProgramsLoad, kit.clone()),
-            corpus: ignore_corpus(
-                RootPath::from(root_str),
-                Vec::new(),
-                SkippedDirectories::default(),
-                kit.clone(),
-            ),
-            path_globs: globset_globs(kit.clone()),
-            cache: file_cache(
-                CacheLocation {
-                    directory: CacheDirectory::from(cache_dir.path().to_path_buf()),
-                    build: CacheBuild::Explicit(BuildIdentity::from(build_id)),
-                },
-                kit.clone(),
-            ),
-            session_report: check_session_line(conn, kit.clone()),
-            refusal: unspanned_refusal(kit.clone()),
-            scheduler: sequential_scheduler(kit.clone()),
-            instruments: kit.clone(),
-        },
-    )
-    .bind_findings()
+    let service = ryo_query::factory::new(PipelineParts::<
+        ReplayQueryEnv<_, _, _, _, _, _, _, _, _, _, _, _>,
+    > {
+        scan,
+        cross_file: replay_cross_file(
+            ryo_engine::factory::new(kit.clone()),
+            kit.clone(),
+            dictionaries,
+            trees,
+        ),
+        language: ryo_language::LanguagePortService::new(
+            ryo_language::Languages::default(),
+            kit.clone(),
+        ),
+        load: programs_load(ReplayProgramsLoad, kit.clone()),
+        corpus: ignore_corpus(
+            RootPath::from(root_str),
+            Vec::new(),
+            SkippedDirectories::default(),
+            kit.clone(),
+        ),
+        path_globs: globset_globs(kit.clone()),
+        cache: file_cache(
+            CacheLocation {
+                directory: CacheDirectory::from(cache_dir.path().to_path_buf()),
+                build: CacheBuild::Explicit(BuildIdentity::from(build_id)),
+            },
+            kit.clone(),
+        ),
+        session_report: check_session_line(conn, kit.clone()),
+        refusal: unspanned_refusal(kit.clone()),
+        scheduler: sequential_scheduler(kit.clone()),
+        instruments: kit.clone(),
+    })
+    .bind_findings();
+    QueryPass { service, calls }
 }
 
 /// A single request must produce exactly one successful slot.
@@ -181,78 +193,50 @@ fn single_report(
 }
 
 /// Runs the `warm_cache` replay scenario (cold + warm hit skipping scans).
-fn run_warm_cache<I>(state: &QueryState<I>) -> Result<Vec<String>, ReplayError>
-where
-    I: Instruments + 'static,
-{
+fn run_warm_cache(state: &QueryState<impl QueryUseCase>) -> Result<Vec<String>, ReplayError> {
     let mut out = Vec::new();
-    let scan1 = ReplayScan::default();
-    let uc1 = build_replay_query_uc(
-        &state.repo_dir,
-        &state.cache_dir,
-        &state.kit,
-        scan1.clone(),
-        ryo_symbols::factory::new(state.kit.clone()),
-        ryo_language::testing::trees::factory::new(state.kit.clone()),
-        "replay-warm",
-    );
+
     let req = build_request(
         &state.fixture,
         state.repo_dir.path(),
         SourceLanguage::Recognized,
     )?;
-    let cold_report = single_report(uc1.query(vec![req.clone()]))?;
+    let cold_report = single_report(state.first.service.query(vec![req.clone()]))?;
     out.push(format_report("query.query", "cold", &cold_report)?);
     out.push(format!(
         "query.query\tcold_scans={}",
-        scan1.calls.load(Ordering::Relaxed)
+        state.first.calls.load(Ordering::Relaxed)
     ));
 
-    let scan2 = ReplayScan::default();
-    let uc2 = build_replay_query_uc(
-        &state.repo_dir,
-        &state.cache_dir,
-        &state.kit,
-        scan2.clone(),
-        ryo_symbols::factory::new(state.kit.clone()),
-        ryo_language::testing::trees::factory::new(state.kit.clone()),
-        "replay-warm",
-    );
-    let warm_report = single_report(uc2.query(vec![req]))?;
+    let second = state
+        .second
+        .as_ref()
+        .ok_or_else(|| ReplayError::new("missing second query pass"))?;
+    let warm_report = single_report(second.service.query(vec![req]))?;
     out.push(format_report("query.query", "warm", &warm_report)?);
     out.push(format!(
         "query.query\twarm_scans={}",
-        scan2.calls.load(Ordering::Relaxed)
+        second.calls.load(Ordering::Relaxed)
     ));
     Ok(out)
 }
 
 /// Runs the `edit_invalidation` replay scenario (cold + file edit + re-query).
-fn run_edit_invalidation<I>(state: &QueryState<I>) -> Result<Vec<String>, ReplayError>
-where
-    I: Instruments + 'static,
-{
+fn run_edit_invalidation(
+    state: &QueryState<impl QueryUseCase>,
+) -> Result<Vec<String>, ReplayError> {
     let mut out = Vec::new();
-    let scan1 = ReplayScan::default();
-    let uc1 = build_replay_query_uc(
-        &state.repo_dir,
-        &state.cache_dir,
-        &state.kit,
-        scan1.clone(),
-        ryo_symbols::factory::new(state.kit.clone()),
-        ryo_language::testing::trees::factory::new(state.kit.clone()),
-        "replay-edit",
-    );
+
     let req = build_request(
         &state.fixture,
         state.repo_dir.path(),
         SourceLanguage::Recognized,
     )?;
-    let cold_report = single_report(uc1.query(vec![req.clone()]))?;
+    let cold_report = single_report(state.first.service.query(vec![req.clone()]))?;
     out.push(format_report("query.query", "before_edit", &cold_report)?);
     out.push(format!(
         "query.query\tbefore_scans={}",
-        scan1.calls.load(Ordering::Relaxed)
+        state.first.calls.load(Ordering::Relaxed)
     ));
 
     if let Some((edit_path, new_lines)) = &state.fixture.edit {
@@ -261,40 +245,23 @@ where
         std::fs::write(&full, updated).map_err(|err| ReplayError::new(err.to_string()))?;
     }
 
-    let scan2 = ReplayScan::default();
-    let uc2 = build_replay_query_uc(
-        &state.repo_dir,
-        &state.cache_dir,
-        &state.kit,
-        scan2.clone(),
-        ryo_symbols::factory::new(state.kit.clone()),
-        ryo_language::testing::trees::factory::new(state.kit.clone()),
-        "replay-edit",
-    );
-    let after_report = single_report(uc2.query(vec![req]))?;
+    let second = state
+        .second
+        .as_ref()
+        .ok_or_else(|| ReplayError::new("missing second query pass"))?;
+    let after_report = single_report(second.service.query(vec![req]))?;
     out.push(format_report("query.query", "after_edit", &after_report)?);
     out.push(format!(
         "query.query\tafter_scans={}",
-        scan2.calls.load(Ordering::Relaxed)
+        second.calls.load(Ordering::Relaxed)
     ));
     Ok(out)
 }
 
 /// Runs the `refusal` replay scenario (unrunnable rule + unknown language).
-fn run_refusal<I>(state: &QueryState<I>) -> Result<Vec<String>, ReplayError>
-where
-    I: Instruments + 'static,
-{
+fn run_refusal(state: &QueryState<impl QueryUseCase>) -> Result<Vec<String>, ReplayError> {
     let mut out = Vec::new();
-    let uc = build_replay_query_uc(
-        &state.repo_dir,
-        &state.cache_dir,
-        &state.kit,
-        ReplayScan::default(),
-        ryo_symbols::factory::new(state.kit.clone()),
-        ryo_language::testing::trees::factory::new(state.kit.clone()),
-        "replay-refusal",
-    );
+
     let req_broken = build_request(
         &state.fixture,
         state.repo_dir.path(),
@@ -305,7 +272,9 @@ where
         state.repo_dir.path(),
         SourceLanguage::Named(LanguageName::from("unknown_lang".to_owned())),
     )?;
-    for (ix, res) in uc
+    for (ix, res) in state
+        .first
+        .service
         .query(vec![req_broken, req_unknown])
         .into_iter()
         .enumerate()
@@ -330,38 +299,29 @@ where
 }
 
 /// Runs the `cross_file_globs` replay scenario.
-fn run_cross_file_globs<I>(state: &QueryState<I>) -> Result<Vec<String>, ReplayError>
-where
-    I: Instruments + 'static,
-{
-    let scan = ReplayScan::default();
-    let uc = build_replay_query_uc(
-        &state.repo_dir,
-        &state.cache_dir,
-        &state.kit,
-        scan.clone(),
-        ryo_symbols::factory::new(state.kit.clone()),
-        ryo_language::testing::trees::factory::new(state.kit.clone()),
-        "replay-cross",
-    );
+fn run_cross_file_globs(state: &QueryState<impl QueryUseCase>) -> Result<Vec<String>, ReplayError> {
     let req = build_request(
         &state.fixture,
         state.repo_dir.path(),
         SourceLanguage::Recognized,
     )?;
-    let report = single_report(uc.query(vec![req]))?;
+    let report = single_report(state.first.service.query(vec![req]))?;
     Ok(vec![
         format_report("query.query", "run", &report)?,
-        format!("query.query\tscans={}", scan.calls.load(Ordering::Relaxed)),
+        format!(
+            "query.query\tscans={}",
+            state.first.calls.load(Ordering::Relaxed)
+        ),
     ])
 }
 
-impl<I> ReplayCase<I> for QueryReplay<I>
+impl<U, Bind> ReplayCase<RecordingKit, (RecordingKit, Bind)> for QueryReplay
 where
-    I: Instruments + 'static,
+    U: QueryUseCase + 'static,
+    Bind: Fn(&TempDir, &TempDir, RecordingKit, &'static str) -> QueryPass<U>,
 {
     const OPERATION: OperationId = OperationId::new("query.query");
-    type Prepared = QueryState<I>;
+    type Prepared = QueryState<U>;
     type Expected = Vec<String>;
     type Output<'a>
         = Result<Vec<String>, ReplayError>
@@ -370,18 +330,27 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        (kit, bind): (RecordingKit, Bind),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let fixture = load_corpus(capture)?;
         let expected = expected_lines(capture, "query.query\t")?;
         let repo_dir = materialize_corpus(&fixture)?;
         let cache_dir = TempDir::new().map_err(|err| ReplayError::new(err.to_string()))?;
+        let (build_id, repeat) = match fixture.mode.as_str() {
+            "warm_cache" => ("replay-warm", true),
+            "edit_invalidation" => ("replay-edit", true),
+            "refusal" => ("replay-refusal", false),
+            _ => ("replay-cross", false),
+        };
+        let first = bind(&repo_dir, &cache_dir, kit.clone(), build_id);
+        let second = repeat.then(|| bind(&repo_dir, &cache_dir, kit, build_id));
         Ok(Preparation {
             prepared: QueryState {
                 fixture,
                 repo_dir,
-                cache_dir,
-                kit,
+                _cache_dir: cache_dir,
+                first,
+                second,
             },
             expected,
         })
