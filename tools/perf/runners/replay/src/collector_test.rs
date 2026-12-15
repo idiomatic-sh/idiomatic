@@ -114,6 +114,47 @@ fn point_probe_requires_one_call_to_the_full_worker_point() {
 }
 
 #[test]
+fn point_probe_requires_each_selected_worker_pull_and_preserves_the_answer() {
+    use instrumentation::Instruments as _;
+    let probe = crate::PointProbe::new("provider.pull");
+    let worker = probe.worker();
+    let storage = probe.storage();
+    let pull = || worker.measure("provider.pull".into(), || 7_u8);
+    for _ in 0_u8..2 {
+        let values = probe
+            .verify_calls(2, || [pull(), pull()])
+            .expect("two worker pulls");
+        assert_eq!(values, [7, 7]);
+    }
+    let zero = probe
+        .verify_calls(0, || ())
+        .expect_err("zero cannot prove a pull");
+    assert!(zero.to_string().contains("positive"));
+    for (own, other, stored) in [
+        (1_u64, 0_u64, 0_u64),
+        (3, 0, 0),
+        (1, 1, 0),
+        (2, 0, 1),
+        (1, 0, 1),
+    ] {
+        let error = probe
+            .verify_calls(2, || {
+                for _ in 0..own {
+                    worker.measure("provider.pull".into(), || ());
+                }
+                for _ in 0..other {
+                    worker.measure("other.pull".into(), || ());
+                }
+                for _ in 0..stored {
+                    storage.measure("provider.pull".into(), || ());
+                }
+            })
+            .expect_err("two selected worker pulls and no storage pull are required");
+        assert!(error.to_string().contains(&format!("provider.pull expected worker=2 storage=0 calls, observed worker={own} storage={stored}")));
+    }
+}
+
+#[test]
 fn point_probe_preserves_output_and_allows_other_completed_points() {
     use instrumentation::Instruments as _;
     let probe = crate::PointProbe::new("provider.read");

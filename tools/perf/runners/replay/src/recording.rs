@@ -849,7 +849,25 @@ impl PointProbe {
     /// Both recordings must be complete. The selected point must run once on
     /// the worker and never on storage. Other completed points are allowed.
     pub fn verify_once<T>(&self, operation: impl FnOnce() -> T) -> Result<T, ReplayError> {
-        self.verify(&self.name, None, operation)
+        self.verify_calls(1, operation)
+    }
+
+    /// Run one operation and require its selected point on the worker exactly
+    /// `expected` times, with no matching calls on storage.
+    ///
+    /// # Errors
+    ///
+    /// The count must be positive, both recordings must be complete and the
+    /// selected point must match the required count and recorder.
+    pub fn verify_calls<T>(
+        &self,
+        expected: u64,
+        operation: impl FnOnce() -> T,
+    ) -> Result<T, ReplayError> {
+        if expected == 0 {
+            return Err(ReplayError::new("the worker call count must be positive"));
+        }
+        self.verify(&self.name, expected, None, operation)
     }
 
     /// Check a single `.fill_key` dispatch using the probe for its paired `.fill`.
@@ -872,13 +890,14 @@ impl PointProbe {
             )));
         }
         let keyed = RecordedName(format!("{}_key", self.name).into());
-        self.verify(&keyed, Some(slot), operation)
+        self.verify(&keyed, 1, Some(slot), operation)
     }
 
     /// Start a fresh sample and check dispatch ownership after both recorders close.
     fn verify<T>(
         &self,
         name: &RecordedName,
+        expected: u64,
         slot: Option<KeySlot>,
         operation: impl FnOnce() -> T,
     ) -> Result<T, ReplayError> {
@@ -897,9 +916,9 @@ impl PointProbe {
             .points
             .get(name)
             .map_or(0, |point| point.counts.calls.0);
-        let (Some(point), 1, 0) = (selected, calls, stored) else {
+        let Some(point) = selected.filter(|_| calls == expected && stored == 0) else {
             return Err(ReplayError::new(format!(
-                "{name} expected worker=1 storage=0 calls, observed worker={calls} storage={stored}"
+                "{name} expected worker={expected} storage=0 calls, observed worker={calls} storage={stored}"
             )));
         };
         if let Some(slot) = slot {
