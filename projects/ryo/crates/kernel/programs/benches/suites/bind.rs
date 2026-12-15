@@ -23,22 +23,27 @@ use ryo_relations::{
     description::types::{KindVocabulary, LanguageName},
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::intern::interface::InternServicePort as _;
 use std::marker::PhantomData;
 
 /// Production [`BindEnv`] wiring real domain collaborators over measuring adapter `I`.
-pub(crate) struct BenchBindEnv<I>(PhantomData<I>);
+pub(crate) struct BenchBindEnv<I, D, P>(PhantomData<(I, D, P)>);
 
-impl<I: Instruments> BindEnv for BenchBindEnv<I> {
-    type Dictionaries = DictionaryFactory<Self::Instruments>;
+impl<
+    I: Instruments,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    P: ryo_symbols::intern::interface::InternServicePort,
+> BindEnv for BenchBindEnv<I, D, P>
+{
+    type Dictionaries = D;
     type Lower = LowerService<BenchLowerEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, P>, Off, P>;
     type Catalog = CatalogService;
     type Instruments = I;
 }
 
 /// Construct the production [`BindService`] over measuring adapter `kit`.
-fn build_binder<I>(kit: I) -> BindService<BenchBindEnv<I>>
+pub(crate) fn build_binder<I>(kit: I) -> impl ryo_programs::Bind
 where
     I: Instruments,
 {
@@ -46,15 +51,17 @@ where
         KernelsService::new(
             &ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            ryo_symbols::factory::new(Off),
             Off,
         ),
+        ryo_symbols::factory::new(Off),
         Off,
     );
-    BindService::<BenchBindEnv<I>>::new(
+    BindService::<BenchBindEnv<I, _, _>>::new(
         build_lower(),
         prepare,
         CatalogService,
-        DictionaryFactory::new(kit.clone()),
+        ryo_symbols::factory::new(kit.clone()),
         kit,
     )
 }
@@ -84,7 +91,7 @@ pub(crate) fn bind_rules(bencher: divan::Bencher<'_, '_>, size: u32) -> Result<(
     let binder = build_binder(Off);
     let language = bench_language();
     bencher
-        .with_inputs(|| DictionaryFactory::new(Off).seeded(symbols(&loaded.programs)))
+        .with_inputs(|| ryo_symbols::factory::new(Off).seeded(symbols(&loaded.programs)))
         .bench_local_refs(|dict| {
             let bound = binder.bind(
                 &loaded.programs,
@@ -143,14 +150,14 @@ impl BindTarget for FullBind {
 }
 
 /// Replay a binding operation across the four-corpus matrix.
-pub(crate) struct BindReplay<I>(PhantomData<I>);
+pub(crate) struct BindReplay<I, B>(PhantomData<(I, B)>);
 
 /// Prepared state for one [`BindReplay`] invocation.
-pub(crate) struct BindState<I: Instruments> {
+pub(crate) struct BindState<B> {
     /// Service under replay bound to the active measuring kit.
-    binder: BindService<BenchBindEnv<I>>,
+    binder: B,
     /// Fresh symbol dictionary seeded outside the measured invocation.
-    dictionary: ryo_symbols::Dictionary<Off>,
+    dictionary: ryo_symbols::intern::types::Dictionary,
     /// Preloaded immutable programs prepared outside timing.
     programs: Programs,
     /// Target linked language for the corpus.
@@ -180,9 +187,11 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for BindExpected {
     }
 }
 
-impl<T: BindTarget> ReplayCase<ryo_replay::RecordingKit> for BindReplay<T> {
+impl<T: BindTarget, B: ryo_programs::Bind + 'static> ReplayCase<ryo_replay::RecordingKit, B>
+    for BindReplay<T, B>
+{
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = BindState<T::Kit>;
+    type Prepared = BindState<B>;
     type Expected = BindExpected;
     type Output<'a>
         = BoundPrograms
@@ -191,7 +200,7 @@ impl<T: BindTarget> ReplayCase<ryo_replay::RecordingKit> for BindReplay<T> {
 
     fn prepare(
         capture: &Capture,
-        kit: ryo_replay::RecordingKit,
+        kit: B,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let inputs = load_inputs(capture)?;
         if capture.operation_count(Self::OPERATION)? != 1_u64 {
@@ -214,8 +223,8 @@ impl<T: BindTarget> ReplayCase<ryo_replay::RecordingKit> for BindReplay<T> {
         };
         Ok(Preparation {
             prepared: BindState {
-                binder: build_binder(T::kit(kit)),
-                dictionary: DictionaryFactory::new(Off).seeded(symbols(&loaded.programs)),
+                binder: kit,
+                dictionary: ryo_symbols::factory::new(Off).seeded(symbols(&loaded.programs)),
                 programs: loaded.programs,
                 language: inputs.language,
                 workers: inputs.workers,
