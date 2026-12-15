@@ -569,14 +569,15 @@ fn check(service: &mut impl super::interface::TreeReadServicePort) {
             end: 1.into()
         }
     );
-    let leaves = [token];
-    let nodes = [root];
+    let roots: &[AttachedRoot] = &[];
+    let leaves: &[_] = &[token];
+    let nodes: &[_] = &[root];
     assert_eq!(
         (
             service.ids_of_field(1.into()),
             service.ids_of_kind(1.into())
         ),
-        (leaves.as_slice(), nodes.as_slice())
+        (leaves, nodes)
     );
     assert_eq!(service.children_of(0.into()), [1.into()]);
     assert_eq!(service.child_rows(0.into()).collect::<Vec<_>>(), [1.into()]);
@@ -601,7 +602,7 @@ fn check(service: &mut impl super::interface::TreeReadServicePort) {
     );
     assert_eq!(
         (service.has_embedded_segments(), service.attached_roots()),
-        (Presence::Absent, [].as_slice())
+        (Presence::Absent, roots)
     );
     let empty = ryo_table::table::types::Count::from(0);
     assert_ne!(service.element_count(), empty);
