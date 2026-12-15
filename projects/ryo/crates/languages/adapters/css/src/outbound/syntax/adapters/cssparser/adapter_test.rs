@@ -1,16 +1,24 @@
 //! The `cssparser` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it.
-
-use super::fixtures::oracle::{Shape, differences, dumped, pinned, shape};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::fixtures::oracle;
+use super::fixtures::oracle::Shape;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, kind_name, kind_of};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::fixtures::contract::{check, elements_of, read, request};
-use ryo_language::{Count, FileColumns, Position, SourcePath};
+use crate::fixtures::contract::QuietKit;
+
+use ryo_language::{
+    Count, Element, FileColumns, FileTrees, Instruments, LosslessTreesService, MeasurementCount,
+    OutcomeName, PointName, Position, SourcePath, SourceTextService, TreeRead,
+};
 use std::borrow::Cow;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Independent tinycss2 dumps, relative to the crate root.
 const STANDARD: &str = "tests/fixtures/standard";
@@ -151,7 +159,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// The text of the element at `at`.
 fn text_at<'a>(elements: &FileColumns, text: &'a str, at: Position) -> &'a str {
-    let span = ryo_language::Element::from((elements, at)).span;
+    let span = Element::from((elements, at)).span;
     let from = usize::try_from(u32::from(span.start)).unwrap_or(0);
     let to = usize::try_from(u32::from(span.end)).unwrap_or(0);
     text.get(from..to).unwrap_or_default()
@@ -159,7 +167,7 @@ fn text_at<'a>(elements: &FileColumns, text: &'a str, at: Position) -> &'a str {
 
 /// Drops the `@charset` rule that is the first rule, from its at-keyword to its `;` or the `}` of its block.
 fn skip_charset(elements: &FileColumns, text: &str, kids: &mut Vec<Position>) {
-    let of = |position: &Position| kind_of(ryo_language::Element::from((elements, *position)).kind);
+    let of = |position: &Position| syntax_types::kind_of(Element::from((elements, *position)).kind);
     let mut words = kids.iter().copied().filter(|each| {
         !matches!(
             of(each),
@@ -178,25 +186,26 @@ fn skip_charset(elements: &FileColumns, text: &str, kids: &mut Vec<Position>) {
 
 /// Projects one node of our `FileColumns` into the standard's `Shape` representation.
 fn project(elements: &FileColumns, text: &str, at: Position, out: &mut Vec<Shape>) {
-    let kind = kind_of(ryo_language::Element::from((elements, at)).kind);
+    let kind = syntax_types::kind_of(Element::from((elements, at)).kind);
     let node = match kind {
         Kind::Token(Token::Whitespace) | Kind::Extra(Extra::Comment | Extra::ByteOrderMark) => {
             return;
         }
         Kind::Token(Token::RightParenthesis | Token::RightSquare | Token::RightCurly) => {
-            out.push(shape("error", Vec::new()));
+            out.push(oracle::shape("error", Vec::new()));
             return;
         }
         Kind::Node(node) => node,
         Kind::Token(_) | Kind::Extra(_) => {
-            out.push(shape(<&str>::from(kind_name(kind)), Vec::new()));
+            out.push(oracle::shape(
+                <&str>::from(syntax_types::kind_name(kind)),
+                Vec::new(),
+            ));
             return;
         }
     };
-    let mut kids: Vec<Position> = ryo_language::Element::from((elements, at))
-        .children
-        .to_vec();
-    let of = |position: &Position| kind_of(ryo_language::Element::from((elements, *position)).kind);
+    let mut kids: Vec<Position> = Element::from((elements, at)).children.to_vec();
+    let of = |position: &Position| syntax_types::kind_of(Element::from((elements, *position)).kind);
     let closer = match (node, kids.first().map(of)) {
         (Node::Function, _) => Some(Token::RightParenthesis),
         (Node::SimpleBlock, Some(Kind::Token(Token::LeftCurly))) => Some(Token::RightCurly),
@@ -230,7 +239,7 @@ fn project(elements: &FileColumns, text: &str, at: Position, out: &mut Vec<Shape
                     .iter()
                     .any(|each| of(each) == Kind::Token(Token::LeftCurly))
             {
-                out.push(shape("error", Vec::new()));
+                out.push(oracle::shape("error", Vec::new()));
                 return;
             }
             kids.retain(|each| {
@@ -271,27 +280,31 @@ fn project(elements: &FileColumns, text: &str, at: Position, out: &mut Vec<Shape
         project(elements, text, each, &mut children);
     }
     if important {
-        children.push(shape("important", Vec::new()));
+        children.push(oracle::shape("important", Vec::new()));
     }
-    out.push(shape(<&str>::from(kind_name(kind)), children));
+    out.push(oracle::shape(
+        <&str>::from(syntax_types::kind_name(kind)),
+        children,
+    ));
 }
 
 /// Our tree of `text` in the standard's terms.
 fn projected(text: &str) -> Option<Shape> {
-    let mut table = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut scratch = ParserScratch::default();
-    let builder = ryo_language::TreeRead::writer(&mut table, Count::from(64_usize));
-    read(
+    let builder = TreeRead::writer(&mut table, Count::from(64_usize));
+    crate::outbound::syntax::fixtures::contract::read(
         &crate::fixtures::contracts::syntax(),
         &mut *builder,
-        &request(text.as_bytes(), SourcePath::from("a.css")),
+        &crate::outbound::syntax::fixtures::contract::request(
+            text.as_bytes(),
+            SourcePath::from("a.css"),
+        ),
         &mut scratch,
     );
     let mut out = Vec::new();
     project(
-        ryo_language::TreeRead::finished(builder).as_ref(),
+        TreeRead::finished(builder).as_ref(),
         text,
         Position::from(0_u32),
         &mut out,
@@ -301,8 +314,8 @@ fn projected(text: &str) -> Option<Shape> {
 
 /// Compare an adapter tree with the independent dump, reporting the first mismatch.
 fn first_difference(text: &str, print: &str) -> Option<String> {
-    match (projected(text), dumped(print)) {
-        (Some(ours), Some(theirs)) => differences(&ours, &theirs, ""),
+    match (projected(text), oracle::dumped(print)) {
+        (Some(ours), Some(theirs)) => oracle::differences(&ours, &theirs, ""),
         (None, Some(_) | None) => Some("our tree has no root".to_owned()),
         (Some(_), None) => Some("the print does not read back".to_owned()),
     }
@@ -312,13 +325,13 @@ fn first_difference(text: &str, print: &str) -> Option<String> {
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Input::Tree(text) => {
-            let shown = elements_of(
-                crate::fixtures::contract::QuietKit,
+            let shown = crate::outbound::syntax::fixtures::contract::elements_of(
+                QuietKit,
                 &crate::fixtures::contracts::syntax(),
                 text,
             )
             .iter()
-            .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+            .map(|(kind, _)| <&str>::from(syntax_types::kind_name(*kind)))
             .collect::<Vec<_>>()
             .join(" ");
             Ok(Seen::Elements(Cow::Owned(shown)))
@@ -338,7 +351,7 @@ fn compare_standard(standard: &Path) -> Result<Value, Failure> {
     let fixtures = standard
         .parent()
         .ok_or_else(|| format!("no fixture root for {}", standard.display()))?;
-    let found = pinned(standard)?;
+    let found = oracle::pinned(standard)?;
     if found.is_empty() {
         return Err(format!("no .tree files under {}", standard.display()));
     }
@@ -406,28 +419,26 @@ fn check_incomplete_standard() {
 
 /// Counts completed source reads independently of the parser's other measurements.
 #[derive(Clone, Default)]
-struct PrefixLog(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+struct PrefixLog(Arc<AtomicUsize>);
 
-impl ryo_language::Instruments for PrefixLog {
-    type Start = ryo_language::PointName;
+impl Instruments for PrefixLog {
+    type Start = PointName;
 
-    fn enter(&self, point: ryo_language::PointName) -> Self::Start {
+    fn enter(&self, point: PointName) -> Self::Start {
         point
     }
 
-    fn leave(&self, start: Self::Start, _counts: &[ryo_language::MeasurementCount]) {
-        if start == ryo_language::PointName::from("language.source.prefix") {
-            let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
+        if start == PointName::from("language.source.prefix") {
+            let _previous = self.0.fetch_add(1, Ordering::Relaxed);
         }
     }
 
-    fn outcome(&self, _point: ryo_language::PointName, _outcome: ryo_language::OutcomeName) {}
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
 /// Keep the parser kit fixed and change only the selected source reader.
 fn check_source_reader() {
-    use std::sync::atomic::Ordering;
-
     let parser = PrefixLog::default();
     let reader = PrefixLog::default();
     let source = ".café { color: red; }";
@@ -439,22 +450,24 @@ fn check_source_reader() {
     let targets = crate::fixtures::contracts::targets(parser.clone(), view.clone(), tokens.clone());
     let plain = super::factory::new(
         parser.clone(),
-        ryo_language::LosslessTreesService,
+        LosslessTreesService,
         view.clone(),
         targets.clone(),
         tokens.clone(),
     );
-    let expected = elements_of(parser.clone(), &plain, source);
+    let expected =
+        crate::outbound::syntax::fixtures::contract::elements_of(parser.clone(), &plain, source);
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
 
     let measured = super::factory::new(
         parser.clone(),
-        ryo_language::SourceTextService::owned(reader.clone()),
+        SourceTextService::owned(reader.clone()),
         view,
         targets,
         tokens,
     );
-    let actual = elements_of(parser.clone(), &measured, source);
+    let actual =
+        crate::outbound::syntax::fixtures::contract::elements_of(parser.clone(), &measured, source);
     assert_eq!(actual, expected);
     assert_eq!(reader.0.load(Ordering::Relaxed), 1);
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
@@ -464,6 +477,6 @@ fn check_source_reader() {
 fn succeeds() {
     check_incomplete_standard();
     check_source_reader();
-    check(&crate::fixtures::contracts::syntax());
-    run(CASES, Word::Succeeds, subject);
+    crate::outbound::syntax::fixtures::contract::check(&crate::fixtures::contracts::syntax());
+    cases::run(CASES, Word::Succeeds, subject);
 }

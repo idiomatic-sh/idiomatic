@@ -1,15 +1,15 @@
 //! What the `project` use case promises: it names `go.mod` and `go.work`, reads the modules the manifests declare through the port,
 //! refuses a manifest the tool cannot read without stopping the run, and links the files only when a relation of the links is asked
 //! for.
-
-use super::fixtures::fake_project;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::fixtures;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::projects::notes_of;
+use crate::fixtures::projects;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
-    AbsenceCause, Coverage, FilePath, GivenProjectInventory, LinkedProject, ManifestFile,
-    ManifestText, ObservedEntries, ProjectEngine as _, ProjectError, ProjectRequest,
+    AbsenceCause, ByteSlice, Bytes, Coverage, FilePath, GivenProjectInventory, LinkedProject,
+    ManifestFile, ManifestText, ObservedEntries, ProjectEngine as _, ProjectError, ProjectRequest,
     ProjectSearchScope, Relation, Repository, RootPath,
 };
 
@@ -100,7 +100,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `project` use case scenario.
 fn subject((files, asked): Input) -> Result<Value, Failure> {
-    let linked = LinkedProject::new(fake_project(), QuietKit);
+    let linked = LinkedProject::new(fixtures::fake_project(), QuietKit);
     assert_eq!(
         linked.coverage(Relation::PackageDependency),
         Coverage::Answers
@@ -127,7 +127,7 @@ fn subject((files, asked): Input) -> Result<Value, Failure> {
         linked.coverage(Relation::ProjectNamespaceMembership),
         Coverage::Absent(AbsenceCause::NotYetRead)
     );
-    let contract = fake_project();
+    let contract = fixtures::fake_project();
     let search_scope = ProjectSearchScope::default();
     let given_inventory = GivenProjectInventory::default();
     let observed_entries = ObservedEntries::default();
@@ -152,14 +152,11 @@ fn subject((files, asked): Input) -> Result<Value, Failure> {
         .iter()
         .map(|(path, _)| FilePath::from((*path).to_owned()))
         .collect();
-    let owned_notes: Vec<ryo_language::Bytes> = files
+    let owned_notes: Vec<Bytes> = files
         .iter()
-        .map(|(path, text)| notes_of(path, text))
+        .map(|(path, text)| projects::notes_of(path, text))
         .collect();
-    let note_slices: Vec<ryo_language::ByteSlice<'_>> = owned_notes
-        .iter()
-        .map(ryo_language::Bytes::as_slice)
-        .collect();
+    let note_slices: Vec<ByteSlice<'_>> = owned_notes.iter().map(Bytes::as_slice).collect();
     let wanted = match asked {
         Asked::Links => vec![Relation::SourceDependency],
         Asked::Nothing => Vec::new(),
@@ -185,5 +182,5 @@ fn subject((files, asked): Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

@@ -2,12 +2,10 @@
 //! variables, imported names, fields and methods of types, parameters, results and receivers, type parameters, and the names a short
 //! variable declaration or a `range` clause declares, each in the function that holds it. The blank identifier declares nothing. An
 //! import of `.` brings in names it cannot list: its name is the unknown value of a dot import.
-
-use crate::domain::file_view::interface::FileViewServicePort;
-
 use crate::domain::definitions::interface::Definitions;
-use ryo_language::Defines;
-use ryo_language::FillItem;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::GoFile;
+use ryo_language::{Defines, FillItem, Instruments};
 
 /// The reader the `parse` contract hands the `defines` relation to, which reads its rows from a file's tree.
 pub(super) struct DefinesItem<I, V, R> {
@@ -30,13 +28,13 @@ impl<I, V, R> DefinesItem<I, V, R> {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
     R: Definitions + Send + Sync + 'static,
 > FillItem for DefinesItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
+    type File<'a> = GoFile<'a>;
     type Relation = Defines;
     ryo_language::fills! {
         method DefinesItem, self, kit = &self.instruments;

@@ -1,13 +1,14 @@
 //! Verify specs against parsed Go source.
 use super::interface::SpecsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::file_view::types::GoFillScratch;
 use crate::domain::nodes::types::Node;
-
-use crate::domain::syntax::service::{node_cell, span_of};
+use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::reading::{position, tree_of, walked};
+use crate::fixtures::reading;
+use ryo_language::{Dictionaries, FrozenDictionary, ResolvesRow};
 
 type Input = &'static [u8];
 type Value = usize;
@@ -34,7 +35,7 @@ fn succeeds() {
         crate::domain::spec_lookup::factory::new(QuietKit),
         crate::fixtures::contracts::names(),
     ));
-    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+    cases::run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }
 
 fn subject(source: Input) -> Value {
@@ -43,39 +44,39 @@ fn subject(source: Input) -> Value {
         crate::domain::spec_lookup::factory::new(QuietKit),
         crate::fixtures::contracts::names(),
     );
-    let table = tree_of(source);
-    let tree = walked(table.as_ref(), source);
+    let table = reading::tree_of(source);
+    let tree = reading::walked(table.as_ref(), source);
 
-    let mut dictionary = ryo_language::Dictionaries::layer(
+    let mut dictionary = Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
-        &ryo_language::FrozenDictionary::default(),
+        &FrozenDictionary::default(),
     );
-    let mut scratch = crate::domain::file_view::types::GoFillScratch::default();
-    let words = crate::fixtures::reading::words(&mut dictionary, &mut scratch);
+    let mut scratch = GoFillScratch::default();
+    let words = reading::words(&mut dictionary, &mut scratch);
 
     service.resolves_rows(&tree, &words).count()
 }
 
 fn check(projection: &impl SpecsServicePort) {
     let source = b"package p\ntype T struct{}\nvar x T\n";
-    let table = tree_of(source);
-    let tree = walked(table.as_ref(), source);
-    let node = |kind, index| position(&tree, Kind::Node(kind), index);
+    let table = reading::tree_of(source);
+    let tree = reading::walked(table.as_ref(), source);
+    let node = |kind, index| reading::position(&tree, Kind::Node(kind), index);
 
-    let seeded = crate::fixtures::reading::seeded(["T"]);
+    let seeded = reading::seeded(["T"]);
     let [name] = seeded.1;
     let mut dictionary = seeded.0;
-    let mut scratch = crate::domain::file_view::types::GoFillScratch::default();
-    let words = crate::fixtures::reading::words(&mut dictionary, &mut scratch);
+    let mut scratch = GoFillScratch::default();
+    let words = reading::words(&mut dictionary, &mut scratch);
 
     let occurrence = node(Node::Ident, 3);
-    let resolved = ryo_language::ResolvesRow {
-        occurrence: node_cell(&tree, occurrence),
-        owner: node_cell(&tree, node(Node::File, 0)),
+    let resolved = ResolvesRow {
+        occurrence: syntax::node_cell(&tree, occurrence),
+        owner: syntax::node_cell(&tree, node(Node::File, 0)),
         name,
-        definition: node_cell(&tree, node(Node::TypeSpec, 0)),
+        definition: syntax::node_cell(&tree, node(Node::TypeSpec, 0)),
         file: tree.file,
-        span: span_of(&tree, occurrence),
+        span: syntax::span_of(&tree, occurrence),
     };
     assert_eq!(
         projection.resolves_rows(&tree, &words).collect::<Vec<_>>(),

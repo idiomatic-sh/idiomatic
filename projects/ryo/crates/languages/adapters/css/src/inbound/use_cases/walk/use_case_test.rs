@@ -1,19 +1,23 @@
 //! Unit tests for the CSS `walk` use case: kind/field vocabulary numbering, numbered visit,
 //! path recognition, refusal of non-CSS files, and whole-relation fills under `Demand`.
-
-use super::fixtures::{FillProbe, all_columns};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::fixtures;
+use super::fixtures::FillProbe;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::{CssScratch, ParserScratch};
-use crate::domain::syntax::types::{Field, kind_bits, kind_name, kind_of, kinds};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Field;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::contracts::{selected_walk, walk};
+use crate::fixtures::contracts;
 use ryo_language::walk::interface::{
     SyntaxOutboundPort, SyntaxReadServicePort, WalkProviderServicePort, WalkUseCase as _,
 };
 use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, Count, Demand, FactAnswer, FieldRequest, FileId,
-    Fillers as _, LanguageNaming, NoteRequest, Recognition, Relation, SourcePath, Symbols,
-    VisitRequest, WalkError, WalkRequest, WordRequest,
+    ByteSlice, Catalog as _, CatalogService, CellsService, Count, Demand, DiagnosticRowsService,
+    FactAnswer, FieldCode, FieldRequest, FileId, FileTrees, Fillers as _, LanguageNaming, NameText,
+    NoteRequest, ParsedFile, ParsedVisitServicePort, Recognition, Relation, SourcePath,
+    SourceTextService, Symbols, TargetRoles, TargetsService, Terms, TermsService, TextRoles,
+    TreeRead, VisitRequest, WalkError, WalkParts, WalkRequest, WordRequest,
 };
 use ryo_replay::{PointProbe, RecordingKit};
 use std::sync::Arc;
@@ -105,34 +109,36 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
     match scenario {
         Given::SelectedRecognition => {
             let path = SourcePath::from("selected.probe");
-            Ok(walk().recognizes(path) == Recognition::Declines
-                && selected_walk().recognizes(path) == Recognition::Reads)
+            Ok(contracts::walk().recognizes(path) == Recognition::Declines
+                && contracts::selected_walk().recognizes(path) == Recognition::Reads)
         }
-        Given::KindCount => Ok(kind_count(&walk()) == kinds().count()),
+        Given::KindCount => Ok(kind_count(&contracts::walk()) == syntax_types::kinds().count()),
         Given::Vocabulary => {
-            let names = walk().vocabulary();
-            let kinds_ok = kinds().all(|kind| {
-                kind_of(kind_bits(kind)) == kind
-                    && names.kinds.0.get(usize::from(u16::from(kind_bits(kind))))
-                        == Some(&kind_name(kind))
+            let names = contracts::walk().vocabulary();
+            let kinds_ok = syntax_types::kinds().all(|kind| {
+                syntax_types::kind_of(syntax_types::kind_bits(kind)) == kind
+                    && names
+                        .kinds
+                        .0
+                        .get(usize::from(u16::from(syntax_types::kind_bits(kind))))
+                        == Some(&syntax_types::kind_name(kind))
             });
             let fields_ok = Field::iter().all(|field| {
                 names
                     .fields
                     .0
-                    .get(usize::from(u16::from(ryo_language::FieldCode::from(field))))
-                    == Some(&ryo_language::NameText::from(field))
+                    .get(usize::from(u16::from(FieldCode::from(field))))
+                    == Some(&NameText::from(field))
             });
             Ok(kinds_ok && fields_ok)
         }
         Given::NumberedVisit => {
-            let linked =
-                crate::fixtures::contracts::linked().map_err(|_err| WalkError::Unsupported)?;
+            let linked = contracts::linked().map_err(|_err| WalkError::Unsupported)?;
             let _reader = linked.walk().open();
             Ok(linked.walk().named_declarations().is_empty())
         }
         Given::WalkBehavior => {
-            let css_walk = walk();
+            let css_walk = contracts::walk();
             let recognizes_ok = css_walk.recognizes(SourcePath::from("a.css"))
                 == Recognition::Reads
                 && css_walk.recognizes(SourcePath::from("a.scss")) == Recognition::Declines;
@@ -141,7 +147,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                 SourcePath::from("a.css"),
                 ByteSlice::from(b"/* hi */ a { color: red; }".as_slice()),
                 Relation::Comment,
-                all_columns(cols),
+                fixtures::all_columns(cols),
             )?;
             let by_exists = FillProbe::new(&css_walk, QuietKit).fill(
                 SourcePath::from("a.css"),
@@ -157,7 +163,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         }
         Given::ParserFailure => failed_parse(),
         Given::UnsupportedFile => {
-            let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
+            let linked = contracts::linked().map_err(|_err| WalkError::Library)?;
             let mut reader = linked.walk().open();
             let mut symbols = Symbols::default();
             reader.visit(
@@ -182,12 +188,12 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }
 
 /// Count reads separately from binding the parser to a file.
@@ -195,14 +201,14 @@ struct FailingSyntax(Arc<AtomicUsize>);
 
 impl SyntaxOutboundPort<RecordingKit> for FailingSyntax {
     type Scratch = ParserScratch;
-    type Reader<'a, Tree: ryo_language::TreeRead> = FailingReader<'a>;
+    type Reader<'a, Tree: TreeRead> = FailingReader<'a>;
 }
 
 /// A reader that cannot produce a usable syntax tree.
 struct FailingReader<'a>(&'a AtomicUsize);
 
-impl<'a, Tree: ryo_language::TreeRead>
-    From<(&'a FailingSyntax, &'a mut Tree, &'a mut ParserScratch)> for FailingReader<'a>
+impl<'a, Tree: TreeRead> From<(&'a FailingSyntax, &'a mut Tree, &'a mut ParserScratch)>
+    for FailingReader<'a>
 {
     fn from((parser, _, _): (&'a FailingSyntax, &'a mut Tree, &'a mut ParserScratch)) -> Self {
         Self(&parser.0)
@@ -220,8 +226,8 @@ impl SyntaxReadServicePort for FailingReader<'_> {
 /// A failed parse must never publish a partial tree.
 struct NoVisit;
 
-impl<W: WalkProviderServicePort> ryo_language::ParsedVisitServicePort<W> for NoVisit {
-    fn visit<'file>(&mut self, _file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+impl<W: WalkProviderServicePort> ParsedVisitServicePort<W> for NoVisit {
+    fn visit<'file>(&mut self, _file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
@@ -237,18 +243,16 @@ fn failed_parse() -> Result<bool, WalkError> {
     let trees = ryo_language::testing::trees::factory::new(point.worker());
     let worker = super::factory::new(
         point.worker(),
-        ryo_language::WalkParts {
-            roles: ryo_language::TextRoles {
+        WalkParts {
+            roles: TextRoles {
                 dictionaries: words.clone(),
-                lookup: ryo_language::FileTrees::lookup(&trees).clone(),
-                cells: ryo_language::CellsService,
-                source: ryo_language::SourceTextService::owned(point.worker()),
-                diagnostics: ryo_language::DiagnosticRowsService::new(point.worker(), words),
-                relations: ryo_language::TargetRoles {
-                    targets: ryo_language::TargetsService,
-                    unknown_symbol: |reason| {
-                        ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason)
-                    },
+                lookup: FileTrees::lookup(&trees).clone(),
+                cells: CellsService,
+                source: SourceTextService::owned(point.worker()),
+                diagnostics: DiagnosticRowsService::new(point.worker(), words),
+                relations: TargetRoles {
+                    targets: TargetsService,
+                    unknown_symbol: |reason| Terms::unknown_symbol(&TermsService, reason),
                 },
             },
             constructors: (
@@ -264,10 +268,8 @@ fn failed_parse() -> Result<bool, WalkError> {
             ),
         },
     );
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-        point.storage(),
-    ));
-    let writer = ryo_language::TreeRead::writer(&mut tree, Count::from(kind_count(&worker)));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(point.storage()));
+    let writer = TreeRead::writer(&mut tree, Count::from(kind_count(&worker)));
     let request = crate::outbound::syntax::fixtures::contract::request(
         b"a {}",
         SourcePath::from("failed.css"),

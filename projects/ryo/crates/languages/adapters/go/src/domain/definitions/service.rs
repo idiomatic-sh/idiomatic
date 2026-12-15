@@ -1,5 +1,4 @@
 //! Implementation of `Definitions`.
-
 use super::constants::{
     ALIAS, CONSTANT, DEFINED_TYPE, EMBEDDED_FIELD, FIELD, FUNCTION, IMPORT, INTERFACE,
     INTERFACE_METHOD, LABEL, METHOD, RANGE_VARIABLE, SHORT_VARIABLE, STRUCT, TYPE_PARAMETER,
@@ -23,12 +22,13 @@ use crate::domain::signature_lookup::types::{Listing, SignatureRefinement};
 use crate::domain::spec_lookup::interface::SpecLookupServicePort;
 use crate::domain::spec_lookup::types::{Declares, Underlying};
 use crate::domain::string_token::interface::StringTokenServicePort;
-use crate::domain::syntax::service::{
-    ancestors, before, kind, node_cell, nodes, parent, span_of, token, written,
-};
-use crate::domain::syntax::types::{Kind, SiblingOrder, kind_bits};
+use crate::domain::syntax::types::{Kind, SiblingOrder};
+use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::types::Token;
-use ryo_language::{DeclarationKind, NameText, Position, Rows, Symbol};
+use ryo_language::{
+    AnnotatesRow, AssignsRow, DeclarationKind, DefinesRow, Instruments, NameText, PointName,
+    Position, Rows, Symbol,
+};
 
 /// Worker-bound reader for definitions.
 #[derive(Debug)]
@@ -73,14 +73,14 @@ impl<
     }
     /// The type declaration, or the file, that holds the element at `at`.
     fn holder(&self, tree: &WalkedTree<'_>, at: Position) -> Position {
-        ancestors(tree, at)
-            .find(|each| kind(tree, *each) == Kind::Node(Node::TypeSpec))
+        syntax::ancestors(tree, at)
+            .find(|each| syntax::kind(tree, *each) == Kind::Node(Node::TypeSpec))
             .unwrap_or_else(|| self.readers.scopes.enclosing(tree, at))
     }
 
     /// What the fields of the list that holds the field at `field` declare.
     fn meaning(&self, tree: &WalkedTree<'_>, field: Position) -> Option<Meaning> {
-        let list = parent(tree, field);
+        let list = syntax::parent(tree, field);
         let listed = self.readers.signatures.listing(tree, list)?;
         let function = || {
             self.readers
@@ -92,7 +92,7 @@ impl<
             self.readers
                 .fields
                 .field_type(tree, field)
-                .is_some_and(|each| kind(tree, each) == Kind::Node(Node::Ellipsis))
+                .is_some_and(|each| syntax::kind(tree, each) == Kind::Node(Node::Ellipsis))
         };
         let (kind, word, owner) = match listed {
             Listing::Members => (DeclarationKind::Property, FIELD, self.holder(tree, field)),
@@ -109,9 +109,9 @@ impl<
             ),
             Listing::Results => (DeclarationKind::Parameter, RESULT, function()?),
             Listing::TypeParameters => {
-                let owner = parent(tree, list);
-                let owner = if kind(tree, owner) == Kind::Node(Node::FuncType) {
-                    parent(tree, owner)
+                let owner = syntax::parent(tree, list);
+                let owner = if syntax::kind(tree, owner) == Kind::Node(Node::FuncType) {
+                    syntax::parent(tree, owner)
                 } else {
                     owner
                 };
@@ -128,7 +128,7 @@ const fn defined(kind: DeclarationKind, word: SignatureRefinement) -> Defined {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     N: GoNamesServicePort,
     T: StringTokenServicePort,
     S: AssignmentsServicePort,
@@ -142,15 +142,13 @@ impl<
         &self,
         tree: &WalkedTree<'_>,
         words: &WalkWords<'_>,
-        rows: &mut impl Rows<ryo_language::DefinesRow>,
+        rows: &mut impl Rows<DefinesRow>,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(DefinitionsService.defines_rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(DefinitionsService.defines_rows)
+        )));
         for wanted in [
             Kind::Node(Node::FuncDecl),
             Kind::Node(Node::TypeSpec),
@@ -161,19 +159,19 @@ impl<
             Kind::Node(Node::RangeStmt),
             Kind::Node(Node::LabeledStmt),
         ] {
-            for &at in &tree.table[kind_bits(wanted)] {
+            for &at in &tree.table[syntax_types::kind_bits(wanted)] {
                 for declared in self.declarations(tree, at) {
                     let Some(name) = self.declared_name(tree, words, &declared) else {
                         continue;
                     };
-                    rows.write(ryo_language::DefinesRow {
-                        id: node_cell(tree, at),
+                    rows.write(DefinesRow {
+                        id: syntax::node_cell(tree, at),
                         kind: declared.defined.kind,
                         refinement: self.word(words, declared.defined.word),
                         name,
-                        owner: node_cell(tree, declared.owner),
+                        owner: syntax::node_cell(tree, declared.owner),
                         file: tree.file,
-                        span: span_of(tree, declared.named),
+                        span: syntax::span_of(tree, declared.named),
                     });
                 }
             }
@@ -181,26 +179,24 @@ impl<
         self.instruments.leave(mark, &[]);
     }
 
-    fn assigns_rows(&self, tree: &WalkedTree<'_>, rows: &mut impl Rows<ryo_language::AssignsRow>) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(DefinitionsService.assigns_rows)
-            )));
+    fn assigns_rows(&self, tree: &WalkedTree<'_>, rows: &mut impl Rows<AssignsRow>) {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(DefinitionsService.assigns_rows)
+        )));
         for row in self.statements.statement_rows(tree) {
             rows.write(row);
         }
-        for &at in &tree.table[kind_bits(Kind::Node(Node::ValueSpec))] {
+        for &at in &tree.table[syntax_types::kind_bits(Kind::Node(Node::ValueSpec))] {
             for assigned in self.initializers(tree, at) {
-                rows.write(ryo_language::AssignsRow {
-                    occurrence: node_cell(tree, at),
-                    binding: node_cell(tree, assigned.binding),
-                    value: node_cell(tree, assigned.value),
+                rows.write(AssignsRow {
+                    occurrence: syntax::node_cell(tree, at),
+                    binding: syntax::node_cell(tree, assigned.binding),
+                    value: syntax::node_cell(tree, assigned.value),
                     owner: self.readers.scopes.owner(tree, at),
                     file: tree.file,
-                    span: span_of(tree, assigned.value),
+                    span: syntax::span_of(tree, assigned.value),
                 });
             }
         }
@@ -211,26 +207,25 @@ impl<
         &self,
         tree: &WalkedTree<'_>,
         words: &WalkWords<'_>,
-        rows: &mut impl Rows<ryo_language::AnnotatesRow>,
+        rows: &mut impl Rows<AnnotatesRow>,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(DefinitionsService.annotates_rows)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(DefinitionsService.annotates_rows)
+        )));
         for wanted in [Kind::Node(Node::Field), Kind::Node(Node::ValueSpec)] {
-            for &at in &tree.table[kind_bits(wanted)] {
+            for &at in &tree.table[syntax_types::kind_bits(wanted)] {
                 for annotated in self.annotations(tree, at) {
-                    rows.write(ryo_language::AnnotatesRow {
-                        occurrence: node_cell(tree, annotated.annotation),
-                        owner: node_cell(tree, annotated.target),
-                        annotation: self
-                            .names
-                            .named(words, NameText::from(written(tree, annotated.annotation).0)),
+                    rows.write(AnnotatesRow {
+                        occurrence: syntax::node_cell(tree, annotated.annotation),
+                        owner: syntax::node_cell(tree, annotated.target),
+                        annotation: self.names.named(
+                            words,
+                            NameText::from(syntax::written(tree, annotated.annotation).0),
+                        ),
                         file: tree.file,
-                        span: span_of(tree, annotated.annotation),
+                        span: syntax::span_of(tree, annotated.annotation),
                     });
                 }
             }
@@ -243,7 +238,7 @@ impl<
     }
 
     fn shape(&self, tree: &WalkedTree<'_>, at: Position) -> DeclarationShape {
-        match kind(tree, at) {
+        match syntax::kind(tree, at) {
             Kind::Node(Node::FuncDecl) => DeclarationShape::Function,
             Kind::Node(Node::TypeSpec) => DeclarationShape::Type,
             Kind::Node(Node::ValueSpec) => DeclarationShape::Values,
@@ -274,9 +269,9 @@ impl<
     }
 
     fn label_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration> {
-        let name = nodes(tree, at)
+        let name = syntax::nodes(tree, at)
             .next()
-            .filter(|each| kind(tree, *each) == Kind::Node(Node::Ident))
+            .filter(|each| syntax::kind(tree, *each) == Kind::Node(Node::Ident))
             .filter(|each| self.names.blankness(tree, *each) == Blankness::Named)?;
         Some(Declaration {
             defined: defined(DeclarationKind::Label, LABEL),
@@ -396,9 +391,9 @@ impl<
             .statements
             .operator(tree, at)
             .is_some_and(|each| each.token == Token::Define);
-        let word = if kind(tree, at) == Kind::Node(Node::RangeStmt) {
+        let word = if syntax::kind(tree, at) == Kind::Node(Node::RangeStmt) {
             RANGE_VARIABLE
-        } else if kind(tree, parent(tree, at)) == Kind::Node(Node::TypeSwitchStmt) {
+        } else if syntax::kind(tree, syntax::parent(tree, at)) == Kind::Node(Node::TypeSwitchStmt) {
             TYPE_SWITCH_VARIABLE
         } else {
             SHORT_VARIABLE
@@ -408,7 +403,7 @@ impl<
             .left(tree, at)
             .filter(move |each| {
                 declares
-                    && kind(tree, *each) == Kind::Node(Node::Ident)
+                    && syntax::kind(tree, *each) == Kind::Node(Node::Ident)
                     && self.names.blankness(tree, *each) == Blankness::Named
             })
             .map(move |named| Declaration {
@@ -431,7 +426,7 @@ impl<
             NameSpelling::Import => Some(self.names.import_binding(
                 tree,
                 symbols,
-                parent(tree, declaration.named),
+                syntax::parent(tree, declaration.named),
             )),
         }
     }
@@ -441,8 +436,12 @@ impl<
         tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Annotation> + 'a {
-        let listed = (kind(tree, at) == Kind::Node(Node::Field))
-            .then(|| self.readers.signatures.listing(tree, parent(tree, at)))
+        let listed = (syntax::kind(tree, at) == Kind::Node(Node::Field))
+            .then(|| {
+                self.readers
+                    .signatures
+                    .listing(tree, syntax::parent(tree, at))
+            })
             .flatten();
         let field_type = matches!(
             listed,
@@ -450,7 +449,7 @@ impl<
         )
         .then(|| self.readers.fields.field_type(tree, at))
         .flatten();
-        let spec_type = (kind(tree, at) == Kind::Node(Node::ValueSpec))
+        let spec_type = (syntax::kind(tree, at) == Kind::Node(Node::ValueSpec))
             .then(|| self.readers.specs.value_type(tree, at))
             .flatten();
         let fields = field_type.into_iter().flat_map(move |annotation| {
@@ -477,15 +476,17 @@ impl<
         tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Assignment> + 'a {
-        let assign = token(tree, at, Token::Assign);
+        let assign = syntax::token(tree, at, Token::Assign);
         self.readers
             .specs
             .names(tree, at)
-            .zip(nodes(tree, at).skip_while(move |each| {
-                assign.is_none_or(|assign| before(tree, *each, assign) == SiblingOrder::Before)
+            .zip(syntax::nodes(tree, at).skip_while(move |each| {
+                assign.is_none_or(|assign| {
+                    syntax::before(tree, *each, assign) == SiblingOrder::Before
+                })
             }))
             .filter(move |(binding, value)| {
-                kind(tree, *binding) == Kind::Node(Node::Ident)
+                syntax::kind(tree, *binding) == Kind::Node(Node::Ident)
                     && self.tokens.string_token(tree, *value).is_some()
             })
             .map(|(binding, value)| Assignment { binding, value })

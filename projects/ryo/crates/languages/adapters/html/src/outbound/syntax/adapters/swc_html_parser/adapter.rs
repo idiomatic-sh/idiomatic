@@ -1,31 +1,28 @@
 //! SWC constructs the native DOM. A source wrapper keeps its subtree and the tokenizer's
 //! source-ordered leaves separately: repaired DOM order never invents lexical order or ranges.
-
-use super::{
-    constants::{HTML_WHITESPACE, NOT_UTF8},
-    types::{PropertyValue, RecordedToken, Recording, SourceLength},
-    writer::{Numbered, end, start},
-};
-use crate::domain::{
-    bases::interface::BasesServicePort,
-    extras::types::Extra,
-    nodes::types::Node,
-    syntax::{
-        constants::{BASE, HREF},
-        types::{Kind, Property},
-    },
-    tokens::types::Token,
-};
+use super::constants::{HTML_WHITESPACE, NOT_UTF8};
+use super::types::{PropertyValue, RecordedToken, Recording, SourceLength};
+use super::writer;
+use super::writer::Numbered;
+use crate::domain::bases::interface::BasesServicePort;
+use crate::domain::extras::types::Extra;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::constants::{BASE, HREF};
+use crate::domain::syntax::types::{Kind, Property};
+use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{ByteSpan, NameText, Offset, Trees, WalkError, WalkRequest, WrittenTarget};
-use swc_atoms::Atom;
-use swc_common::{BytePos, input::StringInput};
-use swc_html_ast::{Child, TokenAndSpan};
-use swc_html_parser::{
-    error::Error,
-    lexer::{Lexer, State},
-    parser::{Parser, ParserConfig, input::ParserInput},
+use ryo_language::{
+    ByteSpan, Instruments, NameText, Offset, PointName, TreeRead, Trees, WalkError, WalkRequest,
+    WrittenTarget,
 };
+use swc_atoms::Atom;
+use swc_common::BytePos;
+use swc_common::input::StringInput;
+use swc_html_ast::{Child, TokenAndSpan};
+use swc_html_parser::error::Error;
+use swc_html_parser::lexer::{Lexer, State};
+use swc_html_parser::parser::input::ParserInput;
+use swc_html_parser::parser::{Parser, ParserConfig};
 
 /// The standards-compliant HTML tree builder.
 #[derive(Debug)]
@@ -55,8 +52,8 @@ impl<I: ParserInput> Iterator for Recording<'_, I> {
     fn next(&mut self) -> Option<Self::Item> {
         let token = self.input.next()?;
         if let Some(kind) = super::schemas::token_kind(&token.token) {
-            let from = start(token.span);
-            let to = end(token.span);
+            let from = writer::start(token.span);
+            let to = writer::end(token.span);
             if kind == Token::Characters
                 && let Some(last) = self.tokens.last_mut()
                 && last.kind == Token::Characters
@@ -124,14 +121,11 @@ fn base_href(children: &[Child]) -> Option<WrittenTarget<'_>> {
     })
 }
 
-impl<
-    I: ryo_language::Instruments,
-    T: Trees + Send + Sync + 'static,
-    B: BasesServicePort + Send + Sync + 'static,
-> SyntaxOutboundPort<I> for SyntaxSwcHtmlParserAdapter<I, T, B>
+impl<I: Instruments, T: Trees + Send + Sync + 'static, B: BasesServicePort + Send + Sync + 'static>
+    SyntaxOutboundPort<I> for SyntaxSwcHtmlParserAdapter<I, T, B>
 {
     type Scratch = ();
-    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxSwcHtmlParserReader<'a, Tree, I, T, B>;
+    type Reader<'a, Tree: TreeRead> = SyntaxSwcHtmlParserReader<'a, Tree, I, T, B>;
 }
 
 /// The worker and its destination for one HTML file. SWC keeps no buffers across visits.
@@ -163,18 +157,16 @@ impl<'a, Tree, I, T, B>
     }
 }
 
-impl<Tree: ryo_language::TreeRead, I: ryo_language::Instruments, T: Trees, B: BasesServicePort>
-    SyntaxReadServicePort for SyntaxSwcHtmlParserReader<'_, Tree, I, T, B>
+impl<Tree: TreeRead, I: Instruments, T: Trees, B: BasesServicePort> SyntaxReadServicePort
+    for SyntaxSwcHtmlParserReader<'_, Tree, I, T, B>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let worker = self.worker;
-        let mark = worker
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SyntaxSwcHtmlParserAdapter.read)
-            )));
+        let mark = worker.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(SyntaxSwcHtmlParserAdapter.read)
+        )));
         let out = &mut self.writer;
         let text: &[u8] = request.source.into();
         let source = <&str>::from(worker.source.readable_text(request.source).0);
@@ -212,7 +204,7 @@ impl<Tree: ryo_language::TreeRead, I: ryo_language::Instruments, T: Trees, B: Ba
                 for item in &document.children {
                     out.child(item, &targeting);
                 }
-                out.leave(end(document.span));
+                out.leave(writer::end(document.span));
             }
             Err(error) => errors.push(error),
         }
@@ -223,8 +215,8 @@ impl<Tree: ryo_language::TreeRead, I: ryo_language::Instruments, T: Trees, B: Ba
                 ByteSpan::NO_SPAN
             } else {
                 ByteSpan {
-                    start: start(span),
-                    end: end(span),
+                    start: writer::start(span),
+                    end: writer::end(span),
                 }
             };
             out.diagnose(

@@ -1,10 +1,10 @@
 //! What `go/ast` says of a file, compared with the rows: the comments, the strings, the imports, the functions, the parameters and the
 //! calls the Go program pinned in `tests/fixtures/standard/dump.go` reads from the file with `go/parser`, as its output pinned in
 //! `output.txt` states them, against the rows of the relations that read them. A reader that loses, adds or misreads one is a difference.
-
 use crate::fixtures::contract::OracleRows;
 use crate::fixtures::decode::{Cell, Point};
 use ryo_language::Relation;
+use std::path::Path;
 
 /// What the dump states of a relation: the word its lines start with, and where the cells it states are in a row, in the order it
 /// states them.
@@ -79,8 +79,7 @@ const UNPINNED: &str =
 
 /// Loads the pinned `go/ast` dump from `tests/fixtures/standard/output.txt`.
 fn load_dump() -> String {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard/output.txt");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard/output.txt");
     let read = std::fs::read_to_string(&path);
     assert!(read.is_ok(), "failed to read {}: {read:?}", path.display());
     read.unwrap_or_default()

@@ -1,11 +1,9 @@
 //! The `static_call` relation of the language: every call, by the dotted name it calls; a callee that is no dotted name has the unknown
 //! value of a dynamic callee. A call of a type written out (`[]byte(s)`) converts, and has no row.
-
 use crate::domain::file_view::interface::FileViewServicePort;
-
+use crate::domain::file_view::types::GoFile;
 use crate::domain::go_names::interface::GoNamesServicePort;
-use ryo_language::FillItem;
-use ryo_language::StaticCall;
+use ryo_language::{FillItem, Instruments, StaticCall};
 
 /// The reader the `parse` contract hands the `static_call` relation to, which reads its rows from a file's tree.
 pub(super) struct StaticCallItem<I, V, R> {
@@ -28,13 +26,13 @@ impl<I, V, R> StaticCallItem<I, V, R> {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
     R: GoNamesServicePort + Send + Sync + 'static,
 > FillItem for StaticCallItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
+    type File<'a> = GoFile<'a>;
     type Relation = StaticCall;
     ryo_language::fills! {
         method StaticCallItem, self, kit = &self.instruments;

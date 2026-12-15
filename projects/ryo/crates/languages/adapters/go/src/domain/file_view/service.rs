@@ -1,12 +1,10 @@
 //! Implementation of `FileViewServicePort`.
-
 use super::interface::FileViewServicePort;
-use super::types::SourceCoordinate;
-use super::types::{GoFile, GoFillScratch, WalkWords, WalkedTree};
+use super::types::{GoFile, GoFillScratch, SourceCoordinate, WalkWords, WalkedTree};
 use crate::domain::language::types::GoFileKind;
 use ryo_language::{
-    ByteSlice, Dictionary, FileId, Instruments, Integer, NodeId, Offset, Position,
-    SourceLocationRow,
+    ByteSlice, ByteSpan, Dictionary, Element, FileId, FileSummary, Instruments, Integer, NodeId,
+    Offset, PointName, Position, SourceLocationRow,
 };
 use std::cell::RefCell;
 
@@ -62,20 +60,18 @@ impl<I: Instruments, C: Fn(FileId, Position) -> NodeId> FileViewServicePort<I>
         starts: &'a mut Vec<Offset>,
     ) -> impl Iterator<Item = SourceLocationRow> + 'a {
         // Keep the published replay point and include delivery of the last row.
-        let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
+        let measurement = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(LocationWriter.source_location_rows)
         )));
         fill_line_starts(tree.source, starts);
-        let count = u32::try_from(usize::from(
-            ryo_language::FileSummary::from(tree.table).elements,
-        ))
-        .unwrap_or(u32::MAX);
+        let count =
+            u32::try_from(usize::from(FileSummary::from(tree.table).elements)).unwrap_or(u32::MAX);
         (0..count).map(Position::from).map(move |id| {
             let _span = &measurement;
-            let boundaries = ryo_language::Element::from((tree.table, id)).span;
-            let span = ryo_language::ByteSpan {
+            let boundaries = Element::from((tree.table, id)).span;
+            let span = ByteSpan {
                 start: boundaries.start,
                 end: boundaries.end,
             };

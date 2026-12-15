@@ -1,9 +1,15 @@
 //! Check assignment and literal rows after replacing the string token reader.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::WalkedTree;
+use crate::domain::string_token::interface::StringTokenServicePort;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{Count, Position};
+use crate::inbound::use_cases::walk::fixtures;
+use crate::inbound::use_cases::walk::fixtures::Reader;
+use ryo_language::{
+    Assigns, ByteSlice, Count, Position, Relation, RelationsItem as _, SourcePath, StringLiteral,
+};
+
 type Input = &'static str;
 type Value = [(usize, usize); 2];
 type Failure = ();
@@ -23,16 +29,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Only recognize raw string literals, so each source has both accepted and rejected strings.
 #[derive(Clone)]
 struct RawStrings<T>(T);
 
-impl<T: crate::domain::string_token::interface::StringTokenServicePort>
-    crate::domain::string_token::interface::StringTokenServicePort for RawStrings<T>
-{
+impl<T: StringTokenServicePort> StringTokenServicePort for RawStrings<T> {
     fn string_token(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
         self.0.string_token(tree, at).filter(|token| {
             crate::domain::syntax::service::written(tree, *token)
@@ -43,10 +47,6 @@ impl<T: crate::domain::string_token::interface::StringTokenServicePort>
 }
 
 fn subject(source: Input) -> Value {
-    use crate::inbound::use_cases::walk::fixtures::{Reader, all_columns};
-    use ryo_language::{
-        Assigns, ByteSlice, Relation, RelationsItem as _, SourcePath, StringLiteral,
-    };
     let ordinary = crate::fixtures::contracts::walk();
     let raw = crate::fixtures::contracts::selected(
         crate::domain::language::factory::new,
@@ -68,7 +68,7 @@ fn subject(source: Input) -> Value {
         (Relation::StringLiteral, StringLiteral::TYPED_COLUMNS.len()),
     ]
     .map(|(relation, columns)| {
-        let request = || all_columns(Count::from(columns));
+        let request = || fixtures::all_columns(Count::from(columns));
         let path = SourcePath::from("item.go");
         let bytes = ByteSlice::from(source.as_bytes());
         let Ok(all) = ordinary.fill(path, bytes, relation, request()) else {

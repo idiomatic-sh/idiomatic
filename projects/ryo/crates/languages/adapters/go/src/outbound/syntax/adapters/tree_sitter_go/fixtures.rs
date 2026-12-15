@@ -1,21 +1,21 @@
 //! What the conformance holds the adapter to, which only tests and the `fixtures` feature use: the library's own walk of a tree and
 //! its own reading of the items of a file.
+use super::adapter;
+use crate::domain::grammar::interface::GrammarAssemblyServicePort as _;
+use crate::domain::grammar::types::{Concrete, GoText};
+use crate::fixtures::contract::QuietKit;
 
 pub(crate) mod oracle;
 pub(crate) mod walk;
 
-use super::adapter::{parser, records};
-use crate::domain::grammar::interface::GrammarAssemblyServicePort as _;
-use crate::domain::grammar::types::{Concrete, GoText};
-
 /// The library's tree of `text` as plain data in the words of Go: what the services of the domain are run on; none when the grammar
 /// and the library disagree on their versions or the library gives no tree.
 pub(crate) fn concreted(text: GoText<'_>) -> Option<Concrete<'_>> {
-    let tree = parser().ok()?.parse(text.0, None)?;
-    let grammar = crate::domain::grammar::factory::new(crate::fixtures::contract::QuietKit);
+    let tree = adapter::parser().ok()?.parse(text.0, None)?;
+    let grammar = crate::domain::grammar::factory::new(QuietKit);
     Some(grammar.assemble(
         text,
         &mut Vec::new(),
-        records(&tree, &mut Vec::new(), &mut Vec::new()),
+        adapter::records(&tree, &mut Vec::new(), &mut Vec::new()),
     ))
 }

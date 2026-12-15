@@ -1,12 +1,11 @@
 //! Contract for classifying TOML document key elements.
-
 use super::types::{Header, Keyness};
 use crate::domain::file_view::types::TomlSyntax;
 use crate::domain::syntax::types::Kind;
-use ryo_language::Position;
+use ryo_language::{Instruments, Position};
 
 /// Operations classifying document key parts.
-pub(crate) trait DocumentsServicePort<I: ryo_language::Instruments>:
+pub(crate) trait DocumentsServicePort<I: Instruments>:
     Clone + Send + Sync + 'static
 {
     /// Whether an element of `kind` can be a part of a key.

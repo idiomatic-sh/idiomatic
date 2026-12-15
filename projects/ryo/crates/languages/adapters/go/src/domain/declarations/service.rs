@@ -1,5 +1,4 @@
 //! Implementation of `DeclarationsServicePort`: builds `go/ast` declaration pieces from a concrete Go tree.
-
 use super::interface::DeclarationsServicePort;
 use super::types::Grouping;
 use crate::domain::grammar::interface::GrammarServicePort;
@@ -8,7 +7,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::pieces::interface::PiecesServicePort;
 use crate::domain::pieces::types::AstPieces;
 use crate::domain::tokens::types::Token;
-use ryo_language::Instruments;
+use ryo_language::{Instruments, PointName};
 
 /// Projects declarations within the caller's syntax discovery pass.
 #[derive(Clone, Debug)]
@@ -79,13 +78,11 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> DeclarationsSe
     for DeclarationsService<I, G, P>
 {
     fn function(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(DeclarationsService.function)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(DeclarationsService.function)
+        )));
         self.pieces.node(
             pieces,
             Node::FuncDecl,

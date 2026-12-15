@@ -1,7 +1,6 @@
 //! Per-file Go views and reusable relation buffers.
-
 use crate::domain::language::types::GoFileKind;
-use ryo_language::{ByteSlice, Dictionary, FileColumns, FileId, Offset};
+use ryo_language::{ByteSlice, Dictionary, FileColumns, FileId, Integer, Offset};
 use std::cell::RefCell;
 
 /// Reusable text buffer for assembling dotted Go names across relation fills without heap churn.
@@ -61,7 +60,7 @@ pub(crate) struct WalkWords<'w> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SourceCoordinate {
     /// 1-based line number.
-    pub(super) line: ryo_language::Integer,
+    pub(super) line: Integer,
     /// 0-based byte offset from the start of the line.
-    pub(super) column: ryo_language::Integer,
+    pub(super) column: Integer,
 }

@@ -1,11 +1,10 @@
 //! Classify CSS nodes and stream only decoded rows, in traversal order.
 use super::interface::NodesServicePort;
 use super::types::{Category, Node};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::Flag;
-use ryo_language::Symbol;
-use ryo_language::{ByteSpan, FileId, NodeId, Offset, StringLiteralRow};
+use ryo_language::{ByteSpan, FileId, Flag, NodeId, Offset, StringLiteralRow, Symbol};
 use ryo_replay::PointProbe;
 
 type Input = Node;
@@ -87,5 +86,5 @@ fn check_pulls(first: StringLiteralRow, last: StringLiteralRow) {
 fn succeeds() {
     let service = super::factory::new(QuietKit);
     check(&service);
-    run(CASES, Word::Succeeds, |input| Ok(service.category(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(service.category(input)));
 }

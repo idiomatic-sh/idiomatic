@@ -1,17 +1,16 @@
 //! Lossless tree event driver for `pulldown_cmark`: emits nodes, tokens, and gap tokens
 //! (whitespace, markup, and link-reference definitions) with parent-child field roles while
 //! reusing per-worker buffers across files.
-
 use super::constants::WHITE_SPACE;
 use super::types::Passed;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{Decodings, PendingCarry, WalkBuffers};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_between, field_bits};
-use crate::domain::syntax::types::{Field, Kind, kind_bits};
+use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSlice, FieldCode, NameText, Offset};
+use ryo_language::{ByteSlice, FieldCode, NameText, Offset, TreeRead};
 
 /// Writes a lossless Markdown syntax tree into the tree writer using reused scratch buffers.
 pub(super) struct NumberedWriter<'b, 'd, 's, Tree, V> {
@@ -31,9 +30,7 @@ pub(super) struct NumberedWriter<'b, 'd, 's, Tree, V> {
     end: Offset,
 }
 
-impl<'b, 'd, 's, Tree: ryo_language::TreeRead, V: FileViewServicePort>
-    NumberedWriter<'b, 'd, 's, Tree, V>
-{
+impl<'b, 'd, 's, Tree: TreeRead, V: FileViewServicePort> NumberedWriter<'b, 'd, 's, Tree, V> {
     /// Opens a numbered writer whose document root node is already entered on `builder`.
     pub(super) fn new(
         view: &'d V,
@@ -61,20 +58,22 @@ impl<'b, 'd, 's, Tree: ryo_language::TreeRead, V: FileViewServicePort>
             .walk
             .numbered_open
             .last()
-            .map_or(Field::None, |parent| field_between(*parent, kind));
-        field_bits(role)
+            .map_or(Field::None, |parent| syntax::field_between(*parent, kind));
+        syntax::field_bits(role)
     }
 
     /// Emits a plain token of `kind` over `from..to`.
     fn emit_token(&mut self, kind: Kind, from: Offset, to: Offset) {
         let field = self.field(kind);
-        self.builder.token(kind_bits(kind), field, from, to);
+        self.builder
+            .token(syntax_types::kind_bits(kind), field, from, to);
     }
 
     /// Emits a token of `kind` over `from..to` and records its decoded text.
     fn emit_decoded(&mut self, kind: Kind, from: Offset, to: Offset, text: NameText<'_>) {
         let field = self.field(kind);
-        self.builder.token(kind_bits(kind), field, from, to);
+        self.builder
+            .token(syntax_types::kind_bits(kind), field, from, to);
         self.view.record(self.decodings, from, to, text);
     }
 
@@ -93,8 +92,12 @@ impl<'b, 'd, 's, Tree: ryo_language::TreeRead, V: FileViewServicePort>
         } else if self.walk.pending_state == PendingCarry::Carrying {
             self.walk.pending_state = PendingCarry::Empty;
             let field = self.field(Kind::Extra(Extra::Markup));
-            self.builder
-                .token(kind_bits(Kind::Extra(Extra::Markup)), field, from, to);
+            self.builder.token(
+                syntax_types::kind_bits(Kind::Extra(Extra::Markup)),
+                field,
+                from,
+                to,
+            );
             self.view.record(
                 self.decodings,
                 from,
@@ -122,8 +125,12 @@ impl<'b, 'd, 's, Tree: ryo_language::TreeRead, V: FileViewServicePort>
             if let Some(record) = next.filter(|record| record.start <= cursor) {
                 let stop = record.end.min(to);
                 let field = self.field(Kind::Node(Node::Definition));
-                self.builder
-                    .token(kind_bits(Kind::Node(Node::Definition)), field, cursor, stop);
+                self.builder.token(
+                    syntax_types::kind_bits(Kind::Node(Node::Definition)),
+                    field,
+                    cursor,
+                    stop,
+                );
                 let label = self
                     .walk
                     .definition_labels
@@ -158,7 +165,7 @@ impl<'b, 'd, 's, Tree: ryo_language::TreeRead, V: FileViewServicePort>
         self.fill_to(start);
         let field = self.field(kind);
         self.builder
-            .enter_node(kind_bits(kind), field, start.max(self.end));
+            .enter_node(syntax_types::kind_bits(kind), field, start.max(self.end));
         self.walk.numbered_open.push(kind);
     }
 

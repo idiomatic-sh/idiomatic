@@ -1,13 +1,17 @@
 //! Tests for `ModfileService`.
-
 use super::interface::ModfileServicePort;
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::modfile::types::GoTreeWriter;
-use crate::domain::syntax::interface::Output as _;
-use crate::domain::syntax::types::{Kind, kinds};
-use ryo_language::{ByteSlice, Count, NameText, Offset, Position, TokenText, TreeText as _};
+use crate::domain::syntax::interface::Output;
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{
+    ByteSlice, Count, FileSummary, FileTrees, NameText, Offset, Position, TokenText, TreeRead,
+    TreeText as _,
+};
 
 type Input = &'static str;
 type Value = (usize, usize);
@@ -29,19 +33,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
-    let mut table = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
-    let builder = ryo_language::TreeRead::writer(&mut table, Count::from(kinds().count()));
+    let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
     let mut out = GoTreeWriter {
         builder: &mut *builder,
     };
-    super::factory::new(crate::fixtures::contract::QuietKit)
-        .read(ByteSlice::from(source.as_bytes()), &mut out);
-    let built = ryo_language::TreeRead::finished(builder).as_ref();
+    super::factory::new(QuietKit).read(ByteSlice::from(source.as_bytes()), &mut out);
+    let built = TreeRead::finished(builder).as_ref();
     (
-        usize::from(ryo_language::FileSummary::from(built).nodes),
-        usize::from(ryo_language::FileSummary::from(built).errors),
+        usize::from(FileSummary::from(built).nodes),
+        usize::from(FileSummary::from(built).errors),
     )
 }
 
@@ -58,7 +59,7 @@ enum Event {
     Error(String, Offset, Offset),
 }
 
-impl crate::domain::syntax::interface::Output for Vec<Event> {
+impl Output for Vec<Event> {
     fn enter(&mut self, kind: Kind, start: Offset) {
         self.push(Event::Enter(kind, start));
     }
@@ -97,14 +98,12 @@ fn check(service: &impl ModfileServicePort) {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(crate::fixtures::contract::QuietKit));
+    check(&super::factory::new(QuietKit));
 
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 
-    let mut table = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
-    let builder = ryo_language::TreeRead::writer(&mut table, Count::from(kinds().count()));
+    let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
     let mut out = GoTreeWriter {
         builder: &mut *builder,
     };
@@ -118,7 +117,7 @@ fn succeeds() {
         Some(NameText::from("path")),
     );
     out.leave(Offset::from(12_u32));
-    let built = ryo_language::TreeRead::finished(builder);
+    let built = TreeRead::finished(builder);
     assert_eq!(
         built.decoded_of(Position::from(1_u32)),
         TokenText::AsWritten

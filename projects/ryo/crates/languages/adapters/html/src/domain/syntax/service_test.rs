@@ -1,16 +1,19 @@
 //! The `syntax` service's cases.
-
 use super::constants::TARGET_PROPERTY;
-use super::service::{field_bits, field_name, fields, property_id};
-use super::types::{Kind, Property, kind_bits, kind_name, kind_of, kinds};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::{Kind, Property};
+use super::{service, types};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::SyntaxServicePort;
 use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, NameText, NodeId, Offset, Position, TreeWrite as _,
+    ByteSlice, CellsService, Count, FieldCode, FieldNames, FileId, FileTrees, FixedNames, NameText,
+    NodeId, Offset, Position, TreeRead, TreeWrite as _, WalkKinds, WalkVocabulary,
 };
+use ryo_replay::PointProbe;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy, Debug)]
@@ -72,21 +75,22 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(question: Input) -> Value {
     let (actual, expected) = match question {
         Question::Every => {
-            let round = kinds().all(|kind| {
-                kind_of(kind_bits(kind)) == kind && !<&str>::from(kind_name(kind)).is_empty()
+            let round = types::kinds().all(|kind| {
+                types::kind_of(types::kind_bits(kind)) == kind
+                    && !<&str>::from(types::kind_name(kind)).is_empty()
             });
-            (format!("{round} {}", kinds().count()), "true 21")
+            (format!("{round} {}", types::kinds().count()), "true 21")
         }
         Question::Extra(extra) => (
-            <&str>::from(kind_name(Kind::Extra(extra))).to_owned(),
+            <&str>::from(types::kind_name(Kind::Extra(extra))).to_owned(),
             "error",
         ),
         Question::Fields => {
-            let numbered = fields()
+            let numbered = service::fields()
                 .enumerate()
-                .all(|(place, field)| usize::from(u16::from(field_bits(field))) == place);
-            let names = fields()
-                .map(|field| <&str>::from(field_name(field)))
+                .all(|(place, field)| usize::from(u16::from(service::field_bits(field))) == place);
+            let names = service::fields()
+                .map(|field| <&str>::from(service::field_name(field)))
                 .collect::<Vec<_>>()
                 .join("|");
             (
@@ -104,7 +108,7 @@ fn subject(question: Input) -> Value {
                 Property::SystemId,
                 Property::DocumentMode,
             ]
-            .map(|property| u16::from(property_id(property)));
+            .map(|property| u16::from(service::property_id(property)));
             let target_raw = u16::from(TARGET_PROPERTY);
             let after = dom.iter().max().map(|last| last + 1_u16);
             (
@@ -113,7 +117,7 @@ fn subject(question: Input) -> Value {
             )
         }
         Question::Extras => (
-            kinds()
+            types::kinds()
                 .filter(|kind| matches!(kind, Kind::Extra(_)))
                 .count()
                 .to_string(),
@@ -126,17 +130,20 @@ fn subject(question: Input) -> Value {
 
 /// Compare the complete ordered vocabulary with the independent replay answer.
 fn check(service: &impl SyntaxServicePort) {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
-    let builder = ryo_language::TreeRead::writer(&mut tree, Count::from(21_usize));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = TreeRead::writer(&mut tree, Count::from(21_usize));
     let field = FieldCode::from(0_u16);
     let start = Offset::from(0_u32);
     let end = Offset::from(4_u32);
-    builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), field, start);
-    builder.token(kind_bits(Kind::Token(Token::Characters)), field, start, end);
+    builder.enter_node(types::kind_bits(Kind::Node(Node::SourceFile)), field, start);
+    builder.token(
+        types::kind_bits(Kind::Token(Token::Characters)),
+        field,
+        start,
+        end,
+    );
     builder.leave_node(end);
-    let table = ryo_language::TreeRead::finished(builder).as_ref();
+    let table = TreeRead::finished(builder).as_ref();
     let root = Position::from(0_u32);
     let token = Position::from(1_u32);
     let text = ByteSlice::from(b"null".as_slice());
@@ -147,11 +154,11 @@ fn check(service: &impl SyntaxServicePort) {
     );
     assert_eq!(service.kind(table, root), NameText::from("source-file"));
     let name = "ryo_html::domain::syntax::service::SyntaxService.token_text";
-    let point = ryo_replay::PointProbe::new(name);
+    let point = PointProbe::new(name);
     let reader = super::factory::new(
         point.worker().at_point(name),
-        ryo_language::CellsService,
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+        CellsService,
+        FileTrees::lookup(&ryo_language::testing::trees::factory::new(
             point.worker().at_point(name),
         ))
         .clone(),
@@ -171,9 +178,9 @@ fn check(service: &impl SyntaxServicePort) {
         .lines()
         .map(NameText::from)
         .collect::<Vec<_>>();
-    let vocabulary = ryo_language::WalkVocabulary {
-        kinds: ryo_language::WalkKinds(expected),
-        fields: ryo_language::FieldNames(
+    let vocabulary = WalkVocabulary {
+        kinds: WalkKinds(expected),
+        fields: FieldNames(
             [
                 "none",
                 "attribute",
@@ -188,7 +195,7 @@ fn check(service: &impl SyntaxServicePort) {
             .map(NameText::from)
             .to_vec(),
         ),
-        fixed: ryo_language::FixedNames(Vec::new()),
+        fixed: FixedNames(Vec::new()),
     };
     assert_eq!(service.vocabulary(), vocabulary);
 }
@@ -196,25 +203,22 @@ fn check(service: &impl SyntaxServicePort) {
 #[test]
 fn succeeds() {
     check(&super::factory::new(
-        crate::fixtures::contract::QuietKit,
-        ryo_language::CellsService,
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-            crate::fixtures::contract::QuietKit,
-        ))
-        .clone(),
+        QuietKit,
+        CellsService,
+        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
     ));
     for name in [
         "ryo_html::domain::syntax::service::kind_names",
         "ryo_html::domain::syntax::service::SyntaxService.node",
         "ryo_html::domain::syntax::service::SyntaxService.kind",
     ] {
-        let point = ryo_replay::PointProbe::new(name);
+        let point = PointProbe::new(name);
         point
             .verify_once(|| {
                 check(&super::factory::new(
                     point.worker().at_point(name),
-                    ryo_language::CellsService,
-                    ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
+                    CellsService,
+                    FileTrees::lookup(&ryo_language::testing::trees::factory::new(
                         point.worker().at_point(name),
                     ))
                     .clone(),
@@ -222,5 +226,5 @@ fn succeeds() {
             })
             .expect("one worker measurement for the selected operation");
     }
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

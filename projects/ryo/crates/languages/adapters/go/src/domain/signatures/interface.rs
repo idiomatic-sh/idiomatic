@@ -1,5 +1,6 @@
 //! Stream the rows of a Go relation.
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
+use ryo_language::{FunctionRow, ParameterRow};
 
 /// Stream the rows of the requested relation in syntax order.
 pub(crate) trait SignaturesServicePort {
@@ -8,11 +9,11 @@ pub(crate) trait SignaturesServicePort {
         &'a self,
         tree: &'a WalkedTree<'_>,
         words: &'a WalkWords<'_>,
-    ) -> impl Iterator<Item = ryo_language::FunctionRow> + 'a;
+    ) -> impl Iterator<Item = FunctionRow> + 'a;
     /// Stream parameter rows from one Go file.
     fn parameter_rows<'a>(
         &'a self,
         tree: &'a WalkedTree<'_>,
         words: &'a WalkWords<'_>,
-    ) -> impl Iterator<Item = ryo_language::ParameterRow> + 'a;
+    ) -> impl Iterator<Item = ParameterRow> + 'a;
 }

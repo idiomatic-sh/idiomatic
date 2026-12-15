@@ -1,13 +1,16 @@
 //! Verify signatures against parsed Go source.
 use super::interface::SignaturesServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::file_view::types::GoFillScratch;
 use crate::domain::nodes::types::Node;
-
-use crate::domain::syntax::service::{node_cell, span_of};
+use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::reading::{position, tree_of, walked};
+use crate::fixtures::reading;
+use ryo_language::{
+    Dictionaries, FrozenDictionary, FunctionRow, Integer, ParameterKind, ParameterRow,
+};
 
 type Input = &'static [u8];
 type Value = usize;
@@ -34,7 +37,7 @@ fn succeeds() {
         crate::domain::signature_lookup::factory::new(QuietKit),
         crate::fixtures::contracts::names(),
     ));
-    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+    cases::run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }
 
 fn subject(source: Input) -> Value {
@@ -43,48 +46,48 @@ fn subject(source: Input) -> Value {
         crate::domain::signature_lookup::factory::new(QuietKit),
         crate::fixtures::contracts::names(),
     );
-    let table = tree_of(source);
-    let tree = walked(table.as_ref(), source);
+    let table = reading::tree_of(source);
+    let tree = reading::walked(table.as_ref(), source);
 
-    let mut dictionary = ryo_language::Dictionaries::layer(
+    let mut dictionary = Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
-        &ryo_language::FrozenDictionary::default(),
+        &FrozenDictionary::default(),
     );
-    let mut scratch = crate::domain::file_view::types::GoFillScratch::default();
-    let words = crate::fixtures::reading::words(&mut dictionary, &mut scratch);
+    let mut scratch = GoFillScratch::default();
+    let words = reading::words(&mut dictionary, &mut scratch);
 
     service.function_rows(&tree, &words).count()
 }
 
 fn check(projection: &impl SignaturesServicePort) {
     let source = b"package p\nfunc f(a int) {}\n";
-    let table = tree_of(source);
-    let tree = walked(table.as_ref(), source);
-    let node = |kind, index| position(&tree, Kind::Node(kind), index);
+    let table = reading::tree_of(source);
+    let tree = reading::walked(table.as_ref(), source);
+    let node = |kind, index| reading::position(&tree, Kind::Node(kind), index);
 
-    let seeded = crate::fixtures::reading::seeded(["parameter", "a", "f"]);
+    let seeded = reading::seeded(["parameter", "a", "f"]);
     let [refinement, parameter_name, function_name] = seeded.1;
     let mut dictionary = seeded.0;
-    let mut scratch = crate::domain::file_view::types::GoFillScratch::default();
-    let words = crate::fixtures::reading::words(&mut dictionary, &mut scratch);
+    let mut scratch = GoFillScratch::default();
+    let words = reading::words(&mut dictionary, &mut scratch);
 
     let function = node(Node::FuncDecl, 0);
     let parameter = node(Node::Ident, 2);
-    let declared = ryo_language::FunctionRow {
-        id: node_cell(&tree, function),
+    let declared = FunctionRow {
+        id: syntax::node_cell(&tree, function),
         name: function_name,
         file: tree.file,
-        span: span_of(&tree, function),
+        span: syntax::span_of(&tree, function),
     };
-    let argument = ryo_language::ParameterRow {
-        id: node_cell(&tree, parameter),
+    let argument = ParameterRow {
+        id: syntax::node_cell(&tree, parameter),
         name: parameter_name,
-        kind: ryo_language::ParameterKind::Positional,
+        kind: ParameterKind::Positional,
         refinement,
-        ordinal: ryo_language::Integer::from(0_i64),
+        ordinal: Integer::from(0_i64),
         owner: declared.id,
         file: tree.file,
-        span: span_of(&tree, parameter),
+        span: syntax::span_of(&tree, parameter),
     };
     assert_eq!(
         projection.function_rows(&tree, &words).collect::<Vec<_>>(),

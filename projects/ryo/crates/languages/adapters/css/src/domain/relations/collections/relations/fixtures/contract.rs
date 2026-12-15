@@ -1,12 +1,11 @@
 //! Checks the complete answer returned by a provider item fill.
-
 use crate::fixtures::contract::{Cell, Point};
 use crate::fixtures::reading::SHOWN;
 use crate::inbound::use_cases::walk::fixtures::FillSummary;
 use ryo_language::{
-    CatalogMembership, CellKind, CellWord, Cells as _, CellsService, Dictionary, FactAnswer,
-    FileId, FillExtent, Flag, Offset, RelationsItem, Symbol, Terms as _, TermsService, TextId,
-    Value,
+    ByteSpan, CatalogMembership, CellKind, CellWord, Cells as _, CellsService, Dictionary,
+    FactAnswer, FileId, FillExtent, Flag, Offset, RelationsItem, Symbol, Terms as _, TermsService,
+    TextBytes, TextId, Value,
 };
 
 /// The selected item must fully answer the requested columns of its sample.
@@ -84,7 +83,7 @@ impl Source {
                 assert_eq!(id, FileId::from(0_u32));
                 Cell::File(self.path.to_owned())
             }
-            Value::Span(ryo_language::ByteSpan::NO_SPAN) => panic!("unexpected unlocated span"),
+            Value::Span(ByteSpan::NO_SPAN) => panic!("unexpected unlocated span"),
             Value::Span(span) => Cell::Span(self.point(span.start), self.point(span.end)),
             Value::Number(number) => Cell::Number(number),
             Value::Flag(flag) => Cell::Flag(flag == Flag::Raised),
@@ -123,9 +122,7 @@ fn symbol_cell(symbol: Symbol, lookup: &Dictionary) -> Cell {
             return Cell::Unknown(<&str>::from(unknown.text).to_owned());
         }
     }
-    let bytes = <&[u8]>::from(ryo_language::TextBytes::from(
-        &lookup[TextId::from(u32::from(symbol))],
-    ));
+    let bytes = <&[u8]>::from(TextBytes::from(&lookup[TextId::from(u32::from(symbol))]));
     Cell::Name(
         std::str::from_utf8(bytes)
             .expect("invalid dictionary text")

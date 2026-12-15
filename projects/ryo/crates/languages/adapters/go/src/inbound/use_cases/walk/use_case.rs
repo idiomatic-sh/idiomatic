@@ -1,11 +1,11 @@
 //! The provider recognizes Go files. The walk use case builds the syntax tree
 //! and lends the parsed file to `ParsedVisitServicePort`.
 //! The walk reads `go.mod` directly and uses the syntax port for Go source files.
-
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
+use crate::domain::fact_notes::interface::FactNotesServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{GoFile, GoFillScratch, GoWalkFile};
+use crate::domain::file_view::types::{GoFile, GoFillScratch, GoWalkFile, WalkedTree};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::language::types::GoFileKind;
 use crate::domain::modfile::interface::ModfileServicePort;
@@ -13,26 +13,22 @@ use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
 use crate::domain::roles::interface::RolesServicePort;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
-use ryo_language::walk::interface::SyntaxServicePort;
-
 use crate::domain::syntax::types::{Kind, kind_of};
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::types::GoPoint;
 use ryo_language::walk::interface::{
-    LanguageServicePort, SyntaxOutboundPort, SyntaxReadServicePort as _, WalkProviderServicePort,
-    WalkScratch, WalkUseCase,
+    LanguageServicePort, SyntaxOutboundPort, SyntaxReadServicePort as _, SyntaxServicePort,
+    WalkProviderServicePort, WalkScratch, WalkUseCase,
 };
 use ryo_language::{
-    AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness, Fillers,
-    KindBits, NoSyntaxRenderer, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
+    AbsenceCause, Count, CountName, Coverage, Demand, Dictionary, Expansions, FieldRequest,
+    FileCompleteness, FileNotes, FileRelation, FileSummary, Fill, FillCompleteness, Fillers,
+    Instruments, KindBits, MeasurementCount, NamedFills, NoSyntaxRenderer, OptionalCapability,
+    ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, PointName, ProjectUse,
+    Recognition, Relation, RelationsItem, Rows, SkippedDirectory, SourcePath, SourceWords,
+    SyntaxCompleteness, TableFill, TextCarriage, TreeRead, UnknownName, WalkError, WalkRequest,
     WalkVocabulary,
-};
-use ryo_language::{
-    Count, CountName, Expansions, FieldRequest, FileRelation, Instruments, MeasurementCount,
-    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, PointName,
-    ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords, UnknownName,
-    WalkError, WalkRequest,
 };
 use strum::EnumCount as _;
 
@@ -132,11 +128,11 @@ where
     K: RolesServicePort + Send + Sync + 'static,
     M: ModfileServicePort + Send + Sync + 'static,
     Y: SyntaxServicePort + Send + Sync + 'static,
-    F: crate::domain::fact_notes::interface::FactNotesServicePort,
+    F: FactNotesServicePort,
     I: Instruments,
 {
     type Scratch = GoScratch<S::Scratch>;
-    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, Tree, Self, V>;
 
     const KIND_COUNT: Count = Count(Node::COUNT + Token::COUNT + Extra::COUNT);
@@ -184,7 +180,7 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(crate) struct WalkUseCaseImpl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V> {
+pub(crate) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
@@ -195,7 +191,7 @@ pub(crate) struct WalkUseCaseImpl<'a, Tree: ryo_language::TreeRead, W: WalkProvi
     visit: &'a mut V,
 }
 
-impl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V>
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     From<(&'a W, &'a mut Tree, &'a mut W::Scratch, &'a mut V)> for WalkUseCaseImpl<'a, Tree, W, V>
 {
     fn from(
@@ -213,7 +209,7 @@ impl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V>
 impl<S, N, I, L, F, R, K, B, M, Y, V, Tree> WalkUseCase
     for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, N, I, L, F, R, K, B, M, Y>>, V>
 where
-    Tree: ryo_language::TreeRead,
+    Tree: TreeRead,
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch: WalkScratch>,
     N: NotesOutboundPort + 'static,
@@ -222,7 +218,7 @@ where
     K: RolesServicePort + Send + Sync + 'static,
     M: ModfileServicePort + Send + Sync + 'static,
     Y: SyntaxServicePort + Send + Sync + 'static,
-    F: crate::domain::fact_notes::interface::FactNotesServicePort,
+    F: FactNotesServicePort,
     I: Instruments,
     V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, N, I, L, F, R, K, B, M, Y>>>,
 {
@@ -278,7 +274,7 @@ where
             .instruments
             .enter(PointName::from(GoPoint::Finished));
         let view = provider.ports.views.open(
-            crate::domain::file_view::types::WalkedTree {
+            WalkedTree {
                 table: tree.finished().as_ref(),
                 source: request.source,
                 file: request.file,
@@ -404,7 +400,7 @@ macro_rules! each_absent {
 
 /// Computes `FileCompleteness` for one Go file from its finished syntax tree.
 fn file_completeness(file: &GoFile<'_>) -> FileCompleteness {
-    let said = if usize::from(ryo_language::FileSummary::from(file.tree.table).errors) == 0 {
+    let said = if usize::from(FileSummary::from(file.tree.table).errors) == 0 {
         SyntaxCompleteness::Complete
     } else {
         SyntaxCompleteness::Incomplete
@@ -455,7 +451,7 @@ where
     K: RolesServicePort + Send + Sync + 'static,
     M: ModfileServicePort + Send + Sync + 'static,
     Y: SyntaxServicePort + Send + Sync + 'static,
-    F: crate::domain::fact_notes::interface::FactNotesServicePort,
+    F: FactNotesServicePort,
     I: Instruments,
 {
     type Instruments = I;
@@ -484,16 +480,16 @@ where
         file_fills_are_complete(&file.file)
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
     /// The packages a source imports; a module's `go.mod` imports none, and leaves no note.
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::FromFile(|file, out| {
+    fn notes() -> FileNotes<Self> {
+        FileNotes::FromFile(|file, out| {
             if file.file.file_kind != GoFileKind::Module {
                 let note = file.notes.facts.noted(&file.file.tree);
                 file.notes.codec.write(&note, out);

@@ -1,6 +1,5 @@
 //! The types of the `syntax` concept: plain data, public fields and derives, with no constructor
 //! and no inherent impl. A kind of node or token is a node, a token or an extra, named in kebab case; the element table holds its number.
-
 use crate::domain::extras::types::Extra;
 use crate::domain::language::constants::{
     COMMENTED_DOTFILES, COMMENTED_EXTENSION, COMMENTED_PREFIXES, EXTENSION, WORKSPACE_EXTENSION,
@@ -8,7 +7,7 @@ use crate::domain::language::constants::{
 use crate::domain::language::types::FileName;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, NameText, SourcePath};
+use ryo_language::{FieldCode, KindBits, NameText, SourcePath};
 
 /// What a node or a token of a json syntax tree is: a node or a token of the standard, or an extra the standard lacks. The element table
 /// holds its number: the nodes first, then the tokens, then the extras, each in the order of its enum.
@@ -102,14 +101,14 @@ pub(crate) enum Field {
 
 ryo_language::kinds!(@codes pub(super) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
 
-impl From<Kind> for ryo_language::KindBits {
+impl From<Kind> for KindBits {
     fn from(kind: Kind) -> Self {
         kind_bits(kind)
     }
 }
 
-impl From<ryo_language::KindBits> for Kind {
-    fn from(bits: ryo_language::KindBits) -> Self {
+impl From<KindBits> for Kind {
+    fn from(bits: KindBits) -> Self {
         kind_of(bits)
     }
 }

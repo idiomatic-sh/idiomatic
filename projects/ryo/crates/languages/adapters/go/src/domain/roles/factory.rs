@@ -1,15 +1,13 @@
 //! Bind the worker's roles reader.
-
 use super::interface::RolesServicePort;
+use super::service::RolesService;
+use crate::domain::siblings::interface::SiblingsServicePort;
+use ryo_language::Instruments;
 
 /// Use the selected sibling reader for field and declaration classification.
 pub(crate) fn new(
-    instruments: impl ryo_language::Instruments,
-    siblings: impl crate::domain::siblings::interface::SiblingsServicePort
-    + Clone
-    + Send
-    + Sync
-    + 'static,
+    instruments: impl Instruments,
+    siblings: impl SiblingsServicePort + Clone + Send + Sync + 'static,
 ) -> impl RolesServicePort + Clone + Send + Sync + 'static {
-    super::service::RolesService::new(instruments, siblings)
+    RolesService::new(instruments, siblings)
 }

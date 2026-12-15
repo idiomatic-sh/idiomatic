@@ -2,16 +2,16 @@
 //! stream of events, every byte of the file in one of them; each is recorded with what it is to the constructs of TOML and the kind of
 //! its token, the scalars as the library's decoder classifies them. Arrays and inline tables nest no deeper than the `toml` crate
 //! reads, as the adapter tells the parser.
-
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::Offset;
+use std::collections::VecDeque;
 use toml_parser::decoder::{Encoding, ScalarKind};
 use toml_parser::lexer::TokenKind;
-use toml_parser::parser::{Event, EventKind, RecursionGuard, parse_document, parse_key};
-use toml_parser::{ParseError, Raw, Source, Span};
+use toml_parser::parser::{Event, EventKind, RecursionGuard};
+use toml_parser::{ParseError, Raw, Source, Span, parser};
 
 /// Maximum nesting depth for arrays and inline tables, matching the `toml` crate.
 const MAX_NESTING: usize = 80;
@@ -243,7 +243,7 @@ pub(super) fn events(text: &str) -> Vec<Recorded> {
     // The fixture can keep a second event stream. Parse long flat keys with
     // the library's iterative key parser, independently of the writer.
     let mut parts = 0_usize;
-    let mut keys = std::collections::VecDeque::new();
+    let mut keys = VecDeque::new();
     let mut receive = |event: Event| {
         if event.kind() == EventKind::SimpleKey {
             parts += 1;
@@ -269,7 +269,7 @@ pub(super) fn events(text: &str) -> Vec<Recorded> {
                 .count();
             let tail = rest.get(..length).expect("key ends within the input");
             keys.clear();
-            parse_key(
+            parser::parse_key(
                 tail,
                 &mut |part: Event| keys.push_back(part),
                 &mut |_: ParseError| {},
@@ -286,6 +286,6 @@ pub(super) fn events(text: &str) -> Vec<Recorded> {
         &mut receive,
         u32::try_from(MAX_NESTING).expect("small limit"),
     );
-    parse_document(&lexed, &mut guard, &mut |_: ParseError| {});
+    parser::parse_document(&lexed, &mut guard, &mut |_: ParseError| {});
     recorder.events
 }

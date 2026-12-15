@@ -1,17 +1,18 @@
 //! Construct this worker's `syntax_error` reader.
+use super::item::SyntaxErrorItem;
 use crate::domain::file_view::types::GoFile;
-use ryo_language::FillItem;
+use ryo_language::{DiagnosticRows, FillItem, Instruments, SyntaxError};
 
 /// Bind the worker's reader for this relation.
 pub(crate) fn new<I>(
     instruments: I,
-    diagnostics: impl ryo_language::DiagnosticRows + Send + Sync + 'static,
-) -> impl for<'a> FillItem<Instruments = I, Relation = ryo_language::SyntaxError, File<'a> = GoFile<'a>>
+    diagnostics: impl DiagnosticRows + Send + Sync + 'static,
+) -> impl for<'a> FillItem<Instruments = I, Relation = SyntaxError, File<'a> = GoFile<'a>>
 + Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::SyntaxErrorItem::new(instruments, diagnostics)
+    SyntaxErrorItem::new(instruments, diagnostics)
 }

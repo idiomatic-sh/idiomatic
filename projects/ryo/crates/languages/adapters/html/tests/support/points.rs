@@ -1,9 +1,11 @@
 //! Verifies that the instrumented provider enters and leaves
 //! every HTML point (`html.walk.syntax`, `html.walk.finished`) in strict LIFO balanced pairs.
-
+use super::contract;
+use super::tables_fake::ColumnSink;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, Instruments, LanguageNaming, MeasurementCount, NoteRequest,
-    OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
+    ByteSlice, Catalog as _, CatalogService, FactAnswer, FieldRequest, FileId, FillExtent,
+    Instruments, LanguageNaming, MeasurementCount, NoteRequest, OutcomeName, PointName, Relation,
+    SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
 };
 use std::sync::{Arc, Mutex};
 
@@ -116,7 +118,7 @@ fn assert_all_points_lifo_balanced(events: &[Event]) {
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_writer_rounds()?;
     let log = PointLog::default();
-    let linked = super::contract::provider(log.clone())
+    let linked = contract::provider(log.clone())
         .map_err(|err| format!("ryo_html::factory::new failed: {err}"))?;
 
     let mut reader = linked.walk().open();
@@ -199,8 +201,6 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
 
 /// Compare repeated ordered rows on a populated document and a silent one.
 fn check_writer_rounds() -> Result<(), String> {
-    use super::{contract::all_columns, tables_fake::ColumnSink};
-    use ryo_language::{Catalog as _, CatalogService, FactAnswer, FillExtent, Relation};
     let writers = [
         (
             Relation::Scope,
@@ -229,7 +229,7 @@ fn check_writer_rounds() -> Result<(), String> {
     for (source, expected) in cases {
         let log = PointLog::default();
         let linked =
-            super::contract::provider(log.clone()).map_err(|err| format!("writer link: {err}"))?;
+            contract::provider(log.clone()).map_err(|err| format!("writer link: {err}"))?;
         let request = VisitRequest {
             request: WalkRequest {
                 path: SourcePath::from("text.html"),
@@ -246,7 +246,7 @@ fn check_writer_rounds() -> Result<(), String> {
             .open()
             .visit(request, &mut Symbols::default(), &mut |file, _| {
                 for ((relation, _), count) in writers.into_iter().zip(expected) {
-                    let demand = all_columns(CatalogService.kinds(relation).len());
+                    let demand = contract::all_columns(CatalogService.kinds(relation).len());
                     let mut first = ColumnSink::default();
                     let mut again = ColumnSink::default();
                     for rows in [&mut first, &mut again] {

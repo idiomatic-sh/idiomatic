@@ -1,8 +1,7 @@
 //! Native path recognition and file classification.
-
 use super::constants::{EXTENSION, LOCK_FILES};
 use ryo_language::walk::interface::LanguageServicePort;
-use ryo_language::{Recognition, SourcePath};
+use ryo_language::{Instruments, PointName, Recognition, SourcePath};
 
 /// Whether `path` names a TOML file: one ending in `.toml`, or a lock file written in TOML.
 #[must_use = "returns whether the language recognizes the file path"]
@@ -23,7 +22,7 @@ pub(super) struct LanguageService<I> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> LanguageService<I> {
+impl<I: Instruments> LanguageService<I> {
     /// Binds the kit once for all path queries.
     #[must_use = "returns the language service"]
     pub(super) const fn new(instruments: I) -> Self {
@@ -31,15 +30,13 @@ impl<I: ryo_language::Instruments> LanguageService<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> LanguageServicePort for LanguageService<I> {
+impl<I: Instruments> LanguageServicePort for LanguageService<I> {
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LanguageService.recognizes)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LanguageService.recognizes)
+        )));
         let answer = reads(path);
         self.instruments.leave(start, &[]);
         answer

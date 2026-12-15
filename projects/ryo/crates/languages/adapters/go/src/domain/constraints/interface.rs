@@ -1,8 +1,7 @@
 //! Contract for the `constraints` domain concept.
-
 use super::types::{At, Constraint, ConstraintBytes};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use ryo_language::{NameText, Position};
+use ryo_language::{DirectiveRow, NameText, Position};
 
 /// Operations for classifying Go build constraint comment directives.
 pub(crate) trait ConstraintsServicePort {
@@ -22,5 +21,5 @@ pub(crate) trait ConstraintsServicePort {
         &'a self,
         tree: &'a WalkedTree<'_>,
         words: &'a WalkWords<'_>,
-    ) -> impl Iterator<Item = ryo_language::DirectiveRow> + 'a;
+    ) -> impl Iterator<Item = DirectiveRow> + 'a;
 }

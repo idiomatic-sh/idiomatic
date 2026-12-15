@@ -1,20 +1,21 @@
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
-
 use super::contract::{KindName, KindSample, Sample, SampleText, Why};
+use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::extras::types::{Content, Extra};
 use crate::domain::nodes::constants::STRUCTURE;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::UNREAD_TEXT;
-use crate::domain::syntax::types::{Kind, kind_bits, kind_name, kinds};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::constants::{BROKEN, COMPONENT, NEVER_MADE, PUNCTUATION, TRIVIA};
 use crate::domain::tokens::types::Token;
 
 /// Every kind, in the order of their numbers, with how the language shows it.
 pub(super) fn shown() -> Vec<KindSample> {
-    kinds()
+    syntax_types::kinds()
         .map(|kind| KindSample {
-            kind: KindName(<&str>::from(kind_name(kind)).into()),
-            bits: kind_bits(kind),
+            kind: KindName(<&str>::from(syntax_types::kind_name(kind)).into()),
+            bits: syntax_types::kind_bits(kind),
             sample: sample(kind),
         })
         .collect()
@@ -96,46 +97,37 @@ pub(crate) const fn sample(kind: Kind) -> Sample {
     }
 }
 
-/// Verify the classification that selects each extra kind sample.
-#[cfg(test)]
-mod extra_cases {
+/// An extra.
+type Input = Extra;
+/// What it is to the readers.
+type Value = Content;
+/// Infallible unit test.
+type Failure = ();
 
-    use super::{Content, Extra, content};
+/// The rows of this part's cases.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("a_comment_is_read"),
+        word: Word::Succeeds,
+        input: || Extra::Comment,
+        expect: Expect::Value(Content::Read),
+    },
+    Case {
+        name: CaseName("a_byte_order_mark_is_kept"),
+        word: Word::Succeeds,
+        input: || Extra::ByteOrderMark,
+        expect: Expect::Value(Content::Kept),
+    },
+];
 
-    use crate::cases::{Case, CaseName, Expect, Word, run};
+/// Runs the extras content classifier.
+const fn subject(extra: Input) -> Value {
+    content(extra)
+}
 
-    /// An extra.
-    type Input = Extra;
-    /// What it is to the readers.
-    type Value = Content;
-    /// Infallible unit test.
-    type Failure = ();
-
-    /// The rows of this part's cases.
-    const CASES: &[Case<Input, Value, Failure>] = &[
-        Case {
-            name: CaseName("a_comment_is_read"),
-            word: Word::Succeeds,
-            input: || Extra::Comment,
-            expect: Expect::Value(Content::Read),
-        },
-        Case {
-            name: CaseName("a_byte_order_mark_is_kept"),
-            word: Word::Succeeds,
-            input: || Extra::ByteOrderMark,
-            expect: Expect::Value(Content::Kept),
-        },
-    ];
-
-    /// Runs the extras content classifier.
-    const fn subject(extra: Input) -> Value {
-        content(extra)
-    }
-
-    #[test]
-    fn succeeds() {
-        run(CASES, Word::Succeeds, |extra| {
-            Ok::<Value, Failure>(subject(extra))
-        });
-    }
+#[test]
+fn extra_classification_succeeds() {
+    cases::run(CASES, Word::Succeeds, |extra| {
+        Ok::<Value, Failure>(subject(extra))
+    });
 }

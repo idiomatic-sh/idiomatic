@@ -6,20 +6,19 @@
 //!   negative control with a non-reusing sink,
 //! - per-column crossing verification (`column()` called once per column, never per row),
 //! - retained heap freedom (`curr_bytes`, `curr_blocks`) and linear total allocation scaling.
-
-use super::contract::{QuietKit, all_columns};
+use super::contract;
+use super::contract::QuietKit;
 use super::tables_fake::ColumnSink;
+use dhat::{HeapStats, Profiler};
 use jsonc_parser::ast::Value;
 use jsonc_parser::{
-    CollectOptions, CommentCollectionStrategy, ParseOptions, Scanner, ScannerOptions, parse_to_ast,
+    CollectOptions, CommentCollectionStrategy, ParseOptions, Scanner, ScannerOptions,
 };
-use ryo_language::ParseMemory as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
-    HeapBytes, LanguageConnection, LanguageNaming, NoteRequest, NumberedReader,
-    ParseMemoryMultiplier, ParseMemorySample, Relation, ScratchShrinkSample, SourcePath, Symbols,
-    TableFill, VisitRequest, WalkRequest, WordRequest, check_naming_routing,
-    check_parse_memory_multiplier,
+    HeapBytes, LanguageConnection, LanguageNaming, NoteRequest, NumberedReader, ParseMemory as _,
+    ParseMemoryMultiplier, ParseMemorySample, ParseMemoryService, Relation, ScratchShrinkSample,
+    SourcePath, Symbols, TableFill, VisitRequest, WalkRequest, WordRequest,
 };
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -159,7 +158,7 @@ where
             called = true;
             for &rel in answered {
                 sink.recycle();
-                let demand = all_columns(CatalogService.kinds(rel).len());
+                let demand = contract::all_columns(CatalogService.kinds(rel).len());
                 let answer = file.facts.fill(rel, &demand, file.fact_words, sink);
                 assert!(
                     !matches!(answer, FactAnswer::Refused(_)),
@@ -239,7 +238,7 @@ fn run_parser_reference(text: &str) {
         tokens: true,
     };
     let mut discard = DiscardWriter::default();
-    match parse_to_ast(text, &collect, &parser_options()) {
+    match jsonc_parser::parse_to_ast(text, &collect, &parser_options()) {
         Ok(parsed) => {
             if let Some(value) = &parsed.value {
                 discard.read_value(value);
@@ -306,17 +305,17 @@ fn paired_allocation_comparison(
             run_parser_reference(text);
         }
 
-        let before_walk = dhat::HeapStats::get();
+        let before_walk = HeapStats::get();
         for _ in 0..WINDOW_RUNS {
             run_walk()?;
         }
-        let after_walk = dhat::HeapStats::get();
+        let after_walk = HeapStats::get();
 
-        let before_parser = dhat::HeapStats::get();
+        let before_parser = HeapStats::get();
         for _ in 0..WINDOW_RUNS {
             run_parser_reference(text);
         }
-        let after_parser = dhat::HeapStats::get();
+        let after_parser = HeapStats::get();
 
         let walk_blocks = after_walk
             .total_blocks
@@ -390,7 +389,7 @@ where
         notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
-    let demand = all_columns(CatalogService.kinds(rel).len());
+    let demand = contract::all_columns(CatalogService.kinds(rel).len());
     let mut called = false;
     let mut rows = 0_usize;
     let mut fill_blocks = 0_u64;
@@ -399,9 +398,9 @@ where
         .visit(visit, symbols, &mut |file, _syms| {
             called = true;
             sink.recycle();
-            let before = dhat::HeapStats::get();
+            let before = HeapStats::get();
             let answer = file.facts.fill(rel, &demand, file.fact_words, sink);
-            let after = dhat::HeapStats::get();
+            let after = HeapStats::get();
             assert!(
                 !matches!(answer, FactAnswer::Refused(_)),
                 "column reuse fill refused {rel:?}: {answer:?}"
@@ -427,7 +426,7 @@ fn check_non_reusing_negative_control<R>(
 where
     R: NumberedReader + ?Sized,
 {
-    let demand = all_columns(CatalogService.kinds(Relation::Entry).len());
+    let demand = contract::all_columns(CatalogService.kinds(Relation::Entry).len());
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("negative_control.jsonc"),
@@ -446,11 +445,11 @@ where
         .visit(visit, symbols, &mut |file, _syms| {
             control_called = true;
             let mut non_reusing = NonReusingSink::default();
-            let before = dhat::HeapStats::get();
+            let before = HeapStats::get();
             let answer =
                 file.facts
                     .fill(Relation::Entry, &demand, file.fact_words, &mut non_reusing);
-            let after = dhat::HeapStats::get();
+            let after = HeapStats::get();
             assert!(
                 matches!(answer, FactAnswer::Answered(_)),
                 "negative control fill must answer: {answer:?}"
@@ -574,7 +573,7 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
     let expected_cols = CatalogService.kinds(Relation::Entry).len();
-    let demand = all_columns(expected_cols);
+    let demand = contract::all_columns(expected_cols);
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("columns.jsonc"),
@@ -615,10 +614,10 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
 
 /// Asserts zero retained heap growth and linear total allocation scaling between small and large walks.
 fn assert_leak_free_and_linear(
-    before_small: &dhat::HeapStats,
-    after_small: &dhat::HeapStats,
-    before_large: &dhat::HeapStats,
-    after_large: &dhat::HeapStats,
+    before_small: &HeapStats,
+    after_small: &HeapStats,
+    before_large: &HeapStats,
+    after_large: &HeapStats,
 ) {
     let leaked_bytes_small = after_small
         .curr_bytes
@@ -678,18 +677,18 @@ const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 74;
 /// Enforces the uniform syntax-only parse-memory multiplier contract on a ~250 KB JSONC document.
 fn check_parse_memory_budget() -> Result<(), String> {
     let source = rich_document(1_650);
-    let linked = super::contract::provider(QuietKit)
+    let linked = contract::provider(QuietKit)
         .map_err(|err| format!("ryo_json::factory::new failed: {err}"))?;
     let report = {
-        let _peak_profiler = dhat::Profiler::builder().testing().build();
-        check_parse_memory_multiplier(
+        let _peak_profiler = Profiler::builder().testing().build();
+        ryo_language::check_parse_memory_multiplier(
             &linked,
             ParseMemorySample {
                 path: SourcePath::from("parse_memory.jsonc"),
                 source: ByteSlice::from(source.as_bytes()),
                 max_multiplier: ParseMemoryMultiplier::from(PARSE_MEMORY_MAX_MULTIPLIER),
             },
-            || HeapBytes::from(dhat::HeapStats::get().max_bytes),
+            || HeapBytes::from(HeapStats::get().max_bytes),
         )
     }
     .map_err(|err| format!("json parse-memory multiplier contract failed: {err}"))?;
@@ -707,9 +706,9 @@ const SCRATCH_SHRINK_MAX_RETAINED_BYTES: usize = 512 * 1024;
 fn check_scratch_shrink_and_naming() -> Result<(), String> {
     let large_source = rich_document(1_650);
     let tiny_source = b"{\"name\": \"ryo\", \"count\": 1, \"ok\": true}\n";
-    let linked = super::contract::provider(QuietKit)
+    let linked = contract::provider(QuietKit)
         .map_err(|err| format!("ryo_json::factory::new failed: {err}"))?;
-    check_naming_routing(
+    ryo_language::check_naming_routing(
         &linked,
         SourcePath::from("routing.json"),
         SourcePath::from("routing.unknown"),
@@ -717,8 +716,8 @@ fn check_scratch_shrink_and_naming() -> Result<(), String> {
     )
     .map_err(|err| format!("json naming routing contract failed: {err}"))?;
     let report = {
-        let _shrink_profiler = dhat::Profiler::builder().testing().build();
-        ryo_language::ParseMemoryService::new(&QuietKit).check_scratch_high_water_shrink(
+        let _shrink_profiler = Profiler::builder().testing().build();
+        ParseMemoryService::new(&QuietKit).check_scratch_high_water_shrink(
             &linked,
             ScratchShrinkSample {
                 path: SourcePath::from("shrink.json"),
@@ -726,7 +725,7 @@ fn check_scratch_shrink_and_naming() -> Result<(), String> {
                 tiny_source: ByteSlice::from(tiny_source.as_slice()),
                 max_retained_bytes: HeapBytes::from(SCRATCH_SHRINK_MAX_RETAINED_BYTES),
             },
-            || HeapBytes::from(dhat::HeapStats::get().curr_bytes),
+            || HeapBytes::from(HeapStats::get().curr_bytes),
         )
     }
     .map_err(|err| format!("json scratch high-water shrink contract failed: {err}"))?;
@@ -740,20 +739,20 @@ fn check_scratch_shrink_and_naming() -> Result<(), String> {
 /// Runs all DHAT paired parser comparison, column reuse, crossing, leak-freedom, and linear
 /// allocation scaling checks.
 pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
-    let profiler = dhat::Profiler::builder().testing().build();
+    let profiler = Profiler::builder().testing().build();
     let fixtures_dir = Path::new(manifest_dir).join("tests/fixtures/allocation");
     let samples = allocation_samples(&fixtures_dir)?;
 
     {
-        let linked = super::contract::provider(QuietKit)
+        let linked = contract::provider(QuietKit)
             .map_err(|err| format!("ryo_json::factory::new failed: {err}"))?;
         a_second_files_fill_allocates_no_column(&linked)?;
         a_fill_crosses_once_per_column_and_never_per_row(&linked)?;
     }
 
-    let before_lifecycle = dhat::HeapStats::get();
+    let before_lifecycle = HeapStats::get();
     {
-        let linked = super::contract::provider(QuietKit)
+        let linked = contract::provider(QuietKit)
             .map_err(|err| format!("ryo_json::factory::new failed: {err}"))?;
         let walk = linked.walk();
         let answered = non_tree_answered(&linked);
@@ -780,7 +779,7 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
             )?;
         }
 
-        let before_small = dhat::HeapStats::get();
+        let before_small = HeapStats::get();
         let small_rows = walk_and_fill(
             &mut *reader,
             &answered,
@@ -789,9 +788,9 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
             "small.jsonc",
             small_source.as_bytes(),
         )?;
-        let after_small = dhat::HeapStats::get();
+        let after_small = HeapStats::get();
 
-        let before_large = dhat::HeapStats::get();
+        let before_large = HeapStats::get();
         let large_rows = walk_and_fill(
             &mut *reader,
             &answered,
@@ -800,7 +799,7 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
             "large.jsonc",
             large_source.as_bytes(),
         )?;
-        let after_large = dhat::HeapStats::get();
+        let after_large = HeapStats::get();
 
         assert!(
             small_rows > 0 && large_rows > small_rows,
@@ -808,7 +807,7 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
         );
         assert_leak_free_and_linear(&before_small, &after_small, &before_large, &after_large);
     }
-    let after_lifecycle = dhat::HeapStats::get();
+    let after_lifecycle = HeapStats::get();
     assert!(
         after_lifecycle.total_blocks > before_lifecycle.total_blocks,
         "lifecycle walk must perform non-zero measured allocations"
@@ -822,7 +821,7 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
         "dropping provider + reader + buffers retained heap bytes"
     );
 
-    let linked = super::contract::provider(QuietKit)
+    let linked = contract::provider(QuietKit)
         .map_err(|err| format!("ryo_json::factory::new failed: {err}"))?;
     paired_allocation_comparison(&linked, &samples)?;
     drop(profiler);

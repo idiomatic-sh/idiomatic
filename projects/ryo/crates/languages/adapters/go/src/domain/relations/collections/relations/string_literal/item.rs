@@ -1,12 +1,10 @@
 //! The `string_literal` relation of the language: every string, interpreted or raw, with the text its escapes and its quotes stand
 //! for. An import path and a struct tag are strings; an import path is marked as an import specifier. One whose escapes make a byte
 //! that is no UTF-8 has the unknown value of a string that is no text.
-
 use crate::domain::file_view::interface::FileViewServicePort;
-
+use crate::domain::file_view::types::GoFile;
 use crate::domain::go_names::interface::GoNamesServicePort;
-use ryo_language::FillItem;
-use ryo_language::StringLiteral;
+use ryo_language::{FillItem, Instruments, StringLiteral};
 
 /// The reader the `parse` contract hands the `string_literal` relation to, which reads its rows from a file's tree.
 pub(super) struct StringLiteralItem<I, V, R> {
@@ -29,13 +27,13 @@ impl<I, V, R> StringLiteralItem<I, V, R> {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
     R: GoNamesServicePort + Send + Sync + 'static,
 > FillItem for StringLiteralItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
+    type File<'a> = GoFile<'a>;
     type Relation = StringLiteral;
     ryo_language::fills! {
         method StringLiteralItem, self, kit = &self.instruments;

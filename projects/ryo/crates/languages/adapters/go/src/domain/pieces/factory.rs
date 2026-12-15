@@ -1,6 +1,6 @@
 //! Bind the worker's pieces service.
-
 use super::interface::PiecesServicePort;
+use super::service::PiecesService;
 use crate::domain::grammar::interface::GrammarSpanServicePort;
 use ryo_language::Instruments;
 
@@ -9,5 +9,5 @@ pub(crate) fn new(
     instruments: impl Instruments,
     grammar: impl GrammarSpanServicePort + Clone + Send + Sync,
 ) -> impl PiecesServicePort + Clone + Send + Sync {
-    super::service::PiecesService::new(instruments, grammar)
+    PiecesService::new(instruments, grammar)
 }

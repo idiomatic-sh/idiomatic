@@ -2,14 +2,14 @@
 //! its value, decoded, and its spelling as its text. A line of
 //! a `require` block is counted among the block's requirements, and a `require` line of its own among the file's. A go source has no
 //! keys and writes no entry.
-
 use crate::domain::file_view::interface::FileViewServicePort;
-
+use crate::domain::file_view::types::GoFile;
 use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::module_lines::interface::ModuleLinesServicePort;
 use crate::domain::syntax::service::{node_cell, span_of, written};
-use ryo_language::FillItem;
-use ryo_language::{Entry, Flag, Integer, NameText, RelationsItem, Symbol, ValueKind};
+use ryo_language::{
+    Entry, FillItem, Flag, Instruments, Integer, NameText, RelationsItem, Symbol, ValueKind,
+};
 
 /// The reader the `parse` contract hands the `entry` relation to, which reads its rows from a file's tree.
 pub(super) struct EntryItem<L, I, V, R> {
@@ -36,13 +36,13 @@ impl<L, I, V, R> EntryItem<L, I, V, R> {
 
 impl<
     L: ModuleLinesServicePort,
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
     R: GoNamesServicePort + Send + Sync + 'static,
 > FillItem for EntryItem<L, I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
+    type File<'a> = GoFile<'a>;
     type Relation = Entry;
     ryo_language::fills! {
         method EntryItem, self, kit = &self.instruments;

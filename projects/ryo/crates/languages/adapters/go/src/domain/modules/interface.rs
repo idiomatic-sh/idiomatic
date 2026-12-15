@@ -1,11 +1,10 @@
 //! Contract for the `modules` domain concept.
-
 use super::types::{
     Diagnosed, Directory, FilePlacement, GoModules, Located, Manifest, ManifestPath,
     ManifestRefusal, Manifestness, Relative, Replacement, Replacing, Wired, Wiring,
     WorkspaceMembership,
 };
-use ryo_language::{FileId, FilePath};
+use ryo_language::{FileId, FilePath, Instruments};
 
 /// Operations over Go module/workspace manifests and `go.mod` trees.
 pub(crate) trait Modules {
@@ -18,11 +17,11 @@ pub(crate) trait Modules {
     /// Finds the `FileId` of `manifest` among `files`.
     fn file_of(&self, files: &[FilePath], manifest: &ManifestPath) -> Option<FileId>;
     /// Project-wide assembler bound at provider construction.
-    type Assembler<I: ryo_language::Instruments>: AssembleModules;
+    type Assembler<I: Instruments>: AssembleModules;
     /// Bind a kit to module assembly.
     fn assembler<I>(&self, instruments: I) -> Self::Assembler<I>
     where
-        I: ryo_language::Instruments;
+        I: Instruments;
     /// Collects diagnostics for refused manifests present in `files`.
     fn diagnoses_in(&self, files: &[FilePath], modules: &GoModules) -> Vec<Diagnosed>;
     /// Resolves package dependency wirings across modules.

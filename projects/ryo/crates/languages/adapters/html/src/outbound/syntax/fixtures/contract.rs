@@ -1,12 +1,16 @@
 //! What every `syntax` adapter must pass.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, kind_of};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
-use ryo_language::{Count, FileColumns, Instruments, Position, SourcePath, WalkError, WalkRequest};
+use ryo_language::{
+    ByteSlice, Count, Element, FieldRequest, FileColumns, FileId, FileSummary, FileTrees,
+    Instruments, Position, SourcePath, TreeRead, WalkError, WalkRequest,
+};
 
 /// What a row of the contract is given: html text.
 type Input = &'static str;
@@ -49,11 +53,10 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Whether `tree` is a well-formed tree: the first element is its own parent, and every other element has a valid parent.
 fn well_formed(tree: &FileColumns) -> bool {
-    let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements))
-        .unwrap_or(u32::MAX);
+    let count = u32::try_from(usize::from(FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
     count > 0
         && (0_u32..count).map(Position::from).all(|at| {
-            let parent = ryo_language::Element::from((tree, at)).parent;
+            let parent = Element::from((tree, at)).parent;
             if at == Position::from(0_u32) {
                 parent == at
             } else {
@@ -68,20 +71,20 @@ fn well_formed(tree: &FileColumns) -> bool {
 ///
 /// When the implementation breaks the contract.
 pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ()>) {
-    run(CASES, Word::Succeeds, |text| {
+    cases::run(CASES, Word::Succeeds, |text| {
         with_tree(adapter, QuietKit, text, |tree| {
             assert!(well_formed(tree));
             let root = Position::from(0_u32);
             let element = |at| {
-                let span = ryo_language::Element::from((tree, at)).span;
+                let span = Element::from((tree, at)).span;
                 (
-                    kind_of(ryo_language::Element::from((tree, at)).kind),
+                    syntax_types::kind_of(Element::from((tree, at)).kind),
                     u32::from(span.start),
                     u32::from(span.end),
                 )
             };
             let (root_kind, start, end) = element(root);
-            let mut tokens = ryo_language::Element::from((tree, root))
+            let mut tokens = Element::from((tree, root))
                 .children
                 .iter()
                 .copied()
@@ -92,19 +95,14 @@ pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ()>) {
             (root_kind, start, end, token)
         })
     });
-    let mut storage =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut storage = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     for (source, end) in [("café", 5_u32), ("", 0), ("a", 1)] {
-        let builder = ryo_language::TreeRead::writer(&mut storage, Count::from(64_usize));
+        let builder = TreeRead::writer(&mut storage, Count::from(64_usize));
         read(adapter, builder, &request("page.html", source.as_bytes())).expect("fixture parses");
-        let tree = ryo_language::TreeRead::finished(builder).as_ref();
+        let tree = TreeRead::finished(builder).as_ref();
         assert!(well_formed(tree));
         assert_eq!(
-            u32::from(
-                ryo_language::Element::from((tree, Position::from(0_u32)))
-                    .span
-                    .end
-            ),
+            u32::from(Element::from((tree, Position::from(0_u32))).span.end),
             end
         );
     }
@@ -115,16 +113,16 @@ pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ()>) {
 pub(crate) fn request<'a>(path: &'a str, source: &'a [u8]) -> WalkRequest<'a> {
     WalkRequest {
         path: SourcePath::from(path),
-        file: ryo_language::FileId::from(0_u32),
-        source: ryo_language::ByteSlice::from(source),
-        fields: ryo_language::FieldRequest::Wanted,
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(source),
+        fields: FieldRequest::Wanted,
     }
 }
 
 /// Bind the parser to this visit before reading the request.
 pub(crate) fn read<I, S>(
     adapter: &S,
-    writer: &mut impl ryo_language::TreeRead,
+    writer: &mut impl TreeRead,
     request: &WalkRequest<'_>,
 ) -> Result<(), WalkError>
 where
@@ -144,10 +142,10 @@ fn with_tree<T, I>(
 where
     I: Instruments,
 {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(kit));
-    let builder = ryo_language::TreeRead::writer(&mut tree, Count::from(64_usize));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(kit));
+    let builder = TreeRead::writer(&mut tree, Count::from(64_usize));
     read(adapter, builder, &request("a.html", text.as_bytes()))?;
-    Ok(look(ryo_language::TreeRead::finished(builder).as_ref()))
+    Ok(look(TreeRead::finished(builder).as_ref()))
 }
 
 /// Every element of the tree the adapter walks `source` into, in preorder: its kind and spanned source text.
@@ -167,20 +165,14 @@ where
         let mut found = Vec::new();
         let mut pending = vec![Position::from(0_u32)];
         while let Some(at) = pending.pop() {
-            let span = ryo_language::Element::from((tree, at)).span;
+            let span = Element::from((tree, at)).span;
             let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
             let end = usize::try_from(u32::from(span.end)).unwrap_or(0_usize);
             found.push((
-                kind_of(ryo_language::Element::from((tree, at)).kind),
+                syntax_types::kind_of(Element::from((tree, at)).kind),
                 source.get(start..end).unwrap_or_default().to_owned(),
             ));
-            pending.extend(
-                ryo_language::Element::from((tree, at))
-                    .children
-                    .iter()
-                    .rev()
-                    .copied(),
-            );
+            pending.extend(Element::from((tree, at)).children.iter().rev().copied());
         }
         found
     })

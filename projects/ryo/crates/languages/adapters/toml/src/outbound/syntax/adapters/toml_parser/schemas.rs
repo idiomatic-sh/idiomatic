@@ -1,11 +1,11 @@
 //! What the parser gives, which the adapter does not control, and its conversion into the language's kinds: the one declaration of
 //! how each of the library's events, strings and scalars is a kind of the language's trees.
-
 use super::types::{ParseReport, Piece, ReportMessage, TomlText};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::Count;
+use toml::Table;
 use toml::de::DeTable;
 use toml_parser::ParseError;
 use toml_parser::decoder::{Encoding, ScalarKind};
@@ -81,7 +81,7 @@ pub(super) fn scalar_kind(kind: ScalarKind) -> Kind {
 pub(super) fn reports(text: TomlText<'_>, refusals: &[ParseError]) -> Vec<ParseReport> {
     let (_, mut errors) = DeTable::parse_recoverable(text.0);
     if errors.is_empty()
-        && let Err(error) = toml::from_str::<toml::Table>(text.0)
+        && let Err(error) = toml::from_str::<Table>(text.0)
     {
         errors.push(error);
     }

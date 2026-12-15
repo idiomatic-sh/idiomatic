@@ -1,5 +1,4 @@
 //! Worker service implementing `WalkedValuesServicePort` over a walked JSON syntax tree.
-
 use super::interface::WalkedValuesServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
@@ -12,7 +11,8 @@ use crate::domain::syntax::constants::{
 use crate::domain::syntax::types::{Keyness, Kind, Valueness};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    Dictionary, Flag, FloatBits, FloatBuffer, Integer, MappingKind, Position, Symbol, ValueKind,
+    Decoded, Dictionary, FileSummary, Flag, FloatBits, FloatBuffer, Instruments, Integer,
+    MappingKind, PointName, Position, Symbol, ValueKind,
 };
 
 /// Interprets JSON values and builds container ordinals on demand.
@@ -26,7 +26,7 @@ pub(super) struct WalkedValuesService<I, V, D> {
     decoded: D,
 }
 
-impl<I: ryo_language::Instruments, V, D> WalkedValuesService<I, V, D> {
+impl<I: Instruments, V, D> WalkedValuesService<I, V, D> {
     /// Bind the collaborators selected by the provider.
     pub(super) const fn new(instruments: I, view: V, decoded: D) -> Self {
         Self {
@@ -39,9 +39,9 @@ impl<I: ryo_language::Instruments, V, D> WalkedValuesService<I, V, D> {
 
 impl<I, V, D> WalkedValuesServicePort<I> for WalkedValuesService<I, V, D>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
-    D: ryo_language::Decoded + Clone + Send + Sync + 'static,
+    D: Decoded + Clone + Send + Sync + 'static,
 {
     fn modelled<'a>(&self, file: &'a mut JsonFile<'_>) -> ModelledFile<'a> {
         let syntax = file.syntax;
@@ -242,7 +242,7 @@ where
 
 impl<I, V, D> WalkedValuesService<I, V, D>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
 {
     /// The first child of `at` of `wanted` kind.
@@ -261,14 +261,12 @@ where
 
     /// Populate container ordinals on first demand.
     fn places(&self, syntax: &JsonSyntax<'_>, model: &mut JsonModel) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FileViews.places)
-            )));
-        let count = usize::from(ryo_language::FileSummary::from(syntax.table).elements);
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FileViews.places)
+        )));
+        let count = usize::from(FileSummary::from(syntax.table).elements);
         model.places.clear();
         model.places.resize(count, Integer::from(0_i64));
         for id in 0..u32::try_from(count).unwrap_or(u32::MAX) {

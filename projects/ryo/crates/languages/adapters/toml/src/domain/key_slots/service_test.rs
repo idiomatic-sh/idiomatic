@@ -1,12 +1,12 @@
 //! Unit cases for `KeySlotsService`.
-
 use super::interface::{ClearSlots as _, KeySlotsServicePort};
-
-use super::types::KeyId;
-use super::types::{Child, ChildKey, KeyDigestKind, KeyProbe, KeySlot, KeyText, NamedKey};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::{Child, ChildKey, KeyDigestKind, KeyId, KeyProbe, KeySlot, KeyText, NamedKey};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 /// Scenarios exercising `KeySlotsService`.
 #[derive(Clone, Copy, Debug)]
@@ -50,7 +50,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `key_slots` scenario.
 fn subject(scenario: Input) -> Value {
-    let slots = super::factory::new(crate::fixtures::contract::QuietKit);
+    let slots = super::factory::new(QuietKit);
     match scenario {
         Scenario::ClearsSlots => {
             let mut map = HashMap::new();
@@ -97,7 +97,6 @@ fn subject(scenario: Input) -> Value {
 
 /// Compute the map key independently using the standard library.
 fn standard_hash(text: &str) -> KeyId {
-    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
     let mut hash = DefaultHasher::new();
     text.hash(&mut hash);
     KeyId(hash.finish())
@@ -139,6 +138,6 @@ fn check(service: &impl KeySlotsServicePort) {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(crate::fixtures::contract::QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

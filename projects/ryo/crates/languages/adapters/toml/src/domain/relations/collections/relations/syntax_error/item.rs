@@ -1,8 +1,8 @@
 //! The `syntax_error` relation of the language: every diagnostic of the parser, kept beside the recovered tree.
-
 use crate::domain::file_view::types::TomlFile;
-use ryo_language::SyntaxError;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{
+    DiagnosticRows, Dictionary, FillItem, Instruments, RelationsItem, Rows, SyntaxError,
+};
 
 /// The filler of the `syntax_error` relation, which reads its rows from a file's tree.
 pub(super) struct SyntaxErrorItem<I, D> {
@@ -22,7 +22,7 @@ impl<I, D> SyntaxErrorItem<I, D> {
     }
 }
 
-impl<I, D: ryo_language::DiagnosticRows> FillItem for SyntaxErrorItem<I, D>
+impl<I, D: DiagnosticRows> FillItem for SyntaxErrorItem<I, D>
 where
     I: Instruments,
 {

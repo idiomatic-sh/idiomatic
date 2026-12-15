@@ -1,19 +1,20 @@
 //! Reading the manifests of a small repository with the language's own project contract and its gomod adapter, for the tests of the
 //! items of a manifest relation: every row the item writes, each with every column shown, and the causes for which the item says the
 //! relation is read only in part.
-
 use crate::domain::links::types::Linked;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::contracts::{project, walk};
+use crate::fixtures::contracts;
+use ryo_language::declared::Manifest;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
-    AnalyzedSourceRow, ByteSlice, Bytes, FactSource as _, FieldRequest, FileId, FilePackageRow,
-    FilePath, Flag, GivenProjectInventory, ManifestDiagnosticRow, ManifestFile, ManifestInput,
-    ManifestItem, ManifestText, Missing, ObservedEntries, PackageDependencyRow, ProjectRequest,
-    ProjectSearchScope, Relation, ReportText, Repository, RootPath, Rows, SourceDependencyRow,
-    SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
-    WorkspaceMemberRow,
+    AnalyzedSourceRow, ByteSlice, Bytes, CatalogMembership, FactSource as _, FieldRequest, FileId,
+    FilePackageRow, FilePath, FileTrees, Fillers, Flag, GivenProjectInventory,
+    ManifestDiagnosticRow, ManifestFile, ManifestInput, ManifestItem, ManifestSink, ManifestText,
+    Missing, ObservedEntries, PackageDependencyRow, ParsedFile, ParsedVisitServicePort,
+    ProjectRequest, ProjectSearchScope, Recognition, Relation, RelationsItem, ReportText,
+    Repository, RootPath, Rows, SourceDependencyRow, SourcePath, Symbol, SymbolTable as _,
+    SymbolTableService, SymbolText, Symbols, TreeRead, WalkRequest, WorkspaceMemberRow,
 };
 
 /// What an item wrote for a repository.
@@ -188,10 +189,8 @@ struct NoteCapture<'a, W> {
     notes: Bytes,
 }
 
-impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for NoteCapture<'_, W>
-{
-    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+impl<W: Fillers<Instruments = QuietKit>> ParsedVisitServicePort<W> for NoteCapture<'_, W> {
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
@@ -203,7 +202,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
 /// The notes the language's own walk leaves of the file at `path` whose text is `text`; none for a file it does not read.
 #[must_use = "returns the per-file notes bytes captured from walking the file"]
 pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
-    notes_with(&walk(), path, text)
+    notes_with(&contracts::walk(), path, text)
 }
 
 /// Capture the same project note using a caller-selected worker.
@@ -211,18 +210,17 @@ pub(crate) fn notes_with<W>(walker: &W, path: &str, text: &str) -> Bytes
 where
     W: WalkProviderServicePort<Instruments = QuietKit>,
 {
-    if walker.recognizes(SourcePath::from(path)) != ryo_language::Recognition::Reads {
+    if walker.recognizes(SourcePath::from(path)) != Recognition::Reads {
         return Bytes::default();
     }
     let mut scratch = W::Scratch::default();
-    let mut file_tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let tree = ryo_language::TreeRead::writer(&mut file_tree, W::KIND_COUNT);
+    let mut file_tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let tree = TreeRead::writer(&mut file_tree, W::KIND_COUNT);
     let mut capture = NoteCapture {
         worker: walker,
         notes: Bytes::default(),
     };
-    let request = ryo_language::WalkRequest {
+    let request = WalkRequest {
         path: SourcePath::from(path),
         file: FileId::from(0_u32),
         source: ByteSlice::from(text.as_bytes()),
@@ -237,9 +235,7 @@ where
 }
 
 /// Sink for the row type declared by this fixture’s manifest item.
-type ItemSink<Item> = Sink<
-    <<Item as ryo_language::declared::Manifest>::Relation as ryo_language::RelationsItem>::Row,
->;
+type ItemSink<Item> = Sink<<<Item as Manifest>::Relation as RelationsItem>::Row>;
 
 /// What the item writes for the repository whose files are `files`, each with its path and its text, shown with every column: the
 /// run asks for the links between the files, and the language's own walk notes each.
@@ -250,9 +246,9 @@ type ItemSink<Item> = Sink<
 #[must_use = "returns the formatted rows and partial causes written by the manifest item"]
 pub(crate) fn reading<Item>(files: &'static [(&'static str, &'static str)]) -> Reading
 where
-    <Item::Relation as ryo_language::RelationsItem>::Row: Show,
+    <Item::Relation as RelationsItem>::Row: Show,
     Item: ManifestItem<QuietKit, ItemSink<Item>, Derived = Linked>,
-    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
+    CatalogMembership: From<[Item::Relation; 0]>,
 {
     let wanted = [Relation::SourceDependency, Relation::AnalyzedSource];
     read_requested::<Item>(files, &wanted)
@@ -264,9 +260,9 @@ pub(crate) fn read_requested<Item>(
     wanted: &[Relation],
 ) -> Reading
 where
-    <Item::Relation as ryo_language::RelationsItem>::Row: Show,
+    <Item::Relation as RelationsItem>::Row: Show,
     Item: ManifestItem<QuietKit, ItemSink<Item>, Derived = Linked>,
-    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
+    CatalogMembership: From<[Item::Relation; 0]>,
 {
     let mut sorted: Vec<(&str, &str)> = files.to_vec();
     sorted.sort_unstable();
@@ -302,7 +298,7 @@ where
         notes: &note_slices,
         wanted,
     };
-    let contract = project();
+    let contract = contracts::project();
     let resolved_result = contract.resolve(&request);
     assert!(
         resolved_result.is_ok(),
@@ -326,7 +322,7 @@ where
             derived: &resolved.derived,
         },
         &mut symbols,
-        ryo_language::ManifestSink::from(&mut sink),
+        ManifestSink::from(&mut sink),
     );
     let shown = Shown {
         symbols: &symbols,

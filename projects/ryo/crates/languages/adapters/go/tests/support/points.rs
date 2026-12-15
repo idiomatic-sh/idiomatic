@@ -1,10 +1,14 @@
 //! Verifies that the instrumented provider enters and leaves
 //! every Go point in strict LIFO pairs across
 //! Go source walks, `go.mod` walks, and declined walks.
-
+use super::contract;
+use super::tables_fake::{Collect, ColumnSink};
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, Instruments, LanguageNaming, MeasurementCount, NoteRequest,
-    OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
+    ByteSlice, Bytes, Catalog as _, CatalogService, CellWord, ColumnNumber, Demand, FactAnswer,
+    FieldRequest, FileId, FilePath, FillExtent, GivenProjectInventory, Instruments, LanguageNaming,
+    ManifestFile, ManifestText, MeasurementCount, NoteRequest, ObservedEntries, OutcomeName,
+    PointName, ProjectFileRows, ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath,
+    SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
 };
 use std::sync::{Arc, Mutex};
 
@@ -126,7 +130,6 @@ fn assert_all_points_paired(events: &[Event]) {
 
 /// Check ordinary and keyed requests against production writers.
 fn check_file_demands() -> Result<(), String> {
-    use ryo_language::Relation;
     let batches = [
         (
             Relation::Defines,
@@ -228,7 +231,7 @@ fn check_file_demands() -> Result<(), String> {
 /// One statement batch nested inside each whole assignment stream, even with only initializers.
 fn check_statements() -> Result<(), String> {
     let statements = [(
-        ryo_language::Relation::Assigns,
+        Relation::Assigns,
         "ryo_go::domain::assignments::service::StatementWriter.statement_rows",
         "ryo_go::domain::definitions::service::DefinitionsService.assigns_rows",
     )];
@@ -242,7 +245,6 @@ fn check_statements() -> Result<(), String> {
 
 /// All 67 pinned syntax elements must be projected on full and keyed reads.
 fn check_locations() -> Result<(), String> {
-    use ryo_language::Relation;
     let locations = [(
         Relation::SourceLocation,
         "ryo_go::domain::file_view::service::LocationWriter.source_location_rows",
@@ -257,7 +259,6 @@ fn check_locations() -> Result<(), String> {
 
 /// Only directives in the header count, even for a full-key fallback.
 fn check_directives() -> Result<(), String> {
-    use ryo_language::Relation;
     let directives = [(
         Relation::Directive,
         "ryo_go::domain::constraints::service::DirectiveWriter.directive_rows",
@@ -274,17 +275,11 @@ fn check_directives() -> Result<(), String> {
 /// Key requests fall back to the same complete streamed batches as ordinary fills.
 fn check_batches<const N: usize>(
     source: &[u8],
-    batches: [(ryo_language::Relation, &'static str, &'static str); N],
+    batches: [(Relation, &'static str, &'static str); N],
     counts: [usize; N],
 ) -> Result<(), String> {
-    use super::contract::all_columns;
-    use super::tables_fake::ColumnSink;
-    use ryo_language::{
-        Catalog as _, CatalogService, CellWord, ColumnNumber, Demand, FactAnswer, FillExtent,
-    };
-
     let log = PointLog::default();
-    let linked = super::contract::provider(log.clone()).map_err(|err| err.to_string())?;
+    let linked = contract::provider(log.clone()).map_err(|err| err.to_string())?;
     let request = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("definitions.go"),
@@ -301,7 +296,7 @@ fn check_batches<const N: usize>(
         .open()
         .visit(request, &mut Symbols::default(), &mut |file, _| {
             for ((relation, ..), count) in batches.into_iter().zip(counts) {
-                let demand = all_columns(CatalogService.kinds(relation).len());
+                let demand = contract::all_columns(CatalogService.kinds(relation).len());
                 let mut ordinary = ColumnSink::default();
                 let answer = file
                     .facts
@@ -346,8 +341,7 @@ fn check_batches<const N: usize>(
 }
 
 /// An observer that opts into fine-grained lookups sees them within both writer calls.
-fn assert_lookup_boundaries(events: &[Event], relation: ryo_language::Relation, writer: &str) {
-    use ryo_language::Relation;
+fn assert_lookup_boundaries(events: &[Event], relation: Relation, writer: &str) {
     let lookups = [
         (
             Relation::Scope,
@@ -428,7 +422,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_file_demands()?;
     check_shape_productions()?;
     let log = PointLog::default();
-    let linked = super::contract::provider(log.clone())
+    let linked = contract::provider(log.clone())
         .map_err(|err| format!("ryo_go::factory::new failed: {err}"))?;
 
     let mut reader = linked.walk().open();
@@ -489,13 +483,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
 }
 
 /// Package-only projections must skip source linking, including per-file note decoding.
-fn check_link_demand(
-    sources: &[(&str, &[u8]); 3],
-    notes: &[ryo_language::Bytes],
-) -> Result<(), String> {
-    use ryo_language::{
-        FilePath, ManifestFile, ManifestText, ProjectRequest, Relation, Repository, RootPath,
-    };
+fn check_link_demand(sources: &[(&str, &[u8]); 3], notes: &[Bytes]) -> Result<(), String> {
     const DEMAND: &str = "ryo_go::domain::manifests::service::ManifestsService.links_demand";
     const LINK: &str = "ryo_go::domain::links::service::LinkResolver.linked";
     let paths: Vec<_> = sources
@@ -510,15 +498,15 @@ fn check_link_demand(
                 .to_owned(),
         ),
     };
-    let slices: Vec<_> = notes.iter().map(ryo_language::Bytes::as_slice).collect();
-    let mut batch = ryo_language::ProjectFileRows::new();
+    let slices: Vec<_> = notes.iter().map(Bytes::as_slice).collect();
+    let mut batch = ProjectFileRows::new();
     for (relation, points) in [
         (Relation::FilePackage, &[DEMAND][..]),
         (Relation::SourceDependency, &[DEMAND, LINK][..]),
         (Relation::AnalyzedSource, &[DEMAND, LINK][..]),
     ] {
         let log = PointLog::default();
-        let linked = super::contract::provider(log.clone()).map_err(|err| err.to_string())?;
+        let linked = contract::provider(log.clone()).map_err(|err| err.to_string())?;
         let req = ProjectRequest {
             wanted: &[relation],
             manifests: std::slice::from_ref(&manifest),
@@ -526,11 +514,11 @@ fn check_link_demand(
             notes: &slices,
             root: &RootPath::from(String::new()),
             repository: Repository::Disk,
-            given_inventory: &ryo_language::GivenProjectInventory::default(),
-            search_scope: &ryo_language::ProjectSearchScope::default(),
-            observed_entries: &ryo_language::ObservedEntries::default(),
+            given_inventory: &GivenProjectInventory::default(),
+            search_scope: &ProjectSearchScope::default(),
+            observed_entries: &ObservedEntries::default(),
         };
-        let mut out = super::tables_fake::Collect::default();
+        let mut out = Collect::default();
         let resolved = linked
             .project()
             .project(&req, &mut Symbols::default(), &mut batch)
@@ -564,7 +552,7 @@ fn check_link_demand(
 /// Literal decoding is one nested stream, including for files with only numeric literals.
 fn check_literals() -> Result<(), String> {
     let literals = [(
-        ryo_language::Relation::StringLiteral,
+        Relation::StringLiteral,
         "ryo_go::domain::literals::service::StringDecoder.decode_strings",
         "ryo_go::domain::go_names::service::NameWriter.string_literal_rows",
     )];
@@ -585,7 +573,7 @@ fn check_shape_productions() -> Result<(), String> {
     const INTERFACE: &str = "ryo_go::domain::expressions::service::ExpressionsService.interface";
     const SWITCH: &str = "ryo_go::domain::statements::service::StatementsService.type_switch";
     let log = PointLog::default();
-    let linked = super::contract::provider(log.clone()).map_err(|err| err.to_string())?;
+    let linked = contract::provider(log.clone()).map_err(|err| err.to_string())?;
     let mut worker = linked.walk().open();
     let sources = [
         &b"package p\nvar x, /* second */ y int = 3, 4\n"[..],

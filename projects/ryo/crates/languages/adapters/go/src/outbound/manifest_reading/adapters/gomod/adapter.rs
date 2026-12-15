@@ -1,9 +1,6 @@
 //! The manifest reading port, implemented for the manifests of Go. `go.mod` and `go.work` are made of directives, a verb and its arguments on a
 //! line, or a verb and a block of lines between parentheses; a comment runs from `//` to the line end, and `// indirect` on a
 //! requirement says that the module's own code does not need it. A path is a word, or a string between double quotes or backquotes.
-
-use ryo_language::ManifestText;
-
 use super::constants::{
     ARROW, CLOSE, COMMENT, DELIMITERS, INDIRECT, MODULE, OPEN, QUOTES, REPLACE, REQUIRE, USE,
 };
@@ -17,6 +14,7 @@ use crate::domain::modules::types::{
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::manifest_reading::types::{DirectiveVerb, ManifestLine};
+use ryo_language::{Instruments, ManifestText, PointName};
 
 /// The `gomod` manifest reading adapter.
 #[derive(Debug)]
@@ -192,7 +190,7 @@ fn declare(
 
 impl<I, L> ManifestReadingOutboundPort for ManifestReadingGomodAdapter<I, L>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     L: LiteralTextServicePort + Send + Sync,
 {
     fn declared(
@@ -201,7 +199,7 @@ where
         text: &ManifestText,
     ) -> Result<Declared, ManifestReadingError> {
         self.instruments.measure(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(ManifestReadingGomodAdapter.declared)

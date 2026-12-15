@@ -1,5 +1,4 @@
 //! The `walked_values` service: file writers and value readers implementing `WalkedValuesServicePort` over a finished HTML `FileColumns`.
-
 use super::interface::WalkedValuesServicePort;
 use super::types::Gap;
 use crate::domain::file_view::interface::FileViewServicePort;
@@ -9,13 +8,14 @@ use crate::domain::syntax::constants::{
     ANCHOR, ARTICLE, ASIDE, BREAK, CODE, HEADINGS, HTML_NAMESPACE, ID, INLINE, NAME, NAV, SCRIPT,
     SECTION, STYLE, TEMPLATE, WORD_SPACE,
 };
-use crate::domain::syntax::service::url_valued;
 use crate::domain::syntax::types::{
     Anchor, Defined, Flow, Kind, Property, Readability, Reference, Rootness, Section, Wording,
-    kind_name,
 };
-use ryo_language::{DeclarationKind, DefinesRow, NameText, ProseRow, ReferenceRow, ScopeRow};
-use ryo_language::{Dictionary, FileColumns, PointName, Position};
+use crate::domain::syntax::{service as syntax, types as syntax_types};
+use ryo_language::{
+    DeclarationKind, DefinesRow, Dictionary, FileColumns, Instruments, NameText, PointName,
+    Position, ProseRow, ReferenceRow, ScopeRow,
+};
 
 /// Stream HTML relations through the worker's selected file view.
 #[derive(Clone, Debug)]
@@ -26,14 +26,14 @@ pub(super) struct WalkedValuesService<I, V> {
     view: V,
 }
 
-impl<I: ryo_language::Instruments, V> WalkedValuesService<I, V> {
+impl<I: Instruments, V> WalkedValuesService<I, V> {
     /// Bind both inputs for all files read by this worker.
     pub(super) const fn new(instruments: I, view: V) -> Self {
         Self { instruments, view }
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> WalkedValuesServicePort<I>
+impl<I: Instruments, V: FileViewServicePort<I>> WalkedValuesServicePort<I>
     for WalkedValuesService<I, V>
 {
     fn defines_rows<'a>(
@@ -69,7 +69,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> WalkedValuesServic
                 ),
                 Defined::Nothing => return None,
             };
-            let refinement = self.view.word(words, kind_name(elem_kind));
+            let refinement = self.view.word(words, syntax_types::kind_name(elem_kind));
             Some(DefinesRow {
                 id: self.view.node_cell(file_id, at),
                 kind: declared,
@@ -166,7 +166,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> WalkedValuesServic
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> WalkedValuesService<I, V> {
+impl<I: Instruments, V: FileViewServicePort<I>> WalkedValuesService<I, V> {
     /// Whether the element is the document root.
     fn is_root(&self, tree: &FileColumns, at: Position) -> Rootness {
         if self.view.parent(tree, at) == at {
@@ -210,7 +210,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> WalkedValuesServic
     /// Classify URL attributes.
     fn reference(&self, tree: &FileColumns, at: Position) -> Reference {
         let element = self.view.parent(tree, at);
-        url_valued(
+        syntax::url_valued(
             [
                 self.view.property(tree, element, Property::Namespace),
                 self.view.property(tree, element, Property::Name),

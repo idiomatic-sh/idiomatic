@@ -1,15 +1,15 @@
 //! The `modules` service's cases: which manifest a path is, how a relative directory is resolved, which module a file is in, which
 //! modules require which, and which a workspace holds.
-
-use ryo_language::FilePath;
-
 use super::interface::{AssembleModules as _, Modules as _};
 use super::service::ModulesService;
 use super::types::{
     Declared, Directory, GoModules, Indirectness, Manifest, ManifestPath, ManifestRefusal, Member,
     ModulePath, ModuleReplacementTarget, ModuleVersion, Reason, Relative, Replacement, Requirement,
 };
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{FileId, FilePath};
 
 /// What a row asks of the service.
 #[derive(Clone, Copy, Debug)]
@@ -125,7 +125,7 @@ fn files(paths: &[&str]) -> Vec<FilePath> {
 }
 
 fn assembly() -> String {
-    let assembler = ModulesService.assembler(crate::fixtures::contract::QuietKit);
+    let assembler = ModulesService.assembler(QuietKit);
     let refused = ["y/go.mod", "b/go.mod"]
         .into_iter()
         .map(|path| ManifestRefusal {
@@ -213,7 +213,7 @@ fn answer(question: Input) -> String {
                 .rows
                 .iter()
                 .map(|each| {
-                    let target = if each.target == ryo_language::FileId::NO_FILE {
+                    let target = if each.target == FileId::NO_FILE {
                         "-".to_owned()
                     } else {
                         u32::from(each.target).to_string()
@@ -293,5 +293,5 @@ fn subject(question: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

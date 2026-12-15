@@ -1,13 +1,11 @@
 //! The `mapping` relation of the language: every mapping of a `go.mod`, once: the file, which holds the `require` lines of its own,
 //! and each `require` block. A go source is no keyed document and writes no mapping.
-
 use crate::domain::extras::types::Extra;
-
+use crate::domain::file_view::types::GoFile;
 use crate::domain::module_lines::interface::ModuleLinesServicePort;
 use crate::domain::syntax::service::node_cell;
 use crate::domain::syntax::types::{Kind, kind_bits};
-use ryo_language::FillItem;
-use ryo_language::{Integer, Mapping, RelationsItem};
+use ryo_language::{FillItem, Instruments, Integer, Mapping, RelationsItem};
 
 /// The reader the `parse` contract hands the `mapping` relation to, which reads its rows from a file's tree.
 pub(super) struct MappingItem<L, I> {
@@ -23,9 +21,9 @@ impl<L, I> MappingItem<L, I> {
     }
 }
 
-impl<L: ModuleLinesServicePort, I: ryo_language::Instruments> FillItem for MappingItem<L, I> {
+impl<L: ModuleLinesServicePort, I: Instruments> FillItem for MappingItem<L, I> {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
+    type File<'a> = GoFile<'a>;
     type Relation = Mapping;
     ryo_language::fills! {
         method MappingItem, self, kit = &self.instruments;

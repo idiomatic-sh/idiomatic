@@ -1,18 +1,19 @@
 //! Implementation of `Links`: cross-file Go package import resolution in module mode.
-
 use super::constants::{GO, ROOT, SEPARATOR, TEST, UNREAD_CAUSE, UNRESOLVED_CAUSE};
 use super::interface::{Links, ResolveLinks};
-use super::types::LinkResolver;
 use super::types::{
-    Doubt, GoFileIndex, ImportOutcome, Layout, Linked, Owner, PackageImportLink, Rest, Root,
-    UnlinkedFile,
+    Doubt, GoFileIndex, ImportOutcome, Layout, LinkResolver, Linked, Owner, PackageImportLink,
+    Rest, Root, UnlinkedFile,
 };
 use crate::domain::fact_notes::types::{ImportPath, Note};
 use crate::domain::modules::constants::MODULE_FILE;
 use crate::domain::modules::interface::Modules as _;
 use crate::domain::modules::service::ModulesService;
 use crate::domain::modules::types::{Cause, Directory, GoModules, Located, Manifest};
-use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
+use ryo_language::{
+    ByteSlice, ByteSpan, FileId, FilePath, Instruments, ManifestInput, NameText, PointName, Symbol,
+    SymbolTable as _, SymbolTableService, Symbols,
+};
 
 /// Stateless service implementing `Links`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -50,24 +51,15 @@ fn joined(root: Directory<'_>, rest: Rest<'_>) -> Located {
 }
 
 impl Links for LinksService {
-    fn named_symbol(
-        &self,
-        symbols: &mut ryo_language::Symbols,
-        text: ryo_language::NameText<'_>,
-    ) -> ryo_language::Symbol {
-        use ryo_language::SymbolTable as _;
-        ryo_language::SymbolTableService.intern_derived(
-            symbols,
-            ryo_language::ByteSlice::from(&[][..]),
-            text,
-        )
+    fn named_symbol(&self, symbols: &mut Symbols, text: NameText<'_>) -> Symbol {
+        SymbolTableService.intern_derived(symbols, ByteSlice::from(&[][..]), text)
     }
 
-    type Resolver<I: ryo_language::Instruments> = LinkResolver<I>;
+    type Resolver<I: Instruments> = LinkResolver<I>;
 
     fn resolver<I>(&self, instruments: I) -> Self::Resolver<I>
     where
-        I: ryo_language::Instruments,
+        I: Instruments,
     {
         LinkResolver { instruments }
     }
@@ -174,15 +166,13 @@ impl Links for LinksService {
     }
 }
 
-impl<I: ryo_language::Instruments> ResolveLinks for LinkResolver<I> {
+impl<I: Instruments> ResolveLinks for LinkResolver<I> {
     fn linked(&self, files: &[FilePath], notes: &[Option<Note>], modules: GoModules) -> Linked {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LinkResolver.linked)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LinkResolver.linked)
+        )));
         let mut found = Linked::default();
         {
             let layout = LinksService.layout_of(files, &modules);

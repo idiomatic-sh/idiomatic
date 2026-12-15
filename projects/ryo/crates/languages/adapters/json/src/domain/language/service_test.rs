@@ -1,6 +1,6 @@
 //! The `language` service's cases.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::syntax::types::Dialect;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::LanguageServicePort;
@@ -127,5 +127,5 @@ fn check(service: &impl LanguageServicePort) {
 #[test]
 fn succeeds() {
     check(&super::factory::new(QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

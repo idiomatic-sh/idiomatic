@@ -1,8 +1,8 @@
 //! The types of the `pieces` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-
 use crate::domain::grammar::types::{ByteIndex, Index};
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use std::ops::Range;
 
 /// Where a piece was found among the nodes, so that of two nodes over the same bytes the one found first holds the other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -27,7 +27,7 @@ pub(crate) struct Lexeme {
     /// What it is.
     pub kind: Token,
     /// Exactly the bytes written, including delimiters and escapes.
-    pub span: std::ops::Range<ByteIndex>,
+    pub span: Range<ByteIndex>,
 }
 
 /// What the reading of one file finds: the nodes and the tokens, and the pointer types of the

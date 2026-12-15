@@ -1,15 +1,13 @@
 //! The `labels` service: finds the anchors in raw HTML, without allocating. An anchor is the value
 //! of an `id` attribute of any tag, or of the `name` attribute of an `a`. They are found one at a time, so that a reader of a file
 //! allocates nothing for them.
-
 use super::constants::{
     ANCHOR_TAG, EQUALS, ID, NAME, NAME_END, NO_VALUE, NOT_AN_OPENING_TAG, QUOTES, SLASH, TAG_CLOSE,
     TAG_OPEN,
 };
 use super::interface::LabelsServicePort;
 use super::types::{AnchorText, Attribute, AttributeName, AttributeValue, HtmlSpan, HtmlText, Tag};
-
-use ryo_language::{PointName, Position};
+use ryo_language::{Instruments, PointName, Position};
 
 /// Labels operations for the current worker.
 #[derive(Clone, Debug)]
@@ -18,7 +16,7 @@ pub(super) struct LabelsService<I> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> LabelsService<I> {
+impl<I: Instruments> LabelsService<I> {
     /// Retain the selected inputs across files.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
@@ -118,7 +116,7 @@ fn anchors_in(html: HtmlText<'_>) -> impl Iterator<Item = AnchorText<'_>> {
         })
 }
 
-impl<I: ryo_language::Instruments> LabelsServicePort for LabelsService<I> {
+impl<I: Instruments> LabelsServicePort for LabelsService<I> {
     fn visit_anchors<'a, Output>(
         &self,
         spans: impl Iterator<Item = HtmlSpan<'a>>,

@@ -1,12 +1,11 @@
 //! Contract for settling sections and querying owners, scopes, and definitions over a walked file.
-
 use crate::domain::file_view::types::{MarkdownFile, MarkdownSyntax, SectionedFile};
 use crate::domain::labels::types::Defined;
 use crate::domain::model::types::{Holding, Sections};
-use ryo_language::Position;
+use ryo_language::{Instruments, Position};
 
 /// Operations computing section nesting and semantic ownership over a walked Markdown file.
-pub(crate) trait WalkedModelServicePort<I: ryo_language::Instruments>:
+pub(crate) trait WalkedModelServicePort<I: Instruments>:
     Clone + Send + Sync + 'static
 {
     /// Settles sections on first call and splits `file` into sections, syntax view, and row buffers.

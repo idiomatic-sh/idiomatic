@@ -1,14 +1,14 @@
 //! The `project` use case's cases: it names no manifest, preserves observed entries, refuses none,
 //! and answers `NoManifests` for every manifest relation.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
     AbsenceCause, Coverage, EntryObservation, FilePath, GivenProjectInventory, LinkedProject,
-    ObservedEntries, ObservedEntryState, PrimaryFileRole, ProjectEngine as _, ProjectError,
-    ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath, SourcePath,
+    ObservedEntries, ObservedEntryState, PrimaryFileRole, ProjectDependencies, ProjectEngine as _,
+    ProjectError, ProjectInputsServicePort as _, ProjectRequest, ProjectSearchScope, Relation,
+    Repository, RootPath, SourcePath,
 };
 
 /// Case input type.
@@ -30,7 +30,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 fn subject((): Input) -> Result<Value, Failure> {
     let language = super::factory::new(
         QuietKit,
-        ryo_language::ProjectDependencies {
+        ProjectDependencies {
             files: ryo_language::factory::new(QuietKit).files(),
             context: ryo_language::factory::new(QuietKit).context(),
         },
@@ -100,5 +100,5 @@ fn subject((): Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

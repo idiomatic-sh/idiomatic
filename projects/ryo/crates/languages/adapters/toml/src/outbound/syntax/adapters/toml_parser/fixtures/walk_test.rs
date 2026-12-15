@@ -1,12 +1,12 @@
 //! The walk's cases: the library's tree of a file, written out by hand, and the adapter's tree held to it, as it is and with a piece
 //! moved out of the node it belongs in.
-
-use super::walked;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::types::{kind_name, kind_of};
-use crate::fixtures::contract::{Leafness, Walked};
-use crate::outbound::syntax::fixtures::contract::tree_of;
-use ryo_language::{FileColumns, Position};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
+use crate::fixtures::contract::{Leafness, QuietKit, Walked};
+use crate::outbound::syntax::fixtures::contract;
+use ryo_language::{CellsService, Element, FileColumns, Position};
 use std::borrow::Cow;
 
 /// What is read of a file.
@@ -73,19 +73,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// The piece at `at` of the adapter's file tree, with everything under it.
 fn tree_piece(tree: &FileColumns, at: Position) -> Walked {
-    let span = ryo_language::Element::from((tree, at)).span;
-    let kind = ryo_language::Element::from((tree, at)).kind;
-    let leaf = match kind_of(kind) {
-        crate::domain::syntax::types::Kind::Node(_) => Leafness::Node,
-        crate::domain::syntax::types::Kind::Token(_)
-        | crate::domain::syntax::types::Kind::Extra(_) => Leafness::Token,
+    let span = Element::from((tree, at)).span;
+    let kind = Element::from((tree, at)).kind;
+    let leaf = match syntax_types::kind_of(kind) {
+        Kind::Node(_) => Leafness::Node,
+        Kind::Token(_) | Kind::Extra(_) => Leafness::Token,
     };
     Walked {
         kind,
         leaf,
         start: span.start,
         end: span.end,
-        children: ryo_language::Element::from((tree, at))
+        children: Element::from((tree, at))
             .children
             .iter()
             .copied()
@@ -96,15 +95,13 @@ fn tree_piece(tree: &FileColumns, at: Position) -> Walked {
 
 /// The adapter's tree of `text`.
 fn adapter_tree(text: &str) -> Walked {
-    let tree = tree_of(
+    let tree = contract::tree_of(
         &crate::fixtures::contracts::build_syntax(
-            crate::fixtures::contract::QuietKit,
+            QuietKit,
             crate::domain::file_view::factory::new(
-                crate::fixtures::contract::QuietKit,
-                ryo_language::testing::dictionaries::factory::new(
-                    crate::fixtures::contract::QuietKit,
-                ),
-                ryo_language::CellsService,
+                QuietKit,
+                ryo_language::testing::dictionaries::factory::new(QuietKit),
+                CellsService,
             ),
         ),
         text.as_bytes(),
@@ -135,7 +132,7 @@ fn hoist(node: &mut Walked) -> bool {
 
 /// The tree written out: each piece as its kind and bytes, the pieces under a node in brackets.
 fn shown(piece: &Walked) -> String {
-    let name = <&str>::from(kind_name(kind_of(piece.kind)));
+    let name = <&str>::from(syntax_types::kind_name(syntax_types::kind_of(piece.kind)));
     let mut text = format!(
         "{name} {}..{}",
         u32::from(piece.start),
@@ -152,7 +149,7 @@ fn shown(piece: &Walked) -> String {
 
 /// Runs one walk shape comparison case.
 fn subject((text, reading): Input) -> Result<Value, Failure> {
-    let library = walked(text);
+    let library = super::walked(text);
     let ours = match reading {
         Reading::Walk => return Ok(Cow::Owned(shown(&library))),
         Reading::Adapter => adapter_tree(text),
@@ -174,5 +171,5 @@ fn subject((text, reading): Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

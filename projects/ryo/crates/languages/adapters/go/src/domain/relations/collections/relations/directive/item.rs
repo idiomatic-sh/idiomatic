@@ -1,11 +1,9 @@
 //! The `directive` relation of the language: every build constraint line of a file's header, `//go:build` and `// +build`, by its kind
 //! and its expression, as `go/build` reads them.
-
 use crate::domain::constraints::interface::ConstraintsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
-
-use ryo_language::Directive;
-use ryo_language::FillItem;
+use crate::domain::file_view::types::GoFile;
+use ryo_language::{Directive, FillItem, Instruments};
 
 /// The reader the `parse` contract hands the `directive` relation to, which reads its rows from a file's tree.
 pub(super) struct DirectiveItem<I, V, C> {
@@ -28,13 +26,13 @@ impl<I, V, C> DirectiveItem<I, V, C> {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
     C: ConstraintsServicePort + Send + Sync + 'static,
 > FillItem for DirectiveItem<I, V, C>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
+    type File<'a> = GoFile<'a>;
     type Relation = Directive;
     ryo_language::fills! {
         method DirectiveItem, self, kit = &self.instruments;

@@ -1,11 +1,12 @@
 //! Implementation of `ScopesServicePort`.
-
+use super::interface::ScopesServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
-use crate::domain::syntax::service::{node_cell, span_of};
-use crate::domain::syntax::types::{Kind, kind_bits};
+use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::{service as syntax, types as syntax_types};
+use ryo_language::{Instruments, PointName, ScopeRow};
 
 /// Project rows using the worker's chosen reader.
 pub(super) struct ScopesService<I, R> {
@@ -14,7 +15,7 @@ pub(super) struct ScopesService<I, R> {
     /// Syntax lookup.
     reader: R,
 }
-impl<I: ryo_language::Instruments, R: ScopeLookupServicePort> ScopesService<I, R> {
+impl<I: Instruments, R: ScopeLookupServicePort> ScopesService<I, R> {
     /// Bind once per worker.
     pub(super) const fn new(instruments: I, reader: R) -> Self {
         Self {
@@ -23,14 +24,9 @@ impl<I: ryo_language::Instruments, R: ScopeLookupServicePort> ScopesService<I, R
         }
     }
 }
-impl<I: ryo_language::Instruments, R: ScopeLookupServicePort> super::interface::ScopesServicePort
-    for ScopesService<I, R>
-{
-    fn scope_rows<'a>(
-        &'a self,
-        tree: &'a WalkedTree<'_>,
-    ) -> impl Iterator<Item = ryo_language::ScopeRow> + 'a {
-        let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
+impl<I: Instruments, R: ScopeLookupServicePort> ScopesServicePort for ScopesService<I, R> {
+    fn scope_rows<'a>(&'a self, tree: &'a WalkedTree<'_>) -> impl Iterator<Item = ScopeRow> + 'a {
+        let measurement = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(ScopeWriter.scope_rows)
@@ -42,14 +38,14 @@ impl<I: ryo_language::Instruments, R: ScopeLookupServicePort> super::interface::
             Kind::Node(Node::FuncLit),
         ]
         .into_iter()
-        .flat_map(move |wanted| &tree.table[kind_bits(wanted)])
+        .flat_map(move |wanted| &tree.table[syntax_types::kind_bits(wanted)])
         .map(move |&at| {
             let _span = &measurement;
-            ryo_language::ScopeRow {
+            ScopeRow {
                 parent: self.reader.scope_owner(tree, at),
-                child: node_cell(tree, at),
+                child: syntax::node_cell(tree, at),
                 file: tree.file,
-                span: span_of(tree, at),
+                span: syntax::span_of(tree, at),
             }
         })
     }

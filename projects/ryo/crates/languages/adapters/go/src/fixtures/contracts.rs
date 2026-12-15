@@ -1,32 +1,39 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
-
+use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::links::types::Linked;
+use crate::domain::string_token::interface::StringTokenServicePort;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::ProjectInputsServicePort as _;
-
+use crate::types::GoStringReaders;
 use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::walk::interface::{LanguageServicePort, WalkProviderServicePort};
+use ryo_language::{
+    CellsService, DiagnosticRowsService, FileTrees, FixedNamesError, Instruments,
+    LanguageConnection, NoPerFileProject, OrdinaryRegistration, ProjectDependencies,
+    ProjectInputsServicePort as _, Recognition, SourcePath, SourceTextService, SymbolTableService,
+    TermsService, TextRoles, WalkFactoryServicePort, WalkParts, WalkSelection,
+};
 
 /// Use the production factory with quiet instruments for policy and reader checks.
-pub(crate) fn linked() -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError> {
+pub(crate) fn linked() -> Result<LanguageConnection, FixedNamesError> {
     let kit = QuietKit;
-    let dependencies = || ryo_language::ProjectDependencies {
+    let dependencies = || ProjectDependencies {
         files: ryo_language::factory::new(kit).files(),
         context: ryo_language::factory::new(kit).context(),
     };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
     let trees = ryo_language::testing::trees::factory::new(QuietKit);
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+    let lookup = FileTrees::lookup(&trees).clone();
+    let selected = ryo_language::factory::new(WalkSelection {
         instruments: QuietKit,
         project: dependencies,
-        worker: move |observer: QuietKit| ryo_language::TextRoles {
+        worker: move |observer: QuietKit| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
-            source: ryo_language::SourceTextService::owned(observer),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
-            relations: ryo_language::TermsService,
+            cells: CellsService,
+            source: SourceTextService::owned(observer),
+            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
+            relations: TermsService,
         },
     })
     .registration();
@@ -34,34 +41,30 @@ pub(crate) fn linked() -> Result<ryo_language::LanguageConnection, ryo_language:
         kit,
         selected,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, trees),
+        &mut OrdinaryRegistration(SymbolTableService, trees),
     )
 }
 
 /// The `walk` use case over the language's real syntax and notes adapters.
 #[must_use = "builds the concrete Go walk for crate unit tests"]
-pub(crate) fn walk()
--> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit> {
+pub(crate) fn walk() -> impl WalkProviderServicePort<Instruments = QuietKit> {
     walk_with(QuietKit)
 }
 
 /// Bind the worker recorder to the production Go walk.
-pub(crate) fn walk_with<I>(
-    worker: I,
-) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
+pub(crate) fn walk_with<I>(worker: I) -> impl WalkProviderServicePort<Instruments = I>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     self::worker(worker.clone(), worker)
 }
 
 /// The `project` use case over the language's real outbound adapters.
 #[must_use = "builds the concrete Go project reader for crate unit tests"]
-pub(crate) fn project()
--> impl ProjectUseCase<Derived = Linked, PerFile = ryo_language::NoPerFileProject> {
+pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject> {
     crate::factory::build_project(
         QuietKit,
-        ryo_language::ProjectDependencies {
+        ProjectDependencies {
             files: ryo_language::factory::new(QuietKit).files(),
             context: ryo_language::factory::new(QuietKit).context(),
         },
@@ -71,19 +74,18 @@ pub(crate) fn project()
 /// A caller that selects a single file outside the native extension set.
 struct SelectedFile;
 
-impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
-    fn recognizes(&self, path: ryo_language::SourcePath<'_>) -> ryo_language::Recognition {
+impl LanguageServicePort for SelectedFile {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         if path.as_ref() == "selected.probe" {
-            ryo_language::Recognition::Reads
+            Recognition::Reads
         } else {
-            ryo_language::Recognition::Declines
+            Recognition::Declines
         }
     }
 }
 
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
-pub(crate) fn selected_walk()
--> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit> {
+pub(crate) fn selected_walk() -> impl WalkProviderServicePort<Instruments = QuietKit> {
     selected(
         |_| SelectedFile,
         crate::domain::string_token::factory::new,
@@ -92,12 +94,11 @@ pub(crate) fn selected_walk()
 }
 
 /// Bind the production name reader for isolated domain contracts.
-pub(crate) fn names()
--> impl crate::domain::go_names::interface::GoNamesServicePort + Clone + Send + Sync + 'static {
+pub(crate) fn names() -> impl GoNamesServicePort + Clone + Send + Sync + 'static {
     crate::domain::go_names::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ryo_language::TermsService,
+        TermsService,
         crate::domain::string_token::factory::new(QuietKit),
         crate::domain::literals::factory::new(QuietKit),
         crate::domain::scope_lookup::factory::new(QuietKit),
@@ -105,59 +106,50 @@ pub(crate) fn names()
 }
 
 /// Select a real worker with a separate kit for tree storage.
-pub(crate) fn worker<I>(
-    kit: I,
-    storage: I,
-) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
+pub(crate) fn worker<I>(kit: I, storage: I) -> impl WalkProviderServicePort<Instruments = I>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     let words = ryo_language::testing::dictionaries::factory::new(kit.clone());
-    let lookup =
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(storage))
-            .clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+    let lookup = FileTrees::lookup(&ryo_language::testing::trees::factory::new(storage)).clone();
+    let selected = ryo_language::factory::new(WalkSelection {
         instruments: kit.clone(),
         project: (),
-        worker: move |observer: I| ryo_language::TextRoles {
+        worker: move |observer: I| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
-            source: ryo_language::SourceTextService::owned(observer.clone()),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
-            relations: ryo_language::TermsService,
+            cells: CellsService,
+            source: SourceTextService::owned(observer.clone()),
+            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
+            relations: TermsService,
         },
     })
     .registration();
-    ryo_language::WalkFactoryServicePort::worker(&crate::factory::build_walk(kit, selected))
+    WalkFactoryServicePort::worker(&crate::factory::build_walk(kit, selected))
 }
 
 /// Run the real Go binding with a substituted classifier, token decoder, or projection clock.
 pub(crate) fn selected<L, T>(
     language: impl FnOnce(QuietKit) -> L,
     tokens: impl FnOnce(QuietKit) -> T,
-    projection: impl ryo_language::Instruments,
-) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit>
+    projection: impl Instruments,
+) -> impl WalkProviderServicePort<Instruments = QuietKit>
 where
-    L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    T: crate::domain::string_token::interface::StringTokenServicePort
-        + Clone
-        + Send
-        + Sync
-        + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    T: StringTokenServicePort + Clone + Send + Sync + 'static,
 {
     let trees = ryo_language::testing::trees::factory::new(QuietKit);
     let words = ryo_language::testing::dictionaries::factory::new(QuietKit);
     crate::inbound::use_cases::walk::factory::new(
         QuietKit,
-        ryo_language::WalkParts {
-            roles: ryo_language::TextRoles {
+        WalkParts {
+            roles: TextRoles {
                 dictionaries: words.clone(),
-                lookup: ryo_language::FileTrees::lookup(&trees).clone(),
-                cells: ryo_language::CellsService,
-                source: ryo_language::SourceTextService::owned(QuietKit),
-                diagnostics: ryo_language::DiagnosticRowsService::new(QuietKit, words),
-                relations: ryo_language::TermsService,
+                lookup: FileTrees::lookup(&trees).clone(),
+                cells: CellsService,
+                source: SourceTextService::owned(QuietKit),
+                diagnostics: DiagnosticRowsService::new(QuietKit, words),
+                relations: TermsService,
             },
             constructors: (
                 crate::outbound::syntax::adapters::tree_sitter_go::factory::new,
@@ -184,7 +176,7 @@ where
                 crate::domain::fact_notes::factory::new,
                 move |(kit, _),
                       dictionary,
-                      selected_tokens: crate::types::GoStringReaders<'_, T, _>,
+                      selected_tokens: GoStringReaders<'_, T, _>,
                       terms,
                       views,
                       traversal,

@@ -1,4 +1,5 @@
 //! The types of the `labels` concept: plain data, public fields and derives, with no constructor and no inherent impl.
+use ryo_language::Position;
 
 /// Raw HTML, or the part of it still to be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,7 +56,7 @@ pub(crate) enum Defined<'a> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HtmlSpan<'a> {
     /// Originating syntax position.
-    pub id: ryo_language::Position,
+    pub id: Position,
     /// Tag text as written.
     pub html: HtmlText<'a>,
 }

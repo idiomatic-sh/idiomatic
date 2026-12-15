@@ -1,14 +1,17 @@
 //! The `gomod` adapter runs the port's contract, and its own cases: what a `go.mod` and a `go.work` declare, and the manifests it
 //! refuses.
-
-use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Selection, Word};
+use crate::domain::literals::interface::LiteralTextServicePort;
+use crate::domain::literals::types::{Unquoted, Written};
 use crate::domain::modules::types::{Declared, Indirectness, Manifestness};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use crate::outbound::manifest_reading::fixtures::contract::check;
+
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::ManifestLine;
 use ryo_language::ManifestText;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The kind of manifest and its text.
 type Input = (Manifestness, &'static str);
@@ -174,44 +177,39 @@ fn subject((kind, text): Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(
+    crate::outbound::manifest_reading::fixtures::contract::check(&super::factory::new(
         crate::domain::literals::factory::new(QuietKit),
         QuietKit,
     ));
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
     let wiring = [Case {
         name: CaseName("selected_decoder_receives_only_quoted_paths"),
         word: Word::Succeeds,
-        input: || std::sync::atomic::AtomicUsize::new(0),
+        input: || AtomicUsize::new(0),
         expect: Expect::Value(1),
     }];
-    run(&wiring, Word::Succeeds, |input| {
+    cases::run(&wiring, Word::Succeeds, |input| {
         Ok::<_, ()>(selected_decoder_receives_only_quoted_paths(&input))
     });
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }
 
 /// Record every quoted token the reader dispatches to its decoder.
-struct RecordingLiterals<'a>(&'a std::sync::atomic::AtomicUsize);
+struct RecordingLiterals<'a>(&'a AtomicUsize);
 
-impl crate::domain::literals::interface::LiteralTextServicePort for RecordingLiterals<'_> {
-    fn unquoted<'a>(
-        &self,
-        literal: crate::domain::literals::types::Written<'a>,
-    ) -> Option<crate::domain::literals::types::Unquoted<'a>> {
+impl LiteralTextServicePort for RecordingLiterals<'_> {
+    fn unquoted<'a>(&self, literal: Written<'a>) -> Option<Unquoted<'a>> {
         assert_eq!(literal.0, r#""example.com/a\u0062""#);
-        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let _previous = self.0.fetch_add(1, Ordering::Relaxed);
         crate::domain::literals::factory::new(QuietKit).unquoted(literal)
     }
 }
 
-fn selected_decoder_receives_only_quoted_paths(calls: &std::sync::atomic::AtomicUsize) -> usize {
-    use std::sync::atomic::Ordering;
-
+fn selected_decoder_receives_only_quoted_paths(calls: &AtomicUsize) -> usize {
     let text = ManifestText::from(
         r#"module "example.com/a\u0062"
 require example.com/other v1.0.0

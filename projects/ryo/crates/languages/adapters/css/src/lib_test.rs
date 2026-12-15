@@ -1,14 +1,16 @@
 //! Crate-level smoke tests for `ryo_css::factory::new`, `CssPoint`, and fixtures.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::{OracleRows, QuietKit, Shape};
 use crate::types::CssPoint;
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
-    AbsenceCause, Catalog as _, CatalogService, Coverage, FixedNamesError, Instruments,
-    LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk, PointName, ProjectEngine,
-    WalkFactoryServicePort,
+    AbsenceCause, Catalog as _, CatalogService, CellsService, Coverage, DiagnosticRowsService,
+    Dictionaries, FileTrees, FixedNamesError, Instruments, LanguageBuild, LanguageName,
+    LanguageRegistration, NumberedWalk, PointName, ProjectDependencies, ProjectEngine,
+    ProjectInputsServicePort as _, RegistrationServicePort, SourceTextService, SymbolTableService,
+    TargetRoles, TargetsService, Terms, TermsService, TextRoles, WalkFactoryServicePort,
+    WalkSelection,
 };
 
 /// Test registrar verifying that `factory::new` passes concrete walk and project implementations.
@@ -35,30 +37,30 @@ impl<'a, W, P, T> From<RegistrationInputs<'a, W, P, T>> for PendingRegistration<
     }
 }
 
-impl<I: Instruments, T: ryo_language::FileTrees> LanguageRegistration<I> for CaptureRegistrar<T> {
+impl<I: Instruments, T: FileTrees> LanguageRegistration<I> for CaptureRegistrar<T> {
     type Trees = T;
     fn trees(&self) -> &T {
         &self.trees
     }
-    type Table = ryo_language::SymbolTableService;
+    type Table = SymbolTableService;
     fn symbol_table(&self) -> Self::Table {
-        ryo_language::SymbolTableService
+        SymbolTableService
     }
     type Registered = LanguageName;
     type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
+        = PendingRegistration<'a, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
     where
         Self: 'a,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-        D: ryo_language::Dictionaries<Instruments = I>,
+        D: Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static;
 }
 
-impl<I: Instruments, F, P, D, T: ryo_language::FileTrees> ryo_language::RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
+impl<I: Instruments, F, P, D, T: FileTrees> RegistrationServicePort
+    for PendingRegistration<'_, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: ryo_language::Dictionaries<Instruments = I>,
+    D: Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
 {
     type Registered = LanguageName;
@@ -178,7 +180,7 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 /// Register through a typed custom policy.
@@ -186,27 +188,25 @@ fn registered() -> Result<&'static str, FixedNamesError> {
     let mut registrar = CaptureRegistrar {
         trees: ryo_language::testing::trees::factory::new(QuietKit),
     };
-    let dependencies = || ryo_language::ProjectDependencies {
+    let dependencies = || ProjectDependencies {
         files: ryo_language::factory::new(QuietKit).files(),
         context: ryo_language::factory::new(QuietKit).context(),
     };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&registrar.trees).clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+    let lookup = FileTrees::lookup(&registrar.trees).clone();
+    let selected = ryo_language::factory::new(WalkSelection {
         instruments: QuietKit,
         project: dependencies,
-        worker: move |observer: QuietKit| ryo_language::TextRoles {
+        worker: move |observer: QuietKit| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
-            source: ryo_language::SourceTextService::owned(observer),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
-            relations: ryo_language::TargetRoles {
-                targets: ryo_language::TargetsService,
-                unknown_symbol: |reason| {
-                    ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason)
-                },
+            cells: CellsService,
+            source: SourceTextService::owned(observer),
+            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
+            relations: TargetRoles {
+                targets: TargetsService,
+                unknown_symbol: |reason| Terms::unknown_symbol(&TermsService, reason),
             },
         },
     })

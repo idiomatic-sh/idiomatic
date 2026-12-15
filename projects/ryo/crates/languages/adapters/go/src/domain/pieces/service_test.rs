@@ -1,16 +1,18 @@
 //! The `pieces` service's cases: the nodes and tokens found are kept in the order of the file, and a string keeps its source span.
-
-use super::interface::PieceOrderingServicePort as _;
-mod ordering;
-use super::interface::PiecesServicePort;
+use super::interface::{PieceOrderingServicePort as _, PiecesServicePort};
 use super::types::AstPieces;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::grammar::interface::{GrammarServicePort, GrammarSpanServicePort};
-use crate::domain::grammar::types::{ByteIndex, Concrete, Index};
+use crate::domain::grammar::types::{ByteIndex, Concrete, GrammarForm, Index};
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use crate::domain::tree_shapes::interface::TreeShapesServicePort as _;
 use crate::fixtures::contract::QuietKit;
+use crate::fixtures::found;
+use std::borrow::Cow;
+
+mod ordering;
 
 /// What a row finds.
 #[derive(Clone, Copy, Debug)]
@@ -23,7 +25,7 @@ enum Finding {
 
 type Input = Finding;
 /// The answer, as text.
-type Value = std::borrow::Cow<'static, str>;
+type Value = Cow<'static, str>;
 type Failure = ();
 
 /// The rows of this part's cases.
@@ -34,7 +36,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         ),
         word: Word::Succeeds,
         input: || Finding::Nodes,
-        expect: Expect::Value(std::borrow::Cow::Borrowed(
+        expect: Expect::Value(Cow::Borrowed(
             "FuncDecl 0..9, FuncType 0..8, FieldList 4..8, Field 5..7, Ident 5..7",
         )),
     },
@@ -42,7 +44,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_string_keeps_its_source_span_before_the_operator"),
         word: Word::Succeeds,
         input: || Finding::Strings,
-        expect: Expect::Value(std::borrow::Cow::Borrowed("String 0..3, Add 3..4")),
+        expect: Expect::Value(Cow::Borrowed("String 0..3, Add 3..4")),
     },
 ];
 
@@ -88,7 +90,7 @@ fn succeeds() {
         QuietKit,
         crate::domain::grammar::factory::new(QuietKit),
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Translate every span so an uninstrumented path cannot produce the expected rows.
@@ -116,10 +118,7 @@ fn discovery_uses_the_selected_result_spans() {
         ("package p\nfunc f() int {return 1}\n", 19, 22),
         ("package p\nfunc goLong() string {return \"\"}\n", 24, 30),
     ] {
-        let (tree, _) = crate::fixtures::found::construct(
-            source,
-            crate::domain::grammar::types::GrammarForm::Function,
-        );
+        let (tree, _) = found::construct(source, GrammarForm::Function);
         let mut pieces = AstPieces::default();
         shapes.find_into(&tree, &mut pieces, &mut pending);
         let results = pieces
@@ -142,18 +141,16 @@ fn discovery_uses_the_selected_result_spans() {
 
 /// Check writes into an initially empty syntax table.
 fn check(service: &impl PiecesServicePort) {
-    use crate::domain::grammar::types::GrammarForm;
-    use crate::fixtures::found::{construct, placed};
-    let (tree, at) = construct("package p\n", GrammarForm::Name);
+    let (tree, at) = found::construct("package p\n", GrammarForm::Name);
 
     let mut over_pieces = AstPieces::default();
-    let expected_over = placed(&[(Node::Ident, 8, 9)]);
+    let expected_over = found::placed(&[(Node::Ident, 8, 9)]);
     assert_ne!(over_pieces, expected_over);
     service.over(&mut over_pieces, &tree, Node::Ident, at);
     assert_eq!(over_pieces, expected_over);
 
     let mut node_pieces = AstPieces::default();
-    let expected_node = placed(&[(Node::Field, 3, 9)]);
+    let expected_node = found::placed(&[(Node::Field, 3, 9)]);
     assert_ne!(node_pieces, expected_node);
     service.node(&mut node_pieces, Node::Field, ByteIndex(3), ByteIndex(9));
     assert_eq!(node_pieces, expected_node);

@@ -1,14 +1,15 @@
 //! Tests for `SiblingsService`.
-
 use super::interface::SiblingsServicePort;
-use super::types::{Match, Triviality, WantedSibling};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::{DeclarationPart, Match, Standing, Triviality, WantedSibling};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::reading::{position, tree_of, walked};
+use crate::fixtures::reading;
+use ryo_language::Count;
 
 type Input = (WantedSibling, Kind);
 type Value = (Triviality, Match);
@@ -48,20 +49,18 @@ fn subject((wanted, kind): Input) -> Value {
 #[test]
 fn succeeds() {
     check(&super::factory::new(QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 fn check(service: &impl SiblingsServicePort) {
-    use super::types::{DeclarationPart, Standing};
-    use ryo_language::Count;
     let source = b"package p\nvar a, /* comment */ b int\nfunc f() {}\n";
-    let table = tree_of(source);
-    let tree = walked(table.as_ref(), source);
-    let node = |kind, i| position(&tree, Kind::Node(kind), i);
+    let table = reading::tree_of(source);
+    let tree = reading::walked(table.as_ref(), source);
+    let node = |kind, i| reading::position(&tree, Kind::Node(kind), i);
     let first = node(Node::Ident, 1);
     let second = node(Node::Ident, 2);
     let int = node(Node::Ident, 3);
-    let comma = position(&tree, Kind::Token(Token::Comma), 0);
+    let comma = reading::position(&tree, Kind::Token(Token::Comma), 0);
     assert_eq!(
         service.triviality(Kind::Token(Token::Comment)),
         Triviality::Trivia

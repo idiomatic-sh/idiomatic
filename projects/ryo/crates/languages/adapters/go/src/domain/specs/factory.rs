@@ -1,13 +1,15 @@
 //! Bind the resolutions projection.
+use super::interface::SpecsServicePort;
+use super::service::SpecsService;
 use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::spec_lookup::interface::SpecLookupServicePort;
+use ryo_language::Instruments;
 
-use super::interface::SpecsServicePort;
 /// Bind syntax lookup and worker measurement together.
 pub(crate) fn new(
-    instruments: impl ryo_language::Instruments,
+    instruments: impl Instruments,
     reader: impl SpecLookupServicePort + Send + Sync + 'static,
     names: impl GoNamesServicePort + Send + Sync + 'static,
 ) -> impl SpecsServicePort + Send + Sync + 'static {
-    super::service::SpecsService::new(instruments, reader, names)
+    SpecsService::new(instruments, reader, names)
 }

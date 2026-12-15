@@ -1,11 +1,9 @@
 //! The `call_argument` relation of the language: each argument of a call, by its place among the arguments. A call of a type written
 //! out converts, and has no row, as it has none of `static_call`.
-
 use crate::domain::file_view::interface::FileViewServicePort;
-
+use crate::domain::file_view::types::GoFile;
 use crate::domain::go_names::interface::GoNamesServicePort;
-use ryo_language::CallArgument;
-use ryo_language::FillItem;
+use ryo_language::{CallArgument, FillItem, Instruments};
 
 /// The reader the `parse` contract hands the `call_argument` relation to, which reads its rows from a file's tree.
 pub(super) struct CallArgumentItem<I, V, R> {
@@ -28,13 +26,13 @@ impl<I, V, R> CallArgumentItem<I, V, R> {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
     R: GoNamesServicePort + Send + Sync + 'static,
 > FillItem for CallArgumentItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
+    type File<'a> = GoFile<'a>;
     type Relation = CallArgument;
     ryo_language::fills! {
         method CallArgumentItem, self, kit = &self.instruments;

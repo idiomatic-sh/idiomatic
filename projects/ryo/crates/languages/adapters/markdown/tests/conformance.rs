@@ -1,4 +1,5 @@
 //! The conformance row of the language contract: each answer the language gives for the catalog is held to its fixtures.
+use support::ManifestDir;
 
 /// Test support owned by this provider.
 mod support;
@@ -10,13 +11,10 @@ fn main() -> Result<(), String> {
         return Ok(());
     }
     if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
-        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+        return support::run("replay", ManifestDir(env!("CARGO_MANIFEST_DIR")));
     }
     assert_eq!(
-        support::run(
-            "conformance",
-            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
-        ),
+        support::run("conformance", ManifestDir(env!("CARGO_MANIFEST_DIR"))),
         Ok(()),
         "conformance checks must pass"
     );

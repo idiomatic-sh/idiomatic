@@ -1,11 +1,11 @@
 //! Test fixtures for `walk` unit tests: demand builder and walk harness.
-
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
-    ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource as _, FieldRequest,
-    FileId, FileRelation, Flag, FrozenDictionary, NamedRequest, Relation, SourcePath, WalkError,
-    WalkRequest,
+    ByteSlice, ColumnNumber, ColumnSet, Count, Demand, Dictionaries, Dictionary, Element,
+    FactAnswer, FactSource as _, FieldRequest, FileColumns, FileId, FileRelation, FileTrees,
+    Fillers, Flag, FrozenDictionary, Instruments, NamedRequest, ParsedFile, ParsedVisitServicePort,
+    Position, Relation, SourcePath, TreeRead, WalkError, WalkRequest,
 };
 
 /// Summary of one filled catalog relation.
@@ -16,7 +16,7 @@ pub(crate) struct FillSummary {
     /// Columns in catalog order, before decoding.
     pub(crate) sink: ColumnSink,
     /// Dictionary containing the symbols written during this fill.
-    pub(crate) lookup: ryo_language::Dictionary,
+    pub(crate) lookup: Dictionary,
     /// Fact answer returned by `fill`.
     pub(crate) answer: FactAnswer,
     /// Number of columns submitted to `TableFill`.
@@ -48,15 +48,15 @@ struct CaptureFill<'a, W, I> {
     summary: Option<FillSummary>,
 }
 
-impl<I: ryo_language::Instruments, W: ryo_language::Fillers<Instruments = I>>
-    ryo_language::ParsedVisitServicePort<W> for CaptureFill<'_, W, I>
+impl<I: Instruments, W: Fillers<Instruments = I>> ParsedVisitServicePort<W>
+    for CaptureFill<'_, W, I>
 {
-    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
-        let mut words = ryo_language::Dictionaries::layer(
+        let mut words = Dictionaries::layer(
             &ryo_language::testing::dictionaries::factory::new(self.storage.clone()),
             &FrozenDictionary::default(),
         );
@@ -82,9 +82,7 @@ pub(crate) struct FillProbe<'a, W, I> {
     storage: I,
 }
 
-impl<'a, W: WalkProviderServicePort<Instruments = I>, I: ryo_language::Instruments>
-    FillProbe<'a, W, I>
-{
+impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<'a, W, I> {
     /// Select the worker and the storage kit independently.
     pub(crate) fn new(walk: &'a W, storage: I) -> Self {
         Self { walk, storage }
@@ -106,10 +104,10 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: ryo_language::Instrumen
             fields: FieldRequest::Wanted,
         };
         let mut scratch = W::Scratch::default();
-        let mut file_tree = ryo_language::FileTrees::empty(
-            &ryo_language::testing::trees::factory::new(self.storage.clone()),
-        );
-        let tree = ryo_language::TreeRead::writer(&mut file_tree, W::KIND_COUNT);
+        let mut file_tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(
+            self.storage.clone(),
+        ));
+        let tree = TreeRead::writer(&mut file_tree, W::KIND_COUNT);
         let mut visitor = CaptureFill {
             worker: walk,
             storage: self.storage,
@@ -133,15 +131,15 @@ pub(crate) struct UnsupportedNamedVisitor<'a, W> {
     pub(crate) unsupported: Flag,
 }
 
-impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
+impl<W: Fillers<Instruments = QuietKit>> ParsedVisitServicePort<W>
     for UnsupportedNamedVisitor<'_, W>
 {
-    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
-        let mut words = ryo_language::Dictionaries::layer(
+        let mut words = Dictionaries::layer(
             &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &FrozenDictionary::default(),
         );
@@ -159,11 +157,11 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
 }
 
 /// The typed references number nodes and tokens together in depth-first source order.
-fn fixture_nodes(tree: &ryo_language::FileColumns) -> Vec<u32> {
+fn fixture_nodes(tree: &FileColumns) -> Vec<u32> {
     let mut preorder = vec![u32::MAX; usize::from(ryo_language::FileSummary::from(tree).elements)];
     let mut stack = Vec::new();
     if !preorder.is_empty() {
-        stack.push(ryo_language::Position::from(0_u32));
+        stack.push(Position::from(0_u32));
     }
     let mut next = 0_u32;
     while let Some(position) = stack.pop() {
@@ -175,7 +173,7 @@ fn fixture_nodes(tree: &ryo_language::FileColumns) -> Vec<u32> {
         *slot = next;
         next += 1;
         stack.extend(
-            ryo_language::Element::from((tree, position))
+            Element::from((tree, position))
                 .children
                 .iter()
                 .rev()

@@ -2,15 +2,16 @@
 //! every Go file of its directory but the tests, the module's own path is its root package, and the standard library, another module
 //! and a module nested in the file's are outside the links; a path under the module that names no directory of Go files is unresolved,
 //! and a file whose module's `go.mod` was refused is not examined.
-
 use super::interface::{Links as _, ResolveLinks as _};
 use super::service::LinksService;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::{ImportNote, ImportPath, ImportSpelling, Note};
 use crate::domain::modules::types::{
     Declared, GoModules, Manifest, ManifestPath, ManifestRefusal, ModulePath, Reason,
 };
-use ryo_language::{FilePath, Offset};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{FilePath, NameText, Offset, Symbols};
 
 /// The files of the repository the cases import in, in the order of their paths.
 const FILES: &[&str] = &[
@@ -149,7 +150,7 @@ fn subject((file, path): Input) -> Value {
         })
         .collect();
     let found = LinksService
-        .resolver(crate::fixtures::contract::QuietKit)
+        .resolver(QuietKit)
         .linked(&files, &notes, modules());
     let shown = if !found.dependencies.is_empty() {
         found
@@ -175,21 +176,18 @@ fn subject((file, path): Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     check_project_names();
 }
 
 fn check_project_names() {
-    let mut symbols = ryo_language::Symbols::default();
-    let path = ryo_language::NameText::from("example.com/app");
+    let mut symbols = Symbols::default();
+    let path = NameText::from("example.com/app");
     let first = LinksService.named_symbol(&mut symbols, path);
     let second = LinksService.named_symbol(&mut symbols, path);
     assert_eq!(first, second);
     assert_ne!(
         first,
-        LinksService.named_symbol(
-            &mut symbols,
-            ryo_language::NameText::from("example.com/lib")
-        )
+        LinksService.named_symbol(&mut symbols, NameText::from("example.com/lib"))
     );
 }

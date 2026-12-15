@@ -1,20 +1,27 @@
 //! Behavioral tests for the JSON `walk` use case: kind count, vocabulary alignment, spelling,
 //! recognition, coverage, demand handling, unsupported named relations, and declined paths.
-
-use super::fixtures::{FillProbe, FillSummary, UnsupportedNamedVisitor, all_columns};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::fixtures;
+use super::fixtures::{
+    FillProbe, FillSummary, OrdinalPasses, OrdinalVisitor, UnsupportedNamedVisitor,
+};
+use super::use_case::{
+    SOFT_CAP_DECODED_BYTES, SOFT_CAP_DECODINGS, SOFT_CAP_MODEL_ITEMS, SOFT_CAP_OPEN,
+};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::JsonScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::contracts::{selected_walk, walk};
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
+use crate::fixtures::contracts;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch as _, WalkUseCase as _};
 use ryo_language::{
-    AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
-    FileRelation, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition, Relation,
-    SourcePath, Symbols, TextCarriage, VisitRequest, WalkError, WalkRequest, WordRequest,
+    AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldCode, FieldRequest, FileId,
+    FileRelation, FileTrees, FillExtent, Fillers, Flag, KindBits, LanguageNaming, NameRef,
+    NameText, NoteRequest, Recognition, Relation, SourcePath, Symbols, TextCarriage, TreeRead,
+    VisitRequest, WalkError, WalkRequest, WalkVocabulary, WordRequest,
 };
 use strum::IntoEnumIterator as _;
 
@@ -139,7 +146,7 @@ where
 }
 
 /// Reads `vocabulary()` for a concrete `Fillers`.
-fn vocabulary_of<W>(walk: &W) -> ryo_language::WalkVocabulary
+fn vocabulary_of<W>(walk: &W) -> WalkVocabulary
 where
     W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
 {
@@ -147,7 +154,7 @@ where
 }
 
 /// Reads `spells()` for a concrete `Fillers`.
-fn spells_of<W>(walk: &W, kind: ryo_language::KindBits) -> TextCarriage
+fn spells_of<W>(walk: &W, kind: KindBits) -> TextCarriage
 where
     W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
 {
@@ -186,13 +193,12 @@ where
         fields: FieldRequest::Wanted,
     };
     let mut scratch = JsonScratch::default();
-    let mut file_tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let tree = ryo_language::TreeRead::writer(&mut file_tree, W::KIND_COUNT);
+    let mut file_tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let tree = TreeRead::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
         unknown: FileRelation {
-            name: ryo_language::NameRef::literal("not-a-json-relation"),
+            name: NameRef::literal("not-a-json-relation"),
             columns: &[],
         },
         unsupported: Flag::Lowered,
@@ -221,19 +227,19 @@ where
         Given::Vocabulary => {
             let names = vocabulary_of(instance);
             let kinds_ok = crate::fixtures::kinds::all().all(|kind| {
-                Kind::from(ryo_language::KindBits::from(kind)) == kind
+                Kind::from(KindBits::from(kind)) == kind
                     && names
                         .kinds
                         .0
-                        .get(usize::from(u16::from(ryo_language::KindBits::from(kind))))
-                        == Some(&ryo_language::NameText::from(kind))
+                        .get(usize::from(u16::from(KindBits::from(kind))))
+                        == Some(&NameText::from(kind))
             });
-            let fields_ok = crate::domain::syntax::types::Field::iter().all(|field| {
+            let fields_ok = Field::iter().all(|field| {
                 names
                     .fields
                     .0
-                    .get(usize::from(u16::from(ryo_language::FieldCode::from(field))))
-                    == Some(&ryo_language::NameText::from(field))
+                    .get(usize::from(u16::from(FieldCode::from(field))))
+                    == Some(&NameText::from(field))
             });
             if kinds_ok && fields_ok {
                 "aligned"
@@ -242,18 +248,9 @@ where
             }
         }
         Given::Spells => match (
-            spells_of(
-                instance,
-                ryo_language::KindBits::from(Kind::Token(Token::String)),
-            ),
-            spells_of(
-                instance,
-                ryo_language::KindBits::from(Kind::Extra(Extra::LineComment)),
-            ),
-            spells_of(
-                instance,
-                ryo_language::KindBits::from(Kind::Node(Node::Object)),
-            ),
+            spells_of(instance, KindBits::from(Kind::Token(Token::String))),
+            spells_of(instance, KindBits::from(Kind::Extra(Extra::LineComment))),
+            spells_of(instance, KindBits::from(Kind::Node(Node::Object))),
         ) {
             (TextCarriage::Carries, TextCarriage::Carries, TextCarriage::Omitted) => {
                 "carries,carries,omitted"
@@ -300,11 +297,11 @@ where
 
 /// Executes one JSON `walk` scenario.
 fn subject(given: Given) -> Result<&'static str, WalkError> {
-    let instance = walk();
+    let instance = contracts::walk();
     match given {
         Given::SelectedRecognition => {
             let path = SourcePath::from("selected.probe");
-            let selected = selected_walk();
+            let selected = contracts::selected_walk();
             if instance.recognizes(path) != Recognition::Declines
                 || selected.recognizes(path) != Recognition::Reads
             {
@@ -325,7 +322,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         | Given::CoverageAbsent => Ok(check_metadata(&instance, given)),
         Given::LazyPlaces => lazy_places(),
         Given::DemandColumns => {
-            let demand = all_columns(Count::from(14_usize));
+            let demand = fixtures::all_columns(Count::from(14_usize));
             let summary = FillProbe::new(&instance, QuietKit).fill(
                 SourcePath::from("sample.json"),
                 ByteSlice::from(b"{\"a\": 1}".as_slice()),
@@ -344,15 +341,13 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(classify_entry_fill(&summary))
         }
         Given::LinkedNumbered => {
-            let linked =
-                crate::fixtures::contracts::linked().map_err(|_fixed| WalkError::Library)?;
+            let linked = contracts::linked().map_err(|_fixed| WalkError::Library)?;
             let _reader = linked.walk().open();
             Ok("opened")
         }
         Given::UnsupportedNamed => probe_unsupported_named(&instance),
         Given::DeclinesNonJson => {
-            let linked =
-                crate::fixtures::contracts::linked().map_err(|_fixed| WalkError::Library)?;
+            let linked = contracts::linked().map_err(|_fixed| WalkError::Library)?;
             let mut reader = linked.walk().open();
             let mut symbols = Symbols::default();
             reader.visit(
@@ -378,20 +373,19 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
 #[test]
 fn succeeds() {
     check_worker_capacity_after_reset();
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }
 
 fn lazy_places() -> Result<&'static str, WalkError> {
-    let visits = super::fixtures::OrdinalPasses::default();
-    let walk = crate::fixtures::contracts::worker(visits.clone(), visits.clone());
+    let visits = OrdinalPasses::default();
+    let walk = contracts::worker(visits.clone(), visits.clone());
     let mut scratch = JsonScratch::default();
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(visits.clone()));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(visits.clone()));
     for source in [br#"{"a":[0]}"#.as_slice(), br#"{"a":1,"b":[2]}"#.as_slice()] {
         let request = WalkRequest {
             path: SourcePath::from("sample.json"),
@@ -399,12 +393,12 @@ fn lazy_places() -> Result<&'static str, WalkError> {
             source: ByteSlice::from(source),
             fields: FieldRequest::Wanted,
         };
-        let writer = ryo_language::TreeRead::writer(&mut tree, Count::from(kind_count_of(&walk)));
+        let writer = TreeRead::writer(&mut tree, Count::from(kind_count_of(&walk)));
         ryo_language::walk::factory::new(
             &walk,
             writer,
             &mut scratch,
-            &mut super::fixtures::OrdinalVisitor {
+            &mut OrdinalVisitor {
                 worker: &walk,
                 probe: &visits,
             },
@@ -416,10 +410,6 @@ fn lazy_places() -> Result<&'static str, WalkError> {
 
 /// Bound the storage retained by the entire worker after an unusually large file.
 fn check_worker_capacity_after_reset() {
-    use super::use_case::{
-        SOFT_CAP_DECODED_BYTES, SOFT_CAP_DECODINGS, SOFT_CAP_MODEL_ITEMS, SOFT_CAP_OPEN,
-    };
-    use ryo_language::walk::interface::WalkScratch as _;
     let mut scratch = JsonScratch::default();
     scratch
         .parser

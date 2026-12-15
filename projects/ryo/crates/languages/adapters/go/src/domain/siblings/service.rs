@@ -1,12 +1,11 @@
 //! Implementation of `SiblingsServicePort`.
-
 use super::interface::SiblingsServicePort;
 use super::types::{DeclarationPart, Match, Standing, Triviality, WantedSibling};
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::syntax::service::{children, is_token, kind, parent};
+use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
-use ryo_language::{Count, Position};
+use ryo_language::{Count, Instruments, PointName, Position};
 
 /// Traverse the concrete Go tree with the worker's measurement handle.
 #[derive(Clone, Debug)]
@@ -15,14 +14,14 @@ pub(super) struct SiblingsService<I> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> SiblingsService<I> {
+impl<I: Instruments> SiblingsService<I> {
     /// Bind once for the worker.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> SiblingsServicePort for SiblingsService<I> {
+impl<I: Instruments> SiblingsServicePort for SiblingsService<I> {
     fn triviality(&self, each: Kind) -> Triviality {
         if matches!(each, Kind::Token(Token::Comment) | Kind::Extra(_)) {
             Triviality::Trivia
@@ -63,15 +62,16 @@ impl<I: ryo_language::Instruments> SiblingsServicePort for SiblingsService<I> {
         tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        children(tree, parent(tree, at))
-            .filter(move |each| self.triviality(kind(tree, *each)) == Triviality::Significant)
+        syntax::children(tree, syntax::parent(tree, at)).filter(move |each| {
+            self.triviality(syntax::kind(tree, *each)) == Triviality::Significant
+        })
     }
 
     fn before(&self, tree: &WalkedTree<'_>, at: Position, wanted: WantedSibling) -> Count {
         Count::from(
             self.siblings(tree, at)
                 .take_while(|each| *each != at)
-                .filter(|each| self.matching(wanted, kind(tree, *each)) == Match::Wanted)
+                .filter(|each| self.matching(wanted, syntax::kind(tree, *each)) == Match::Wanted)
                 .count(),
         )
     }
@@ -79,7 +79,7 @@ impl<I: ryo_language::Instruments> SiblingsServicePort for SiblingsService<I> {
     fn among(&self, tree: &WalkedTree<'_>, at: Position, wanted: WantedSibling) -> Count {
         Count::from(
             self.siblings(tree, at)
-                .filter(|each| self.matching(wanted, kind(tree, *each)) == Match::Wanted)
+                .filter(|each| self.matching(wanted, syntax::kind(tree, *each)) == Match::Wanted)
                 .count(),
         )
     }
@@ -89,7 +89,7 @@ impl<I: ryo_language::Instruments> SiblingsServicePort for SiblingsService<I> {
             self.siblings(tree, at)
                 .skip_while(|each| *each != at)
                 .skip(1)
-                .filter(|each| is_token(tree, *each) == Leaf::Node)
+                .filter(|each| syntax::is_token(tree, *each) == Leaf::Node)
                 .count(),
         )
     }
@@ -98,7 +98,7 @@ impl<I: ryo_language::Instruments> SiblingsServicePort for SiblingsService<I> {
         self.siblings(tree, at)
             .take_while(|each| *each != at)
             .last()
-            .map(|each| kind(tree, each))
+            .map(|each| syntax::kind(tree, each))
     }
 
     fn first(&self, tree: &WalkedTree<'_>, at: Position) -> Standing {
@@ -118,21 +118,19 @@ impl<I: ryo_language::Instruments> SiblingsServicePort for SiblingsService<I> {
     }
 
     fn opening(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Token> {
-        let first = children(tree, list)
-            .find(|each| self.triviality(kind(tree, *each)) == Triviality::Significant)?;
-        match kind(tree, first) {
+        let first = syntax::children(tree, list)
+            .find(|each| self.triviality(syntax::kind(tree, *each)) == Triviality::Significant)?;
+        match syntax::kind(tree, first) {
             Kind::Token(spelled @ (Token::Lparen | Token::Lbrace | Token::Lbrack)) => Some(spelled),
             Kind::Token(_) | Kind::Node(_) | Kind::Extra(_) => None,
         }
     }
     fn name_or_type(&self, tree: &WalkedTree<'_>, at: Position) -> DeclarationPart {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(DeclarationReader.name_or_type)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(DeclarationReader.name_or_type)
+        )));
         let part = if usize::from(self.before(tree, at, WantedSibling::Node)) == 0
             || self.previous(tree, at) == Some(Kind::Token(Token::Comma))
         {

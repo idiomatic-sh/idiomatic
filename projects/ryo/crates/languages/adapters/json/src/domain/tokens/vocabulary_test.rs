@@ -1,9 +1,10 @@
 //! The `tokens` vocabulary cases.
-
 use super::constants::STANDARD;
 use super::types::Token;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::syntax::types::Kind;
+use ryo_language::NameText;
 use strum::EnumCount as _;
 
 /// What a row asks: a token's name, how many tokens there are, or the standard.
@@ -51,9 +52,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Answers one token vocabulary question.
 fn subject(question: Input) -> Value {
     let answer = match question {
-        Question::Name(each) => {
-            <&str>::from(ryo_language::NameText::from(Kind::Token(each))).to_owned()
-        }
+        Question::Name(each) => <&str>::from(NameText::from(Kind::Token(each))).to_owned(),
         Question::Count => Token::COUNT.to_string(),
         Question::Standard => STANDARD.to_owned(),
     };
@@ -67,5 +66,5 @@ fn subject(question: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

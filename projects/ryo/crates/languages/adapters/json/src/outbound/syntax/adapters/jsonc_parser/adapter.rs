@@ -10,17 +10,15 @@
 //! read.
 //!
 //! The library's names stop in the schemas; what leaves is the language's own `Kind`.
-
 use super::constants::{
     COMMENT_IN_JSON, CONTROL_IN_STRING, NO_VALUE, NOT_UTF8, TRAILING_COMMA_IN_JSON,
 };
-use super::schemas::piece_kind;
+use super::schemas;
 use super::types::{JsoncText, Piece, Reporting, TokenCursor};
 use super::writer::Numbered;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::ParserScratch;
 use crate::domain::syntax::types::{Dialect, Field};
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 
 use jsonc_parser::ast::Value;
 use jsonc_parser::common::Range;
@@ -28,9 +26,12 @@ use jsonc_parser::errors::ParseError;
 use jsonc_parser::tokens::{Token as Scanned, TokenAndRange};
 use jsonc_parser::{
     CollectOptions, CommentCollectionStrategy, ParseOptions, ParseResult, Scanner, ScannerOptions,
-    parse_to_ast,
 };
-use ryo_language::{Count, NameText, Offset, SyntaxAcceptance, Trees};
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{
+    Count, FieldCode, Instruments, KindBits, NameText, Offset, PointName, SyntaxAcceptance,
+    TreeRead, Trees, WalkError, WalkRequest,
+};
 
 /// The `jsonc_parser` syntax adapter.
 #[derive(Debug)]
@@ -97,14 +98,11 @@ const fn scanning() -> ScannerOptions {
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    T: Trees + Send + Sync + 'static,
-    V: FileViewServicePort<Instruments = I>,
-> SyntaxOutboundPort<I> for SyntaxJsoncParserAdapter<I, T, V>
+impl<I: Instruments, T: Trees + Send + Sync + 'static, V: FileViewServicePort<Instruments = I>>
+    SyntaxOutboundPort<I> for SyntaxJsoncParserAdapter<I, T, V>
 {
     type Scratch = ParserScratch;
-    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxJsoncParserReader<'a, Tree, I, T, V>;
+    type Reader<'a, Tree: TreeRead> = SyntaxJsoncParserReader<'a, Tree, I, T, V>;
 }
 
 /// The worker and output writer for this visit.
@@ -140,34 +138,28 @@ impl<'a, Tree, I, T, V>
 }
 
 impl<
-    Tree: ryo_language::TreeRead,
-    I: ryo_language::Instruments,
+    Tree: TreeRead,
+    I: Instruments,
     T: Trees + Send + Sync,
     V: FileViewServicePort<Instruments = I>,
 > SyntaxReadServicePort for SyntaxJsoncParserReader<'_, Tree, I, T, V>
 {
-    fn read(
-        &mut self,
-        request: &ryo_language::WalkRequest<'_>,
-    ) -> Result<(), ryo_language::WalkError> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let model = &mut *self.scratch;
         model.decodings.places.clear();
         model.decodings.text.0.clear();
         let dialect = Dialect::from(request.path);
         let builder = &mut *self.builder;
-        let mark = self
-            .parser
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SyntaxJsoncParserAdapter.read)
-            )));
+        let mark = self.parser.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(SyntaxJsoncParserAdapter.read)
+        )));
         let readable = self.parser.source.readable_text(request.source);
         let content = JsoncText(<&str>::from(readable.0));
         builder.enter_node(
-            ryo_language::KindBits::from(piece_kind(Piece::File)),
-            ryo_language::FieldCode::from(Field::None),
+            KindBits::from(schemas::piece_kind(Piece::File)),
+            FieldCode::from(Field::None),
             Offset::from(0_u32),
         );
         let outcome = parsed(content);
@@ -201,7 +193,7 @@ fn parsed(content: JsoncText<'_>) -> Result<ParseResult<'_>, ParseError> {
         comments: CommentCollectionStrategy::AsTokens,
         tokens: true,
     };
-    parse_to_ast(content.0, &collect, &grammar())
+    jsonc_parser::parse_to_ast(content.0, &collect, &grammar())
 }
 
 /// Whether text no token spans is told: when the library read the file it said nothing of it, and
@@ -214,9 +206,9 @@ const fn reporting_of(outcome: &Result<ParseResult<'_>, ParseError>) -> Reportin
     }
 }
 
-impl<I, V, Tree: ryo_language::TreeRead> Numbered<'_, '_, '_, '_, Tree, V>
+impl<I, V, Tree: TreeRead> Numbered<'_, '_, '_, '_, Tree, V>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
 {
     /// Writes the tokens that start before `before`, in the order of the file: the ones between the constructs.

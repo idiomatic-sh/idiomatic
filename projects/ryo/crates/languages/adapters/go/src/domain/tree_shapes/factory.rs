@@ -1,6 +1,6 @@
 //! Bind the worker's tree shapes service.
-
 use super::interface::TreeShapesServicePort;
+use super::service::TreeShapesService;
 use crate::domain::declarations::interface::DeclarationsServicePort;
 use crate::domain::expressions::interface::ExpressionsServicePort;
 use crate::domain::grammar::interface::GrammarServicePort;
@@ -17,7 +17,7 @@ pub(crate) fn new(
     expressions: impl ExpressionsServicePort + Send + Sync,
     statements: impl StatementsServicePort + Send + Sync,
 ) -> impl TreeShapesServicePort + Send + Sync {
-    super::service::TreeShapesService::new(
+    TreeShapesService::new(
         instruments,
         grammar,
         pieces,

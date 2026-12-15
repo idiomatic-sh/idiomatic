@@ -1,12 +1,13 @@
 //! Contract for interpreting walked JSON syntax elements as relation column values.
-
 use crate::domain::file_view::types::{JsonFile, JsonSyntax, ModelledFile};
 use crate::domain::model::types::JsonModel;
 use crate::domain::syntax::types::Keyness;
-use ryo_language::{Dictionary, Flag, Integer, MappingKind, Position, Symbol, ValueKind};
+use ryo_language::{
+    Dictionary, Flag, Instruments, Integer, MappingKind, Position, Symbol, ValueKind,
+};
 
 /// Value, container, and ordinal queries over a walked JSON syntax tree.
-pub(crate) trait WalkedValuesServicePort<I: ryo_language::Instruments>:
+pub(crate) trait WalkedValuesServicePort<I: Instruments>:
     Clone + Send + Sync + 'static
 {
     /// Populates the container model lazily on first call and returns immutable views.

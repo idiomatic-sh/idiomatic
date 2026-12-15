@@ -1,17 +1,19 @@
 //! Bind the caller’s classifier, project context and instruments to the project reader.
+use super::use_case::ProjectUseCaseImpl;
+use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::{
+    FilesServicePort, Instruments, NoPerFileProject, ProjectContextServicePort, ProjectDependencies,
+};
 
 /// Keep the project implementation private to this use case.
 pub(crate) fn new<I, F, C>(
     instruments: I,
-    dependencies: ryo_language::ProjectDependencies<F, C>,
-) -> impl ryo_language::project::interface::ProjectUseCase<
-    Derived = (),
-    PerFile = ryo_language::NoPerFileProject,
->
+    dependencies: ProjectDependencies<F, C>,
+) -> impl ProjectUseCase<Derived = (), PerFile = NoPerFileProject>
 where
-    I: ryo_language::Instruments,
-    F: ryo_language::FilesServicePort + Send + Sync,
-    C: ryo_language::ProjectContextServicePort + Send + Sync,
+    I: Instruments,
+    F: FilesServicePort + Send + Sync,
+    C: ProjectContextServicePort + Send + Sync,
 {
-    super::use_case::ProjectUseCaseImpl::new(instruments, dependencies.files, dependencies.context)
+    ProjectUseCaseImpl::new(instruments, dependencies.files, dependencies.context)
 }

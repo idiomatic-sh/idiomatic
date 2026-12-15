@@ -1,12 +1,14 @@
 //! Bind the provider-selected collaborators to the walk worker.
-
 use super::readers::fills::interface::FillsServicePort;
 use super::use_case::{WalkPorts, WalkProviderService};
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::MarkdownScratch;
-use crate::domain::file_view::types::ParserScratch;
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::interface::{LanguageServicePort, WalkProviderServicePort};
+use crate::domain::file_view::types::{MarkdownScratch, ParserScratch};
+use ryo_language::walk::interface::{
+    LanguageServicePort, SyntaxOutboundPort, SyntaxServicePort, WalkProviderServicePort,
+};
+use ryo_language::{
+    Cells as CellsPort, FileId, Instruments, NodeId, Position, TextRoles, WalkParts,
+};
 
 /// Each reader keeps a single worker across all of its files.
 pub(crate) fn new<
@@ -32,35 +34,26 @@ pub(crate) fn new<
     Targets,
 >(
     instruments: I,
-    parts: ryo_language::WalkParts<
-        ryo_language::TextRoles<Words, Lookup, Cells, Text, Diagnostics, Targets>,
-        Constructors,
-    >,
+    parts: WalkParts<TextRoles<Words, Lookup, Cells, Text, Diagnostics, Targets>, Constructors>,
 ) -> impl WalkProviderServicePort<Instruments = I, Scratch = MarkdownScratch>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
-    G: ryo_language::walk::interface::SyntaxServicePort + Send + Sync + 'static,
+    G: SyntaxServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
     F: FileViewServicePort<Instruments = I>,
-    Cells: ryo_language::Cells + Clone,
+    Cells: CellsPort + Clone,
     Constructors: Into<(Parser, Language, Syntax, Fills, View, Readers)>,
     Parser: FnOnce(I, F, Text) -> S,
     Language: FnOnce(I) -> L,
     Syntax: FnOnce(I, Cells, Lookup) -> G,
     Fills: FnOnce(I, Items) -> R,
-    View: FnOnce(
-        I,
-        Words,
-        Cells,
-        fn(&Cells, ryo_language::FileId, ryo_language::Position) -> ryo_language::NodeId,
-        Targets,
-    ) -> F,
+    View: FnOnce(I, Words, Cells, fn(&Cells, FileId, Position) -> NodeId, Targets) -> F,
     Readers: FnOnce(I, Diagnostics, F) -> Items,
 {
     let (parser, recognize, vocabulary, dispatch, view, build_readers) = parts.constructors.into();
-    let ryo_language::TextRoles {
+    let TextRoles {
         dictionaries,
         lookup,
         cells,

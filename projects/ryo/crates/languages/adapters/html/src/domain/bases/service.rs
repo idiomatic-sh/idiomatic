@@ -1,12 +1,14 @@
 //! The `bases` service: stateless implementation of `BasesServicePort` over document target resolution.
-
 use super::constants::{
     BACKSLASH, CURRENT_SEGMENT, FRAGMENT, IN_DIRECTORY, PARENT_SEGMENT, PATH_DELIMITERS, QUERY,
     SEPARATOR, SLASH,
 };
 use super::interface::BasesServicePort;
 use super::types::{Base, BasePath, LinkTarget, RelativePathShape, Targeting, Whose};
-use ryo_language::{NameText, SourcePath, TargetReach, Targets, WrittenTarget};
+use ryo_language::{
+    Instruments, NameText, PointName, SourcePath, TargetReach, Targets, WrittenTarget,
+};
+
 /// Resolve document bases and links with their selected policies.
 #[derive(Debug)]
 pub(super) struct BasesService<I, T, B> {
@@ -17,7 +19,7 @@ pub(super) struct BasesService<I, T, B> {
     /// Resolve the base once per document.
     base: B,
 }
-impl<I: ryo_language::Instruments, T, B> BasesService<I, T, B> {
+impl<I: Instruments, T, B> BasesService<I, T, B> {
     /// Retain the selected resolver policies and recorder.
     pub(super) const fn new(instruments: I, links: T, base: B) -> Self {
         Self {
@@ -27,9 +29,7 @@ impl<I: ryo_language::Instruments, T, B> BasesService<I, T, B> {
         }
     }
 }
-impl<I: ryo_language::Instruments, T: Targets, B: Targets> BasesServicePort
-    for BasesService<I, T, B>
-{
+impl<I: Instruments, T: Targets, B: Targets> BasesServicePort for BasesService<I, T, B> {
     fn resolved<'a>(
         &self,
         at: &Targeting<'_>,
@@ -58,13 +58,11 @@ impl<I: ryo_language::Instruments, T: Targets, B: Targets> BasesServicePort
     }
 
     fn based<'a>(&self, file: SourcePath<'a>, href: Option<WrittenTarget<'_>>) -> Targeting<'a> {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(BaseReader.based)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(BaseReader.based)
+        )));
         let base = match href {
             None => Base::Absent,
             Some(target) if self.base.reach_of(target) == TargetReach::Outside => Base::Outside,

@@ -1,6 +1,6 @@
 //! Bind the worker's view to its observer and node encoding.
-
 use super::interface::FileViewServicePort;
+use super::service::FileViewService;
 use ryo_language::{FileId, Instruments, NodeId, Position};
 
 /// Share the worker's selected view with its walk and relation readers.
@@ -13,5 +13,5 @@ where
     I: Instruments,
     C: Clone + Send + Sync + 'static,
 {
-    super::service::FileViewService::new(instruments, move |file, at| node_id(&codec, file, at))
+    FileViewService::new(instruments, move |file, at| node_id(&codec, file, at))
 }

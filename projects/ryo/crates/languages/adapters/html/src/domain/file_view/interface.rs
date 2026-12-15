@@ -1,13 +1,15 @@
 //! Contract for reading a walked HTML `FileColumns`, properties, spans, and interned symbols.
-
 use super::types::{HtmlFile, HtmlScratch};
 use crate::domain::syntax::types::{Kind, Property};
-use ryo_language::{ByteSpan, Dictionary, FileColumns, FileId, NameText, NodeId, Position, Symbol};
+use ryo_language::{
+    ByteSpan, Dictionary, FileColumns, FileId, Instruments, NameText, NodeId, Position, Symbol,
+    WalkRequest,
+};
 
 /// Operations reading a walked HTML `FileColumns` and converting cells for relation fills.
 pub(crate) trait FileViewServicePort<I>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Borrows the worker and its scratch for one file.
     type Reader<'worker, 'f>: FileViewReadServicePort<'f, I>
@@ -49,7 +51,7 @@ where
 }
 
 /// Opens one file with the worker and reusable buffers bound at construction.
-pub(crate) trait FileViewReadServicePort<'f, I: ryo_language::Instruments> {
+pub(crate) trait FileViewReadServicePort<'f, I: Instruments> {
     /// Borrow the completed tree and bind the file's reusable side tables.
-    fn open(self, tree: &'f FileColumns, request: &ryo_language::WalkRequest<'f>) -> HtmlFile<'f>;
+    fn open(self, tree: &'f FileColumns, request: &WalkRequest<'f>) -> HtmlFile<'f>;
 }

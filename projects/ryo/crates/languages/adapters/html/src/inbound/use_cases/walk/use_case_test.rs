@@ -1,24 +1,23 @@
 //! Behavioral tests for the HTML `walk` use case: vocabulary, kind/field numbering, recognition,
 //! coverage, demand handling (`Columns` and `Exists`), unsupported named relations, and error
 //! propagation with balanced instrumentation spans.
-
-use super::fixtures::{
-    CountingKit, FillProbe, FillSummary, UnsupportedNamedVisitor, all_columns, failing_walk,
-    failing_walk_with,
-};
-use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
+use super::fixtures;
+use super::fixtures::{CountingKit, FillProbe, FillSummary, UnsupportedNamedVisitor};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Matched, Word};
 use crate::domain::file_view::types::HtmlScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_bits, field_name, fields};
-use crate::domain::syntax::types::{Kind, kind_bits, kind_name, kind_of, kinds};
+use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::contracts::{selected_walk, walk};
+use crate::fixtures::contracts;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
-    FileRelation, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition, Relation,
-    SourcePath, Symbols, TextCarriage, VisitRequest, WalkError, WalkRequest, WordRequest,
+    FileRelation, FileTrees, FillExtent, Fillers, Flag, KindBits, LanguageNaming, NameRef,
+    NoteRequest, Recognition, Relation, SourcePath, Symbols, TextCarriage, TreeRead, VisitRequest,
+    WalkError, WalkRequest, WalkVocabulary, WordRequest,
 };
 use std::sync::atomic::Ordering;
 
@@ -126,13 +125,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("walk_declines_other_path_under_detected_with_unsupported"),
         word: Word::Refuses,
         input: || Given::WalkDeclinesOtherPath,
-        expect: Expect::Refusal(|err| selects(Matched(matches!(err, WalkError::Unsupported)))),
+        expect: Expect::Refusal(|err| {
+            cases::selects(Matched(matches!(err, WalkError::Unsupported)))
+        }),
     },
     Case {
         name: CaseName("a_failing_syntax_port_propagates_library_error"),
         word: Word::Refuses,
         input: || Given::LibraryError,
-        expect: Expect::Refusal(|err| selects(Matched(matches!(err, WalkError::Library)))),
+        expect: Expect::Refusal(|err| cases::selects(Matched(matches!(err, WalkError::Library)))),
     },
     Case {
         name: CaseName("a_failing_syntax_port_still_closes_the_walk_syntax_span"),
@@ -143,7 +144,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Runs `spells` for a concrete `Fillers` implementation.
-fn spells_for<W>(walk: &W, kind: ryo_language::KindBits) -> TextCarriage
+fn spells_for<W>(walk: &W, kind: KindBits) -> TextCarriage
 where
     W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
 {
@@ -151,7 +152,7 @@ where
 }
 
 /// Runs `vocabulary` for a concrete `Fillers` implementation.
-fn vocabulary_for<W>(walk: &W) -> ryo_language::WalkVocabulary
+fn vocabulary_for<W>(walk: &W) -> WalkVocabulary
 where
     W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
 {
@@ -189,9 +190,8 @@ where
         fields: FieldRequest::Wanted,
     };
     let mut scratch = HtmlScratch::default();
-    let mut file_tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let tree = ryo_language::TreeRead::writer(&mut file_tree, W::KIND_COUNT);
+    let mut file_tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let tree = TreeRead::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
         unknown,
@@ -219,7 +219,7 @@ fn classify_fill(summary: &FillSummary) -> &'static str {
 
 /// Verifies that the numbered walk wrapper refuses non-HTML paths under `LanguageNaming::Detected`.
 fn probe_declines_other_path() -> Result<&'static str, WalkError> {
-    let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
+    let linked = contracts::linked().map_err(|_err| WalkError::Library)?;
     let mut reader = linked.walk().open();
     let mut symbols = Symbols::default();
     reader.visit(
@@ -243,20 +243,18 @@ fn probe_declines_other_path() -> Result<&'static str, WalkError> {
 /// Verifies a failing syntax port still closes its `html.walk.syntax` instrument span.
 fn probe_error_closes_span() -> &'static str {
     let kit = CountingKit::default();
-    let bad = failing_walk_with(kit.clone());
+    let bad = fixtures::failing_walk_with(kit.clone());
     let storage = CountingKit::default();
     let result = FillProbe::new(
         &bad,
         storage.clone(),
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-            storage.clone(),
-        )),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(storage.clone())),
     )
     .fill(
         SourcePath::from("sample.html"),
         ByteSlice::from(b"<!-- hi -->".as_slice()),
         Relation::Comment,
-        all_columns(Count::from(5_usize)),
+        fixtures::all_columns(Count::from(5_usize)),
     );
     let enters = kit.enters.load(Ordering::Relaxed);
     let leaves = kit.leaves.load(Ordering::Relaxed);
@@ -278,16 +276,20 @@ where
     W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
 {
     let vocab = vocabulary_for(instance);
-    let kinds_ok = kinds().all(|kind| {
-        kind_of(kind_bits(kind)) == kind
-            && vocab.kinds.0.get(usize::from(u16::from(kind_bits(kind)))) == Some(&kind_name(kind))
+    let kinds_ok = syntax_types::kinds().all(|kind| {
+        syntax_types::kind_of(syntax_types::kind_bits(kind)) == kind
+            && vocab
+                .kinds
+                .0
+                .get(usize::from(u16::from(syntax_types::kind_bits(kind))))
+                == Some(&syntax_types::kind_name(kind))
     });
-    let fields_ok = fields().all(|field| {
+    let fields_ok = syntax::fields().all(|field| {
         vocab
             .fields
             .0
-            .get(usize::from(u16::from(field_bits(field))))
-            == Some(&field_name(field))
+            .get(usize::from(u16::from(syntax::field_bits(field))))
+            == Some(&syntax::field_name(field))
     });
     if kinds_ok && fields_ok {
         "aligned"
@@ -313,7 +315,10 @@ where
 /// Compare native selection and the injected policy on the same path.
 fn probe_selected(instance: &impl WalkProviderServicePort) -> &'static str {
     let path = SourcePath::from("selected.probe");
-    match (instance.recognizes(path), selected_walk().recognizes(path)) {
+    match (
+        instance.recognizes(path),
+        contracts::selected_walk().recognizes(path),
+    ) {
         (Recognition::Declines, Recognition::Reads) => "declines,reads",
         _ => "unexpected recognition",
     }
@@ -325,15 +330,15 @@ fn probe_demand_columns() -> Result<&'static str, WalkError> {
         ..CountingKit::default()
     };
     let summary = FillProbe::new(
-        &crate::fixtures::contracts::worker(kit.clone(), kit.clone()),
+        &contracts::worker(kit.clone(), kit.clone()),
         kit.clone(),
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(kit.clone())),
+        FileTrees::empty(&ryo_language::testing::trees::factory::new(kit.clone())),
     )
     .fill(
         SourcePath::from("sample.html"),
         ByteSlice::from(b"<!-- note -->".as_slice()),
         Relation::Comment,
-        all_columns(Count::from(5_usize)),
+        fixtures::all_columns(Count::from(5_usize)),
     )?;
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
@@ -342,26 +347,34 @@ fn probe_demand_columns() -> Result<&'static str, WalkError> {
 
 /// Executes one `walk` behavioral scenario.
 fn subject(given: Given) -> Result<&'static str, WalkError> {
-    let instance = walk();
+    let instance = contracts::walk();
     match given {
         Given::SelectedRecognition => Ok(probe_selected(&instance)),
-        Given::KindCount => Ok(if kind_count_of(&instance) == 21 && kinds().count() == 21 {
-            "21"
-        } else {
-            "mismatch"
-        }),
+        Given::KindCount => Ok(
+            if kind_count_of(&instance) == 21 && syntax_types::kinds().count() == 21 {
+                "21"
+            } else {
+                "mismatch"
+            },
+        ),
         Given::Vocabulary => Ok(probe_vocabulary(&instance)),
         Given::LinkedNumbered => {
-            let Ok(linked) = crate::fixtures::contracts::linked() else {
+            let Ok(linked) = contracts::linked() else {
                 return Ok("link-failed");
             };
             let _reader = linked.walk().open();
             Ok("opened")
         }
         Given::Spells => {
-            let tok = spells_for(&instance, kind_bits(Kind::Token(Token::Characters)));
-            let prop = spells_for(&instance, kind_bits(Kind::Node(Node::Name)));
-            let elem = spells_for(&instance, kind_bits(Kind::Node(Node::Element)));
+            let tok = spells_for(
+                &instance,
+                syntax_types::kind_bits(Kind::Token(Token::Characters)),
+            );
+            let prop = spells_for(&instance, syntax_types::kind_bits(Kind::Node(Node::Name)));
+            let elem = spells_for(
+                &instance,
+                syntax_types::kind_bits(Kind::Node(Node::Element)),
+            );
             Ok(match (tok, prop, elem) {
                 (TextCarriage::Carries, TextCarriage::Carries, TextCarriage::Omitted) => {
                     "carries,carries,omitted"
@@ -386,9 +399,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             let summary = FillProbe::new(
                 &instance,
                 QuietKit,
-                ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-                    QuietKit,
-                )),
+                FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
             )
             .fill(
                 SourcePath::from("sample.html"),
@@ -401,26 +412,24 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::UnsupportedNamed => probe_unsupported_named(
             &instance,
             FileRelation {
-                name: ryo_language::NameRef::literal("not-an-html-relation"),
+                name: NameRef::literal("not-an-html-relation"),
                 columns: &[],
             },
         ),
         Given::WalkDeclinesOtherPath => probe_declines_other_path(),
         Given::LibraryError => {
-            let bad = failing_walk();
+            let bad = fixtures::failing_walk();
             drop(
                 FillProbe::new(
                     &bad,
                     QuietKit,
-                    ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-                        QuietKit,
-                    )),
+                    FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
                 )
                 .fill(
                     SourcePath::from("sample.html"),
                     ByteSlice::from(b"<!-- note -->".as_slice()),
                     Relation::Comment,
-                    all_columns(Count::from(5_usize)),
+                    fixtures::all_columns(Count::from(5_usize)),
                 )?,
             );
             Ok("unexpected")
@@ -431,10 +440,10 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

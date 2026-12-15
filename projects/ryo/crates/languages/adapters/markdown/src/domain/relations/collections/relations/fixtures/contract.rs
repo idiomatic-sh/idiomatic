@@ -1,13 +1,13 @@
 //! What every item of the `relations` collection must pass: the relation belongs to the catalog.
-
 use crate::fixtures::contract::{Cell, Point};
 use crate::fixtures::reading::SHOWN;
 use crate::inbound::use_cases::walk::fixtures::FillSummary;
 use ryo_language::{
-    CatalogMembership, CellKind, CellWord, Cells as _, CellsService, Dictionary, FactAnswer,
-    FileId, FillExtent, Flag, Offset, RelationsItem, Symbol, Terms as _, TermsService, TextId,
-    Value,
+    ByteSpan, CatalogMembership, CellKind, CellWord, Cells as _, CellsService, Dictionary,
+    FactAnswer, FileId, FillExtent, Flag, Offset, Relation, RelationsItem, Symbol, Terms as _,
+    TermsService, TextBytes, TextId, Value,
 };
+use ryo_replay::PointProbe;
 
 /// The selected item must fully answer the requested columns of its sample.
 pub(crate) fn check<Item>(answer: &FactAnswer)
@@ -37,11 +37,7 @@ pub(crate) struct Source {
 
 impl Source {
     /// Load the typed reference already used by the provider's conformance tests.
-    pub(crate) fn fixture(
-        relation: ryo_language::Relation,
-        path: &'static str,
-        bytes: &'static [u8],
-    ) -> Self {
+    pub(crate) fn fixture(relation: Relation, path: &'static str, bytes: &'static [u8]) -> Self {
         let expected = crate::fixtures::stated_relations()
             .into_iter()
             .find(|expected| expected.relation == relation)
@@ -85,7 +81,7 @@ impl Source {
                 assert_eq!(id, FileId::from(0_u32));
                 Cell::File(self.path.to_owned())
             }
-            Value::Span(ryo_language::ByteSpan::NO_SPAN) => panic!("unexpected unlocated span"),
+            Value::Span(ByteSpan::NO_SPAN) => panic!("unexpected unlocated span"),
             Value::Span(span) => Cell::Span(self.point(span.start), self.point(span.end)),
             Value::Number(number) => Cell::Number(i64::from(number)),
             Value::Flag(flag) => Cell::Flag(flag == Flag::Raised),
@@ -116,9 +112,7 @@ fn symbol_cell(symbol: Symbol, lookup: &Dictionary) -> Cell {
     {
         return Cell::Name(<&str>::from(term.text).to_owned());
     }
-    let bytes = <&[u8]>::from(ryo_language::TextBytes::from(
-        &lookup[TextId::from(u32::from(symbol))],
-    ));
+    let bytes = <&[u8]>::from(TextBytes::from(&lookup[TextId::from(u32::from(symbol))]));
     Cell::Name(
         std::str::from_utf8(bytes)
             .expect("invalid dictionary text")
@@ -156,7 +150,7 @@ where
     Item: RelationsItem,
     CatalogMembership: From<[Item; 0]>,
 {
-    let point = ryo_replay::PointProbe::new(name);
+    let point = PointProbe::new(name);
     let reader = crate::fixtures::reading::new(point.worker(), point.storage());
     check_with(
         Source::fixture(Item::relation(), path, source),

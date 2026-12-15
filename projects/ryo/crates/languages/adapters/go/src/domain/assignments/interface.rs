@@ -1,8 +1,7 @@
 //! Contract for the `assignments` domain concept.
-
 use super::types::Operator;
 use crate::domain::file_view::types::WalkedTree;
-use ryo_language::Position;
+use ryo_language::{AssignsRow, Position};
 
 /// Operations for reading the operator and left/right sides of Go assignment and range statements.
 pub(crate) trait AssignmentsServicePort {
@@ -25,5 +24,5 @@ pub(crate) trait AssignmentsServicePort {
     fn statement_rows<'a>(
         &'a self,
         tree: &'a WalkedTree<'_>,
-    ) -> impl Iterator<Item = ryo_language::AssignsRow> + 'a;
+    ) -> impl Iterator<Item = AssignsRow> + 'a;
 }

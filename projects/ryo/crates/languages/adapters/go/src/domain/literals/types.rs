@@ -1,5 +1,5 @@
 //! The types of the `literals` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-
+use ryo_language::Position;
 use std::borrow::Cow;
 
 /// Text of a file as it is written: a string literal, or the part of one still to be read.
@@ -66,7 +66,7 @@ pub(crate) enum Escaped<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StringOccurrence<'s> {
     /// Position of the enclosing basic literal.
-    pub(crate) at: ryo_language::Position,
+    pub(crate) at: Position,
     /// Spelling of its string token.
     pub(crate) literal: Written<'s>,
 }
@@ -75,7 +75,7 @@ pub(crate) struct StringOccurrence<'s> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DecodedString<'s> {
     /// Position of the original basic literal.
-    pub(crate) at: ryo_language::Position,
+    pub(crate) at: Position,
     /// Text when the decoded bytes form UTF-8.
     pub(crate) text: Option<Unquoted<'s>>,
 }

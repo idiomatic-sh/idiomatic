@@ -1,18 +1,23 @@
 //! Unit cases for `FileViewService`.
-
 use super::interface::{FileViewReadServicePort as _, FileViewServicePort};
-use super::types::{DecodedArena, TextSlice, TomlScratch};
-use super::types::{DecodedSlice, Decodings, TomlSyntax, WrittenSlice};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::{
+    DecodedArena, DecodedSlice, Decodings, TextSlice, TomlScratch, TomlSyntax, WrittenSlice,
+};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::field_bits;
-use crate::domain::syntax::types::{Field, Kind, kind_bits};
+use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::ByteSpan;
 use ryo_language::{
-    ByteSlice, Count, FileId, FrozenDictionary, NameText, Offset, Position, TreeWrite as _,
+    ByteSlice, ByteSpan, CellsService, Count, Dictionaries, FieldRequest, FileId, FileTrees,
+    FrozenDictionary, Instruments, NameText, Offset, Position, SourcePath, TreeRead,
+    TreeWrite as _, WalkRequest,
 };
+use ryo_replay::PointProbe;
+use std::collections::HashMap;
+use std::fmt::Debug;
 
 /// Scenarios exercising `FileViewService`.
 #[derive(Clone, Copy, Debug)]
@@ -51,27 +56,26 @@ fn subject(scenario: Input) -> Value {
     let service = super::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ryo_language::CellsService,
+        CellsService,
     );
     match scenario {
         Scenario::RecordAndDecode => {
-            let mut file_tree = ryo_language::FileTrees::empty(
-                &ryo_language::testing::trees::factory::new(QuietKit),
-            );
-            let writer = ryo_language::TreeRead::writer(&mut file_tree, Count::from(32_usize));
+            let mut file_tree =
+                FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+            let writer = TreeRead::writer(&mut file_tree, Count::from(32_usize));
             writer.enter_node(
-                kind_bits(Kind::Node(Node::Toml)),
-                field_bits(Field::None),
+                syntax_types::kind_bits(Kind::Node(Node::Toml)),
+                syntax::field_bits(Field::None),
                 Offset::from(0_u32),
             );
             writer.token(
-                kind_bits(Kind::Token(Token::BasicString)),
-                field_bits(Field::None),
+                syntax_types::kind_bits(Kind::Token(Token::BasicString)),
+                syntax::field_bits(Field::None),
                 Offset::from(0_u32),
                 Offset::from(6_u32),
             );
             writer.leave_node(Offset::from(6_u32));
-            let table = ryo_language::TreeRead::finished(writer).as_ref();
+            let table = TreeRead::finished(writer).as_ref();
             let mut decodings = Decodings::default();
             service.record(
                 &mut decodings,
@@ -91,7 +95,7 @@ fn subject(scenario: Input) -> Value {
                 && service.kind(&syntax, pos) == Kind::Token(Token::BasicString)
         }
         Scenario::WordInterning => {
-            let mut words = ryo_language::Dictionaries::layer(
+            let mut words = Dictionaries::layer(
                 &ryo_language::testing::dictionaries::factory::new(QuietKit),
                 &FrozenDictionary::default(),
             );
@@ -106,23 +110,21 @@ fn subject(scenario: Input) -> Value {
 /// Check the open view, decoded text and relation cells with independent source bytes.
 fn check<I>(service: &impl FileViewServicePort<Instruments = I>, storage: I)
 where
-    I: ryo_language::Instruments + std::fmt::Debug,
+    I: Instruments + Debug,
 {
     let raw = r#""a\nb""#;
     let decoded_text = "a\nb";
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-        storage.clone(),
-    ));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(storage.clone()));
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
-    let sink = ryo_language::TreeRead::writer(&mut tree, Count::from(32_usize));
+    let sink = TreeRead::writer(&mut tree, Count::from(32_usize));
     sink.enter_node(
-        kind_bits(Kind::Node(Node::Toml)),
-        field_bits(Field::None),
+        syntax_types::kind_bits(Kind::Node(Node::Toml)),
+        syntax::field_bits(Field::None),
         Offset::from(0_u32),
     );
     sink.token(
-        kind_bits(Kind::Token(Token::BasicString)),
-        field_bits(Field::None),
+        syntax_types::kind_bits(Kind::Token(Token::BasicString)),
+        syntax::field_bits(Field::None),
         Offset::from(0_u32),
         end,
     );
@@ -136,7 +138,7 @@ where
     };
     let expected = Decodings {
         text: DecodedArena("a\nb".to_owned()),
-        places: std::collections::HashMap::from([(bounds, range)]),
+        places: HashMap::from([(bounds, range)]),
     };
     let mut state = Decodings::default();
     assert_ne!(state, expected);
@@ -144,15 +146,15 @@ where
     assert_eq!(state, expected);
     assert_eq!(state.places.get(&bounds), Some(&range));
     scratch.parser.decodings = state;
-    let request = ryo_language::WalkRequest {
+    let request = WalkRequest {
         source: ByteSlice::from(raw.as_bytes()),
         file: FileId::from(2_u32),
-        path: ryo_language::SourcePath::from("a.toml"),
-        fields: ryo_language::FieldRequest::Wanted,
+        path: SourcePath::from("a.toml"),
+        fields: FieldRequest::Wanted,
     };
     assert_eq!(
         crate::fixtures::reading::file_reader(service, &mut scratch)
-            .open(ryo_language::TreeRead::finished(sink).as_ref(), &request)
+            .open(TreeRead::finished(sink).as_ref(), &request)
             .syntax
             .file,
         FileId::from(2_u32)
@@ -180,7 +182,7 @@ where
         ryo_language::NodeId::from(0x2_0000_0001_u64)
     );
     assert_eq!(service.decoded(syntax, token), Some(DecodedSlice("a\nb")));
-    let mut words = ryo_language::Dictionaries::layer(
+    let mut words = Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(storage),
         &FrozenDictionary::default(),
     );
@@ -203,23 +205,22 @@ fn succeeds() {
         &super::factory::new(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ryo_language::CellsService,
+            CellsService,
         ),
         QuietKit,
     );
-    let point =
-        ryo_replay::PointProbe::new("ryo_toml::domain::file_view::service::FileViewService.open");
+    let point = PointProbe::new("ryo_toml::domain::file_view::service::FileViewService.open");
     point
         .verify_once(|| {
             check(
                 &super::factory::new(
                     point.worker(),
                     ryo_language::testing::dictionaries::factory::new(point.worker()),
-                    ryo_language::CellsService,
+                    CellsService,
                 ),
                 point.storage(),
             );
         })
         .expect("the selected view opens one file");
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

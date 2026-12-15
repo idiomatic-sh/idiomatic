@@ -1,8 +1,8 @@
 //! The `model` service's cases: binary-search lookup of settled sections by heading position.
-
 use super::interface::ModelServicePort;
 use super::types::{Scoped, Section, Sections, Up};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::syntax::types::Level;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{Offset, Position};
@@ -83,7 +83,7 @@ fn succeeds() {
         6
     );
     check(&super::factory::new(QuietKit));
-    run(CASES, Word::Succeeds, |heading| Ok(subject(heading)));
+    cases::run(CASES, Word::Succeeds, |heading| Ok(subject(heading)));
 }
 
 /// Resolve a root, a heading and a missing heading in request order.

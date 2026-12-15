@@ -1,25 +1,28 @@
 //! Unit cases for `WalkedDocumentsService`.
-
 use super::interface::WalkedDocumentsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::interface::FileViewReadServicePort as _;
-use crate::domain::file_view::types::{DecodedSlice, Decodings, TomlSyntax};
-use crate::domain::file_view::{
-    interface::FileViewServicePort as _,
-    types::{Modelled, TomlFile},
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::file_view::interface::{FileViewReadServicePort as _, FileViewServicePort as _};
+use crate::domain::file_view::types::{
+    DecodedSlice, Decodings, Modelled, TomlFile, TomlScratch, TomlSyntax,
 };
-use crate::domain::model::types::{Readability, TomlModel};
+use crate::domain::key_slots::types::KeyText;
+use crate::domain::model::interface::ModelServicePort;
+use crate::domain::model::types::{EntryFact, Readability, TomlModel};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::field_bits;
-use crate::domain::syntax::types::{Field, Kind, kind_bits};
+use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::types::Token;
 use crate::domain::{documents, file_view, key_slots, model};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{ByteSlice, Count, FileId, Offset, TreeWrite as _, ValueKind};
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
+use crate::outbound::syntax::fixtures::contract;
+use ryo_language::{
+    ByteSlice, CellsService, Count, FileId, FileTrees, Instruments, Integer, Offset, Position,
+    TreeRead, TreeWrite as _, ValueKind,
 };
+use ryo_replay::PointProbe;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A one-key source, its value token, end offset and parser-provided decodings.
 type Input = (&'static [u8], Token, u32, Decodings);
@@ -50,7 +53,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             file_view::factory::new(
                 QuietKit,
                 ryo_language::testing::dictionaries::factory::new(QuietKit),
-                ryo_language::CellsService,
+                CellsService,
             )
             .record(
                 &mut decodings,
@@ -66,46 +69,45 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Build one key-value tree with the same token and decoding contract as the parser.
 fn subject((text, token, end, decodings): Input) -> Value {
-    let mut file_tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let writer = ryo_language::TreeRead::writer(&mut file_tree, Count::from(32_usize));
+    let mut file_tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let writer = TreeRead::writer(&mut file_tree, Count::from(32_usize));
     writer.enter_node(
-        kind_bits(Kind::Node(Node::Toml)),
-        field_bits(Field::None),
+        syntax_types::kind_bits(Kind::Node(Node::Toml)),
+        syntax::field_bits(Field::None),
         Offset::from(0_u32),
     );
     writer.enter_node(
-        kind_bits(Kind::Node(Node::Keyval)),
-        field_bits(Field::None),
+        syntax_types::kind_bits(Kind::Node(Node::Keyval)),
+        syntax::field_bits(Field::None),
         Offset::from(0_u32),
     );
     writer.enter_node(
-        kind_bits(Kind::Node(Node::Key)),
-        field_bits(Field::Key),
+        syntax_types::kind_bits(Kind::Node(Node::Key)),
+        syntax::field_bits(Field::Key),
         Offset::from(0_u32),
     );
     writer.token(
-        kind_bits(Kind::Token(Token::UnquotedKey)),
-        field_bits(Field::SimpleKey),
+        syntax_types::kind_bits(Kind::Token(Token::UnquotedKey)),
+        syntax::field_bits(Field::SimpleKey),
         Offset::from(0_u32),
         Offset::from(1_u32),
     );
     writer.leave_node(Offset::from(1_u32));
     writer.token(
-        kind_bits(Kind::Token(Token::KeyvalSep)),
-        field_bits(Field::None),
+        syntax_types::kind_bits(Kind::Token(Token::KeyvalSep)),
+        syntax::field_bits(Field::None),
         Offset::from(2_u32),
         Offset::from(3_u32),
     );
     writer.token(
-        kind_bits(Kind::Token(token)),
-        field_bits(Field::Val),
+        syntax_types::kind_bits(Kind::Token(token)),
+        syntax::field_bits(Field::Val),
         Offset::from(4_u32),
         Offset::from(end),
     );
     writer.leave_node(Offset::from(end));
     writer.leave_node(Offset::from(end));
-    let table = ryo_language::TreeRead::finished(writer).as_ref();
+    let table = TreeRead::finished(writer).as_ref();
     let syntax = TomlSyntax {
         table,
         text: ByteSlice::from(text),
@@ -116,7 +118,7 @@ fn subject((text, token, end, decodings): Input) -> Value {
     let view = file_view::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ryo_language::CellsService,
+        CellsService,
     );
     let calls = Arc::new(AtomicUsize::new(0));
     let reader = super::factory::new(
@@ -158,27 +160,22 @@ fn subject((text, token, end, decodings): Input) -> Value {
 /// Compare key text and the complete set of entries for a single assignment.
 fn check<I>(service: &impl WalkedDocumentsServicePort<I>, storage: I)
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    use crate::domain::key_slots::types::KeyText;
-    use crate::domain::model::types::EntryFact;
-    use crate::outbound::syntax::fixtures::contract::{read, request};
-    use ryo_language::{Integer, Position};
     let view = file_view::factory::new(
         storage.clone(),
         ryo_language::testing::dictionaries::factory::new(storage.clone()),
-        ryo_language::CellsService,
+        CellsService,
     );
     let syntax = crate::fixtures::contracts::build_syntax(storage.clone(), view.clone());
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(storage));
-    let writer = ryo_language::TreeRead::writer(&mut tree, Count::from(32_usize));
-    let mut scratch = file_view::types::TomlScratch::default();
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(storage));
+    let writer = TreeRead::writer(&mut tree, Count::from(32_usize));
+    let mut scratch = TomlScratch::default();
     let source = b"a=1";
-    let request = request(source);
-    read(&syntax, writer, &request, &mut scratch.parser);
+    let request = contract::request(source);
+    contract::read(&syntax, writer, &request, &mut scratch.parser);
     let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
-        .open(ryo_language::TreeRead::finished(writer).as_ref(), &request);
+        .open(TreeRead::finished(writer).as_ref(), &request);
     let key = Position::from(3_u32);
     assert_eq!(file.modelled, Modelled::Waiting);
     assert_eq!(view.key_text(&file.syntax, key), KeyText("a"));
@@ -201,7 +198,7 @@ fn succeeds() {
     let view = file_view::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ryo_language::CellsService,
+        CellsService,
     );
     check(
         &super::factory::new(
@@ -213,12 +210,11 @@ fn succeeds() {
         ),
         QuietKit,
     );
-    let point =
-        ryo_replay::PointProbe::new("ryo_toml::domain::walked_documents::service::FileViews.build");
+    let point = PointProbe::new("ryo_toml::domain::walked_documents::service::FileViews.build");
     let measured_view = file_view::factory::new(
         point.worker(),
         ryo_language::testing::dictionaries::factory::new(point.worker()),
-        ryo_language::CellsService,
+        CellsService,
     );
     point
         .verify_once(|| {
@@ -234,7 +230,7 @@ fn succeeds() {
             );
         })
         .expect("only the first demand builds the document");
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Observe the injected reset on the first model demand.
@@ -243,7 +239,7 @@ struct CountedReset<M> {
     model: M,
     calls: Arc<AtomicUsize>,
 }
-impl<M: model::interface::ModelServicePort> model::interface::ModelServicePort for CountedReset<M> {
+impl<M: ModelServicePort> ModelServicePort for CountedReset<M> {
     fn clear(&self, model: &mut TomlModel) {
         let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
         self.model.clear(model);

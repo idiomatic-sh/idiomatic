@@ -1,11 +1,12 @@
 //! What the `project` use case promises: no manifest is the language's, so a repository gives no rows and nothing is refused.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::ProjectInputsServicePort as _;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
     EntryObservation, FilePath, GivenProjectInventory, ObservedEntries, ObservedEntryState,
-    ProjectError, ProjectRequest, ProjectSearchScope, Repository, RootPath,
+    ProjectDependencies, ProjectError, ProjectInputsServicePort as _, ProjectRequest,
+    ProjectSearchScope, Repository, RootPath,
 };
 
 /// Nothing: the contract reads no manifest.
@@ -26,10 +27,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// Verifies empty manifests, preserved observed-entry receipts, and exact absence causes.
 fn subject((): Input) -> Result<Value, Failure> {
     let contract = super::factory::new(
-        crate::fixtures::contract::QuietKit,
-        ryo_language::ProjectDependencies {
-            files: ryo_language::factory::new(crate::fixtures::contract::QuietKit).files(),
-            context: ryo_language::factory::new(crate::fixtures::contract::QuietKit).context(),
+        QuietKit,
+        ProjectDependencies {
+            files: ryo_language::factory::new(QuietKit).files(),
+            context: ryo_language::factory::new(QuietKit).context(),
         },
     );
     let observed = vec![
@@ -57,46 +58,15 @@ fn subject((): Input) -> Result<Value, Failure> {
         notes: &[],
         wanted: &[],
     })?;
-    let reasons_ok = format!(
-        "{:?}",
-        contract.module_identity::<crate::fixtures::contract::QuietKit>()
-    )
-    .contains("NotYetRead")
-        && format!(
-            "{:?}",
-            contract.package_dependency::<crate::fixtures::contract::QuietKit>()
-        )
-        .contains("NoManifests")
-        && format!(
-            "{:?}",
-            contract.workspace_member::<crate::fixtures::contract::QuietKit>()
-        )
-        .contains("NoManifests")
-        && format!(
-            "{:?}",
-            contract.source_dependency::<crate::fixtures::contract::QuietKit>()
-        )
-        .contains("NoManifests")
-        && format!(
-            "{:?}",
-            contract.manifest_diagnostic::<crate::fixtures::contract::QuietKit>()
-        )
-        .contains("NoManifests")
-        && format!(
-            "{:?}",
-            contract.project_namespace_membership::<crate::fixtures::contract::QuietKit>()
-        )
-        .contains("NoManifests")
-        && format!(
-            "{:?}",
-            contract.file_package::<crate::fixtures::contract::QuietKit>()
-        )
-        .contains("NoManifests")
-        && format!(
-            "{:?}",
-            contract.analyzed_source::<crate::fixtures::contract::QuietKit>()
-        )
-        .contains("NoManifests")
+    let reasons_ok = format!("{:?}", contract.module_identity::<QuietKit>()).contains("NotYetRead")
+        && format!("{:?}", contract.package_dependency::<QuietKit>()).contains("NoManifests")
+        && format!("{:?}", contract.workspace_member::<QuietKit>()).contains("NoManifests")
+        && format!("{:?}", contract.source_dependency::<QuietKit>()).contains("NoManifests")
+        && format!("{:?}", contract.manifest_diagnostic::<QuietKit>()).contains("NoManifests")
+        && format!("{:?}", contract.project_namespace_membership::<QuietKit>())
+            .contains("NoManifests")
+        && format!("{:?}", contract.file_package::<QuietKit>()).contains("NoManifests")
+        && format!("{:?}", contract.analyzed_source::<QuietKit>()).contains("NoManifests")
         && resolved.observed_entries == observed
         && resolved.consulted.is_empty()
         && resolved.unlisted.is_empty();
@@ -110,5 +80,5 @@ fn subject((): Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

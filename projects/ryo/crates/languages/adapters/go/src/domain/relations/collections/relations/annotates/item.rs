@@ -1,11 +1,9 @@
 //! The `annotates` relation of the language: the type of each named parameter, result, receiver and field, and of each name a `var` or
 //! `const` gives a type, as written; for what has no name (a result of a type alone), the type of the field.
-
-use crate::domain::file_view::interface::FileViewServicePort;
-
 use crate::domain::definitions::interface::Definitions;
-use ryo_language::Annotates;
-use ryo_language::FillItem;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::GoFile;
+use ryo_language::{Annotates, FillItem, Instruments};
 
 /// The reader the `parse` contract hands the `annotates` relation to, which reads its rows from a file's tree.
 pub(super) struct AnnotatesItem<I, V, R> {
@@ -28,13 +26,13 @@ impl<I, V, R> AnnotatesItem<I, V, R> {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
     R: Definitions + Send + Sync + 'static,
 > FillItem for AnnotatesItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
+    type File<'a> = GoFile<'a>;
     type Relation = Annotates;
     ryo_language::fills! {
         method AnnotatesItem, self, kit = &self.instruments;

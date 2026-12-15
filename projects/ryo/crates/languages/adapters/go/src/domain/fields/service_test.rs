@@ -1,10 +1,11 @@
 //! Verify fields against parsed Go source.
 use super::interface::FieldsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::reading::{position, tree_of, walked};
+use crate::fixtures::reading;
 
 type Input = &'static [u8];
 type Value = usize;
@@ -27,24 +28,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     check(&super::factory::new(QuietKit));
-    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+    cases::run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }
 
 fn subject(source: Input) -> Value {
     let service = super::factory::new(QuietKit);
-    let table = tree_of(source);
-    let tree = walked(table.as_ref(), source);
+    let table = reading::tree_of(source);
+    let tree = reading::walked(table.as_ref(), source);
 
     service
-        .field_names(&tree, position(&tree, Kind::Node(Node::Field), 0))
+        .field_names(&tree, reading::position(&tree, Kind::Node(Node::Field), 0))
         .count()
 }
 
 fn check(service: &impl FieldsServicePort) {
     let source = b"package p\nfunc f(a, b int) {}\n";
-    let table = tree_of(source);
-    let tree = walked(table.as_ref(), source);
-    let node = |kind, index| position(&tree, Kind::Node(kind), index);
+    let table = reading::tree_of(source);
+    let tree = reading::walked(table.as_ref(), source);
+    let node = |kind, index| reading::position(&tree, Kind::Node(kind), index);
 
     let field = node(Node::Field, 0);
     assert_eq!(service.field_type(&tree, field), Some(node(Node::Ident, 4)));

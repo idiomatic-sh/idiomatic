@@ -1,10 +1,8 @@
 //! The `literals` service's cases: a string literal is the text it stands for, as `strconv.Unquote` reads it.
-
-use super::interface::LiteralTextServicePort as _;
-use super::interface::LiteralsServicePort;
-use super::types::Written;
-use super::types::{DecodedString, StringOccurrence, Unquoted};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::interface::{LiteralTextServicePort as _, LiteralsServicePort};
+use super::types::{DecodedString, StringOccurrence, Unquoted, Written};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
 
@@ -98,7 +96,7 @@ fn check(service: &impl LiteralsServicePort) {
 #[test]
 fn succeeds() {
     check(&super::factory::new(QuietKit));
-    run(CASES, Word::Succeeds, |input| {
+    cases::run(CASES, Word::Succeeds, |input| {
         Ok::<Value, Failure>(subject(input))
     });
 }

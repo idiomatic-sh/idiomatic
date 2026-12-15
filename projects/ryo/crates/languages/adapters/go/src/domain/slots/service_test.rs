@@ -1,18 +1,19 @@
 //! Tests for `SlotsService`.
-
 use super::interface::SlotsServicePort;
 use super::types::{FieldSlot, Referencing};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::types::WalkedTree;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::definitions::types::DeclarationReaders;
+use crate::domain::file_view::types::{GoFillScratch, WalkedTree};
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::interface::Output as _;
-use crate::domain::syntax::service::{node_cell, span_of};
-use crate::domain::syntax::types::{Kind, kinds};
+use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::reading::{position, tree_of, walked};
-use ryo_language::{ByteSlice, Count, FileId, Offset, Position};
+use crate::fixtures::reading;
+use ryo_language::{ByteSlice, Count, FileId, FileTrees, Offset, Position, ReferenceRow, TreeRead};
 
 type Input = Node;
 type Value = (FieldSlot, Referencing);
@@ -34,9 +35,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(parent_kind: Input) -> Value {
-    let mut table =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let builder = ryo_language::TreeRead::writer(&mut table, Count::from(kinds().count()));
+    let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
     let mut out = GoTreeWriter {
         builder: &mut *builder,
     };
@@ -50,7 +50,7 @@ fn subject(parent_kind: Input) -> Value {
     );
     out.leave(Offset::from(1_u32));
     out.leave(Offset::from(1_u32));
-    let built = ryo_language::TreeRead::finished(builder).as_ref();
+    let built = TreeRead::finished(builder).as_ref();
     let tree = WalkedTree {
         table: built,
         source: ByteSlice::from(b"x".as_slice()),
@@ -65,7 +65,7 @@ fn subject(parent_kind: Input) -> Value {
             crate::domain::string_token::factory::new(QuietKit),
             crate::domain::scope_lookup::factory::new(QuietKit),
         ),
-        crate::domain::definitions::types::DeclarationReaders {
+        DeclarationReaders {
             fields: crate::domain::fields::factory::new(QuietKit),
             scopes: crate::domain::scope_lookup::factory::new(QuietKit),
             signatures: crate::domain::signature_lookup::factory::new(QuietKit),
@@ -85,34 +85,34 @@ fn succeeds() {
             crate::domain::string_token::factory::new(QuietKit),
             crate::domain::scope_lookup::factory::new(QuietKit),
         ),
-        crate::domain::definitions::types::DeclarationReaders {
+        DeclarationReaders {
             fields: crate::domain::fields::factory::new(QuietKit),
             scopes: crate::domain::scope_lookup::factory::new(QuietKit),
             signatures: crate::domain::signature_lookup::factory::new(QuietKit),
             specs: crate::domain::spec_lookup::factory::new(QuietKit),
         },
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 fn check(service: &impl SlotsServicePort) {
     let source = b"package p\nfunc f() { x := first; x = second }\n";
-    let table = tree_of(source);
-    let tree = walked(table.as_ref(), source);
-    let node = |kind, index| position(&tree, Kind::Node(kind), index);
-    let seeded = crate::fixtures::reading::seeded(["first", "x", "second"]);
+    let table = reading::tree_of(source);
+    let tree = reading::walked(table.as_ref(), source);
+    let node = |kind, index| reading::position(&tree, Kind::Node(kind), index);
+    let seeded = reading::seeded(["first", "x", "second"]);
     let [first, x, second] = seeded.1;
     let mut dictionary = seeded.0;
-    let mut scratch = crate::domain::file_view::types::GoFillScratch::default();
-    let words = crate::fixtures::reading::words(&mut dictionary, &mut scratch);
+    let mut scratch = GoFillScratch::default();
+    let words = reading::words(&mut dictionary, &mut scratch);
     let declared = node(Node::Ident, 2);
     let assigned = node(Node::Ident, 4);
-    let reference = |at, target| ryo_language::ReferenceRow {
-        occurrence: node_cell(&tree, at),
-        owner: node_cell(&tree, node(Node::FuncDecl, 0)),
+    let reference = |at, target| ReferenceRow {
+        occurrence: syntax::node_cell(&tree, at),
+        owner: syntax::node_cell(&tree, node(Node::FuncDecl, 0)),
         target,
         file: tree.file,
-        span: span_of(&tree, at),
+        span: syntax::span_of(&tree, at),
     };
     let initial = reference(node(Node::Ident, 3), first);
     let write = reference(assigned, x);

@@ -1,6 +1,6 @@
 //! Bind the worker's expressions service.
-
 use super::interface::ExpressionsServicePort;
+use super::service::ExpressionsService;
 use crate::domain::declarations::interface::DeclarationsServicePort;
 use crate::domain::grammar::interface::GrammarServicePort;
 use crate::domain::pieces::interface::PiecesServicePort;
@@ -13,5 +13,5 @@ pub(crate) fn new(
     pieces: impl PiecesServicePort + Send + Sync,
     declarations: impl DeclarationsServicePort + Send + Sync,
 ) -> impl ExpressionsServicePort + Send + Sync {
-    super::service::ExpressionsService::new(instruments, grammar, pieces, declarations)
+    ExpressionsService::new(instruments, grammar, pieces, declarations)
 }

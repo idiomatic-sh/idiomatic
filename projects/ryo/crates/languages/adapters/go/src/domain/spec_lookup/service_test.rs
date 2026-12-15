@@ -1,17 +1,20 @@
 //! Tests for `SpecLookupService`.
-
 use super::interface::SpecLookupServicePort;
 use super::types::{Declares, Underlying};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::interface::Output as _;
-use crate::domain::syntax::types::{Kind, kinds};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::reading::{position, tree_of, walked};
-use ryo_language::{ByteSlice, Count, FileId, Offset, Position};
+use crate::fixtures::reading;
+use ryo_language::{
+    ByteSlice, Cells as _, CellsService, Count, FileId, FileTrees, Offset, Position, TreeRead,
+};
 
 type Input = Token;
 type Value = (Option<Declares>, Underlying);
@@ -26,9 +29,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 fn subject(keyword: Input) -> Value {
     let service = super::factory::new(QuietKit);
-    let mut table =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let builder = ryo_language::TreeRead::writer(&mut table, Count::from(kinds().count()));
+    let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
     let mut out = GoTreeWriter {
         builder: &mut *builder,
     };
@@ -48,7 +50,7 @@ fn subject(keyword: Input) -> Value {
     );
     out.leave(Offset::from(12_u32));
     out.leave(Offset::from(12_u32));
-    let built = ryo_language::TreeRead::finished(builder).as_ref();
+    let built = TreeRead::finished(builder).as_ref();
     let tree = WalkedTree {
         table: built,
         source: ByteSlice::from(b"type A = int".as_slice()),
@@ -64,15 +66,14 @@ fn subject(keyword: Input) -> Value {
 #[test]
 fn succeeds() {
     check(&super::factory::new(QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 fn check(service: &impl SpecLookupServicePort) {
-    use ryo_language::{Cells as _, CellsService};
     let source = b"package p\nimport alias \"net\"\ntype T = int\nvar x, y T\n";
-    let table = tree_of(source);
-    let tree = walked(table.as_ref(), source);
-    let node = |kind, i| position(&tree, Kind::Node(kind), i);
+    let table = reading::tree_of(source);
+    let tree = reading::walked(table.as_ref(), source);
+    let node = |kind, i| reading::position(&tree, Kind::Node(kind), i);
     let values = node(Node::ValueSpec, 0);
     let alias = node(Node::TypeSpec, 0);
     let import = node(Node::ImportSpec, 0);

@@ -4,11 +4,11 @@
 //! are then cut at every edge of a node or token and each stretch put, as white space or markup, in the deepest node whose bytes hold
 //! it. A heading opens a section (the events give none) holding it and what follows up to a heading as deep or shallower. The adapter
 //! writes the table in one pass over the stream; this places each stretch by its bytes alone, so a misplaced token is a difference.
-
 use super::super::constants::{OPTIONS, WHITE_SPACE};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, kind_bits};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::{Leafness, Walked};
 use pulldown_cmark::{Event, HeadingLevel, LinkType, MetadataBlockKind, Parser, Tag};
@@ -22,7 +22,7 @@ fn offset(index: usize) -> Offset {
 /// A piece of the tree of kind `kind` over `start..end`.
 fn piece(kind: Kind, leaf: Leafness, start: usize, end: usize) -> Walked {
     Walked {
-        kind: kind_bits(kind),
+        kind: syntax_types::kind_bits(kind),
         leaf,
         start: offset(start),
         end: offset(end),
@@ -288,7 +288,7 @@ pub(crate) fn walked(text: &str) -> Walked {
         place(
             &mut tree,
             Walked {
-                kind: kind_bits(kind),
+                kind: syntax_types::kind_bits(kind),
                 leaf: Leafness::Token,
                 start: from,
                 end: to,

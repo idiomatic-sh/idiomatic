@@ -1,6 +1,5 @@
 //! The `walked_model` service: works out the sections of a walked file from its headings, the section that holds
 //! an element, and what a construct of the file defines, using the worker's file view.
-
 use super::interface::WalkedModelServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{MarkdownFile, MarkdownSyntax, Modelled, SectionedFile};
@@ -8,7 +7,7 @@ use crate::domain::labels::types::{Defined, LabelText};
 use crate::domain::model::types::{Holding, Section, SectionPlace, Sections, Up};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use ryo_language::Position;
+use ryo_language::{FileSummary, Instruments, PointName, Position};
 
 /// Section operations for the current worker.
 #[derive(Clone, Debug)]
@@ -19,29 +18,23 @@ pub(super) struct WalkedModelService<I, V> {
     view: V,
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort<Instruments = I>>
-    WalkedModelService<I, V>
-{
+impl<I: Instruments, V: FileViewServicePort<Instruments = I>> WalkedModelService<I, V> {
     /// Retain the selected inputs across files.
     pub(super) const fn new(instruments: I, view: V) -> Self {
         Self { instruments, view }
     }
     /// Populate the section index on first demand.
     fn settle(&self, syntax: &MarkdownSyntax<'_>, sections: &mut Sections) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                // Keep the original point name for recorded replays after moving settlement.
-                stringify!(FileViews.settle)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            // Keep the original point name for recorded replays after moving settlement.
+            stringify!(FileViews.settle)
+        )));
         sections.0.clear();
         let document_end = self.view.span_at(syntax, Position::from(0_u32)).end;
-        let nodes = u32::try_from(usize::from(
-            ryo_language::FileSummary::from(syntax.table).nodes,
-        ))
-        .unwrap_or(u32::MAX);
+        let nodes =
+            u32::try_from(usize::from(FileSummary::from(syntax.table).nodes)).unwrap_or(u32::MAX);
         for id in 0..nodes {
             let at = Position::from(id);
             let Some(level) = self.view.level_of(syntax, at) else {
@@ -78,8 +71,8 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<Instruments = I>>
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort<Instruments = I>>
-    WalkedModelServicePort<I> for WalkedModelService<I, V>
+impl<I: Instruments, V: FileViewServicePort<Instruments = I>> WalkedModelServicePort<I>
+    for WalkedModelService<I, V>
 {
     fn sectioned<'a>(&self, file: &'a mut MarkdownFile<'_>) -> SectionedFile<'a> {
         let syntax = file.syntax;
@@ -99,10 +92,8 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<Instruments = I>>
     fn holding(&self, syntax: &MarkdownSyntax<'_>, sections: &Sections, at: Position) -> Holding {
         let start = self.view.span_at(syntax, at).start;
         let is_after_nodes = u64::from(u32::from(at))
-            >= u64::try_from(usize::from(
-                ryo_language::FileSummary::from(syntax.table).nodes,
-            ))
-            .unwrap_or(u64::MAX);
+            >= u64::try_from(usize::from(FileSummary::from(syntax.table).nodes))
+                .unwrap_or(u64::MAX);
         let before = if is_after_nodes {
             // a token is numbered after every node: it is after a heading that starts before it
             sections

@@ -1,12 +1,12 @@
 //! Implementation of `PiecesServicePort`: recording and arranging `go/ast` nodes and `go/token` lexemes.
-
-use super::interface::PiecesServicePort;
+use super::interface::{PieceOrderingServicePort, PiecesServicePort};
 use super::types::{AstPieces, Lexeme, PieceOrder, Placed};
 use crate::domain::grammar::interface::GrammarSpanServicePort;
 use crate::domain::grammar::types::{ByteIndex, Concrete, Index};
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use ryo_language::Instruments;
+use ryo_language::{Instruments, PointName};
+use std::cmp::Reverse;
 
 /// Record syntax pieces and order each finished file.
 #[derive(Clone, Debug)]
@@ -55,21 +55,17 @@ impl<I: Instruments, G: GrammarSpanServicePort> PiecesServicePort for PiecesServ
     }
 }
 
-impl<I: Instruments, G: GrammarSpanServicePort> super::interface::PieceOrderingServicePort
-    for PiecesService<I, G>
-{
+impl<I: Instruments, G: GrammarSpanServicePort> PieceOrderingServicePort for PiecesService<I, G> {
     fn arrange(&self, pieces: &mut AstPieces) {
         // Preserve the published replay point for this file-wide pass.
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(PieceArranger.arrange)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(PieceArranger.arrange)
+        )));
         pieces
             .nodes
-            .sort_unstable_by_key(|each| (each.start, std::cmp::Reverse(each.end), each.order));
+            .sort_unstable_by_key(|each| (each.start, Reverse(each.end), each.order));
         self.instruments.leave(mark, &[]);
     }
 }

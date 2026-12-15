@@ -6,21 +6,24 @@
 //! read back the whole file. A heading opens a section, a node the parser does not give, that holds it and the blocks after it up to
 //! the next heading as deep or shallower among the same blocks, and ends where its last block ends. The code a code block holds and the code of a span are written with the text the library read from
 //! them. The library's names stop here; what leaves is the language's own `Kind`.
-
 use super::constants::{NOT_UTF8, OPTIONS};
-use super::schemas::{depth_of, event_kind, level_of, tag_kind};
+use super::schemas;
 use super::types::{Closing, MarkdownText, Stretch, Within};
 use super::writer::NumberedWriter;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::ParserScratch;
-use crate::domain::file_view::types::{DefinitionRecord, OpenSection, PendingCarry, TextSlice};
+use crate::domain::file_view::types::{
+    DefinitionRecord, OpenSection, ParserScratch, PendingCarry, TextSlice,
+};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::field_bits;
-use crate::domain::syntax::types::{Field, Kind, Level, kind_bits};
+use crate::domain::syntax::types::{Field, Kind, Level};
+use crate::domain::syntax::{service as syntax, types as syntax_types};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{Count, NameText, Offset, SyntaxAcceptance};
+use ryo_language::{
+    Count, Instruments, NameText, Offset, PointName, SyntaxAcceptance, TreeRead, Trees, WalkError,
+    WalkRequest,
+};
 
 /// The `pulldown_cmark` syntax adapter.
 #[derive(Debug)]
@@ -55,12 +58,12 @@ fn close_sections<I>(
         '_,
         '_,
         '_,
-        impl ryo_language::TreeRead,
+        impl TreeRead,
         impl FileViewServicePort<Instruments = I>,
     >,
     closing: Closing,
 ) where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     while let Some(open) = writer.walk.sections.last().copied() {
         let held = match closing {
@@ -88,13 +91,13 @@ fn open_section<I>(
         '_,
         '_,
         '_,
-        impl ryo_language::TreeRead,
+        impl TreeRead,
         impl FileViewServicePort<Instruments = I>,
     >,
     level: Level,
     stretch: Stretch,
 ) where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     let depth = Count::from(writer.walk.open.len());
     close_sections(writer, Closing::Heading { depth, level });
@@ -108,13 +111,13 @@ fn enter_construct<I>(
         '_,
         '_,
         '_,
-        impl ryo_language::TreeRead,
+        impl TreeRead,
         impl FileViewServicePort<Instruments = I>,
     >,
     kind: Kind,
     stretch: Stretch,
 ) where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     writer.enter(kind, offset(stretch.start));
     writer.walk.open.push(kind);
@@ -126,12 +129,12 @@ fn leave_construct<I>(
         '_,
         '_,
         '_,
-        impl ryo_language::TreeRead,
+        impl TreeRead,
         impl FileViewServicePort<Instruments = I>,
     >,
     stretch: Stretch,
 ) where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     let depth = Count::from(writer.walk.open.len());
     close_sections(writer, Closing::Within(depth));
@@ -148,7 +151,7 @@ fn emit_event<I>(
         '_,
         '_,
         '_,
-        impl ryo_language::TreeRead,
+        impl TreeRead,
         impl FileViewServicePort<Instruments = I>,
     >,
     event: &Event<'_>,
@@ -156,9 +159,9 @@ fn emit_event<I>(
     stretch: Stretch,
     decoded: Option<NameText<'_>>,
 ) where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    if let Some(kind) = event_kind(event, within) {
+    if let Some(kind) = schemas::event_kind(event, within) {
         let start = offset(stretch.start);
         let end = offset(stretch.end);
         match decoded {
@@ -174,14 +177,14 @@ fn handle_event<I>(
         '_,
         '_,
         '_,
-        impl ryo_language::TreeRead,
+        impl TreeRead,
         impl FileViewServicePort<Instruments = I>,
     >,
     within: &mut Within,
     event: &Event<'_>,
     stretch: Stretch,
 ) where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     match event {
         Event::Start(tag) => {
@@ -211,15 +214,15 @@ fn handle_event<I>(
                 | Tag::MetadataBlock(_) => {}
             }
             if let Tag::Heading { level, .. } = tag {
-                open_section(writer, level_of(*level), stretch);
+                open_section(writer, schemas::level_of(*level), stretch);
             }
-            enter_construct(writer, tag_kind(tag), stretch);
+            enter_construct(writer, schemas::tag_kind(tag), stretch);
             if let Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } = tag {
                 writer.set_pending(NameText::from(dest_url.as_ref()));
             } else if let Tag::FootnoteDefinition(label) = tag {
                 writer.set_pending(NameText::from(label.as_ref()));
             } else if let Tag::Heading { level, .. } = tag {
-                writer.set_pending(depth_of(*level));
+                writer.set_pending(schemas::depth_of(*level));
             } else {
                 writer.clear_pending();
             }
@@ -253,14 +256,11 @@ fn handle_event<I>(
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    S: ryo_language::Trees + Send + Sync + 'static,
-    V: FileViewServicePort<Instruments = I>,
-> SyntaxOutboundPort<I> for SyntaxPulldownCmarkAdapter<I, S, V>
+impl<I: Instruments, S: Trees + Send + Sync + 'static, V: FileViewServicePort<Instruments = I>>
+    SyntaxOutboundPort<I> for SyntaxPulldownCmarkAdapter<I, S, V>
 {
     type Scratch = ParserScratch;
-    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxPulldownCmarkReader<'a, Tree, I, S, V>;
+    type Reader<'a, Tree: TreeRead> = SyntaxPulldownCmarkReader<'a, Tree, I, S, V>;
 }
 
 /// A single file's output and reusable event buffers, bound before parsing.
@@ -296,35 +296,29 @@ impl<'a, Tree, I, S, V>
 }
 
 impl<
-    Tree: ryo_language::TreeRead,
-    I: ryo_language::Instruments,
-    S: ryo_language::Trees + Send + Sync,
+    Tree: TreeRead,
+    I: Instruments,
+    S: Trees + Send + Sync,
     V: FileViewServicePort<Instruments = I>,
 > SyntaxReadServicePort for SyntaxPulldownCmarkReader<'_, Tree, I, S, V>
 {
-    fn read(
-        &mut self,
-        request: &ryo_language::WalkRequest<'_>,
-    ) -> Result<(), ryo_language::WalkError> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let ParserScratch { decodings, walk } = &mut *self.scratch;
         decodings.places.clear();
         decodings.text.0.clear();
         let builder = &mut *self.builder;
         let bytes: &[u8] = request.source.into();
-        let mark = self
-            .parser
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SyntaxPulldownCmarkAdapter.read)
-            )));
+        let mark = self.parser.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(SyntaxPulldownCmarkAdapter.read)
+        )));
         let content = MarkdownText(<&str>::from(
             self.parser.source.readable_text(request.source).0,
         ));
         builder.enter_node(
-            kind_bits(Kind::Node(Node::Root)),
-            field_bits(Field::None),
+            syntax_types::kind_bits(Kind::Node(Node::Root)),
+            syntax::field_bits(Field::None),
             Offset::from(0_u32),
         );
         let parser = Parser::new_ext(content.0, OPTIONS);

@@ -1,7 +1,8 @@
 //! Construct the component behind its contract.
-
 use super::interface::InlineProseServicePort;
+use super::service::InlineProseService;
 use crate::domain::file_view::interface::FileViewServicePort;
+use ryo_language::Instruments;
 
 /// Bind the worker's recorder and selected dependencies.
 pub(crate) fn new<I>(
@@ -9,7 +10,7 @@ pub(crate) fn new<I>(
     view: impl FileViewServicePort<Instruments = I>,
 ) -> impl InlineProseServicePort<I>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::service::InlineProseService::new(instruments, view)
+    InlineProseService::new(instruments, view)
 }

@@ -1,18 +1,20 @@
 //! Crate-level smoke tests for `ryo_json::factory::new`, `JsonPoint`, and
 //! fixture/contract wiring.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::relations::collections::relations::fixtures::contract::check as check_item;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::relations::collections::relations::fixtures::contract;
 use crate::fixtures::contract::{OracleRows, QuietKit, Shape};
 use crate::fixtures::contracts::project;
-use crate::fixtures::reading::reading;
+use crate::fixtures::reading as fixtures_reading;
 use crate::types::JsonPoint;
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
-    FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk,
-    PointName, ProjectEngine, WalkFactoryServicePort,
+    CellsService, Comment, DecodedService, DiagnosticRowsService, Dictionaries, Entry, FileTrees,
+    FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration, Mapping,
+    NumberedWalk, PointName, ProjectDependencies, ProjectEngine, ProjectInputsServicePort as _,
+    RegistrationServicePort, SequenceElement, SourceLocation, SourceTextService, StringLiteral,
+    SymbolTableService, SyntaxError, TextRoles, WalkFactoryServicePort, WalkSelection,
 };
 
 /// Test registrar verifying that `factory::new` passes concrete walk and project implementations.
@@ -39,30 +41,30 @@ impl<'a, W, P, T> From<RegistrationInputs<'a, W, P, T>> for PendingRegistration<
     }
 }
 
-impl<I: Instruments, T: ryo_language::FileTrees> LanguageRegistration<I> for CaptureRegistrar<T> {
+impl<I: Instruments, T: FileTrees> LanguageRegistration<I> for CaptureRegistrar<T> {
     type Trees = T;
     fn trees(&self) -> &T {
         &self.trees
     }
-    type Table = ryo_language::SymbolTableService;
+    type Table = SymbolTableService;
     fn symbol_table(&self) -> Self::Table {
-        ryo_language::SymbolTableService
+        SymbolTableService
     }
     type Registered = LanguageName;
     type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
+        = PendingRegistration<'a, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
     where
         Self: 'a,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-        D: ryo_language::Dictionaries<Instruments = I>,
+        D: Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static;
 }
 
-impl<I: Instruments, F, P, D, T: ryo_language::FileTrees> ryo_language::RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D, ryo_language::SymbolTableService, T>, P, T>
+impl<I: Instruments, F, P, D, T: FileTrees> RegistrationServicePort
+    for PendingRegistration<'_, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: ryo_language::Dictionaries<Instruments = I>,
+    D: Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
 {
     type Registered = LanguageName;
@@ -136,19 +138,17 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
             })
         }
         Scenario::Fixtures => {
-            check_item::<ryo_language::Comment>(&reading::<ryo_language::Comment>("// a\n{}"));
-            check_item::<ryo_language::Entry>(&reading::<ryo_language::Entry>(r#"{"key":1}"#));
-            check_item::<ryo_language::Mapping>(&reading::<ryo_language::Mapping>("{}"));
-            check_item::<ryo_language::SequenceElement>(&reading::<ryo_language::SequenceElement>(
+            contract::check::<Comment>(&fixtures_reading::reading::<Comment>("// a\n{}"));
+            contract::check::<Entry>(&fixtures_reading::reading::<Entry>(r#"{"key":1}"#));
+            contract::check::<Mapping>(&fixtures_reading::reading::<Mapping>("{}"));
+            contract::check::<SequenceElement>(&fixtures_reading::reading::<SequenceElement>(
                 "[0]",
             ));
-            check_item::<ryo_language::SourceLocation>(&reading::<ryo_language::SourceLocation>(
-                "{}",
-            ));
-            check_item::<ryo_language::StringLiteral>(&reading::<ryo_language::StringLiteral>(
+            contract::check::<SourceLocation>(&fixtures_reading::reading::<SourceLocation>("{}"));
+            contract::check::<StringLiteral>(&fixtures_reading::reading::<StringLiteral>(
                 r#""text""#,
             ));
-            check_item::<ryo_language::SyntaxError>(&reading::<ryo_language::SyntaxError>("["));
+            contract::check::<SyntaxError>(&fixtures_reading::reading::<SyntaxError>("["));
             assert!(
                 project().manifests().is_empty(),
                 "JSON project contract must declare no manifests"
@@ -189,7 +189,7 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 /// Register through a typed custom policy.
@@ -197,23 +197,23 @@ fn registered() -> Result<&'static str, FixedNamesError> {
     let mut registrar = CaptureRegistrar {
         trees: ryo_language::testing::trees::factory::new(QuietKit),
     };
-    let dependencies = || ryo_language::ProjectDependencies {
+    let dependencies = || ProjectDependencies {
         files: ryo_language::factory::new(QuietKit).files(),
         context: ryo_language::factory::new(QuietKit).context(),
     };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&registrar.trees).clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+    let lookup = FileTrees::lookup(&registrar.trees).clone();
+    let selected = ryo_language::factory::new(WalkSelection {
         instruments: QuietKit,
         project: dependencies,
-        worker: move |observer: QuietKit| ryo_language::TextRoles {
+        worker: move |observer: QuietKit| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
-            source: ryo_language::SourceTextService::owned(observer),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
-            relations: ryo_language::DecodedService,
+            cells: CellsService,
+            source: SourceTextService::owned(observer),
+            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
+            relations: DecodedService,
         },
     })
     .registration();

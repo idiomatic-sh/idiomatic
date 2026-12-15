@@ -1,7 +1,7 @@
 //! Check the spans operation with the production service.
-
-use super::super::{ByteIndex, GrammarSpanServicePort, Index, tree};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::super::{ByteIndex, GrammarSpanServicePort, Index};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 
 type Input = Index;
@@ -17,12 +17,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 #[test]
 fn succeeds() {
     check(&super::super::super::factory::new(QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 fn subject(input: Input) -> Value {
     let service = super::super::super::factory::new(QuietKit);
-    let input_tree = tree();
+    let input_tree = super::super::tree();
     (
         service.start(&input_tree, input),
         service.ending(&input_tree, input),
@@ -30,7 +30,7 @@ fn subject(input: Input) -> Value {
 }
 
 fn check(service: &impl GrammarSpanServicePort) {
-    let input = tree();
+    let input = super::super::tree();
     assert_eq!(service.start(&input, Index(4)), ByteIndex(3));
     assert_eq!(service.ending(&input, Index(5)), ByteIndex(30));
 }

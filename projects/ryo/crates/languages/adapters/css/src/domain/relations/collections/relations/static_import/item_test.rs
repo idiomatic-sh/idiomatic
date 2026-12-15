@@ -1,9 +1,11 @@
 //! Check `static_import` through the worker's production reader.
-
-use super::super::fixtures::contract::{Source, check_with};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::super::fixtures::contract;
+use super::super::fixtures::contract::Source;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::reading;
 use ryo_language::{RelationsItem as _, StaticImport};
+use ryo_replay::PointProbe;
 
 type Input = Source;
 type Value = usize;
@@ -33,14 +35,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Run the typed reader against the case's full reference.
 fn subject(source: Input) -> Value {
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::relations::collections::relations::static_import::item::",
         stringify!(StaticImportItem),
         ".fill"
     ));
     let reader = reading::new(point.worker(), point.storage());
-    check_with(source, StaticImport::kinds(), |path, source| {
+    contract::check_with(source, StaticImport::kinds(), |path, source| {
         point
             .verify_once(|| reader.read_at::<StaticImport>(path, source))
             .expect("one worker fill")
@@ -49,5 +51,5 @@ fn subject(source: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+    cases::run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }

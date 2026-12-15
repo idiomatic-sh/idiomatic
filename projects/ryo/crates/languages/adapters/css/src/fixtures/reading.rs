@@ -1,9 +1,11 @@
 //! Reading a source with the language's own walk, for tests of relation items.
-
 use crate::fixtures::contract::QuietKit;
-use crate::inbound::use_cases::walk::fixtures::{FillProbe, FillSummary, all_columns};
+use crate::inbound::use_cases::walk::fixtures;
+use crate::inbound::use_cases::walk::fixtures::{FillProbe, FillSummary};
 use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{CatalogMembership, Count, FactAnswer, Instruments, RelationsItem, SourcePath};
+use ryo_language::{
+    ByteSlice, CatalogMembership, Count, FactAnswer, Instruments, RelationsItem, SourcePath,
+};
 
 /// The path every source is read as, which a file cell of a row shows.
 pub(crate) const SHOWN: &str = "item.css";
@@ -57,9 +59,9 @@ impl<W: WalkProviderServicePort<Instruments = I>, I: Instruments> Reader<W, I> {
         let count = Count::from(Item::TYPED_COLUMNS.len());
         match FillProbe::new(&self.walk, self.storage).fill(
             SourcePath::from(shown),
-            ryo_language::ByteSlice::from(source),
+            ByteSlice::from(source),
             relation,
-            all_columns(count),
+            fixtures::all_columns(count),
         ) {
             Ok(summary) => summary,
             Err(error) => panic!("reading sample failed: {error:?}"),

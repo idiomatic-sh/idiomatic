@@ -1,17 +1,18 @@
 //! Decode TOML values and write their typed relation rows in document order.
-
 use super::constants::{UNDECODED, UNREADABLE_VALUE};
 use super::interface::WalkedValuesServicePort;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{ModelledFile, TomlSyntax};
 use crate::domain::model::constants::{DECIMAL, RADIX_PREFIXES};
-use crate::domain::model::types::Readability;
-use crate::domain::model::types::Stringness;
+use crate::domain::model::types::{Readability, Stringness};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::value_kind;
-use crate::domain::syntax::types::{Kind, kind_bits};
+use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::types::Token;
-use ryo_language::{Dictionary, Flag, Integer, NameText, Position, Symbol, ValueKind};
-use ryo_language::{EntryRow, Missing, ReportText, SequenceElementRow, StringLiteralRow};
+use ryo_language::{
+    Dictionary, EntryRow, Flag, Instruments, Integer, Missing, NameText, PointName, Position,
+    ReportText, Rows, SequenceElementRow, StringLiteralRow, Symbol, ValueKind,
+};
 
 /// Worker operations for walked values.
 #[derive(Clone, Debug)]
@@ -30,22 +31,20 @@ impl<I, V> WalkedValuesService<I, V> {
 
 impl<I, V> WalkedValuesServicePort<I> for WalkedValuesService<I, V>
 where
-    I: ryo_language::Instruments,
-    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
 {
     fn entry_rows(
         &self,
         document: ModelledFile<'_>,
         words: &mut Dictionary,
-        rows: &mut impl ryo_language::Rows<EntryRow>,
+        rows: &mut impl Rows<EntryRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(WalkedValuesService.entry_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(WalkedValuesService.entry_rows)
+        )));
         let ModelledFile { model, syntax } = document;
         for fact in &model.entries {
             let value = fact.value;
@@ -76,15 +75,13 @@ where
         &self,
         document: ModelledFile<'_>,
         words: &mut Dictionary,
-        rows: &mut impl ryo_language::Rows<SequenceElementRow>,
+        rows: &mut impl Rows<SequenceElementRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(WalkedValuesService.sequence_element_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(WalkedValuesService.sequence_element_rows)
+        )));
         let ModelledFile { model, syntax } = document;
         for fact in &model.elements {
             let at = Some(fact.occurrence);
@@ -110,22 +107,20 @@ where
         &self,
         syntax: TomlSyntax<'_>,
         words: &mut Dictionary,
-        rows: &mut impl ryo_language::Rows<StringLiteralRow>,
+        rows: &mut impl Rows<StringLiteralRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(WalkedValuesService.string_literal_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(WalkedValuesService.string_literal_rows)
+        )));
         for kind in [
             Token::BasicString,
             Token::LiteralString,
             Token::MlBasicString,
             Token::MlLiteralString,
         ] {
-            for &id in &syntax.table[kind_bits(Kind::Token(kind))] {
+            for &id in &syntax.table[syntax_types::kind_bits(Kind::Token(kind))] {
                 if self.stringness(&syntax, id) != Stringness::Value {
                     continue;
                 }
@@ -171,14 +166,18 @@ where
         words: &mut Dictionary,
         at: Option<Position>,
     ) -> Symbol {
-        at.filter(|each| value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::String))
-            .and_then(|each| self.decoded_name(syntax, words, each))
-            .unwrap_or(Symbol::NO_SYMBOL)
+        at.filter(|each| {
+            syntax::value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::String)
+        })
+        .and_then(|each| self.decoded_name(syntax, words, each))
+        .unwrap_or(Symbol::NO_SYMBOL)
     }
 
     fn boolean(&self, syntax: &TomlSyntax<'_>, at: Option<Position>) -> Flag {
         let raised = at
-            .filter(|each| value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::Boolean))
+            .filter(|each| {
+                syntax::value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::Boolean)
+            })
             .and_then(|each| self.view.decoded(syntax, each))
             // a decoded value that does not read as the kind its node says is no value, which the column holds as its default
             .is_some_and(|slice| slice.0.parse::<bool>() == Ok(true));
@@ -187,7 +186,9 @@ where
 
     fn integer(&self, syntax: &TomlSyntax<'_>, at: Option<Position>) -> Integer {
         let parsed = at
-            .filter(|each| value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::Integer))
+            .filter(|each| {
+                syntax::value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::Integer)
+            })
             .and_then(|each| self.view.decoded(syntax, each))
             .map(|slice| slice.0.parse::<i64>());
         match parsed {
@@ -203,27 +204,29 @@ where
         at: Option<Position>,
         wanted: ValueKind,
     ) -> Symbol {
-        at.filter(|each| value_kind(self.view.kind(syntax, *each)) == Some(wanted))
+        at.filter(|each| syntax::value_kind(self.view.kind(syntax, *each)) == Some(wanted))
             .and_then(|each| self.decoded_name(syntax, words, each))
             .unwrap_or(Symbol::NO_SYMBOL)
     }
 
     fn radix(&self, syntax: &TomlSyntax<'_>, at: Option<Position>) -> Integer {
         Integer::from(
-            at.filter(|each| value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::Integer))
-                .map_or(0_i64, |each| {
-                    let text = self.view.written(syntax, each).0;
-                    RADIX_PREFIXES
-                        .iter()
-                        .find(|(prefix, _)| text.starts_with(prefix))
-                        .map_or(DECIMAL, |(_, base)| *base)
-                }),
+            at.filter(|each| {
+                syntax::value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::Integer)
+            })
+            .map_or(0_i64, |each| {
+                let text = self.view.written(syntax, each).0;
+                RADIX_PREFIXES
+                    .iter()
+                    .find(|(prefix, _)| text.starts_with(prefix))
+                    .map_or(DECIMAL, |(_, base)| *base)
+            }),
         )
     }
 
     fn stringness(&self, syntax: &TomlSyntax<'_>, at: Position) -> Stringness {
         if self.view.kind(syntax, self.view.parent(syntax, at)) != Kind::Node(Node::Key)
-            && value_kind(self.view.kind(syntax, at)) == Some(ValueKind::String)
+            && syntax::value_kind(self.view.kind(syntax, at)) == Some(ValueKind::String)
         {
             Stringness::Value
         } else {

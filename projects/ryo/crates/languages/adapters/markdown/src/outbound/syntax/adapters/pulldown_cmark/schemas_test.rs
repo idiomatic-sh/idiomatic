@@ -1,13 +1,13 @@
 //! The schemas' cases: each of the library's kinds is the kind of the same meaning, and every kind the library names is mapped to a
 //! kind of the language or named as dropped with its reason.
-
 use super::super::constants::DEPTHS;
 use super::super::types::Within;
-use super::{depth_of, event_kind, tag_kind};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, kind_bits, kind_of};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use pulldown_cmark::{
     BlockQuoteKind, CodeBlockKind, CowStr, Event, HeadingLevel, LinkType, MetadataBlockKind, Tag,
     TagEnd,
@@ -263,25 +263,25 @@ fn accounted(piece: &Piece) -> bool {
         return !reason.is_empty();
     }
     let kind = match piece {
-        Piece::Construct(tag) => Some(tag_kind(tag)),
-        Piece::Leaf(event) => event_kind(event, Within::Prose),
+        Piece::Construct(tag) => Some(super::tag_kind(tag)),
+        Piece::Leaf(event) => super::event_kind(event, Within::Prose),
     };
-    kind.is_some_and(|each| kind_of(kind_bits(each)) == each)
+    kind.is_some_and(|each| syntax_types::kind_of(syntax_types::kind_bits(each)) == each)
 }
 
 /// Evaluates one schema mapping case.
 fn subject(given: Input) -> Value {
     match given {
-        Given::One(tag) => Seen::Kind(tag_kind(&tag())),
-        Given::Depth(level) => Seen::Depth(depth_of(level)),
-        Given::Indent => {
-            Seen::Dropped(event_kind(&Event::Text(CowStr::Borrowed(" ")), Within::Indent).is_none())
-        }
+        Given::One(tag) => Seen::Kind(super::tag_kind(&tag())),
+        Given::Depth(level) => Seen::Depth(super::depth_of(level)),
+        Given::Indent => Seen::Dropped(
+            super::event_kind(&Event::Text(CowStr::Borrowed(" ")), Within::Indent).is_none(),
+        ),
         Given::Every => Seen::Accounted(library_kinds().iter().all(accounted)),
     }
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

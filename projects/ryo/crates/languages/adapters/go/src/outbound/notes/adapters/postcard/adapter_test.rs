@@ -1,12 +1,13 @@
 //! The `postcard` adapter of the notes port: the port's contract rows run through it, then the cases specific to it: the bytes postcard
 //! writes, and what is nothing.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::{ImportNote, ImportPath, ImportSpelling, Note};
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::notes::errors::NotesError;
-use crate::outbound::notes::fixtures::contract::check;
+
 use crate::outbound::notes::interface::NotesOutboundPort as _;
-use ryo_language::{Bytes, Offset};
+use ryo_language::{ByteSlice, Bytes, Offset};
 
 /// A scenario: what is done with the notes, shown.
 type Input = fn() -> Result<String, NotesError>;
@@ -35,13 +36,13 @@ fn note() -> Note {
 
 fn written_bytes(note: &Note) -> Bytes {
     let mut out = Bytes::from(vec![9, 9, 9]);
-    super::factory::new(crate::fixtures::contract::QuietKit).write(note, &mut out);
+    super::factory::new(QuietKit).write(note, &mut out);
     out
 }
 
 fn read_back() -> Result<String, NotesError> {
     let bytes = written_bytes(&note());
-    super::factory::new(crate::fixtures::contract::QuietKit)
+    super::factory::new(QuietKit)
         .note_in(bytes.as_slice())
         .map(|each| (each == note()).to_string())
 }
@@ -49,16 +50,16 @@ fn read_back() -> Result<String, NotesError> {
 fn cut_short() -> Result<String, NotesError> {
     let bytes = written_bytes(&note());
     let raw: &[u8] = bytes.as_slice().into();
-    super::factory::new(crate::fixtures::contract::QuietKit)
-        .note_in(ryo_language::ByteSlice::from(&raw[..raw.len() - 1]))
+    super::factory::new(QuietKit)
+        .note_in(ByteSlice::from(&raw[..raw.len() - 1]))
         .map(|_| String::new())
 }
 
 fn trailing() -> Result<String, NotesError> {
     let mut raw = <&[u8]>::from(written_bytes(&note()).as_slice()).to_vec();
     raw.push(0);
-    super::factory::new(crate::fixtures::contract::QuietKit)
-        .note_in(ryo_language::ByteSlice::from(raw.as_slice()))
+    super::factory::new(QuietKit)
+        .note_in(ByteSlice::from(raw.as_slice()))
         .map(|_| String::new())
 }
 
@@ -122,7 +123,7 @@ fn subject(shown: String) -> Value {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(crate::fixtures::contract::QuietKit));
-    run(CASES, Word::Succeeds, |input| input().map(subject));
-    run(CASES, Word::Refuses, |input| input().map(subject));
+    crate::outbound::notes::fixtures::contract::check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, |input| input().map(subject));
+    cases::run(CASES, Word::Refuses, |input| input().map(subject));
 }

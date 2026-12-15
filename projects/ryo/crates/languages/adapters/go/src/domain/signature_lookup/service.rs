@@ -1,33 +1,33 @@
 //! Implementation of `SignatureLookupServicePort`.
-
 use super::interface::SignatureLookupServicePort;
 use super::types::{Callable, Listing, Signature};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{child, children, kind, nodes, parent};
+use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::Position;
+use ryo_language::{Instruments, PointName, Position};
 
 /// Whether the list at `list` is written between brackets: the type parameters of a function or a type.
 fn bracketed(tree: &WalkedTree<'_>, list: Position) -> Option<Position> {
-    children(tree, list)
+    syntax::children(tree, list)
         .next()
-        .filter(|first| kind(tree, *first) == Kind::Token(Token::Lbrack))
+        .filter(|first| syntax::kind(tree, *first) == Kind::Token(Token::Lbrack))
 }
 
 /// The parts of the function type at `function_type`.
 fn of_type(tree: &WalkedTree<'_>, function_type: Position) -> Signature {
-    let named = nodes(tree, function_type).any(|each| kind(tree, each) == Kind::Node(Node::Ident));
+    let named = syntax::nodes(tree, function_type)
+        .any(|each| syntax::kind(tree, each) == Kind::Node(Node::Ident));
     let mut found = Signature::default();
     let mut passed = false;
-    for each in nodes(tree, function_type) {
-        if kind(tree, each) == Kind::Node(Node::Ident) {
+    for each in syntax::nodes(tree, function_type) {
+        if syntax::kind(tree, each) == Kind::Node(Node::Ident) {
             found.name = Some(each);
             passed = true;
             continue;
         }
-        if kind(tree, each) == Kind::Node(Node::FieldList) {
+        if syntax::kind(tree, each) == Kind::Node(Node::FieldList) {
             if named && !passed {
                 found.receiver = Some(each);
             } else if bracketed(tree, each).is_some() {
@@ -42,30 +42,30 @@ fn of_type(tree: &WalkedTree<'_>, function_type: Position) -> Signature {
     found
 }
 
-impl<I: ryo_language::Instruments> SignatureLookupServicePort for SignatureLookupService<I> {
+impl<I: Instruments> SignatureLookupServicePort for SignatureLookupService<I> {
     fn signature(&self, tree: &WalkedTree<'_>, function: Position) -> Signature {
         self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(SignatureLookupService.signature)
             )),
             || {
-                let Some(function_type) = nodes(tree, function)
-                    .find(|each| kind(tree, *each) == Kind::Node(Node::FuncType))
+                let Some(function_type) = syntax::nodes(tree, function)
+                    .find(|each| syntax::kind(tree, *each) == Kind::Node(Node::FuncType))
                 else {
                     return Signature::default();
                 };
                 let mut found = of_type(tree, function_type);
-                found.body = child(tree, function, Kind::Node(Node::BlockStmt));
+                found.body = syntax::child(tree, function, Kind::Node(Node::BlockStmt));
                 found
             },
         )
     }
 
     fn listing(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Listing> {
-        let holder = parent(tree, list);
-        match kind(tree, holder) {
+        let holder = syntax::parent(tree, list);
+        match syntax::kind(tree, holder) {
             Kind::Node(Node::StructType) => Some(Listing::Members),
             Kind::Node(Node::InterfaceType) => Some(Listing::Methods),
             Kind::Node(Node::TypeSpec) => Some(Listing::TypeParameters),
@@ -86,15 +86,15 @@ impl<I: ryo_language::Instruments> SignatureLookupServicePort for SignatureLooku
     }
 
     fn callable(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Callable> {
-        let function_type = parent(tree, list);
-        if kind(tree, function_type) != Kind::Node(Node::FuncType) {
+        let function_type = syntax::parent(tree, list);
+        if syntax::kind(tree, function_type) != Kind::Node(Node::FuncType) {
             return None;
         }
-        let holder = parent(tree, function_type);
-        match kind(tree, holder) {
+        let holder = syntax::parent(tree, function_type);
+        match syntax::kind(tree, holder) {
             Kind::Node(Node::FuncDecl | Node::FuncLit) => Some(Callable { callable: holder }),
             Kind::Node(Node::Field)
-                if self.listing(tree, parent(tree, holder)) == Some(Listing::Methods) =>
+                if self.listing(tree, syntax::parent(tree, holder)) == Some(Listing::Methods) =>
             {
                 Some(Callable { callable: holder })
             }
@@ -109,7 +109,7 @@ pub(super) struct SignatureLookupService<I> {
     /// Worker recorder.
     instruments: I,
 }
-impl<I: ryo_language::Instruments> SignatureLookupService<I> {
+impl<I: Instruments> SignatureLookupService<I> {
     /// Bind once per worker.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }

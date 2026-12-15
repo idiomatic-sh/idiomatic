@@ -1,5 +1,4 @@
 //! Write numbered syntax events, buffering each declaration until the roles of its parts are known.
-
 use super::constants::EMPTY;
 use super::types::HoldState;
 use crate::domain::extras::types::Extra;
@@ -9,11 +8,12 @@ use crate::domain::file_view::types::{
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{BANG, IMPORTANT};
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{
-    ColonPresence, Field, Importance, Kind, NamePresence, Word, WordPosition, WordTotal, kind_bits,
+    ColonPresence, Field, Importance, Kind, NamePresence, Word, WordPosition, WordTotal,
 };
 use crate::domain::tokens::types::Token as Lexeme;
-use ryo_language::{ByteSlice, Count, NameText, Offset};
+use ryo_language::{ByteSlice, Count, FieldCode, NameText, Offset, TreeRead};
 
 /// Reports whether `(bang, word)` forms CSS `!important`.
 #[must_use = "discarding the returned value drops computed data"]
@@ -110,9 +110,7 @@ fn word_of<'a>(source: ByteSlice<'a>, held_text: &'a TextBuffer, part: DeclPart)
     }
 }
 
-impl<'b, 't, 'd, Tree: ryo_language::TreeRead, V: FileViewServicePort>
-    Numbered<'b, 't, 'd, Tree, V>
-{
+impl<'b, 't, 'd, Tree: TreeRead, V: FileViewServicePort> Numbered<'b, 't, 'd, Tree, V> {
     /// A tree written through `builder`, whose stylesheet node is open, over the bytes `text` of the file.
     pub(super) fn new(
         builder: &'b mut Tree,
@@ -222,19 +220,20 @@ impl<'b, 't, 'd, Tree: ryo_language::TreeRead, V: FileViewServicePort>
     fn flush(&mut self, at: Offset) {
         self.assign_roles();
         for (place, op) in self.held.ops.iter().enumerate() {
-            let field = ryo_language::FieldCode::from(
-                self.held.roles.get(place).copied().unwrap_or(Field::None),
-            );
+            let field = FieldCode::from(self.held.roles.get(place).copied().unwrap_or(Field::None));
             match *op {
                 HeldOp::Enter(kind, start) => {
-                    self.builder.enter_node(kind_bits(kind), field, start);
+                    self.builder
+                        .enter_node(syntax_types::kind_bits(kind), field, start);
                 }
                 HeldOp::Leave(end) => self.builder.leave_node(end),
                 HeldOp::Token(kind, from, to, None) => {
-                    self.builder.token(kind_bits(kind), field, from, to);
+                    self.builder
+                        .token(syntax_types::kind_bits(kind), field, from, to);
                 }
                 HeldOp::Token(kind, from, to, Some(range)) => {
-                    self.builder.token(kind_bits(kind), field, from, to);
+                    self.builder
+                        .token(syntax_types::kind_bits(kind), field, from, to);
                     if let Some(decoded) = self.held.text.0.get(range.start.0..range.end.0) {
                         self.view
                             .record(self.decodings, from, to, NameText::from(decoded));
@@ -248,7 +247,7 @@ impl<'b, 't, 'd, Tree: ryo_language::TreeRead, V: FileViewServicePort>
     }
 }
 
-impl<Tree: ryo_language::TreeRead, V: FileViewServicePort> Numbered<'_, '_, '_, Tree, V> {
+impl<Tree: TreeRead, V: FileViewServicePort> Numbered<'_, '_, '_, Tree, V> {
     /// Open a node, holding its children until declaration roles are available.
     pub(super) fn enter(&mut self, kind: Kind, at: Offset) {
         if self.holding == HoldState::Buffering {
@@ -257,8 +256,8 @@ impl<Tree: ryo_language::TreeRead, V: FileViewServicePort> Numbered<'_, '_, '_, 
             return;
         }
         self.builder.enter_node(
-            kind_bits(kind),
-            ryo_language::FieldCode::from(Field::None),
+            syntax_types::kind_bits(kind),
+            FieldCode::from(Field::None),
             at,
         );
         if kind == Kind::Node(Node::Declaration) {
@@ -305,8 +304,9 @@ impl<Tree: ryo_language::TreeRead, V: FileViewServicePort> Numbered<'_, '_, '_, 
             self.held.ops.push(HeldOp::Token(kind, from, to, range));
             return;
         }
-        let field = ryo_language::FieldCode::from(Field::None);
-        self.builder.token(kind_bits(kind), field, from, to);
+        let field = FieldCode::from(Field::None);
+        self.builder
+            .token(syntax_types::kind_bits(kind), field, from, to);
         if let Some(text) = decoded {
             self.view.record(self.decodings, from, to, text);
         }

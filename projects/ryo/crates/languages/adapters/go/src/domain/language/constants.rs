@@ -1,4 +1,5 @@
 //! The names of the `language` concept: the file names the language reads, text that came from disk.
+use ryo_language::{ReasonName, SkippedDirectory, UnknownName, UnknownReason};
 
 /// The ending of the paths of go files.
 pub(crate) const EXTENSION: &str = ".go";
@@ -10,8 +11,7 @@ pub(crate) const MODULE_BASENAME: &str = "go.mod";
 pub(crate) const PATH_SEPARATOR: char = '/';
 
 /// The directories the language never reads: the go command does not match the packages of a `vendor` directory with `./...` (`go help packages`).
-pub(crate) const SKIPS: &[ryo_language::SkippedDirectory] =
-    &[ryo_language::SkippedDirectory::literal(b"vendor")];
+pub(crate) const SKIPS: &[SkippedDirectory] = &[SkippedDirectory::literal(b"vendor")];
 
 /// What the language is called, in listings: the name of its directory.
 pub(crate) const NAME: &str = "go";
@@ -30,29 +30,29 @@ pub(crate) const COUNT_ELEMENTS: &str = "elements";
 
 /// The reasons the language declares for a name it cannot resolve statically, each named once, in the order of `Unresolved`: what a
 /// row's unknown value says.
-pub(crate) const UNKNOWN_REASONS: &[ryo_language::UnknownName] = &[
-    ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason::declared::<32_u8>(),
-        text: ryo_language::ReasonName::literal("dynamic-callee"),
+pub(crate) const UNKNOWN_REASONS: &[UnknownName] = &[
+    UnknownName {
+        reason: UnknownReason::declared::<32_u8>(),
+        text: ReasonName::literal("dynamic-callee"),
     },
-    ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason::declared::<33_u8>(),
-        text: ryo_language::ReasonName::literal("declared-by-package"),
+    UnknownName {
+        reason: UnknownReason::declared::<33_u8>(),
+        text: ReasonName::literal("declared-by-package"),
     },
-    ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason::declared::<34_u8>(),
-        text: ryo_language::ReasonName::literal("dot-import"),
+    UnknownName {
+        reason: UnknownReason::declared::<34_u8>(),
+        text: ReasonName::literal("dot-import"),
     },
-    ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason::declared::<35_u8>(),
-        text: ryo_language::ReasonName::literal("not-text"),
+    UnknownName {
+        reason: UnknownReason::declared::<35_u8>(),
+        text: ReasonName::literal("not-text"),
     },
-    ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason::declared::<36_u8>(),
-        text: ryo_language::ReasonName::literal("unnamed"),
+    UnknownName {
+        reason: UnknownReason::declared::<36_u8>(),
+        text: ReasonName::literal("unnamed"),
     },
-    ryo_language::UnknownName {
-        reason: ryo_language::UnknownReason::declared::<37_u8>(),
-        text: ryo_language::ReasonName::literal("ambiguous-key"),
+    UnknownName {
+        reason: UnknownReason::declared::<37_u8>(),
+        text: ReasonName::literal("ambiguous-key"),
     },
 ];

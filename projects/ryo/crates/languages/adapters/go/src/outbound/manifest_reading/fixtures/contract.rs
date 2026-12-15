@@ -1,8 +1,8 @@
 //! What every `project` adapter must pass.
-
 use super::super::errors::ManifestReadingError;
 use super::super::interface::ManifestReadingOutboundPort;
-use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Selection, Word};
 use crate::domain::modules::types::Manifestness;
 use ryo_language::ManifestText;
 
@@ -68,7 +68,7 @@ pub(crate) fn check(adapter: &impl ManifestReadingOutboundPort) {
             adapter.declared(Manifestness::Module, &ManifestText::from(text.to_owned()))?;
         Ok(declared.module.map_or("", |module| Box::leak(module.0)))
     };
-    run(CASES, Word::Succeeds, subject);
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Refuses, subject);
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }

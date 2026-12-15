@@ -1,20 +1,23 @@
 //! The `tree_sitter_go` adapter runs the port's contract, and its own cases: the tree it writes for a file is the tree `go/ast` makes of
 //! it, the tokens of the table spell the file, and what the library says of a broken file is reported.
-
-use super::fixtures::walk::{
-    Acceptance, acceptance, differs, parsed, pinned, refused_files, walked,
-};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::types::{kind_name, kind_of};
+use super::fixtures::walk;
+use super::fixtures::walk::Acceptance;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Kind, kind_name};
+use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::Walked;
-use crate::fixtures::reading::{parser_with, tree_of};
-use crate::outbound::syntax::fixtures::contract::{self, check};
+use crate::fixtures::reading;
 
-use ryo_language::{ElementForm, FileColumns, Position, TreeRead as _, TreeText as _};
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
+use ryo_language::{
+    Element, ElementForm, FileColumns, FileSummary, Instruments, LosslessTreesService,
+    MeasurementCount, OutcomeName, PointName, Position, SourceTextService, TreeRead as _,
+    TreeText as _,
 };
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// What a row reads.
 #[derive(Clone, Copy, Debug)]
@@ -78,15 +81,15 @@ fn preorder(
     visit: &mut impl FnMut(Position, usize),
 ) {
     visit(at, depth_val);
-    for &child in ryo_language::Element::from((tree, at)).children {
+    for &child in Element::from((tree, at)).children {
         preorder(tree, child, depth_val + 1, visit);
     }
 }
 
 /// The elements of the table, one line each: how deep, its kind and the bytes it spans.
 fn outline(bytes: &[u8]) -> Vec<String> {
-    let tree = tree_of(bytes);
-    if usize::from(ryo_language::FileSummary::from(tree.as_ref()).elements) == 0 {
+    let tree = reading::tree_of(bytes);
+    if usize::from(FileSummary::from(tree.as_ref()).elements) == 0 {
         return Vec::new();
     }
     let mut lines = Vec::new();
@@ -95,11 +98,11 @@ fn outline(bytes: &[u8]) -> Vec<String> {
         Position::from(0_u32),
         0,
         &mut |at, depth_val| {
-            let span = ryo_language::Element::from((tree.as_ref(), at)).span;
+            let span = Element::from((tree.as_ref(), at)).span;
             lines.push(format!(
                 "{}{} {}..{}",
                 " ".repeat(depth_val),
-                <&str>::from(kind_name(kind_of(tree.kind_of(at)))),
+                <&str>::from(kind_name(syntax_types::kind_of(tree.kind_of(at)))),
                 u32::from(span.start),
                 u32::from(span.end)
             ));
@@ -125,15 +128,15 @@ fn kinds(bytes: &[u8]) -> Vec<String> {
 
 /// Our tree of the file, written as the Go program writes the standard's and read back the same way.
 fn ours(bytes: &[u8]) -> Walked {
-    let tree = tree_of(bytes);
+    let tree = reading::tree_of(bytes);
     let mut lines = Vec::new();
-    if usize::from(ryo_language::FileSummary::from(tree.as_ref()).elements) > 0 {
+    if usize::from(FileSummary::from(tree.as_ref()).elements) > 0 {
         preorder(
             tree.as_ref(),
             Position::from(0_u32),
             0,
             &mut |at, depth_val| {
-                let span = ryo_language::Element::from((tree.as_ref(), at)).span;
+                let span = Element::from((tree.as_ref(), at)).span;
                 lines.push(format!(
                     "tree {} {} {} {} {}",
                     depth_val,
@@ -142,26 +145,26 @@ fn ours(bytes: &[u8]) -> Walked {
                     } else {
                         "N"
                     },
-                    <&str>::from(kind_name(kind_of(tree.kind_of(at)))),
+                    <&str>::from(kind_name(syntax_types::kind_of(tree.kind_of(at)))),
                     u32::from(span.start),
                     u32::from(span.end)
                 ));
             },
         );
     }
-    parsed(&lines.join("\n"))
+    walk::parsed(&lines.join("\n"))
 }
 
 /// Whether the tokens of the table the adapter reads `bytes` into, joined, are `bytes`.
 fn spelled(bytes: &[u8]) -> bool {
-    let tree = tree_of(bytes);
-    if usize::from(ryo_language::FileSummary::from(tree.as_ref()).elements) == 0 {
+    let tree = reading::tree_of(bytes);
+    if usize::from(FileSummary::from(tree.as_ref()).elements) == 0 {
         return bytes.is_empty();
     }
     let mut joined = Vec::new();
     preorder(tree.as_ref(), Position::from(0_u32), 0, &mut |at, _| {
         if tree.form_of(at) == ElementForm::Token {
-            let span = ryo_language::Element::from((tree.as_ref(), at)).span;
+            let span = Element::from((tree.as_ref(), at)).span;
             let (start, end) = (
                 usize::try_from(u32::from(span.start)).unwrap_or(0),
                 usize::try_from(u32::from(span.end)).unwrap_or(0),
@@ -355,23 +358,24 @@ fn subject(given: Input) -> Result<Value, Failure> {
         }
         Given::Spell(files) => Seen::Spelled(files.iter().all(|bytes| spelled(bytes))),
         Given::Diagnoses(bytes) => {
-            Seen::Diagnoses(usize::from(tree_of(bytes).syntax_error_count()))
+            Seen::Diagnoses(usize::from(reading::tree_of(bytes).syntax_error_count()))
         }
         Given::Twice(bytes) => Seen::Same(outline(bytes) == outline(bytes)),
-        Given::Standard(text, block_text) => {
-            Seen::Standard(differs(&ours(text.as_bytes()), &parsed(block_text)).map(leaked))
-        }
+        Given::Standard(text, block_text) => Seen::Standard(
+            walk::differs(&ours(text.as_bytes()), &walk::parsed(block_text)).map(leaked),
+        ),
         Given::Refused => {
-            let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-            let files = refused_files(&fixtures);
+            let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+            let files = walk::refused_files(&fixtures);
             if files.is_empty() {
                 return Err(());
             }
             let mut failing = Vec::new();
             for path in files {
                 let bytes = std::fs::read(&path).map_err(drop)?;
-                let reported = usize::from(tree_of(&bytes).syntax_error_count()) > 0;
-                let refused = acceptance(&String::from_utf8_lossy(&bytes)) == Acceptance::Refused;
+                let reported = usize::from(reading::tree_of(&bytes).syntax_error_count()) > 0;
+                let refused =
+                    walk::acceptance(&String::from_utf8_lossy(&bytes)) == Acceptance::Refused;
                 if !(reported && refused) {
                     failing.push(leaked(
                         path.strip_prefix(&fixtures)
@@ -384,11 +388,11 @@ fn subject(given: Input) -> Result<Value, Failure> {
             Seen::Refused(Box::leak(failing.into_boxed_slice()))
         }
         Given::Pinned => {
-            let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+            let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
             if !fixtures.join("standard").join("output.txt").is_file() {
                 return Err(());
             }
-            let files = pinned(&fixtures);
+            let files = walk::pinned(&fixtures);
             if files.is_empty() {
                 return Err(());
             }
@@ -396,7 +400,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
             for path in files {
                 let bytes = std::fs::read(&path).map_err(drop)?;
                 let text = String::from_utf8_lossy(&bytes);
-                if differs(&ours(&bytes), &walked(&text)).is_some() {
+                if walk::differs(&ours(&bytes), &walk::walked(&text)).is_some() {
                     differing.push(leaked(
                         path.strip_prefix(&fixtures)
                             .unwrap_or(&path)
@@ -414,56 +418,52 @@ fn subject(given: Input) -> Result<Value, Failure> {
 #[derive(Clone, Default)]
 struct PrefixLog(Arc<AtomicUsize>);
 
-impl ryo_language::Instruments for PrefixLog {
-    type Start = ryo_language::PointName;
-    fn enter(&self, point: ryo_language::PointName) -> Self::Start {
+impl Instruments for PrefixLog {
+    type Start = PointName;
+    fn enter(&self, point: PointName) -> Self::Start {
         point
     }
-    fn leave(&self, start: Self::Start, _counts: &[ryo_language::MeasurementCount]) {
-        assert_eq!(
-            start,
-            ryo_language::PointName::from("language.source.prefix")
-        );
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
+        assert_eq!(start, PointName::from("language.source.prefix"));
         let _previous = self.0.fetch_add(1, Ordering::Relaxed);
     }
-    fn outcome(&self, _point: ryo_language::PointName, _outcome: ryo_language::OutcomeName) {}
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
 /// Run the same syntax contract with a separately observable source reader.
 fn check_source_reader() {
     let log = PrefixLog::default();
-    let measured = parser_with(ryo_language::SourceTextService::owned(log.clone()));
-    check(&measured);
+    let measured = reading::parser_with(SourceTextService::owned(log.clone()));
+    crate::outbound::syntax::fixtures::contract::check(&measured);
     assert_eq!(
         log.0.load(Ordering::Relaxed),
-        contract::CASES.len() + contract::REUSE.len()
+        crate::outbound::syntax::fixtures::contract::CASES.len()
+            + crate::outbound::syntax::fixtures::contract::REUSE.len()
     );
 }
 
 #[test]
 fn succeeds() {
     check_source_reader();
-    check(&parser_with(ryo_language::LosslessTreesService));
-    run(CASES, Word::Succeeds, subject);
+    crate::outbound::syntax::fixtures::contract::check(&reading::parser_with(LosslessTreesService));
+    cases::run(CASES, Word::Succeeds, subject);
 
     // The syntax tree must preserve the exact quoted bytes. Project facts decode
     // this same import lazily when they need its logical path.
     let source = br#"package p
 import "f\x6dt"
 "#;
-    let tree = tree_of(source);
+    let tree = reading::tree_of(source);
     let mut strings = Vec::new();
     preorder(
         tree.as_ref(),
         Position::from(0_u32),
         0,
         &mut |at, _depth| {
-            if kind_of(ryo_language::Element::from((tree.as_ref(), at)).kind)
-                == crate::domain::syntax::types::Kind::Token(
-                    crate::domain::tokens::types::Token::String,
-                )
+            if syntax_types::kind_of(Element::from((tree.as_ref(), at)).kind)
+                == Kind::Token(Token::String)
             {
-                let span = ryo_language::Element::from((tree.as_ref(), at)).span;
+                let span = Element::from((tree.as_ref(), at)).span;
                 strings.push((
                     u32::from(span.start),
                     u32::from(span.end),

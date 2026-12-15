@@ -1,14 +1,12 @@
 //! The `comment` relation of the language: every comment, line or general, with its text without the delimiters, and whether `go/doc`
 //! reads it as documentation.
-
 use crate::domain::file_view::interface::FileViewServicePort;
-
+use crate::domain::file_view::types::GoFile;
 use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::syntax::service::{node_cell, span_of};
 use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::domain::tokens::types::Token;
-use ryo_language::FillItem;
-use ryo_language::{Comment, RelationsItem};
+use ryo_language::{Comment, FillItem, Instruments, RelationsItem};
 
 /// The reader the `parse` contract hands the `comment` relation to, which reads its rows from a file's tree.
 pub(super) struct CommentItem<I, V, R> {
@@ -31,13 +29,13 @@ impl<I, V, R> CommentItem<I, V, R> {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
     R: GoNamesServicePort + Send + Sync + 'static,
 > FillItem for CommentItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
+    type File<'a> = GoFile<'a>;
     type Relation = Comment;
     ryo_language::fills! {
         method CommentItem, self, kit = &self.instruments;

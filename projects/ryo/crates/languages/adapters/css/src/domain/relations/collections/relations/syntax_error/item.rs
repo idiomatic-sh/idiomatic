@@ -1,9 +1,9 @@
 //! The `syntax_error` relation of the language: every error the parser recovered from, and every token its tokenizer could not
 //! read, kept beside the recovered tree.
-
 use crate::domain::file_view::types::CssFile;
-use ryo_language::SyntaxError;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{
+    DiagnosticRows, Dictionary, FillItem, Instruments, RelationsItem, Rows, SyntaxError,
+};
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct SyntaxErrorItem<I, D> {
@@ -23,7 +23,7 @@ impl<I, D> SyntaxErrorItem<I, D> {
     }
 }
 
-impl<I, D: ryo_language::DiagnosticRows> FillItem for SyntaxErrorItem<I, D>
+impl<I, D: DiagnosticRows> FillItem for SyntaxErrorItem<I, D>
 where
     I: Instruments,
 {

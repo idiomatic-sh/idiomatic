@@ -1,17 +1,20 @@
 //! The `pulldown_cmark` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it.
-
-use super::fixtures::projection::{nesting, projected, walked_table};
-use super::fixtures::walk::{differences, dumped};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::types::kind_name;
-use crate::outbound::syntax::fixtures::contract::{check, elements_of};
-use ryo_language::Position;
-use std::borrow::Cow;
-use std::path::{Path, PathBuf};
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
+use super::fixtures::{projection, walk};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::file_view::types::ParserScratch;
+use crate::domain::syntax::types as syntax_types;
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::fixtures::contract;
+use ryo_language::{
+    Count, FileSummary, FileTrees as _, Instruments, LosslessTreesService, MeasurementCount,
+    OutcomeName, PointName, Position, SourceTextService, TreeRead, Trees,
 };
+use std::borrow::Cow;
+use std::io::Error as IoError;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// What a row reads: a text whose elements are listed, a text and what the standard's reference tool printed for it, or every file
 /// pinned.
@@ -163,7 +166,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// The prints pinned below `standard`, each with the file it was printed for, both by path below `fixtures`, sorted.
-fn pinned(standard: &Path, fixtures: &Path) -> Result<Vec<(PathBuf, PathBuf)>, std::io::Error> {
+fn pinned(standard: &Path, fixtures: &Path) -> Result<Vec<(PathBuf, PathBuf)>, IoError> {
     let mut found = Vec::new();
     let mut folders = vec![standard.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -202,34 +205,32 @@ fn pinned(standard: &Path, fixtures: &Path) -> Result<Vec<(PathBuf, PathBuf)>, s
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Tree(text) => {
-            let shown = elements_of(
+            let shown = contract::elements_of(
                 &crate::fixtures::contracts::build_syntax(
-                    crate::fixtures::contract::QuietKit,
+                    QuietKit,
                     crate::fixtures::contracts::build_view(
-                        crate::fixtures::contract::QuietKit,
-                        ryo_language::testing::dictionaries::factory::new(
-                            crate::fixtures::contract::QuietKit,
-                        ),
+                        QuietKit,
+                        ryo_language::testing::dictionaries::factory::new(QuietKit),
                     ),
                 ),
                 text,
             )
             .iter()
-            .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+            .map(|(kind, _)| <&str>::from(syntax_types::kind_name(*kind)))
             .collect::<Vec<_>>()
             .join(" ");
             Ok(Seen::Elements(Cow::Owned(shown)))
         }
         Given::Nesting(text) => {
-            let elements = walked_table(text);
-            Ok(Seen::Elements(Cow::Owned(nesting(
+            let elements = projection::walked_table(text);
+            Ok(Seen::Elements(Cow::Owned(projection::nesting(
                 &elements,
                 Position::from(0_u32),
             ))))
         }
         Given::Standard(text, print) => {
-            let found = match (projected(text), dumped(print)) {
-                (Some(ours), Some(theirs)) => differences(&ours, &theirs, ""),
+            let found = match (projection::projected(text), walk::dumped(print)) {
+                (Some(ours), Some(theirs)) => walk::differences(&ours, &theirs, ""),
                 (None, _) => Some("our tree has no root".to_owned()),
                 (_, None) => Some("the print does not read back".to_owned()),
             };
@@ -248,8 +249,8 @@ fn subject(given: Input) -> Result<Value, Failure> {
                 ) else {
                     return Err(());
                 };
-                let agrees = match (projected(&text), dumped(&printed)) {
-                    (Some(ours), Some(theirs)) => differences(&ours, &theirs, "").is_none(),
+                let agrees = match (projection::projected(&text), walk::dumped(&printed)) {
+                    (Some(ours), Some(theirs)) => walk::differences(&ours, &theirs, "").is_none(),
                     _ => false,
                 };
                 if !agrees {
@@ -274,39 +275,35 @@ fn subject(given: Input) -> Result<Value, Failure> {
 #[derive(Clone, Default)]
 struct PrefixLog(Arc<AtomicUsize>);
 
-impl ryo_language::Instruments for PrefixLog {
-    type Start = ryo_language::PointName;
+impl Instruments for PrefixLog {
+    type Start = PointName;
 
     fn enter(&self, point: Self::Start) -> Self::Start {
         point
     }
 
-    fn leave(&self, start: Self::Start, _counts: &[ryo_language::MeasurementCount]) {
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
         if <&str>::from(start) == "language.source.prefix" {
             let _previous = self.0.fetch_add(1, Ordering::Relaxed);
         }
     }
 
-    fn outcome(&self, _point: ryo_language::PointName, _outcome: ryo_language::OutcomeName) {}
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
 /// The parser must use its supplied reader and leave the parser kit free of prefix reads.
 fn check_source_reader() {
-    use ryo_language::{LosslessTreesService, SourceTextService, TreeRead as _};
-
     let plain = parse_with(LosslessTreesService);
     let log = PrefixLog::default();
     let measured = parse_with(SourceTextService::owned(log.clone()));
     assert_eq!(log.0.load(Ordering::Relaxed), 1);
-    assert!(usize::from(ryo_language::FileSummary::from(plain.as_ref()).elements) > 1);
+    assert!(usize::from(FileSummary::from(plain.as_ref()).elements) > 1);
     assert_eq!(
-        ryo_language::FileSummary::from(plain.as_ref()).elements,
-        ryo_language::FileSummary::from(measured.as_ref()).elements
+        FileSummary::from(plain.as_ref()).elements,
+        FileSummary::from(measured.as_ref()).elements
     );
-    for id in 0..u32::try_from(usize::from(
-        ryo_language::FileSummary::from(plain.as_ref()).elements,
-    ))
-    .expect("short input")
+    for id in 0..u32::try_from(usize::from(FileSummary::from(plain.as_ref()).elements))
+        .expect("short input")
     {
         let at = Position::from(id);
         assert_eq!(plain.kind_of(at), measured.kind_of(at));
@@ -317,13 +314,7 @@ fn check_source_reader() {
 }
 
 /// Parse the same nonempty document with a separately observed parser kit.
-fn parse_with(
-    reader: impl ryo_language::Trees + Send + Sync + 'static,
-) -> impl ryo_language::TreeRead {
-    use crate::domain::file_view::types::ParserScratch;
-    use crate::outbound::syntax::fixtures::contract::read;
-    use ryo_language::{Count, FileTrees as _};
-
+fn parse_with(reader: impl Trees + Send + Sync + 'static) -> impl TreeRead {
     let parser = PrefixLog::default();
     let adapter = super::factory::new(
         parser.clone(),
@@ -334,14 +325,14 @@ fn parse_with(
         reader,
     );
     let mut tree = ryo_language::testing::trees::factory::new(parser.clone()).empty();
-    let sink = ryo_language::TreeRead::writer(&mut tree, Count::from(64_usize));
-    read(
+    let sink = TreeRead::writer(&mut tree, Count::from(64_usize));
+    contract::read(
         &adapter,
         b"# Heading\n\nSome *text*.\n",
         &mut *sink,
         &mut ParserScratch::default(),
     );
-    let _finished = ryo_language::TreeRead::finished(sink).as_ref();
+    let _finished = TreeRead::finished(sink).as_ref();
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
     tree
 }
@@ -349,20 +340,20 @@ fn parse_with(
 #[test]
 fn succeeds() {
     check_source_reader();
-    check(&super::factory::new(
-        crate::fixtures::contract::QuietKit,
+    contract::check(&super::factory::new(
+        QuietKit,
         crate::fixtures::contracts::build_view(
-            crate::fixtures::contract::QuietKit,
-            ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
         ),
-        ryo_language::LosslessTreesService,
+        LosslessTreesService,
     ));
-    check(&crate::fixtures::contracts::build_syntax(
-        crate::fixtures::contract::QuietKit,
+    contract::check(&crate::fixtures::contracts::build_syntax(
+        QuietKit,
         crate::fixtures::contracts::build_view(
-            crate::fixtures::contract::QuietKit,
-            ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
+            QuietKit,
+            ryo_language::testing::dictionaries::factory::new(QuietKit),
         ),
     ));
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

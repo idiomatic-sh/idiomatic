@@ -1,19 +1,21 @@
 //! Construct the worker's `entry` reader.
+use super::item::EntryItem;
+use crate::domain::file_view::types::TomlFile;
+use crate::domain::walked_documents::interface::WalkedDocumentsServicePort;
+use crate::domain::walked_values::interface::WalkedValuesServicePort;
+use ryo_language::{Entry, FillItem, Instruments};
 
 /// Bind the worker's collaborators to the reader.
 pub(crate) fn new<I>(
     instruments: I,
-    values: impl crate::domain::walked_values::interface::WalkedValuesServicePort<I>,
-    walked: impl crate::domain::walked_documents::interface::WalkedDocumentsServicePort<I>,
-) -> impl for<'f> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::Entry,
-    File<'f> = crate::domain::file_view::types::TomlFile<'f>,
-> + Send
+    values: impl WalkedValuesServicePort<I>,
+    walked: impl WalkedDocumentsServicePort<I>,
+) -> impl for<'f> FillItem<Instruments = I, Relation = Entry, File<'f> = TomlFile<'f>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::EntryItem::new(instruments, values, walked)
+    EntryItem::new(instruments, values, walked)
 }

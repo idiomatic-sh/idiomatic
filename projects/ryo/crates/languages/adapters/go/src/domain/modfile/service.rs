@@ -1,27 +1,32 @@
 //! Implementation of `ModfileServicePort`: reads `go.mod` into the Go syntax tree line by line.
-
 use super::constants::{COMMENT_OPEN, UNCLOSED};
 use super::interface::ModfileServicePort;
 use super::types::{GoTreeWriter, Opened, Piece, PieceKind};
 use crate::domain::extras::types::Extra;
 use crate::domain::grammar::types::ByteIndex;
 use crate::domain::syntax::interface::Output;
-use crate::domain::syntax::types::{Kind, kind_bits};
-use ryo_language::{ByteSlice, Count, FieldCode, NameText, Offset};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
+use ryo_language::{
+    ByteSlice, Count, FieldCode, Instruments, NameText, Offset, PointName, TreeRead,
+};
 
-impl<Tree: ryo_language::TreeRead> Output for GoTreeWriter<'_, Tree> {
+impl<Tree: TreeRead> Output for GoTreeWriter<'_, Tree> {
     fn enter(&mut self, kind: Kind, start: Offset) {
         self.builder
-            .enter_node(kind_bits(kind), FieldCode::from(0_u16), start);
+            .enter_node(syntax_types::kind_bits(kind), FieldCode::from(0_u16), start);
     }
 
     fn token(&mut self, kind: Kind, start: Offset, end: Offset, decoded: Option<NameText<'_>>) {
         let field = FieldCode::from(0_u16);
         match decoded {
-            Some(text) => self
+            Some(text) => {
+                self.builder
+                    .decoded_token(syntax_types::kind_bits(kind), field, start, end, text);
+            }
+            None => self
                 .builder
-                .decoded_token(kind_bits(kind), field, start, end, text),
-            None => self.builder.token(kind_bits(kind), field, start, end),
+                .token(syntax_types::kind_bits(kind), field, start, end),
         }
     }
 
@@ -41,7 +46,7 @@ pub(super) struct ModfileService<I> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> ModfileService<I> {
+impl<I: Instruments> ModfileService<I> {
     /// Binds the provider's measuring kit.
     #[must_use = "returns a module reader"]
     pub(super) const fn new(instruments: I) -> Self {
@@ -190,15 +195,13 @@ fn tokens(out: &mut impl Output, pieces: &[Piece]) {
     }
 }
 
-impl<I: ryo_language::Instruments> ModfileServicePort for ModfileService<I> {
+impl<I: Instruments> ModfileServicePort for ModfileService<I> {
     fn read(&self, text: ByteSlice<'_>, out: &mut impl Output) {
-        let measurement = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ModfileService.read)
-            )));
+        let measurement = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ModfileService.read)
+        )));
         let bytes = <&[u8]>::from(text);
         let end = offset(byte_index(Count::from(bytes.len())));
         out.enter(extra(Extra::ModFile), Offset::from(0_u32));

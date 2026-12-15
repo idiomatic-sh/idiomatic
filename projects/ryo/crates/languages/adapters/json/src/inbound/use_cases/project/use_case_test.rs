@@ -1,14 +1,14 @@
 //! Cases for the JSON `project` use case: verifies zero manifests, empty resolution, primary role
 //! classification, exact absence causes for all 8 manifest relations, and `file_rows` refusal.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
     AbsenceCause, Coverage, GivenProjectInventory, LinkedProject, ObservedEntries, PerFileSupport,
-    PrimaryFileRole, ProjectEngine as _, ProjectError, ProjectRequest, ProjectSearchScope,
-    Relation, Repository, RootPath, SourcePath,
+    PrimaryFileRole, ProjectDependencies, ProjectEngine as _, ProjectError,
+    ProjectInputsServicePort as _, ProjectRequest, ProjectSearchScope, Relation, Repository,
+    RootPath, SourcePath,
 };
 
 /// Scenarios exercised against `ProjectUseCase`.
@@ -55,7 +55,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(scenario: Input) -> Result<Value, Failure> {
     let language = super::factory::new(
         QuietKit,
-        ryo_language::ProjectDependencies {
+        ProjectDependencies {
             files: ryo_language::factory::new(QuietKit).files(),
             context: ryo_language::factory::new(QuietKit).context(),
         },
@@ -130,5 +130,5 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

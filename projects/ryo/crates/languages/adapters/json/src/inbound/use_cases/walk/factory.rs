@@ -1,12 +1,13 @@
 //! Bind the provider-selected collaborators to the walk worker.
-
 use super::readers::fills::interface::FillsServicePort;
 use super::use_case::{WalkPorts, WalkProviderService};
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{JsonScratch, ParserScratch};
 use crate::domain::model::interface::ModelServicePort;
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::walk::interface::{LanguageServicePort, WalkProviderServicePort};
+use ryo_language::walk::interface::{
+    LanguageServicePort, SyntaxOutboundPort, SyntaxServicePort, WalkProviderServicePort,
+};
+use ryo_language::{Instruments, TextRoles, WalkParts};
 
 /// Each reader keeps a single worker across all of its files.
 pub(crate) fn new<
@@ -36,10 +37,7 @@ pub(crate) fn new<
     Constructors,
 >(
     instruments: I,
-    parts: ryo_language::WalkParts<
-        ryo_language::TextRoles<Words, Lookup, Cells, Text, Diagnostics, Decoded>,
-        Constructors,
-    >,
+    parts: WalkParts<TextRoles<Words, Lookup, Cells, Text, Diagnostics, Decoded>, Constructors>,
 ) -> impl WalkProviderServicePort<Instruments = I, Scratch = JsonScratch>
 where
     Constructors: Into<(
@@ -52,7 +50,7 @@ where
         Values,
         Readers,
     )>,
-    I: ryo_language::Instruments,
+    I: Instruments,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     M: ModelServicePort,
@@ -65,12 +63,12 @@ where
     Values: FnOnce(I, F, Decoded) -> V,
     Readers: FnOnce(I, Diagnostics, F, V) -> Items,
     G: SyntaxServicePort + Clone + Send + Sync + 'static,
-    F: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    F: FileViewServicePort<Instruments = I>,
     R: FillsServicePort<I>,
 {
     let (parser, recognize, vocabulary, dispatch, view, build_model, build_values, build_readers) =
         parts.constructors.into();
-    let ryo_language::TextRoles {
+    let TextRoles {
         dictionaries,
         lookup,
         cells,

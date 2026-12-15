@@ -1,12 +1,16 @@
 //! Construct the document model resetter.
+use super::interface::ModelServicePort;
+use super::service::ModelService;
+use crate::domain::key_slots::interface::KeySlotsServicePort;
+use ryo_language::Instruments;
 /// Retain the worker's instrumented key table operations.
 pub(crate) fn new<I, K>(
     instruments: I,
     slots: K,
-) -> impl super::interface::ModelServicePort + Clone + Send + Sync + 'static
+) -> impl ModelServicePort + Clone + Send + Sync + 'static
 where
-    I: ryo_language::Instruments,
-    K: crate::domain::key_slots::interface::KeySlotsServicePort + Clone + Send + Sync + 'static,
+    I: Instruments,
+    K: KeySlotsServicePort + Clone + Send + Sync + 'static,
 {
-    super::service::ModelService::new(instruments, slots)
+    ModelService::new(instruments, slots)
 }

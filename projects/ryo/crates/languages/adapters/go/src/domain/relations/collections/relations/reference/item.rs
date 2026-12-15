@@ -2,12 +2,10 @@
 //! `a.b.c` is one reference, not also `a`. The names a declaration writes are no reference, and neither is the name after a dot or a
 //! label. The key of a composite literal is a field or a variable, which the language cannot tell apart without types: its target is the
 //! unknown value of an ambiguous key.
-
 use crate::domain::file_view::interface::FileViewServicePort;
-
+use crate::domain::file_view::types::GoFile;
 use crate::domain::slots::interface::SlotsServicePort;
-use ryo_language::FillItem;
-use ryo_language::Reference;
+use ryo_language::{FillItem, Instruments, Reference};
 
 /// The reader the `parse` contract hands the `reference` relation to, which reads its rows from a file's tree.
 pub(super) struct ReferenceItem<I, V, R> {
@@ -30,13 +28,13 @@ impl<I, V, R> ReferenceItem<I, V, R> {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
     R: SlotsServicePort + Send + Sync + 'static,
 > FillItem for ReferenceItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
+    type File<'a> = GoFile<'a>;
     type Relation = Reference;
     ryo_language::fills! {
         method ReferenceItem, self, kit = &self.instruments;

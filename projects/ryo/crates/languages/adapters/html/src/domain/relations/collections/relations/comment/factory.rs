@@ -1,18 +1,19 @@
 //! Construct the worker's `comment` reader.
+use super::item::CommentItem;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::HtmlFile;
+use ryo_language::{Comment, FillItem, Instruments};
 
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
-    view: impl crate::domain::file_view::interface::FileViewServicePort<I> + Send + Sync + 'static,
-) -> impl for<'f> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::Comment,
-    File<'f> = crate::domain::file_view::types::HtmlFile<'f>,
-> + Send
+    view: impl FileViewServicePort<I> + Send + Sync + 'static,
+) -> impl for<'f> FillItem<Instruments = I, Relation = Comment, File<'f> = HtmlFile<'f>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::CommentItem::new(instruments, view)
+    CommentItem::new(instruments, view)
 }

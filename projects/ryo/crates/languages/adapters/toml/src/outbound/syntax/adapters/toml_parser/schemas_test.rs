@@ -1,14 +1,16 @@
 //! The schemas' cases: each of the library's events, strings and scalars is the kind of the same meaning, and every kind the library
 //! names is mapped to a kind of the language or named as dropped with its reason.
-
 use super::super::types::Piece;
-use super::piece_kind;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::TomlText;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::syntax::types::{Kind, kind_bits, kind_of};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use toml_parser::decoder::{Encoding, IntegerRadix, ScalarKind};
 use toml_parser::parser::EventKind;
+use toml_parser::{ParseError, Span};
 
 /// What the library gave: one kind of it, or all of them.
 #[derive(Clone, Copy, Debug)]
@@ -162,8 +164,8 @@ fn dropped(piece: Piece) -> Option<&'static str> {
 fn accounted(piece: Piece) -> bool {
     dropped(piece).map_or_else(
         || {
-            let kind = piece_kind(piece);
-            kind_of(kind_bits(kind)) == kind
+            let kind = super::piece_kind(piece);
+            syntax_types::kind_of(syntax_types::kind_bits(kind)) == kind
         },
         |reason| !reason.is_empty(),
     )
@@ -172,15 +174,14 @@ fn accounted(piece: Piece) -> bool {
 /// Evaluates one schema case.
 fn subject(given: Input) -> Value {
     match given {
-        Given::One(piece) => Seen::Kind(piece_kind(piece)),
+        Given::One(piece) => Seen::Kind(super::piece_kind(piece)),
         Given::Every => Seen::Accounted(library_kinds().into_iter().all(accounted)),
     }
 }
 
 #[test]
 fn succeeds() {
-    use toml_parser::{ParseError, Span};
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     let refusals = [
         ParseError::new("document"),
         ParseError::new("context").with_context(Span::new_unchecked(0, 5)),
@@ -188,7 +189,7 @@ fn succeeds() {
             .with_context(Span::new_unchecked(0, 5))
             .with_unexpected(Span::new_unchecked(4, 5)),
     ];
-    let reports = super::reports(super::TomlText("k = 1"), &refusals);
+    let reports = super::reports(TomlText("k = 1"), &refusals);
     let spans = reports
         .into_iter()
         .map(|report| usize::from(report.start)..usize::from(report.end))

@@ -1,11 +1,11 @@
 //! Implementation of `FileViewServicePort` over a walked CSS file's `FileColumns` and `Decodings`.
-
 use super::interface::{FileViewReadServicePort, FileViewServicePort};
-use super::types::ViewPorts;
-use super::types::{CssFile, CssScratch, Decodings, Syntax, TextIndex, TextRange};
-use crate::domain::syntax::types::{Kind, kind_of};
+use super::types::{CssFile, CssScratch, Decodings, Syntax, TextIndex, TextRange, ViewPorts};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use ryo_language::{
-    ByteSpan, Dictionary, FileId, NameText, NodeId, Offset, Position, Symbol, TextBytes,
+    ByteSpan, Dictionaries, Dictionary, Element, FileColumns, FileId, Instruments, NameText,
+    NodeId, Offset, PointName, Position, Symbol, TextBytes, WalkRequest,
 };
 
 /// Read walked files using the worker's node codec and measuring kit.
@@ -17,9 +17,7 @@ pub(super) struct FileViewService<I, State> {
     state: State,
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = I>, I: ryo_language::Instruments, C>
-    FileViewService<I, ViewPorts<C, D>>
-{
+impl<D: Dictionaries<Instruments = I>, I: Instruments, C> FileViewService<I, ViewPorts<C, D>> {
     /// Keep the selected dependencies across files.
     pub(super) const fn new(instruments: I, dictionaries: D, node_id: C) -> Self {
         Self {
@@ -33,8 +31,8 @@ impl<D: ryo_language::Dictionaries<Instruments = I>, I: ryo_language::Instrument
 }
 
 impl<
-    D: ryo_language::Dictionaries<Instruments = I>,
-    I: ryo_language::Instruments,
+    D: Dictionaries<Instruments = I>,
+    I: Instruments,
     C: Fn(FileId, Position) -> NodeId + Send + Sync + 'static,
 > FileViewServicePort for FileViewService<I, ViewPorts<C, D>>
 {
@@ -45,15 +43,15 @@ impl<
         Self: 'worker;
 
     fn kind(&self, syntax: &Syntax<'_>, at: Position) -> Kind {
-        kind_of(ryo_language::Element::from((syntax.table, at)).kind)
+        syntax_types::kind_of(Element::from((syntax.table, at)).kind)
     }
 
     fn children<'f>(&self, syntax: &Syntax<'f>, at: Position) -> &'f [Position] {
-        ryo_language::Element::from((syntax.table, at)).children
+        Element::from((syntax.table, at)).children
     }
 
     fn parent(&self, syntax: &Syntax<'_>, at: Position) -> Position {
-        ryo_language::Element::from((syntax.table, at)).parent
+        Element::from((syntax.table, at)).parent
     }
 
     fn between<'f>(&self, syntax: &Syntax<'f>, start: Offset, end: Offset) -> NameText<'f> {
@@ -61,12 +59,12 @@ impl<
     }
 
     fn written<'f>(&self, syntax: &Syntax<'f>, at: Position) -> NameText<'f> {
-        let span = ryo_language::Element::from((syntax.table, at)).span;
+        let span = Element::from((syntax.table, at)).span;
         self.between(syntax, span.start, span.end)
     }
 
     fn decoded<'f>(&self, syntax: &Syntax<'f>, at: Position) -> Option<NameText<'f>> {
-        let span = ryo_language::Element::from((syntax.table, at)).span;
+        let span = Element::from((syntax.table, at)).span;
         let range = *syntax.decodings.places.get(&span)?;
         syntax
             .decodings
@@ -77,7 +75,7 @@ impl<
     }
 
     fn span_at(&self, syntax: &Syntax<'_>, at: Position) -> ByteSpan {
-        ryo_language::Element::from((syntax.table, at)).span
+        Element::from((syntax.table, at)).span
     }
 
     fn node_cell(&self, syntax: &Syntax<'_>, at: Position) -> NodeId {
@@ -126,19 +124,15 @@ impl<'worker, 'f, I, D, C>
     }
 }
 
-impl<'f, I: ryo_language::Instruments> FileViewReadServicePort<'f, I>
+impl<'f, I: Instruments> FileViewReadServicePort<'f, I>
     for FileViewService<&I, &'f mut CssScratch>
 {
-    fn open(
-        self,
-        table: &'f ryo_language::FileColumns,
-        request: &ryo_language::WalkRequest<'f>,
-    ) -> CssFile<'f> {
+    fn open(self, table: &'f FileColumns, request: &WalkRequest<'f>) -> CssFile<'f> {
         let Self {
             instruments,
             state: scratch,
         } = self;
-        let _open = instruments.span(ryo_language::PointName::from(concat!(
+        let _open = instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(FileViewService.open)

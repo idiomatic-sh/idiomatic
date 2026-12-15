@@ -1,12 +1,11 @@
 //! Test support for the per-file `walk` use case: helper visitor for exercising `WalkUseCase::walk`.
-
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
-    AbsenceCause, ByteSlice, CatalogMembership, ColumnNumber, ColumnSet, Count, Demand, FactAnswer,
-    FactSource as _, FieldRequest, FileId, FileRelation, Flag, NamedRequest, Relation,
-    RelationsItem, SourcePath, WalkError, WalkRequest,
+    AbsenceCause, ByteSlice, CatalogMembership, ColumnNumber, ColumnSet, Count, Demand,
+    Dictionaries, Dictionary, FactAnswer, FactSource as _, FieldRequest, FileId, FileRelation,
+    FileTrees, Fillers, Flag, FrozenDictionary, NamedRequest, ParsedFile, ParsedVisitServicePort,
+    Relation, RelationsItem, SourcePath, TreeRead, UnknownName, WalkError, WalkRequest,
 };
 
 /// Summary of one relation fill produced by `Reader::fill`.
@@ -14,11 +13,11 @@ pub(crate) struct FillSummary {
     /// The actual columns written by the worker.
     pub(crate) sink: ColumnSink,
     /// Dictionary resolving the worker's symbols.
-    pub(crate) lookup: ryo_language::Dictionary,
+    pub(crate) lookup: Dictionary,
     /// Node positions in the reference traversal order.
     pub(crate) positions: Vec<u32>,
     /// Unknown reasons from the worker.
-    pub(crate) unknowns: &'static [ryo_language::UnknownName],
+    pub(crate) unknowns: &'static [UnknownName],
     /// Answer returned by `FactSource::fill`.
     pub(crate) answer: FactAnswer,
     /// Number of columns written into the sink.
@@ -28,7 +27,7 @@ pub(crate) struct FillSummary {
 }
 
 /// Visitor recording a relation fill's `FactAnswer` and row count.
-pub(crate) struct DemandVisitor<'a, W: ryo_language::Fillers> {
+pub(crate) struct DemandVisitor<'a, W: Fillers> {
     /// Worker selected at visitor construction.
     pub(crate) worker: &'a W,
     /// Relation to request during the visit.
@@ -38,13 +37,13 @@ pub(crate) struct DemandVisitor<'a, W: ryo_language::Fillers> {
     /// Observed answer returned by `facts.fill`.
     pub(crate) answer: Option<FactAnswer>,
     /// Worker-local symbols.
-    words: ryo_language::Dictionary,
+    words: Dictionary,
     /// Written columns.
     sink: ColumnSink,
 }
 
-impl<W: ryo_language::Fillers> ryo_language::ParsedVisitServicePort<W> for DemandVisitor<'_, W> {
-    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+impl<W: Fillers> ParsedVisitServicePort<W> for DemandVisitor<'_, W> {
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
@@ -65,9 +64,7 @@ pub(crate) struct Reader<W: WalkProviderServicePort, D, T> {
     dictionaries: D,
 }
 
-impl<W: WalkProviderServicePort, D: ryo_language::Dictionaries, T: ryo_language::FileTrees>
-    Reader<W, D, T>
-{
+impl<W: WalkProviderServicePort, D: Dictionaries, T: FileTrees> Reader<W, D, T> {
     /// Bind the worker and storage instruments before running any cases.
     pub(crate) fn new(dictionaries: D, walk: W, trees: T) -> Self {
         Self {
@@ -91,17 +88,14 @@ impl<W: WalkProviderServicePort, D: ryo_language::Dictionaries, T: ryo_language:
     ) -> Result<FillSummary, WalkError> {
         let walk = &self.walk;
         let mut scratch = W::Scratch::default();
-        let mut file_tree = ryo_language::FileTrees::empty(&self.trees);
-        let tree = ryo_language::TreeRead::writer(&mut file_tree, W::KIND_COUNT);
+        let mut file_tree = FileTrees::empty(&self.trees);
+        let tree = TreeRead::writer(&mut file_tree, W::KIND_COUNT);
         let mut visitor = DemandVisitor {
             worker: walk,
             relation,
             demand,
             answer: None,
-            words: ryo_language::Dictionaries::layer(
-                &self.dictionaries,
-                &ryo_language::FrozenDictionary::default(),
-            ),
+            words: Dictionaries::layer(&self.dictionaries, &FrozenDictionary::default()),
             sink: ColumnSink::default(),
         };
         let request = WalkRequest {
@@ -166,17 +160,17 @@ pub(crate) struct UnsupportedNamedVisitor<'a, W> {
     pub(crate) unsupported: Flag,
 }
 
-impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
+impl<W: Fillers<Instruments = QuietKit>> ParsedVisitServicePort<W>
     for UnsupportedNamedVisitor<'_, W>
 {
-    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
-        let mut words = ryo_language::Dictionaries::layer(
+        let mut words = Dictionaries::layer(
             &ryo_language::testing::dictionaries::factory::new(QuietKit),
-            &ryo_language::FrozenDictionary::default(),
+            &FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();
         let results = facts.named(

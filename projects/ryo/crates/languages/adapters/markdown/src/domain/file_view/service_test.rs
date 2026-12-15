@@ -1,26 +1,32 @@
 //! The `file_view` service's cases: decoded text storage, slice extraction, target resolution, and heading level reads.
-
 use super::interface::{FileViewReadServicePort, FileViewServicePort};
 use super::types::{
-    Decodings, JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax, RowText, TextSlice,
+    DecodedTokenTexts, Decodings, JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax,
+    Modelled, RowText, TextSlice, TokenSpan,
 };
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
-use crate::domain::relations::collections::relations::fixtures::contract::{Source, check_with};
-use crate::domain::syntax::service::field_bits;
-use crate::domain::syntax::types::{Field, Kind};
-use crate::domain::syntax::types::{Level, kind_bits};
-use crate::fixtures::contract::QuietKit;
+use crate::domain::relations::collections::relations::fixtures::contract;
+use crate::domain::relations::collections::relations::fixtures::contract::Source;
+use crate::domain::syntax::types::{Field, Kind, Level};
+use crate::domain::syntax::{service as syntax, types as syntax_types};
+use crate::fixtures::contract as fixtures_contract;
+use crate::fixtures::contract::{ProseExpectedRow, QuietKit};
+use crate::inbound::use_cases::walk::fixtures;
+use crate::inbound::use_cases::walk::fixtures::FillProbe;
 use ryo_language::{
-    ByteSlice, Count, FileColumns, FileId, NameText, Offset, Position, SourcePath, TreeWrite as _,
+    ByteSlice, ByteSpan, CatalogMembership, CellKind, Cells as _, CellsService, Count,
+    DiagnosticRowsService, Dictionaries, Dictionary, FieldRequest, FileColumns, FileId, FileTrees,
+    FrozenDictionary, NameText, NodeId, Offset, Position, RelationsItem, ResolvedTarget,
+    SourcePath, SourceTextService, Symbol, TargetReach, Targets, TargetsService, TextRoles,
+    TreeRead, TreeWrite as _, WalkParts, WalkRequest, WrittenTarget,
 };
-use ryo_language::{ByteSpan, Cells as _, CellsService, Dictionary, NodeId, Symbol};
 use std::borrow::Cow;
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Scenario exercising `FileViewService`.
 #[derive(Clone, Copy, Debug)]
@@ -69,24 +75,23 @@ fn check_heading_level() -> Value {
         ryo_language::testing::dictionaries::factory::new(QuietKit),
     );
     let source = b"## hi\n";
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut decodings = Decodings::default();
     {
-        let builder = ryo_language::TreeRead::writer(&mut tree, Count::from(64_usize));
+        let builder = TreeRead::writer(&mut tree, Count::from(64_usize));
         builder.enter_node(
-            kind_bits(Kind::Node(Node::Root)),
-            field_bits(Field::None),
+            syntax_types::kind_bits(Kind::Node(Node::Root)),
+            syntax::field_bits(Field::None),
             Offset::from(0_u32),
         );
         builder.enter_node(
-            kind_bits(Kind::Node(Node::Heading)),
-            field_bits(Field::Children),
+            syntax_types::kind_bits(Kind::Node(Node::Heading)),
+            syntax::field_bits(Field::Children),
             Offset::from(0_u32),
         );
         builder.token(
-            kind_bits(Kind::Extra(Extra::Markup)),
-            field_bits(Field::None),
+            syntax_types::kind_bits(Kind::Extra(Extra::Markup)),
+            syntax::field_bits(Field::None),
             Offset::from(0_u32),
             Offset::from(3_u32),
         );
@@ -97,14 +102,14 @@ fn check_heading_level() -> Value {
             NameText::from("2"),
         );
         builder.token(
-            kind_bits(Kind::Node(Node::Text)),
-            field_bits(Field::Children),
+            syntax_types::kind_bits(Kind::Node(Node::Text)),
+            syntax::field_bits(Field::Children),
             Offset::from(3_u32),
             Offset::from(5_u32),
         );
         builder.leave_node(Offset::from(6_u32));
         builder.leave_node(Offset::from(6_u32));
-        let _: &FileColumns = ryo_language::TreeRead::finished(builder).as_ref();
+        let _: &FileColumns = TreeRead::finished(builder).as_ref();
     }
     let syntax = MarkdownSyntax {
         table: tree.as_ref(),
@@ -125,19 +130,18 @@ fn check_decoded_span() -> Value {
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
     );
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
     let mut decodings = Decodings::default();
     {
-        let builder = ryo_language::TreeRead::writer(&mut tree, Count::from(64_usize));
+        let builder = TreeRead::writer(&mut tree, Count::from(64_usize));
         builder.enter_node(
-            kind_bits(Kind::Node(Node::Root)),
-            field_bits(Field::None),
+            syntax_types::kind_bits(Kind::Node(Node::Root)),
+            syntax::field_bits(Field::None),
             Offset::from(0_u32),
         );
         builder.token(
-            kind_bits(Kind::Node(Node::InlineCode)),
-            field_bits(Field::Children),
+            syntax_types::kind_bits(Kind::Node(Node::InlineCode)),
+            syntax::field_bits(Field::Children),
             Offset::from(0_u32),
             Offset::from(5_u32),
         );
@@ -148,7 +152,7 @@ fn check_decoded_span() -> Value {
             NameText::from("decoded-code"),
         );
         builder.leave_node(Offset::from(5_u32));
-        let _: &FileColumns = ryo_language::TreeRead::finished(builder).as_ref();
+        let _: &FileColumns = TreeRead::finished(builder).as_ref();
     }
     let syntax = MarkdownSyntax {
         table: tree.as_ref(),
@@ -192,9 +196,7 @@ fn succeeds() {
     the_parser_model_and_inline_reader_use_the_same_view();
     worker_uses_the_selected_view_throughout_the_walk();
     assert_eq!(
-        crate::domain::relations::collections::relations::fixtures::contract::measured::<
-            ryo_language::Comment,
-        >(
+        contract::measured::<ryo_language::Comment>(
             "markdown.walk.finished",
             "comment/input.md",
             include_bytes!("../../../tests/fixtures/relations/comment/input.md")
@@ -206,7 +208,7 @@ fn succeeds() {
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         256_u32,
         |offset, file, at| tagged_node(*offset, file, at),
-        ryo_language::TargetsService,
+        TargetsService,
     ));
     let targets = ObservedTargets::default();
     check(&super::factory::new(
@@ -217,7 +219,7 @@ fn succeeds() {
         targets.clone(),
     ));
     assert_eq!(targets.0.load(Ordering::Relaxed), 1);
-    run(CASES, Word::Succeeds, |scenario| Ok(subject(scenario)));
+    cases::run(CASES, Word::Succeeds, |scenario| Ok(subject(scenario)));
 }
 
 /// Use a distinct node namespace while retaining the fixture's position numbering.
@@ -229,41 +231,39 @@ fn tagged_node(offset: u32, file: FileId, at: Position) -> NodeId {
 #[derive(Clone, Default)]
 struct ObservedTargets(Arc<AtomicUsize>);
 
-impl ryo_language::Targets for ObservedTargets {
-    fn reach_of(&self, written: ryo_language::WrittenTarget<'_>) -> ryo_language::TargetReach {
+impl Targets for ObservedTargets {
+    fn reach_of(&self, written: WrittenTarget<'_>) -> TargetReach {
         let _prior = self.0.fetch_add(1, Ordering::Relaxed);
-        ryo_language::TargetsService.reach_of(written)
+        TargetsService.reach_of(written)
     }
     fn resolve_target(
         &self,
         located: SourcePath<'_>,
-        written: ryo_language::WrittenTarget<'_>,
-    ) -> ryo_language::ResolvedTarget {
-        ryo_language::TargetsService.resolve_target(located, written)
+        written: WrittenTarget<'_>,
+    ) -> ResolvedTarget {
+        TargetsService.resolve_target(located, written)
     }
 }
 
 /// Compare the view with a two-level tree and a literal decoded marker.
 fn check(service: &impl FileViewServicePort<Instruments = QuietKit>) {
-    use super::types::{DecodedTokenTexts, Modelled, TokenSpan};
     let start = Offset::from(0_u32);
     let end = Offset::from(2_u32);
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let sink = ryo_language::TreeRead::writer(&mut tree, Count::from(16_usize));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let sink = TreeRead::writer(&mut tree, Count::from(16_usize));
     sink.enter_node(
-        kind_bits(Kind::Node(Node::Root)),
-        field_bits(Field::None),
+        syntax_types::kind_bits(Kind::Node(Node::Root)),
+        syntax::field_bits(Field::None),
         start,
     );
     sink.enter_node(
-        kind_bits(Kind::Node(Node::Heading)),
-        field_bits(Field::Children),
+        syntax_types::kind_bits(Kind::Node(Node::Heading)),
+        syntax::field_bits(Field::Children),
         start,
     );
     sink.token(
-        kind_bits(Kind::Extra(Extra::Markup)),
-        field_bits(Field::None),
+        syntax_types::kind_bits(Kind::Extra(Extra::Markup)),
+        syntax::field_bits(Field::None),
         start,
         end,
     );
@@ -272,7 +272,7 @@ fn check(service: &impl FileViewServicePort<Instruments = QuietKit>) {
     let mut scratch = MarkdownScratch::default();
     let mut decoded = Decodings::default();
     let expected = Decodings {
-        places: std::collections::HashMap::from([(
+        places: HashMap::from([(
             TokenSpan { start, end },
             TextSlice {
                 start: Count::from(0_usize),
@@ -285,15 +285,15 @@ fn check(service: &impl FileViewServicePort<Instruments = QuietKit>) {
     service.record(&mut decoded, start, end, NameText::from("2"));
     assert_eq!(decoded, expected);
     scratch.parser.decodings = decoded;
-    let request = ryo_language::WalkRequest {
+    let request = WalkRequest {
         source: ByteSlice::from(&b"##"[..]),
         file: FileId::from(4_u32),
         path: SourcePath::from("doc/a.md"),
-        fields: ryo_language::FieldRequest::Wanted,
+        fields: FieldRequest::Wanted,
     };
     assert_eq!(
         crate::fixtures::reading::file_reader(service, &mut scratch)
-            .open(ryo_language::TreeRead::finished(sink).as_ref(), &request)
+            .open(TreeRead::finished(sink).as_ref(), &request)
             .modelled,
         Modelled::Waiting
     );
@@ -322,9 +322,9 @@ fn check(service: &impl FileViewServicePort<Instruments = QuietKit>) {
         service.node_cell(syntax, heading),
         NodeId::from(0x104_0000_0001_u64)
     );
-    let mut words = ryo_language::Dictionaries::layer(
+    let mut words = Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
-        &ryo_language::FrozenDictionary::default(),
+        &FrozenDictionary::default(),
     );
     assert_eq!(
         service.word(&mut words, NameText::from("##")),
@@ -452,11 +452,7 @@ impl<'f, V> FileViewReadServicePort<'f, QuietKit> for ObservedReader<'_, 'f, Obs
 where
     V: FileViewServicePort<Instruments = QuietKit>,
 {
-    fn open(
-        self,
-        table: &'f FileColumns,
-        request: &ryo_language::WalkRequest<'f>,
-    ) -> MarkdownFile<'f> {
+    fn open(self, table: &'f FileColumns, request: &WalkRequest<'f>) -> MarkdownFile<'f> {
         let _prior = self.worker.calls.opens.fetch_add(1, Ordering::Relaxed);
         V::Reader::from((&self.worker.inner, self.scratch)).open(table, request)
     }
@@ -470,24 +466,21 @@ fn check_worker<Item>(
     fixture: Source,
 ) -> usize
 where
-    Item: ryo_language::RelationsItem,
-    ryo_language::CatalogMembership: From<[Item; 0]>,
+    Item: RelationsItem,
+    CatalogMembership: From<[Item; 0]>,
 {
-    use crate::inbound::use_cases::walk::fixtures::{FillProbe, all_columns};
     let words = ryo_language::testing::dictionaries::factory::new(QuietKit);
-    let lookup =
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
-            .clone();
+    let lookup = FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone();
     let worker = crate::inbound::use_cases::walk::factory::new(
         QuietKit,
-        ryo_language::WalkParts {
-            roles: ryo_language::TextRoles {
+        WalkParts {
+            roles: TextRoles {
                 dictionaries: words.clone(),
                 lookup: lookup.clone(),
                 cells: CellsService,
-                source: ryo_language::SourceTextService::owned(QuietKit),
-                diagnostics: ryo_language::DiagnosticRowsService::new(QuietKit, words.clone()),
-                relations: ryo_language::TargetsService,
+                source: SourceTextService::owned(QuietKit),
+                diagnostics: DiagnosticRowsService::new(QuietKit, words.clone()),
+                relations: TargetsService,
             },
             constructors: (
                 crate::outbound::syntax::adapters::pulldown_cmark::factory::new,
@@ -499,17 +492,17 @@ where
             ),
         },
     );
-    check_with(fixture, Item::kinds(), |shown, bytes| {
+    contract::check_with(fixture, Item::kinds(), |shown, bytes| {
         let summary = FillProbe::new(&worker, QuietKit)
             .fill(
                 SourcePath::from(shown),
                 ByteSlice::from(bytes),
                 Item::relation(),
-                &all_columns(Count::from(Item::TYPED_COLUMNS.len())),
+                &fixtures::all_columns(Count::from(Item::TYPED_COLUMNS.len())),
             )
             .expect("complete relation");
         for (column, kind) in summary.sink.columns.iter().zip(Item::kinds()) {
-            if *kind == ryo_language::CellKind::Node {
+            if *kind == CellKind::Node {
                 for &raw in column {
                     assert_eq!(
                         CellsService.node_file(NodeId::from(raw)),
@@ -526,8 +519,8 @@ where
 /// Every reader uses the selected view for all node columns, including owners.
 fn check_reader<Item>(path: &'static str, source: &'static [u8], rows: usize) -> Arc<Calls>
 where
-    Item: ryo_language::RelationsItem,
-    ryo_language::CatalogMembership: From<[Item; 0]>,
+    Item: RelationsItem,
+    CatalogMembership: From<[Item; 0]>,
 {
     assert_eq!(
         check_worker::<Item>(
@@ -547,7 +540,7 @@ where
             ryo_language::testing::dictionaries::factory::new(QuietKit),
             256_u32,
             |offset, file, at| tagged_node(*offset, file, at),
-            ryo_language::TargetsService,
+            TargetsService,
         ),
         calls: Arc::clone(&calls),
     };
@@ -561,7 +554,7 @@ where
     );
     let node_columns = Item::kinds()
         .iter()
-        .filter(|&&kind| kind == ryo_language::CellKind::Node)
+        .filter(|&&kind| kind == CellKind::Node)
         .count();
     assert_eq!(calls.opens.load(Ordering::Relaxed), 1);
     assert_eq!(calls.nodes.load(Ordering::Relaxed), node_columns * rows);
@@ -606,15 +599,14 @@ fn worker_uses_the_selected_view_throughout_the_walk() {
 /// One heading has one decoded marker and three nodes including the root and section.
 /// Both the word check and the prose writer traverse it and read its text.
 fn the_parser_model_and_inline_reader_use_the_same_view() {
-    use crate::fixtures::contract::{ProseExpectedRow, expected_rows, file, name, node, span};
     let fixture = Source::sample(
         b"# Title\n",
-        expected_rows(&[ProseExpectedRow {
-            id: node(2),
-            owner: node(0),
-            text: name("Title"),
-            file: file(crate::fixtures::reading::SHOWN),
-            span: span((1, 1), (2, 1)),
+        fixtures_contract::expected_rows(&[ProseExpectedRow {
+            id: fixtures_contract::node(2),
+            owner: fixtures_contract::node(0),
+            text: fixtures_contract::name("Title"),
+            file: fixtures_contract::file(crate::fixtures::reading::SHOWN),
+            span: fixtures_contract::span((1, 1), (2, 1)),
         }])
         .rows,
     );
@@ -625,7 +617,7 @@ fn the_parser_model_and_inline_reader_use_the_same_view() {
             ryo_language::testing::dictionaries::factory::new(QuietKit),
             256_u32,
             |offset, file, at| tagged_node(*offset, file, at),
-            ryo_language::TargetsService,
+            TargetsService,
         ),
         calls: Arc::clone(&calls),
     };

@@ -1,21 +1,21 @@
 //! The writer of the adapter: converts `toml_parser` events into tree sink operations while reusing scratch buffers.
-
 use super::super::constants::{DIGIT_SEPARATOR, FALSE_TEXT, NESTING, TRUE_TEXT};
-use super::super::schemas::{event_kind, reports, scalar_kind, string_kind};
-use super::super::types::{DecodeOutcome, Decoding, TableReadPhase, TokenPart};
-use super::super::types::{ParsedEvents, TomlPasses, TomlText};
+use super::super::schemas;
+use super::super::types::{
+    DecodeOutcome, Decoding, ParsedEvents, TableReadPhase, TokenPart, TomlPasses, TomlText,
+};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{DecodeBuffer, DecodedSlice, DigitBuffer, HeldSpace};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSlice, Trees};
-use ryo_language::{Count, Offset};
-use std::fmt::{Debug, Display, Formatter, Write as _};
+use ryo_language::{ByteSlice, Count, Instruments, Offset, PointName, Trees};
+use std::fmt::{Debug, Display, Formatter, Result as FmtResult, Write as _};
+use toml::value::Datetime;
 use toml_parser::decoder::{Encoding, ScalarKind};
 use toml_parser::lexer::{Token as Lexeme, TokenKind};
-use toml_parser::parser::{Event, EventKind, RecursionGuard, parse_document};
-use toml_parser::{ParseError, Raw, Source, Span};
+use toml_parser::parser::{Event, EventKind, RecursionGuard};
+use toml_parser::{ParseError, Raw, Source, Span, parser};
 
 /// A tree the writer writes the parser's events into. Every byte before its end is in one token: the text no event spans is
 /// written as text the parser could not read before the next event.
@@ -38,7 +38,7 @@ pub(in super::super) trait TreeSink {
 struct FloatDisplay(f64);
 
 impl Display for FloatDisplay {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         Debug::fmt(&self.0, f)
     }
 }
@@ -92,25 +92,37 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
         let kind = event.kind();
         match kind {
             EventKind::StdTableOpen => {
-                self.header(Kind::Node(Node::StdTable), event_kind(kind), span);
+                self.header(Kind::Node(Node::StdTable), schemas::event_kind(kind), span);
             }
             EventKind::StdTableClose | EventKind::ArrayTableClose => {
-                self.header_closed(event_kind(kind), span);
+                self.header_closed(schemas::event_kind(kind), span);
             }
             EventKind::ArrayTableOpen => {
-                self.header(Kind::Node(Node::ArrayTable), event_kind(kind), span);
+                self.header(
+                    Kind::Node(Node::ArrayTable),
+                    schemas::event_kind(kind),
+                    span,
+                );
             }
             EventKind::InlineTableOpen => {
-                self.nest(Kind::Node(Node::InlineTable), event_kind(kind), span);
+                self.nest(
+                    Kind::Node(Node::InlineTable),
+                    schemas::event_kind(kind),
+                    span,
+                );
             }
             EventKind::InlineTableClose => {
-                self.unnest(Kind::Node(Node::InlineTable), event_kind(kind), span);
+                self.unnest(
+                    Kind::Node(Node::InlineTable),
+                    schemas::event_kind(kind),
+                    span,
+                );
             }
             EventKind::ArrayOpen => {
-                self.nest(Kind::Node(Node::Array), event_kind(kind), span);
+                self.nest(Kind::Node(Node::Array), schemas::event_kind(kind), span);
             }
             EventKind::ArrayClose => {
-                self.unnest(Kind::Node(Node::Array), event_kind(kind), span);
+                self.unnest(Kind::Node(Node::Array), schemas::event_kind(kind), span);
             }
             EventKind::SimpleKey => {
                 let Decoding { said, .. } = self.decode(span, encoding, TokenPart::Key);
@@ -123,20 +135,20 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
                     self.enter(Kind::Node(Node::Key), start_of(span));
                 }
                 match encoding {
-                    Some(quoted) => self.decoded(string_kind(quoted), span, said),
-                    None => self.token(event_kind(kind), span),
+                    Some(quoted) => self.decoded(schemas::string_kind(quoted), span, said),
+                    None => self.token(schemas::event_kind(kind), span),
                 }
             }
             EventKind::KeySep => {
                 self.release();
-                self.token(event_kind(kind), span);
+                self.token(schemas::event_kind(kind), span);
             }
             EventKind::KeyValSep => {
                 if self.top() == Kind::Node(Node::Key) {
                     self.leave();
                 }
                 self.release();
-                self.token(event_kind(kind), span);
+                self.token(schemas::event_kind(kind), span);
             }
             EventKind::Scalar => {
                 let Decoding { classified, said } = self.decode(span, encoding, TokenPart::Value);
@@ -144,7 +156,7 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
                 if span.is_empty() {
                     self.token(Kind::Extra(Extra::Error), span);
                 } else if let Some(quoted) = encoding {
-                    self.decoded(string_kind(quoted), span, said);
+                    self.decoded(schemas::string_kind(quoted), span, said);
                 } else {
                     self.scalar_value(classified, span, said);
                 }
@@ -160,11 +172,11 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
                 self.token(Kind::Token(separator), span);
             }
             EventKind::Whitespace | EventKind::Error => {
-                self.trivia(event_kind(kind), span);
+                self.trivia(schemas::event_kind(kind), span);
             }
             EventKind::Comment | EventKind::Newline => {
                 self.close_entry();
-                self.token(event_kind(kind), span);
+                self.token(schemas::event_kind(kind), span);
             }
         }
     }
@@ -372,7 +384,7 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
     /// their underscores as the `toml` crate reads them, and the date-time as RFC 3339 writes it, as `toml_datetime` reads and writes
     /// it; an integer past the range TOML allows, a scalar the library does not read, and a string, as a plain token.
     fn scalar_value(&mut self, classified: ScalarKind, span: Span, said: DecodeOutcome) {
-        let kind = scalar_kind(classified);
+        let kind = schemas::scalar_kind(classified);
         if said != DecodeOutcome::Clean {
             self.token(kind, span);
             return;
@@ -416,7 +428,7 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
             }
             // a date-time that does not read has no value: the token keeps its text and gets no decoded value
             ScalarKind::DateTime => {
-                if let Ok(value) = written.parse::<toml::value::Datetime>() {
+                if let Ok(value) = written.parse::<Datetime>() {
                     self.decode_buf.0.clear();
                     write!(self.decode_buf.0, "{value}").is_ok()
                 } else {
@@ -479,7 +491,7 @@ pub(in super::super) trait ParseEvents {
         T: TreeSink;
 }
 
-impl<I: ryo_language::Instruments, S: Trees> ParseEvents for TomlPasses<I, S> {
+impl<I: Instruments, S: Trees> ParseEvents for TomlPasses<I, S> {
     fn parse_events<T>(
         &self,
         tree: T,
@@ -492,13 +504,11 @@ impl<I: ryo_language::Instruments, S: Trees> ParseEvents for TomlPasses<I, S> {
     where
         T: TreeSink,
     {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(TomlPasses.parse_events)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(TomlPasses.parse_events)
+        )));
         // TOML is UTF-8: the library reads the text up to the first byte that is not, and the rest is text it could not read.
         let readable_text = self.source.readable_text(text);
         let content = TomlText(<&str>::from(readable_text.0));
@@ -548,13 +558,13 @@ impl<I: ryo_language::Instruments, S: Trees> ParseEvents for TomlPasses<I, S> {
             writer.receive(next);
         };
         let mut guard = RecursionGuard::new(&mut receive, u32::from(NESTING));
-        parse_document(&tokens, &mut guard, &mut |_: ParseError| {});
+        parser::parse_document(&tokens, &mut guard, &mut |_: ParseError| {});
         writer.close_all();
         writer.flush();
         writer
             .tree
             .finish(offset(Count::from(<&[u8]>::from(text).len())));
-        let reports = reports(content, &writer.refusals);
+        let reports = schemas::reports(content, &writer.refusals);
         let parsed = ParsedEvents {
             tree: writer.tree,
             readable: Count::from(content.0.len()),

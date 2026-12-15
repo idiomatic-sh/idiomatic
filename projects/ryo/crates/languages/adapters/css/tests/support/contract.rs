@@ -1,13 +1,14 @@
 //! Shared integration-test support for `idiomatic-sh-ryo-css`: typed row expectations,
 //! decoding helpers, spelled-kind checks, and quiet measuring kit.
-
 use super::tables_fake::ColumnSink;
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
-    CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Demand, Dictionary,
-    FileColumns, FileId, Flag, Instruments, Integer, KindBits, LanguageConnection,
-    MeasurementCount, Offset, OutcomeName, PointName, Position, Symbol, Terms as _, TermsService,
-    TextCarriage, TextId, UnknownName, Value,
+    ByteSpan, CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Demand,
+    DiagnosticRowsService, Dictionary, Element, FactAnswer, FileColumns, FileId, FileSummary,
+    FileTrees, FillExtent, FixedNamesError, Flag, Instruments, Integer, KindBits,
+    LanguageConnection, MeasurementCount, NameText, Offset, OrdinaryRegistration, OutcomeName,
+    PointName, Position, ProjectDependencies, ProjectInputsServicePort as _, SourceTextService,
+    Symbol, SymbolTableService, TargetRoles, TargetsService, Terms, TermsService, TextBytes,
+    TextCarriage, TextId, TextRoles, UnknownName, Value, WalkSelection,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -206,7 +207,7 @@ pub(crate) struct Reading {
     /// Rows in the fixture's independent node numbering.
     pub(crate) rows: Vec<Vec<Cell>>,
     /// Native tree projections bypass fact filling and have no fill status.
-    pub(crate) answer: Option<ryo_language::FactAnswer>,
+    pub(crate) answer: Option<FactAnswer>,
 }
 
 /// Trait converting one typed expected row into a `Vec<Cell>`.
@@ -228,9 +229,7 @@ where
     out.sort();
     let answer = match Row::FOLDER {
         "syntax_tree" | "syntax_child" | "semantic_syntax" | "semantic_child" => None,
-        _ => Some(ryo_language::FactAnswer::Answered(
-            ryo_language::FillExtent::Asked,
-        )),
+        _ => Some(FactAnswer::Answered(FillExtent::Asked)),
     };
     Expected {
         relation: Row::FOLDER,
@@ -377,7 +376,7 @@ fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
             return Cell::Unknown(<&str>::from(item.text).to_owned());
         }
     }
-    let raw = <&[u8]>::from(ryo_language::TextBytes::from(
+    let raw = <&[u8]>::from(TextBytes::from(
         &context.lookup[TextId::from(u32::from(symbol))],
     ));
     Cell::Name(String::from_utf8_lossy(raw).into_owned())
@@ -397,7 +396,7 @@ fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContext<'_>) -> C
             }
         }
         Value::Span(span_val) => {
-            if span_val == ryo_language::ByteSpan::NO_SPAN {
+            if span_val == ByteSpan::NO_SPAN {
                 Cell::Unlocated
             } else {
                 Cell::Span(
@@ -482,17 +481,17 @@ pub(crate) fn load_unreachable_kinds(
 pub(crate) fn record_spelled_kinds(
     tree: &FileColumns,
     words: &[Symbol],
-    kinds: &[ryo_language::NameText<'static>],
+    kinds: &[NameText<'static>],
     seen_spelled: &mut BTreeSet<String>,
 ) {
-    let total = usize::from(ryo_language::FileSummary::from(tree).elements);
+    let total = usize::from(FileSummary::from(tree).elements);
     for raw in 0..total {
         let sym = words.get(raw).copied().unwrap_or(Symbol::NO_SYMBOL);
         if sym == Symbol::NO_SYMBOL {
             continue;
         }
         let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-        let kind_idx = usize::from(u16::from(ryo_language::Element::from((tree, pos)).kind));
+        let kind_idx = usize::from(u16::from(Element::from((tree, pos)).kind));
         if let Some(name_text) = kinds.get(kind_idx) {
             let _: bool = seen_spelled.insert(<&str>::from(*name_text).to_owned());
         }
@@ -541,31 +540,31 @@ pub(crate) fn verify_spelled_kind_coverage(
 }
 
 /// Build the provider with the same instrumentation for files and dictionaries.
-pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection, ryo_language::FixedNamesError>
+pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection, FixedNamesError>
 where
     I: Instruments,
 {
     let project_kit = kit.clone();
-    let dependencies = move || ryo_language::ProjectDependencies {
+    let dependencies = move || ProjectDependencies {
         files: ryo_language::factory::new(project_kit.clone()).files(),
         context: ryo_language::factory::new(project_kit.clone()).context(),
     };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
     let trees = ryo_language::testing::trees::factory::new(kit.clone());
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+    let lookup = FileTrees::lookup(&trees).clone();
+    let selected = ryo_language::factory::new(WalkSelection {
         instruments: kit.clone(),
         project: dependencies,
-        worker: move |observer: I| ryo_language::TextRoles {
+        worker: move |observer: I| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: CellsService,
-            source: ryo_language::SourceTextService::owned(observer.clone()),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
-            relations: ryo_language::TargetRoles {
-                targets: ryo_language::TargetsService,
-                unknown_symbol: |reason| ryo_language::Terms::unknown_symbol(&TermsService, reason),
+            source: SourceTextService::owned(observer.clone()),
+            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
+            relations: TargetRoles {
+                targets: TargetsService,
+                unknown_symbol: |reason| Terms::unknown_symbol(&TermsService, reason),
             },
         },
     })
@@ -574,7 +573,7 @@ where
         kit,
         selected,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, trees),
+        &mut OrdinaryRegistration(SymbolTableService, trees),
     )
 }
 

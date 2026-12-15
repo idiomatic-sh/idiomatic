@@ -1,17 +1,20 @@
 //! Construct the file reader behind its contract.
+use super::interface::FileViewServicePort;
+use super::service::FileViewService;
+use ryo_language::{Dictionaries, FileId, Instruments, NodeId, Position};
 
 /// Bind the worker's measuring kit and node identifier codec.
 pub(crate) fn new<I, C>(
     instruments: I,
-    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    dictionaries: impl Dictionaries<Instruments = I>,
     codec: C,
-    node_id: fn(&C, ryo_language::FileId, ryo_language::Position) -> ryo_language::NodeId,
-) -> impl super::interface::FileViewServicePort<Instruments = I> + Clone
+    node_id: fn(&C, FileId, Position) -> NodeId,
+) -> impl FileViewServicePort<Instruments = I> + Clone
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     C: Clone + Send + Sync + 'static,
 {
-    super::service::FileViewService::new(instruments, dictionaries, move |file, at| {
+    FileViewService::new(instruments, dictionaries, move |file, at| {
         node_id(&codec, file, at)
     })
 }

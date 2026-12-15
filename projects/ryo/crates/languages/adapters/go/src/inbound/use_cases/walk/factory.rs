@@ -1,14 +1,19 @@
 //! Bind the worker to the ports selected at the provider edge.
-
 use super::readers::fills::interface::FillsServicePort;
 use super::use_case::{GoScratch, WalkNotes, WalkPorts, WalkProviderService};
 use crate::domain::definitions::types::DeclarationReaders;
+use crate::domain::fact_notes::interface::FactNotesServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::modfile::interface::ModfileServicePort;
 use crate::domain::roles::interface::RolesServicePort;
 use crate::outbound::notes::interface::NotesOutboundPort;
-use ryo_language::Instruments;
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::interface::{LanguageServicePort, WalkProviderServicePort};
+use crate::types::GoStringReaders;
+use ryo_language::walk::interface::{
+    LanguageServicePort, SyntaxOutboundPort, SyntaxServicePort, WalkProviderServicePort,
+};
+use ryo_language::{
+    FieldNames, FileId, Instruments, NodeId, Position, TextRoles, WalkParts, WalkScratch,
+};
 
 /// Keep the selected ports for the lifetime of this worker.
 pub(crate) fn new<
@@ -68,10 +73,7 @@ pub(crate) fn new<
     Constructors,
 >(
     instruments: I,
-    parts: ryo_language::WalkParts<
-        ryo_language::TextRoles<Words, Lookup, Cells, Source, Diagnostics, Terms>,
-        Constructors,
-    >,
+    parts: WalkParts<TextRoles<Words, Lookup, Cells, Source, Diagnostics, Terms>, Constructors>,
 ) -> impl WalkProviderServicePort<Instruments = I, Scratch = GoScratch<S::Scratch>>
 where
     Constructors: Into<(
@@ -101,7 +103,7 @@ where
     )>,
     ParserFactory: FnOnce(I, Source, Grammar, Shapes, Pieces) -> S,
     LanguageFactory: FnOnce(I) -> L,
-    SyntaxFactory: FnOnce(I, Cells, Lookup, K, fn(&K) -> ryo_language::FieldNames) -> Y,
+    SyntaxFactory: FnOnce(I, Cells, Lookup, K, fn(&K) -> FieldNames) -> Y,
     FillsFactory: FnOnce(I, Items) -> R,
     CodecFactory: FnOnce(I) -> N,
     TokensFactory: FnOnce(I) -> Tokens,
@@ -111,11 +113,7 @@ where
     SpecsFactory: FnOnce(I) -> Specs,
     SiblingsFactory: FnOnce(I) -> Siblings,
     ClassifierFactory: FnOnce(I, Siblings) -> K,
-    ViewsFactory: FnOnce(
-        I,
-        Y,
-        fn(&Y, ryo_language::FileId, ryo_language::Position) -> ryo_language::NodeId,
-    ) -> B,
+    ViewsFactory: FnOnce(I, Y, fn(&Y, FileId, Position) -> NodeId) -> B,
     GrammarFactory: FnOnce(I) -> Grammar,
     PiecesFactory: FnOnce(I, Grammar) -> Pieces,
     DeclarationsFactory: FnOnce(I, Grammar, Pieces) -> Declarations,
@@ -129,7 +127,7 @@ where
     ReadersFactory: FnOnce(
         (I, I),
         Words,
-        crate::types::GoStringReaders<'_, Tokens, Decoder>,
+        GoStringReaders<'_, Tokens, Decoder>,
         Terms,
         B,
         DeclarationReaders<Fields, Scopes, Signatures, Specs>,
@@ -138,15 +136,15 @@ where
     Grammar: Clone,
     Pieces: Clone,
     Declarations: Clone,
-    M: crate::domain::modfile::interface::ModfileServicePort + Send + Sync + 'static,
-    Y: ryo_language::walk::interface::SyntaxServicePort + Clone + Send + Sync + 'static,
+    M: ModfileServicePort + Send + Sync + 'static,
+    Y: SyntaxServicePort + Clone + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I, Scratch: ryo_language::WalkScratch>,
+    S: SyntaxOutboundPort<I, Scratch: WalkScratch>,
     N: NotesOutboundPort + 'static,
     R: FillsServicePort<I>,
     B: FileViewServicePort<I> + Clone + Send + Sync + 'static,
     K: RolesServicePort + Clone + Send + Sync + 'static,
-    F: crate::domain::fact_notes::interface::FactNotesServicePort,
+    F: FactNotesServicePort,
     I: Instruments,
 {
     let (
@@ -175,7 +173,7 @@ where
         readers,
     ) = parts.constructors.into();
 
-    let ryo_language::TextRoles {
+    let TextRoles {
         dictionaries,
         lookup,
         cells,
@@ -198,7 +196,7 @@ where
     let items = readers(
         (kit(), kit()),
         dictionaries,
-        crate::types::GoStringReaders {
+        GoStringReaders {
             tokens: &tokens,
             literals: literals.clone(),
         },

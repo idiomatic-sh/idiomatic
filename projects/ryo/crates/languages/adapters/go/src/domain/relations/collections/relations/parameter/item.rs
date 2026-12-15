@@ -1,12 +1,10 @@
 //! The `parameter` relation of the language: the receiver of a method, each parameter of a function, a method or a function literal,
 //! and each of its named results, each in its place in its list. A parameter the declaration does not name has the unknown value of
 //! that for its name.
-
 use crate::domain::file_view::interface::FileViewServicePort;
-
+use crate::domain::file_view::types::GoFile;
 use crate::domain::signatures::interface::SignaturesServicePort;
-use ryo_language::FillItem;
-use ryo_language::Parameter;
+use ryo_language::{FillItem, Instruments, Parameter};
 
 /// The reader the `parse` contract hands the `parameter` relation to, which reads its rows from a file's tree.
 pub(super) struct ParameterItem<I, V, R> {
@@ -29,13 +27,13 @@ impl<I, V, R> ParameterItem<I, V, R> {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
     R: SignaturesServicePort + Send + Sync + 'static,
 > FillItem for ParameterItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
+    type File<'a> = GoFile<'a>;
     type Relation = Parameter;
     ryo_language::fills! {
         method ParameterItem, self, kit = &self.instruments;

@@ -1,9 +1,13 @@
 //! Reading a source with the language's own walk, for tests of relation items.
-
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::JsonScratch;
 use crate::fixtures::contract::QuietKit;
-use crate::inbound::use_cases::walk::fixtures::{FillProbe, FillSummary, all_columns};
+use crate::inbound::use_cases::walk::fixtures;
+use crate::inbound::use_cases::walk::fixtures::{FillProbe, FillSummary};
 use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{CatalogMembership, Count, FactAnswer, Instruments, RelationsItem, SourcePath};
+use ryo_language::{
+    ByteSlice, CatalogMembership, Count, FactAnswer, Instruments, RelationsItem, SourcePath,
+};
 
 /// The path every source is read as, which a file cell of a row shows.
 pub(crate) const SHOWN: &str = "item.json";
@@ -57,9 +61,9 @@ impl<W: WalkProviderServicePort<Instruments = I>, I: Instruments> Reader<W, I> {
         let count = Count::from(Item::TYPED_COLUMNS.len());
         match FillProbe::new(&self.walk, self.storage).fill(
             SourcePath::from(shown),
-            ryo_language::ByteSlice::from(source),
+            ByteSlice::from(source),
             relation,
-            &all_columns(count),
+            &fixtures::all_columns(count),
         ) {
             Ok(summary) => summary,
             Err(error) => panic!("reading sample failed: {error:?}"),
@@ -70,11 +74,11 @@ impl<W: WalkProviderServicePort<Instruments = I>, I: Instruments> Reader<W, I> {
 /// Bind the file view returned by the factory to one test file.
 pub(crate) fn file_reader<'worker, 'f, I, V>(
     worker: &'worker V,
-    scratch: &'f mut crate::domain::file_view::types::JsonScratch,
+    scratch: &'f mut JsonScratch,
 ) -> V::Reader<'worker, 'f>
 where
     I: Instruments,
-    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    V: FileViewServicePort<Instruments = I>,
 {
     V::Reader::from((worker, scratch))
 }

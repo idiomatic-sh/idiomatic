@@ -1,9 +1,7 @@
 //! The `source_location` relation of the language: where every element of a walked file is, by its lines, its columns and its bytes.
-
 use crate::domain::file_view::interface::FileViewServicePort;
-
-use ryo_language::FillItem;
-use ryo_language::SourceLocation;
+use crate::domain::file_view::types::GoFile;
+use ryo_language::{FillItem, Instruments, SourceLocation};
 
 /// Fills the `source_location` rows of one Go file from its tree.
 pub(super) struct SourceLocationItem<I, V> {
@@ -19,11 +17,11 @@ impl<I, V> SourceLocationItem<I, V> {
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort<I> + Send + Sync + 'static> FillItem
+impl<I: Instruments, V: FileViewServicePort<I> + Send + Sync + 'static> FillItem
     for SourceLocationItem<I, V>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
+    type File<'a> = GoFile<'a>;
     type Relation = SourceLocation;
     ryo_language::fills! {
         method SourceLocationItem, self, kit = &self.instruments;

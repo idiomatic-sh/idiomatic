@@ -1,14 +1,13 @@
 //! The `file_view` service: implementation of `FileViewServicePort` over a finished HTML `FileColumns`.
-
 use super::interface::{FileViewReadServicePort, FileViewServicePort};
-use super::types::ViewPorts;
-use super::types::{HtmlFile, HtmlScratch};
+use super::types::{HtmlFile, HtmlScratch, ViewPorts};
 use crate::domain::syntax::constants::{EMPTY, TARGET_PROPERTY};
-use crate::domain::syntax::service::property_id;
-use crate::domain::syntax::types::{Kind, Property, kind_of};
+use crate::domain::syntax::types::{Kind, Property};
+use crate::domain::syntax::{service as syntax, types as syntax_types};
 use ryo_language::{
-    ByteSpan, Dictionary, FileColumns, FileId, NameText, NodeId, Position, PropertyText, Symbol,
-    TextBytes,
+    ByteSpan, Dictionaries, Dictionary, Element, FileColumns, FileId, FileSummary, Instruments,
+    NameText, NodeId, PointName, Position, PropertyText, Symbol, TextBytes, TreeLookup,
+    WalkRequest,
 };
 
 /// Reads the completed tree and converts node positions for a worker.
@@ -20,7 +19,7 @@ pub(super) struct FileViewService<I, State> {
     state: State,
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = I>, I: ryo_language::Instruments, C, L>
+impl<D: Dictionaries<Instruments = I>, I: Instruments, C, L>
     FileViewService<I, ViewPorts<C, D, L>>
 {
     /// Bind the worker's recorder and cell codec.
@@ -37,9 +36,9 @@ impl<D: ryo_language::Dictionaries<Instruments = I>, I: ryo_language::Instrument
 }
 
 impl<
-    D: ryo_language::Dictionaries<Instruments = I>,
-    I: ryo_language::Instruments,
-    L: ryo_language::TreeLookup,
+    D: Dictionaries<Instruments = I>,
+    I: Instruments,
+    L: TreeLookup,
     C: Fn(FileId, Position) -> NodeId,
 > FileViewServicePort<I> for FileViewService<I, ViewPorts<C, D, L>>
 {
@@ -49,7 +48,7 @@ impl<
         Self: 'worker;
 
     fn kind(&self, tree: &FileColumns, at: Position) -> Kind {
-        kind_of(ryo_language::Element::from((tree, at)).kind)
+        syntax_types::kind_of(Element::from((tree, at)).kind)
     }
 
     fn children<'t>(
@@ -57,19 +56,16 @@ impl<
         tree: &'t FileColumns,
         at: Position,
     ) -> impl Iterator<Item = Position> + use<'t, I, C, D, L> {
-        ryo_language::Element::from((tree, at))
-            .children
-            .iter()
-            .copied()
+        Element::from((tree, at)).children.iter().copied()
     }
 
     fn parent(&self, tree: &FileColumns, at: Position) -> Position {
-        ryo_language::Element::from((tree, at)).parent
+        Element::from((tree, at)).parent
     }
 
     fn elements(&self, tree: &FileColumns) -> impl Iterator<Item = Position> {
-        let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements))
-            .unwrap_or(u32::MAX);
+        let count =
+            u32::try_from(usize::from(FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
         (0_u32..count).map(Position::from)
     }
 
@@ -82,7 +78,7 @@ impl<
         match self
             .state
             .lookup
-            .property_of(tree, at, property_id(property))
+            .property_of(tree, at, syntax::property_id(property))
         {
             PropertyText::Recorded(text) => text,
             PropertyText::Unrecorded => NameText::from(EMPTY),
@@ -97,7 +93,7 @@ impl<
     }
 
     fn span_at(&self, tree: &FileColumns, at: Position) -> ByteSpan {
-        ryo_language::Element::from((tree, at)).span
+        Element::from((tree, at)).span
     }
 
     fn node_cell(&self, file: FileId, at: Position) -> NodeId {
@@ -132,15 +128,15 @@ impl<'worker, 'f, I, D, C, L>
     }
 }
 
-impl<'f, I: ryo_language::Instruments> FileViewReadServicePort<'f, I>
+impl<'f, I: Instruments> FileViewReadServicePort<'f, I>
     for FileViewService<&I, &'f mut HtmlScratch>
 {
-    fn open(self, tree: &'f FileColumns, request: &ryo_language::WalkRequest<'f>) -> HtmlFile<'f> {
+    fn open(self, tree: &'f FileColumns, request: &WalkRequest<'f>) -> HtmlFile<'f> {
         let Self {
             instruments,
             state: scratch,
         } = self;
-        let _open = instruments.span(ryo_language::PointName::from(concat!(
+        let _open = instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(FileViewService.open)

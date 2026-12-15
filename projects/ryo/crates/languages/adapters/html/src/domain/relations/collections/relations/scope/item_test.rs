@@ -1,11 +1,13 @@
 //! Check `scope` through the worker's production reader.
 
-use super::super::fixtures::contract::{Source, check_with};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::{ScopeExpectedRow, expected_rows, file, node, span};
-use crate::fixtures::reading;
+use super::super::fixtures::contract::Source;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::ScopeExpectedRow;
 use crate::fixtures::reading::SHOWN;
+use crate::fixtures::{contract, reading};
 use ryo_language::{RelationsItem as _, Scope};
+use ryo_replay::PointProbe;
 
 type Input = Source;
 type Value = usize;
@@ -29,11 +31,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || {
             Source::sample(
                 b"x",
-                expected_rows(&[ScopeExpectedRow {
-                    parent: node(0),
-                    child: node(0),
-                    file: file(SHOWN),
-                    span: span((1, 1), (1, 2)),
+                contract::expected_rows(&[ScopeExpectedRow {
+                    parent: contract::node(0),
+                    child: contract::node(0),
+                    file: contract::file(SHOWN),
+                    span: contract::span((1, 1), (1, 2)),
                 }])
                 .rows,
             )
@@ -44,14 +46,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Run the typed reader against the case's full reference.
 fn subject(source: Input) -> Value {
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::relations::collections::relations::scope::item::",
         stringify!(ScopeItem),
         ".fill"
     ));
     let reader = reading::new(point.worker(), point.storage());
-    check_with(source, Scope::kinds(), |path, source| {
+    super::super::fixtures::contract::check_with(source, Scope::kinds(), |path, source| {
         point
             .verify_once(|| reader.read_at::<Scope>(path, source))
             .expect("one worker fill")
@@ -60,5 +62,5 @@ fn subject(source: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+    cases::run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }

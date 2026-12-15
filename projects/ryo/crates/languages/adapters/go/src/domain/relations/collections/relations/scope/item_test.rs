@@ -1,9 +1,10 @@
 //! Check `scope` through the worker's configured reader.
-
-use super::super::fixtures::contract::check;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::super::fixtures::contract;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::reading;
 use ryo_language::Scope;
+use ryo_replay::PointProbe;
 
 type Input = &'static str;
 type Value = usize;
@@ -26,7 +27,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::relations::collections::relations::scope::item::",
         stringify!(ScopeItem),
@@ -38,8 +39,8 @@ fn succeeds() {
     let sample = point
         .verify_once(|| reader.reading::<Scope>(path, input))
         .expect("one worker fill");
-    check(&reading::reading::<Scope>(&sample, path, input), "scope");
-    run(CASES, Word::Succeeds, |source| {
+    contract::check(&reading::reading::<Scope>(&sample, path, input), "scope");
+    cases::run(CASES, Word::Succeeds, |source| {
         Ok(usize::from(
             point
                 .verify_once(|| reader.reading::<Scope>("item.go", source))

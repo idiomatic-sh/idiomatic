@@ -1,12 +1,11 @@
 //! Contract for classifying inline Markdown elements during prose extraction.
-
 use super::types::{Inline, Wording};
 use crate::domain::file_view::types::{MarkdownSyntax, RowText};
 use crate::domain::syntax::types::Kind;
-use ryo_language::Position;
+use ryo_language::{Instruments, Position};
 
 /// Operations classifying Markdown syntax kinds for prose runs.
-pub(crate) trait InlineProseServicePort<I: ryo_language::Instruments>:
+pub(crate) trait InlineProseServicePort<I: Instruments>:
     Clone + Send + Sync + 'static
 {
     /// Classifies how an inline element of kind `of` contributes to a prose run.

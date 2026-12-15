@@ -1,11 +1,14 @@
 //! Verify scopes against parsed Go source.
 use super::interface::ScopesServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{node_cell, span_of};
+use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::reading::{position, tree_of, walked};
+use crate::fixtures::reading;
+use ryo_language::ScopeRow;
+
 type Input = &'static [u8];
 type Value = usize;
 type Failure = ();
@@ -30,7 +33,7 @@ fn succeeds() {
         QuietKit,
         crate::domain::scope_lookup::factory::new(QuietKit),
     ));
-    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+    cases::run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }
 
 fn subject(source: Input) -> Value {
@@ -38,31 +41,31 @@ fn subject(source: Input) -> Value {
         QuietKit,
         crate::domain::scope_lookup::factory::new(QuietKit),
     );
-    let table = tree_of(source);
-    let tree = walked(table.as_ref(), source);
+    let table = reading::tree_of(source);
+    let tree = reading::walked(table.as_ref(), source);
 
     service.scope_rows(&tree).count()
 }
 
 fn check(service: &impl ScopesServicePort) {
     let source = b"package p\nfunc f(a int) {}\n";
-    let table = tree_of(source);
-    let tree = walked(table.as_ref(), source);
-    let node = |kind, index| position(&tree, Kind::Node(kind), index);
+    let table = reading::tree_of(source);
+    let tree = reading::walked(table.as_ref(), source);
+    let node = |kind, index| reading::position(&tree, Kind::Node(kind), index);
 
     let root = node(Node::File, 0);
     let function = node(Node::FuncDecl, 0);
-    let file = ryo_language::ScopeRow {
-        parent: node_cell(&tree, root),
-        child: node_cell(&tree, root),
+    let file = ScopeRow {
+        parent: syntax::node_cell(&tree, root),
+        child: syntax::node_cell(&tree, root),
         file: tree.file,
-        span: span_of(&tree, root),
+        span: syntax::span_of(&tree, root),
     };
-    let local = ryo_language::ScopeRow {
-        parent: node_cell(&tree, root),
-        child: node_cell(&tree, function),
+    let local = ScopeRow {
+        parent: syntax::node_cell(&tree, root),
+        child: syntax::node_cell(&tree, function),
         file: tree.file,
-        span: span_of(&tree, function),
+        span: syntax::span_of(&tree, function),
     };
     assert_eq!(service.scope_rows(&tree).collect::<Vec<_>>(), [file, local]);
 }

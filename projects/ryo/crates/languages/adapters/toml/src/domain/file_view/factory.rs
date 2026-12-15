@@ -1,14 +1,17 @@
 //! Construct the component behind its contract.
+use super::interface::FileViewServicePort;
+use super::service::FileViewService;
+use ryo_language::{Cells, Dictionaries, Instruments};
 
 /// Bind the worker's inputs for all files.
 pub(crate) fn new<I, C>(
     instruments: I,
-    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    dictionaries: impl Dictionaries<Instruments = I>,
     cells: C,
-) -> impl super::interface::FileViewServicePort<Instruments = I>
+) -> impl FileViewServicePort<Instruments = I>
 where
-    I: ryo_language::Instruments,
-    C: ryo_language::Cells + Clone + Send + Sync + 'static,
+    I: Instruments,
+    C: Cells + Clone + Send + Sync + 'static,
 {
-    super::service::FileViewService::new(instruments, dictionaries, cells)
+    FileViewService::new(instruments, dictionaries, cells)
 }

@@ -1,10 +1,8 @@
 //! The `function` relation of the language: every `func` declaration at any depth, methods included; a function literal is no function.
-
 use crate::domain::file_view::interface::FileViewServicePort;
-
+use crate::domain::file_view::types::GoFile;
 use crate::domain::signatures::interface::SignaturesServicePort;
-use ryo_language::FillItem;
-use ryo_language::Function;
+use ryo_language::{FillItem, Function, Instruments};
 
 /// The reader the `parse` contract hands the `function` relation to, which reads its rows from a file's tree.
 pub(super) struct FunctionItem<I, V, R> {
@@ -27,13 +25,13 @@ impl<I, V, R> FunctionItem<I, V, R> {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
     R: SignaturesServicePort + Send + Sync + 'static,
 > FillItem for FunctionItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
+    type File<'a> = GoFile<'a>;
     type Relation = Function;
     ryo_language::fills! {
         method FunctionItem, self, kit = &self.instruments;

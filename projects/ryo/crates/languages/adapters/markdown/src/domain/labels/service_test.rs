@@ -1,9 +1,10 @@
 //! The `labels` service's cases: HTML `id` and `<a name=...>` anchor extraction.
-
 use super::interface::LabelsServicePort;
 use super::types::{HtmlSpan, HtmlText};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
+use ryo_language::Position;
 use std::borrow::Cow;
 
 /// Raw HTML input.
@@ -40,7 +41,7 @@ fn subject(html: Input) -> Value {
     let mut found = Vec::new();
     super::factory::new(QuietKit).visit_anchors(
         std::iter::once(HtmlSpan {
-            id: ryo_language::Position::from(0_u32),
+            id: Position::from(0_u32),
             html: HtmlText(html),
         }),
         &mut found,
@@ -65,12 +66,12 @@ fn succeeds() {
         8
     );
     check(&super::factory::new(QuietKit));
-    run(CASES, Word::Succeeds, |html| Ok(subject(html)));
+    cases::run(CASES, Word::Succeeds, |html| Ok(subject(html)));
 }
 
 /// The selected visitor sees the anchor name and its actual source position.
 fn check(service: &impl LabelsServicePort) {
-    let id = ryo_language::Position::from(5_u32);
+    let id = Position::from(5_u32);
     let input = HtmlSpan {
         id,
         html: HtmlText("<a name='top' id='next'>"),

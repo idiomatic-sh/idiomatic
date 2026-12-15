@@ -1,10 +1,10 @@
 //! Classify CSS tokens and stream only decoded rows, in traversal order.
 use super::interface::TokensServicePort;
 use super::types::Token;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::Symbol;
-use ryo_language::{ByteSpan, FileId, NodeId, Offset, ReferenceRow};
+use ryo_language::{ByteSpan, FileId, NodeId, Offset, ReferenceRow, Symbol};
 use ryo_replay::PointProbe;
 
 type Input = Token;
@@ -83,5 +83,5 @@ fn check_pulls(first: ReferenceRow, last: ReferenceRow) {
 fn succeeds() {
     let service = super::factory::new(QuietKit);
     check(&service);
-    run(CASES, Word::Succeeds, |input| Ok(service.mirror(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(service.mirror(input)));
 }

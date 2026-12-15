@@ -1,9 +1,8 @@
 //! The provider recognizes JSON and JSONC files. The walk use case builds the syntax tree
 //! and lends the parsed file to `ParsedVisitServicePort`.
-
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::FileViewReadServicePort as _;
+use crate::domain::file_view::interface::{FileViewReadServicePort as _, FileViewServicePort};
 use crate::domain::file_view::types::{JsonFile, JsonScratch, ParserScratch};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::model::interface::ModelServicePort;
@@ -11,22 +10,18 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
-
 use crate::types::JsonPoint;
 use ryo_language::walk::interface::{
-    LanguageServicePort, WalkProviderServicePort, WalkScratch, WalkUseCase,
+    LanguageServicePort, SyntaxOutboundPort, SyntaxReadServicePort as _, SyntaxServicePort,
+    WalkProviderServicePort, WalkScratch, WalkUseCase,
 };
 use ryo_language::{
-    AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness, Fillers,
-    KindBits, NoSyntaxRenderer, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
-    WalkVocabulary,
-};
-use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, OptionalCapability, ParseConfigurationIdentity,
-    ParsedFile, ParsedVisitServicePort, PointName, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    AbsenceCause, Count, Coverage, Demand, Dictionary, Expansions, FileCompleteness, FileNotes,
+    FileRelation, FileSummary, Fill, FillCompleteness, Fillers, Instruments, KindBits, NamedFills,
+    NoSyntaxRenderer, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
+    ParsedVisitServicePort, PointName, ProjectUse, Recognition, Relation, RelationsItem, Rows,
+    SkippedDirectory, SourcePath, SourceWords, SyntaxCompleteness, TableFill, TextCarriage,
+    TreeRead, UnknownName, WalkError, WalkRequest, WalkVocabulary,
 };
 use strum::EnumCount as _;
 
@@ -114,7 +109,7 @@ impl WalkScratch for JsonScratch {
 impl<S, I, L, M, R, F, G> WalkProviderServicePort
     for WalkProviderService<WalkPorts<S, I, L, M, R, F, G>>
 where
-    F: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    F: FileViewServicePort<Instruments = I>,
     R: FillsServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
     M: ModelServicePort,
@@ -123,7 +118,7 @@ where
     I: Instruments,
 {
     type Scratch = JsonScratch;
-    type UseCase<'a, Tree: ryo_language::TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, Tree, Self, V>;
 
     const KIND_COUNT: Count = Count(Node::COUNT + Token::COUNT + Extra::COUNT);
@@ -249,7 +244,7 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(super) struct WalkUseCaseImpl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V> {
+pub(super) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
@@ -260,7 +255,7 @@ pub(super) struct WalkUseCaseImpl<'a, Tree: ryo_language::TreeRead, W: WalkProvi
     visit: &'a mut V,
 }
 
-impl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V>
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     From<(&'a W, &'a mut Tree, &'a mut W::Scratch, &'a mut V)> for WalkUseCaseImpl<'a, Tree, W, V>
 {
     fn from(
@@ -278,8 +273,8 @@ impl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V>
 impl<S, I, L, M, R, F, G, V, Tree> WalkUseCase
     for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, M, R, F, G>>, V>
 where
-    Tree: ryo_language::TreeRead,
-    F: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    Tree: TreeRead,
+    F: FileViewServicePort<Instruments = I>,
     R: FillsServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
     M: ModelServicePort,
@@ -366,7 +361,7 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
     M: ModelServicePort,
     G: SyntaxServicePort + Send + Sync + 'static,
-    F: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    F: FileViewServicePort<Instruments = I>,
     R: FillsServicePort<I>,
 {
     type Instruments = I;
@@ -457,7 +452,7 @@ where
     }
 
     fn completeness(file: &Self::File<'_>) -> FileCompleteness {
-        let whole = if usize::from(ryo_language::FileSummary::from(file.syntax.table).errors) == 0 {
+        let whole = if usize::from(FileSummary::from(file.syntax.table).errors) == 0 {
             SyntaxCompleteness::Complete
         } else {
             SyntaxCompleteness::Incomplete
@@ -480,15 +475,15 @@ where
         }
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>() -> NamedFills<Self, Sink>
     where
-        Sink: ryo_language::TableFill + ?Sized,
+        Sink: TableFill + ?Sized,
     {
-        ryo_language::NamedFills::Unsupported
+        NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes() -> FileNotes<Self> {
+        FileNotes::Absent
     }
 
     fn spells(&self, kind: KindBits) -> TextCarriage {

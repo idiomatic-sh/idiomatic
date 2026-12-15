@@ -1,15 +1,14 @@
 //! Implementation of `AssignmentsServicePort`.
-
 use super::interface::AssignmentsServicePort;
 use super::types::Operator;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
 use crate::domain::string_token::interface::StringTokenServicePort;
-use crate::domain::syntax::service::{before, kind, nodes, tokens};
 use crate::domain::syntax::types::{Kind, SiblingOrder};
+use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::types::Token;
-use ryo_language::Position;
+use ryo_language::{AssignsRow, Instruments, PointName, Position};
 
 /// Whether `token` is the operator of an assignment: `=`, `:=` or an operator with `=`.
 fn assigns(token: Token) -> Option<Token> {
@@ -42,7 +41,7 @@ pub(super) struct AssignmentsService<I, T, C> {
     /// Worker-selected tokens.
     tokens: T,
 }
-impl<I: ryo_language::Instruments, T: StringTokenServicePort, C: ScopeLookupServicePort>
+impl<I: Instruments, T: StringTokenServicePort, C: ScopeLookupServicePort>
     AssignmentsService<I, T, C>
 {
     /// Bind this reader once for the worker.
@@ -54,11 +53,11 @@ impl<I: ryo_language::Instruments, T: StringTokenServicePort, C: ScopeLookupServ
         }
     }
 }
-impl<I: ryo_language::Instruments, T: StringTokenServicePort, C: ScopeLookupServicePort>
-    AssignmentsServicePort for AssignmentsService<I, T, C>
+impl<I: Instruments, T: StringTokenServicePort, C: ScopeLookupServicePort> AssignmentsServicePort
+    for AssignmentsService<I, T, C>
 {
     fn operator(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Operator> {
-        tokens(tree, at)
+        syntax::tokens(tree, at)
             .find_map(|each| assigns(each.token).map(|token| Operator { at: each.at, token }))
     }
 
@@ -67,15 +66,15 @@ impl<I: ryo_language::Instruments, T: StringTokenServicePort, C: ScopeLookupServ
         tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        let keyword = (kind(tree, at) == Kind::Node(Node::RangeStmt))
-            .then(|| tokens(tree, at).find(|each| each.token == Token::Range))
+        let keyword = (syntax::kind(tree, at) == Kind::Node(Node::RangeStmt))
+            .then(|| syntax::tokens(tree, at).find(|each| each.token == Token::Range))
             .flatten()
             .map(|each| each.at);
         let stop = self.operator(tree, at).map(|each| each.at).filter(|place| {
-            keyword.is_none_or(|range| before(tree, *place, range) == SiblingOrder::Before)
+            keyword.is_none_or(|range| syntax::before(tree, *place, range) == SiblingOrder::Before)
         });
-        nodes(tree, at).take_while(move |each| {
-            stop.is_some_and(|stop| before(tree, *each, stop) == SiblingOrder::Before)
+        syntax::nodes(tree, at).take_while(move |each| {
+            stop.is_some_and(|stop| syntax::before(tree, *each, stop) == SiblingOrder::Before)
         })
     }
 
@@ -85,24 +84,21 @@ impl<I: ryo_language::Instruments, T: StringTokenServicePort, C: ScopeLookupServ
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let stop = self.operator(tree, at).map(|each| each.at);
-        nodes(tree, at).filter(move |each| {
-            stop.is_some_and(|stop| before(tree, stop, *each) == SiblingOrder::Before)
+        syntax::nodes(tree, at).filter(move |each| {
+            stop.is_some_and(|stop| syntax::before(tree, stop, *each) == SiblingOrder::Before)
         })
     }
 
     fn statement_rows<'a>(
         &'a self,
         tree: &'a WalkedTree<'_>,
-    ) -> impl Iterator<Item = ryo_language::AssignsRow> + 'a {
-        use crate::domain::syntax::service::{node_cell, span_of};
-        use crate::domain::syntax::types::kind_bits;
-
-        let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
+    ) -> impl Iterator<Item = AssignsRow> + 'a {
+        let measurement = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(StatementWriter.statement_rows)
         )));
-        tree.table[kind_bits(Kind::Node(Node::AssignStmt))]
+        tree.table[syntax_types::kind_bits(Kind::Node(Node::AssignStmt))]
             .iter()
             .copied()
             .filter(move |&at| {
@@ -114,18 +110,18 @@ impl<I: ryo_language::Instruments, T: StringTokenServicePort, C: ScopeLookupServ
                 self.left(tree, at)
                     .zip(self.right(tree, at))
                     .filter_map(move |(binding, value)| {
-                        if kind(tree, binding) != Kind::Node(Node::Ident)
+                        if syntax::kind(tree, binding) != Kind::Node(Node::Ident)
                             || self.tokens.string_token(tree, value).is_none()
                         {
                             return None;
                         }
-                        Some(ryo_language::AssignsRow {
-                            occurrence: node_cell(tree, at),
-                            binding: node_cell(tree, binding),
-                            value: node_cell(tree, value),
+                        Some(AssignsRow {
+                            occurrence: syntax::node_cell(tree, at),
+                            binding: syntax::node_cell(tree, binding),
+                            value: syntax::node_cell(tree, value),
                             owner: self.scopes.owner(tree, at),
                             file: tree.file,
-                            span: span_of(tree, value),
+                            span: syntax::span_of(tree, value),
                         })
                     })
             })

@@ -1,12 +1,11 @@
 //! Contract for classifying HTML DOM nodes into sections, anchors, references, and prose runs.
-
 use crate::domain::file_view::types::HtmlFile;
-use ryo_language::{DefinesRow, Dictionary, ProseRow, ReferenceRow, ScopeRow};
+use ryo_language::{DefinesRow, Dictionary, Instruments, ProseRow, ReferenceRow, ScopeRow};
 
 /// Operations over a finished HTML `FileColumns` used by relation fills.
 pub(crate) trait WalkedValuesServicePort<I>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Stream defines rows from the completed HTML tree.
     fn defines_rows<'a>(

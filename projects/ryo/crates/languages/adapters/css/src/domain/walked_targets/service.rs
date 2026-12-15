@@ -1,16 +1,18 @@
 //! Implementation of `WalkedTargetsServicePort` over a walked CSS file's syntax view.
-
 use super::constants::{DOT, EMPTY_DIR, EVERY_RULE, NAMESPACE, PARENT};
 use super::interface::WalkedTargetsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{Syntax, TextBuffer, TextIndex, TextRange};
 use crate::domain::nodes::interface::NodesServicePort;
 use crate::domain::nodes::types::{Category, Node};
-use crate::domain::syntax::types::{Kind, kind_bits};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::interface::TokensServicePort;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Flag, NameText, Position, SourcePath, TargetReach, Targets, WrittenTarget};
-use ryo_language::{ReferenceRow, StaticImportRow, StringLiteralRow, Symbol, UnknownReason};
+use ryo_language::{
+    Dictionary, Flag, Instruments, NameText, PointName, Position, ReferenceRow, SourcePath,
+    StaticImportRow, StringLiteralRow, Symbol, TargetReach, Targets, UnknownReason, WrittenTarget,
+};
 
 /// Normalizes `.` and `..` path segments of `path` into `out`, reusing `parts` with zero allocations.
 fn normalize_into(path: NameText<'_>, out: &mut TextBuffer, parts: &mut Vec<TextRange>) {
@@ -64,7 +66,7 @@ pub(super) struct WalkedTargetsService<I, V, T, S, N, U> {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
     T,
     S,
@@ -140,7 +142,7 @@ impl<
                 .and_then(|kw| self.view.decoded(syntax, kw))
                 .is_some();
         let first = !is_import
-            || !syntax.table[kind_bits(Kind::Token(Token::String))]
+            || !syntax.table[syntax_types::kind_bits(Kind::Token(Token::String))]
                 .iter()
                 .any(|earlier| {
                     *earlier < at
@@ -157,7 +159,7 @@ impl<
 
 impl<I, V, T, S, N, U> WalkedTargetsServicePort<I> for WalkedTargetsService<I, V, T, S, N, U>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
     N: NodesServicePort,
     U: TokensServicePort,
@@ -206,15 +208,15 @@ where
     fn reference_rows<'a>(
         &'a self,
         syntax: Syntax<'a>,
-        words: &'a mut ryo_language::Dictionary,
+        words: &'a mut Dictionary,
     ) -> impl Iterator<Item = ReferenceRow> + 'a {
-        let point = ryo_language::PointName::from(concat!(
+        let point = PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(TargetWriter.reference_rows)
         ));
-        let plain = &syntax.table[kind_bits(Kind::Token(Token::Url))];
-        let functions = &syntax.table[kind_bits(Kind::Node(Node::Function))];
+        let plain = &syntax.table[syntax_types::kind_bits(Kind::Token(Token::Url))];
+        let functions = &syntax.table[syntax_types::kind_bits(Kind::Node(Node::Function))];
         let urls = plain.iter().map(|&at| (at, at));
         let calls = functions.iter().filter_map(move |&at| {
             let token = self
@@ -242,14 +244,14 @@ where
     fn static_import_rows<'a>(
         &'a self,
         syntax: Syntax<'a>,
-        words: &'a mut ryo_language::Dictionary,
+        words: &'a mut Dictionary,
     ) -> impl Iterator<Item = StaticImportRow> + 'a {
-        let point = ryo_language::PointName::from(concat!(
+        let point = PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(TargetWriter.static_import_rows)
         ));
-        let rows = syntax.table[kind_bits(Kind::Node(Node::AtRule))]
+        let rows = syntax.table[syntax_types::kind_bits(Kind::Node(Node::AtRule))]
             .iter()
             .filter_map(move |&at| {
                 let token = self.keyword(&syntax, at)?;
@@ -268,14 +270,14 @@ where
     fn string_literal_rows<'a>(
         &'a self,
         syntax: Syntax<'a>,
-        words: &'a mut ryo_language::Dictionary,
+        words: &'a mut Dictionary,
     ) -> impl Iterator<Item = StringLiteralRow> + 'a {
-        let point = ryo_language::PointName::from(concat!(
+        let point = PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(TargetWriter.string_literal_rows)
         ));
-        let selected = &syntax.table[kind_bits(Kind::Token(Token::String))];
+        let selected = &syntax.table[syntax_types::kind_bits(Kind::Token(Token::String))];
         let candidates = selected.iter().map(move |&id| {
             let value = self.view.decoded(&syntax, id)?;
             let rule = self.owner(&syntax, id);

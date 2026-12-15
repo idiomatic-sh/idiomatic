@@ -1,5 +1,7 @@
 //! What the language's conformance is held to besides the files of its fixtures: how each kind of its trees is shown and the typed rows
 //! each fixture must give. It reads the manifests of a Go project: the rows they give are the fixture's.
+use self::contract::{Expected, Fixtures, ManifestExpected, Shape, Unfilled};
+use crate::outbound::syntax::fixtures::library;
 
 pub(crate) mod contract;
 pub(crate) mod contracts;
@@ -18,9 +20,6 @@ pub(crate) mod reading;
 mod relations;
 #[cfg(not(bless))]
 mod workspace;
-
-use self::contract::{Expected, Fixtures, ManifestExpected, Shape, Unfilled};
-use crate::outbound::syntax::fixtures::library;
 
 /// The fixtures of the language.
 #[must_use = "returns the full fixture set used by crate tests"]

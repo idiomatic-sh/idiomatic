@@ -1,11 +1,12 @@
 //! What the tests hold the `jsonc_parser` adapter to: standard tree projection, independent
 //! library tree walk, and independent `serde_json` oracle.
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
+use ryo_language::{Element, FileColumns, NameText, Position};
 
 pub(crate) mod oracle;
 pub(crate) mod walk;
-
-use crate::domain::syntax::types::Kind;
-use ryo_language::{FileColumns, Position};
 
 /// One piece of a tree held to the standard's: its rule's name, the bytes it spans and the pieces under it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,8 +81,7 @@ pub(super) fn dumped(dump: &str) -> Option<Shape> {
 /// that node; one it has a token for is that token, in the bytes its parts leave; any other rule
 /// (`value`) is only the way to its parts.
 pub(super) fn onto(raw: &Shape, out: &mut Vec<Shape>) {
-    match crate::fixtures::kinds::all()
-        .find(|each| <&str>::from(ryo_language::NameText::from(*each)) == raw.name)
+    match crate::fixtures::kinds::all().find(|each| <&str>::from(NameText::from(*each)) == raw.name)
     {
         Some(Kind::Node(_)) => {
             let mut under = Vec::new();
@@ -116,16 +116,16 @@ pub(super) fn onto(raw: &Shape, out: &mut Vec<Shape>) {
 
 /// Our tree at `at` as the standard has it.
 pub(super) fn ours(elements: &FileColumns, at: Position, out: &mut Vec<Shape>) {
-    let kind = Kind::from(ryo_language::Element::from((elements, at)).kind);
+    let kind = Kind::from(Element::from((elements, at)).kind);
     let mut under = Vec::new();
-    for &each in ryo_language::Element::from((elements, at)).children {
+    for &each in Element::from((elements, at)).children {
         ours(elements, each, &mut under);
     }
-    let span = ryo_language::Element::from((elements, at)).span;
+    let span = Element::from((elements, at)).span;
     out.push(Shape {
         under,
         ..leaf(
-            <&str>::from(ryo_language::NameText::from(kind)),
+            <&str>::from(NameText::from(kind)),
             u32::from(span.start),
             u32::from(span.end),
         )
@@ -158,8 +158,6 @@ pub(super) fn differences(ours: &Shape, theirs: &Shape, path: &str) -> Option<St
 
 /// The reader swap must preserve the complete tree, including UTF-8 key boundaries.
 pub(super) fn unicode_member() -> Vec<(Kind, String)> {
-    use crate::domain::nodes::types::Node;
-    use crate::domain::tokens::types::Token;
     let object = r#"{"café":[true,1]}"#;
     [
         (Kind::Node(Node::JsonText), object),
@@ -182,8 +180,6 @@ pub(super) fn unicode_member() -> Vec<(Kind, String)> {
 
 /// The recording view must preserve the original escaped source in the tree.
 pub(super) fn escaped_value() -> Vec<(Kind, String)> {
-    use crate::domain::nodes::types::Node;
-    use crate::domain::tokens::types::Token;
     let object = r#"{"k":"a\nb","n":7}"#;
     [
         (Kind::Node(Node::JsonText), object),

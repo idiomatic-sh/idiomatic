@@ -1,9 +1,9 @@
 //! Tests for `ManifestsService`.
-
 use super::interface::{LinksDemand, ManifestsServicePort};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::ManifestName;
-use ryo_language::Relation;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{ManifestName, Relation};
 
 type Input = ();
 type Value = usize;
@@ -17,7 +17,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject((): Input) -> Result<Value, Failure> {
-    let names = super::factory::new(crate::fixtures::contract::QuietKit).names();
+    let names = super::factory::new(QuietKit).names();
     if names
         == [
             ManifestName::literal(b"go.mod"),
@@ -51,6 +51,6 @@ fn check(service: &impl ManifestsServicePort) {
 }
 #[test]
 fn succeeds() {
-    check(&super::factory::new(crate::fixtures::contract::QuietKit));
-    run(CASES, Word::Succeeds, subject);
+    check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, subject);
 }

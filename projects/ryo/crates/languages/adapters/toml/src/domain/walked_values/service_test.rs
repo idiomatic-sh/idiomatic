@@ -1,19 +1,22 @@
 //! Unit cases for `WalkedValuesService`.
-
 use super::interface::WalkedValuesServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::interface::FileViewReadServicePort as _;
-use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{DecodedSlice, Decodings, TomlSyntax};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::file_view::interface::{FileViewReadServicePort as _, FileViewServicePort};
+use crate::domain::file_view::types::{DecodedSlice, Decodings, TomlScratch, TomlSyntax};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::field_bits;
-use crate::domain::syntax::types::{Field, Kind, kind_bits};
+use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::types::Token;
 use crate::domain::walked_documents::interface::WalkedDocumentsServicePort;
 use crate::domain::{documents, file_view, key_slots, model, walked_documents};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{ByteSlice, Count, FileId, Flag, Offset, Position, TreeWrite as _};
-use ryo_language::{Instruments, Integer, Symbol, ValueKind};
+use crate::outbound::syntax::fixtures::contract;
+use ryo_language::{
+    ByteSlice, CellsService, Count, Dictionaries, FileId, FileTrees, Flag, FrozenDictionary,
+    Instruments, Integer, Offset, Position, Symbol, TreeRead, TreeWrite as _, ValueKind,
+};
+use ryo_replay::PointProbe;
 
 /// Case input type.
 type Input = (Token, &'static str, &'static str);
@@ -52,28 +55,27 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Evaluates `integer`, `radix`, and `boolean` on one scalar token.
 fn subject((token, raw, decoded): Input) -> Value {
-    let mut file_tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let writer = ryo_language::TreeRead::writer(&mut file_tree, Count::from(32_usize));
+    let mut file_tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let writer = TreeRead::writer(&mut file_tree, Count::from(32_usize));
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
     writer.enter_node(
-        kind_bits(Kind::Node(Node::Toml)),
-        field_bits(Field::None),
+        syntax_types::kind_bits(Kind::Node(Node::Toml)),
+        syntax::field_bits(Field::None),
         Offset::from(0_u32),
     );
     writer.token(
-        kind_bits(Kind::Token(token)),
-        field_bits(Field::Val),
+        syntax_types::kind_bits(Kind::Token(token)),
+        syntax::field_bits(Field::Val),
         Offset::from(0_u32),
         end,
     );
     writer.leave_node(end);
-    let table = ryo_language::TreeRead::finished(writer).as_ref();
+    let table = TreeRead::finished(writer).as_ref();
     let mut decodings = Decodings::default();
     let view = file_view::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ryo_language::CellsService,
+        CellsService,
     );
     view.record(
         &mut decodings,
@@ -151,26 +153,23 @@ fn check<I>(service: &impl WalkedValuesServicePort<I>, storage: I)
 where
     I: Instruments,
 {
-    use crate::outbound::syntax::fixtures::contract::{read, request};
     let view = file_view::factory::new(
         storage.clone(),
         ryo_language::testing::dictionaries::factory::new(storage.clone()),
-        ryo_language::CellsService,
+        CellsService,
     );
     let parser = crate::fixtures::contracts::build_syntax(storage.clone(), view.clone());
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-        storage.clone(),
-    ));
-    let writer = ryo_language::TreeRead::writer(&mut tree, Count::from(32_usize));
-    let mut scratch = file_view::types::TomlScratch::default();
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(storage.clone()));
+    let writer = TreeRead::writer(&mut tree, Count::from(32_usize));
+    let mut scratch = TomlScratch::default();
     let source = br#"a=["x"]"#;
-    let request = request(source);
-    read(&parser, writer, &request, &mut scratch.parser);
+    let request = contract::request(source);
+    contract::read(&parser, writer, &request, &mut scratch.parser);
     let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
-        .open(ryo_language::TreeRead::finished(writer).as_ref(), &request);
-    let mut words = ryo_language::Dictionaries::layer(
+        .open(TreeRead::finished(writer).as_ref(), &request);
+    let mut words = Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(storage.clone()),
-        &ryo_language::FrozenDictionary::default(),
+        &FrozenDictionary::default(),
     );
     let document = reader(storage, view).modelled(&mut file);
     let syntax = &document.syntax;
@@ -224,16 +223,15 @@ fn succeeds() {
     let view = file_view::factory::new(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ryo_language::CellsService,
+        CellsService,
     );
     check(&super::factory::new(QuietKit, view), QuietKit);
-    let point = ryo_replay::PointProbe::new(
-        "ryo_toml::domain::walked_values::service::WalkedValuesService.entry_rows",
-    );
+    let point =
+        PointProbe::new("ryo_toml::domain::walked_values::service::WalkedValuesService.entry_rows");
     let measured_view = file_view::factory::new(
         point.worker(),
         ryo_language::testing::dictionaries::factory::new(point.worker()),
-        ryo_language::CellsService,
+        CellsService,
     );
     point
         .verify_once(|| {
@@ -243,5 +241,5 @@ fn succeeds() {
             );
         })
         .expect("one entry stream");
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

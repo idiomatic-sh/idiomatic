@@ -1,9 +1,8 @@
 //! The syntax port, implemented with `cssparser`, Servo's CSS Syntax Level 3 parser.
-
 use super::constants::{
     BYTE_ORDER_MARK, CHARSET, CUSTOM_PROPERTY, IMPORT, NOT_UTF8, POINT_SHEET_INTO, RULE_BODIES, URL,
 };
-use super::schemas::{decoded_text, error_message, met, pieces, token_kind};
+use super::schemas;
 use super::types::{
     Body, ByteIndex, Contents, CssText, Met, Pieces, Recovered, RecoveryList, SheetWriter,
     TargetScratch, WriterBuffers,
@@ -11,10 +10,10 @@ use super::types::{
 use super::writer::{HeldBuffers, Numbered};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::ParserScratch;
-use crate::domain::file_view::types::{OpenClosing, OpenFrame, TextBuffer};
+use crate::domain::file_view::types::{OpenClosing, OpenFrame, ParserScratch, TextBuffer};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Field, Kind, kind_bits};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::interface::TokensServicePort;
 use crate::domain::walked_targets::interface::WalkedTargetsServicePort;
 use cssparser::{
@@ -22,8 +21,10 @@ use cssparser::{
     ParserState, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser, Token,
 };
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{ByteSlice, Count, NameText, ReportText, SourcePath, Trees};
-use ryo_language::{Offset, SyntaxAcceptance};
+use ryo_language::{
+    ByteSlice, Count, FieldCode, Instruments, NameText, Offset, PointName, ReportText, SourcePath,
+    SyntaxAcceptance, TreeRead, Trees, WalkError, WalkRequest,
+};
 
 /// The worker owns its dependencies. A file reader borrows them and binds its output.
 #[derive(Debug)]
@@ -54,7 +55,7 @@ impl<I, T, V, W, U> SyntaxCssparserAdapter<I, T, V, W, U> {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     T: Trees + Send + Sync + 'static,
     V: FileViewServicePort<Instruments = I>,
     W: WalkedTargetsServicePort<I>,
@@ -62,7 +63,7 @@ impl<
 > SyntaxOutboundPort<I> for SyntaxCssparserAdapter<I, T, V, W, U>
 {
     type Scratch = ParserScratch;
-    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxCssparserReader<'a, Tree, I, T, V, W, U>;
+    type Reader<'a, Tree: TreeRead> = SyntaxCssparserReader<'a, Tree, I, T, V, W, U>;
 }
 
 /// A single stylesheet borrows the configured parser and the engine's open output.
@@ -98,33 +99,27 @@ impl<'a, Tree, I, T, V, W, U>
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     T: Trees + Send + Sync,
     V: FileViewServicePort<Instruments = I>,
     W: WalkedTargetsServicePort<I>,
     U: TokensServicePort,
-    Tree: ryo_language::TreeRead,
+    Tree: TreeRead,
 > SyntaxReadServicePort for SyntaxCssparserReader<'_, Tree, I, T, V, W, U>
 {
-    fn read(
-        &mut self,
-        request: &ryo_language::WalkRequest<'_>,
-    ) -> Result<(), ryo_language::WalkError> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let scratch = &mut *self.scratch;
         scratch.decodings.places.clear();
         scratch.decodings.text.0.clear();
         let builder = &mut *self.builder;
-        let mark = self
-            .parser
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SyntaxCssparserAdapter.read)
-            )));
+        let mark = self.parser.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(SyntaxCssparserAdapter.read)
+        )));
         builder.enter_node(
-            kind_bits(Kind::Node(Node::Stylesheet)),
-            ryo_language::FieldCode::from(Field::None),
+            syntax_types::kind_bits(Kind::Node(Node::Stylesheet)),
+            FieldCode::from(Field::None),
             Offset::from(0_u32),
         );
         let held = HeldBuffers {
@@ -305,7 +300,7 @@ fn recovered_start(
 
 impl<
     'i,
-    Tree: ryo_language::TreeRead,
+    Tree: TreeRead,
     V: FileViewServicePort,
     W: WalkedTargetsServicePort<V::Instruments>,
     U: TokensServicePort,
@@ -337,7 +332,7 @@ impl<
 
 impl<
     'i,
-    Tree: ryo_language::TreeRead,
+    Tree: TreeRead,
     V: FileViewServicePort,
     W: WalkedTargetsServicePort<V::Instruments>,
     U: TokensServicePort,
@@ -386,7 +381,7 @@ impl<
 
 impl<
     'i,
-    Tree: ryo_language::TreeRead,
+    Tree: TreeRead,
     V: FileViewServicePort,
     W: WalkedTargetsServicePort<V::Instruments>,
     U: TokensServicePort,
@@ -417,7 +412,7 @@ impl<
 }
 
 impl<
-    Tree: ryo_language::TreeRead,
+    Tree: TreeRead,
     V: FileViewServicePort,
     W: WalkedTargetsServicePort<V::Instruments>,
     U: TokensServicePort,
@@ -459,7 +454,7 @@ struct Writer<'t, 's, O, W, U> {
 }
 
 impl<
-    Tree: ryo_language::TreeRead,
+    Tree: TreeRead,
     V: FileViewServicePort,
     W: WalkedTargetsServicePort<V::Instruments>,
     U: TokensServicePort,
@@ -489,9 +484,9 @@ impl<
                 return last;
             };
             let end = ByteIndex(shift.0 + place(parser).0);
-            let kind = token_kind(&token);
+            let kind = schemas::token_kind(&token);
             let pointed = target(parser, &token, self.targets.url_text);
-            match (pieces(&token), pointed) {
+            match (schemas::pieces(&token), pointed) {
                 (Pieces::TwoDelims, _) => {
                     let middle = ByteIndex(start.0 + 1);
                     self.put(kind, start, middle, None);
@@ -514,7 +509,7 @@ impl<
                     );
                 }
                 (Pieces::Whole, None) => {
-                    self.put(kind, start, end, decoded_text(&token));
+                    self.put(kind, start, end, schemas::decoded_text(&token));
                 }
             }
             last = end;
@@ -616,7 +611,7 @@ impl<
         list: RecoveryList,
     ) {
         let start = recovered_start(self.text, before, after, slice, list);
-        error_message(&error.kind, self.error_text);
+        schemas::error_message(&error.kind, self.error_text);
         let (from, to) = (
             self.offset(start),
             self.offset(ByteIndex(start.0 + slice.0.len())),
@@ -646,7 +641,7 @@ impl<
             let Ok(token) = input.next_including_whitespace_and_comments() else {
                 break;
             };
-            let found = met(token);
+            let found = schemas::met(token);
             let end = place(input);
             match found {
                 Met::Trivia => {}
@@ -658,7 +653,7 @@ impl<
                     });
                     let after = place(input);
                     if let Err(error) = nested {
-                        error_message(&error.kind, self.error_text);
+                        schemas::error_message(&error.kind, self.error_text);
                         let (from, to) = (self.offset(start), self.offset(after));
                         self.out
                             .diagnose(NameText::from(self.error_text.0.as_str()), from, to);
@@ -721,11 +716,11 @@ impl<
     'b,
     't,
     'd,
-    I: ryo_language::Instruments,
+    I: Instruments,
     T: Trees,
     W: WalkedTargetsServicePort<I>,
     U: TokensServicePort,
-    Tree: ryo_language::TreeRead,
+    Tree: TreeRead,
     V: FileViewServicePort<Instruments = I>,
 > SheetWriter<'_, I, T, W, U, Numbered<'b, 't, 'd, Tree, V>>
 {
@@ -736,9 +731,7 @@ impl<
         at: SourcePath<'_>,
         buffers: WriterBuffers<'_>,
     ) -> Numbered<'b, 't, 'd, Tree, V> {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(POINT_SHEET_INTO));
+        let mark = self.instruments.enter(PointName::from(POINT_SHEET_INTO));
         let readable: &str = self.trees.readable_text(text).0.into();
         let (base, sheet) = match readable.strip_prefix(BYTE_ORDER_MARK) {
             Some(rest) => (BYTE_ORDER_MARK.len_utf8(), rest),

@@ -1,9 +1,10 @@
 //! The `tokens` vocabulary cases.
-
 use super::constants::STANDARD;
 use super::types::Token;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::types::{Kind, kind_name};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use strum::EnumCount as _;
 
 /// What a row asks: a token's name, how many tokens there are, or the standard.
@@ -58,7 +59,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Evaluates one `tokens` vocabulary question.
 fn subject(question: Input) -> Value {
     match question {
-        Question::Name(each) => Answer::Text(<&str>::from(kind_name(Kind::Token(each)))),
+        Question::Name(each) => {
+            Answer::Text(<&str>::from(syntax_types::kind_name(Kind::Token(each))))
+        }
         Question::Count => Answer::Count(Token::COUNT),
         Question::Standard => Answer::Text(STANDARD),
     }
@@ -66,5 +69,5 @@ fn subject(question: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

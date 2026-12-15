@@ -1,13 +1,15 @@
 //! Implementation of `ConstraintsServicePort`: classifies Go `//go:build` and `// +build` build constraint lines.
-
 use super::constants::{
     GO_BUILD, GO_BUILD_KIND, NEWLINE, PLUS_BUILD, SLASH_SLASH, SLASH_STAR, STAR_SLASH,
 };
 use super::interface::ConstraintsServicePort;
 use super::types::{At, BlockComment, Constraint, ConstraintBytes, Content, Ending};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use crate::domain::syntax::service::{end_at, start_at};
-use ryo_language::{NameText, Position};
+use crate::domain::go_names::interface::GoNamesServicePort;
+use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::{service as syntax, types as syntax_types};
+use crate::domain::tokens::types::Token;
+use ryo_language::{DirectiveRow, Instruments, NameText, PointName, Position};
 
 /// Classifies build constraints for the worker.
 pub(super) struct ConstraintsService<I, N> {
@@ -17,9 +19,7 @@ pub(super) struct ConstraintsService<I, N> {
     names: N,
 }
 
-impl<I: ryo_language::Instruments, N: crate::domain::go_names::interface::GoNamesServicePort>
-    ConstraintsService<I, N>
-{
+impl<I: Instruments, N: GoNamesServicePort> ConstraintsService<I, N> {
     /// Bind before projecting any files.
     pub(super) const fn new(instruments: I, names: N) -> Self {
         Self { instruments, names }
@@ -87,9 +87,7 @@ fn content(line: ConstraintBytes<'_>, block: &mut BlockComment) -> Content {
     Content::Comments
 }
 
-impl<I: ryo_language::Instruments, N: crate::domain::go_names::interface::GoNamesServicePort>
-    ConstraintsServicePort for ConstraintsService<I, N>
-{
+impl<I: Instruments, N: GoNamesServicePort> ConstraintsServicePort for ConstraintsService<I, N> {
     fn written(&self, line: ConstraintBytes<'_>) -> Constraint {
         let line = trimmed(line).0;
         if let Some(rest) = line.strip_prefix(GO_BUILD.as_bytes())
@@ -172,8 +170,8 @@ impl<I: ryo_language::Instruments, N: crate::domain::go_names::interface::GoName
 
     fn constraint_at(&self, tree: &WalkedTree<'_>, at: Position) -> Constraint {
         let (start, end) = (
-            usize::try_from(u32::from(start_at(tree, at))).unwrap_or(usize::MAX),
-            usize::try_from(u32::from(end_at(tree, at))).unwrap_or(usize::MAX),
+            usize::try_from(u32::from(syntax::start_at(tree, at))).unwrap_or(usize::MAX),
+            usize::try_from(u32::from(syntax::end_at(tree, at))).unwrap_or(usize::MAX),
         );
         let source = <&[u8]>::from(tree.source);
         let text = ConstraintBytes(source.get(start..end).unwrap_or_default());
@@ -187,17 +185,13 @@ impl<I: ryo_language::Instruments, N: crate::domain::go_names::interface::GoName
         &'a self,
         tree: &'a WalkedTree<'_>,
         words: &'a WalkWords<'_>,
-    ) -> impl Iterator<Item = ryo_language::DirectiveRow> + 'a {
-        use crate::domain::syntax::service::{span_of, written};
-        use crate::domain::syntax::types::{Kind, kind_bits};
-        use crate::domain::tokens::types::Token;
-
-        let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
+    ) -> impl Iterator<Item = DirectiveRow> + 'a {
+        let measurement = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(DirectiveWriter.directive_rows)
         )));
-        tree.table[kind_bits(Kind::Token(Token::Comment))]
+        tree.table[syntax_types::kind_bits(Kind::Token(Token::Comment))]
             .iter()
             .filter_map(move |&at| {
                 let _span = &measurement;
@@ -205,11 +199,11 @@ impl<I: ryo_language::Instruments, N: crate::domain::go_names::interface::GoName
                     return None;
                 }
                 // Check placement on source bytes, then derive both fields from the token text.
-                let line = written(tree, at).0;
+                let line = syntax::written(tree, at).0;
                 let kind = self.written(ConstraintBytes(line.as_bytes()));
-                Some(ryo_language::DirectiveRow {
+                Some(DirectiveRow {
                     file: tree.file,
-                    span: span_of(tree, at),
+                    span: syntax::span_of(tree, at),
                     kind: self.names.named(words, self.kind_of(kind)),
                     text: self.names.named(words, self.argument(NameText::from(line))),
                 })

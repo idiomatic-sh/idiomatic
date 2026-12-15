@@ -1,5 +1,4 @@
 //! Implementation of `TreeShapesServicePort`: walks a concrete Go syntax tree and extracts `go/ast` pieces.
-
 use super::interface::TreeShapesServicePort;
 use super::types::{Descent, ShapeVisit, Silence};
 use crate::domain::declarations::interface::DeclarationsServicePort;
@@ -14,7 +13,7 @@ use crate::domain::pieces::types::AstPieces;
 use crate::domain::statements::interface::StatementsServicePort;
 use crate::domain::tokens::constants::LINE_COMMENT;
 use crate::domain::tokens::types::Token;
-use ryo_language::Instruments;
+use ryo_language::{Instruments, PointName};
 
 /// File-level Go syntax discovery.
 #[derive(Debug)]
@@ -274,13 +273,11 @@ impl<
         pieces: &mut AstPieces,
         pending: &mut Vec<ShapeVisit>,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(TreeShapesService.find_into)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(TreeShapesService.find_into)
+        )));
         pending.clear();
         pending.push(ShapeVisit {
             at: Index(0),

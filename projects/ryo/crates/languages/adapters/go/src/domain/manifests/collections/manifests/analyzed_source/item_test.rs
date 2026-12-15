@@ -1,9 +1,11 @@
 //! The `analyzed_source` item's cases, every row in full: each Go file the parse noted is examined, but one whose module's `go.mod`
 //! was refused.
-
 use super::item::AnalyzedSourceItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::projects::{IMPORTS, Reading, WITH_A_BROKEN_MANIFEST, reading};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::projects;
+use crate::fixtures::projects::{IMPORTS, Reading, WITH_A_BROKEN_MANIFEST};
+use ryo_language::Relation;
 
 /// The manifests and files of a repository: each file with its path and its text.
 type Input = &'static [(&'static str, &'static str)];
@@ -43,15 +45,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Value {
-    reading::<AnalyzedSourceItem>(files)
+    projects::reading::<AnalyzedSourceItem>(files)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    crate::fixtures::manifest::check(
-        &AnalyzedSourceItem,
-        ryo_language::Relation::AnalyzedSource,
-        CASES,
-    );
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(&AnalyzedSourceItem, Relation::AnalyzedSource, CASES);
 }

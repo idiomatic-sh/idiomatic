@@ -1,13 +1,12 @@
 //! Implementation of `SpecsServicePort`.
-
+use super::interface::SpecsServicePort;
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::spec_lookup::interface::SpecLookupServicePort;
-use crate::domain::syntax::service::{kind, nodes, parent};
-use crate::domain::syntax::service::{node_cell, span_of};
-use crate::domain::syntax::types::{Kind, kind_bits};
-use ryo_language::{Position, Symbol};
+use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::{service as syntax, types as syntax_types};
+use ryo_language::{Instruments, PointName, Position, ResolvesRow, Symbol};
 
 /// Project rows using the worker's specs lookup.
 pub(super) struct SpecsService<I, R, N> {
@@ -18,9 +17,7 @@ pub(super) struct SpecsService<I, R, N> {
     /// Name resolution.
     names: N,
 }
-impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePort>
-    SpecsService<I, R, N>
-{
+impl<I: Instruments, R: SpecLookupServicePort, N: GoNamesServicePort> SpecsService<I, R, N> {
     /// Bind once per worker.
     pub(super) const fn new(instruments: I, specs: R, names: N) -> Self {
         Self {
@@ -48,8 +45,8 @@ impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePo
         declaration: Position,
         name: Symbol,
     ) -> Option<Position> {
-        nodes(tree, declaration).find(|each| {
-            kind(tree, *each) == Kind::Node(Node::TypeSpec)
+        syntax::nodes(tree, declaration).find(|each| {
+            syntax::kind(tree, *each) == Kind::Node(Node::TypeSpec)
                 && self.name_of_spec(tree, symbols, *each) == Some(name)
         })
     }
@@ -62,10 +59,10 @@ impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePo
         scope: Position,
         name: Symbol,
     ) -> Option<Position> {
-        nodes(tree, scope).find_map(|each| match kind(tree, each) {
+        syntax::nodes(tree, scope).find_map(|each| match syntax::kind(tree, each) {
             Kind::Node(Node::GenDecl) => self.spec_named(tree, symbols, each, name),
-            Kind::Node(Node::DeclStmt) => nodes(tree, each)
-                .filter(|inner| kind(tree, *inner) == Kind::Node(Node::GenDecl))
+            Kind::Node(Node::DeclStmt) => syntax::nodes(tree, each)
+                .filter(|inner| syntax::kind(tree, *inner) == Kind::Node(Node::GenDecl))
                 .find_map(|inner| self.spec_named(tree, symbols, inner, name)),
             Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
         })
@@ -80,10 +77,12 @@ impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePo
         name: Symbol,
     ) -> Option<Position> {
         let mut above = at;
-        while parent(tree, above) != above {
-            above = parent(tree, above);
-            if matches!(kind(tree, above), Kind::Node(Node::File | Node::BlockStmt))
-                && let Some(found) = self.declares_type(tree, symbols, above, name)
+        while syntax::parent(tree, above) != above {
+            above = syntax::parent(tree, above);
+            if matches!(
+                syntax::kind(tree, above),
+                Kind::Node(Node::File | Node::BlockStmt)
+            ) && let Some(found) = self.declares_type(tree, symbols, above, name)
             {
                 return Some(found);
             }
@@ -92,33 +91,33 @@ impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePo
     }
 }
 
-impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePort>
-    super::interface::SpecsServicePort for SpecsService<I, R, N>
+impl<I: Instruments, R: SpecLookupServicePort, N: GoNamesServicePort> SpecsServicePort
+    for SpecsService<I, R, N>
 {
     fn resolves_rows<'a>(
         &'a self,
         tree: &'a WalkedTree<'_>,
         words: &'a WalkWords<'_>,
-    ) -> impl Iterator<Item = ryo_language::ResolvesRow> + 'a {
-        let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
+    ) -> impl Iterator<Item = ResolvesRow> + 'a {
+        let measurement = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(ResolutionWriter.resolves_rows)
         )));
-        tree.table[kind_bits(Kind::Node(Node::Ident))]
+        tree.table[syntax_types::kind_bits(Kind::Node(Node::Ident))]
             .iter()
             .filter_map(move |&at| {
                 let _span = &measurement;
                 let typed = self.specs.written_as_type(tree, at)?;
                 let name = self.names.name_of(tree, words, typed)?;
                 let definition = self.binding_of(tree, words, at, name)?;
-                Some(ryo_language::ResolvesRow {
-                    occurrence: node_cell(tree, at),
+                Some(ResolvesRow {
+                    occurrence: syntax::node_cell(tree, at),
                     owner: self.specs.holder(tree, at),
                     name,
-                    definition: node_cell(tree, definition),
+                    definition: syntax::node_cell(tree, definition),
                     file: tree.file,
-                    span: span_of(tree, at),
+                    span: syntax::span_of(tree, at),
                 })
             })
     }

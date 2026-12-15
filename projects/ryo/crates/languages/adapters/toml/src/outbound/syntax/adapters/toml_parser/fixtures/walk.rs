@@ -1,11 +1,12 @@
 //! The library's own tree of a file, walked in the language's kinds: what the shape rail of the conformance holds our tree to.
 //! `toml_parser` gives no tree, only a stream of events (`events`), every byte of the file in one of them, so its tree is read from
 //! them in passes that share nothing with the adapter's one.
-
-use super::events::{Recorded, Role, events};
+use super::events as super_events;
+use super::events::{Recorded, Role};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, kind_bits};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::{Leafness, Walked};
 use ryo_language::Offset;
 
@@ -134,7 +135,7 @@ fn constructs(events: &[Recorded]) -> (Vec<Construct>, Vec<Option<usize>>) {
 /// A token of kind `kind` over `start..end`.
 fn token(kind: Kind, start: Offset, end: Offset) -> Walked {
     Walked {
-        kind: kind_bits(kind),
+        kind: syntax_types::kind_bits(kind),
         leaf: Leafness::Token,
         start,
         end,
@@ -197,7 +198,7 @@ fn insert(pieces: &mut Vec<Walked>, piece: Walked) {
 /// The library's tree of `text`.
 #[must_use = "returns the independent library tree shape for TOML source"]
 pub(crate) fn walked(text: &str) -> Walked {
-    let events = events(text);
+    let events = super_events::events(text);
     let length = Offset::from(u32::try_from(text.len()).unwrap_or(u32::MAX));
     let (made, homes) = constructs(&events);
     // The pieces under each construct, the document's first.
@@ -227,7 +228,7 @@ pub(crate) fn walked(text: &str) -> Walked {
             .map(std::mem::take)
             .unwrap_or_default();
         let node = Walked {
-            kind: kind_bits(construct.kind),
+            kind: syntax_types::kind_bits(construct.kind),
             leaf: Leafness::Node,
             start: construct.start,
             end: construct.end,
@@ -238,7 +239,7 @@ pub(crate) fn walked(text: &str) -> Walked {
         }
     }
     Walked {
-        kind: kind_bits(Kind::Node(Node::Toml)),
+        kind: syntax_types::kind_bits(Kind::Node(Node::Toml)),
         leaf: Leafness::Node,
         start: Offset::from(0_u32),
         end: length,

@@ -1,9 +1,10 @@
 //! Check `static_import` through the worker's configured reader.
-
-use super::super::fixtures::contract::check;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::super::fixtures::contract;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::reading;
 use ryo_language::StaticImport;
+use ryo_replay::PointProbe;
 
 type Input = &'static str;
 type Value = usize;
@@ -26,7 +27,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::relations::collections::relations::static_import::item::",
         stringify!(StaticImportItem),
@@ -38,11 +39,11 @@ fn succeeds() {
     let sample = point
         .verify_once(|| reader.reading::<StaticImport>(path, input))
         .expect("one worker fill");
-    check(
+    contract::check(
         &reading::reading::<StaticImport>(&sample, path, input),
         "static_import",
     );
-    run(CASES, Word::Succeeds, |source| {
+    cases::run(CASES, Word::Succeeds, |source| {
         Ok(usize::from(
             point
                 .verify_once(|| reader.reading::<StaticImport>("item.go", source))

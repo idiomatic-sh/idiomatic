@@ -1,11 +1,14 @@
 //! A fixture parser for the shared syntax examples.
-
-use crate::domain::file_view::types::ParserScratch;
+use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::{ByteBounds, ParserScratch, TextSliceBounds};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{Instruments, Offset, SyntaxAcceptance};
+use ryo_language::{
+    Count, Instruments, Offset, SyntaxAcceptance, TreeRead, WalkError, WalkRequest,
+};
+use serde_json::Value;
 
 /// Select the fixture parser in place of the library parser.
 pub(crate) struct SyntaxFake;
@@ -19,7 +22,7 @@ impl SyntaxFake {
 
 impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
     type Scratch = ParserScratch;
-    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxFakeReader<'a, Tree>;
+    type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree>;
 }
 
 /// A fixture parser writing one document to the supplied tree.
@@ -47,13 +50,8 @@ impl<'a, Tree> From<(&'a SyntaxFake, &'a mut Tree, &'a mut ParserScratch)>
     }
 }
 
-impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
-    fn read(
-        &mut self,
-        request: &ryo_language::WalkRequest<'_>,
-    ) -> Result<(), ryo_language::WalkError> {
-        use crate::domain::file_view::types::{ByteBounds, TextSliceBounds};
-        use ryo_language::Count;
+impl<Tree: TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let model = &mut *self.scratch;
         model.open.clear();
         model.decodings.places.clear();
@@ -65,13 +63,13 @@ impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_
             .enter_node(Kind::Node(Node::JsonText).into(), Field::None.into(), start);
         // A scalar parser independent of the production library. Nested documents
         // need only an outer node for the structural cases.
-        let value = serde_json::from_slice::<serde_json::Value>(text);
+        let value = serde_json::from_slice::<Value>(text);
         let kind = match &value {
-            Ok(serde_json::Value::Null) => Kind::Token(Token::Null),
-            Ok(serde_json::Value::Bool(true)) => Kind::Token(Token::True),
-            Ok(serde_json::Value::Bool(false)) => Kind::Token(Token::False),
-            Ok(serde_json::Value::Number(_)) => Kind::Token(Token::Number),
-            Ok(serde_json::Value::String(decoded)) => {
+            Ok(Value::Null) => Kind::Token(Token::Null),
+            Ok(Value::Bool(true)) => Kind::Token(Token::True),
+            Ok(Value::Bool(false)) => Kind::Token(Token::False),
+            Ok(Value::Number(_)) => Kind::Token(Token::Number),
+            Ok(Value::String(decoded)) => {
                 model.decodings.text.0.push_str(decoded);
                 let _previous = model.decodings.places.insert(
                     ByteBounds { start, end },
@@ -82,12 +80,12 @@ impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_
                 );
                 Kind::Token(Token::String)
             }
-            Ok(serde_json::Value::Array(_)) => Kind::Node(Node::Array),
-            Ok(serde_json::Value::Object(_)) => Kind::Node(Node::Object),
+            Ok(Value::Array(_)) => Kind::Node(Node::Array),
+            Ok(Value::Object(_)) => Kind::Node(Node::Object),
             Err(_) => match text.first() {
                 Some(b']') => Kind::Token(Token::EndArray),
                 Some(b'}') => Kind::Token(Token::EndObject),
-                _ => Kind::Extra(crate::domain::extras::types::Extra::Error),
+                _ => Kind::Extra(Extra::Error),
             },
         };
         let field = if value.is_ok() {

@@ -1,9 +1,10 @@
 //! The `nodes` vocabulary cases: each node is in the standard's category.
-
 use super::constants::STANDARD;
 use super::interface::NodesServicePort as _;
 use super::types::{Category, Node};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
 
 /// A node.
 type Input = Node;
@@ -36,7 +37,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classifies `node` into its CSS Syntax Level 3 category.
 fn subject(node: Input) -> Value {
-    super::factory::new(crate::fixtures::contract::QuietKit).category(node)
+    super::factory::new(QuietKit).category(node)
 }
 
 #[test]
@@ -45,7 +46,7 @@ fn succeeds() {
         STANDARD.contains("CSS Syntax Module Level 3"),
         "standard reference must cite CSS Syntax Module Level 3"
     );
-    run(CASES, Word::Succeeds, |node| {
+    cases::run(CASES, Word::Succeeds, |node| {
         Ok::<Value, Failure>(subject(node))
     });
 }

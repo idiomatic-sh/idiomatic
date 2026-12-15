@@ -1,9 +1,10 @@
 //! The native tokenizer census is either mapped or explicitly absent at EOF.
-
-use super::token_kind;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::types::{Kind, kind_name};
-use swc_common::{BytePos, input::StringInput};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
+use swc_common::BytePos;
+use swc_common::input::StringInput;
 use swc_html_ast::Token;
 use swc_html_parser::lexer::Lexer;
 
@@ -85,7 +86,7 @@ const fn dropped(kind: &Token) -> Option<&'static str> {
 
 /// Returns whether a native token is either mapped to a `Token` kind or explicitly dropped.
 const fn accounted(kind: &Token) -> bool {
-    token_kind(kind).is_some() || dropped(kind).is_some()
+    super::token_kind(kind).is_some() || dropped(kind).is_some()
 }
 
 /// Evaluates one tokenizer schema scenario.
@@ -94,8 +95,8 @@ fn subject(input: Input) -> Value {
         Given::Vocabulary => {
             let names = library_kinds()
                 .iter()
-                .filter_map(token_kind)
-                .map(|kind| <&str>::from(kind_name(Kind::Token(kind))))
+                .filter_map(super::token_kind)
+                .map(|kind| <&str>::from(syntax_types::kind_name(Kind::Token(kind))))
                 .collect::<Vec<_>>()
                 .join(" ");
             assert_eq!(
@@ -111,5 +112,5 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

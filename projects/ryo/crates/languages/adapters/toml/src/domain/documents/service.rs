@@ -1,13 +1,12 @@
 //! Implementation of `Documents`: classifying TOML key-part element kinds.
-
 use super::interface::DocumentsServicePort;
-use super::types::Header;
-use super::types::Keyness;
+use super::types::{Header, Keyness};
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TomlSyntax;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{PointName, Position};
+use ryo_language::{Instruments, PointName, Position};
 
 /// Worker operations for documents.
 #[derive(Clone, Debug)]
@@ -17,7 +16,7 @@ pub(super) struct DocumentsService<I, V> {
     /// Bound view operations.
     view: V,
 }
-impl<I: ryo_language::Instruments, V> DocumentsService<I, V> {
+impl<I: Instruments, V> DocumentsService<I, V> {
     /// Bind the inputs selected by the provider.
     pub(super) const fn new(instruments: I, view: V) -> Self {
         Self { instruments, view }
@@ -26,8 +25,8 @@ impl<I: ryo_language::Instruments, V> DocumentsService<I, V> {
 
 impl<I, V> DocumentsServicePort<I> for DocumentsService<I, V>
 where
-    I: ryo_language::Instruments,
-    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
 {
     fn keyness(&self, kind: Kind) -> Keyness {
         if matches!(

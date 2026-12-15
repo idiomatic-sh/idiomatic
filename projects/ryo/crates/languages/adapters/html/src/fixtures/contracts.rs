@@ -1,31 +1,42 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
-
 use crate::domain::file_view::types::HtmlScratch;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::ProjectInputsServicePort as _;
-use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::author::concepts::targets::service::TargetResolutionService;
+use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::walk::interface::{
+    LanguageServicePort, SyntaxOutboundPort, WalkProviderServicePort,
+};
+use ryo_language::{
+    BaseRoles, CellsService, DiagnosticRowsService, FileTrees, FixedNamesError, Instruments,
+    LanguageConnection, OrdinaryRegistration, ProjectDependencies, ProjectInputsServicePort as _,
+    Recognition, SourcePath, SourceTextService, SymbolTableService, TargetsService, TextRoles,
+    WalkFactoryServicePort, WalkParts, WalkSelection,
+};
 
 /// Use the production factory with quiet instruments for policy and reader checks.
-pub(crate) fn linked() -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError> {
+pub(crate) fn linked() -> Result<LanguageConnection, FixedNamesError> {
     let kit = QuietKit;
-    let dependencies = || ryo_language::ProjectDependencies {
+    let dependencies = || ProjectDependencies {
         files: ryo_language::factory::new(kit).files(),
         context: ryo_language::factory::new(kit).context(),
     };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
     let trees = ryo_language::testing::trees::factory::new(QuietKit);
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+    let lookup = FileTrees::lookup(&trees).clone();
+    let selected = ryo_language::factory::new(WalkSelection {
         instruments: QuietKit,
         project: dependencies,
-        worker: move |observer: QuietKit| ryo_language::TextRoles {
+        worker: move |observer: QuietKit| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
-            source: ryo_language::SourceTextService::owned(observer),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
-            relations:ryo_language::BaseRoles{ links:ryo_language::TargetsService,base:ryo_language::author::concepts::targets::service::TargetResolutionService::owned(observer)},
+            cells: CellsService,
+            source: SourceTextService::owned(observer),
+            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
+            relations: BaseRoles {
+                links: TargetsService,
+                base: TargetResolutionService::owned(observer),
+            },
         },
     })
     .registration();
@@ -33,25 +44,23 @@ pub(crate) fn linked() -> Result<ryo_language::LanguageConnection, ryo_language:
         kit,
         selected,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, trees),
+        &mut OrdinaryRegistration(SymbolTableService, trees),
     )
 }
 
 /// The `walk` use case over the language's real syntax adapter.
 #[must_use = "returns the HTML walk use case wired with the real SWC adapter"]
-pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkProviderServicePort<
-    Instruments = QuietKit,
-    Scratch = HtmlScratch,
-> {
+pub(crate) fn walk() -> impl WalkProviderServicePort<Instruments = QuietKit, Scratch = HtmlScratch>
+{
     worker(QuietKit, QuietKit)
 }
 
 /// The `project` use case for HTML.
 #[must_use = "returns the HTML project contract instance"]
-pub(crate) fn project() -> impl ryo_language::project::interface::ProjectUseCase {
+pub(crate) fn project() -> impl ProjectUseCase {
     crate::factory::build_project(
         QuietKit,
-        ryo_language::ProjectDependencies {
+        ProjectDependencies {
             files: ryo_language::factory::new(QuietKit).files(),
             context: ryo_language::factory::new(QuietKit).context(),
         },
@@ -64,47 +73,44 @@ pub(crate) fn syntax() -> impl SyntaxOutboundPort<QuietKit, Scratch = ()> {
         QuietKit,
         crate::domain::bases::factory::new(
             QuietKit,
-            ryo_language::TargetsService,
-            ryo_language::author::concepts::targets::service::TargetResolutionService::owned(
-                QuietKit,
-            ),
+            TargetsService,
+            TargetResolutionService::owned(QuietKit),
         ),
-        ryo_language::SourceTextService::owned(QuietKit),
+        SourceTextService::owned(QuietKit),
     )
 }
 
 /// A caller that selects a single file outside the native extension set.
 struct SelectedFile;
 
-impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
-    fn recognizes(&self, path: ryo_language::SourcePath<'_>) -> ryo_language::Recognition {
+impl LanguageServicePort for SelectedFile {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         if path.as_ref() == "selected.probe" {
-            ryo_language::Recognition::Reads
+            Recognition::Reads
         } else {
-            ryo_language::Recognition::Declines
+            Recognition::Declines
         }
     }
 }
 
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
-pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProviderServicePort<
-    Instruments = QuietKit,
-    Scratch = HtmlScratch,
-> {
+pub(crate) fn selected_walk()
+-> impl WalkProviderServicePort<Instruments = QuietKit, Scratch = HtmlScratch> {
     let words = ryo_language::testing::dictionaries::factory::new(QuietKit);
-    let lookup =
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
-            .clone();
+    let lookup = FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone();
     crate::inbound::use_cases::walk::factory::new(
         QuietKit,
-        ryo_language::WalkParts {
-            roles: ryo_language::TextRoles {
+        WalkParts {
+            roles: TextRoles {
                 dictionaries: words.clone(),
                 lookup: lookup.clone(),
-                cells: ryo_language::CellsService,
-                source: ryo_language::SourceTextService::owned(QuietKit),
-                diagnostics: ryo_language::DiagnosticRowsService::new(QuietKit, words.clone()),
-                relations:ryo_language::BaseRoles{ links:ryo_language::TargetsService,base:ryo_language::author::concepts::targets::service::TargetResolutionService::owned(QuietKit)},
+                cells: CellsService,
+                source: SourceTextService::owned(QuietKit),
+                diagnostics: DiagnosticRowsService::new(QuietKit, words.clone()),
+                relations: BaseRoles {
+                    links: TargetsService,
+                    base: TargetResolutionService::owned(QuietKit),
+                },
             },
             constructors: (
                 crate::outbound::syntax::adapters::swc_html_parser::factory::new,
@@ -113,7 +119,6 @@ pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProvide
                 crate::inbound::use_cases::walk::readers::fills::factory::new,
                 crate::domain::file_view::factory::new,
                 crate::domain::bases::factory::new,
-
                 crate::factory::build_readers,
             ),
         },
@@ -124,26 +129,27 @@ pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProvide
 pub(crate) fn worker<I>(
     kit: I,
     storage: I,
-) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I, Scratch = HtmlScratch>
+) -> impl WalkProviderServicePort<Instruments = I, Scratch = HtmlScratch>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     let words = ryo_language::testing::dictionaries::factory::new(kit.clone());
-    let lookup =
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(storage))
-            .clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+    let lookup = FileTrees::lookup(&ryo_language::testing::trees::factory::new(storage)).clone();
+    let selected = ryo_language::factory::new(WalkSelection {
         instruments: kit.clone(),
         project: (),
-        worker: move |observer: I| ryo_language::TextRoles {
+        worker: move |observer: I| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
-            source: ryo_language::SourceTextService::owned(observer.clone()),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer.clone(), words.clone()),
-            relations:ryo_language::BaseRoles{ links:ryo_language::TargetsService,base:ryo_language::author::concepts::targets::service::TargetResolutionService::owned(observer)},
+            cells: CellsService,
+            source: SourceTextService::owned(observer.clone()),
+            diagnostics: DiagnosticRowsService::new(observer.clone(), words.clone()),
+            relations: BaseRoles {
+                links: TargetsService,
+                base: TargetResolutionService::owned(observer),
+            },
         },
     })
     .registration();
-    ryo_language::WalkFactoryServicePort::worker(&crate::factory::build_walk(kit, selected))
+    WalkFactoryServicePort::worker(&crate::factory::build_walk(kit, selected))
 }

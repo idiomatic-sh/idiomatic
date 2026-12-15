@@ -1,9 +1,11 @@
 //! The `bases` service's cases: a URL of a document is resolved against the base the document names, else against the file.
-
 use super::interface::BasesServicePort;
 use super::types::{Base, LinkTarget, Whose};
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::{NameText, ResolvedTarget, SourcePath, WrittenTarget};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::author::concepts::targets::service::TargetResolutionService;
+use ryo_language::{NameText, ResolvedTarget, SourcePath, TargetsService, WrittenTarget};
 
 /// The `href` of the document's `<base>`, if it has one; the URL written in the document, and whose it is.
 type Input = (Option<&'static str>, &'static str, Whose);
@@ -138,11 +140,9 @@ const CASES: &[Case<(Input, &'static str), Value, Failure>] = &[
 /// Resolves one `(base, written, whose)` triple and checks it against `expected`.
 fn subject(((base, written, whose), expected): (Input, &'static str)) -> Value {
     let service = crate::domain::bases::factory::new(
-        crate::fixtures::contract::QuietKit,
-        ryo_language::TargetsService,
-        ryo_language::author::concepts::targets::service::TargetResolutionService::owned(
-            crate::fixtures::contract::QuietKit,
-        ),
+        QuietKit,
+        TargetsService,
+        TargetResolutionService::owned(QuietKit),
     );
     let at = service.based(
         SourcePath::from("docs/a.html"),
@@ -179,11 +179,9 @@ fn check(service: &impl BasesServicePort) {
 #[test]
 fn succeeds() {
     check(&super::factory::new(
-        crate::fixtures::contract::QuietKit,
-        ryo_language::TargetsService,
-        ryo_language::author::concepts::targets::service::TargetResolutionService::owned(
-            crate::fixtures::contract::QuietKit,
-        ),
+        QuietKit,
+        TargetsService,
+        TargetResolutionService::owned(QuietKit),
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

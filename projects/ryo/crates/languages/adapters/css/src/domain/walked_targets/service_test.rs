@@ -1,17 +1,19 @@
 //! Unit tests for `WalkedTargetsService`.
-
 use super::interface::WalkedTargetsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::{ParserScratch, Syntax, TextBuffer};
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::fixtures::contract::{read, request};
+use crate::outbound::syntax::fixtures::contract;
+use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::{
-    ByteSlice, Count, FileId, Flag, NameText, SourcePath, TargetReach, TextId, WrittenTarget,
+    ByteSlice, ByteSpan, Count, Dictionaries, Dictionary, FileId, FileTrees, Flag,
+    FrozenDictionary, Instruments, MeasurementCount, NameText, NodeId, Offset, OutcomeName,
+    PointName, Position, Reference, ReferenceRow, ResolvedTarget, SourcePath, SourceTextService,
+    StaticImportRow, StringLiteral, StringLiteralRow, Symbol, TargetReach, Targets, TargetsService,
+    Terms, TermsService, TextBytes, TextId, TreeRead, UnknownReason, WrittenTarget,
 };
-
-use ryo_language::{
-    ByteSpan, NodeId, Offset, ReferenceRow, StaticImportRow, StringLiteralRow, Symbol,
-};
+use ryo_replay::PointProbe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -73,12 +75,12 @@ impl Probe {
     }
 }
 
-impl ryo_language::Instruments for Probe {
-    type Start = ryo_language::PointName;
+impl Instruments for Probe {
+    type Start = PointName;
     fn enter(&self, point: Self::Start) -> Self::Start {
         point
     }
-    fn leave(&self, start: Self::Start, _counts: &[ryo_language::MeasurementCount]) {
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
         for (name, count) in [
             (
                 "ryo_css::domain::walked_targets::service::TargetWriter.static_import_rows",
@@ -93,25 +95,25 @@ impl ryo_language::Instruments for Probe {
                 &self.0.references,
             ),
         ] {
-            if start == ryo_language::PointName::from(name) {
+            if start == PointName::from(name) {
                 let _previous = count.fetch_add(1, Ordering::Relaxed);
             }
         }
     }
-    fn outcome(&self, _point: Self::Start, _outcome: ryo_language::OutcomeName) {}
+    fn outcome(&self, _point: Self::Start, _outcome: OutcomeName) {}
 }
 
-impl ryo_language::Targets for Probe {
+impl Targets for Probe {
     fn reach_of(&self, written: WrittenTarget<'_>) -> TargetReach {
         let _previous = self.0.classified.fetch_add(1, Ordering::Relaxed);
-        ryo_language::TargetsService.reach_of(written)
+        TargetsService.reach_of(written)
     }
     fn resolve_target(
         &self,
         located: SourcePath<'_>,
         written: WrittenTarget<'_>,
-    ) -> ryo_language::ResolvedTarget {
-        ryo_language::TargetsService.resolve_target(located, written)
+    ) -> ResolvedTarget {
+        TargetsService.resolve_target(located, written)
     }
 }
 
@@ -127,7 +129,7 @@ fn check_counts(probe: &Probe, expected: usize) {
 fn parser(
     storage: Probe,
     parser_probe: Probe,
-) -> impl ryo_language::walk::interface::SyntaxOutboundPort<Probe, Scratch = ParserScratch> {
+) -> impl SyntaxOutboundPort<Probe, Scratch = ParserScratch> {
     let view = crate::fixtures::contracts::view(
         storage.clone(),
         ryo_language::testing::dictionaries::factory::new(storage.clone()),
@@ -139,11 +141,11 @@ fn parser(
         tokens.clone(),
         view.clone(),
         parser_probe,
-        |reason| ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason),
+        |reason| Terms::unknown_symbol(&TermsService, reason),
     );
     crate::outbound::syntax::adapters::cssparser::factory::new(
         storage.clone(),
-        ryo_language::SourceTextService::owned(storage),
+        SourceTextService::owned(storage),
         view,
         targets,
         tokens,
@@ -169,29 +171,27 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
     let storage = Probe::default();
     let parser_probe = Probe::default();
     let adapter = parser(storage.clone(), parser_probe.clone());
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
-        storage.clone(),
-    ));
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(storage.clone()));
     let mut scratch = ParserScratch::default();
     let source = br#"@import "a.css"; @namespace url(http://example.com);
         a { background: url(bg.png), url("overlay.png"); }"#;
-    let sink = ryo_language::TreeRead::writer(&mut tree, Count::from(64_usize));
-    read(
+    let sink = TreeRead::writer(&mut tree, Count::from(64_usize));
+    contract::read(
         &adapter,
         &mut *sink,
-        &request(source, SourcePath::from("site.css")),
+        &contract::request(source, SourcePath::from("site.css")),
         &mut scratch,
     );
     assert_eq!(parser_probe.classifications(), 4);
     let syntax = Syntax {
-        table: ryo_language::TreeRead::finished(sink).as_ref(),
+        table: TreeRead::finished(sink).as_ref(),
         text: ByteSlice::from(source.as_slice()),
         file: FileId::from(0_u32),
         decodings: &scratch.decodings,
     };
-    let mut words = ryo_language::Dictionaries::layer(
+    let mut words = Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(storage),
-        &ryo_language::FrozenDictionary::default(),
+        &FrozenDictionary::default(),
     );
     check_counts(probe, 0);
     assert_ne!(probe.imports(), 2);
@@ -244,16 +244,13 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
 
 /// Check the first traversal by spelling, independently of the symbol numbering.
 fn check_spellings(
-    lookup: &ryo_language::Dictionary,
+    lookup: &Dictionary,
     imports: &[StaticImportRow],
     strings: &[StringLiteralRow],
     refs: &[ReferenceRow],
 ) {
-    let name = |symbol: Symbol| {
-        <&[u8]>::from(ryo_language::TextBytes::from(
-            &lookup[TextId::from(u32::from(symbol))],
-        ))
-    };
+    let name =
+        |symbol: Symbol| <&[u8]>::from(TextBytes::from(&lookup[TextId::from(u32::from(symbol))]));
     let [import] = imports else {
         panic!("expected one import")
     };
@@ -344,13 +341,13 @@ fn subject(service: &impl WalkedTargetsServicePort<QuietKit>, input: Input) -> V
 }
 
 /// Offset the encoded node so the default production codec cannot satisfy the expectation.
-fn numbered(base: u64, file: FileId, at: ryo_language::Position) -> NodeId {
+fn numbered(base: u64, file: FileId, at: Position) -> NodeId {
     assert_eq!(file, FileId::from(0_u32));
     NodeId::from(base + u64::from(u32::from(at)))
 }
 
 /// Return a distinctive symbol for the binding supplied by the worker.
-fn binding(reason: ryo_language::UnknownReason) -> Symbol {
+fn binding(reason: UnknownReason) -> Symbol {
     assert_eq!(reason, super::constants::EVERY_RULE);
     Symbol::from(907_u32)
 }
@@ -393,22 +390,21 @@ fn succeeds() {
         crate::domain::tokens::factory::new(QuietKit),
         plain_view,
         probe.clone(),
-        |reason| ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason),
+        |reason| Terms::unknown_symbol(&TermsService, reason),
     );
-    run(CASES, Word::Succeeds, |input| Ok(subject(&standard, input)));
-    run(CASES, Word::Succeeds, |input| Ok(subject(&observed, input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&standard, input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&observed, input)));
     assert_eq!(probe.classifications(), 1 + CASES.len());
 }
 
 /// Check the operation against its worker clock and expected row count.
 fn measured_reference_rows() {
-    let point = ryo_replay::PointProbe::new(
-        "ryo_css::domain::walked_targets::service::TargetWriter.reference_rows",
-    );
+    let point =
+        PointProbe::new("ryo_css::domain::walked_targets::service::TargetWriter.reference_rows");
     let reader = crate::fixtures::reading::new(point.worker(), point.storage());
     let summary = point
         .verify_calls(2, || {
-            reader.read_at::<ryo_language::Reference>("site.css", b"a{background:url(bg.png)}")
+            reader.read_at::<Reference>("site.css", b"a{background:url(bg.png)}")
         })
         .expect("one reference and exhaustion");
     assert_eq!(summary.row_count, 1);
@@ -416,11 +412,11 @@ fn measured_reference_rows() {
 
 /// Check the operation against its worker clock and expected row count.
 fn measured_url_rows() {
-    let point = ryo_replay::PointProbe::new("ryo_css::domain::tokens::service::emit_url_rows");
+    let point = PointProbe::new("ryo_css::domain::tokens::service::emit_url_rows");
     let reader = crate::fixtures::reading::new(point.worker(), point.storage());
     let summary = point
         .verify_calls(3, || {
-            reader.read_at::<ryo_language::Reference>(
+            reader.read_at::<Reference>(
                 "site.css",
                 br#"a{background:url(bg.png),url("overlay.png")}"#,
             )
@@ -431,12 +427,11 @@ fn measured_url_rows() {
 
 /// Check the operation against its worker clock and expected row count.
 fn measured_owned_string_rows() {
-    let point =
-        ryo_replay::PointProbe::new("ryo_css::domain::nodes::service::emit_owned_string_rows");
+    let point = PointProbe::new("ryo_css::domain::nodes::service::emit_owned_string_rows");
     let reader = crate::fixtures::reading::new(point.worker(), point.storage());
     let summary = point
         .verify_calls(2, || {
-            reader.read_at::<ryo_language::StringLiteral>("site.css", br#"a{content:"hi"}"#)
+            reader.read_at::<StringLiteral>("site.css", br#"a{content:"hi"}"#)
         })
         .expect("one string and exhaustion");
     assert_eq!(summary.row_count, 1);

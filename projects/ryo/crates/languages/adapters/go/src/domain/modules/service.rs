@@ -1,15 +1,14 @@
 //! Implementation of `Modules`: repository module/workspace resolution.
-
 use super::constants::{
     ABOVE, CAUSE_SEPARATOR, EMPTY, HERE, JOINER, MODULE_FILE, ROOT, SEPARATOR, WORKSPACE_FILE,
 };
-use super::interface::Modules;
+use super::interface::{AssembleModules, Modules};
 use super::types::{
     Cause, Diagnosed, Directory, FilePlacement, GoModules, Located, Manifest, ManifestPath,
     ManifestRefusal, Manifestness, ModuleAssembler, Part, Relative, Replacement, Replacing, Wired,
     Wiring, WorkspaceMembership,
 };
-use ryo_language::{DependencyOrigin, FileId, FilePath};
+use ryo_language::{DependencyOrigin, FileId, FilePath, Instruments, PointName};
 
 /// Stateless service implementing `Modules`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -99,11 +98,11 @@ impl Modules for ModulesService {
             .map(|place| FileId::from(u32::try_from(place).unwrap_or(u32::MAX)))
     }
 
-    type Assembler<I: ryo_language::Instruments> = ModuleAssembler<I>;
+    type Assembler<I: Instruments> = ModuleAssembler<I>;
 
     fn assembler<I>(&self, instruments: I) -> Self::Assembler<I>
     where
-        I: ryo_language::Instruments,
+        I: Instruments,
     {
         ModuleAssembler { instruments }
     }
@@ -255,19 +254,17 @@ impl Modules for ModulesService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::AssembleModules for ModuleAssembler<I> {
+impl<I: Instruments> AssembleModules for ModuleAssembler<I> {
     fn assemble(
         &self,
         mut manifests: Vec<Manifest>,
         mut refused: Vec<ManifestRefusal>,
     ) -> GoModules {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ModuleAssembler.assemble)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ModuleAssembler.assemble)
+        )));
         refused.sort_by(|left, right| left.manifest.cmp(&right.manifest));
         manifests.sort_by(|left, right| left.manifest.cmp(&right.manifest));
         let modules = GoModules { manifests, refused };

@@ -1,4 +1,5 @@
 //! The types of the `documents` concept: plain data, public fields and derives, with no constructor and no inherent impl.
+use ryo_language::Position;
 
 /// Whether an element can be a part of a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,7 +14,7 @@ pub(crate) enum Keyness {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Header {
     /// Standard table header.
-    Table(ryo_language::Position),
+    Table(Position),
     /// Array-of-tables member header.
-    Member(ryo_language::Position),
+    Member(Position),
 }

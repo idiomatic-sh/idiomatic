@@ -1,12 +1,16 @@
 //! The `syntax` service: free functions named by verb over the domain's types, with no IO and no
 //! ports. It maps a kind to the number the element table holds and back, says its name, and moves
 //! about a file's syntax tree: a position is an element of the table; its kind is the language's own.
-
-use super::types::{self, Field, Kind};
+use super::types;
+use super::types::{Field, Kind};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, NameText, ValueKind};
+use ryo_language::walk::interface::SyntaxServicePort;
+use ryo_language::{
+    ByteSlice, Cells, Element, ElementForm, FieldCode, FieldNames, FileColumns, FileId, FixedNames,
+    Instruments, NameText, NodeId, Position, TreeLookup, ValueKind, WalkVocabulary,
+};
 use strum::IntoEnumIterator as _;
 
 ryo_language::kinds!(@names pub(crate), types);
@@ -94,8 +98,6 @@ pub(crate) fn field_between(parent: Kind, element: Kind) -> Field {
     }
 }
 
-use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{ByteSlice, FileColumns, FileId, Instruments, NodeId, Position};
 /// Builds the ordered names under the registering worker's instruments.
 #[derive(Clone)]
 pub(super) struct SyntaxService<I, C, Q> {
@@ -107,7 +109,7 @@ pub(super) struct SyntaxService<I, C, Q> {
     instruments: I,
 }
 
-impl<Q: ryo_language::TreeLookup, I: Instruments, C: ryo_language::Cells> SyntaxService<I, C, Q> {
+impl<Q: TreeLookup, I: Instruments, C: Cells> SyntaxService<I, C, Q> {
     /// Bind the registering worker.
     pub(super) const fn new(instruments: I, cells: C, lookup: Q) -> Self {
         Self {
@@ -118,9 +120,7 @@ impl<Q: ryo_language::TreeLookup, I: Instruments, C: ryo_language::Cells> Syntax
     }
 }
 
-impl<Q: ryo_language::TreeLookup, I: Instruments, C: ryo_language::Cells> SyntaxServicePort
-    for SyntaxService<I, C, Q>
-{
+impl<Q: TreeLookup, I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C, Q> {
     fn node(&self, file: FileId, at: Position) -> NodeId {
         self.instruments.measure_leaf(
             concat!(
@@ -141,11 +141,7 @@ impl<Q: ryo_language::TreeLookup, I: Instruments, C: ryo_language::Cells> Syntax
                 stringify!(SyntaxService.kind)
             )
             .into(),
-            || {
-                types::kind_name(types::kind_of(
-                    ryo_language::Element::from((table, at)).kind,
-                ))
-            },
+            || types::kind_name(types::kind_of(Element::from((table, at)).kind)),
         )
     }
 
@@ -163,10 +159,10 @@ impl<Q: ryo_language::TreeLookup, I: Instruments, C: ryo_language::Cells> Syntax
             )
             .into(),
             || {
-                if self.lookup.form_of(table, at) != ryo_language::ElementForm::Token {
+                if self.lookup.form_of(table, at) != ElementForm::Token {
                     return ByteSlice::default();
                 }
-                let span = ryo_language::Element::from((table, at)).span;
+                let span = Element::from((table, at)).span;
                 let (Ok(from), Ok(to)) = (
                     usize::try_from(u32::from(span.start)),
                     usize::try_from(u32::from(span.end)),
@@ -179,11 +175,11 @@ impl<Q: ryo_language::TreeLookup, I: Instruments, C: ryo_language::Cells> Syntax
         )
     }
 
-    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
-        ryo_language::WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary {
             kinds: kind_names(&self.instruments),
-            fields: ryo_language::FieldNames(fields().map(field_name).collect()),
-            fixed: ryo_language::FixedNames(Vec::new()),
+            fields: FieldNames(fields().map(field_name).collect()),
+            fixed: FixedNames(Vec::new()),
         }
     }
 }

@@ -1,10 +1,12 @@
 //! The `manifest_diagnostic` item's cases, every row in full.
-
 use super::item::ManifestDiagnosticItem;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::projects;
 use crate::fixtures::projects::{
-    Reading, WITH_A_BROKEN_MANIFEST, WITH_A_BROKEN_WORKSPACE, WORKSPACE, reading,
+    Reading, WITH_A_BROKEN_MANIFEST, WITH_A_BROKEN_WORKSPACE, WORKSPACE,
 };
+use ryo_language::Relation;
 
 /// The manifests and files of a repository: each file with its path and its text.
 type Input = &'static [(&'static str, &'static str)];
@@ -48,15 +50,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Value {
-    reading::<ManifestDiagnosticItem>(files)
+    projects::reading::<ManifestDiagnosticItem>(files)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    crate::fixtures::manifest::check(
-        &ManifestDiagnosticItem,
-        ryo_language::Relation::ManifestDiagnostic,
-        CASES,
-    );
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(&ManifestDiagnosticItem, Relation::ManifestDiagnostic, CASES);
 }

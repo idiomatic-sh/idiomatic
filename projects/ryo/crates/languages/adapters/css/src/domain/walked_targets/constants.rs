@@ -1,4 +1,5 @@
 //! Constants for the `walked_targets` concept.
+use ryo_language::UnknownReason;
 
 /// The CSS at-keyword introducing a namespace declaration, whose `url()` is not a stylesheet reference.
 pub(crate) const NAMESPACE: &str = "@namespace";
@@ -13,5 +14,4 @@ pub(super) const PARENT: &str = "..";
 pub(super) const EMPTY_DIR: &str = "";
 
 /// The number of `imports-every-rule` in the language's list of reasons, `UNKNOWN_REASONS`.
-pub(super) const EVERY_RULE: ryo_language::UnknownReason =
-    ryo_language::UnknownReason::declared::<48_u8>();
+pub(super) const EVERY_RULE: UnknownReason = UnknownReason::declared::<48_u8>();

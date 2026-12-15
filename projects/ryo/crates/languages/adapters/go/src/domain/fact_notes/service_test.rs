@@ -1,20 +1,21 @@
 //! Tests for `FactNotesService`.
-
 use super::interface::FactNotesServicePort;
 use super::types::{ImportNote, ImportPath, ImportSpelling, Note};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
 use crate::domain::string_token::interface::StringTokenServicePort;
 use crate::domain::syntax::interface::Output as _;
-use crate::domain::syntax::types::{Kind, kinds};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::notes::adapters::postcard;
 use crate::outbound::notes::interface::NotesOutboundPort as _;
 use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{ByteSlice, Count, FileId, Offset, Position};
+use ryo_language::{ByteSlice, Count, FileId, FileTrees, Offset, Position, TreeRead};
 
 type Input = &'static str;
 type Value = usize;
@@ -38,9 +39,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Only the complete import has a decodable path and original spelling.
 fn check(service: &impl FactNotesServicePort) {
     let source = br#""f\x6dt" 0"#;
-    let mut table =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let builder = ryo_language::TreeRead::writer(&mut table, Count::from(kinds().count()));
+    let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
     let mut out = GoTreeWriter {
         builder: &mut *builder,
     };
@@ -59,7 +59,7 @@ fn check(service: &impl FactNotesServicePort) {
     out.enter(Kind::Node(Node::BasicLit), Offset::from(9_u32));
     out.leave(Offset::from(10_u32));
     out.leave(Offset::from(10_u32));
-    let built = ryo_language::TreeRead::finished(builder).as_ref();
+    let built = TreeRead::finished(builder).as_ref();
     let tree = WalkedTree {
         table: built,
         source: ByteSlice::from(source.as_slice()),
@@ -137,7 +137,7 @@ fn subject(worker: &impl WalkProviderServicePort<Instruments = QuietKit>, source
 #[test]
 fn succeeds() {
     let worker = crate::fixtures::contracts::walk();
-    run(CASES, Word::Succeeds, |source| Ok(subject(&worker, source)));
+    cases::run(CASES, Word::Succeeds, |source| Ok(subject(&worker, source)));
     check(&super::factory::new(
         crate::domain::string_token::factory::new(QuietKit),
         crate::domain::literals::factory::new(QuietKit),

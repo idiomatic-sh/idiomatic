@@ -1,10 +1,15 @@
 //! Check the fills contract and its dispatch through the linked worker.
-
 use super::interface::FillsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::relations::collections::relations::fixtures::contract::{Source, check_with};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::relations::collections::relations::fixtures::contract;
+use crate::domain::relations::collections::relations::fixtures::contract::Source;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{Comment, Coverage, Relation, RelationsItem as _};
+use ryo_language::{
+    AbsenceCause, Comment, Coverage, DiagnosticRowsService, Instruments, Relation,
+    RelationsItem as _,
+};
+use ryo_replay::PointProbe;
 
 type Input = Relation;
 type Value = Coverage;
@@ -27,15 +32,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("an_absent_relation_reports_its_cause"),
         word: Word::Succeeds,
         input: || Relation::Visibility,
-        expect: Expect::Value(Coverage::Absent(
-            ryo_language::AbsenceCause::NoSuchConstruct,
-        )),
+        expect: Expect::Value(Coverage::Absent(AbsenceCause::NoSuchConstruct)),
     },
 ];
 
 fn check<I>(service: &impl FillsServicePort<I>)
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Check the entire provider catalog against the dispatch implementation.
     macro_rules! supported {
@@ -46,7 +49,7 @@ where
         };
     }
     each_reader!(supported);
-    run(CASES, Word::Succeeds, |input| Ok(service.coverage(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(service.coverage(input)));
     assert_eq!(service.coverage(Relation::FilePackage), Coverage::Elsewhere);
 }
 
@@ -59,7 +62,7 @@ fn subject(input: Input) -> Value {
 fn succeeds() {
     let readers = crate::factory::build_readers(
         QuietKit,
-        ryo_language::DiagnosticRowsService::new(
+        DiagnosticRowsService::new(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
         ),
@@ -69,12 +72,12 @@ fn succeeds() {
         ),
     );
     check(&super::factory::new(QuietKit, readers));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 #[test]
 fn measured_dispatch() {
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::inbound::use_cases::walk::readers::fills::service::comment"
     ));
@@ -84,7 +87,7 @@ fn measured_dispatch() {
         "comment/input.md",
         include_bytes!("../../../../../../tests/fixtures/relations/comment/input.md"),
     );
-    let count = check_with(source, Comment::kinds(), |path, bytes| {
+    let count = contract::check_with(source, Comment::kinds(), |path, bytes| {
         point
             .verify_once(|| reader.read_at::<Comment>(path, bytes))
             .expect("one comment dispatch on the selected worker")

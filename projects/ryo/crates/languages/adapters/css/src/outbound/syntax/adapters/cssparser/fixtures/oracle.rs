@@ -1,7 +1,6 @@
 //! Independent CSS expectations from cssparser comments and pinned tinycss2 trees.
-
 use crate::fixtures::contract::OracleRows;
-use cssparser::{Parser, Token};
+use cssparser::{ParseError, Parser, Token};
 use ryo_language::Relation;
 use std::path::{Path, PathBuf};
 
@@ -15,7 +14,7 @@ fn collect_comments(parser: &mut Parser<'_>, out: &mut Vec<String>) {
             | Token::SquareBracketBlock
             | Token::CurlyBracketBlock => {
                 if parser
-                    .parse_nested_block(|inner| -> Result<(), cssparser::ParseError<()>> {
+                    .parse_nested_block(|inner| -> Result<(), ParseError<()>> {
                         collect_comments(inner, out);
                         Ok(())
                     })

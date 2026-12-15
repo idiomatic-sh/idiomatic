@@ -1,19 +1,27 @@
 //! The `swc_html_parser` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::bases::types::LinkTarget;
-use crate::domain::syntax::types::{kind_bits, kind_name, kind_of};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::bases::interface::BasesServicePort;
+use crate::domain::bases::types::{Base, LinkTarget, Targeting, Whose};
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::constants::TARGET_PROPERTY;
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::{Cell, OracleRows, QuietKit, RelationRows};
-use crate::fixtures::contracts::{syntax, walk};
-use crate::outbound::syntax::fixtures::contract::read;
-use crate::outbound::syntax::fixtures::contract::{check, elements_of, request};
+use crate::fixtures::contracts;
+use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use crate::outbound::syntax::fixtures::library;
-use ryo_language::ResolvedTarget;
+use ryo_language::author::concepts::targets::service::TargetResolutionService;
 use ryo_language::{
-    Count, ElementForm, Fillers as _, Integer, Position, Relation, TextCarriage, TokenText,
-    TreeRead as _, TreeText as _,
+    Count, Element, ElementForm, FileDiagnostics, FileSummary, FileTrees, Fillers as _, Integer,
+    LosslessTreesService, NameText, Position, PropertyText, Relation, ResolvedTarget, SourcePath,
+    SourceTextService, TargetsService, TextCarriage, TokenText, TreeLookup as _, TreeRead,
+    TreeText as _, WrittenTarget,
 };
 use serde_json::Value as JsonValue;
+use std::path::Path;
+use std::sync::atomic::Ordering;
 
 /// Scenarios exercising `SyntaxSwcHtmlParserAdapter`.
 #[derive(Clone, Copy, Debug)]
@@ -67,24 +75,32 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(input: Input) -> Result<Value, Failure> {
     let (actual, expected) = match input {
         Input::Empty => {
-            let shown = elements_of(&syntax(), QuietKit, "")
-                .map_err(|err| format!("walk failed: {err:?}"))?
-                .iter()
-                .map(|(kind, _)| <&str>::from(kind_name(*kind)))
-                .collect::<Vec<_>>()
-                .join(" ");
+            let shown = crate::outbound::syntax::fixtures::contract::elements_of(
+                &contracts::syntax(),
+                QuietKit,
+                "",
+            )
+            .map_err(|err| format!("walk failed: {err:?}"))?
+            .iter()
+            .map(|(kind, _)| <&str>::from(syntax_types::kind_name(*kind)))
+            .collect::<Vec<_>>()
+            .join(" ");
             (
                 shown,
                 "source-file document document-mode element name namespace element name namespace element name namespace",
             )
         }
         Input::Text => {
-            let shown = elements_of(&syntax(), QuietKit, "a")
-                .map_err(|err| format!("walk failed: {err:?}"))?
-                .iter()
-                .map(|(kind, _)| <&str>::from(kind_name(*kind)))
-                .collect::<Vec<_>>()
-                .join(" ");
+            let shown = crate::outbound::syntax::fixtures::contract::elements_of(
+                &contracts::syntax(),
+                QuietKit,
+                "a",
+            )
+            .map_err(|err| format!("walk failed: {err:?}"))?
+            .iter()
+            .map(|(kind, _)| <&str>::from(syntax_types::kind_name(*kind)))
+            .collect::<Vec<_>>()
+            .join(" ");
             (
                 shown,
                 "source-file document document-mode element name namespace element name namespace element name namespace text value characters",
@@ -104,23 +120,22 @@ fn subject(input: Input) -> Result<Value, Failure> {
 fn succeeds() {
     selected_targets();
     parser_uses_the_selected_source_reader();
-    check(&syntax());
-    run(CASES, Word::Succeeds, subject);
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let builder = ryo_language::TreeRead::writer(&mut tree, Count::from(64_usize));
-    read(
-        &syntax(),
+    crate::outbound::syntax::fixtures::contract::check(&contracts::syntax());
+    cases::run(CASES, Word::Succeeds, subject);
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = TreeRead::writer(&mut tree, Count::from(64_usize));
+    crate::outbound::syntax::fixtures::contract::read(
+        &contracts::syntax(),
         builder,
-        &request("bad.html", b"<p>\xc3\xa9\xfftail"),
+        &crate::outbound::syntax::fixtures::contract::request("bad.html", b"<p>\xc3\xa9\xfftail"),
     )
     .expect("the valid prefix is parsed");
-    let built = ryo_language::TreeRead::finished(builder).as_ref();
-    let names = (0..u32::try_from(usize::from(ryo_language::FileSummary::from(built).elements))
+    let built = TreeRead::finished(builder).as_ref();
+    let names = (0..u32::try_from(usize::from(FileSummary::from(built).elements))
         .expect("small test tree"))
         .map(|at| {
-            <&str>::from(kind_name(kind_of(
-                ryo_language::Element::from((built, Position::from(at))).kind,
+            <&str>::from(syntax_types::kind_name(syntax_types::kind_of(
+                Element::from((built, Position::from(at))).kind,
             )))
         })
         .collect::<Vec<_>>();
@@ -128,7 +143,7 @@ fn succeeds() {
         names.ends_with(&["start-tag", "characters", "error"]),
         "{names:?}"
     );
-    let error = ryo_language::FileDiagnostics::from(built)
+    let error = FileDiagnostics::from(built)
         .find(|each| <&str>::from(each.message) == super::constants::NOT_UTF8)
         .expect("invalid source suffix");
     assert_eq!((u32::from(error.start), u32::from(error.end)), (5, 10));
@@ -136,32 +151,31 @@ fn succeeds() {
 
 /// Projects `syntax_tree` and `syntax_child` rows directly from the `FileColumns` built by `SyntaxSwcHtmlParserAdapter`.
 fn runtime_rows(source: &str) -> Result<OracleRows, String> {
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let builder = ryo_language::TreeRead::writer(&mut tree, Count::from(64_usize));
-    read(&syntax(), builder, &request("a.html", source.as_bytes()))
-        .map_err(|err| format!("adapter walk failed: {err:?}"))?;
-    let published = ryo_language::TreeRead::finished(builder);
+    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = TreeRead::writer(&mut tree, Count::from(64_usize));
+    crate::outbound::syntax::fixtures::contract::read(
+        &contracts::syntax(),
+        builder,
+        &crate::outbound::syntax::fixtures::contract::request("a.html", source.as_bytes()),
+    )
+    .map_err(|err| format!("adapter walk failed: {err:?}"))?;
+    let published = TreeRead::finished(builder);
     let finished = published.as_ref();
-    let count = u32::try_from(usize::from(
-        ryo_language::FileSummary::from(finished).elements,
-    ))
-    .unwrap_or(u32::MAX);
+    let count =
+        u32::try_from(usize::from(FileSummary::from(finished).elements)).unwrap_or(u32::MAX);
     let mut tree_rows = Vec::new();
     let mut child_rows = Vec::new();
-    let walk = walk();
+    let walk = contracts::walk();
     for id in (0_u32..count).map(Position::from) {
-        let kind = kind_of(ryo_language::Element::from((finished, id)).kind);
-        let spelled = walk.spells(kind_bits(kind)) == TextCarriage::Carries
+        let kind = syntax_types::kind_of(Element::from((finished, id)).kind);
+        let spelled = walk.spells(syntax_types::kind_bits(kind)) == TextCarriage::Carries
             && (published.form_of(id) == ElementForm::Token
-                || ryo_language::Element::from((finished, id))
-                    .children
-                    .is_empty());
+                || Element::from((finished, id)).children.is_empty());
         let text = if spelled {
             match published.decoded_of(id) {
                 TokenText::Decoded(decoded) => <&str>::from(decoded).to_owned(),
                 TokenText::AsWritten => {
-                    let span = ryo_language::Element::from((finished, id)).span;
+                    let span = Element::from((finished, id)).span;
                     let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
                     let end = usize::try_from(u32::from(span.end)).unwrap_or(0_usize);
                     source.get(start..end).unwrap_or_default().to_owned()
@@ -172,16 +186,16 @@ fn runtime_rows(source: &str) -> Result<OracleRows, String> {
         };
         tree_rows.push(vec![
             Cell::Node(u32::from(id)),
-            Cell::Name(<&str>::from(kind_name(kind)).to_owned()),
+            Cell::Name(<&str>::from(syntax_types::kind_name(kind)).to_owned()),
             Cell::Name(text),
         ]);
-        let parent = ryo_language::Element::from((finished, id)).parent;
+        let parent = Element::from((finished, id)).parent;
         if parent != id {
             child_rows.push(vec![
                 Cell::Node(u32::from(parent)),
                 Cell::Node(u32::from(id)),
                 Cell::Number(Integer::from(i64::from(u32::from(
-                    ryo_language::Element::from((finished, id)).ordinal,
+                    Element::from((finished, id)).ordinal,
                 )))),
             ]);
         }
@@ -200,7 +214,7 @@ fn runtime_rows(source: &str) -> Result<OracleRows, String> {
 
 /// Loads the pinned independent parse5 reference dump.
 fn standard() -> Result<JsonValue, String> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(STANDARD)
         .join("parse5.json");
     let raw = std::fs::read_to_string(&path)
@@ -262,11 +276,6 @@ fn every_reference() -> Result<String, String> {
 
 /// Verify the injected reader independently of the parser timer.
 fn parser_uses_the_selected_source_reader() {
-    use crate::domain::syntax::types::Kind;
-    use crate::domain::tokens::types::Token;
-    use crate::inbound::use_cases::walk::fixtures::CountingKit;
-    use std::sync::atomic::Ordering;
-
     let kit = CountingKit {
         selected: Some("language.source.prefix".into()),
         ..CountingKit::default()
@@ -275,12 +284,10 @@ fn parser_uses_the_selected_source_reader() {
         kit.clone(),
         crate::domain::bases::factory::new(
             kit.clone(),
-            ryo_language::TargetsService,
-            ryo_language::author::concepts::targets::service::TargetResolutionService::owned(
-                kit.clone(),
-            ),
+            TargetsService,
+            TargetResolutionService::owned(kit.clone()),
         ),
-        ryo_language::LosslessTreesService,
+        LosslessTreesService,
     );
     let input = "<p>café</p>";
     let expected = [
@@ -301,7 +308,9 @@ fn parser_uses_the_selected_source_reader() {
             .collect::<Vec<_>>();
         assert_eq!(actual, expected);
     };
-    let baseline = elements_of(&plain, kit.clone(), input).expect("parse with plain source reader");
+    let baseline =
+        crate::outbound::syntax::fixtures::contract::elements_of(&plain, kit.clone(), input)
+            .expect("parse with plain source reader");
     tokens(&baseline);
     assert_eq!(kit.enters.load(Ordering::Relaxed), 0);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 0);
@@ -310,15 +319,14 @@ fn parser_uses_the_selected_source_reader() {
         kit.clone(),
         crate::domain::bases::factory::new(
             kit.clone(),
-            ryo_language::TargetsService,
-            ryo_language::author::concepts::targets::service::TargetResolutionService::owned(
-                kit.clone(),
-            ),
+            TargetsService,
+            TargetResolutionService::owned(kit.clone()),
         ),
-        ryo_language::SourceTextService::owned(kit.clone()),
+        SourceTextService::owned(kit.clone()),
     );
     let actual =
-        elements_of(&measured, kit.clone(), input).expect("parse with measured source reader");
+        crate::outbound::syntax::fixtures::contract::elements_of(&measured, kit.clone(), input)
+            .expect("parse with measured source reader");
     tokens(&actual);
     assert_eq!(actual, baseline);
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
@@ -329,29 +337,25 @@ fn parser_uses_the_selected_source_reader() {
 #[derive(Clone, Copy)]
 struct Outside(Option<&'static str>);
 
-impl crate::domain::bases::interface::BasesServicePort for Outside {
-    fn based<'a>(
-        &self,
-        file: ryo_language::SourcePath<'a>,
-        href: Option<ryo_language::WrittenTarget<'_>>,
-    ) -> crate::domain::bases::types::Targeting<'a> {
+impl BasesServicePort for Outside {
+    fn based<'a>(&self, file: SourcePath<'a>, href: Option<WrittenTarget<'_>>) -> Targeting<'a> {
         assert_eq!(href.map(|value| <&str>::from(value.0)), self.0);
-        crate::domain::bases::types::Targeting {
+        Targeting {
             file,
-            base: crate::domain::bases::types::Base::Outside,
+            base: Base::Outside,
         }
     }
 
     fn resolved<'a>(
         &self,
-        at: &crate::domain::bases::types::Targeting<'_>,
-        written: ryo_language::WrittenTarget<'a>,
-        whose: crate::domain::bases::types::Whose,
+        at: &Targeting<'_>,
+        written: WrittenTarget<'a>,
+        whose: Whose,
     ) -> LinkTarget<'a> {
-        assert_eq!(at.base, crate::domain::bases::types::Base::Outside);
+        assert_eq!(at.base, Base::Outside);
         let mut target = String::from(match whose {
-            crate::domain::bases::types::Whose::Base => "base/",
-            crate::domain::bases::types::Whose::Other => "outside/",
+            Whose::Base => "base/",
+            Whose::Other => "outside/",
         });
         target.push_str(<&str>::from(written.0));
         LinkTarget::Resolved(ResolvedTarget::from(target))
@@ -373,17 +377,19 @@ fn selected_targets() {
 }
 
 fn check_targets(base: Option<&'static str>, source: &[u8], expected: &[&str]) {
-    use crate::domain::nodes::types::Node;
-    use crate::domain::syntax::{constants::TARGET_PROPERTY, types::Kind};
-    use ryo_language::{FileTrees as _, NameText, PropertyText, TreeLookup as _};
-    let parser = super::factory::new(QuietKit, Outside(base), ryo_language::LosslessTreesService);
+    let parser = super::factory::new(QuietKit, Outside(base), LosslessTreesService);
     let trees = ryo_language::testing::trees::factory::new(QuietKit);
     let mut tree = trees.empty();
     let builder = tree.writer(Count::from(64_usize));
-    read(&parser, builder, &request("site.html", source)).expect("parse nested URLs");
+    crate::outbound::syntax::fixtures::contract::read(
+        &parser,
+        builder,
+        &crate::outbound::syntax::fixtures::contract::request("site.html", source),
+    )
+    .expect("parse nested URLs");
     let published = builder.finished();
     let table = published.as_ref();
-    let targets = table[kind_bits(Kind::Node(Node::Attribute))]
+    let targets = table[syntax_types::kind_bits(Kind::Node(Node::Attribute))]
         .iter()
         .map(|&id| trees.lookup().property_of(table, id, TARGET_PROPERTY))
         .collect::<Vec<_>>();

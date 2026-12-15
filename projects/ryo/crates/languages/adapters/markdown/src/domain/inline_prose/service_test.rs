@@ -1,13 +1,15 @@
 //! The `prose` service's cases: classifying inline Markdown kinds.
-
 use super::interface::InlineProseServicePort;
-use super::types::Inline;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::types::{Inline, Wording};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::{MarkdownSyntax, RowText};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
+use ryo_language::{ByteSlice, FileId, Position, SourcePath};
 
 /// Syntax kind to classify.
 type Input = Kind;
@@ -84,14 +86,11 @@ fn succeeds() {
             ryo_language::testing::dictionaries::factory::new(QuietKit),
         ),
     ));
-    run(CASES, Word::Succeeds, |kind| Ok(subject(kind)));
+    cases::run(CASES, Word::Succeeds, |kind| Ok(subject(kind)));
 }
 
 /// The title retains inline code while its prose run masks the same bytes.
 fn check(service: &impl InlineProseServicePort<QuietKit>) {
-    use super::types::Wording;
-    use crate::domain::file_view::types::{MarkdownSyntax, RowText};
-    use ryo_language::{ByteSlice, FileId, Position, SourcePath};
     let source = b"# Hello `world`\n";
     let (tree, decodings) = crate::fixtures::contracts::parse(QuietKit, source);
     let syntax = MarkdownSyntax {

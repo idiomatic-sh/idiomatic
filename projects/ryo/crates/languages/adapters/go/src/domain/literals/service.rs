@@ -1,16 +1,16 @@
 //! The `literals` service: decodes a string literal as `strconv.Unquote` does; a literal that is no text
 //! (an escape that makes a byte that is no UTF-8) decodes to nothing.
-
-use std::borrow::Cow;
-
 use super::constants::{
     BACK_QUOTE, ESCAPE, HEX_DIGITS, HEXADECIMAL, LONG_UNICODE_DIGITS, NOTHING, OCTAL, OCTAL_DIGITS,
     QUOTE, RETURN, SHORT_UNICODE_DIGITS,
 };
 use super::interface::{LiteralTextServicePort, LiteralsServicePort};
 use super::types::{
-    Code, Delimiter, Digits, Escaped, Glyph, Octet, Radix, SpelledNumber, Unquoted, Written,
+    Code, DecodedString, Delimiter, Digits, Escaped, Glyph, Octet, Radix, SpelledNumber,
+    StringOccurrence, Unquoted, Written,
 };
+use ryo_language::{Instruments, PointName};
+use std::borrow::Cow;
 
 /// Decode individual spellings and record streaming reads.
 #[derive(Clone, Debug)]
@@ -18,7 +18,7 @@ pub(super) struct LiteralsService<I> {
     /// Recorder selected at worker construction.
     instruments: I,
 }
-impl<I: ryo_language::Instruments> LiteralsService<I> {
+impl<I: Instruments> LiteralsService<I> {
     /// Retain the worker recorder across file reads.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
@@ -142,7 +142,7 @@ fn between(literal: Written<'_>, delimiter: Delimiter) -> Option<Written<'_>> {
         .map(Written)
 }
 
-impl<I: ryo_language::Instruments> LiteralTextServicePort for LiteralsService<I> {
+impl<I: Instruments> LiteralTextServicePort for LiteralsService<I> {
     fn unquoted<'a>(&self, literal: Written<'a>) -> Option<Unquoted<'a>> {
         if let Some(content) = between(literal, QUOTE) {
             interpreted(content)
@@ -152,20 +152,20 @@ impl<I: ryo_language::Instruments> LiteralTextServicePort for LiteralsService<I>
     }
 }
 
-impl<I: ryo_language::Instruments> LiteralsServicePort for LiteralsService<I> {
+impl<I: Instruments> LiteralsServicePort for LiteralsService<I> {
     fn decode_strings<'s>(
         &'s self,
-        strings: impl Iterator<Item = super::types::StringOccurrence<'s>> + 's,
-    ) -> impl Iterator<Item = super::types::DecodedString<'s>> + 's {
+        strings: impl Iterator<Item = StringOccurrence<'s>> + 's,
+    ) -> impl Iterator<Item = DecodedString<'s>> + 's {
         // Existing captures identify the stream by its original decoder name.
-        let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
+        let measurement = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(StringDecoder.decode_strings)
         )));
-        strings.map(move |super::types::StringOccurrence { at, literal }| {
+        strings.map(move |StringOccurrence { at, literal }| {
             let _span = &measurement;
-            super::types::DecodedString {
+            DecodedString {
                 at,
                 text: self.unquoted(literal),
             }

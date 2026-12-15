@@ -1,15 +1,15 @@
 //! Construct the component behind its contract.
+use super::interface::WalkedValuesServicePort;
+use super::service::WalkedValuesService;
+use crate::domain::file_view::interface::FileViewServicePort;
+use ryo_language::{Decoded, Instruments};
 
 /// Bind the worker's inputs for all files.
-pub(crate) fn new<I, V, D>(
-    instruments: I,
-    view: V,
-    decoded: D,
-) -> impl super::interface::WalkedValuesServicePort<I>
+pub(crate) fn new<I, V, D>(instruments: I, view: V, decoded: D) -> impl WalkedValuesServicePort<I>
 where
-    I: ryo_language::Instruments,
-    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
-    D: ryo_language::Decoded + Clone + Send + Sync + 'static,
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    D: Decoded + Clone + Send + Sync + 'static,
 {
-    super::service::WalkedValuesService::new(instruments, view, decoded)
+    WalkedValuesService::new(instruments, view, decoded)
 }

@@ -1,9 +1,10 @@
 //! The `tokens` vocabulary cases: an opening token's mirror closes its block.
-
 use super::constants::STANDARD;
 use super::interface::TokensServicePort as _;
 use super::types::Token;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
 
 /// A token.
 type Input = Token;
@@ -36,7 +37,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Returns the closing mirror token of `token`, if any.
 fn subject(token: Input) -> Value {
-    super::factory::new(crate::fixtures::contract::QuietKit).mirror(token)
+    super::factory::new(QuietKit).mirror(token)
 }
 
 #[test]
@@ -45,7 +46,7 @@ fn succeeds() {
         STANDARD.contains("§4 Tokenization"),
         "standard reference must cite §4 Tokenization"
     );
-    run(CASES, Word::Succeeds, |token| {
+    cases::run(CASES, Word::Succeeds, |token| {
         Ok::<Value, Failure>(subject(token))
     });
 }

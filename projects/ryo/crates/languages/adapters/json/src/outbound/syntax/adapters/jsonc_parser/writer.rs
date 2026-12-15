@@ -1,9 +1,8 @@
 //! The file tree writer adapter for `jsonc_parser`: writes the library's tokens and constructs
 //! directly into the tree writer, each node and token with its role under the construct open,
 //! reusing the caller's open-construct stack across files.
-
 use super::constants::UNREAD_TEXT;
-use super::schemas::{piece_kind, token_piece};
+use super::schemas;
 use super::types::{DiagnosticCount, JsoncText, Piece, Reporting};
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{DecodedString, Decodings, MemberNaming, OpenConstruct};
@@ -11,7 +10,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Field, Kind, Valueness};
 use crate::domain::tokens::types::Token;
 use jsonc_parser::tokens::{Token as Scanned, TokenAndRange};
-use ryo_language::{FieldCode, NameText, Offset};
+use ryo_language::{FieldCode, KindBits, NameText, Offset, TreeRead};
 
 /// The tree written into the builder of a file's tree, and where its last token ends.
 pub(super) struct Numbered<'b, 't, 'd, 'o, Tree, V> {
@@ -33,9 +32,7 @@ pub(super) struct Numbered<'b, 't, 'd, 'o, Tree, V> {
     decodings: &'d mut Decodings,
 }
 
-impl<'b, 't, 'd, 'o, Tree: ryo_language::TreeRead, V: FileViewServicePort>
-    Numbered<'b, 't, 'd, 'o, Tree, V>
-{
+impl<'b, 't, 'd, 'o, Tree: TreeRead, V: FileViewServicePort> Numbered<'b, 't, 'd, 'o, Tree, V> {
     /// A tree written through `builder`, whose file node is open.
     pub(super) fn new(
         view: &'b V,
@@ -47,7 +44,7 @@ impl<'b, 't, 'd, 'o, Tree: ryo_language::TreeRead, V: FileViewServicePort>
     ) -> Self {
         open.clear();
         open.push(OpenConstruct {
-            kind: piece_kind(Piece::File),
+            kind: schemas::piece_kind(Piece::File),
             named: MemberNaming::Unnamed,
         });
         Self {
@@ -101,16 +98,15 @@ impl<'b, 't, 'd, 'o, Tree: ryo_language::TreeRead, V: FileViewServicePort>
         });
         let middle = Offset::from(u32::try_from(start.saturating_add(blanks)).unwrap_or(u32::MAX));
         if blanks > 0 {
-            let kind = piece_kind(Piece::Whitespace);
+            let kind = schemas::piece_kind(Piece::Whitespace);
             let field = self.field(kind);
             self.builder
-                .token(ryo_language::KindBits::from(kind), field, from, middle);
+                .token(KindBits::from(kind), field, from, middle);
         }
         if middle < to {
-            let kind = piece_kind(Piece::Unread);
+            let kind = schemas::piece_kind(Piece::Unread);
             let field = self.field(kind);
-            self.builder
-                .token(ryo_language::KindBits::from(kind), field, middle, to);
+            self.builder.token(KindBits::from(kind), field, middle, to);
             if self.reporting == Reporting::Told && self.text.0.get(start..end).is_some() {
                 self.diagnose(NameText::from(UNREAD_TEXT), middle, to);
             }
@@ -121,13 +117,10 @@ impl<'b, 't, 'd, 'o, Tree: ryo_language::TreeRead, V: FileViewServicePort>
     /// Opens a compound construct (`Object`, `Member`, or `Array`) at `start`.
     pub(super) fn enter(&mut self, piece: Piece, start: Offset) {
         self.fill_to(start);
-        let kind = piece_kind(piece);
+        let kind = schemas::piece_kind(piece);
         let field = self.field(kind);
-        self.builder.enter_node(
-            ryo_language::KindBits::from(kind),
-            field,
-            start.max(self.end),
-        );
+        self.builder
+            .enter_node(KindBits::from(kind), field, start.max(self.end));
         self.open.push(OpenConstruct {
             kind,
             named: MemberNaming::Unnamed,
@@ -143,7 +136,7 @@ impl<'b, 't, 'd, 'o, Tree: ryo_language::TreeRead, V: FileViewServicePort>
 
     /// Writes a scanned token and records decoded string text when applicable.
     pub(super) fn token(&mut self, scanned: &TokenAndRange<'_>) {
-        let kind = piece_kind(token_piece(&scanned.token));
+        let kind = schemas::piece_kind(schemas::token_piece(&scanned.token));
         let start = Offset::from(u32::try_from(scanned.range.start).unwrap_or(u32::MAX));
         let end = Offset::from(u32::try_from(scanned.range.end).unwrap_or(u32::MAX));
         self.fill_to(start);
@@ -152,8 +145,7 @@ impl<'b, 't, 'd, 'o, Tree: ryo_language::TreeRead, V: FileViewServicePort>
         let field = self.field(kind);
         match &scanned.token {
             Scanned::String(decoded) => {
-                self.builder
-                    .token(ryo_language::KindBits::from(kind), field, start, end);
+                self.builder.token(KindBits::from(kind), field, start, end);
                 self.view
                     .record(self.decodings, start, end, DecodedString(decoded));
             }
@@ -169,8 +161,7 @@ impl<'b, 't, 'd, 'o, Tree: ryo_language::TreeRead, V: FileViewServicePort>
             | Scanned::Null
             | Scanned::CommentLine(_)
             | Scanned::CommentBlock(_) => {
-                self.builder
-                    .token(ryo_language::KindBits::from(kind), field, start, end);
+                self.builder.token(KindBits::from(kind), field, start, end);
             }
         }
         self.end = end;

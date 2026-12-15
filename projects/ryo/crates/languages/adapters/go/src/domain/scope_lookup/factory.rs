@@ -1,8 +1,11 @@
 //! Bind the worker's scopes reader.
 use super::interface::ScopeLookupServicePort;
+use super::service::ScopeLookupService;
+use ryo_language::Instruments;
+
 /// Use the worker recorder for syntax lookups.
 pub(crate) fn new(
-    instruments: impl ryo_language::Instruments,
+    instruments: impl Instruments,
 ) -> impl ScopeLookupServicePort + Clone + Send + Sync + 'static {
-    super::service::ScopeLookupService::new(instruments)
+    ScopeLookupService::new(instruments)
 }

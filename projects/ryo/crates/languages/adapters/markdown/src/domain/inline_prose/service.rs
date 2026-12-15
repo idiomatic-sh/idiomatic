@@ -1,6 +1,5 @@
 //! The `inline_prose` service: classifies how inline Markdown elements contribute to a prose run,
 //! using the worker's file view.
-
 use super::constants::{CODE_FENCE, WORD_SPACE};
 use super::interface::InlineProseServicePort;
 use super::types::{Code, Inline, Spoken, WordGap, Wording};
@@ -8,9 +7,10 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{MarkdownSyntax, RowText};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, kind_bits};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{PointName, Position};
+use ryo_language::{Instruments, PointName, Position};
 
 /// Inline prose operations for the current worker.
 #[derive(Clone, Debug)]
@@ -21,9 +21,7 @@ pub(super) struct InlineProseService<I, V> {
     view: V,
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort<Instruments = I>>
-    InlineProseService<I, V>
-{
+impl<I: Instruments, V: FileViewServicePort<Instruments = I>> InlineProseService<I, V> {
     /// Retain the selected inputs across files.
     pub(super) const fn new(instruments: I, view: V) -> Self {
         Self { instruments, view }
@@ -84,8 +82,8 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<Instruments = I>>
         }
     }
 }
-impl<I: ryo_language::Instruments, V: FileViewServicePort<Instruments = I>>
-    InlineProseServicePort<I> for InlineProseService<I, V>
+impl<I: Instruments, V: FileViewServicePort<Instruments = I>> InlineProseServicePort<I>
+    for InlineProseService<I, V>
 {
     fn inline_of(&self, of: Kind) -> Inline {
         if of == Kind::Node(Node::Text) {
@@ -166,7 +164,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<Instruments = I>>
             Node::ListItem,
             Node::TableCell,
         ] {
-            for &id in &syntax.table[kind_bits(Kind::Node(held))] {
+            for &id in &syntax.table[syntax_types::kind_bits(Kind::Node(held))] {
                 if self.has_words(syntax, id) != Wording::Words {
                     continue;
                 }

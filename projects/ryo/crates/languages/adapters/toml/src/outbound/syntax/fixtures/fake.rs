@@ -1,12 +1,14 @@
 //! A fixture parser for the shared syntax examples.
-
-use crate::domain::file_view::types::ParserScratch;
+use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::{Decodings, ParserScratch, TextSlice};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::field_bits;
-use crate::domain::syntax::types::{Field, Kind, kind_bits};
+use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::{service as syntax, types};
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{Instruments, Offset, SyntaxAcceptance};
+use ryo_language::{
+    ByteSpan, Count, Instruments, Offset, SyntaxAcceptance, TreeRead, WalkError, WalkRequest,
+};
 
 /// Select the fixture parser in place of the library parser.
 pub(crate) struct SyntaxFake;
@@ -20,7 +22,7 @@ impl SyntaxFake {
 
 impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
     type Scratch = ParserScratch;
-    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxFakeReader<'a, Tree>;
+    type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree>;
 }
 
 /// A fixture parser writing one document to the supplied tree.
@@ -62,23 +64,32 @@ fn fixture_value(value: &str) -> Option<(Token, String)> {
         .map(|number| (Token::Integer, number.to_string()))
 }
 
-impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
-    fn read(
-        &mut self,
-        request: &ryo_language::WalkRequest<'_>,
-    ) -> Result<(), ryo_language::WalkError> {
-        use crate::domain::extras::types::Extra;
-        use crate::domain::file_view::types::TextSlice;
-        use ryo_language::{ByteSpan, Count};
+/// Keep the decoded value and its byte range together in the fixture's scratch.
+fn record_value(state: &mut Decodings, from: Offset, to: Offset, decoded: &str) {
+    state.text.0.push_str(decoded);
+    let _previous = state.places.insert(
+        ByteSpan {
+            start: from,
+            end: to,
+        },
+        TextSlice {
+            start: Count::from(0_usize),
+            end: Count::from(decoded.len()),
+        },
+    );
+}
+
+impl<Tree: TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let state = &mut self.scratch.decodings;
         state.places.clear();
         state.text.0.clear();
         let source: &[u8] = request.source.into();
         let start = Offset::from(0_u32);
         let end = Offset::from(u32::try_from(source.len()).expect("small fixture"));
-        let none = field_bits(Field::None);
+        let none = syntax::field_bits(Field::None);
         let builder = &mut *self.builder;
-        builder.enter_node(kind_bits(Kind::Node(Node::Toml)), none, start);
+        builder.enter_node(types::kind_bits(Kind::Node(Node::Toml)), none, start);
         let assignment = std::str::from_utf8(source).ok().and_then(|text| {
             let (left, right) = text.split_once('=')?;
             let key = left.trim_end();
@@ -99,57 +110,55 @@ impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_
                     u32::try_from(text.len() - right.trim_start().len()).expect("short prefix"),
                 );
                 let to = Offset::from(u32::try_from(text.trim_end().len()).expect("short file"));
-                builder.enter_node(kind_bits(Kind::Node(Node::Keyval)), none, start);
+                builder.enter_node(types::kind_bits(Kind::Node(Node::Keyval)), none, start);
                 builder.enter_node(
-                    kind_bits(Kind::Node(Node::Key)),
-                    field_bits(Field::Key),
+                    types::kind_bits(Kind::Node(Node::Key)),
+                    syntax::field_bits(Field::Key),
                     start,
                 );
                 builder.token(
-                    kind_bits(Kind::Token(Token::UnquotedKey)),
-                    field_bits(Field::SimpleKey),
+                    types::kind_bits(Kind::Token(Token::UnquotedKey)),
+                    syntax::field_bits(Field::SimpleKey),
                     start,
                     key_end,
                 );
                 builder.leave_node(key_end);
                 if key_end < equals {
-                    builder.token(kind_bits(Kind::Token(Token::Ws)), none, key_end, equals);
+                    builder.token(
+                        types::kind_bits(Kind::Token(Token::Ws)),
+                        none,
+                        key_end,
+                        equals,
+                    );
                 }
                 builder.token(
-                    kind_bits(Kind::Token(Token::KeyvalSep)),
+                    types::kind_bits(Kind::Token(Token::KeyvalSep)),
                     none,
                     equals,
                     after,
                 );
                 if after < from {
-                    builder.token(kind_bits(Kind::Token(Token::Ws)), none, after, from);
+                    builder.token(types::kind_bits(Kind::Token(Token::Ws)), none, after, from);
                 }
                 builder.token(
-                    kind_bits(Kind::Token(kind)),
-                    field_bits(Field::Val),
+                    types::kind_bits(Kind::Token(kind)),
+                    syntax::field_bits(Field::Val),
                     from,
                     to,
                 );
                 builder.leave_node(to);
                 if to < end {
-                    builder.token(kind_bits(Kind::Token(Token::Newline)), none, to, end);
+                    builder.token(types::kind_bits(Kind::Token(Token::Newline)), none, to, end);
                 }
-                {
-                    state.text.0.push_str(&decoded);
-                    let _previous = state.places.insert(
-                        ByteSpan {
-                            start: from,
-                            end: to,
-                        },
-                        TextSlice {
-                            start: Count::from(0_usize),
-                            end: Count::from(decoded.len()),
-                        },
-                    );
-                }
+                record_value(state, from, to, &decoded);
             }
             None => {
-                builder.token(kind_bits(Kind::Extra(Extra::Error)), none, start, end);
+                builder.token(
+                    types::kind_bits(Kind::Extra(Extra::Error)),
+                    none,
+                    start,
+                    end,
+                );
                 acceptance = SyntaxAcceptance::Rejected;
             }
         }

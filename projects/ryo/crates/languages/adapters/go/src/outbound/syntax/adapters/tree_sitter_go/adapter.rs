@@ -6,10 +6,12 @@
 //!
 //! What the library says of the file is the text it could not read, the text it expected, and what it reads where Go does not allow
 //! it: each a diagnostic. The library's names stop here; what leaves is the language's own `Kind`.
-
-use ryo_language::{ByteSlice, Count, NameText, Offset, Trees};
-use tree_sitter::{Node as Library, Parser};
-
+use super::constants::{
+    BYTE_ORDER_MARK, MISSING, NEEDS_COMMA, NOT_UTF8, OUTSIDE_FUNCTION, UNREADABLE, UNTERMINATED,
+    WHITE_SPACE,
+};
+use super::schemas;
+use super::types::{Base, Misreading, Report, Said, TreeSitterScratch, WriteCursor};
 use crate::domain::extras::types::Extra;
 use crate::domain::grammar::interface::GrammarAssemblyServicePort;
 use crate::domain::grammar::types::{
@@ -24,13 +26,12 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::domain::tree_shapes::interface::TreeShapesServicePort;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-
-use super::constants::{
-    BYTE_ORDER_MARK, MISSING, NEEDS_COMMA, NOT_UTF8, OUTSIDE_FUNCTION, UNREADABLE, UNTERMINATED,
-    WHITE_SPACE,
+use ryo_language::{
+    ByteSlice, Count, Instruments, NameText, Offset, PointName, TreeRead, Trees, WalkError,
+    WalkRequest, WalkScratch,
 };
-use super::schemas::{closing, form_of, misreading, role_of};
-use super::types::{Base, Misreading, Report, Said, TreeSitterScratch, WriteCursor};
+use std::num::NonZeroU32;
+use tree_sitter::{LanguageError, Node as Library, Parser, Tree as SyntaxTree};
 
 /// The `tree_sitter_go` syntax adapter.
 #[derive(Debug)]
@@ -72,7 +73,7 @@ fn byte_index(at: Count) -> ByteIndex {
 
 /// Encodes a 0-based `Index` as a compact 1-based `NodeLink`.
 fn link_of(at: Index) -> Option<NodeLink> {
-    std::num::NonZeroU32::new(at.0.saturating_add(1_u32)).map(NodeLink)
+    NonZeroU32::new(at.0.saturating_add(1_u32)).map(NodeLink)
 }
 
 /// A parser for Go.
@@ -80,7 +81,7 @@ fn link_of(at: Index) -> Option<NodeLink> {
 /// # Errors
 ///
 /// What the library says when the grammar and the library disagree on their versions.
-pub(super) fn parser() -> Result<Parser, tree_sitter::LanguageError> {
+pub(super) fn parser() -> Result<Parser, LanguageError> {
     let mut parser = Parser::new();
     parser.set_language(&tree_sitter_go::LANGUAGE.into())?;
     Ok(parser)
@@ -99,14 +100,14 @@ fn report(node: &Library<'_>, form: GrammarForm) -> Option<Report> {
     } else if form == GrammarForm::Text && node.has_error() {
         Said::Unterminated
     } else {
-        return match misreading(node) {
+        return match schemas::misreading(node) {
             Misreading::Statement => Some(Report {
                 start,
                 end,
                 said: Said::OutsideFunction,
             }),
             Misreading::Comma => {
-                let last = closing(node).unwrap_or(*node);
+                let last = schemas::closing(node).unwrap_or(*node);
                 Some(Report {
                     start: byte_index(Count::from(last.start_byte())),
                     end: byte_index(Count::from(last.end_byte())),
@@ -121,7 +122,7 @@ fn report(node: &Library<'_>, form: GrammarForm) -> Option<Report> {
 
 /// Adapt the library cursor to preorder grammar records, without a second tree allocation.
 pub(super) fn records<'a>(
-    tree: &'a tree_sitter::Tree,
+    tree: &'a SyntaxTree,
     open: &'a mut Vec<Index>,
     reports: &'a mut Vec<Report>,
 ) -> impl Iterator<Item = Raw> + 'a {
@@ -136,10 +137,10 @@ pub(super) fn records<'a>(
             return None;
         }
         let node = cursor.node();
-        let form = form_of(&node);
+        let form = schemas::form_of(&node);
         let record = Raw {
             form,
-            role: role_of(cursor.field_name().map(NameText::from)),
+            role: schemas::role_of(cursor.field_name().map(NameText::from)),
             naming: if node.is_named() {
                 Naming::Named
             } else {
@@ -411,7 +412,7 @@ fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
     }
 }
 
-impl ryo_language::WalkScratch for TreeSitterScratch {
+impl WalkScratch for TreeSitterScratch {
     fn reset_after_file(&mut self) {
         if let Some(parser) = self.parser.as_mut() {
             parser.reset();
@@ -429,7 +430,7 @@ impl ryo_language::WalkScratch for TreeSitterScratch {
 
 impl<I, T, G, S, A> SyntaxOutboundPort<I> for SyntaxTreeSitterGoAdapter<I, T, G, S, A>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     T: Trees + Send + Sync + 'static,
     G: GrammarAssemblyServicePort + Send + Sync + 'static,
     S: TreeShapesServicePort + Send + Sync + 'static,
@@ -437,8 +438,7 @@ where
 {
     type Scratch = TreeSitterScratch;
 
-    type Reader<'a, Tree: ryo_language::TreeRead> =
-        SyntaxTreeSitterGoReader<'a, Tree, I, T, G, S, A>;
+    type Reader<'a, Tree: TreeRead> = SyntaxTreeSitterGoReader<'a, Tree, I, T, G, S, A>;
 }
 
 /// The writer and parser scratch are borrowed only for this visit.
@@ -473,30 +473,24 @@ impl<'a, Tree, I, T, G, S, A>
     }
 }
 
-impl<Tree: ryo_language::TreeRead, I, T, G, S, A> SyntaxReadServicePort
+impl<Tree: TreeRead, I, T, G, S, A> SyntaxReadServicePort
     for SyntaxTreeSitterGoReader<'_, Tree, I, T, G, S, A>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
     T: Trees,
     G: GrammarAssemblyServicePort,
     S: TreeShapesServicePort,
     A: PieceOrderingServicePort,
 {
-    fn read(
-        &mut self,
-        request: &ryo_language::WalkRequest<'_>,
-    ) -> Result<(), ryo_language::WalkError> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let scratch = &mut *self.scratch;
         let text = request.source;
         let bytes: &[u8] = text.into();
-        let mark = self
-            .worker
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SyntaxTreeSitterGoAdapter.read)
-            )));
+        let mark = self.worker.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(SyntaxTreeSitterGoAdapter.read)
+        )));
         let out = &mut GoTreeWriter {
             builder: self.writer,
         };

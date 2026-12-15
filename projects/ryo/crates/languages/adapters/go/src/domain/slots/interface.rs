@@ -1,8 +1,7 @@
 //! Contract for the `slots` domain concept.
-
 use super::types::{FieldSlot, Referencing};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use ryo_language::Position;
+use ryo_language::{Position, ReferenceRow};
 
 /// Operations for classifying Go identifier slots and references.
 pub(crate) trait SlotsServicePort {
@@ -16,5 +15,5 @@ pub(crate) trait SlotsServicePort {
         &'a self,
         tree: &'a WalkedTree<'_>,
         words: &'a WalkWords<'_>,
-    ) -> impl Iterator<Item = ryo_language::ReferenceRow> + 'a;
+    ) -> impl Iterator<Item = ReferenceRow> + 'a;
 }

@@ -1,6 +1,5 @@
 //! Contract for the `siblings` domain concept.
-
-use super::types::{Match, Standing, Triviality, WantedSibling};
+use super::types::{DeclarationPart, Match, Standing, Triviality, WantedSibling};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -33,5 +32,5 @@ pub(crate) trait SiblingsServicePort {
     /// Returns the opening delimiter token of a field list, if any.
     fn opening(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Token>;
     /// Distinguish each name from a type following the name list.
-    fn name_or_type(&self, tree: &WalkedTree<'_>, at: Position) -> super::types::DeclarationPart;
+    fn name_or_type(&self, tree: &WalkedTree<'_>, at: Position) -> DeclarationPart;
 }

@@ -1,6 +1,6 @@
 //! Bind the worker's statements service.
-
 use super::interface::StatementsServicePort;
+use super::service::StatementsService;
 use crate::domain::grammar::interface::GrammarServicePort;
 use crate::domain::pieces::interface::PiecesServicePort;
 use ryo_language::Instruments;
@@ -11,5 +11,5 @@ pub(crate) fn new(
     grammar: impl GrammarServicePort + Send + Sync,
     pieces: impl PiecesServicePort + Send + Sync,
 ) -> impl StatementsServicePort + Send + Sync {
-    super::service::StatementsService::new(instruments, grammar, pieces)
+    StatementsService::new(instruments, grammar, pieces)
 }

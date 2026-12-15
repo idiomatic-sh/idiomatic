@@ -1,13 +1,18 @@
 //! Tests for `RolesService`.
-
 use super::interface::RolesServicePort;
 use super::types::AstField;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-
-use crate::domain::{nodes::types::Node, syntax::types::Kind};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::modfile::types::GoTreeWriter;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::interface::Output as _;
+use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
-
-use ryo_language::Fillers as _;
+use ryo_language::{
+    ByteSlice, Count, FieldCode, FieldNames, FileTrees, Fillers as _, NameText, Offset, Position,
+    TreeRead,
+};
+use ryo_replay::PointProbe;
 use strum::IntoEnumIterator as _;
 
 type Input = AstField;
@@ -49,7 +54,7 @@ fn succeeds() {
         crate::domain::siblings::factory::new(QuietKit),
     ));
     let service = super::factory::new(QuietKit, crate::domain::siblings::factory::new(QuietKit));
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::siblings::service::DeclarationReader.name_or_type"
     ));
@@ -71,12 +76,10 @@ fn succeeds() {
         let code = usize::from(u16::from(service.field_bits(field)));
         assert_eq!(names.0.get(code).copied(), Some(service.field_name(field)));
     }
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 fn check(service: &impl RolesServicePort) {
-    use crate::domain::syntax::interface::Output as _;
-    use ryo_language::{ByteSlice, Count, FieldCode, NameText, Offset, Position, TreeRead as _};
     assert_eq!(
         service.field_bits(AstField::TypeParams),
         FieldCode::from(70_u16)
@@ -85,19 +88,18 @@ fn check(service: &impl RolesServicePort) {
         service.field_name(AstField::TypeParams),
         NameText::from("type-params")
     );
-    let expected = ryo_language::FieldNames(
+    let expected = FieldNames(
         AstField::iter()
             .map(|role| NameText::from(<&'static str>::from(role)))
             .collect(),
     );
     assert_eq!(service.vocabulary(), expected);
-    let mut target =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let builder = ryo_language::TreeRead::writer(
+    let mut target = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let builder = TreeRead::writer(
         &mut target,
         Count::from(crate::domain::syntax::types::kinds().count()),
     );
-    let mut out = crate::domain::modfile::types::GoTreeWriter {
+    let mut out = GoTreeWriter {
         builder: &mut *builder,
     };
     out.enter(Kind::Node(Node::ValueSpec), Offset::from(0_u32));
@@ -112,7 +114,7 @@ fn check(service: &impl RolesServicePort) {
         ),
         Count::from(2_usize)
     );
-    let finished = ryo_language::TreeRead::finished(builder);
+    let finished = TreeRead::finished(builder);
     let name = FieldCode::from(44_u16);
     assert_eq!(finished.field_of(Position::from(1_u32)), name);
     assert_eq!(&finished.as_ref()[name], &[Position::from(1_u32)]);

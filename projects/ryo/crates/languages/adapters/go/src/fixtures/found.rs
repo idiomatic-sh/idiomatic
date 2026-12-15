@@ -1,8 +1,9 @@
 //! The nodes of `go/ast` a service of the domain finds over the library's tree of a source, for the cases of the services that build them.
-
 use crate::domain::grammar::types::{ByteIndex, Concrete, GrammarForm, Index};
 use crate::domain::nodes::types::Node;
 use crate::domain::pieces::types::{AstPieces, PieceOrder, Placed};
+#[cfg(test)]
+use crate::domain::syntax::types::{self, Kind};
 
 /// The kinds of the nodes of `go/ast` that `build` finds over the library's tree of `source`, in the order it finds them: what one
 /// service of the domain finds, and nothing of the others.
@@ -15,7 +16,6 @@ pub(crate) fn found_by(
     source: &'static str,
     build: impl FnOnce(&Concrete<'_>, &mut AstPieces),
 ) -> String {
-    use crate::domain::syntax::types::{Kind, kind_name};
     let parsed = crate::outbound::syntax::fixtures::library::concreted(source);
     assert!(
         parsed.is_some(),
@@ -29,7 +29,7 @@ pub(crate) fn found_by(
     pieces
         .nodes
         .iter()
-        .map(|placed| <&str>::from(kind_name(Kind::Node(placed.kind))))
+        .map(|placed| <&str>::from(types::kind_name(Kind::Node(placed.kind))))
         .collect::<Vec<_>>()
         .join(" ")
 }

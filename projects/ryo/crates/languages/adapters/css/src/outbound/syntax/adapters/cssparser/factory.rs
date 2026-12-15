@@ -1,11 +1,11 @@
 //! Bind the selected inputs to the `cssparser` syntax adapter.
-use crate::domain::tokens::interface::TokensServicePort;
-use ryo_language::Instruments;
-
+use super::adapter::SyntaxCssparserAdapter;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::ParserScratch;
+use crate::domain::tokens::interface::TokensServicePort;
 use crate::domain::walked_targets::interface::WalkedTargetsServicePort;
 use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::{Instruments, Trees};
 
 /// Build the parser behind the syntax port.
 #[must_use = "discarding the constructed adapter drops the parser"]
@@ -18,7 +18,7 @@ pub(crate) fn new<I, T>(
 ) -> impl SyntaxOutboundPort<I, Scratch = ParserScratch>
 where
     I: Instruments,
-    T: ryo_language::Trees + Send + Sync + 'static,
+    T: Trees + Send + Sync + 'static,
 {
-    super::adapter::SyntaxCssparserAdapter::new(instruments, trees, view, targets, tokens)
+    SyntaxCssparserAdapter::new(instruments, trees, view, targets, tokens)
 }

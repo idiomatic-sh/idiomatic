@@ -1,18 +1,19 @@
 //! Construct the worker's `string_literal` reader.
+use super::item::StringLiteralItem;
+use crate::domain::file_view::types::TomlFile;
+use crate::domain::walked_values::interface::WalkedValuesServicePort;
+use ryo_language::{FillItem, Instruments, StringLiteral};
 
 /// Bind the worker's collaborators to the reader.
 pub(crate) fn new<I>(
     instruments: I,
-    values: impl crate::domain::walked_values::interface::WalkedValuesServicePort<I>,
-) -> impl for<'f> ryo_language::FillItem<
-    Instruments = I,
-    Relation = ryo_language::StringLiteral,
-    File<'f> = crate::domain::file_view::types::TomlFile<'f>,
-> + Send
+    values: impl WalkedValuesServicePort<I>,
+) -> impl for<'f> FillItem<Instruments = I, Relation = StringLiteral, File<'f> = TomlFile<'f>>
++ Send
 + Sync
 + 'static
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    super::item::StringLiteralItem::new(instruments, values)
+    StringLiteralItem::new(instruments, values)
 }

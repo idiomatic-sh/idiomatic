@@ -1,12 +1,14 @@
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
-
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Field, Kind, kind_bits};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::{Field, Kind};
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{NameText, Offset, SyntaxAcceptance};
+use ryo_language::{
+    FieldCode, Instruments, NameText, Offset, SyntaxAcceptance, TreeRead, WalkError, WalkRequest,
+};
 
 /// A fixture parser for comment-only files and invalid bytes.
 pub(crate) struct SyntaxFake<V> {
@@ -21,11 +23,11 @@ impl<V> SyntaxFake<V> {
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort<Instruments = I>> SyntaxOutboundPort<I>
+impl<I: Instruments, V: FileViewServicePort<Instruments = I>> SyntaxOutboundPort<I>
     for SyntaxFake<V>
 {
     type Scratch = ParserScratch;
-    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxFakeReader<'a, Tree, V>;
+    type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, V>;
 }
 
 /// Binds the parser to the worker's buffers and this file's writer.
@@ -52,13 +54,10 @@ impl<'a, Tree, V> From<(&'a SyntaxFake<V>, &'a mut Tree, &'a mut ParserScratch)>
     }
 }
 
-impl<Tree: ryo_language::TreeRead, V: FileViewServicePort> SyntaxReadServicePort
+impl<Tree: TreeRead, V: FileViewServicePort> SyntaxReadServicePort
     for SyntaxFakeReader<'_, Tree, V>
 {
-    fn read(
-        &mut self,
-        request: &ryo_language::WalkRequest<'_>,
-    ) -> Result<(), ryo_language::WalkError> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let scratch = &mut *self.scratch;
         scratch.decodings.places.clear();
         scratch.decodings.text.0.clear();
@@ -66,14 +65,23 @@ impl<Tree: ryo_language::TreeRead, V: FileViewServicePort> SyntaxReadServicePort
         let bytes: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
-        let none = ryo_language::FieldCode::from(Field::None);
-        builder.enter_node(kind_bits(Kind::Node(Node::Stylesheet)), none, start);
+        let none = FieldCode::from(Field::None);
+        builder.enter_node(
+            syntax_types::kind_bits(Kind::Node(Node::Stylesheet)),
+            none,
+            start,
+        );
         let acceptance = if let Ok(text) = std::str::from_utf8(bytes) {
             if let Some(comment) = text
                 .strip_prefix("/*")
                 .and_then(|body| body.strip_suffix("*/"))
             {
-                builder.token(kind_bits(Kind::Extra(Extra::Comment)), none, start, end);
+                builder.token(
+                    syntax_types::kind_bits(Kind::Extra(Extra::Comment)),
+                    none,
+                    start,
+                    end,
+                );
                 self.parser.view.record(
                     &mut scratch.decodings,
                     start,
@@ -83,7 +91,12 @@ impl<Tree: ryo_language::TreeRead, V: FileViewServicePort> SyntaxReadServicePort
             }
             SyntaxAcceptance::Accepted
         } else {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), none, start, end);
+            builder.token(
+                syntax_types::kind_bits(Kind::Extra(Extra::Error)),
+                none,
+                start,
+                end,
+            );
             builder.diagnose(start, end, NameText::from("invalid UTF-8"));
             SyntaxAcceptance::Rejected
         };

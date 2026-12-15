@@ -1,14 +1,14 @@
 //! What the `project` use case promises: no manifest is the language's, so a repository gives no
 //! rows, nothing is refused, and per-file project rows report unsupported.
-
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
     Bytes, FileId, GivenProjectInventory, LinkedProject, ObservedEntries, PerFileSupport,
-    PrimaryFileRole, ProjectEngine as _, ProjectError, ProjectFileRows, ProjectRequest,
-    ProjectSearchScope, Repository, RootPath, SourcePath, Symbols,
+    PrimaryFileRole, ProjectDependencies, ProjectEngine as _, ProjectError, ProjectFileRows,
+    ProjectInputsServicePort as _, ProjectRequest, ProjectSearchScope, Repository, RootPath,
+    SourcePath, Symbols,
 };
 
 /// Scenarios exercising `ProjectUseCase`.
@@ -55,7 +55,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(scenario: Input) -> Result<Value, Failure> {
     let contract = super::factory::new(
         QuietKit,
-        ryo_language::ProjectDependencies {
+        ProjectDependencies {
             files: ryo_language::factory::new(QuietKit).files(),
             context: ryo_language::factory::new(QuietKit).context(),
         },
@@ -116,10 +116,10 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

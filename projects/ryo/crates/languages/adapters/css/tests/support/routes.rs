@@ -1,17 +1,15 @@
 //! Frozen build-139 routes verification for `idiomatic-sh-ryo-css`:
 //! holds the walk's catalog relations, completeness, node-table projections, token words,
 //! and language metadata against `tests/frozen/`.
-
-use super::contract::{
-    Cell, QuietKit, all_columns, decode_columns, load_unreachable_kinds, offset_to_point,
-    record_spelled_kinds, verify_spelled_kind_coverage,
-};
+use super::contract;
+use super::contract::{Cell, QuietKit, Want};
 use super::tables_fake::ColumnSink;
 use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, Coverage, Expansions, FactAnswer, FieldRequest,
-    FileColumns, FileId, Integer, LanguageConnection, LanguageNaming, NameText, NoteRequest,
-    Position, Recognition, Relation, SourcePath, Symbol, SymbolTable as _, SymbolTableService,
-    SymbolText, Symbols, VisitRequest, WalkRequest, WordRequest,
+    ByteSlice, Catalog as _, CatalogService, Coverage, Element, Expansions, FactAnswer,
+    FieldRequest, FileColumns, FileId, FileSummary, Integer, LanguageConnection, LanguageNaming,
+    NameText, NoteRequest, NumberedFile, Position, Recognition, Relation, SourcePath, Symbol,
+    SymbolTable as _, SymbolTableService, SymbolText, Symbols, UnknownName, VisitRequest,
+    WalkRequest, WordRequest,
 };
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -74,22 +72,22 @@ fn digest(rows: Vec<String>, causes: &[&str]) -> (usize, String) {
 
 /// Renders one decoded `Cell` row using build-139's `Want` Debug format.
 fn render_row(row: &[Cell]) -> String {
-    let wants: Vec<super::contract::Want<'_>> = row.iter().map(Cell::as_want).collect();
+    let wants: Vec<Want<'_>> = row.iter().map(Cell::as_want).collect();
     format!("{wants:?}")
 }
 
 /// Returns the `(start, end, kind)` key of `position` in `tree`.
 fn node_key(tree: &FileColumns, pos: u32) -> (u32, u32, u16) {
     let idx = usize::try_from(pos).unwrap_or(usize::MAX);
-    if idx >= usize::from(ryo_language::FileSummary::from(tree).elements) {
+    if idx >= usize::from(FileSummary::from(tree).elements) {
         return (u32::MAX, u32::MAX, u16::MAX);
     }
     let at = Position::from(pos);
-    let span = ryo_language::Element::from((tree, at)).span;
+    let span = Element::from((tree, at)).span;
     (
         u32::from(span.start),
         u32::from(span.end),
-        u16::from(ryo_language::Element::from((tree, at)).kind),
+        u16::from(Element::from((tree, at)).kind),
     )
 }
 
@@ -269,9 +267,7 @@ fn render_tree_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
         let id = key_hash(node_key(view.tree, u32::from(pos)));
         let kind_text = view
             .kinds
-            .get(usize::from(u16::from(
-                ryo_language::Element::from((view.tree, pos)).kind,
-            )))
+            .get(usize::from(u16::from(Element::from((view.tree, pos)).kind)))
             .map_or("", |name| <&str>::from(*name))
             .to_owned();
         let sym = view.words.get(raw).copied().unwrap_or(Symbol::NO_SYMBOL);
@@ -283,15 +279,15 @@ fn render_tree_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
                 SymbolText::NoBytes | SymbolText::NotUtf8 => String::new(),
             }
         };
-        let span = ryo_language::Element::from((view.tree, pos)).span;
+        let span = Element::from((view.tree, pos)).span;
         rendered.push(render_row(&[
             Cell::Node(id),
             Cell::Name(kind_text),
             Cell::Name(word_text),
             Cell::File(view.sample_rel.to_owned()),
             Cell::Span(
-                offset_to_point(view.bytes, span.start),
-                offset_to_point(view.bytes, span.end),
+                contract::offset_to_point(view.bytes, span.start),
+                contract::offset_to_point(view.bytes, span.end),
             ),
         ]));
     }
@@ -303,7 +299,7 @@ fn render_child_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
     let mut rendered = Vec::with_capacity(limit);
     for raw in 0..limit {
         let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-        let parent = ryo_language::Element::from((view.tree, pos)).parent;
+        let parent = Element::from((view.tree, pos)).parent;
         if parent == pos {
             continue;
         }
@@ -314,12 +310,12 @@ fn render_child_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
         let parent_id = key_hash(node_key(view.tree, u32::from(parent)));
         let child_id = key_hash(node_key(view.tree, u32::from(pos)));
         let ordinal = Integer::from(i64::from(u32::from(
-            ryo_language::Element::from((view.tree, pos)).ordinal,
+            Element::from((view.tree, pos)).ordinal,
         )));
         let field_text = view
             .fields
             .get(usize::from(u16::from(
-                ryo_language::Element::from((view.tree, pos)).field,
+                Element::from((view.tree, pos)).field,
             )))
             .map_or("none", |name| <&str>::from(*name))
             .to_owned();
@@ -336,12 +332,10 @@ fn render_child_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
 
 /// Checks `SyntaxTree`, `SyntaxChild`, `SemanticSyntax`, `SemanticChild`, and `words` digests.
 fn check_adapter_digests(view: &AdapterView<'_>, entries: &[DigestEntry]) {
-    let total = usize::from(ryo_language::FileSummary::from(view.tree).elements);
-    let own = usize::try_from(u32::from(
-        ryo_language::FileSummary::from(view.tree).own_end,
-    ))
-    .unwrap_or(total)
-    .min(total);
+    let total = usize::from(FileSummary::from(view.tree).elements);
+    let own = usize::try_from(u32::from(FileSummary::from(view.tree).own_end))
+        .unwrap_or(total)
+        .min(total);
     for (label, want_count, want_hex) in entries {
         if label == "words" {
             let mut spelled = Vec::new();
@@ -394,9 +388,9 @@ fn check_adapter_digests(view: &AdapterView<'_>, entries: &[DigestEntry]) {
 
 /// Checks one sample's catalog relation digests against `rel_entries`.
 fn check_sample_relations(
-    file: &mut ryo_language::NumberedFile<'_>,
+    file: &mut NumberedFile<'_>,
     walk_req: WalkRequest<'_>,
-    unknowns: &[ryo_language::UnknownName],
+    unknowns: &[UnknownName],
     rel_entries: &[DigestEntry],
 ) -> usize {
     let sample_rel = <&str>::from(walk_req.path);
@@ -414,7 +408,7 @@ fn check_sample_relations(
             continue;
         };
         let kinds = CatalogService.kinds(rel);
-        let demand = all_columns(kinds.len());
+        let demand = contract::all_columns(kinds.len());
         let answer = file.facts.fill(rel, &demand, file.fact_words, &mut sink);
         let (causes, refused): (Vec<&str>, Option<String>) = match &answer {
             FactAnswer::Partial(partial) => (vec![partial.cause.as_ref()], None),
@@ -426,7 +420,7 @@ fn check_sample_relations(
             "frozen route relation {sample_rel} {rel_name} unexpectedly refused: {refused:?}"
         );
         let lookup = &*file.fact_words;
-        let decoded = decode_columns(&sink, kinds, lookup, bytes, sample_rel, unknowns);
+        let decoded = contract::decode_columns(&sink, kinds, lookup, bytes, sample_rel, unknowns);
         let rendered = canonicalize_rows(file.tree, decoded);
         let (got_count, got_hex) = digest_with_refusal(rendered, &causes, refused.as_deref());
         assert_eq!(
@@ -507,7 +501,7 @@ fn check_frozen_samples(
                 counts.completeness += 1;
                 counts.digests +=
                     check_sample_relations(&mut file, walk_req, unknowns, rel_entries);
-                record_spelled_kinds(
+                contract::record_spelled_kinds(
                     file.tree,
                     file.words,
                     &vocabulary.kinds.0,
@@ -539,8 +533,8 @@ fn check_frozen_samples(
         counts.adapter, 75,
         "expected all 75 frozen adapter digests to be verified"
     );
-    let unreachable = load_unreachable_kinds(fixtures_root)?;
-    verify_spelled_kind_coverage(linked, &seen_spelled, &unreachable)?;
+    let unreachable = contract::load_unreachable_kinds(fixtures_root)?;
+    contract::verify_spelled_kind_coverage(linked, &seen_spelled, &unreachable)?;
     Ok(())
 }
 
@@ -661,7 +655,7 @@ fn check_frozen_metadata(linked: &LanguageConnection, frozen_root: &Path) -> Res
 
 /// Runs all frozen route checks for CSS.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
-    let linked = super::contract::provider(QuietKit)
+    let linked = contract::provider(QuietKit)
         .map_err(|err| format!("ryo_css::factory::new failed: {err}"))?;
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
     let frozen_root = Path::new(manifest_dir).join("tests/frozen");

@@ -1,6 +1,5 @@
 //! The types of the `signature_lookup` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-
-use ryo_language::Position;
+use ryo_language::{Integer, ParameterKind, Position, Symbol};
 
 /// The parts of a function, each the element that holds it. The trees are those of `go/ast` nested by the bytes they span, so the
 /// name, the receiver and the lists of a declaration are all under its `FuncType`, which starts at `func`.
@@ -52,15 +51,15 @@ pub(crate) struct SignatureRefinement(pub &'static str);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SignatureParam {
     /// How it takes its argument.
-    pub kind: ryo_language::ParameterKind,
+    pub kind: ParameterKind,
     /// The same in Go's own words, the `refinement` of its row.
     pub word: SignatureRefinement,
     /// The element whose span is the parameter's: its name, or its type when it has none.
     pub named: Position,
     /// The name, or the unknown value of a parameter with none.
-    pub name: ryo_language::Symbol,
+    pub name: Symbol,
     /// Its place in its list, from zero.
-    pub ordinal: ryo_language::Integer,
+    pub ordinal: Integer,
     /// The function or function literal whose parameter it is.
     pub callable: Position,
 }

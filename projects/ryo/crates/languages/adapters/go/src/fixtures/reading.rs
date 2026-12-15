@@ -1,39 +1,40 @@
 //! Exercise the production walk and catalog dispatch for a Go relation.
-
-use crate::domain::file_view::types::WalkedTree;
-use crate::domain::syntax::types::{Kind, kind_bits};
+use super::decode::Cell;
+use crate::domain::file_view::interface::FileViewServicePort as _;
+use crate::domain::file_view::types::{GoFillScratch, WalkWords, WalkedTree};
+use crate::domain::grammar::interface::GrammarServicePort;
+use crate::domain::pieces::interface::{PieceOrderingServicePort, PiecesServicePort};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
+use crate::domain::tree_shapes::interface::TreeShapesServicePort;
+use crate::domain::{declarations, expressions, statements, tree_shapes};
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::contracts::walk_with;
+use crate::fixtures::contracts;
 use crate::inbound::use_cases::walk::fixtures::{FillSummary, Reader};
 use ryo_language::walk::interface::{SyntaxOutboundPort, WalkProviderServicePort};
-use ryo_language::{ByteSlice, FileColumns, FileId, Position};
-use ryo_language::{CatalogMembership, RelationsItem};
+use ryo_language::{
+    ByteSlice, CatalogMembership, Cells, CellsService, Dictionaries, Dictionary, FileColumns,
+    FileId, FileTrees, FrozenDictionary, Instruments, LosslessTreesService, Position,
+    RelationsItem, Symbol, TextBytes, TreeRead, Trees, WalkScratch,
+};
 
 /// Build the production reader with separately measured worker and storage.
 pub(crate) fn new<I>(
     worker: I,
     storage: I,
-) -> Reader<
-    impl WalkProviderServicePort<Instruments = I>,
-    impl ryo_language::Dictionaries,
-    impl ryo_language::FileTrees,
->
+) -> Reader<impl WalkProviderServicePort<Instruments = I>, impl Dictionaries, impl FileTrees>
 where
     I: Instruments,
 {
     Reader::new(
         ryo_language::testing::dictionaries::factory::new(storage.clone()),
-        walk_with(worker),
+        contracts::walk_with(worker),
         ryo_language::testing::trees::factory::new(storage),
     )
 }
 
 /// Decode a completed answer in the same traversal order as the typed reference.
-pub(crate) fn reading<R>(
-    summary: &FillSummary,
-    path: &str,
-    source: &str,
-) -> Vec<Vec<super::decode::Cell>>
+pub(crate) fn reading<R>(summary: &FillSummary, path: &str, source: &str) -> Vec<Vec<Cell>>
 where
     R: RelationsItem,
     CatalogMembership: From<[R; 0]>,
@@ -51,8 +52,8 @@ where
 
 /// Bind the parser and the same projections as the provider worker.
 pub(crate) fn parser_with(
-    source: impl ryo_language::Trees + Send + Sync + 'static,
-) -> impl SyntaxOutboundPort<QuietKit, Scratch: ryo_language::WalkScratch> {
+    source: impl Trees + Send + Sync + 'static,
+) -> impl SyntaxOutboundPort<QuietKit, Scratch: WalkScratch> {
     let grammar = crate::domain::grammar::factory::new(QuietKit);
     let (shapes, order) = tree_shapes(
         QuietKit,
@@ -65,11 +66,8 @@ pub(crate) fn parser_with(
 }
 
 /// The file tree the adapter reads `bytes` into.
-pub(crate) fn tree_of(bytes: &[u8]) -> impl ryo_language::TreeRead {
-    crate::outbound::syntax::fixtures::contract::tree_of(
-        &parser_with(ryo_language::LosslessTreesService),
-        bytes,
-    )
+pub(crate) fn tree_of(bytes: &[u8]) -> impl TreeRead {
+    crate::outbound::syntax::fixtures::contract::tree_of(&parser_with(LosslessTreesService), bytes)
 }
 
 /// Attach the original bytes and a stable file identity.
@@ -82,7 +80,7 @@ pub(crate) fn walked<'a>(table: &'a FileColumns, source: &'a [u8]) -> WalkedTree
 }
 /// Locate an occurrence without relying on the offsets of whitespace and punctuation.
 pub(crate) fn position(tree: &WalkedTree<'_>, kind: Kind, ordinal: usize) -> Position {
-    let Some(&pos) = tree.table[kind_bits(kind)].get(ordinal) else {
+    let Some(&pos) = tree.table[syntax_types::kind_bits(kind)].get(ordinal) else {
         panic!("missing {kind:?} in fixture")
     };
     pos
@@ -90,41 +88,29 @@ pub(crate) fn position(tree: &WalkedTree<'_>, kind: Kind, ordinal: usize) -> Pos
 
 /// Use the real dictionary and scratch space for a row projection.
 pub(crate) fn words<'a>(
-    dictionary: &'a mut ryo_language::Dictionary,
-    scratch: &'a mut crate::domain::file_view::types::GoFillScratch,
-) -> crate::domain::file_view::types::WalkWords<'a> {
-    use crate::domain::file_view::interface::FileViewServicePort as _;
-
-    crate::domain::file_view::factory::new(
-        QuietKit,
-        ryo_language::CellsService,
-        ryo_language::Cells::node_id,
-    )
-    .words(dictionary, scratch)
+    dictionary: &'a mut Dictionary,
+    scratch: &'a mut GoFillScratch,
+) -> WalkWords<'a> {
+    crate::domain::file_view::factory::new(QuietKit, CellsService, Cells::node_id)
+        .words(dictionary, scratch)
 }
 
 /// Seed the projection dictionary so expected symbols are independent of lookup order.
-pub(crate) fn seeded<const N: usize>(
-    names: [&str; N],
-) -> (ryo_language::Dictionary, [ryo_language::Symbol; N]) {
-    let mut dictionary = ryo_language::Dictionaries::layer(
+pub(crate) fn seeded<const N: usize>(names: [&str; N]) -> (Dictionary, [Symbol; N]) {
+    let mut dictionary = Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
-        &ryo_language::FrozenDictionary::default(),
+        &FrozenDictionary::default(),
     );
     let symbols = names.map(|name| {
-        ryo_language::Symbol::from(u32::from(ryo_language::Dictionaries::intern(
+        Symbol::from(u32::from(Dictionaries::intern(
             &ryo_language::testing::dictionaries::factory::new(QuietKit),
             &mut dictionary,
-            ryo_language::TextBytes::from(name.as_bytes()),
+            TextBytes::from(name.as_bytes()),
         )))
     });
     (dictionary, symbols)
 }
 
-use crate::domain::grammar::interface::GrammarServicePort;
-use crate::domain::pieces::interface::{PieceOrderingServicePort, PiecesServicePort};
-use crate::domain::tree_shapes::interface::TreeShapesServicePort;
-use ryo_language::Instruments;
 /// Share the worker's grammar and piece writer across all syntax projections.
 pub(crate) fn tree_shapes<I, G, P>(
     instruments: I,
@@ -139,7 +125,6 @@ where
     G: GrammarServicePort + Clone + Send + Sync,
     P: PiecesServicePort + Clone + Send + Sync,
 {
-    use crate::domain::{declarations, expressions, statements, tree_shapes};
     let pieces = writer(instruments.clone(), grammar.clone());
     let declarations =
         declarations::factory::new(instruments.clone(), grammar.clone(), pieces.clone());

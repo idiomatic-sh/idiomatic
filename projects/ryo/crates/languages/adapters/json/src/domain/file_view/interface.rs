@@ -1,13 +1,14 @@
 //! Contract for inspecting a walked JSON file's syntax tree, source text, and decoded strings.
-
 use super::types::{DecodedString, Decodings, ElementText, JsonFile, JsonScratch, JsonSyntax};
 use crate::domain::syntax::types::Kind;
-use ryo_language::{ByteSpan, Dictionary, NodeId, Offset, Position, Symbol};
+use ryo_language::{
+    ByteSpan, Dictionary, FileColumns, Instruments, NodeId, Offset, Position, Symbol, WalkRequest,
+};
 
 /// Operations over a walked JSON file view.
 pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
     /// Instrumentation selected when constructing this view.
-    type Instruments: ryo_language::Instruments;
+    type Instruments: Instruments;
 
     /// Borrows the worker and its scratch for one file.
     type Reader<'worker, 'f>: FileViewReadServicePort<'f, Self::Instruments>
@@ -53,11 +54,7 @@ pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
 }
 
 /// Opens one file with the worker and reusable buffers bound at construction.
-pub(crate) trait FileViewReadServicePort<'f, I: ryo_language::Instruments> {
+pub(crate) trait FileViewReadServicePort<'f, I: Instruments> {
     /// Bind the completed syntax tree to the file's reusable side tables.
-    fn open(
-        self,
-        table: &'f ryo_language::FileColumns,
-        request: &ryo_language::WalkRequest<'f>,
-    ) -> JsonFile<'f>;
+    fn open(self, table: &'f FileColumns, request: &WalkRequest<'f>) -> JsonFile<'f>;
 }

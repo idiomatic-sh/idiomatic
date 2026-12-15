@@ -1,20 +1,23 @@
 //! Behavioral tests for the `walk` use case: recognition, coverage, vocabulary, error propagation,
 //! demand handling (`Columns` and `Exists`), `go.mod` walking, and unsupported named relations.
-
-use super::fixtures::{FillSummary, Reader, UnsupportedNamedVisitor, all_columns};
-use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
+use super::fixtures;
+use super::fixtures::{FillSummary, Reader, UnsupportedNamedVisitor};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Matched, Word};
 use crate::domain::nodes::types::Node;
-use crate::domain::roles::{interface::RolesServicePort as _, types::AstField};
-use crate::domain::syntax::types::{Kind, kind_bits, kinds};
+use crate::domain::roles::interface::RolesServicePort as _;
+use crate::domain::roles::types::AstField;
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::contracts::{selected_walk, walk};
-
+use crate::fixtures::contracts;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
-    FileRelation, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition, Relation,
-    SourcePath, TextCarriage, WalkError, WalkRequest,
+    FileRelation, FileTrees, FillExtent, Fillers, Flag, Function, KindBits, LanguageNaming,
+    NameRef, NoteRequest, Recognition, Relation, SourcePath, Symbols, TextCarriage, TreeRead,
+    VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
 /// Scenarios exercised against `WalkUseCase` and `Fillers`.
@@ -117,12 +120,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("walk_declines_non_go_path_with_unsupported"),
         word: Word::Refuses,
         input: || Given::WalkDeclinesOtherPath,
-        expect: Expect::Refusal(|err| selects(Matched(matches!(err, WalkError::Unsupported)))),
+        expect: Expect::Refusal(|err| {
+            cases::selects(Matched(matches!(err, WalkError::Unsupported)))
+        }),
     },
 ];
 
 /// Runs `spells` for a concrete `Fillers` implementation.
-fn spells_for<W>(walk: &W, kind: ryo_language::KindBits) -> TextCarriage
+fn spells_for<W>(walk: &W, kind: KindBits) -> TextCarriage
 where
     W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
 {
@@ -160,9 +165,8 @@ where
         fields: FieldRequest::Wanted,
     };
     let mut scratch = W::Scratch::default();
-    let mut file_tree =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let tree = ryo_language::TreeRead::writer(&mut file_tree, W::KIND_COUNT);
+    let mut file_tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let tree = TreeRead::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
         unknown,
@@ -201,9 +205,9 @@ fn probe_linked_naming(
     path: &'static str,
     naming: LanguageNaming,
 ) -> Result<&'static str, WalkError> {
-    let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
+    let linked = contracts::linked().map_err(|_err| WalkError::Library)?;
     let mut reader = linked.walk().open();
-    let mut symbols = ryo_language::Symbols::default();
+    let mut symbols = Symbols::default();
     let roles = crate::domain::roles::factory::new(
         QuietKit,
         crate::domain::siblings::factory::new(QuietKit),
@@ -214,7 +218,7 @@ fn probe_linked_naming(
     ] {
         let mut visited = false;
         reader.visit(
-            ryo_language::VisitRequest {
+            VisitRequest {
                 request: WalkRequest {
                     path: SourcePath::from(path),
                     file: FileId::from(0_u32),
@@ -223,7 +227,7 @@ fn probe_linked_naming(
                 },
                 naming,
                 notes: NoteRequest::Unwanted,
-                words: ryo_language::WordRequest::Unwanted,
+                words: WordRequest::Unwanted,
             },
             &mut symbols,
             &mut |file, _| {
@@ -250,7 +254,7 @@ where
     W: WalkProviderServicePort,
 {
     let path = SourcePath::from("selected.probe");
-    let selected = selected_walk();
+    let selected = contracts::selected_walk();
     if instance.recognizes(path) != Recognition::Declines
         || selected.recognizes(path) != Recognition::Reads
     {
@@ -272,20 +276,25 @@ where
 
 /// Executes one `walk` behavioral scenario.
 fn subject(given: Given) -> Result<&'static str, WalkError> {
-    let instance = walk();
+    let instance = contracts::walk();
     let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
     match given {
         Given::SelectedRecognition => visit_selected(&instance),
         Given::KindCount => {
-            if kind_count_of(&instance) == kinds().count() && kinds().count() > 0 {
+            if kind_count_of(&instance) == syntax_types::kinds().count()
+                && syntax_types::kinds().count() > 0
+            {
                 Ok("matches")
             } else {
                 Ok("mismatch")
             }
         }
         Given::Spells => {
-            let ident = spells_for(&instance, kind_bits(Kind::Token(Token::Ident)));
-            let file_node = spells_for(&instance, kind_bits(Kind::Node(Node::File)));
+            let ident = spells_for(
+                &instance,
+                syntax_types::kind_bits(Kind::Token(Token::Ident)),
+            );
+            let file_node = spells_for(&instance, syntax_types::kind_bits(Kind::Node(Node::File)));
             let label = match (ident, file_node) {
                 (TextCarriage::Carries, TextCarriage::Omitted) => "carries,omitted",
                 _ => "unexpected",
@@ -333,7 +342,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                 if matches!(given, Given::DemandExists) {
                     Demand::Exists
                 } else {
-                    all_columns(Count::from(4_usize))
+                    fixtures::all_columns(Count::from(4_usize))
                 },
             )?;
             Ok(classify_fill(&summary, 4, 1))
@@ -350,14 +359,14 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                     b"module example.com/app\nrequire example.com/a v1.0.0\n".as_slice(),
                 ),
                 Relation::Mapping,
-                all_columns(Count::from(5_usize)),
+                fixtures::all_columns(Count::from(5_usize)),
             )?;
             Ok(classify_fill(&summary, 5, 1))
         }
         Given::UnsupportedNamed => probe_unsupported_named(
             &instance,
             FileRelation {
-                name: ryo_language::NameRef::literal("not-a-go-relation"),
+                name: NameRef::literal("not-a-go-relation"),
                 columns: &[],
             },
         ),
@@ -370,15 +379,15 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
 fn succeeds() {
     let summary = Reader::new(
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        walk(),
+        contracts::walk(),
         ryo_language::testing::trees::factory::new(QuietKit),
     )
-    .reading::<ryo_language::Function>("item.go", "package p\nfunc f() {}\n");
+    .reading::<Function>("item.go", "package p\nfunc f() {}\n");
     assert_eq!(usize::from(summary.rows), 1);
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
-    run(CASES, Word::Refuses, subject);
+    cases::run(CASES, Word::Refuses, subject);
 }

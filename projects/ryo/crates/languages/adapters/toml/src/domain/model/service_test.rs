@@ -1,12 +1,11 @@
 //! Unit cases for `ModelService`.
-
 use super::interface::ModelServicePort;
-
 use super::types::{ElementFact, EntryFact, MappingFact, Readability, TomlModel};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::key_slots::types::{Child, ChildKey, KeyId, KeyProbe, NamedKey};
-use ryo_language::ValueKind;
-use ryo_language::{Integer, MappingKind, Position};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{Integer, MappingKind, Position, ValueKind};
 use std::collections::HashMap;
 
 /// Case input type.
@@ -77,11 +76,8 @@ fn subject((): Input) -> Value {
         ]
     };
     let before = capacities(&model);
-    super::factory::new(
-        crate::fixtures::contract::QuietKit,
-        crate::domain::key_slots::factory::new(crate::fixtures::contract::QuietKit),
-    )
-    .clear(&mut model);
+    super::factory::new(QuietKit, crate::domain::key_slots::factory::new(QuietKit))
+        .clear(&mut model);
     model.mappings.is_empty()
         && model.entries.is_empty()
         && model.elements.is_empty()
@@ -108,8 +104,8 @@ fn check(service: &impl ModelServicePort) {
 #[test]
 fn succeeds() {
     check(&super::factory::new(
-        crate::fixtures::contract::QuietKit,
-        crate::domain::key_slots::factory::new(crate::fixtures::contract::QuietKit),
+        QuietKit,
+        crate::domain::key_slots::factory::new(QuietKit),
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

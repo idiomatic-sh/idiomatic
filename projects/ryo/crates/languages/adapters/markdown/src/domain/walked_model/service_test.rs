@@ -1,18 +1,18 @@
 //! The `walked_model` service's cases: section nesting, scopes, and definitions over walked files.
-
 use super::interface::WalkedModelServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::types::{MarkdownFile, MarkdownScratch, MarkdownSyntax, Modelled};
-use crate::domain::labels::types::Defined;
-use crate::domain::model::{
-    interface::ModelServicePort as _,
-    types::{Holding, Scoped, Section, Sections, Up},
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::file_view::types::{
+    JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax, Modelled, RowText,
 };
+use crate::domain::labels::types::Defined;
+use crate::domain::model::interface::ModelServicePort as _;
+use crate::domain::model::types::{Holding, Scoped, Section, Sections, Up};
 use crate::domain::syntax::types::Level;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::contracts::build_view;
-use crate::fixtures::contracts::parse;
+use crate::fixtures::contracts;
 use ryo_language::{ByteSlice, FileId, Offset, Position, SourcePath};
+use ryo_replay::PointProbe;
 use std::borrow::Cow;
 
 /// Markdown input text.
@@ -40,18 +40,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Walks `text` and summarizes its root scope and settled sections.
 fn subject(text: Input) -> Value {
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::walked_model::service::FileViews.settle"
     ));
     let service = super::factory::new(
         point.worker(),
-        build_view(
+        contracts::build_view(
             point.worker(),
             ryo_language::testing::dictionaries::factory::new(point.worker()),
         ),
     );
-    let (tree, decodings) = parse(point.storage(), text.as_bytes());
+    let (tree, decodings) = contracts::parse(point.storage(), text.as_bytes());
     let syntax = MarkdownSyntax {
         table: tree.as_ref(),
         text: ByteSlice::from(text.as_bytes()),
@@ -65,8 +65,8 @@ fn subject(text: Input) -> Value {
         modelled: Modelled::Waiting,
         line_starts: &mut Vec::new(),
         sections: &mut sections,
-        text: &mut crate::domain::file_view::types::RowText::default(),
-        target_joined: &mut crate::domain::file_view::types::JoinedTarget::default(),
+        text: &mut RowText::default(),
+        target_joined: &mut JoinedTarget::default(),
         target_parts: &mut Vec::new(),
     };
     assert_eq!(file.modelled, Modelled::Waiting);
@@ -116,18 +116,18 @@ fn succeeds() {
     );
     check(&super::factory::new(
         QuietKit,
-        build_view(
+        contracts::build_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
         ),
     ));
-    run(CASES, Word::Succeeds, |text| Ok(subject(text)));
+    cases::run(CASES, Word::Succeeds, |text| Ok(subject(text)));
 }
 
 /// Check the heading owns the paragraph while the document owns the heading.
 fn check(service: &impl WalkedModelServicePort<QuietKit>) {
     let source = b"# A\nbody\n";
-    let (tree, decodings) = parse(QuietKit, source);
+    let (tree, decodings) = contracts::parse(QuietKit, source);
     let syntax = MarkdownSyntax {
         table: tree.as_ref(),
         text: ByteSlice::from(source.as_slice()),

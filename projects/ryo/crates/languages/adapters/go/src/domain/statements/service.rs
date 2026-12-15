@@ -1,5 +1,4 @@
 //! Implementation of `StatementsServicePort`: builds `go/ast` statement pieces from a concrete Go tree.
-
 use super::interface::StatementsServicePort;
 use crate::domain::grammar::interface::GrammarServicePort;
 use crate::domain::grammar::types::{Concrete, GrammarForm, Index, Naming, Role};
@@ -7,7 +6,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::pieces::interface::PiecesServicePort;
 use crate::domain::pieces::types::AstPieces;
 use crate::domain::tokens::types::Token;
-use ryo_language::Instruments;
+use ryo_language::{Instruments, PointName};
 
 /// Projects statements within the caller's syntax discovery pass.
 #[derive(Debug)]
@@ -45,13 +44,11 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> StatementsServ
     }
 
     fn type_switch(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(StatementsService.type_switch)
-            )));
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(StatementsService.type_switch)
+        )));
         self.clauses(tree, pieces, Node::TypeSwitchStmt, at);
         let Some(value) = self.grammar.field(tree, at, Role::Value) else {
             self.instruments.leave(mark, &[]);

@@ -1,13 +1,13 @@
 //! The `syntax` port's fake runs the port's contract.
 
-use super::super::contract::check;
 use super::SyntaxFake;
+use crate::fixtures::contract::QuietKit;
 
 #[test]
 fn succeeds() {
     let view = crate::fixtures::contracts::view(
-        crate::fixtures::contract::QuietKit,
-        ryo_language::testing::dictionaries::factory::new(crate::fixtures::contract::QuietKit),
+        QuietKit,
+        ryo_language::testing::dictionaries::factory::new(QuietKit),
     );
-    check(&SyntaxFake::new(view));
+    crate::outbound::syntax::fixtures::contract::check(&SyntaxFake::new(view));
 }

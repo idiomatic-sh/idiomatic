@@ -1,7 +1,7 @@
 //! Check the assembly operation with the production service.
-
-use super::super::{GoText, GrammarAssemblyServicePort, Raw, tree};
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use super::super::{GoText, GrammarAssemblyServicePort, Raw};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 
 type Input = GoText<'static>;
@@ -17,19 +17,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 #[test]
 fn succeeds() {
     check(&super::super::super::factory::new(QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 fn subject(input: Input) -> Value {
     let service = super::super::super::factory::new(QuietKit);
     service
-        .assemble(input, &mut tree().nodes, std::iter::empty())
+        .assemble(input, &mut super::super::tree().nodes, std::iter::empty())
         .nodes
         .len()
 }
 
 fn check(service: &impl GrammarAssemblyServicePort) {
-    let input = tree();
+    let input = super::super::tree();
     let records = input.nodes.iter().copied().map(|node| Raw {
         first: None,
         last: None,

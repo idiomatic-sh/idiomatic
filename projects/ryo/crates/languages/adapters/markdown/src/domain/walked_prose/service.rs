@@ -2,7 +2,6 @@
 //! and writes the requested rows in document order. A run is a paragraph, the title of a heading, a cell of a table, or the text an item of a list holds itself.
 //! Its markup is joined away, its code, math and raw HTML are masked by a space, a break is a space, and the white space between
 //! words is one space.
-
 use super::interface::WalkedProseServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{MarkdownSyntax, RowText, SectionedFile};
@@ -10,11 +9,14 @@ use crate::domain::inline_prose::interface::InlineProseServicePort;
 use crate::domain::labels::interface::LabelsServicePort;
 use crate::domain::labels::types::{Defined, HtmlSpan, HtmlText};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, kind_bits, kind_name};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::domain::walked_model::interface::WalkedModelServicePort;
-use ryo_language::Position;
-use ryo_language::{DeclarationKind, DefinesRow, Flag, NameText, ProseRow, StringLiteralRow};
+use ryo_language::{
+    DeclarationKind, DefinesRow, Dictionary, Flag, Instruments, NameText, PointName, Position,
+    ProseRow, Rows, StringLiteralRow,
+};
 
 /// Prose operations for the current worker.
 #[derive(Clone, Debug)]
@@ -32,7 +34,7 @@ pub(super) struct WalkedProseService<I, V, M, A, L> {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
     M: WalkedModelServicePort<I>,
     A: InlineProseServicePort<I>,
@@ -52,7 +54,7 @@ impl<
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<Instruments = I>,
     M: WalkedModelServicePort<I>,
     A: InlineProseServicePort<I>,
@@ -62,16 +64,14 @@ impl<
     fn defines_rows(
         &self,
         document: SectionedFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<DefinesRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<DefinesRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(WalkedProseService.defines_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(WalkedProseService.defines_rows)
+        )));
         let SectionedFile {
             sections,
             syntax,
@@ -79,8 +79,10 @@ impl<
             ..
         } = document;
         for held in [Node::Heading, Node::FootnoteDefinition, Node::Definition] {
-            for &id in &syntax.table[kind_bits(Kind::Node(held))] {
-                let refinement = self.view.word(words, kind_name(Kind::Node(held)));
+            for &id in &syntax.table[syntax_types::kind_bits(Kind::Node(held))] {
+                let refinement = self
+                    .view
+                    .word(words, syntax_types::kind_name(Kind::Node(held)));
                 match self.model.defined(&syntax, id) {
                     Defined::Section => {
                         self.inline.section_text(&syntax, id, text);
@@ -112,9 +114,9 @@ impl<
             }
         }
         let html = Kind::Node(Node::Html);
-        let ids = &syntax.table[kind_bits(html)];
+        let ids = &syntax.table[syntax_types::kind_bits(html)];
         if !ids.is_empty() {
-            let refinement = self.view.word(words, kind_name(html));
+            let refinement = self.view.word(words, syntax_types::kind_name(html));
             let spans = ids.iter().map(|&id| HtmlSpan {
                 id,
                 html: HtmlText(<&str>::from(self.view.written(&syntax, id))),
@@ -138,16 +140,14 @@ impl<
     fn prose_rows(
         &self,
         document: SectionedFile<'_>,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<ProseRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<ProseRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(WalkedProseService.prose_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(WalkedProseService.prose_rows)
+        )));
         let SectionedFile {
             sections,
             syntax,
@@ -171,18 +171,16 @@ impl<
         &self,
         syntax: MarkdownSyntax<'_>,
         text: &mut RowText,
-        words: &mut ryo_language::Dictionary,
-        rows: &mut impl ryo_language::Rows<StringLiteralRow>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<StringLiteralRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(WalkedProseService.string_literal_rows)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(WalkedProseService.string_literal_rows)
+        )));
         for held in [Node::InlineCode, Node::Code] {
-            for &id in &syntax.table[kind_bits(Kind::Node(held))] {
+            for &id in &syntax.table[syntax_types::kind_bits(Kind::Node(held))] {
                 self.code_text(&syntax, id, text);
                 rows.write(StringLiteralRow {
                     occurrence: self.view.node_cell(&syntax, id),

@@ -1,8 +1,7 @@
 //! The `syntax_error` relation of the language: every diagnostic of the parser, kept beside the recovered tree; of a `go.mod`,
 //! what the language says of it as `golang.org/x/mod/modfile` would.
-
-use ryo_language::FillItem;
-use ryo_language::SyntaxError;
+use crate::domain::file_view::types::GoFile;
+use ryo_language::{DiagnosticRows, FillItem, Instruments, SyntaxError};
 
 /// The reader the `walk` use case hands the `syntax_error` relation to, which reads its rows from a file's tree.
 pub(super) struct SyntaxErrorItem<I, D> {
@@ -21,11 +20,9 @@ impl<I, D> SyntaxErrorItem<I, D> {
     }
 }
 
-impl<I: ryo_language::Instruments, D: ryo_language::DiagnosticRows> FillItem
-    for SyntaxErrorItem<I, D>
-{
+impl<I: Instruments, D: DiagnosticRows> FillItem for SyntaxErrorItem<I, D> {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
+    type File<'a> = GoFile<'a>;
     type Relation = SyntaxError;
     ryo_language::fills! {
         method SyntaxErrorItem, self, kit = &self.instruments;

@@ -1,12 +1,11 @@
 //! The walk's cases: the library's tree of a file, written out by hand, and the adapter's tree held to it, as it is and with a piece
 //! moved out of the node it belongs in.
-
-use super::walked;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::types::{kind_name, kind_of};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::syntax::types as syntax_types;
 use crate::fixtures::contract::{Leafness, Walked};
-use crate::outbound::syntax::adapters::pulldown_cmark::fixtures::projection::walked_table;
-use ryo_language::{ElementForm, Position};
+use crate::outbound::syntax::adapters::pulldown_cmark::fixtures::projection;
+use ryo_language::{Element, ElementForm, Position, TreeRead};
 use std::borrow::Cow;
 
 /// What is read of a file.
@@ -72,10 +71,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// The piece at `at` of the adapter's table, with everything under it.
-fn table_piece(elements: &impl ryo_language::TreeRead, at: Position) -> Walked {
-    let span = ryo_language::Element::from((elements.as_ref(), at)).span;
+fn table_piece(elements: &impl TreeRead, at: Position) -> Walked {
+    let span = Element::from((elements.as_ref(), at)).span;
     Walked {
-        kind: ryo_language::Element::from((elements.as_ref(), at)).kind,
+        kind: Element::from((elements.as_ref(), at)).kind,
         leaf: if elements.form_of(at) == ElementForm::Token {
             Leafness::Token
         } else {
@@ -83,7 +82,7 @@ fn table_piece(elements: &impl ryo_language::TreeRead, at: Position) -> Walked {
         },
         start: span.start,
         end: span.end,
-        children: ryo_language::Element::from((elements.as_ref(), at))
+        children: Element::from((elements.as_ref(), at))
             .children
             .iter()
             .copied()
@@ -94,7 +93,7 @@ fn table_piece(elements: &impl ryo_language::TreeRead, at: Position) -> Walked {
 
 /// The adapter's tree of `text`.
 fn adapter_tree(text: &str) -> Walked {
-    let elements = walked_table(text);
+    let elements = projection::walked_table(text);
     table_piece(&elements, Position::from(0_u32))
 }
 
@@ -121,7 +120,7 @@ fn hoist(node: &mut Walked) -> bool {
 
 /// The tree written out: each piece as its kind and bytes, the pieces under a node in brackets.
 fn shown(piece: &Walked) -> String {
-    let name = <&str>::from(kind_name(kind_of(piece.kind)));
+    let name = <&str>::from(syntax_types::kind_name(syntax_types::kind_of(piece.kind)));
     let mut text = format!(
         "{name} {}..{}",
         u32::from(piece.start),
@@ -138,7 +137,7 @@ fn shown(piece: &Walked) -> String {
 
 /// Runs one walk-shape comparison case.
 fn subject((text, reading): Input) -> Result<Value, Failure> {
-    let library = walked(text);
+    let library = super::walked(text);
     let ours = match reading {
         Reading::Walk => return Ok(Cow::Owned(shown(&library))),
         Reading::Adapter => adapter_tree(text),
@@ -159,5 +158,5 @@ fn subject((text, reading): Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }

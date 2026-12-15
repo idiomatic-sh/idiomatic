@@ -1,9 +1,9 @@
 //! The `syntax_error` relation of the language: every diagnostic of the reading, kept beside the tree. `CommonMark` reads every text
 //! as a document, so the one error is bytes that are not UTF-8 text.
-
 use crate::domain::file_view::types::MarkdownFile;
-use ryo_language::SyntaxError;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{
+    DiagnosticRows, Dictionary, FillItem, Instruments, RelationsItem, Rows, SyntaxError,
+};
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct SyntaxErrorItem<I, D> {
@@ -23,7 +23,7 @@ impl<I, D> SyntaxErrorItem<I, D> {
     }
 }
 
-impl<I, D: ryo_language::DiagnosticRows> FillItem for SyntaxErrorItem<I, D>
+impl<I, D: DiagnosticRows> FillItem for SyntaxErrorItem<I, D>
 where
     I: Instruments,
 {

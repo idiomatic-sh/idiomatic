@@ -1,10 +1,8 @@
 //! The types of the `tree_sitter_go` adapter: plain data, public fields and derives, with no constructor and no inherent impl.
-
 use crate::domain::grammar::types::{ByteIndex, Index, Raw};
 use crate::domain::pieces::types::AstPieces;
 use crate::domain::tree_shapes::types::ShapeVisit;
-
-use ryo_language::Offset;
+use ryo_language::{ByteSlice, Offset};
 use tree_sitter::Parser;
 
 /// A spelling the language has no token for: the text the library names an anonymous node by.
@@ -73,7 +71,7 @@ pub(super) struct WriteCursor<'b> {
     /// How many bytes of the file the library read.
     pub readable: ByteIndex,
     /// The file's bytes.
-    pub bytes: ryo_language::ByteSlice<'b>,
+    pub bytes: ByteSlice<'b>,
 }
 
 /// Per-worker reusable parser and bounded-capacity scratch buffers for `SyntaxTreeSitterGoAdapter`.

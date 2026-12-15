@@ -1,20 +1,20 @@
 //! The `walked_prose` service's cases: prose run normalization, heading titles, and decoded code.
-
 use super::interface::WalkedProseServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::{
     MarkdownFile, MarkdownScratch, MarkdownSyntax, Modelled, RowText,
 };
 use crate::domain::inline_prose::interface::InlineProseServicePort as _;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, kind_bits};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use crate::domain::walked_model::interface::WalkedModelServicePort as _;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::contracts::build_view;
-use crate::fixtures::contracts::parse;
+use crate::fixtures::contracts;
 use ryo_language::{
-    ByteSlice, ByteSpan, FileId, Missing, NodeId, Offset, Position, ReportText, Rows, SourcePath,
-    Symbol, TextId,
+    ByteSlice, ByteSpan, Dictionaries, FileId, FrozenDictionary, Missing, NodeId, Offset, Position,
+    ReportText, Rows, SourcePath, Symbol, TextId,
 };
 use std::borrow::Cow;
 
@@ -60,7 +60,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `WalkedProseService` scenario.
 fn subject(scenario: Input) -> Result<Value, Failure> {
-    let view = build_view(
+    let view = contracts::build_view(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
     );
@@ -72,7 +72,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
     match scenario {
         Scenario::ParagraphRun => {
             let source = b"Hello *world* `code` here\n";
-            let (tree, decodings) = parse(QuietKit, source);
+            let (tree, decodings) = contracts::parse(QuietKit, source);
             let syntax = MarkdownSyntax {
                 table: tree.as_ref(),
                 text: ByteSlice::from(&source[..]),
@@ -80,14 +80,14 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                 path: SourcePath::from("a.md"),
                 decodings: &decodings,
             };
-            let para = *tree.as_ref()[kind_bits(Kind::Node(Node::Paragraph))]
+            let para = *tree.as_ref()[syntax_types::kind_bits(Kind::Node(Node::Paragraph))]
                 .first()
                 .ok_or(())?;
             inline.run_text(&syntax, para, &mut out);
         }
         Scenario::HeadingTitle => {
             let source = b"# Using `ryo_markdown`\n";
-            let (tree, decodings) = parse(QuietKit, source);
+            let (tree, decodings) = contracts::parse(QuietKit, source);
             let syntax = MarkdownSyntax {
                 table: tree.as_ref(),
                 text: ByteSlice::from(&source[..]),
@@ -95,14 +95,14 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                 path: SourcePath::from("a.md"),
                 decodings: &decodings,
             };
-            let heading = *tree.as_ref()[kind_bits(Kind::Node(Node::Heading))]
+            let heading = *tree.as_ref()[syntax_types::kind_bits(Kind::Node(Node::Heading))]
                 .first()
                 .ok_or(())?;
             inline.section_text(&syntax, heading, &mut out);
         }
         Scenario::FencedCode => {
             let source = b"```rust\nlet x = 1;\n```\n";
-            let (tree, decodings) = parse(QuietKit, source);
+            let (tree, decodings) = contracts::parse(QuietKit, source);
             let syntax = MarkdownSyntax {
                 table: tree.as_ref(),
                 text: ByteSlice::from(&source[..]),
@@ -110,7 +110,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                 path: SourcePath::from("a.md"),
                 decodings: &decodings,
             };
-            let code = *tree.as_ref()[kind_bits(Kind::Node(Node::Code))]
+            let code = *tree.as_ref()[syntax_types::kind_bits(Kind::Node(Node::Code))]
                 .first()
                 .ok_or(())?;
             prose.code_text(&syntax, code, &mut out);
@@ -160,7 +160,7 @@ fn succeeds() {
         ),
         8
     );
-    let view = build_view(
+    let view = contracts::build_view(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
     );
@@ -168,7 +168,7 @@ fn succeeds() {
     let model = crate::domain::walked_model::factory::new(QuietKit, view.clone());
     let labels = crate::domain::labels::factory::new(QuietKit);
     check(&super::factory::new(QuietKit, view, model, inline, labels));
-    run(CASES, Word::Succeeds, subject);
+    cases::run(CASES, Word::Succeeds, subject);
 }
 
 /// Record every emitted row in order.
@@ -192,7 +192,7 @@ impl<R> Rows<R> for Captured<R> {
 /// The same title supplies a definition, masked prose and a decoded literal.
 fn check(service: &impl WalkedProseServicePort<QuietKit>) {
     let source = b"# A `x`\nbody\n";
-    let (tree, decodings) = parse(QuietKit, source);
+    let (tree, decodings) = contracts::parse(QuietKit, source);
     let file = FileId::from(0_u32);
     let syntax = MarkdownSyntax {
         table: tree.as_ref(),
@@ -202,9 +202,9 @@ fn check(service: &impl WalkedProseServicePort<QuietKit>) {
         decodings: &decodings,
     };
     let mut scratch = MarkdownScratch::default();
-    let mut words = ryo_language::Dictionaries::layer(
+    let mut words = Dictionaries::layer(
         &ryo_language::testing::dictionaries::factory::new(QuietKit),
-        &ryo_language::FrozenDictionary::default(),
+        &FrozenDictionary::default(),
     );
     let id = NodeId::from(2_u64);
     let owner = NodeId::from(0_u64);
@@ -224,7 +224,7 @@ fn check(service: &impl WalkedProseServicePort<QuietKit>) {
     }]);
     let model = crate::domain::walked_model::factory::new(
         QuietKit,
-        build_view(
+        contracts::build_view(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
         ),

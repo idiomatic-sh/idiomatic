@@ -1,7 +1,6 @@
 //! The `project` use case: implements `ryo_language::project::interface::ProjectUseCase`. It says
 //! which files are the manifests it reads (`go.mod`, `go.work`), asks the manifest reading port what
 //! each declares, and answers every manifest relation of ryo's catalog for Go.
-
 use crate::domain::fact_notes::types::Note;
 use crate::domain::links::interface::ResolveLinks as _;
 use crate::domain::links::types::{LinkResolver, Linked};
@@ -22,12 +21,15 @@ use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::types::GoManifests;
+
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    AbsenceCause, AnalyzedSource, FilePackage, FilePath, ManifestDiagnostic, ManifestName,
-    ManifestReader, ModuleIdentity, NoPerFileProject, PackageDependency, PrimaryFileRole,
-    ProjectError, ProjectNamespaceMembership, ProjectRequest, Refused, Resolved, SourceDependency,
-    SourcePath, Support, ToolMessage, WorkspaceMember, absent, reads_manifests,
+    AbsenceCause, AnalyzedSource, EntryObservation, FilePackage, FilePath, FilesServicePort,
+    Instruments, ManifestDiagnostic, ManifestName, ManifestPlan, ManifestReader, ModuleIdentity,
+    NoPerFileProject, ObservedEntries, PackageDependency, PerFileHandle, PointName,
+    PrimaryFileRole, ProjectContextServicePort, ProjectDependencies, ProjectEntrySource,
+    ProjectError, ProjectNamespaceMembership, ProjectRequest, Refused, RegisteredManifest,
+    Resolved, SourceDependency, SourcePath, Support, ToolMessage, WorkspaceMember,
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
@@ -51,19 +53,19 @@ pub(super) struct ProjectUseCaseImpl<D, M, N, I, F, C> {
     context: C,
 }
 
-impl<D, M, N, I: ryo_language::Instruments, F, C> ProjectUseCaseImpl<D, M, N, I, F, C>
+impl<D, M, N, I: Instruments, F, C> ProjectUseCaseImpl<D, M, N, I, F, C>
 where
     D: ManifestsServicePort + Send + Sync,
     M: ManifestReadingOutboundPort,
     N: NotesOutboundPort,
-    F: ryo_language::FilesServicePort + Send + Sync,
-    C: ryo_language::ProjectContextServicePort + Send + Sync,
+    F: FilesServicePort + Send + Sync,
+    C: ProjectContextServicePort + Send + Sync,
 {
     /// Builds `ProjectUseCaseImpl` over the injected ports.
     #[must_use = "returns the constructed Go ProjectUseCaseImpl"]
     pub(super) fn new(
         instruments: I,
-        dependencies: ryo_language::ProjectDependencies<F, C>,
+        dependencies: ProjectDependencies<F, C>,
         manifests: D,
         links: LinkResolver<I>,
         assembler: ModuleAssembler<I>,
@@ -125,20 +127,19 @@ where
     }
 }
 
-impl<D, M, N, I: ryo_language::Instruments, F, C> ProjectUseCase
-    for ProjectUseCaseImpl<D, M, N, I, F, C>
+impl<D, M, N, I: Instruments, F, C> ProjectUseCase for ProjectUseCaseImpl<D, M, N, I, F, C>
 where
     D: ManifestsServicePort + Send + Sync,
     M: ManifestReadingOutboundPort,
     N: NotesOutboundPort,
-    F: ryo_language::FilesServicePort + Send + Sync,
-    C: ryo_language::ProjectContextServicePort + Send + Sync,
+    F: FilesServicePort + Send + Sync,
+    C: ProjectContextServicePort + Send + Sync,
 {
     type Derived = Linked;
     type PerFile = NoPerFileProject;
 
-    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
-        ryo_language::PerFileHandle::Unsupported
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        PerFileHandle::Unsupported
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -147,7 +148,7 @@ where
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
         self.instruments.measure(
-            ryo_language::PointName::from(concat!(
+            PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 // Preserve the published clock ID across implementation renames.
@@ -160,14 +161,11 @@ where
         )
     }
 
-    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
-        ryo_language::ProjectEntrySource::Absent
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        ProjectEntrySource::Absent
     }
 
-    fn receipt<'a>(
-        &'a self,
-        observed: &'a ryo_language::ObservedEntries,
-    ) -> &'a [ryo_language::EntryObservation] {
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
         self.context.receipt(observed)
     }
 
@@ -203,76 +201,76 @@ where
         &self,
     ) -> Support<ManifestReader<PackageDependency, Linked, Worker>>
     where
-        Worker: ryo_language::Instruments,
+        Worker: Instruments,
     {
-        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::PackageDependency, _>()
+        ryo_language::reads_manifests::<<GoManifests as ManifestPlan<Self>>::PackageDependency, _>()
     }
 
     fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, Linked, Worker>>
     where
-        Worker: ryo_language::Instruments,
+        Worker: Instruments,
     {
-        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember, _>()
+        ryo_language::reads_manifests::<<GoManifests as ManifestPlan<Self>>::WorkspaceMember, _>()
     }
 
     fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, Linked, Worker>>
     where
-        Worker: ryo_language::Instruments,
+        Worker: Instruments,
     {
-        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::SourceDependency, _>()
+        ryo_language::reads_manifests::<<GoManifests as ManifestPlan<Self>>::SourceDependency, _>()
     }
 
     fn manifest_diagnostic<Worker>(
         &self,
     ) -> Support<ManifestReader<ManifestDiagnostic, Linked, Worker>>
     where
-        Worker: ryo_language::Instruments,
+        Worker: Instruments,
     {
-        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::ManifestDiagnostic, _>(
+        ryo_language::reads_manifests::<<GoManifests as ManifestPlan<Self>>::ManifestDiagnostic, _>(
         )
     }
 
     fn module_identity<Worker>(&self) -> Support<ManifestReader<ModuleIdentity, Linked, Worker>>
     where
-        Worker: ryo_language::Instruments,
+        Worker: Instruments,
     {
-        absent(AbsenceCause::NotYetRead)
+        ryo_language::absent(AbsenceCause::NotYetRead)
     }
 
     fn project_namespace_membership<Worker>(
         &self,
     ) -> Support<ManifestReader<ProjectNamespaceMembership, Linked, Worker>>
     where
-        Worker: ryo_language::Instruments,
+        Worker: Instruments,
     {
-        absent(AbsenceCause::NotYetRead)
+        ryo_language::absent(AbsenceCause::NotYetRead)
     }
 
     fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Linked, Worker>>
     where
-        Worker: ryo_language::Instruments,
+        Worker: Instruments,
     {
-        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::FilePackage, _>()
+        ryo_language::reads_manifests::<<GoManifests as ManifestPlan<Self>>::FilePackage, _>()
     }
 
     fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, Linked, Worker>>
     where
-        Worker: ryo_language::Instruments,
+        Worker: Instruments,
     {
-        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::AnalyzedSource, _>()
+        ryo_language::reads_manifests::<<GoManifests as ManifestPlan<Self>>::AnalyzedSource, _>()
     }
 }
 
-impl<P> ryo_language::ManifestPlan<P> for GoManifests
+impl<P> ManifestPlan<P> for GoManifests
 where
     P: ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject>,
 {
     type AnalyzedSource = AnalyzedSourceItem;
     type FilePackage = FilePackageItem;
     type ManifestDiagnostic = ManifestDiagnosticItem;
-    type ModuleIdentity = ryo_language::RegisteredManifest;
+    type ModuleIdentity = RegisteredManifest;
     type PackageDependency = PackageDependencyItem;
-    type ProjectNamespaceMembership = ryo_language::RegisteredManifest;
+    type ProjectNamespaceMembership = RegisteredManifest;
     type SourceDependency = SourceDependencyItem;
     type WorkspaceMember = WorkspaceMemberItem;
 }

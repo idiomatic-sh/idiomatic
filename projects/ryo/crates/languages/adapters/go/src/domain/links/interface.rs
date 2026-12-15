@@ -1,28 +1,25 @@
 //! Contract for the `links` domain concept.
-
 use super::types::{
     GoFileIndex, ImportOutcome, Layout, Linked, Owner, PackageImportLink, UnlinkedFile,
 };
 use crate::domain::fact_notes::types::{ImportPath, Note};
 use crate::domain::modules::types::{Cause, Directory, GoModules, Manifest};
-use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
+use ryo_language::{
+    ByteSpan, FileId, FilePath, Instruments, ManifestInput, NameText, Symbol, Symbols,
+};
 
 /// Operations for resolving cross-file Go package import links.
 pub(crate) trait Links {
     /// Intern a spelling in the linked project's symbol table.
-    fn named_symbol(
-        &self,
-        symbols: &mut ryo_language::Symbols,
-        text: ryo_language::NameText<'_>,
-    ) -> ryo_language::Symbol;
+    fn named_symbol(&self, symbols: &mut Symbols, text: NameText<'_>) -> Symbol;
 
     /// Resolver constructed at provider link time.
-    type Resolver<I: ryo_language::Instruments>: ResolveLinks;
+    type Resolver<I: Instruments>: ResolveLinks;
 
     /// Bind the kit once for all project requests.
     fn resolver<I>(&self, instruments: I) -> Self::Resolver<I>
     where
-        I: ryo_language::Instruments;
+        I: Instruments;
 
     /// Converts a `GoFileIndex` to a `FileId`.
     fn file_id(&self, place: GoFileIndex) -> FileId;

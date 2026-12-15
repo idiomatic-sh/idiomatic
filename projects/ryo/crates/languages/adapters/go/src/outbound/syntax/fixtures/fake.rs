@@ -1,5 +1,4 @@
 //! A fixture parser for a package clause and unreadable input.
-
 use crate::domain::extras::types::Extra;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
@@ -7,7 +6,7 @@ use crate::domain::syntax::interface::Output as _;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{Instruments, Offset, WalkError, WalkRequest};
+use ryo_language::{Instruments, Offset, TreeRead, WalkError, WalkRequest};
 
 /// Parse a fixture independently of tree-sitter.
 pub(crate) struct SyntaxFake;
@@ -21,7 +20,7 @@ impl SyntaxFake {
 
 impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
     type Scratch = ();
-    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxFakeReader<'a, Tree>;
+    type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree>;
 }
 
 /// The fixture parser writes directly to the borrowed destination.
@@ -38,7 +37,7 @@ impl<'a, Tree> From<(&'a SyntaxFake, &'a mut Tree, &'a mut ())> for SyntaxFakeRe
     }
 }
 
-impl<Tree: ryo_language::TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
+impl<Tree: TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let source: &[u8] = request.source.into();
         let at = |index: usize| Offset::from(u32::try_from(index).expect("small fixture"));

@@ -1,10 +1,10 @@
 //! Construct the walked target reader behind its contract.
+use super::interface::WalkedTargetsServicePort;
+use super::service::WalkedTargetsService;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::nodes::interface::NodesServicePort;
 use crate::domain::tokens::interface::TokensServicePort;
-use ryo_language::Instruments;
-use ryo_language::Symbol;
-
-use crate::domain::file_view::interface::FileViewServicePort;
+use ryo_language::{Instruments, Symbol, Targets, UnknownReason};
 
 /// Bind file access, link classification and symbol encoding for this worker.
 pub(crate) fn new<I, V, T, S>(
@@ -14,19 +14,12 @@ pub(crate) fn new<I, V, T, S>(
     view: V,
     targets: T,
     unknown_symbol: S,
-) -> impl super::interface::WalkedTargetsServicePort<I> + Clone
+) -> impl WalkedTargetsServicePort<I> + Clone
 where
     I: Instruments,
     V: FileViewServicePort<Instruments = I> + Clone,
-    T: ryo_language::Targets + Clone + Send + Sync + 'static,
-    S: Fn(ryo_language::UnknownReason) -> Symbol + Clone + Send + Sync + 'static,
+    T: Targets + Clone + Send + Sync + 'static,
+    S: Fn(UnknownReason) -> Symbol + Clone + Send + Sync + 'static,
 {
-    super::service::WalkedTargetsService::new(
-        instruments,
-        nodes,
-        tokens,
-        view,
-        targets,
-        unknown_symbol,
-    )
+    WalkedTargetsService::new(instruments, nodes, tokens, view, targets, unknown_symbol)
 }

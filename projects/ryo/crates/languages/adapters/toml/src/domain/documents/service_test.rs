@@ -1,11 +1,19 @@
 //! Unit cases for `DocumentsService`.
-
 use super::interface::DocumentsServicePort;
-use super::types::Keyness;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::types::Kind;
+use super::types::{Header, Keyness};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::file_view::types::{Decodings, TomlSyntax};
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
+use ryo_language::{
+    ByteSlice, CellsService, Count, FileId, FileTrees, Instruments, Offset, Position, TreeRead,
+    TreeWrite as _,
+};
+use ryo_replay::PointProbe;
 
 /// The key token under test.
 type Input = Kind;
@@ -43,7 +51,7 @@ fn subject(kind: Input) -> Value {
         crate::domain::file_view::factory::new(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ryo_language::CellsService,
+            CellsService,
         ),
     );
     service.keyness(kind)
@@ -57,14 +65,13 @@ fn succeeds() {
             crate::domain::file_view::factory::new(
                 QuietKit,
                 ryo_language::testing::dictionaries::factory::new(QuietKit),
-                ryo_language::CellsService,
+                CellsService,
             ),
         ),
         QuietKit,
     );
-    let point = ryo_replay::PointProbe::new(
-        "ryo_toml::domain::documents::service::DocumentReader.visit_document",
-    );
+    let point =
+        PointProbe::new("ryo_toml::domain::documents::service::DocumentReader.visit_document");
     point
         .verify_once(|| {
             check(
@@ -73,46 +80,45 @@ fn succeeds() {
                     crate::domain::file_view::factory::new(
                         point.worker(),
                         ryo_language::testing::dictionaries::factory::new(point.worker()),
-                        ryo_language::CellsService,
+                        CellsService,
                     ),
                 ),
                 point.storage(),
             );
         })
         .expect("one visit");
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Header refusal suppresses its own entries until the next accepted header.
 fn check<I>(service: &impl DocumentsServicePort<I>, storage: I)
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
-    use super::types::Header;
-    use crate::domain::file_view::types::{Decodings, TomlSyntax};
-    use crate::domain::nodes::types::Node;
-    use crate::domain::syntax::{
-        service::field_bits,
-        types::{Field, kind_bits},
-    };
-    use ryo_language::{ByteSlice, Count, FileId, Offset, Position, TreeWrite as _};
-    let mut file =
-        ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(storage));
-    let writer = ryo_language::TreeRead::writer(&mut file, Count::from(32_usize));
+    let mut file = FileTrees::empty(&ryo_language::testing::trees::factory::new(storage));
+    let writer = TreeRead::writer(&mut file, Count::from(32_usize));
     let zero = Offset::from(0_u32);
-    let empty = field_bits(Field::None);
-    writer.enter_node(kind_bits(Kind::Node(Node::Toml)), empty, zero);
-    writer.enter_node(kind_bits(Kind::Node(Node::Keyval)), empty, zero);
+    let empty = syntax::field_bits(Field::None);
+    writer.enter_node(syntax_types::kind_bits(Kind::Node(Node::Toml)), empty, zero);
+    writer.enter_node(
+        syntax_types::kind_bits(Kind::Node(Node::Keyval)),
+        empty,
+        zero,
+    );
     writer.leave_node(zero);
     for header in [Node::StdTable, Node::ArrayTable] {
-        writer.enter_node(kind_bits(Kind::Node(header)), empty, zero);
-        writer.enter_node(kind_bits(Kind::Node(Node::Keyval)), empty, zero);
+        writer.enter_node(syntax_types::kind_bits(Kind::Node(header)), empty, zero);
+        writer.enter_node(
+            syntax_types::kind_bits(Kind::Node(Node::Keyval)),
+            empty,
+            zero,
+        );
         writer.leave_node(zero);
         writer.leave_node(zero);
     }
     writer.leave_node(zero);
     let syntax = TomlSyntax {
-        table: ryo_language::TreeRead::finished(writer).as_ref(),
+        table: TreeRead::finished(writer).as_ref(),
         decodings: &Decodings::default(),
         file: FileId::from(0_u32),
         text: ByteSlice::from(&b""[..]),

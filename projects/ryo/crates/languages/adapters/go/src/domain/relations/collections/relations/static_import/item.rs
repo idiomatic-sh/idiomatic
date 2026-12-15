@@ -1,12 +1,10 @@
 //! The `static_import` relation of the language: every import, by the path it imports. Its binding is the name it gives the package;
 //! an import without one binds the name the package declares, which the file does not say, and `import . "p"` binds every exported
 //! name of `p`: each has the unknown value of that.
-
 use crate::domain::file_view::interface::FileViewServicePort;
-
+use crate::domain::file_view::types::GoFile;
 use crate::domain::go_names::interface::GoNamesServicePort;
-use ryo_language::FillItem;
-use ryo_language::StaticImport;
+use ryo_language::{FillItem, Instruments, StaticImport};
 
 /// The reader the `parse` contract hands the `static_import` relation to, which reads its rows from a file's tree.
 pub(super) struct StaticImportItem<I, V, R> {
@@ -29,13 +27,13 @@ impl<I, V, R> StaticImportItem<I, V, R> {
 }
 
 impl<
-    I: ryo_language::Instruments,
+    I: Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
     R: GoNamesServicePort + Send + Sync + 'static,
 > FillItem for StaticImportItem<I, V, R>
 {
     type Instruments = I;
-    type File<'a> = crate::domain::file_view::types::GoFile<'a>;
+    type File<'a> = GoFile<'a>;
     type Relation = StaticImport;
     ryo_language::fills! {
         method StaticImportItem, self, kit = &self.instruments;

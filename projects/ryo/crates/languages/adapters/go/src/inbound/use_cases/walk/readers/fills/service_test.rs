@@ -1,11 +1,18 @@
 //! Check the fills contract and its dispatch through the linked worker.
-
 use super::interface::FillsServicePort;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::definitions::types::DeclarationReaders;
 use crate::domain::relations::collections::relations::fixtures::contract;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{AbsenceCause, Comment, Coverage, Relation};
+use crate::inbound::use_cases::walk::fixtures::Reader;
+use crate::types::GoStringReaders;
+use ryo_language::{
+    AbsenceCause, Assigns, Cells, CellsService, Comment, Coverage, DiagnosticRowsService,
+    Directive, Function, Instruments, Parameter, Reference, Relation, Resolves, Scope,
+    TermsService,
+};
+use ryo_replay::PointProbe;
 
 type Input = Relation;
 type Value = Coverage;
@@ -34,7 +41,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn check<I>(service: &impl FillsServicePort<I>)
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     /// Check the entire provider catalog against the dispatch implementation.
     macro_rules! supported {
@@ -45,7 +52,7 @@ where
         };
     }
     each_reader!(supported);
-    run(CASES, Word::Succeeds, |input| Ok(service.coverage(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(service.coverage(input)));
     assert_eq!(service.coverage(Relation::FilePackage), Coverage::Elsewhere);
 }
 
@@ -65,29 +72,25 @@ fn succeeds() {
     let readers = crate::factory::build_readers(
         (QuietKit, QuietKit),
         ryo_language::testing::dictionaries::factory::new(QuietKit),
-        crate::types::GoStringReaders {
+        GoStringReaders {
             tokens: &crate::domain::string_token::factory::new(QuietKit),
             literals: crate::domain::literals::factory::new(QuietKit),
         },
-        ryo_language::TermsService,
-        crate::domain::file_view::factory::new(
-            QuietKit,
-            ryo_language::CellsService,
-            ryo_language::Cells::node_id,
-        ),
+        TermsService,
+        crate::domain::file_view::factory::new(QuietKit, CellsService, Cells::node_id),
         traversal,
-        ryo_language::DiagnosticRowsService::new(
+        DiagnosticRowsService::new(
             QuietKit,
             ryo_language::testing::dictionaries::factory::new(QuietKit),
         ),
     );
     check(&super::factory::new(QuietKit, readers));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 #[test]
 fn measured_dispatch() {
-    let point = ryo_replay::PointProbe::new(concat!(
+    let point = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::inbound::use_cases::walk::readers::fills::service::comment"
     ));
@@ -116,17 +119,15 @@ fn supplied_readers_own_their_clocks() {
 }
 
 fn measured_rows(input: &str) -> [usize; 7] {
-    use crate::inbound::use_cases::walk::fixtures::Reader;
-    use ryo_language::{Assigns, Directive, Function, Parameter, Reference, Resolves, Scope};
-    let scopes = ryo_replay::PointProbe::new(concat!(
+    let scopes = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::scopes::service::ScopeWriter.scope_rows"
     ));
-    let signatures = ryo_replay::PointProbe::new(concat!(
+    let signatures = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::signatures::service::SignatureWriter.function_rows"
     ));
-    let specs = ryo_replay::PointProbe::new(concat!(
+    let specs = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::specs::service::ResolutionWriter.resolves_rows"
     ));
@@ -154,7 +155,7 @@ fn measured_rows(input: &str) -> [usize; 7] {
     let resolves = specs
         .verify_once(|| resolution_reader.reading::<Resolves>("input.go", input))
         .expect("selected resolution writer");
-    let parameters = ryo_replay::PointProbe::new(concat!(
+    let parameters = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::signatures::service::SignatureWriter.parameter_rows"
     ));
@@ -162,7 +163,7 @@ fn measured_rows(input: &str) -> [usize; 7] {
     let parameter = parameters
         .verify_once(|| production.reading::<Parameter>("input.go", input))
         .expect("production parameter writer");
-    let assignments = ryo_replay::PointProbe::new(concat!(
+    let assignments = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::assignments::service::StatementWriter.statement_rows"
     ));
@@ -170,7 +171,7 @@ fn measured_rows(input: &str) -> [usize; 7] {
     let assigns = assignments
         .verify_once(|| assignment_reader.reading::<Assigns>("input.go", input))
         .expect("selected assignment reader");
-    let constraints = ryo_replay::PointProbe::new(concat!(
+    let constraints = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::constraints::service::DirectiveWriter.directive_rows"
     ));
@@ -178,7 +179,7 @@ fn measured_rows(input: &str) -> [usize; 7] {
     let directive = constraints
         .verify_once(|| directive_reader.reading::<Directive>("input.go", input))
         .expect("selected build constraint reader");
-    let slots = ryo_replay::PointProbe::new(concat!(
+    let slots = PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::slots::service::SlotsService.reference_rows"
     ));

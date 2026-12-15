@@ -1,28 +1,32 @@
 //! Independent component selections for the provider's existing typed conformance fixtures.
-use super::{conformance::FixtureReader, contract::Cell, relations::catalog_fixtures};
-use ryo_language::Relation;
-use ryo_replay::{ComponentKit, ReplayError, Suite, rows::RowProvider};
-use std::{collections::BTreeSet, path::Path};
+use super::conformance::FixtureReader;
+use super::contract::Cell;
+use super::relations;
+use crate::support::contract::FixtureLanguage;
+use ryo_language::{PrimaryFileRole, Relation, SourcePath};
+use ryo_replay::rows::{CapturedPath, PathQuery, RowProvider};
+use ryo_replay::{ComponentKit, Counterexample, OperationId, ReplayError, Suite};
+use std::collections::BTreeSet;
+use std::path::Path;
 
 /// Compose the real provider and use its conformance row decoder for one requested relation.
 pub(crate) struct Provider;
 impl RowProvider for Provider {
     type Selection = Relation;
-    type Port = crate::support::contract::FixtureLanguage;
+    type Port = FixtureLanguage;
     type Cell = Cell;
     fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
-        crate::support::contract::FixtureLanguage::linked(kit)
-            .map_err(|error| ReplayError::new(error.to_string()))
+        FixtureLanguage::linked(kit).map_err(|error| ReplayError::new(error.to_string()))
     }
     fn expected(selection: Relation, _file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
-        catalog_fixtures()
+        relations::catalog_fixtures()
             .into_iter()
             .find(|fixture| fixture.relation == selection)
             .map(|fixture| fixture.expected.rows)
             .ok_or_else(|| ReplayError::new("missing relation oracle"))
     }
     fn read(
-        port: &crate::support::contract::FixtureLanguage,
+        port: &FixtureLanguage,
         selection: Relation,
         shown: &str,
         bytes: &[u8],
@@ -37,7 +41,7 @@ impl RowProvider for Provider {
 pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
-    suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
+    suite.run::<CapturedPath<ProjectRole>>(
         Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
     )?;
     ryo_replay::vocabulary_case!(
@@ -98,24 +102,21 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
 
 /// The project reader decides whether an explicit path is source or configuration.
 struct ProjectRole;
-impl ryo_replay::rows::PathQuery for ProjectRole {
+impl PathQuery for ProjectRole {
     type Provider = Provider;
-    const OPERATION: ryo_replay::OperationId = ryo_replay::OperationId::new("project.primary_role");
+    const OPERATION: OperationId = OperationId::new("project.primary_role");
     const POINT: &'static str =
         "ryo_markdown::inbound::use_cases::project::use_case::ProjectContract.primary_role";
     const REFERENCE: &'static str = "primary.txt";
-    fn classify(port: &crate::support::contract::FixtureLanguage, path: &str) -> &'static str {
-        match port
-            .project()
-            .primary_role(ryo_language::SourcePath::from(path))
-        {
-            ryo_language::PrimaryFileRole::Configuration => "configuration",
-            ryo_language::PrimaryFileRole::Source => "source",
+    fn classify(port: &FixtureLanguage, path: &str) -> &'static str {
+        match port.project().primary_role(SourcePath::from(path)) {
+            PrimaryFileRole::Configuration => "configuration",
+            PrimaryFileRole::Source => "source",
         }
     }
 }
 
-impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Cell {
+impl<Owner: ?Sized> Counterexample<Owner> for Cell {
     fn change(&mut self) -> Result<(), ReplayError> {
         if let Self::Node(id) = self {
             *id ^= 1;

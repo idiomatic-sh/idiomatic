@@ -9,16 +9,18 @@
 //! every error of syntax and of meaning (a duplicate key, a table defined twice, an inline table extended, a date that is none), each
 //! where it is, and a document it finds no error in is read as values, which says what is wrong with a number. The library's decoder reads every key and string; what it decodes cleanly is recorded for the readers of the file.
 //! The library's names stop here; what leaves is the language's own `Kind`.
-
 use super::types::TomlPasses;
 use super::walk::service::{Numbered, PublishDiagnostics as _};
 use super::writer::service::ParseEvents as _;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::field_bits;
-use crate::domain::syntax::types::{Field, Kind, kind_bits};
+use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::{service as syntax, types as syntax_types};
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{Count, Offset, WalkError};
+use ryo_language::{
+    Count, Instruments, Offset, PointName, TreeRead, Trees, WalkError, WalkRequest,
+};
 
 /// The `toml_parser` syntax adapter.
 #[derive(Debug)]
@@ -42,14 +44,11 @@ impl<I, S, V> SyntaxTomlParserAdapter<I, S, V> {
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    S: ryo_language::Trees + Send + Sync + 'static,
-    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
-> SyntaxOutboundPort<I> for SyntaxTomlParserAdapter<I, S, V>
+impl<I: Instruments, S: Trees + Send + Sync + 'static, V: FileViewServicePort<Instruments = I>>
+    SyntaxOutboundPort<I> for SyntaxTomlParserAdapter<I, S, V>
 {
     type Scratch = ParserScratch;
-    type Reader<'a, Tree: ryo_language::TreeRead> = SyntaxTomlParserReader<'a, Tree, I, S, V>;
+    type Reader<'a, Tree: TreeRead> = SyntaxTomlParserReader<'a, Tree, I, S, V>;
 }
 
 /// The worker and output writer for this visit.
@@ -85,13 +84,13 @@ impl<'a, Tree, I, S, V>
 }
 
 impl<
-    Tree: ryo_language::TreeRead,
-    I: ryo_language::Instruments,
-    S: ryo_language::Trees + Send + Sync,
-    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    Tree: TreeRead,
+    I: Instruments,
+    S: Trees + Send + Sync,
+    V: FileViewServicePort<Instruments = I>,
 > SyntaxReadServicePort for SyntaxTomlParserReader<'_, Tree, I, S, V>
 {
-    fn read(&mut self, request: &ryo_language::WalkRequest<'_>) -> Result<(), WalkError> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let scratch = &mut *self.scratch;
         scratch.decodings.places.clear();
         scratch.decodings.text.0.clear();
@@ -101,14 +100,14 @@ impl<
             .parser
             .passes
             .instruments
-            .enter(ryo_language::PointName::from(concat!(
+            .enter(PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(SyntaxTomlParserAdapter.read)
             )));
         builder.enter_node(
-            kind_bits(Kind::Node(Node::Toml)),
-            field_bits(Field::None),
+            syntax_types::kind_bits(Kind::Node(Node::Toml)),
+            syntax::field_bits(Field::None),
             Offset::from(0_u32),
         );
         let parsed = self.parser.passes.parse_events(

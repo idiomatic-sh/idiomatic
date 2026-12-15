@@ -2,24 +2,29 @@
 //! element table holds and back, says its name, and moves about a file's syntax tree: a position is an element of the table; its kind
 //! is the language's own.
 
-use super::types::{self, Kind, Leaf, Rootness, SiblingOrder, Spelled, Text, kind_bits};
+use super::types::{self, Kind, Leaf, Rootness, SiblingOrder, Spelled, Text};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSpan, Cells as _, CellsService, NameText, NodeId, Offset, Position};
+use ryo_language::walk::interface::SyntaxServicePort;
+use ryo_language::{
+    ByteSlice, ByteSpan, Cells, CellsService, Element, ElementForm, FieldNames, FileColumns,
+    FileId, FileSummary, FixedNames, Instruments, NameText, NodeId, Offset, Position, TreeLookup,
+    WalkVocabulary,
+};
 
 ryo_language::kinds!(@names pub(crate), types);
 
 /// The kind of the element at `at`.
 #[must_use = "returns the Go syntax kind of the tree element"]
 pub(crate) fn kind(tree: &WalkedTree<'_>, at: Position) -> Kind {
-    types::kind_of(ryo_language::Element::from((tree.table, at)).kind)
+    types::kind_of(Element::from((tree.table, at)).kind)
 }
 
 /// Whether the element at `at` is a token, a leaf, and not a node: the tokens are numbered after the nodes.
 #[must_use = "returns whether the tree element is a token or a node"]
 pub(crate) fn is_token(tree: &WalkedTree<'_>, at: Position) -> Leaf {
     let pos = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
-    if pos >= usize::from(ryo_language::FileSummary::from(tree.table).nodes) {
+    if pos >= usize::from(FileSummary::from(tree.table).nodes) {
         Leaf::Token
     } else {
         Leaf::Node
@@ -29,7 +34,7 @@ pub(crate) fn is_token(tree: &WalkedTree<'_>, at: Position) -> Leaf {
 /// The parent of the element at `at`; the root is its own.
 #[must_use = "returns the parent position of the tree element"]
 pub(crate) fn parent(tree: &WalkedTree<'_>, at: Position) -> Position {
-    ryo_language::Element::from((tree.table, at)).parent
+    Element::from((tree.table, at)).parent
 }
 
 /// Whether `at` is the root of the tree.
@@ -48,10 +53,7 @@ pub(crate) fn children<'f>(
     at: Position,
 ) -> impl Iterator<Item = Position> + use<'f> {
     let table = tree.table;
-    ryo_language::Element::from((table, at))
-        .children
-        .iter()
-        .copied()
+    Element::from((table, at)).children.iter().copied()
 }
 
 /// The nodes under the element at `at`, in order: its children that are no token.
@@ -100,27 +102,27 @@ pub(crate) fn token(tree: &WalkedTree<'_>, at: Position, wanted: Token) -> Optio
 /// The first child of the element at `at` whose kind is `wanted`.
 #[must_use = "returns the first matching child element if present"]
 pub(crate) fn child(tree: &WalkedTree<'_>, at: Position, wanted: Kind) -> Option<Position> {
-    let wanted = kind_bits(wanted);
-    children(tree, at).find(|each| ryo_language::Element::from((tree.table, *each)).kind == wanted)
+    let wanted = types::kind_bits(wanted);
+    children(tree, at).find(|each| Element::from((tree.table, *each)).kind == wanted)
 }
 
 /// The text the element at `at` spans, as it is written in the file.
 #[must_use = "returns the source slice written for the tree element"]
 pub(crate) fn written<'f>(tree: &WalkedTree<'f>, at: Position) -> Text<'f> {
-    let span = ryo_language::Element::from((tree.table, at)).span;
+    let span = Element::from((tree.table, at)).span;
     Text(<&str>::from(tree.source.row_text(span.start, span.end)))
 }
 
 /// The start of the element at `at`.
 #[must_use = "returns the starting byte offset of the tree element"]
 pub(crate) fn start_at(tree: &WalkedTree<'_>, at: Position) -> Offset {
-    ryo_language::Element::from((tree.table, at)).span.start
+    Element::from((tree.table, at)).span.start
 }
 
 /// The end of the element at `at`.
 #[must_use = "returns the ending byte offset of the tree element"]
 pub(crate) fn end_at(tree: &WalkedTree<'_>, at: Position) -> Offset {
-    ryo_language::Element::from((tree.table, at)).span.end
+    Element::from((tree.table, at)).span.end
 }
 
 /// The text of the first token among the children of the element at `of`: the name a node that holds one holds.
@@ -139,7 +141,7 @@ pub(crate) fn node_cell(tree: &WalkedTree<'_>, at: Position) -> NodeId {
 /// Where an element is, as a row's span.
 #[must_use = "returns the byte span of the tree element"]
 pub(crate) fn span_of(tree: &WalkedTree<'_>, at: Position) -> ByteSpan {
-    let span = ryo_language::Element::from((tree.table, at)).span;
+    let span = Element::from((tree.table, at)).span;
     ByteSpan {
         start: span.start,
         end: span.end,
@@ -150,8 +152,8 @@ pub(crate) fn span_of(tree: &WalkedTree<'_>, at: Position) -> ByteSpan {
 /// by their places among the children of their parent.
 #[must_use = "returns whether first precedes second among siblings"]
 pub(crate) fn before(tree: &WalkedTree<'_>, first: Position, second: Position) -> SiblingOrder {
-    if u32::from(ryo_language::Element::from((tree.table, first)).ordinal)
-        < u32::from(ryo_language::Element::from((tree.table, second)).ordinal)
+    if u32::from(Element::from((tree.table, first)).ordinal)
+        < u32::from(Element::from((tree.table, second)).ordinal)
     {
         SiblingOrder::Before
     } else {
@@ -159,8 +161,6 @@ pub(crate) fn before(tree: &WalkedTree<'_>, first: Position, second: Position) -
     }
 }
 
-use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{ByteSlice, FileColumns, FileId, Instruments};
 /// Builds the ordered names under the registering worker's instruments.
 #[derive(Clone)]
 pub(super) struct SyntaxService<I, C, Q, K> {
@@ -174,13 +174,7 @@ pub(super) struct SyntaxService<I, C, Q, K> {
     instruments: I,
 }
 
-impl<
-    K: Fn() -> ryo_language::FieldNames,
-    Q: ryo_language::TreeLookup,
-    I: Instruments,
-    C: ryo_language::Cells,
-> SyntaxService<I, C, Q, K>
-{
+impl<K: Fn() -> FieldNames, Q: TreeLookup, I: Instruments, C: Cells> SyntaxService<I, C, Q, K> {
     /// Bind the registering worker.
     pub(super) const fn new(instruments: I, cells: C, lookup: Q, fields: K) -> Self {
         Self {
@@ -192,12 +186,8 @@ impl<
     }
 }
 
-impl<
-    K: Fn() -> ryo_language::FieldNames,
-    Q: ryo_language::TreeLookup,
-    I: Instruments,
-    C: ryo_language::Cells,
-> SyntaxServicePort for SyntaxService<I, C, Q, K>
+impl<K: Fn() -> FieldNames, Q: TreeLookup, I: Instruments, C: Cells> SyntaxServicePort
+    for SyntaxService<I, C, Q, K>
 {
     fn node(&self, file: FileId, at: Position) -> NodeId {
         self.instruments.measure_leaf(
@@ -219,11 +209,7 @@ impl<
                 stringify!(SyntaxService.kind)
             )
             .into(),
-            || {
-                types::kind_name(types::kind_of(
-                    ryo_language::Element::from((table, at)).kind,
-                ))
-            },
+            || types::kind_name(types::kind_of(Element::from((table, at)).kind)),
         )
     }
 
@@ -241,10 +227,10 @@ impl<
             )
             .into(),
             || {
-                if self.lookup.form_of(table, at) != ryo_language::ElementForm::Token {
+                if self.lookup.form_of(table, at) != ElementForm::Token {
                     return ByteSlice::default();
                 }
-                let span = ryo_language::Element::from((table, at)).span;
+                let span = Element::from((table, at)).span;
                 let (Ok(from), Ok(to)) = (
                     usize::try_from(u32::from(span.start)),
                     usize::try_from(u32::from(span.end)),
@@ -257,11 +243,11 @@ impl<
         )
     }
 
-    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
-        ryo_language::WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary {
             kinds: kind_names(&self.instruments),
             fields: (self.fields)(),
-            fixed: ryo_language::FixedNames(Vec::new()),
+            fixed: FixedNames(Vec::new()),
         }
     }
 }

@@ -1,12 +1,12 @@
 //! Linear growth check over generated TOML lock files of size N and 4N: verifies non-refused fills,
 //! positive per-relation row counts, and linear element and row scaling.
-
-use super::contract::{QuietKit, all_columns};
+use super::contract;
+use super::contract::QuietKit;
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, Coverage, FactAnswer, FieldRequest, FileId,
-    LanguageConnection, LanguageNaming, NoteRequest, Relation, SourcePath, Symbols, VisitRequest,
-    WalkRequest, WordRequest,
+    FileSummary, LanguageConnection, LanguageNaming, NoteRequest, Relation, SourcePath, Symbols,
+    VisitRequest, WalkRequest, WordRequest,
 };
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -71,10 +71,10 @@ fn walk_all_rows(
     reader
         .visit(visit, &mut symbols, &mut |file, _syms| {
             called = true;
-            elements = usize::from(ryo_language::FileSummary::from(file.tree).elements);
+            elements = usize::from(FileSummary::from(file.tree).elements);
             for &rel in &answered {
                 sink.recycle();
-                let demand = all_columns(CatalogService.kinds(rel).len());
+                let demand = contract::all_columns(CatalogService.kinds(rel).len());
                 let answer = file.facts.fill(rel, &demand, file.fact_words, &mut sink);
                 assert!(
                     !matches!(answer, FactAnswer::Refused(_)),
@@ -92,7 +92,7 @@ fn walk_all_rows(
 /// Verifies row and element counts scale linearly between N and 4N generated lock files, with every
 /// non-error catalog relation producing positive rows.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
-    let linked = super::contract::provider(QuietKit)
+    let linked = contract::provider(QuietKit)
         .map_err(|err| format!("ryo_toml::factory::new failed: {err}"))?;
     let small_src = generated_lockfile(32);
     let large_src = generated_lockfile(128);

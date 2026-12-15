@@ -1,13 +1,14 @@
 //! Shared integration-test support for `idiomatic-sh-ryo-markdown`: typed row expectations,
 //! decoding helpers, spelled-kind coverage checks, and quiet measuring kit.
-
 use super::tables_fake::ColumnSink;
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
-    CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Demand, Dictionary,
-    FileColumns, FileId, Flag, Instruments, Integer, KindBits, LanguageConnection,
-    MeasurementCount, Offset, OutcomeName, PointName, Position, Symbol, Terms as _, TermsService,
-    TextCarriage, TextId, UnknownName, Value,
+    ByteSpan, CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Demand,
+    DiagnosticRowsService, Dictionary, Element, FileColumns, FileId, FileSummary, FileTrees,
+    FixedNamesError, Flag, Instruments, Integer, KindBits, LanguageConnection, MeasurementCount,
+    Offset, OrdinaryRegistration, OutcomeName, PointName, Position, ProjectDependencies,
+    ProjectInputsServicePort as _, SourceTextService, Symbol, SymbolTableService, TargetsService,
+    Terms as _, TermsService, TextBytes, TextCarriage, TextId, TextRoles, UnknownName, Value,
+    WalkSelection,
 };
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -350,9 +351,7 @@ fn decode_symbol(symbol: Symbol, lookup: &Dictionary, unknowns: &[UnknownName]) 
             return Cell::Unknown(<&str>::from(unknown.text).to_owned());
         }
     }
-    let raw = <&[u8]>::from(ryo_language::TextBytes::from(
-        &lookup[TextId::from(u32::from(symbol))],
-    ));
+    let raw = <&[u8]>::from(TextBytes::from(&lookup[TextId::from(u32::from(symbol))]));
     Cell::Name(String::from_utf8_lossy(raw).into_owned())
 }
 
@@ -377,7 +376,7 @@ fn decode_word(
             }
         }
         Value::Span(span_val) => {
-            if span_val == ryo_language::ByteSpan::NO_SPAN {
+            if span_val == ByteSpan::NO_SPAN {
                 Cell::Unlocated
             } else {
                 Cell::Span(
@@ -451,10 +450,10 @@ pub(crate) fn record_spelled_kinds(
     seen: &mut BTreeSet<u16>,
 ) {
     let walk = linked.walk();
-    let total = usize::from(ryo_language::FileSummary::from(tree).elements);
+    let total = usize::from(FileSummary::from(tree).elements);
     for raw in 0..total {
         let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-        let bits = ryo_language::Element::from((tree, pos)).kind;
+        let bits = Element::from((tree, pos)).kind;
         if walk.spells(bits) == TextCarriage::Carries {
             let _: bool = seen.insert(u16::from(bits));
         }
@@ -486,29 +485,29 @@ pub(crate) fn verify_spelled_kind_coverage(
 }
 
 /// Build the provider with the same instrumentation for files and dictionaries.
-pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection, ryo_language::FixedNamesError>
+pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection, FixedNamesError>
 where
     I: Instruments,
 {
     let project_kit = kit.clone();
-    let dependencies = move || ryo_language::ProjectDependencies {
+    let dependencies = move || ProjectDependencies {
         files: ryo_language::factory::new(project_kit.clone()).files(),
         context: ryo_language::factory::new(project_kit.clone()).context(),
     };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
     let trees = ryo_language::testing::trees::factory::new(kit.clone());
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+    let lookup = FileTrees::lookup(&trees).clone();
+    let selected = ryo_language::factory::new(WalkSelection {
         instruments: kit.clone(),
         project: dependencies,
-        worker: move |observer: I| ryo_language::TextRoles {
+        worker: move |observer: I| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: CellsService,
-            source: ryo_language::SourceTextService::owned(observer.clone()),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
-            relations: ryo_language::TargetsService,
+            source: SourceTextService::owned(observer.clone()),
+            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
+            relations: TargetsService,
         },
     })
     .registration();
@@ -516,7 +515,7 @@ where
         kit,
         selected,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, trees),
+        &mut OrdinaryRegistration(SymbolTableService, trees),
     )
 }
 

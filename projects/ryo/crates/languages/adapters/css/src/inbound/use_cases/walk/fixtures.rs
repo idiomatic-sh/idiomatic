@@ -1,10 +1,11 @@
 //! Unit test helpers for the `walk` use case.
-
 use crate::fixtures::contract::ColumnSink;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
-    ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource as _, FieldRequest,
-    FileId, FrozenDictionary, Relation, SourcePath, WalkError, WalkRequest,
+    AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, Dictionaries, Dictionary,
+    Element, FactAnswer, FactSource as _, FieldRequest, FileColumns, FileId, FileTrees, Fillers,
+    FrozenDictionary, Instruments, ParsedFile, ParsedVisitServicePort, Position, Relation,
+    SourcePath, TreeRead, WalkError, WalkRequest,
 };
 
 /// Result of running one walk and filling one relation.
@@ -15,7 +16,7 @@ pub(crate) struct FillSummary {
     /// Columns in catalog order, before decoding.
     pub(crate) sink: ColumnSink,
     /// Dictionary containing the symbols written during this fill.
-    pub(crate) lookup: ryo_language::Dictionary,
+    pub(crate) lookup: Dictionary,
     /// Answer returned by `FactSource::fill`.
     pub(crate) answer: FactAnswer,
     /// Number of rows written into the first column.
@@ -45,15 +46,15 @@ struct CaptureFill<'a, W, I> {
     summary: Option<FillSummary>,
 }
 
-impl<I: ryo_language::Instruments, W: ryo_language::Fillers<Instruments = I>>
-    ryo_language::ParsedVisitServicePort<W> for CaptureFill<'_, W, I>
+impl<I: Instruments, W: Fillers<Instruments = I>> ParsedVisitServicePort<W>
+    for CaptureFill<'_, W, I>
 {
-    fn visit<'file>(&mut self, file: ryo_language::ParsedFile<'file, &mut W::File<'file>>)
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
-        let mut words = ryo_language::Dictionaries::layer(
+        let mut words = Dictionaries::layer(
             &ryo_language::testing::dictionaries::factory::new(self.storage.clone()),
             &FrozenDictionary::default(),
         );
@@ -78,9 +79,7 @@ pub(crate) struct FillProbe<'a, W, I> {
     storage: I,
 }
 
-impl<'a, W: WalkProviderServicePort<Instruments = I>, I: ryo_language::Instruments>
-    FillProbe<'a, W, I>
-{
+impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<'a, W, I> {
     /// Select the worker and the storage kit independently.
     pub(crate) fn new(walk: &'a W, storage: I) -> Self {
         Self { walk, storage }
@@ -95,10 +94,10 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: ryo_language::Instrumen
         demand: Demand,
     ) -> Result<FillSummary, WalkError> {
         let walk = self.walk;
-        let mut tree = ryo_language::FileTrees::empty(&ryo_language::testing::trees::factory::new(
+        let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(
             self.storage.clone(),
         ));
-        let builder = ryo_language::TreeRead::writer(&mut tree, W::KIND_COUNT);
+        let builder = TreeRead::writer(&mut tree, W::KIND_COUNT);
         let mut scratch = W::Scratch::default();
         let mut capture = CaptureFill {
             worker: walk,
@@ -116,11 +115,11 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: ryo_language::Instrumen
             },
         )?;
         Ok(capture.summary.unwrap_or(FillSummary {
-            answer: FactAnswer::Refused(ryo_language::AbsenceCause::NotYetRead),
+            answer: FactAnswer::Refused(AbsenceCause::NotYetRead),
             row_count: 0,
             sink: ColumnSink::default(),
             preorder: Vec::new(),
-            lookup: ryo_language::Dictionaries::layer(
+            lookup: Dictionaries::layer(
                 &ryo_language::testing::dictionaries::factory::new(self.storage),
                 &FrozenDictionary::default(),
             ),
@@ -129,11 +128,11 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: ryo_language::Instrumen
 }
 
 /// The typed references number nodes and tokens together in depth-first source order.
-fn fixture_nodes(tree: &ryo_language::FileColumns) -> Vec<u32> {
+fn fixture_nodes(tree: &FileColumns) -> Vec<u32> {
     let mut preorder = vec![u32::MAX; usize::from(ryo_language::FileSummary::from(tree).elements)];
     let mut stack = Vec::new();
     if !preorder.is_empty() {
-        stack.push(ryo_language::Position::from(0_u32));
+        stack.push(Position::from(0_u32));
     }
     let mut next = 0_u32;
     while let Some(position) = stack.pop() {
@@ -145,7 +144,7 @@ fn fixture_nodes(tree: &ryo_language::FileColumns) -> Vec<u32> {
         *slot = next;
         next += 1;
         stack.extend(
-            ryo_language::Element::from((tree, position))
+            Element::from((tree, position))
                 .children
                 .iter()
                 .rev()

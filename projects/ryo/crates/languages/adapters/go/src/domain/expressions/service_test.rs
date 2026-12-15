@@ -1,14 +1,14 @@
 //! The `expressions` service's cases: the nodes `go/ast` makes of a union, an instantiation, a call, a conversion, a unary expression, an interface, a field and a composite literal. Each row runs the service over the nodes of a source's tree and says the nodes it finds, in order.
-
 use super::interface::ExpressionsServicePort;
 use super::types::Conversion;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::grammar::interface::GrammarServicePort as _;
 use crate::domain::grammar::types::{GrammarForm, Index};
 use crate::domain::nodes::types::Node;
 use crate::domain::pieces::types::AstPieces;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::found::{construct, found_by, placed};
+use crate::fixtures::found;
 
 /// A source.
 type Input = &'static str;
@@ -89,7 +89,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// The nodes the service finds over each node of the tree of `source`, as the walk asks them of it: the service of a form and no other.
 fn subject(source: Input) -> Value {
     Box::leak(
-        found_by(source, |tree, pieces| {
+        found::found_by(source, |tree, pieces| {
             let grammar = crate::domain::grammar::factory::new(QuietKit);
             let writer = crate::domain::pieces::factory::new(QuietKit, grammar.clone());
             let expressions = super::factory::new(
@@ -145,35 +145,35 @@ fn succeeds() {
         writer.clone(),
         crate::domain::declarations::factory::new(QuietKit, grammar.clone(), writer.clone()),
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Check every projection against exact Go node kinds, order and byte ranges.
 fn check(service: &impl ExpressionsServicePort) {
-    let (terms_tree, terms_at) = construct(
+    let (terms_tree, terms_at) = found::construct(
         "package p\ntype T interface{ int | string }\n",
         GrammarForm::Union,
     );
     let mut terms_pieces = AstPieces::default();
-    let expected_terms = placed(&[(Node::Field, 28, 40), (Node::BinaryExpr, 28, 40)]);
+    let expected_terms = found::placed(&[(Node::Field, 28, 40), (Node::BinaryExpr, 28, 40)]);
     assert_ne!(terms_pieces, expected_terms);
     service.union(&terms_tree, &mut terms_pieces, terms_at);
     assert_eq!(terms_pieces, expected_terms);
 
     let (generic_tree, generic_at) =
-        construct("package p\nvar a Pair[int]\n", GrammarForm::GenericType);
+        found::construct("package p\nvar a Pair[int]\n", GrammarForm::GenericType);
     let mut generic_pieces = AstPieces::default();
-    let expected_generic = placed(&[(Node::IndexExpr, 16, 25)]);
+    let expected_generic = found::placed(&[(Node::IndexExpr, 16, 25)]);
     assert_ne!(generic_pieces, expected_generic);
     service.generic_type(&generic_tree, &mut generic_pieces, generic_at);
     assert_eq!(generic_pieces, expected_generic);
 
-    let (instantiation_tree, instantiation_at) = construct(
+    let (instantiation_tree, instantiation_at) = found::construct(
         "package p\nvar a = f[int, string]\n",
         GrammarForm::Instantiation,
     );
     let mut instantiation_pieces = AstPieces::default();
-    let expected_instantiation = placed(&[(Node::IndexListExpr, 18, 32)]);
+    let expected_instantiation = found::placed(&[(Node::IndexListExpr, 18, 32)]);
     assert_ne!(instantiation_pieces, expected_instantiation);
     service.instantiation(
         &instantiation_tree,
@@ -182,9 +182,9 @@ fn check(service: &impl ExpressionsServicePort) {
     );
     assert_eq!(instantiation_pieces, expected_instantiation);
 
-    let (callee_tree, callee_at) = construct("package p\nvar a = f(x)\n", GrammarForm::Call);
+    let (callee_tree, callee_at) = found::construct("package p\nvar a = f(x)\n", GrammarForm::Call);
     let mut callee_pieces = AstPieces::default();
-    let expected_callee = placed(&[(Node::CallExpr, 18, 22)]);
+    let expected_callee = found::placed(&[(Node::CallExpr, 18, 22)]);
     assert_ne!(callee_pieces, expected_callee);
     service.call(
         &callee_tree,
@@ -194,53 +194,53 @@ fn check(service: &impl ExpressionsServicePort) {
     );
     assert_eq!(callee_pieces, expected_callee);
 
-    let (unary_tree, unary_at) = construct("package p\nvar a = -x\n", GrammarForm::Unary);
+    let (unary_tree, unary_at) = found::construct("package p\nvar a = -x\n", GrammarForm::Unary);
     let mut unary_pieces = AstPieces::default();
-    let expected_unary = placed(&[(Node::UnaryExpr, 18, 20)]);
+    let expected_unary = found::placed(&[(Node::UnaryExpr, 18, 20)]);
     assert_ne!(unary_pieces, expected_unary);
     service.unary(&unary_tree, &mut unary_pieces, unary_at);
     assert_eq!(unary_pieces, expected_unary);
 
     let (iface_tree, iface_at) =
-        construct("package p\ntype I interface{}\n", GrammarForm::Interface);
+        found::construct("package p\ntype I interface{}\n", GrammarForm::Interface);
     let mut iface_pieces = AstPieces::default();
-    let expected_iface = placed(&[(Node::InterfaceType, 17, 28), (Node::FieldList, 26, 28)]);
+    let expected_iface = found::placed(&[(Node::InterfaceType, 17, 28), (Node::FieldList, 26, 28)]);
     assert_ne!(iface_pieces, expected_iface);
     service.interface(&iface_tree, &mut iface_pieces, iface_at);
     assert_eq!(iface_pieces, expected_iface);
 
-    let (field_tree, field_at) = construct(
+    let (field_tree, field_at) = found::construct(
         "package p\ntype S struct{ x int }\n",
         GrammarForm::FieldDeclaration,
     );
     let mut field_pieces = AstPieces::default();
-    let expected_field = placed(&[(Node::Field, 25, 30)]);
+    let expected_field = found::placed(&[(Node::Field, 25, 30)]);
     assert_ne!(field_pieces, expected_field);
     service.field_declaration(&field_tree, &mut field_pieces, field_at);
     assert_eq!(field_pieces, expected_field);
 
     let (variadic_tree, variadic_at) =
-        construct("package p\nfunc f(v ...int) {}\n", GrammarForm::Variadic);
+        found::construct("package p\nfunc f(v ...int) {}\n", GrammarForm::Variadic);
     let mut variadic_pieces = AstPieces::default();
-    let expected_variadic = placed(&[(Node::Field, 17, 25), (Node::Ellipsis, 19, 25)]);
+    let expected_variadic = found::placed(&[(Node::Field, 17, 25), (Node::Ellipsis, 19, 25)]);
     assert_ne!(variadic_pieces, expected_variadic);
     service.variadic_parameter(&variadic_tree, &mut variadic_pieces, variadic_at);
     assert_eq!(variadic_pieces, expected_variadic);
 
-    let (array_tree, array_at) = construct(
+    let (array_tree, array_at) = found::construct(
         "package p\nvar a = [...]int{1}\n",
         GrammarForm::ImplicitArray,
     );
     let mut array_pieces = AstPieces::default();
-    let expected_array = placed(&[(Node::ArrayType, 18, 26), (Node::Ellipsis, 19, 22)]);
+    let expected_array = found::placed(&[(Node::ArrayType, 18, 26), (Node::Ellipsis, 19, 22)]);
     assert_ne!(array_pieces, expected_array);
     service.implicit_array(&array_tree, &mut array_pieces, array_at);
     assert_eq!(array_pieces, expected_array);
 
     let (elements_tree, elements_at) =
-        construct("package p\nvar a = [][]int{{1}}\n", GrammarForm::Elements);
+        found::construct("package p\nvar a = [][]int{{1}}\n", GrammarForm::Elements);
     let mut elements_pieces = AstPieces::default();
-    let expected_elements = placed(&[(Node::CompositeLit, 26, 29)]);
+    let expected_elements = found::placed(&[(Node::CompositeLit, 26, 29)]);
     assert_ne!(elements_pieces, expected_elements);
     service.elements(&elements_tree, &mut elements_pieces, elements_at);
     assert_eq!(elements_pieces, expected_elements);

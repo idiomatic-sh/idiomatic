@@ -1,11 +1,15 @@
 //! Verify that a read-only scope replacement controls function ownership.
-
-use super::super::definitions;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::definitions::interface::Definitions as _;
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::{nodes::types::Node, syntax::types::Kind};
-use ryo_language::Position;
+use crate::domain::nodes::types::Node;
+use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
+use crate::domain::scope_lookup::types::Scopeness;
+use crate::domain::syntax::types::Kind;
+use crate::fixtures::reading;
+use ryo_language::{Cells as _, CellsService, NodeId, Position};
+
 type Input = &'static str;
 type Value = bool;
 type Failure = ();
@@ -17,35 +21,33 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Give each declaration its own scope, without implementing any row writer.
 struct SelfOwned;
 
-impl crate::domain::scope_lookup::interface::ScopeLookupServicePort for SelfOwned {
-    fn scopeness(&self, _kind: Kind) -> crate::domain::scope_lookup::types::Scopeness {
-        crate::domain::scope_lookup::types::Scopeness::Scope
+impl ScopeLookupServicePort for SelfOwned {
+    fn scopeness(&self, _kind: Kind) -> Scopeness {
+        Scopeness::Scope
     }
     fn enclosing(&self, _tree: &WalkedTree<'_>, at: Position) -> Position {
         at
     }
-    fn owner(&self, tree: &WalkedTree<'_>, at: Position) -> ryo_language::NodeId {
-        use ryo_language::Cells as _;
-        ryo_language::CellsService.node_id(tree.file, at)
+    fn owner(&self, tree: &WalkedTree<'_>, at: Position) -> NodeId {
+        CellsService.node_id(tree.file, at)
     }
-    fn scope_owner(&self, tree: &WalkedTree<'_>, at: Position) -> ryo_language::NodeId {
+    fn scope_owner(&self, tree: &WalkedTree<'_>, at: Position) -> NodeId {
         self.owner(tree, at)
     }
 }
 
 fn subject(input: Input) -> Value {
-    use crate::fixtures::reading::{position, tree_of, walked};
     let source = input.as_bytes();
-    let table = tree_of(source);
-    let tree = walked(table.as_ref(), source);
-    let function = position(&tree, Kind::Node(Node::FuncDecl), 0);
-    let declaration = definitions(SelfOwned)
+    let table = reading::tree_of(source);
+    let tree = reading::walked(table.as_ref(), source);
+    let function = reading::position(&tree, Kind::Node(Node::FuncDecl), 0);
+    let declaration = super::super::definitions(SelfOwned)
         .function_declaration(&tree, function)
         .expect("named function");
 

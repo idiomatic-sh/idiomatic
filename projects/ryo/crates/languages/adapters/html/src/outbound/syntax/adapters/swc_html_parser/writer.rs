@@ -1,21 +1,17 @@
 //! Emit the repaired DOM and the original source-ordered tokens through the same tree writer.
-
 use super::constants::{HTML_WHITESPACE, LEXICAL_POINT, SMALL_ATTR_LIMIT};
 use super::types::{PropertyValue, RecordedToken};
-use crate::domain::{
-    bases::{
-        interface::BasesServicePort,
-        types::{Targeting, Whose},
-    },
-    extras::types::Extra,
-    nodes::types::Node,
-    syntax::{
-        constants::{BASE, EMPTY, TARGET_PROPERTY},
-        service::{field_bits, field_of_kind, property_id, property_node, url_valued},
-        types::{Kind, Property, Reference, kind_bits},
-    },
+use crate::domain::bases::interface::BasesServicePort;
+use crate::domain::bases::types::{Targeting, Whose};
+use crate::domain::extras::types::Extra;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::constants::{BASE, EMPTY, TARGET_PROPERTY};
+use crate::domain::syntax::types::{Kind, Property, Reference};
+use crate::domain::syntax::{service as syntax, types as syntax_types};
+use ryo_language::{
+    ByteSpan, FieldCode, Instruments, NameText, Offset, PointName, PropertyId, TreeRead,
+    WrittenTarget,
 };
-use ryo_language::{FieldCode, NameText, Offset, PropertyId, WrittenTarget};
 use std::collections::HashSet;
 use swc_common::Span;
 use swc_html_ast::{Attribute, Child, Element, Namespace};
@@ -53,30 +49,30 @@ impl<'a, Tree, I, B> Numbered<'a, Tree, I, B> {
 
 /// The role a node of `kind` has under its parent, as the code the tree holds.
 const fn field(kind: Kind) -> FieldCode {
-    field_bits(field_of_kind(kind))
+    syntax::field_bits(syntax::field_of_kind(kind))
 }
 
-impl<Tree: ryo_language::TreeRead, I: ryo_language::Instruments, B: BasesServicePort>
-    Numbered<'_, Tree, I, B>
-{
+impl<Tree: TreeRead, I: Instruments, B: BasesServicePort> Numbered<'_, Tree, I, B> {
     /// Opens a node of `kind` that starts at `start`.
     pub(super) fn enter(&mut self, kind: Kind, start: Offset) {
-        self.tree.enter_node(kind_bits(kind), field(kind), start);
+        self.tree
+            .enter_node(syntax_types::kind_bits(kind), field(kind), start);
     }
 
     /// Opens a node of `kind` the parser implied: it has no bytes of its own and no location.
     fn imply(&mut self, kind: Kind) {
-        self.tree.enter_unlocated_node(kind_bits(kind), field(kind));
+        self.tree
+            .enter_unlocated_node(syntax_types::kind_bits(kind), field(kind));
     }
 
     /// Writes a leaf with no bytes of its own whose text is `value`: a property of the node open, as its own element.
     fn leaf(&mut self, kind: Kind, value: NameText<'_>) {
         // A token of its own: the decoded text is its word, and it has no place in the file's bytes.
         self.tree.decoded_token(
-            kind_bits(kind),
+            syntax_types::kind_bits(kind),
             field(kind),
-            ryo_language::ByteSpan::NO_SPAN.start,
-            ryo_language::ByteSpan::NO_SPAN.end,
+            ByteSpan::NO_SPAN.start,
+            ByteSpan::NO_SPAN.end,
             value,
         );
     }
@@ -93,7 +89,8 @@ impl<Tree: ryo_language::TreeRead, I: ryo_language::Instruments, B: BasesService
 
     /// Writes a token or an extra, a node with no children.
     pub(super) fn token(&mut self, kind: Kind, start: Offset, end: Offset) {
-        self.tree.token(kind_bits(kind), field(kind), start, end);
+        self.tree
+            .token(syntax_types::kind_bits(kind), field(kind), start, end);
     }
 
     /// Reports what the library said of the file.
@@ -115,13 +112,13 @@ impl<Tree: ryo_language::TreeRead, I: ryo_language::Instruments, B: BasesService
     /// comment always have.
     pub(super) fn properties(&mut self, values: &[PropertyValue<'_>]) {
         for PropertyValue { key, value } in values {
-            self.property(property_id(*key), *value);
+            self.property(syntax::property_id(*key), *value);
         }
         for PropertyValue { key, value } in values {
             if <&str>::from(*value).is_empty() && *key != Property::Value {
                 continue;
             }
-            self.leaf(Kind::Node(property_node(*key)), *value);
+            self.leaf(Kind::Node(syntax::property_node(*key)), *value);
         }
     }
 
@@ -158,7 +155,7 @@ impl<Tree: ryo_language::TreeRead, I: ryo_language::Instruments, B: BasesService
             },
         ]);
         // What a URL-valued attribute points at is resolved as a link is; its value as written stays its `value`.
-        if url_valued(
+        if syntax::url_valued(
             [namespace, tag_name],
             [
                 NameText::from(attribute_namespace),
@@ -276,9 +273,7 @@ impl<Tree: ryo_language::TreeRead, I: ryo_language::Instruments, B: BasesService
     /// Writes the compact lexical tokens recorded during parsing and the bytes no token covers as text
     /// the parser could not read.
     pub(super) fn lexical(&mut self, tokens: &[RecordedToken], length: Offset) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(LEXICAL_POINT));
+        let mark = self.instruments.enter(PointName::from(LEXICAL_POINT));
         let mut cursor = Offset::from(0_u32);
         for &RecordedToken { kind, from, to } in tokens {
             if cursor < from {

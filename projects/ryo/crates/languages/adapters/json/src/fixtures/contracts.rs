@@ -1,31 +1,38 @@
 //! The contracts of the JSON language over its own ports, for this crate's unit tests.
-
 use crate::domain::file_view::types::{JsonScratch, ParserScratch};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::ProjectInputsServicePort as _;
-use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::walk::interface::{
+    LanguageServicePort, SyntaxOutboundPort, WalkProviderServicePort,
+};
+use ryo_language::{
+    CellsService, DecodedService, DiagnosticRowsService, FileTrees, FixedNamesError, Instruments,
+    LanguageConnection, OrdinaryRegistration, ProjectDependencies, ProjectInputsServicePort as _,
+    Recognition, SourcePath, SourceTextService, SymbolTableService, TextRoles,
+    WalkFactoryServicePort, WalkParts, WalkSelection,
+};
 
 /// Use the production factory with quiet instruments for policy and reader checks.
-pub(crate) fn linked() -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError> {
+pub(crate) fn linked() -> Result<LanguageConnection, FixedNamesError> {
     let kit = QuietKit;
-    let dependencies = || ryo_language::ProjectDependencies {
+    let dependencies = || ProjectDependencies {
         files: ryo_language::factory::new(kit).files(),
         context: ryo_language::factory::new(kit).context(),
     };
     let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
     let trees = ryo_language::testing::trees::factory::new(QuietKit);
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+    let lookup = FileTrees::lookup(&trees).clone();
+    let selected = ryo_language::factory::new(WalkSelection {
         instruments: QuietKit,
         project: dependencies,
-        worker: move |observer: QuietKit| ryo_language::TextRoles {
+        worker: move |observer: QuietKit| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
-            source: ryo_language::SourceTextService::owned(observer),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
-            relations: ryo_language::DecodedService,
+            cells: CellsService,
+            source: SourceTextService::owned(observer),
+            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
+            relations: DecodedService,
         },
     })
     .registration();
@@ -33,25 +40,23 @@ pub(crate) fn linked() -> Result<ryo_language::LanguageConnection, ryo_language:
         kit,
         selected,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, trees),
+        &mut OrdinaryRegistration(SymbolTableService, trees),
     )
 }
 
 /// The `walk` use case over JSON's real `jsonc_parser` syntax adapter.
 #[must_use = "builds the concrete JSON walk for crate unit tests"]
-pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkProviderServicePort<
-    Instruments = QuietKit,
-    Scratch = JsonScratch,
-> {
+pub(crate) fn walk() -> impl WalkProviderServicePort<Instruments = QuietKit, Scratch = JsonScratch>
+{
     worker(QuietKit, QuietKit)
 }
 
 /// The `project` use case for JSON.
 #[must_use = "builds the concrete JSON project reader for crate unit tests"]
-pub(crate) fn project() -> impl ryo_language::project::interface::ProjectUseCase {
+pub(crate) fn project() -> impl ProjectUseCase {
     crate::factory::build_project(
         QuietKit,
-        ryo_language::ProjectDependencies {
+        ProjectDependencies {
             files: ryo_language::factory::new(QuietKit).files(),
             context: ryo_language::factory::new(QuietKit).context(),
         },
@@ -67,49 +72,42 @@ pub(crate) fn syntax() -> impl SyntaxOutboundPort<QuietKit, Scratch = ParserScra
             ryo_language::testing::dictionaries::factory::new(QuietKit),
             crate::domain::syntax::factory::new(
                 QuietKit,
-                ryo_language::CellsService,
-                ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-                    QuietKit,
-                ))
-                .clone(),
+                CellsService,
+                FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
             ),
         ),
-        ryo_language::SourceTextService::owned(QuietKit),
+        SourceTextService::owned(QuietKit),
     )
 }
 
 /// A caller that selects a single file outside the native extension set.
 struct SelectedFile;
 
-impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
-    fn recognizes(&self, path: ryo_language::SourcePath<'_>) -> ryo_language::Recognition {
+impl LanguageServicePort for SelectedFile {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         if path.as_ref() == "selected.probe" {
-            ryo_language::Recognition::Reads
+            Recognition::Reads
         } else {
-            ryo_language::Recognition::Declines
+            Recognition::Declines
         }
     }
 }
 
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
-pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProviderServicePort<
-    Instruments = QuietKit,
-    Scratch = JsonScratch,
-> {
+pub(crate) fn selected_walk()
+-> impl WalkProviderServicePort<Instruments = QuietKit, Scratch = JsonScratch> {
     let words = ryo_language::testing::dictionaries::factory::new(QuietKit);
-    let lookup =
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit))
-            .clone();
+    let lookup = FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone();
     crate::inbound::use_cases::walk::factory::new(
         QuietKit,
-        ryo_language::WalkParts {
-            roles: ryo_language::TextRoles {
+        WalkParts {
+            roles: TextRoles {
                 dictionaries: words.clone(),
                 lookup: lookup.clone(),
-                cells: ryo_language::CellsService,
-                source: ryo_language::SourceTextService::owned(QuietKit),
-                diagnostics: ryo_language::DiagnosticRowsService::new(QuietKit, words.clone()),
-                relations: ryo_language::DecodedService,
+                cells: CellsService,
+                source: SourceTextService::owned(QuietKit),
+                diagnostics: DiagnosticRowsService::new(QuietKit, words.clone()),
+                relations: DecodedService,
             },
             constructors: (
                 crate::outbound::syntax::adapters::jsonc_parser::factory::new,
@@ -129,26 +127,24 @@ pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProvide
 pub(crate) fn worker<I>(
     kit: I,
     storage: I,
-) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I, Scratch = JsonScratch>
+) -> impl WalkProviderServicePort<Instruments = I, Scratch = JsonScratch>
 where
-    I: ryo_language::Instruments,
+    I: Instruments,
 {
     let words = ryo_language::testing::dictionaries::factory::new(kit.clone());
-    let lookup =
-        ryo_language::FileTrees::lookup(&ryo_language::testing::trees::factory::new(storage))
-            .clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
+    let lookup = FileTrees::lookup(&ryo_language::testing::trees::factory::new(storage)).clone();
+    let selected = ryo_language::factory::new(WalkSelection {
         instruments: kit.clone(),
         project: (),
-        worker: move |observer: I| ryo_language::TextRoles {
+        worker: move |observer: I| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
-            source: ryo_language::SourceTextService::owned(observer.clone()),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
-            relations: ryo_language::DecodedService,
+            cells: CellsService,
+            source: SourceTextService::owned(observer.clone()),
+            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
+            relations: DecodedService,
         },
     })
     .registration();
-    ryo_language::WalkFactoryServicePort::worker(&crate::factory::build_walk(kit, selected))
+    WalkFactoryServicePort::worker(&crate::factory::build_walk(kit, selected))
 }

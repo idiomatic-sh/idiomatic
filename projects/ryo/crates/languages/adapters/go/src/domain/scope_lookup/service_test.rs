@@ -1,12 +1,13 @@
 //! Tests for `ScopeLookupService`.
-
 use super::interface::ScopeLookupServicePort;
 use super::types::Scopeness;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::reading::{position, tree_of, walked};
+use crate::fixtures::reading;
+use ryo_language::{Cells as _, CellsService, Position};
 
 type Input = Kind;
 type Value = Scopeness;
@@ -41,15 +42,14 @@ fn subject(kind: Input) -> Value {
 #[test]
 fn succeeds() {
     check(&super::factory::new(QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 fn check(service: &impl ScopeLookupServicePort) {
-    use ryo_language::{Cells as _, CellsService, Position};
     let source = b"package p\nfunc f(a, b int) {}\n";
-    let table = tree_of(source);
-    let tree = walked(table.as_ref(), source);
-    let node = |kind, i| position(&tree, Kind::Node(kind), i);
+    let table = reading::tree_of(source);
+    let tree = reading::walked(table.as_ref(), source);
+    let node = |kind, i| reading::position(&tree, Kind::Node(kind), i);
     let function = node(Node::FuncDecl, 0);
     let body = node(Node::BlockStmt, 0);
     assert_eq!(

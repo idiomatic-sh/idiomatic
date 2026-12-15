@@ -4,20 +4,23 @@
 //! one identity, whether a header, a dotted key or a longer header opens it, and a path through an array of tables resolves within
 //! its most recent member, as TOML says. An ordinal counts among the entries of the owner the entry resolves to.
 //! The pass is made once for a file, by the first fill that needs it.
-
 use super::interface::WalkedDocumentsServicePort;
+use crate::domain::documents::interface::DocumentsServicePort;
 use crate::domain::documents::types::{Header, Keyness};
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{Modelled, ModelledFile, TomlFile, TomlSyntax};
+use crate::domain::key_slots::interface::KeySlotsServicePort;
 use crate::domain::key_slots::types::{
     Child, ChildKey, KeyDigestKind, KeyProbe, KeySlot, NamedKey,
 };
+use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::{ElementFact, EntryFact, MappingFact, Readability, TomlModel};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::value_kind;
+use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Count, Integer, MappingKind, Position, ValueKind};
+use ryo_language::{Count, Instruments, Integer, MappingKind, PointName, Position, ValueKind};
 use std::collections::HashMap;
 
 /// Worker operations for walked documents.
@@ -34,7 +37,7 @@ pub(super) struct WalkedDocumentsService<I, V, D, K, M> {
     /// Bound model operations.
     model: M,
 }
-impl<I: ryo_language::Instruments, V, D, K, M> WalkedDocumentsService<I, V, D, K, M> {
+impl<I: Instruments, V, D, K, M> WalkedDocumentsService<I, V, D, K, M> {
     /// Bind the inputs selected by the provider.
     pub(super) const fn new(instruments: I, view: V, documents: D, slots: K, model: M) -> Self {
         Self {
@@ -49,11 +52,11 @@ impl<I: ryo_language::Instruments, V, D, K, M> WalkedDocumentsService<I, V, D, K
 
 impl<I, V, D, K, M> WalkedDocumentsServicePort<I> for WalkedDocumentsService<I, V, D, K, M>
 where
-    I: ryo_language::Instruments,
-    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
-    D: crate::domain::documents::interface::DocumentsServicePort<I>,
-    K: crate::domain::key_slots::interface::KeySlotsServicePort + Clone + Send + Sync + 'static,
-    M: crate::domain::model::interface::ModelServicePort + Clone + Send + Sync + 'static,
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    D: DocumentsServicePort<I>,
+    K: KeySlotsServicePort + Clone + Send + Sync + 'static,
+    M: ModelServicePort + Clone + Send + Sync + 'static,
 {
     fn modelled<'a>(&self, file: &'a mut TomlFile<'_>) -> ModelledFile<'a> {
         let syntax = file.syntax;
@@ -70,11 +73,11 @@ where
 
 impl<I, V, D, K, M> WalkedDocumentsService<I, V, D, K, M>
 where
-    I: ryo_language::Instruments,
-    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
-    D: crate::domain::documents::interface::DocumentsServicePort<I>,
-    K: crate::domain::key_slots::interface::KeySlotsServicePort + Clone + Send + Sync + 'static,
-    M: crate::domain::model::interface::ModelServicePort + Clone + Send + Sync + 'static,
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    D: DocumentsServicePort<I>,
+    K: KeySlotsServicePort + Clone + Send + Sync + 'static,
+    M: ModelServicePort + Clone + Send + Sync + 'static,
 {
     /// Key parts in source order.
     fn parts(&self, tree: &TomlSyntax<'_>, holder: Position) -> impl Iterator<Item = Position> {
@@ -101,7 +104,7 @@ where
             .skip_while(|each| self.view.kind(tree, *each) != Kind::Token(Token::KeyvalSep))
             .find(|each| {
                 let found = self.view.kind(tree, *each);
-                value_kind(found).is_some() || found == Kind::Extra(Extra::Error)
+                syntax::value_kind(found).is_some() || found == Kind::Extra(Extra::Error)
             })
     }
 
@@ -161,7 +164,8 @@ where
         self.slots
             .put(&mut model.children, found_slot, part, Child::Value);
         let value = self.value_of(tree, pair);
-        let Some(found) = value.and_then(|each| value_kind(self.view.kind(tree, each))) else {
+        let Some(found) = value.and_then(|each| syntax::value_kind(self.view.kind(tree, each)))
+        else {
             record_entry(
                 model,
                 part,
@@ -228,7 +232,7 @@ where
     ) {
         let mut place = 0_usize;
         for each in self.view.children(tree, array).iter().copied() {
-            let Some(found) = value_kind(self.view.kind(tree, each)) else {
+            let Some(found) = syntax::value_kind(self.view.kind(tree, each)) else {
                 continue;
             };
             let count = Count::from(place);
@@ -379,13 +383,11 @@ where
 
     /// Rebuild the document in source order when the first relation requests it.
     fn build(&self, tree: &TomlSyntax<'_>, model: &mut TomlModel) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FileViews.build)
-            )));
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FileViews.build)
+        )));
         self.model.clear(model);
         let root = Position::from(0_u32);
         // The document is a table of keys: its root mapping, `standard`, anchored at the root and owned by it.

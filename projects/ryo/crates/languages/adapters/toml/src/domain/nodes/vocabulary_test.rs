@@ -1,9 +1,10 @@
 //! The `nodes` vocabulary cases.
-
 use super::constants::STANDARD;
 use super::types::Node;
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::types::{Kind, kind_name};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
 use std::borrow::Cow;
 use strum::EnumCount as _;
 
@@ -56,7 +57,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Evaluates one `nodes` service question.
 fn subject(question: Input) -> Value {
     match question {
-        Question::Name(each) => Cow::Borrowed(<&str>::from(kind_name(Kind::Node(each)))),
+        Question::Name(each) => {
+            Cow::Borrowed(<&str>::from(syntax_types::kind_name(Kind::Node(each))))
+        }
         Question::Count => Cow::Owned(Node::COUNT.to_string()),
         Question::Standard => Cow::Borrowed(STANDARD),
     }
@@ -64,5 +67,5 @@ fn subject(question: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

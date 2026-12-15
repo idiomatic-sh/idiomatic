@@ -1,17 +1,17 @@
 //! The `grammar` service's cases: moving about the library's tree held as plain data, and where `go/ast` ends a node.
-
-mod assembly;
-mod spans;
-use super::interface::GrammarAssemblyServicePort;
-use super::interface::GrammarServicePort;
-use super::interface::GrammarSpanServicePort;
+use super::interface::{GrammarAssemblyServicePort, GrammarServicePort, GrammarSpanServicePort};
 use super::types::{
     ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw, Role,
 };
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
+use std::num::NonZeroU32;
+
+mod assembly;
+mod spans;
 
 /// What a row asks of the small tree below.
 #[derive(Clone, Copy, Debug)]
@@ -112,7 +112,7 @@ fn raw(
     let place = |each: Option<usize>| {
         let val = each?;
         let num = u32::try_from(val).ok()?;
-        std::num::NonZeroU32::new(num.saturating_add(1_u32)).map(NodeLink)
+        NonZeroU32::new(num.saturating_add(1_u32)).map(NodeLink)
     };
     Raw {
         form,
@@ -283,7 +283,7 @@ fn subject(question: Input) -> Value {
 #[test]
 fn succeeds() {
     check(&super::factory::new(QuietKit));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Verify the complete table, traversal order and interpreted source positions.

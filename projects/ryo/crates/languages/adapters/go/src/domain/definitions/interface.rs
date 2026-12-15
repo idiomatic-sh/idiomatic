@@ -1,9 +1,8 @@
 //! Contract for the `definitions` domain concept.
-
 use super::types::{Annotation, Assignment, Declaration, DeclarationShape};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use crate::domain::signature_lookup::types::SignatureRefinement;
-use ryo_language::{Position, Rows, Symbol};
+use ryo_language::{AnnotatesRow, AssignsRow, DefinesRow, Position, Rows, Symbol};
 
 /// Operations for extracting Go declarations, type annotations, and string-literal assignments.
 pub(crate) trait Definitions {
@@ -68,17 +67,17 @@ pub(crate) trait Definitions {
         &self,
         tree: &WalkedTree<'_>,
         words: &WalkWords<'_>,
-        rows: &mut impl Rows<ryo_language::DefinesRow>,
+        rows: &mut impl Rows<DefinesRow>,
     );
 
     /// Stream string-literal assignments and their owning scopes.
-    fn assigns_rows(&self, tree: &WalkedTree<'_>, rows: &mut impl Rows<ryo_language::AssignsRow>);
+    fn assigns_rows(&self, tree: &WalkedTree<'_>, rows: &mut impl Rows<AssignsRow>);
 
     /// Stream the written annotations of declarations in this file.
     fn annotates_rows(
         &self,
         tree: &WalkedTree<'_>,
         words: &WalkWords<'_>,
-        rows: &mut impl Rows<ryo_language::AnnotatesRow>,
+        rows: &mut impl Rows<AnnotatesRow>,
     );
 }

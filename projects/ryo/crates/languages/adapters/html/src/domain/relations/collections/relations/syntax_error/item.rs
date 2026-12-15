@@ -1,8 +1,8 @@
 //! Native HTML tokenizer and tree-construction diagnostics, retained beside the recovered DOM.
-
 use crate::domain::file_view::types::HtmlFile;
-use ryo_language::SyntaxError;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{
+    DiagnosticRows, Dictionary, FillItem, Instruments, RelationsItem, Rows, SyntaxError,
+};
 
 /// The item the engine's fill of the `syntax_error` relation is registered on.
 pub(super) struct SyntaxErrorItem<I, D> {
@@ -22,7 +22,7 @@ impl<I, D> SyntaxErrorItem<I, D> {
     }
 }
 
-impl<I, D: ryo_language::DiagnosticRows> FillItem for SyntaxErrorItem<I, D>
+impl<I, D: DiagnosticRows> FillItem for SyntaxErrorItem<I, D>
 where
     I: Instruments,
 {

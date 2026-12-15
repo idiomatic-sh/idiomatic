@@ -1,5 +1,7 @@
 //! What the language's conformance is held to besides the files of its fixtures: how each kind of
 //! its trees is shown and the typed rows each fixture must give.
+use self::contract::{Expected, Fixtures, Shape, Unfilled};
+use crate::outbound::syntax::fixtures::library;
 
 pub(crate) mod contract;
 pub(crate) mod contracts;
@@ -8,9 +10,6 @@ pub(crate) mod kinds;
 pub(crate) mod reading;
 #[cfg(not(bless))]
 mod relations;
-
-use self::contract::{Expected, Fixtures, Shape, Unfilled};
-use crate::outbound::syntax::fixtures::library;
 
 /// The fixtures of the language.
 #[must_use = "returns the full JSON fixture set used by crate tests"]
