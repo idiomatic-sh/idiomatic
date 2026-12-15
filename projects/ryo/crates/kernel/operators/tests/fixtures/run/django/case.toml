@@ -30,6 +30,7 @@ sha256 = "f09c970e37404799325e7fadd85ab9e7aeebe7d9342acaa134c0c39a06c4dc14"
 "kernel_prepare.shape" = "src/kernel_prepare/service.rs"
 "run.driver" = "src/run/concepts/run_driver/service.rs"
 "run.install" = "src/run/concepts/evaluate/service.rs"
+"prepare.capture-logical" = "src/prepare/concepts/logical_program/service.rs"
 "prepare.collect-demands" = "src/prepare/concepts/demands/service.rs"
 "run.resolve-input" = "src/run/concepts/inputs/service.rs"
 "run.first-rows" = "src/run/concepts/row_groups/service.rs"
@@ -50,6 +51,7 @@ stop-project = "src/stops/service.rs"
 "worker.pack" = 1
 "run.driver" = 1
 "run.install" = 1
+"prepare.capture-logical" = 1
 "prepare.collect-demands" = 1
 "run.resolve-input" = 1
 "run.first-rows" = 1
@@ -288,6 +290,12 @@ counts = {}
 outcomes = { Succeeded = 1 }
 
 [[points]]
+operation = "prepare.capture-logical"
+point = "ryo_operators::prepare::concepts::logical_program::service::capture_logical"
+calls = 1
+counts = {}
+
+[[points]]
 operation = "prepare.collect-demands"
 point = "ryo_operators::prepare::concepts::demands::service::collect_demands"
 calls = 1
@@ -359,6 +367,7 @@ outcomes = { Succeeded = 1 }
 "worker.pack" = ["packed-column-words", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.driver" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.install" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"prepare.capture-logical" = ["restored-subject", "ordered-output-names", "global-columns", "rule-columns"]
 "prepare.collect-demands" = ["ordered-output-names", "global-columns", "rule-columns"]
 "run.resolve-input" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.first-rows" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

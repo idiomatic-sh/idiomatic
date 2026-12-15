@@ -9,10 +9,10 @@ use ops::prepare::concepts::snapshot::types::StopDepsSnapshot::{None, One};
 use ryo_operators as ops;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
-use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::prepare::types::PreparedOverview;
 use ryo_operators::prepare::types::RuleDemands;
+use ryo_operators::prepare::types::{LogicalCapacity, LogicalProgram, SubjectScope};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
@@ -36,6 +36,7 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::Count;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::hint;
 use std::marker::PhantomData;
@@ -366,6 +367,90 @@ impl<P: PrepareServicePort + 'static, G: LogicalProgramServicePort + 'static>
                 },
             );
         }
+    }
+}
+
+/// Time capture of the original union and verify the reconstructed graph after its inputs expire.
+pub(crate) struct CaptureLogicalReplay;
+
+impl<P: PrepareServicePort + 'static, G: LogicalProgramServicePort + 'static>
+    ReplayCase<RecordingKit, (P, G, Dictionary)> for CaptureLogicalReplay
+{
+    const OPERATION: OperationId = OperationId::new("prepare.capture-logical");
+    type Prepared = <PrepareReplay as ReplayCase<RecordingKit, (P, G, Dictionary)>>::Prepared;
+    type Expected = Oracle;
+    type Output<'a>
+        = Result<(PreparedProgram, PlanNodeId), OperatorFault>
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        kit: (P, G, Dictionary),
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        union_inputs(
+            kit,
+            capture,
+            <Self as ReplayCase<RecordingKit, (P, G, Dictionary)>>::OPERATION,
+        )
+    }
+
+    fn run((service, builder, call, shapes, symbols): &mut Self::Prepared) -> Self::Output<'_> {
+        let (captured, node) = {
+            let mut logical = LogicalProgram::default();
+            let inputs = [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())];
+            builder.reserve_logical(
+                &mut logical,
+                LogicalCapacity {
+                    sources: Count::from(inputs.len()),
+                    nodes: Count::from(1_usize),
+                    emits: Count::from(1_usize),
+                },
+            );
+            for (source, shape) in inputs.iter().zip(shapes.iter()) {
+                builder.input(&mut logical, *source, shape.clone());
+            }
+            let node = builder.node(
+                &mut logical,
+                LogicalNode {
+                    call,
+                    inputs: PlanInputList(&inputs),
+                    scope: StepScope::PerFile,
+                },
+            );
+            builder.subject(&mut logical, node, SubjectScope::AdmittedBy(0.into()));
+            builder.emit(&mut logical, 0.into(), node, 0.into());
+            (builder.capture_logical(&logical), node)
+        };
+        let lists = builder.borrow_owned_lists(&captured);
+        let restored = builder.build_borrowed_logical(&captured, &lists);
+        service
+            .prepare(&restored, &[], symbols)
+            .map(|plan| (plan, node))
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let retained = actual.as_ref().is_ok_and(|(program,node)| {
+            *node == 0.into()
+                && PreparedOverview::from(program).node_count == Count::from(1_usize)
+                && matches!(PreparedNode::from((program,*node)).subject_scope,SubjectScope::AdmittedBy(column) if u32::from(column)==0)
+        });
+        checks.check(
+            "restored-subject",
+            if retained {
+                Ok(())
+            } else {
+                Err(crate::fixtures::err(
+                    "expected one restored node admitted by the first column",
+                ))
+            },
+        );
+        <DemandReplay as ReplayCase<RecordingKit, (P, G, Dictionary)>>::verify(
+            expected, actual, checks,
+        );
     }
 }
 

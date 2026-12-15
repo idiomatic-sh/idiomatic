@@ -28,8 +28,8 @@ use suites::kernels::{
 use suites::operator_catalog::CatalogReplay;
 use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget, SnapshotReplay};
 use suites::prepare::{
-    BindingReplay, Candidates, DemandReplay, Expressions, Graph, Multiplicity, Partitions,
-    PrepareReplay, Project, Selection, SelectionPlanReplay, StopMetadata,
+    BindingReplay, Candidates, CaptureLogicalReplay, DemandReplay, Expressions, Graph,
+    Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay, StopMetadata,
 };
 use suites::run::{
     BoundItemReplay, KindReplay, PartitionReplay, PlacesReplay, UnionReplay, WorkerWriteReplay,
@@ -111,6 +111,17 @@ fn replay() -> Result<(), ReplayError> {
         let catalog = builder::relation_catalog(kit.clone());
         let (kit, words) = fixtures::bind_words(kit);
         prepare::planner(kit, catalog, words)
+    })?;
+    suite.run_corpus_matrix_with::<CaptureLogicalReplay, _>(&run_dir, |kit| {
+        let catalog = builder::relation_catalog(kit.clone());
+        let (kit, words) = fixtures::bind_words(kit);
+        prepare::planner(
+            kit.at_point(
+                "ryo_operators::prepare::concepts::logical_program::service::capture_logical",
+            ),
+            catalog,
+            words,
+        )
     })?;
     suite.run_corpus_matrix_with::<DemandReplay, _>(&run_dir, |kit| {
         let catalog = builder::relation_catalog(kit.clone());
