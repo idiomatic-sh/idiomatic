@@ -1,3 +1,7 @@
+## 0.3.35
+
+Check private role construction using declaration visibility and linked paths.
+
 ## 0.3.34
 
 Permit both composition roots to bind the column pool. Keep provider dependencies out of the SDK.

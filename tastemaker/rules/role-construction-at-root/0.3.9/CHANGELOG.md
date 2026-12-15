@@ -1,3 +1,7 @@
+## 0.3.9
+
+Resolve local enum variants and private roles by their owning package. Keep public, unresolved and shadowed collaborator construction subject to the factory boundary.
+
 ## 0.3.8
 
 Recognize associated results declared and returned in the same module, visible at most to its parent. Reject dependencies in parameters, generic bounds, where clauses, associated constants and receiverless results on the same resolved owner.
