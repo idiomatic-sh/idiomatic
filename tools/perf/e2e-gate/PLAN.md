@@ -27,6 +27,54 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Finish locating factories beside outbound adapters · 2026-12-15
+
+| Evidence | Result |
+|---|---|
+| Stack | [bc4a751eb](https://github.com/idiomatic-sh/idiomatic/commit/bc4a751eb) on [#976](https://github.com/idiomatic-sh/idiomatic/pull/976). Two Go and five Python factories now return opaque outbound contracts. Python module context binds its inventory recorder at construction. Both format grammars run on the worker adapter. |
+| Discovery | The same filesystem inventory at #973 found 21 of 51 outbound adapters with sibling factories. It now finds 51 of 51. The query application services for budget, spread and pipeline still lack both factory and interface files. Across all roles 311 of 471 service files lack a sibling factory. These counts describe files only. |
+| Local | All-feature suites passed for both providers, including 79 Go and 150 Python unit tests. Replay audits passed 756 Go and 2,640 Python assertions. Opus questioned schema test imports and requested stronger swap checks. Compilation validated the imports. The decoder probe now verifies the exact escaped token and both swaps check observed calls. Strict Clippy and the targeted tests passed again. |
+| Boundaries | On dca231973 before the last test assertion change, both feature modes reported 2,802 public contract violations, 14 factory violations and 2,769 references outside the admitted signatures across 24 libraries. The public count fell by two. Full migration remains open. |
+| Integrated | Ten selected Asymptote 0.2.4 checks on dca231973 are still running. Record the final result with the provider case migration. The full suite remains open. |
+| Remaining | The scan still flags Python grammar module cycles, module-context contracts and constructor checks, worker selection in Go and two provider tests outside the case runner. Four findings confuse a local adapter module with the external Postcard library. Keep the client isolation check enabled. |
+| Workspace | TM found 8,290 violations (124 net cleared since #976, 6,961 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 151 findings and added 27. Suppressions moved from 30 to 30. |
+| Remote | [#976 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49427000765) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+
+### Construct query adapters behind their outbound contracts · 2026-12-15
+
+| Evidence | Result |
+|---|---|
+| Stack | [6bdd32f11](https://github.com/idiomatic-sh/idiomatic/commit/6bdd32f11) on [#975](https://github.com/idiomatic-sh/idiomatic/pull/975). All 15 query adapters now have local factories. The old port-level selectors still delegate and remain to be moved to the edge. Each production corpus owns its own observation cache. Tests can inject a borrowed cache to verify the cap. |
+| Migration | Breaking change. Use the OutboundPort suffix on nine query traits. Update custom SDK schedulers, report sinks and the ryo_query::CacheOutboundPort implementation required by KeptRun. The SDK, CLI and benchmark runner imports were updated. No compatibility aliases. |
+| Local | Strict Clippy across all features and targets of query, CLI and SDK passed. Query passed 150 unit tests, allocation, points, 14 scenarios and documentation tests. Verified 24 outbound contracts, five workflow operations, 49 component operations and 165 capture audits. The external runner was format-checked only. |
+| Review | Opus checked the combined diff after changes for disabled and unavailable caches and failed output. The report test compares the full bytes to an independent expectation before failure and after retry. Partial-write handling is still untested. |
+| Remaining | Of 66 added findings, 30 flag implementation names after the trait renames, 17 flag port-level selector calls, six flag operation parameters and 13 cover ignored inputs, public fields, ownership, file length and tuple usage. Keep all checks enabled. |
+| Workspace | TM found 8,414 violations (177 net cleared since #975, 6,837 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 243 findings and added 66. Suppressions moved from 30 to 30. |
+| Remote | [#975 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49426724942) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+
+### Bind validation dependencies and check recorder identity · 2026-12-15
+
+| Evidence | Result |
+|---|---|
+| Stack | [adb42a0e4](https://github.com/idiomatic-sh/idiomatic/commit/adb42a0e4) on [#974](https://github.com/idiomatic-sh/idiomatic/pull/974). Both validation adapters now have a local factory returning an opaque outbound port. Their existing public selectors call those factories. Move the public selection paths to the edge with the workflow composition migration. |
+| Local | All 29 tests, strict Clippy and formatting passed. Verified four outbound contracts, three workflow operations, four component operations and 28 replay audits with negative controls. In a disposable checkout, substituting a no-op recorder failed both adapter tests with zero calls against one expected. Restoring the real worker passed both. |
+| Review | Opus questioned the visibility of the two types modules. They contain only crate-private point enums. The port signatures use external query and planning contracts. The replay dependency was already present. |
+| Remaining | Two port-module templates expect a public types module while these private point enums are internal. Two factory-calls findings flag the old selectors. Migrate both with the public validation boundary. |
+| Workspace | TM found 8,591 violations (14 net cleared since #974, 6,660 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 18 findings and added 4. Suppressions moved from 30 to 30. |
+| Remote | [#974 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49426544225) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+
+### Bind Rust outbound implementations at their own factories · 2026-12-15
+
+| Evidence | Result |
+|---|---|
+| Stack | [20fca2b9b](https://github.com/idiomatic-sh/idiomatic/commit/20fca2b9b) on [#973](https://github.com/idiomatic-sh/idiomatic/pull/973). Six adapter factories now own construction for Cargo platforms, Rayon, globsets, TOML, Postcard and native repositories. Removed the parent selectors. The worker supplies the instruments. |
+| Local | Strict Clippy, format, 105 Rust unit tests including six recorder checks, integration and documentation tests passed. Independently selected 85 component operations, checked 11 outbound contracts and rejected wrong answers across 85 captures. |
+| Review | Opus questioned visibility, trait bounds and scaffold compatibility. The crate compiled with all features. The existing provider implementation template already places the factory beside the adapter. |
+| Test structure | Six standalone recorder tests trigger the case-runner rule. Move those assertions into the shared success runner alongside the provider swap checks. |
+| Workspace | TM found 8,605 violations (108 net cleared since #973, 6,646 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 114 findings and added 6. Suppressions moved from 30 to 30. |
+| Remote | [#973 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49424055423) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+| Earlier failure | [#966](https://github.com/idiomatic-sh/idiomatic/actions/runs/49413003967/job/152093274453) failed the public contract and signature checks and two Django relation-input wall-time comparisons. No threshold changes. |
+
 ### Bind file-view readers to reusable buffers · 2026-12-14
 
 | Evidence | Result |
