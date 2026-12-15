@@ -702,7 +702,6 @@ fn finish_stage_expr(
 }
 
 impl<R: crate::run::concepts::resources::interface::Resources> super::interface::ScalarWords for R {
-    type Instruments = R::Instruments;
     fn path(
         &self,
         file: ryo_table::table::types::CellWord,

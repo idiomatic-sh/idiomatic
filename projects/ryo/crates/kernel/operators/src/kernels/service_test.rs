@@ -115,7 +115,7 @@ impl Kernels<Store> for RefusingProject {
         T: Stops<Store>,
         M: Instruments,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         assert_eq!(step.as_ref().name, OperatorName::Project);
         Err(OperatorFault::WrongBinding)

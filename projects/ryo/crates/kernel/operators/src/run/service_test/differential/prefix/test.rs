@@ -143,7 +143,6 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for Syn
         &self.symbols
     }
 
-    type Instruments = Off;
     type Render<'a> = NoopRender;
     fn symbols(&mut self) -> &mut Dictionary {
         &mut self.symbols
@@ -184,7 +183,6 @@ struct SynthInputs<'a, T> {
 }
 
 impl<T: TreeReadServicePort> PlanInputs<Store> for SynthInputs<'_, T> {
-    type Instruments = Off;
     type TreeReader = T::Lookup;
     fn tree_reader(&self) -> &Self::TreeReader {
         self.tree.lookup()

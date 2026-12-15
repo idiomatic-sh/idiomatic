@@ -51,7 +51,6 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for Wor
         &self.0
     }
 
-    type Instruments = instrumentation::Off;
     type Render<'a> = Unread;
     fn path(&self, _file: CellWord) -> TextBytes<'_> {
         panic!("no path operand")

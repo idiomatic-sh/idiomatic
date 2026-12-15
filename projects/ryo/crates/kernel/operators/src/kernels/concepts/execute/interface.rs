@@ -19,7 +19,7 @@ pub(crate) trait StandardKernels {
     where
         S: Tables,
         P: PlanInputs<S>,
-        R: Resources<Instruments = P::Instruments>;
+        R: Resources;
     /// Execute a standard operator over its already-opened `primary` and stack-held `extras` readers.
     fn run_standard<'r, D, S, P, R>(
         &self,
@@ -32,7 +32,7 @@ pub(crate) trait StandardKernels {
     where
         S: Tables + 'r,
         P: PlanInputs<S>,
-        R: Resources<Instruments = P::Instruments>;
+        R: Resources;
     /// Run `Axis` over its already-opened primary `source` and optional `domain` / `edge_rows`.
     fn publish_axis<'r, D, S, P, R>(
         &self,

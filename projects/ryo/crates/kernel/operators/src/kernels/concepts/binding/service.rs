@@ -252,7 +252,7 @@ impl<Store: Tables, K: Kernels<Store>, X: Kernels<Store>> Kernels<Store> for Swa
         T: Stops<Store>,
         I: Instruments,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         if step.as_ref().name == self.as_ref().name {
             self.as_ref().replacement.kernel(step, run)
