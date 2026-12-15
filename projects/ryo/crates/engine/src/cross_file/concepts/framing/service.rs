@@ -96,7 +96,7 @@ enum LoadSourceKey {
 
 /// Resolves a rule's `PlanEmit` into a [`BoundEmit`] over its own prepared plan.
 #[must_use = "Pass BoundEmit to locate_emit_candidates and AnswerTable::publish."]
-pub(crate) fn bound_emit_for_rule(programs: &Programs, rule: RuleOrdinal) -> BoundEmit {
+fn bound_emit_for_rule(programs: &Programs, rule: RuleOrdinal) -> BoundEmit {
     let plan = ryo_programs::program_plan(programs, rule);
     let emit = ryo_programs::program_emit(programs, rule);
     let node = PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(u32::MAX));

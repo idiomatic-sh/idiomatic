@@ -1350,7 +1350,7 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
         lent_opt.as_mut().expect("lent").as_walk(),
     );
     let screened = pass.pass(&file, file_lend, &mut scratch);
-    assert_eq!(screened.rules().len(), 2_usize);
+    assert_eq!(screened.as_ref().len(), 2_usize);
     assert_eq!(lent_opt.as_ref().expect("lent").facts.fill_calls, 1_usize);
     assert_both_groups_have_shared_function_row(&mut scratch, &frozen.catalog, keys);
 

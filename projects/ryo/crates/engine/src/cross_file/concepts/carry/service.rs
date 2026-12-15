@@ -232,7 +232,7 @@ where
 ///
 /// Returns [`TableError::UnboundWord`] when `source.reserved` and the destination handover's
 /// reserved vocabulary for `source.language` differ in length.
-pub(crate) fn source_numbers<'a, S, I>(
+fn source_numbers<'a, S, I>(
     dictionaries: &'a I,
     source: CarrySource<'a>,
     handover: &'a mut Handover<S>,

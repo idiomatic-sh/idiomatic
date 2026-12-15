@@ -140,7 +140,7 @@ impl CatalogSnapshot {
 
     /// Looks up captured static metadata for `relation`.
     #[must_use = "Inspect the captured CatalogRelationInfo for this relation."]
-    pub(crate) fn info(&self, relation: Relation) -> Option<&CatalogRelationInfo> {
+    fn info(&self, relation: Relation) -> Option<&CatalogRelationInfo> {
         self.by_relation.get(&relation)
     }
 

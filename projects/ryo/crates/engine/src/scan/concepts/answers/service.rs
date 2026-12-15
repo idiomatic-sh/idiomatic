@@ -44,7 +44,7 @@ use std::sync::PoisonError;
 impl StoredText {
     /// Clones the text into an owned [`AnswerText`].
     #[must_use = "Return or compare the owned AnswerText."]
-    pub(crate) fn to_answer_text(&self) -> AnswerText {
+    fn to_answer_text(&self) -> AnswerText {
         AnswerText::from(self.0.as_ref().to_owned())
     }
 }
@@ -94,7 +94,7 @@ impl AnswerWordsStorage {
 
     /// Borrows a previously interned symbol text by answer `TextId`.
     #[must_use = "Inspect the resolved symbol text for row comparison or decoding."]
-    pub(crate) fn symbol_text(&self, id: TextId) -> Option<&StoredText> {
+    fn symbol_text(&self, id: TextId) -> Option<&StoredText> {
         match usize::try_from(u32::from(id)) {
             Ok(idx) => self.symbols.get(idx),
             Err(_) => None,
@@ -103,7 +103,7 @@ impl AnswerWordsStorage {
 
     /// Borrows a previously interned path text by [`PathOrdinal`].
     #[must_use = "Inspect the resolved path text for row comparison or decoding."]
-    pub(crate) fn path_text(&self, id: PathOrdinal) -> Option<&StoredText> {
+    fn path_text(&self, id: PathOrdinal) -> Option<&StoredText> {
         match usize::try_from(u32::from(id)) {
             Ok(idx) => self.paths.get(idx),
             Err(_) => None,
@@ -285,7 +285,7 @@ pub(crate) fn subject_admitted(
 /// # Errors
 ///
 /// Returns [`FileRefusal::Answer`] if symbol UTF-8 or file-origin resolution fails.
-pub(crate) fn type_cell<L>(
+fn type_cell<L>(
     kind: CellKind,
     cell: CellWord,
     origin: NodeOrigin,
@@ -396,7 +396,7 @@ pub(crate) fn retain_candidates(
 /// # Errors
 ///
 /// Propagates any [`FileRefusal`] returned by `place`.
-pub(crate) fn emit_candidates<S>(
+fn emit_candidates<S>(
     buffers: &mut FileBuffers<S>,
     shape: &Shape,
     retained: Vec<TypedCandidate>,

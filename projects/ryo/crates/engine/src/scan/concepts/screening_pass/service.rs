@@ -70,20 +70,6 @@ where
     }
 }
 
-impl ScreenedFile {
-    /// Wraps the ordered verdicts returned by a [`ScreeningPass`].
-    #[must_use = "Return ScreenedFile from ScreeningPass::pass."]
-    pub fn new(rules: Vec<ScreenedRule>) -> Self {
-        Self::from(rules)
-    }
-
-    /// Borrows the ordered per-binding verdicts for the scan driver.
-    #[must_use = "Inspect screened verdicts to skip, certify, or evaluate each binding."]
-    pub(crate) fn rules(&self) -> &[ScreenedRule] {
-        self.as_ref()
-    }
-}
-
 /// Builds an [`UpfrontFillContext`] for either pre-checks upfront fills or post-checks tail fills.
 fn build_fill_ctx<'a, P, O>(
     catalog: &'a crate::scan::concepts::file_relations::types::CatalogSnapshot,
@@ -804,12 +790,12 @@ where
             })
             .collect();
         let Some(core) = scratch.core_mut() else {
-            return ScreenedFile::new(results);
+            return ScreenedFile::from(results);
         };
         core.last_distinct_pairs = Count::from(0_usize);
         core.last_literal_positions = Count::from(0_usize);
         if results.is_empty() {
-            return ScreenedFile::new(results);
+            return ScreenedFile::from(results);
         }
 
         let lend_state = lend_completeness(&lend);
@@ -841,6 +827,6 @@ where
         for (key, entries) in by_group {
             self.screen_one_group(key, &entries, &ctx, &mut lend, core, &mut results);
         }
-        ScreenedFile::new(results)
+        ScreenedFile::from(results)
     }
 }

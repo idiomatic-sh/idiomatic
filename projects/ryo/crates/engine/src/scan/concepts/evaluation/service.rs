@@ -918,7 +918,7 @@ where
         counters.literal_positions = core.last_literal_positions;
 
         let eval_start = self.instruments.enter(ScanPoint::ScanEvaluation.into());
-        let verdicts: Vec<Verdict> = screened.rules().iter().map(|rule| rule.verdict).collect();
+        let verdicts: Vec<Verdict> = screened.as_ref().iter().map(|rule| rule.verdict).collect();
         let view = EvalFileView {
             file,
             demand,

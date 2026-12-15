@@ -205,7 +205,7 @@ pub(crate) fn cell_charge(rows: RowCount, width: Count) -> Count {
 
 /// Sums saturating cell charges across carried inputs, project tables, and host tables without
 /// reading any cells.
-pub(crate) fn total_input_charge<S>(
+fn total_input_charge<S>(
     buffers: &mut FileBuffers<S>,
     inputs: &[CarriedMemoTable<S::Table>],
     project: &[ProjectMemoTable<S::Table>],

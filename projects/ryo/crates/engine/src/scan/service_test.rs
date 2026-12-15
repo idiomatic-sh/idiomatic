@@ -167,7 +167,7 @@ impl<L: ryo_tree::locate::interface::LocateServicePort> ScreeningPass<TestStore,
         O: FileProject,
         F: FactAccess,
     {
-        ScreenedFile::new(Vec::new())
+        ScreenedFile::from(Vec::new())
     }
 }
 impl BindServicePort for TestStub {

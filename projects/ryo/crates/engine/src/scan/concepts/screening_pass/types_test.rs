@@ -17,6 +17,6 @@ fn screened_file_preserves_input_order() {
             verdict: Verdict::Run,
         },
     ];
-    let screened = ScreenedFile::new(items.clone());
-    assert_eq!(screened.rules(), items.as_slice());
+    let screened = ScreenedFile::from(items.clone());
+    assert_eq!(screened.as_ref(), items.as_slice());
 }

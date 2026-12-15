@@ -138,7 +138,7 @@ where
 
     /// Reports whether scan dispatch delivered at least one frontier (possibly implicit empty) for
     /// `(file, request)`.
-    pub(crate) fn is_dispatched(&self, file: FileId, request: RequestPlace) -> DispatchPresence {
+    fn is_dispatched(&self, file: FileId, request: RequestPlace) -> DispatchPresence {
         if self
             .dispatched_requests
             .binary_search(&DispatchedRequest { file, request })

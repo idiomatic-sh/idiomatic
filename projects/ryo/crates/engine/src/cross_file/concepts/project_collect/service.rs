@@ -70,7 +70,7 @@ impl DigestState {
     }
 
     /// Mixes one domain-tagged byte slice with length-prefixing into the digest state.
-    pub(crate) fn mix(&mut self, tag: DigestTag, bytes: ByteSlice<'_>) {
+    fn mix(&mut self, tag: DigestTag, bytes: ByteSlice<'_>) {
         const P0: u64 = 0x9E37_79B9_7F4A_7C15_u64;
         const P1: u64 = 0xBF58_476D_1CE4_E5B9_u64;
         let tag_u64 = match tag {
@@ -300,7 +300,7 @@ where
     }
 
     /// Decodes one language `Symbol` from `symbols` into the destination `Dictionary`.
-    pub(crate) fn intern_language_symbol(
+    fn intern_language_symbol(
         &self,
         symbols: &Symbols,
         raw_word: CellWord,
@@ -678,7 +678,7 @@ where
 
 /// Builds the full cache key for closed project collection including root check and input digest.
 #[must_use = "Pass ClosedPopulationKey to ClosedPopulations::find or ProjectCollectService::ensure_closed_population."]
-pub(crate) fn closed_population_key<S, O>(
+fn closed_population_key<S, O>(
     inputs: &ProjectInputs<'_, O>,
     inventory_files: &[RequestFile<'_>],
     joined: &JoinedHandovers<S>,

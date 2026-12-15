@@ -68,7 +68,7 @@ where
 
 /// Groups active non-refused enabled bindings of `file` by `(load, language)`.
 #[must_use = "Iterate the grouped bindings to screen each target group."]
-pub(crate) fn group_entries_for_file<H, P, O>(
+fn group_entries_for_file<H, P, O>(
     shared: &FrozenScan<'_, H>,
     file: &ScanFile<'_, P, O>,
 ) -> BTreeMap<GroupKey, Vec<GroupRuleEntry>> {

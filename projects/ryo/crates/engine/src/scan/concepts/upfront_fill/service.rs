@@ -50,7 +50,7 @@ const INLINE_UPFRONT_WORDS: usize = 4_usize;
 /// covered by the walk) are NEVER upfront: cheap syntax witnesses run first in `Screen::checks` and
 /// semantic relations fill lazily only when a surviving rule reaches them.
 #[must_use = "Check upfront eligibility before eagerly filling a catalog relation."]
-pub(crate) fn is_upfront_relation(
+fn is_upfront_relation(
     catalog: &CatalogSnapshot,
     walk: &LanguageWalkSnapshot,
     rel: Relation,

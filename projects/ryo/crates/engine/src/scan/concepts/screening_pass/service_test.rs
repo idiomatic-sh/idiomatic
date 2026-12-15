@@ -516,8 +516,8 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
         root: &root,
     };
     let screened = pass.pass::<_, NoFactSource>(&ok_file, FileLend::NotLent, &mut scratch);
-    assert_eq!(screened.rules().len(), 1_usize);
-    assert_eq!(screened.rules()[0].verdict, Verdict::Skip);
+    assert_eq!(screened.as_ref().len(), 1_usize);
+    assert_eq!(screened.as_ref()[0].verdict, Verdict::Skip);
 
     let failed = InputReadFailure::from("unreadable".to_owned());
     let fail_file = ScanFile {
@@ -526,7 +526,7 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
     };
     let screened_fail = pass.pass::<_, NoFactSource>(&fail_file, FileLend::NotLent, &mut scratch);
     // Failed read bypasses contents exclusion, so verdict stays Run.
-    assert_eq!(screened_fail.rules()[0].verdict, Verdict::Run);
+    assert_eq!(screened_fail.as_ref()[0].verdict, Verdict::Run);
 }
 
 /// Test-only helper invoking `visit` with a checks-phase `FileInputs` view (wiring lazy fills when lent).
