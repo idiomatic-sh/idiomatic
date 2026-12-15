@@ -135,6 +135,15 @@ pub(crate) struct TestEventLog {
     inner: Arc<Mutex<(Vec<LogEvent>, Vec<String>)>>,
 }
 
+// A recorder is identified by its event sink. Two fresh logs remain distinct
+// even when both are empty, while a cloned handle denotes the same recorder.
+impl PartialEq for TestEventLog {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+}
+impl Eq for TestEventLog {}
+
 impl TestEventLog {
     /// Snapshot all recorded events.
     pub(crate) fn events(&self) -> Vec<LogEvent> {
