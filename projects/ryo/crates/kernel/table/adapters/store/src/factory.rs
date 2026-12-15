@@ -16,8 +16,10 @@ use std::rc::Rc;
 ///
 /// # Worker isolation
 ///
-///
-/// A factory can cross threads. Its worker, local table, borrowed reader, writer, filler and prepared shape remain on their original worker.
+/// A factory can cross threads. The public contract makes no such promise for
+/// its worker, local table, borrowed reader, writer, filler or prepared shape.
+/// The examples check what a caller can do through the public contract. The
+/// store's unit tests also check the concrete types before their erasure.
 ///
 /// ```compile_fail,E0277
 /// # use instrumentation::Off;
@@ -179,7 +181,7 @@ pub(crate) fn bind(
     table: impl TableServicePort,
     kit: impl Instruments,
 ) -> impl TablesServicePort<
-    Store: ryo_table::worker_tables::interface::WorkerTablesServicePort<
+    Store = impl ryo_table::worker_tables::interface::WorkerTablesServicePort<
         Packed = packed_table::types::PackedTable,
         Prepared = prepared_shape::types::PreparedShape,
         Table = worker_table::interface::WorkerTable<

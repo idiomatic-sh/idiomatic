@@ -339,7 +339,17 @@ fn distinguishes_borrowed_raw_cells_from_their_worker_view() {
         crate::tables::types_test::pool::new(Off),
         std::rc::Rc::default(),
     );
+    check_isolation(context.as_ref());
     check(&super::factory::new(Off), &context);
+}
+
+fn check_isolation<C>(_: &C)
+where
+    C: super::super::worker_table::interface::WorkerTableServicePort,
+{
+    use crate::tables::types_test::WorkerLocal as _;
+    use std::marker::PhantomData;
+    PhantomData::<super::service::WorkerReader<'_, C>>.require_local();
 }
 
 fn check<C>(

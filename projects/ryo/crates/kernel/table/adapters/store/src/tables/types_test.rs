@@ -77,7 +77,7 @@ pub(crate) fn stores(
     pool: impl ryo_table::column_pool::interface::ColumnPoolServicePort,
     kit: impl Instruments,
 ) -> impl ryo_table::tables::interface::TablesServicePort<
-    Store: ryo_table::worker_tables::interface::WorkerTablesServicePort<
+    Store = impl ryo_table::worker_tables::interface::WorkerTablesServicePort<
         Packed = crate::tables::concepts::packed_table::types::PackedTable,
         Prepared = crate::tables::concepts::prepared_shape::types::PreparedShape,
         Table = worker_table::interface::WorkerTable<
@@ -147,4 +147,29 @@ pub(crate) fn row_span(point: PointName, input: u64, output: u64) -> RecordedSpa
             },
         ],
     )
+}
+
+/// Exactly one implementation applies to a local type. If a concrete type becomes
+/// `Send`, both markers apply and the assertion fails to compile with E0283.
+pub(crate) trait WorkerLocal<Marker> {
+    /// Ask type inference to select the unique applicable marker.
+    fn require_local(&self) {}
+}
+
+impl<T> WorkerLocal<()> for T {}
+impl<T: Send> WorkerLocal<std::thread::Thread> for T {}
+
+#[test]
+fn concrete_worker_and_local_storage_stay_on_the_worker() {
+    use ryo_table::table_write::interface::TableWriteServicePort as _;
+    use ryo_table::tables::{interface::TablesServicePort as _, types::WorkerShare};
+    use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+    // Use the private composition that preserves the concrete worker's auto traits.
+    let factory = stores(pool::new(Off), Off);
+    let mut worker = factory.worker(WorkerShare(1.into()));
+    worker.require_local();
+    let prepared = worker.prepare(&test_shape(&[("k", CellKind::Number)]));
+    prepared.require_local();
+    let table = worker.write(&prepared, 0.into()).finish();
+    table.require_local();
 }
