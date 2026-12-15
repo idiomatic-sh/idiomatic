@@ -14,6 +14,7 @@ use ryo_language::{GivenProjectInventory, ProjectSearchScope};
 use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheFailure, Kept};
 use ryo_query::outbound::cache::types::{CachePersistence, KeptEntry, KeptKey, KeptScope};
+use ryo_query::outbound::load::types::PackCachePolicy;
 use ryo_query::{
     CacheError, CacheOutboundPort as _, ClosedInventory, Corpus, CorpusListing, NamedQuery,
     ProjectAuthorityInputs, QueryApplicability, QueryError, QueryRequest, RepositorySource,
@@ -28,6 +29,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// Input for one composition test row.
 #[derive(Clone, Debug)]
 enum CompositionInput {
+    /// Compare store construction and a subsequent read on one recorder.
+    StoreTiming,
+    /// Observe repository skips and the pack cache when the path is empty.
+    EmptyDirectoryPolicy,
     /// Pair `(store, root)` for `store_skip`.
     StoreSkip {
         /// Store directory path.
@@ -52,6 +57,20 @@ enum CompositionInput {
 /// Output observed by one composition test row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum CompositionOutcome {
+    /// Cumulative construction counts and the memory store's initial contents.
+    StoreTiming {
+        /// After discard, disk, memory, and the first memory read.
+        calls: [u64; 4],
+        /// Complete snapshot from the first memory read.
+        snapshot: Kept,
+    },
+    /// Policy selected by an empty cache path.
+    DirectoryPolicy {
+        /// Repository paths excluded from the scan.
+        skipped: Vec<ryo_language::FilePath>,
+        /// Compiled rule pack retention.
+        packs: PackCachePolicy,
+    },
     /// Counts of empty reads and ignored writes on the injected observer.
     DiscardOutcomes {
         /// Reads that returned an empty snapshot.
@@ -107,6 +126,24 @@ type PolicyFailure = &'static str;
 
 /// Rows proving all `store_skip` normalization/symlink cases and REQ-SDK-9 unidentified-build behavior.
 const POLICY_CASES: &[Case<PolicyInput, PolicyValue, PolicyFailure>] = &[
+    Case {
+        name: CaseName("only the memory store records memory construction"),
+        word: Word::Succeeds,
+        input: || CompositionInput::StoreTiming,
+        expect: Expect::Value(CompositionOutcome::StoreTiming {
+            calls: [0, 0, 1, 1],
+            snapshot: Kept { scopes: Vec::new() },
+        }),
+    },
+    Case {
+        name: CaseName("an empty directory skips no sources and disables pack caching"),
+        word: Word::Succeeds,
+        input: || CompositionInput::EmptyDirectoryPolicy,
+        expect: Expect::Value(CompositionOutcome::DirectoryPolicy {
+            skipped: Vec::new(),
+            packs: PackCachePolicy::Disabled,
+        }),
+    },
     Case {
         name: CaseName("discard store reports empty reads and unchanged writes to the caller"),
         word: Word::Succeeds,
@@ -543,9 +580,48 @@ fn eval_pack_cache_cold_to_warm() -> Result<PolicyValue, PolicyFailure> {
     })
 }
 
+/// Keep all four observations on the recorder supplied to every store.
+fn store_timing() -> Result<PolicyValue, PolicyFailure> {
+    use instrumentation::recording::Recorder;
+
+    let recorder = Recorder::default();
+    let calls = || {
+        recorder
+            .snapshot()
+            .expect("recorded construction")
+            .threads
+            .values()
+            .filter_map(|thread| thread.points.get("sdk.cache.memory"))
+            .map(|point| point.calls)
+            .sum::<u64>()
+    };
+    let _discard = CacheAdapter::off_with(recorder.clone());
+    let after_discard = calls();
+    let dir = tempfile::tempdir().expect("cache directory");
+    let _disk = CacheAdapter::at_with(dir.path().to_owned(), recorder.clone());
+    let after_disk = calls();
+    let memory = CacheAdapter::memory_with(recorder.clone());
+    let after_memory = calls();
+    let snapshot = memory.read().map_err(|_err| "memory read failed")?;
+    Ok(CompositionOutcome::StoreTiming {
+        calls: [after_discard, after_disk, after_memory, calls()],
+        snapshot,
+    })
+}
+
 /// Evaluates one composition test input.
 fn policy(input: PolicyInput) -> Result<PolicyValue, PolicyFailure> {
     match input {
+        CompositionInput::StoreTiming => store_timing(),
+        CompositionInput::EmptyDirectoryPolicy => {
+            use crate::domain::cache::types::KeptRun as _;
+            let store = CacheAdapter::at(PathBuf::new());
+            let root = ryo_language::RootPath::from("..".to_owned());
+            Ok(CompositionOutcome::DirectoryPolicy {
+                skipped: store.skipped(&root).0,
+                packs: store.pack_cache(),
+            })
+        }
         CompositionInput::StoreSkip { store, root } => {
             let actual = connect()
                 .store_skip(&store, &root)
@@ -645,40 +721,4 @@ fn subject(input: Input) -> Result<Value, Failure> {
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
     run(POLICY_CASES, Word::Succeeds, policy);
-}
-
-#[test]
-fn only_the_memory_store_records_memory_construction() {
-    use instrumentation::recording::Recorder;
-
-    let recorder = Recorder::default();
-    let calls = || {
-        recorder
-            .snapshot()
-            .expect("recorded construction")
-            .threads
-            .values()
-            .filter_map(|thread| thread.points.get("sdk.cache.memory"))
-            .map(|point| point.calls)
-            .sum::<u64>()
-    };
-    let _discard = CacheAdapter::off_with(recorder.clone());
-    assert_eq!(calls(), 0);
-    let dir = tempfile::tempdir().expect("cache directory");
-    let _disk = CacheAdapter::at_with(dir.path().to_owned(), recorder.clone());
-    assert_eq!(calls(), 0);
-    let memory = CacheAdapter::memory_with(recorder.clone());
-    assert_eq!(calls(), 1);
-    assert_eq!(memory.read().expect("empty findings"), Kept::default());
-    assert_eq!(calls(), 1);
-}
-
-#[test]
-fn an_empty_directory_skips_no_sources_and_disables_pack_caching() {
-    use crate::domain::cache::types::KeptRun as _;
-    use ryo_query::outbound::load::types::PackCachePolicy;
-    let store = CacheAdapter::at(PathBuf::new());
-    let root = ryo_language::RootPath::from("..".to_owned());
-    assert_eq!(store.skipped(&root).0, Vec::<ryo_language::FilePath>::new());
-    assert!(matches!(store.pack_cache(), PackCachePolicy::Disabled));
 }
