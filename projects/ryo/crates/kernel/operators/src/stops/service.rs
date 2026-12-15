@@ -34,7 +34,6 @@ use crate::stops::concepts::sets::interface::SetsServicePort as _;
 use crate::stops::concepts::sets::service as sets;
 use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
-use crate::worker::types::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::{TextBytes, TextLookup};
 use ryo_table::stored_read::interface::StoredReadServicePort;
@@ -79,9 +78,6 @@ impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     fn operation_observer(&self) -> &I {
         &self.instruments
     }
-}
-impl<I, Prefix, Fns> ScalarFamily for StopsService<I, Prefix, Fns> {
-    type Selection = Fns;
 }
 impl<I: Instruments, Prefix: PrefixServicePort, Fns: ScalarSelectionServicePort>
     StopsService<I, Prefix, Fns>
@@ -641,6 +637,7 @@ impl<
     Fns: ScalarSelectionServicePort + Send + Sync,
 > StopsServicePort<S> for StopsService<I, Prefix, Fns>
 {
+    type Selection = Fns;
     type Prefix = Prefix;
     fn prefix(&self) -> &Self::Prefix {
         &self.prefix
@@ -751,6 +748,7 @@ fn condition(bound: &BoundNode) -> Option<&Scalar> {
 }
 
 impl<I, Prefix, Fns> ScalarBindingsServicePort for StopsService<I, Prefix, Fns> {
+    type Selection = Fns;
     fn selected_functions(&self) -> &Fns {
         &self.items
     }

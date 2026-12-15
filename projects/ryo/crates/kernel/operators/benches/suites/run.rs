@@ -1,7 +1,7 @@
 //! Construct a worker driver with its installed kernel and stop services.
 use crate::builder::Work;
 use crate::fixtures::Services;
-use crate::fixtures::{CapturedTable, Oracle};
+use crate::fixtures::{CapturedTable, Invocation, Oracle};
 use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use divan::Bencher;
@@ -872,7 +872,7 @@ impl<Owner: ?Sized> Counterexample<Owner> for PackedAnswer {
 /// Restore the original union before measuring its worker's packing loan.
 pub(crate) fn restore_union<Words>(
     dictionaries: Words,
-    data: fixtures::Invocation,
+    data: Invocation,
 ) -> Result<
     (
         Work<impl TreeReadServicePort, Words, impl RunServicePort<Store>>,
@@ -905,7 +905,7 @@ impl<
     Words: InternServicePort,
     Tree: TreeReadServicePort,
     D: RunServicePort<Store> + 'static,
-    Bind: FnOnce(Words, fixtures::Invocation) -> Result<(Work<Tree, Words, D>, Oracle), OperatorFault>,
+    Bind: FnOnce(Words, Invocation) -> Result<(Work<Tree, Words, D>, Oracle), OperatorFault>,
 > ReplayCase<RecordingKit, (RecordingKit, Words, Bind)> for WorkerWriteReplay
 {
     const OPERATION: OperationId = OperationId::new("worker.pack");

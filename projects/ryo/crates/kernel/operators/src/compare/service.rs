@@ -6,7 +6,6 @@ use super::collections::functions::interface::{
 use super::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use super::concepts::glob_pattern::types::TextGlobProgram;
 use super::types::FunctionItems;
-use crate::worker::types::ScalarFamily;
 
 use super::schema::{DynamicPatternScope, ScalarCell};
 
@@ -205,12 +204,10 @@ impl<I: Instruments, Fns> ObservationServicePort for CompareService<I, Fns> {
 }
 
 impl<I, Fns> ScalarBindingsServicePort for CompareService<I, Fns> {
+    type Selection = Fns;
     fn selected_functions(&self) -> &Fns {
         &self.items
     }
-}
-impl<I, Fns> ScalarFamily for CompareService<I, Fns> {
-    type Selection = Fns;
 }
 impl<I: Instruments, Fns: ScalarSelectionServicePort> CompareService<I, Fns> {
     /// Use the selected instrumentation for binding. Row evaluation remains unobserved.

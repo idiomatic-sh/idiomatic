@@ -16,7 +16,6 @@ use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::{Inputs, Work};
-use crate::worker::types::ScalarFamily;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_operators::prefix::interface::PrefixServicePort;
@@ -235,12 +234,10 @@ pub(crate) fn execute_with_driver_cursors(
 
 /// Default-independent policy for measuring the decisions made within the frame.
 pub(crate) struct Proceed<P>(pub(crate) P);
-impl<P> ScalarFamily for Proceed<P> {
-    type Selection = FunctionItems;
-}
 impl<S: WorkerTablesServicePort, Prefix: PrefixServicePort> StopsServicePort<S>
     for Proceed<Prefix>
 {
+    type Selection = FunctionItems;
     type Prefix = Prefix;
     fn prefix(&self) -> &Self::Prefix {
         &self.0

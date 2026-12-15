@@ -13,7 +13,6 @@ use crate::prepare::types::PreparedNode;
 use crate::prepare::types::PreparedProgram;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
-use crate::worker::types::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
@@ -49,11 +48,6 @@ impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>
         )
     }
 }
-impl<I: Instruments, K: ScalarFamily, X: ScalarFamily<Selection = K::Selection>> ScalarFamily
-    for KernelPrepareService<K, X, I>
-{
-    type Selection = K::Selection;
-}
 impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>
     KernelPrepareServicePort for KernelPrepareService<K, X, I>
 {
@@ -81,9 +75,14 @@ impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>
     }
 }
 
-impl<I: Instruments, Store: Tables, K: KernelsServicePort<Store>, X: KernelsServicePort<Store>>
-    KernelsServicePort<Store> for KernelPrepareService<K, X, I>
+impl<
+    I: Instruments,
+    Store: Tables,
+    K: KernelsServicePort<Store>,
+    X: KernelsServicePort<Store, Selection = K::Selection>,
+> KernelsServicePort<Store> for KernelPrepareService<K, X, I>
 {
+    type Selection = K::Selection;
 }
 
 /// Exclusive resources for a single operation.

@@ -41,7 +41,6 @@ use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker;
-use crate::worker::types::ScalarFamily;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
@@ -109,9 +108,6 @@ impl OperatorShapeServicePort<OperatorCall> for ProjectOverride {
         worker(ryo_symbols::factory::new(Off), Off).shape_of(call, inputs)
     }
 }
-impl ScalarFamily for ProjectOverride {
-    type Selection = FunctionItems;
-}
 impl KernelPrepareServicePort for ProjectOverride {
     fn prepare(
         &self,
@@ -125,7 +121,9 @@ impl KernelPrepareServicePort for ProjectOverride {
             .prepare(program, node, inputs, kind_words, symbols)
     }
 }
-impl KernelsServicePort<Store> for ProjectOverride {}
+impl KernelsServicePort<Store> for ProjectOverride {
+    type Selection = FunctionItems;
+}
 impl ActiveKernelFactory<Store> for ProjectOverride {
     fn bind<'a, D, P, R>(
         kernels: &'a Self,

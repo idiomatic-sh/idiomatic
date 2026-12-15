@@ -21,7 +21,6 @@ use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::scalar_match::interface::ScalarMatchServicePort;
-use crate::worker::types::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
@@ -48,10 +47,8 @@ impl<I: Instruments, F, B, W> ObservationServicePort for ScalarEvaluationService
         self.kit
     }
 }
-impl<I, F, B, W> ScalarFamily for ScalarEvaluationService<'_, I, F, B, W> {
-    type Selection = F;
-}
 impl<I, F, B, W> ScalarBindingsServicePort for ScalarEvaluationService<'_, I, F, B, W> {
+    type Selection = F;
     fn selected_functions(&self) -> &F {
         self.items
     }

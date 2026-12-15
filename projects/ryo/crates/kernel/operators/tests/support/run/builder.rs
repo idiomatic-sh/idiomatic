@@ -51,7 +51,6 @@ use ryo_operators::run::types::TextCarriage;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::RelationInput;
 use ryo_operators::worker::interface::WorkerServicePort;
-use ryo_operators::worker::types::ScalarFamily;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::terms::collections::vocabularies;
@@ -81,7 +80,7 @@ pub(crate) fn operator_catalog(
 pub(crate) fn kernels<I, Words>(
     dictionaries: Words,
     kit: I,
-) -> impl KernelsServicePort<Store> + ScalarFamily<Selection = FunctionItems>
+) -> impl KernelsServicePort<Store, Selection = FunctionItems>
 where
     I: Instruments,
     Words: InternServicePort,

@@ -39,7 +39,6 @@ use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::types::Publication;
 use crate::run_driver::interface::RunDriverServicePort;
-use crate::worker::types::ScalarFamily;
 use instrumentation::MeasurementCount;
 
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -234,12 +233,6 @@ impl<Select, Uniqueness, C, I: Instruments, Words, Ops, Fns: ScalarSelectionServ
     }
 }
 
-impl<Select, Uniqueness, C, I, Words, Ops, Fns> ScalarFamily
-    for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
-{
-    type Selection = Fns;
-}
-
 impl<
     Store: Tables,
     Select: SelectServicePort,
@@ -251,6 +244,7 @@ impl<
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 > KernelsServicePort<Store> for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 {
+    type Selection = Fns;
 }
 
 impl<Select, Uniqueness, C, I, Ops, Fns, Words: InternServicePort> BindingWordsServicePort
@@ -274,6 +268,7 @@ impl<Select, Uniqueness, C: CompareServicePort, I, Words, Ops, Fns> KernelBindin
 impl<Select, Uniqueness, C, I, Words, Ops, Fns> ScalarBindingsServicePort
     for KernelsService<C, I, Words, Select, Uniqueness, Ops, Fns>
 {
+    type Selection = Fns;
     fn selected_functions(&self) -> &Fns {
         &self.items
     }

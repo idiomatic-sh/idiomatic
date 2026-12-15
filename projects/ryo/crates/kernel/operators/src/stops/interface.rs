@@ -9,6 +9,8 @@ use crate::stops::types::StopAnswer;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// Checks whether a node is already known empty in the current file.
 pub trait StopsServicePort<S: WorkerTablesServicePort>: Send + Sync {
+    /// Scalar vocabulary selected for this worker.
+    type Selection;
     /// Borrow the configured syntax worker shared by active scans and lazy probes.
     type Prefix: PrefixServicePort;
     /// Borrow the configured syntax worker.

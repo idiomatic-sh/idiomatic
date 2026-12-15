@@ -25,7 +25,6 @@ use crate::{
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::types::Function, compare::types::FunctionItems,
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorItems,
-    worker::types::ScalarFamily,
 };
 use PredicateOutcome::{Fails, Holds};
 use instrumentation::Off;
@@ -187,12 +186,10 @@ struct CountingCompare<C> {
 impl<C: ScalarBindingsServicePort<Selection = FunctionItems>> ScalarBindingsServicePort
     for CountingCompare<C>
 {
+    type Selection = FunctionItems;
     fn selected_functions(&self) -> &Self::Selection {
         ScalarBindingsServicePort::selected_functions(&self.inner)
     }
-}
-impl<C> ScalarFamily for CountingCompare<C> {
-    type Selection = FunctionItems;
 }
 impl<C: CompareServicePort> CompareServicePort for CountingCompare<C> {
     fn bind(

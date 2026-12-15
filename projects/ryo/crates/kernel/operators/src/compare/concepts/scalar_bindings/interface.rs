@@ -1,7 +1,8 @@
 //! Share the selected scalar implementation with the row evaluator.
-use crate::worker::types::ScalarFamily;
 /// A comparison binder supplies its configured scalar mapping to the row evaluator.
-pub trait ScalarBindingsServicePort: ScalarFamily {
+pub trait ScalarBindingsServicePort {
+    /// Scalar vocabulary chosen at construction.
+    type Selection;
     /// Borrow the policy used when binding predicates.
     fn selected_functions(&self) -> &Self::Selection;
 }

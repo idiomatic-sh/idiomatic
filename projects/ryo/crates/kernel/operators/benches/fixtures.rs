@@ -48,7 +48,6 @@ use ryo_operators::run::types::NativeExtent;
 use ryo_operators::run::types::NodeTable;
 use ryo_operators::run_driver::interface::RunDriverServicePort;
 use ryo_operators::steps::types::PlanNodeId;
-use ryo_operators::worker::types::ScalarFamily;
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -883,9 +882,6 @@ impl<K: KernelPrepareServicePort> OperatorShapeServicePort<OperatorCall> for Dir
         self.0.shape_of(call, inputs)
     }
 }
-impl<K: ScalarFamily> ScalarFamily for DirectKernel<K> {
-    type Selection = K::Selection;
-}
 impl<K: KernelPrepareServicePort> KernelPrepareServicePort for DirectKernel<K> {
     fn prepare(
         &self,
@@ -901,6 +897,7 @@ impl<K: KernelPrepareServicePort> KernelPrepareServicePort for DirectKernel<K> {
 impl<S: WorkerTablesServicePort, K: KernelsServicePort<S>> KernelsServicePort<S>
     for DirectKernel<K>
 {
+    type Selection = K::Selection;
 }
 
 impl<S: WorkerTablesServicePort, K: KernelsServicePort<S>> ActiveKernelFactory<S>

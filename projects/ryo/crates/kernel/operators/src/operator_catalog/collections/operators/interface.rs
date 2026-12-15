@@ -28,7 +28,7 @@ use ryo_table::table::schema::Shape;
 /// #         self.0.prepare(p, n, shapes, kinds, words)
 /// #     }
 /// # }
-/// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort, K: KernelPrepareServicePort> KernelsServicePort<S> for MissingKernel<K> {}
+/// impl<S: ryo_table::worker_tables::interface::WorkerTablesServicePort, K: KernelPrepareServicePort> KernelsServicePort<S> for MissingKernel<K> { type Selection = (); }
 /// ```
 ///
 /// An active kernel factory must actually bind a scoped execution.

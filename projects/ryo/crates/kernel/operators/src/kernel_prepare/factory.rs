@@ -7,7 +7,6 @@ use crate::kernels::interface::KernelsServicePort;
 use crate::operator_catalog::types::OperatorName;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run_driver::interface::RunDriverServicePort;
-use crate::worker::types::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
@@ -17,11 +16,11 @@ pub fn new<S, K, X>(
     name: OperatorName,
     replacement: X,
     kit: impl Instruments,
-) -> impl KernelsServicePort<S> + ScalarFamily<Selection = K::Selection>
+) -> impl KernelsServicePort<S, Selection = K::Selection>
 where
     S: WorkerTablesServicePort,
-    K: KernelsServicePort<S> + ScalarFamily,
-    X: KernelsServicePort<S> + ScalarFamily<Selection = K::Selection>,
+    K: KernelsServicePort<S>,
+    X: KernelsServicePort<S, Selection = K::Selection>,
 {
     KernelPrepareService {
         primary,

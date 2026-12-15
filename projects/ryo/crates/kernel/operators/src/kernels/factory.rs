@@ -10,7 +10,6 @@ use crate::operator_catalog::collections::operators::interface::{
     OperatorBindings, OperatorSelection,
 };
 use crate::operator_catalog::types::OperatorCall;
-use crate::worker::types::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
@@ -23,8 +22,7 @@ pub fn new<S, C, I, Words, Select, Uniqueness, Ops, Fns, Catalog>(
     instruments: I,
     select: Select,
     uniqueness: Uniqueness,
-) -> impl KernelsServicePort<S>
-+ ScalarFamily<Selection = Fns>
+) -> impl KernelsServicePort<S, Selection = Fns>
 + use<S, C, I, Words, Select, Uniqueness, Ops, Fns, Catalog>
 where
     S: WorkerTablesServicePort,

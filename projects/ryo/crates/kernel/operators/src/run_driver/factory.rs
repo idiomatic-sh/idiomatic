@@ -4,11 +4,28 @@ use super::service::RunDriverService;
 use crate::kernels::interface::KernelsServicePort;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::stops::interface::StopsServicePort;
-use crate::worker::types::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Select recursive execution with the supplied kernel and stop policies.
+///
+/// Matches the scalar selection type across the binder, evaluator and stop policy.
+/// This type check cannot establish that two instances share a configuration. The
+/// composition root is responsible for supplying clones of one configured selection.
+///
+/// ```compile_fail,E0271
+/// use instrumentation::Off;
+/// use ryo_operators::kernels::interface::KernelsServicePort;
+/// use ryo_operators::compare::types::FunctionItems;
+/// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+/// struct OtherSelection;
+/// fn mismatched<Store: WorkerTablesServicePort, K: KernelsServicePort<Store, Selection = OtherSelection>>(kernels: K,prefix:impl ryo_operators::prefix::interface::PrefixServicePort) {
+///     let stops = ryo_operators::stops::factory::new::<Store, _, _, _>(FunctionItems,prefix, Off);
+///     let _ = ryo_operators::run_driver::factory::new::<Store,_,_,_,_>(
+///         kernels, stops, ryo_operators::run::concepts::evaluate::factory::new(Off), Off,
+///     );
+/// }
+/// ```
 pub fn new<S, K, T, E, I>(
     kernels: K,
     stops: T,
@@ -17,8 +34,8 @@ pub fn new<S, K, T, E, I>(
 ) -> impl RunDriverServicePort<S, Prefix = T::Prefix>
 where
     S: Tables,
-    K: KernelsServicePort<S> + ScalarFamily,
-    T: StopsServicePort<S> + ScalarFamily<Selection = K::Selection>,
+    K: KernelsServicePort<S>,
+    T: StopsServicePort<S, Selection = K::Selection>,
     E: EvaluateServicePort + Sync,
     I: Instruments,
 {

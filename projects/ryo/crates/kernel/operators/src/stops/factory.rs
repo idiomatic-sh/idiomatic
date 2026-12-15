@@ -3,7 +3,6 @@ use super::interface::StopsServicePort;
 use super::service::StopsService;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::prefix::interface::PrefixServicePort;
-use crate::worker::types::ScalarFamily;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
@@ -18,7 +17,7 @@ pub fn new<S, Fns, Prefix, I>(
     items: Fns,
     prefix: Prefix,
     instruments: I,
-) -> impl StopsServicePort<S, Prefix = Prefix> + ScalarFamily<Selection = Fns> + Clone
+) -> impl StopsServicePort<S, Prefix = Prefix, Selection = Fns> + Clone
 where
     S: WorkerTablesServicePort,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,

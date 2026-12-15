@@ -7,4 +7,6 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 pub trait KernelsServicePort<S: WorkerTablesServicePort>:
     KernelPrepareServicePort + ActiveKernelFactory<S>
 {
+    /// Scalar vocabulary selected for this worker.
+    type Selection;
 }
