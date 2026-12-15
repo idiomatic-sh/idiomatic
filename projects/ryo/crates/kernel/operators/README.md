@@ -11,7 +11,7 @@ use ryo_operators::operator_catalog::types::{OperatorCall, OperatorLookup, Opera
 use ryo_operators::steps::types::StepNumber;
 use ryo_operators::operator_catalog::types::OperatorItems;
 
-let catalog = ryo_operators::operator_catalog::factory::new(OperatorItems::all(), instrumentation::Off);
+let catalog = ryo_operators::operator_catalog::factory::new(OperatorItems, instrumentation::Off);
 assert!(matches!(
     catalog.find("join".into()),
     OperatorLookup::Named(OperatorName::Join)

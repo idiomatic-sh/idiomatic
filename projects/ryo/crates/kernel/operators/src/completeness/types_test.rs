@@ -22,7 +22,7 @@ impl CompletenessServicePort for BasePolicy {
 
 #[test]
 fn policy_observes_the_same_catalog_identity_for_distinct_base_inputs() {
-    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
     let left = OperatorCall::Base(RelationInput::from(2));
     let right = OperatorCall::Base(RelationInput::from(3));
     assert_ne!(left, right);

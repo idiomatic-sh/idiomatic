@@ -30,7 +30,7 @@ fn schema(names: &[(&str, CellKind)]) -> Shape {
 
 #[test]
 fn catalog_contract() {
-    check(&super::factory::new(OperatorItems::all(), Off));
+    check(&super::factory::new(OperatorItems, Off));
 }
 
 fn check(catalog: &impl OperatorCatalogServicePort) {
@@ -98,7 +98,7 @@ fn check(catalog: &impl OperatorCatalogServicePort) {
 
 #[test]
 fn every_name_round_trips() {
-    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
     let names = catalog.operators();
     assert_eq!(names.len(), 34);
     assert_eq!(names.first(), Some(&OperatorName::SpanBetween));
@@ -119,7 +119,7 @@ fn every_name_round_trips() {
 }
 #[test]
 fn inputs_in_written_order() {
-    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
     let left = 1.into();
     let right = 2.into();
     let call = OperatorCall::Difference(SetArguments {
@@ -141,7 +141,7 @@ fn inputs_in_written_order() {
 
 #[test]
 fn shape_from_inputs_only() {
-    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
     let roots = schema(&[("root", Node), ("file", File), ("state", Number)]);
     let edges = schema(&[
         ("source", Node),

@@ -61,7 +61,7 @@ fn prepared_and_refused_metadata() {
     )
     .prepare(&program, &[], &mut dictionary)
     .unwrap();
-    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
     cases::check(
         PREPARATION,
         "the_kind_names_the_request_variant",

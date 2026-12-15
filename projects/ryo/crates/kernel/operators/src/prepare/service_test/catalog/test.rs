@@ -295,7 +295,7 @@ fn catalog_coverage(
     execute: impl Fn(OperatorName) -> bool,
 ) -> (BTreeSet<String>, BTreeSet<String>) {
     let recorder = Recorder::default();
-    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
     let mut lowered = BTreeSet::new();
     for call in crate::test_operations::calls() {
         let name = catalog.name(&call);

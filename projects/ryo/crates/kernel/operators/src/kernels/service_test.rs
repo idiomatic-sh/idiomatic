@@ -59,8 +59,8 @@ where
     Words: InternServicePort,
 {
     KernelsService::new(
-        &crate::operator_catalog::factory::new(OperatorItems::all(), kit.clone()),
-        crate::compare::factory::new(FunctionItems::all(), kit.clone()),
+        &crate::operator_catalog::factory::new(OperatorItems, kit.clone()),
+        crate::compare::factory::new(FunctionItems, kit.clone()),
         dictionaries,
         kit.clone(),
         crate::kernels::concepts::select::factory::new(kit.clone()),
@@ -221,7 +221,7 @@ fn swapped_kernel_answers_its_operator() {
         crate::run::concepts::run_driver::factory::new(
             swapped,
             crate::stops::factory::new(
-                FunctionItems::all(),
+                FunctionItems,
                 crate::builder::prefix(Off, &work.input.tree),
                 Off,
             ),
@@ -269,7 +269,7 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
         crate::run::concepts::run_driver::factory::new(
             selected,
             crate::stops::factory::new(
-                FunctionItems::all(),
+                FunctionItems,
                 crate::builder::prefix(Off, &work.input.tree),
                 Off,
             ),

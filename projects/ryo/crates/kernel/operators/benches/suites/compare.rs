@@ -40,13 +40,13 @@ use std::path::Path;
 pub(crate) fn compare_new(bencher: Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         fixtures::repeat(size, || {
-            op::compare::factory::new(FunctionItems::all(), hint::black_box(Off))
+            op::compare::factory::new(FunctionItems, hint::black_box(Off))
         });
     });
 }
 /// Compile the authored regular expression.
 pub(crate) fn compare_bind(bencher: Bencher<'_, '_>, size: u32) {
-    let service = op::compare::factory::new(FunctionItems::all(), Off);
+    let service = op::compare::factory::new(FunctionItems, Off);
     bencher.bench_local(|| {
         fixtures::repeat(size, || {
             fixtures::checked(
@@ -61,7 +61,7 @@ pub(crate) fn compare_bind(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Bind two alternative file patterns.
 pub(crate) fn compare_bind_globs(bencher: Bencher<'_, '_>, size: u32) {
-    let service = op::compare::factory::new(FunctionItems::all(), Off);
+    let service = op::compare::factory::new(FunctionItems, Off);
     let patterns = [
         "django/{db,utils}/**".to_owned().into(),
         "*/tests/*.py".to_owned().into(),
@@ -77,7 +77,7 @@ pub(crate) fn compare_bind_globs(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Evaluate alternating paths against prebound patterns.
 pub(crate) fn compare_holds(bencher: Bencher<'_, '_>, size: u32) {
-    let service = op::compare::factory::new(FunctionItems::all(), Off);
+    let service = op::compare::factory::new(FunctionItems, Off);
     let patterns = [
         "django/{db,utils}/**".to_owned().into(),
         "*/tests/*.py".to_owned().into(),
@@ -432,7 +432,7 @@ where
     T: ScalarCase,
 {
     let observer = T::POINT.map_or_else(|| kit.component(), |point| kit.at_point(point));
-    op::compare::factory::new(FunctionItems::all(), observer)
+    op::compare::factory::new(FunctionItems, observer)
 }
 
 /// Each selected operation has a distinct typed case and digest-pinned input/output.
@@ -465,7 +465,7 @@ macro_rules! scalar_cases {
                 let observer = kit.at_batch_point(
                     "ryo_operators::compare::concepts::scalar_evaluation::service::matched",
                 );
-                (op::compare::factory::new(FunctionItems::all(), observer), words)
+                (op::compare::factory::new(FunctionItems, observer), words)
             })?;
             suite.run_with::<PredicateReplay<InterpretedGlob>, _>(Capture::manifest(&root.join("glob_any")), |kit| predicate::<InterpretedGlob>(&kit))?;
             suite.run_with::<PredicateReplay<GlobCompiler>, _>(Capture::manifest(&root.join("glob_compiled")), |kit| predicate::<GlobCompiler>(&kit))?;

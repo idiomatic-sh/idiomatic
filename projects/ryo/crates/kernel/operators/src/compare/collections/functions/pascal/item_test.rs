@@ -85,7 +85,7 @@ fn function_contract() {
     let kit = Recorder::default();
     crate::cases::check_function(
         &super::factory::new(kit.clone()),
-        &crate::compare::factory::new(FunctionItems::all(), kit.clone()),
+        &crate::compare::factory::new(FunctionItems, kit.clone()),
         &kit,
         Function::Pascal,
         &ScalarCase::Text {

@@ -377,7 +377,7 @@ where
     I: Instruments,
 {
     let fixture_words = ryo_symbols::factory::new(Off);
-    let catalog = ops::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = ops::operator_catalog::factory::new(OperatorItems, Off);
     let mut call = calls()
         .into_iter()
         .find(|call| catalog.name(call) == kind)

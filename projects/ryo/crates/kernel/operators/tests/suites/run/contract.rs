@@ -125,7 +125,7 @@ fn observe(kit: &impl Instruments) {
         "the seed reaches both descendants"
     );
     let probed = select(ProbeMark::Probed(1.into()));
-    let catalog = ops::operator_catalog::factory::new(OperatorItems::all(), kit.clone());
+    let catalog = ops::operator_catalog::factory::new(OperatorItems, kit.clone());
     assert_eq!(
         catalog.shape(&probed, &[&roots, &edges]).unwrap(),
         schema(&["root", "parent", "child"]),
@@ -199,7 +199,7 @@ fn observe_render(kit: &impl Instruments, inputs: &[Shape], tables: Vec<TestTabl
 
 /// Compare uses the same observer as the file worker.
 fn observe_compare(kit: &impl Instruments) {
-    let compare = ryo_operators::compare::factory::new(FunctionItems::all(), kit.clone());
+    let compare = ryo_operators::compare::factory::new(FunctionItems, kit.clone());
     let starts = compare
         .bind(Function::StartsWith, b"d".as_slice().into())
         .unwrap();
@@ -384,7 +384,7 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
     let prepare = |substitute| {
         let catalog =
             ops::operator_catalog::factory::new(ReplacementOperators(Some(substitute)), Off);
-        let compare = ryo_operators::compare::factory::new(FunctionItems::all(), Off);
+        let compare = ryo_operators::compare::factory::new(FunctionItems, Off);
         ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _>(
             &catalog,
             compare,
@@ -447,7 +447,7 @@ impl OperatorBindings<OperatorCall> for ReplacementOperators {
         assert!(matches!(call, OperatorCall::Rows(_)));
         assert_eq!(inputs.len(), 0);
         let operation = self.0.as_ref().ok_or(OperatorFault::NotRun)?;
-        OperatorItems::all().bind_item(operation, inputs)
+        OperatorItems.bind_item(operation, inputs)
     }
 }
 
@@ -465,7 +465,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     assert_eq!(catalog.shape(&call, &[]), Ok(schema(&["replacement"])));
 
     let mut work = crate::operations::workload(OperatorName::Rows, 1, Off).unwrap();
-    let functions = FunctionItems::all();
+    let functions = FunctionItems;
     let compare = ryo_operators::compare::factory::new(functions.clone(), Off);
     let kernels = ryo_operators::kernels::factory::new(
         &catalog,
@@ -525,7 +525,7 @@ struct SuffixInsteadOfPrefix {
 
 fn replacement() -> SuffixInsteadOfPrefix {
     SuffixInsteadOfPrefix {
-        functions: FunctionItems::all(),
+        functions: FunctionItems,
         selections: Arc::default(),
     }
 }
@@ -581,7 +581,7 @@ impl ScalarSelectionServicePort for WrongKind {
 
 #[test]
 fn scalar_predicate_cannot_replace_a_text_maker_or_list_binder() {
-    let compare = ryo_operators::compare::factory::new(WrongKind(FunctionItems::all()), Off);
+    let compare = ryo_operators::compare::factory::new(WrongKind(FunctionItems), Off);
     assert!(matches!(
         compare.bind_globs(&[]),
         Err(OperatorFault::WrongBinding)
@@ -670,7 +670,7 @@ where
 
 #[test]
 fn selected_writer_and_predicate_drive_row_execution() {
-    let mut control = scalar_work(column(), lower("z"), FunctionItems::all());
+    let mut control = scalar_work(column(), lower("z"), FunctionItems);
     assert!(matches!(
         builder::execute(&mut control).unwrap(),
         NodeTable::Empty
@@ -687,7 +687,7 @@ fn selected_writer_and_predicate_drive_row_execution() {
 
 #[test]
 fn selected_writer_and_predicate_drive_stop_evaluation() {
-    let mut control = scalar_work(literal("aZ"), lower("z"), FunctionItems::all());
+    let mut control = scalar_work(literal("aZ"), lower("z"), FunctionItems);
     assert_eq!(
         control.worker.stopped(
             &control.plan,
@@ -743,7 +743,7 @@ fn dynamic_pattern_binds_the_requested_name_once() {
     let mut work = scalar_work(
         column(),
         lower("^a."),
-        PatternChain(FunctionItems::all(), Arc::default()),
+        PatternChain(FunctionItems, Arc::default()),
     );
     assert!(matches!(
         builder::execute(&mut work).unwrap(),
@@ -753,11 +753,11 @@ fn dynamic_pattern_binds_the_requested_name_once() {
 
 #[test]
 fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
-    let items = WrongKind(FunctionItems::all());
+    let items = WrongKind(FunctionItems);
     let mut work = scalar_work(column(), literal("Z"), items.clone());
     let compare = ryo_operators::compare::factory::new(items.clone(), Off);
     let kernels = ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _>(
-        &ops::operator_catalog::factory::new(OperatorItems::all(), Off),
+        &ops::operator_catalog::factory::new(OperatorItems, Off),
         compare,
         ryo_symbols::factory::new(Off),
         Off,
@@ -787,7 +787,7 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
 
 #[test]
 fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
-    let items = PatternChain(FunctionItems::all(), Arc::default());
+    let items = PatternChain(FunctionItems, Arc::default());
     let compare = ryo_operators::compare::factory::new(items.clone(), Off);
     assert!(matches!(
         compare.bind_globs(&[]),

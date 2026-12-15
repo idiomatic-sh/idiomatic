@@ -343,11 +343,7 @@ fn build_declared_work<'plan>(
         worker: ryo_operators::run::factory::new(
             ryo_operators::run::concepts::run_driver::factory::new(
                 kernels,
-                ryo_operators::stops::factory::new(
-                    FunctionItems::all(),
-                    builder::prefix(Off, &tree),
-                    Off,
-                ),
+                ryo_operators::stops::factory::new(FunctionItems, builder::prefix(Off, &tree), Off),
                 ryo_operators::run::concepts::evaluate::factory::new(Off),
                 Off,
             ),

@@ -263,11 +263,8 @@ where
     I: Instruments,
 {
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
-    let stops = ryo_operators::stops::factory::new(
-        FunctionItems::all(),
-        worker.prefix().clone(),
-        kit.clone(),
-    );
+    let stops =
+        ryo_operators::stops::factory::new(FunctionItems, worker.prefix().clone(), kit.clone());
     crate::run::factory::new(
         crate::run::concepts::run_driver::factory::new(
             kernels,

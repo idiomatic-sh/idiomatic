@@ -39,7 +39,7 @@ fn published(table: NodeTable<TestTable>) -> Result<Vec<Vec<u64>>, OperatorFault
 
 #[test]
 fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
-    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
     let mut checked = HashSet::new();
     for call in test_operations::calls() {
         let name = catalog.name(&call);
@@ -82,7 +82,7 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
 /// Each required input is empty in turn while every other physical input remains populated.
 #[test]
 fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
-    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
     let mut seen = HashSet::new();
     for call in test_operations::calls() {
         let name = catalog.name(&call);

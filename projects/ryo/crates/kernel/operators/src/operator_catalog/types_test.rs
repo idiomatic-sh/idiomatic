@@ -11,7 +11,7 @@ fn lookup_borrows_the_exact_word_from_the_query_source() {
     let word = OperatorWord::from(spelling);
     let borrowed = <&str>::from(word);
     assert!(std::ptr::eq(borrowed, spelling));
-    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
     assert!(matches!(
         catalog.find(borrowed.into()),
         OperatorLookup::Named(OperatorName::OrderedMatch)

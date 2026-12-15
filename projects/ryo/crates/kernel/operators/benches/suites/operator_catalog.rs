@@ -33,18 +33,18 @@ use ryo_tree::tree_read::interface::TreeReadServicePort;
 pub(crate) fn catalog_new(bencher: Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         fixtures::repeat(size, || {
-            ops::operator_catalog::factory::new(OperatorItems::all(), std::hint::black_box(Off))
+            ops::operator_catalog::factory::new(OperatorItems, std::hint::black_box(Off))
         });
     });
 }
 /// Read the catalog’s operator roster.
 pub(crate) fn catalog_operators(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog = ops::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = ops::operator_catalog::factory::new(OperatorItems, Off);
     bencher.bench_local(|| fixtures::repeat(size, || catalog.operators()));
 }
 /// Read the authored spelling of each operator.
 pub(crate) fn catalog_word(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog = ops::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = ops::operator_catalog::factory::new(OperatorItems, Off);
     let words = catalog.operators();
     bencher.bench_local(|| {
         for (word, _) in words.iter().copied().cycle().zip(0..size) {
@@ -54,7 +54,7 @@ pub(crate) fn catalog_word(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Look up operators by their authored spellings.
 pub(crate) fn catalog_find(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog = ops::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = ops::operator_catalog::factory::new(OperatorItems, Off);
     let words = catalog
         .operators()
         .iter()
@@ -68,7 +68,7 @@ pub(crate) fn catalog_find(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Resolve typed calls to operator names.
 pub(crate) fn catalog_name(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog = ops::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = ops::operator_catalog::factory::new(OperatorItems, Off);
     let calls = test_operations::calls();
     bencher.bench_local(|| {
         for (call, _) in calls.iter().cycle().zip(0..size) {
@@ -78,7 +78,7 @@ pub(crate) fn catalog_name(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Read input ordinals in authored order.
 pub(crate) fn catalog_inputs(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog = ops::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = ops::operator_catalog::factory::new(OperatorItems, Off);
     let calls = test_operations::calls();
     bencher.bench_local(|| {
         for (call, _) in calls.iter().cycle().zip(0..size) {
@@ -90,7 +90,7 @@ pub(crate) fn catalog_inputs(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Derive output fields for the full typed roster.
 pub(crate) fn catalog_shape(bencher: Bencher<'_, '_>, size: u32) {
-    let catalog = ops::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = ops::operator_catalog::factory::new(OperatorItems, Off);
     let schema = test_operations::schema();
     let calls = test_operations::calls();
     let joined = calls

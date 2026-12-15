@@ -34,7 +34,7 @@ fn reads_lent_relation_inputs_for_union() {
         crate::run::concepts::run_driver::factory::new(
             kernels,
             crate::stops::factory::new(
-                FunctionItems::all(),
+                FunctionItems,
                 crate::builder::prefix(Off, &work.input.tree),
                 Off,
             ),

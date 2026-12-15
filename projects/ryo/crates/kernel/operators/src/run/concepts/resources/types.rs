@@ -16,7 +16,7 @@ use ryo_table::table::types::Position;
 /// let _: Arc<Path> = captured.into();
 /// ```
 ///
-/// Consumers convert a borrowed handle into a borrowed text view.
+/// Borrowed text is available through conversion. The handle cannot be dereferenced as a path.
 ///
 /// ```compile_fail,E0277
 /// use std::{ops::Deref, path::Path, sync::Arc};

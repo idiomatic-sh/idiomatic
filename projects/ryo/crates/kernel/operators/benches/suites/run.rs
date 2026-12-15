@@ -46,7 +46,7 @@ use std::path::Path;
 pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
     let stops = ryo_operators::stops::factory::new(
-        FunctionItems::all(),
+        FunctionItems,
         builder::prefix(Off, &builder::empty_tree()),
         Off,
     );
@@ -270,7 +270,7 @@ impl<
                 "historical worker answer must contain complete, nonempty rows",
             ));
         }
-        let catalog = op::operator_catalog::factory::new(OperatorItems::all(), Off);
+        let catalog = op::operator_catalog::factory::new(OperatorItems, Off);
         let call = crate::test_operations::calls()
             .into_iter()
             .find(|call| catalog.name(call) == T::KIND)

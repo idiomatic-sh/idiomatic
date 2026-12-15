@@ -121,13 +121,12 @@ fn word_keys() -> Result<(), OperatorFault> {
     );
     let one = || Scalar::Value(CellKind::Number, 1.into());
     let equal = Scalar::Compare(Comparator::Equal, Box::new(one()), Box::new(one()));
-    let raised = PureComparison(crate::compare::factory::new(FunctionItems::all(), Off))
-        .projected_pure(
-            &equal,
-            &[vec![extended.column(0.into())]],
-            &[0.into()],
-            &mut worker.context,
-        )?;
+    let raised = PureComparison(crate::compare::factory::new(FunctionItems, Off)).projected_pure(
+        &equal,
+        &[vec![extended.column(0.into())]],
+        &[0.into()],
+        &mut worker.context,
+    )?;
     crate::cases::check(
         KEYS,
         "a_raised_flag_is_the_word_one",

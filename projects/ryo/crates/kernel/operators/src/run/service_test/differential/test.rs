@@ -1302,7 +1302,7 @@ fn run_real_plan(
     let mut worker = crate::run::factory::new(
         crate::run::concepts::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
-            crate::stops::factory::new(FunctionItems::all(), builder::prefix(Off, &tree), Off),
+            crate::stops::factory::new(FunctionItems, builder::prefix(Off, &tree), Off),
             crate::run::concepts::evaluate::factory::new(Off),
             Off,
         ),

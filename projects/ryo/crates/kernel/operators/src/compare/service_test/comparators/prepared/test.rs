@@ -208,7 +208,7 @@ fn separate_requests_have_separate_patterns_and_verdict_storage() {
 
 #[test]
 fn text_glob_polarity_and_regex_family_keep_their_own_meanings() {
-    let compare = crate::compare::factory::new(FunctionItems::all(), Off);
+    let compare = crate::compare::factory::new(FunctionItems, Off);
     let star = compare
         .bind(Function::GlobAny, b"*".as_slice().into())
         .unwrap();

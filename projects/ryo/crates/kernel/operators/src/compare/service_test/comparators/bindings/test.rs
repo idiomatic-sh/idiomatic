@@ -52,7 +52,7 @@ fn rejects_absent_and_list_comparison_operands() {
     ] {
         let result = PureBinder::new(
             ryo_symbols::factory::new(Off),
-            crate::compare::factory::new(FunctionItems::all(), Off),
+            crate::compare::factory::new(FunctionItems, Off),
         )
         .bind_pure(
             &PlanExpression::Literal(literal),
@@ -171,7 +171,7 @@ fn an_earlier_missing_operand_precedes_a_rejected_literal() {
         vec![Scalar::Column(0.into(), 0.into(), CellKind::Symbol)],
     );
     assert_eq!(
-        PureComparison(crate::compare::factory::new(FunctionItems::all(), Off))
+        PureComparison(crate::compare::factory::new(FunctionItems, Off))
             .selected_pure::<super::super::fixtures::Unread>(
             &predicate,
             &[],

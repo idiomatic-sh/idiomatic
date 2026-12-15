@@ -42,10 +42,10 @@ fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let compiled = crate::compare::factory::new(FunctionItems::all(), Off)
+    let compiled = crate::compare::factory::new(FunctionItems, Off)
         .bind(Function::StartsWith, b"django/".as_slice().into())
         .expect("valid prefix");
-    let service = crate::compare::factory::new(FunctionItems::all(), Off);
+    let service = crate::compare::factory::new(FunctionItems, Off);
     let file = CellKind::File;
     assert_eq!(
         service
@@ -61,7 +61,7 @@ fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
     );
     let scalar = ScalarCell(CellKind::Symbol, u64::from(u32::from(symbol)).into());
     {
-        let items = FunctionItems::all();
+        let items = FunctionItems;
         let mut evaluator = super::factory::new(&Off, &items, &service, &mut words);
         let low = ScalarCell(CellKind::Number, 1_u64.into());
         let high = ScalarCell(CellKind::Number, 7_u64.into());
@@ -87,7 +87,7 @@ fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
     }
     let set = [1_u64].into_iter().map(LiteralWord).collect::<SymbolSet>();
     check(
-        &mut super::factory::new(&Off, &FunctionItems::all(), &service, &mut words),
+        &mut super::factory::new(&Off, &FunctionItems, &service, &mut words),
         &compiled,
         symbol,
         &set,
@@ -225,7 +225,7 @@ fn file_gate_borrows_selection_and_recorder_from_the_active_worker() {
     );
     let kit = Recorder::default();
     let worker = crate::compare::factory::new(Suffix, kit.clone());
-    let ordinary = crate::compare::factory::new(FunctionItems::all(), Off);
+    let ordinary = crate::compare::factory::new(FunctionItems, Off);
     let domain = FileDomain::SingleFileClean;
     assert!(
         ordinary
@@ -280,7 +280,7 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let items = FunctionItems::all();
+    let items = FunctionItems;
     let worker = crate::compare::factory::new(items.clone(), Off);
     let binder = RejectPrefix(Cell::new(0));
     let columns: &[Vec<TestCursor<'_>>] = &[];

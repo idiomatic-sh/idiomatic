@@ -19,7 +19,7 @@ use std::path::Path;
 
 /// Exercise every typed worker call and require its own preparation and execution points.
 pub(crate) fn operations_observed() {
-    let catalog = ops::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = ops::operator_catalog::factory::new(OperatorItems, Off);
     let mut visited = BTreeSet::new();
     for call in operations::calls() {
         let kind = catalog.name(&call);
@@ -76,7 +76,7 @@ pub(crate) fn operations_observed() {
 /// Bind each scalar through the real operation and check its declared response.
 pub(crate) fn bindings_observed() {
     let kit = Recorder::default();
-    let service = ryo_operators::compare::factory::new(FunctionItems::all(), kit.clone());
+    let service = ryo_operators::compare::factory::new(FunctionItems, kit.clone());
     let mut expected = BTreeSet::new();
     for (function, word, predicate) in [
         (Function::Camel, "camel", false),

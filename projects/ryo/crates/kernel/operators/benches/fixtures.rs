@@ -346,7 +346,7 @@ where
     Words: InternServicePort,
 {
     let kernels = builder::kernels(dictionaries, kit.clone());
-    let stops = ryo_operators::stops::factory::new(FunctionItems::all(), prefix, kit.clone());
+    let stops = ryo_operators::stops::factory::new(FunctionItems, prefix, kit.clone());
     let worker = op::run::factory::new(
         op::run::concepts::run_driver::factory::new(
             kernels.clone(),

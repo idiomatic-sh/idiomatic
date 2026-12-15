@@ -96,7 +96,7 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
     work.input.extent = NativeExtent::Whole;
     let kit = Recorder::default();
     let stops = crate::stops::service::StopsService::new(
-        FunctionItems::all(),
+        FunctionItems,
         crate::builder::prefix(kit.clone(), &work.input.tree),
         kit.clone(),
     );

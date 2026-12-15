@@ -244,7 +244,7 @@ fn refuses() {
         exists: ExistsMark::Unmarked,
     });
     let starts: Shape = Vec::<ShapeColumn>::new().into();
-    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
     let refused = catalog.shape(&axis, &[&starts, &starts]);
     crate::cases::check(
         COMPUTED,

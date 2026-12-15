@@ -52,7 +52,7 @@ use std::sync::Arc;
 pub(crate) fn operator_catalog(
     kit: impl Instruments,
 ) -> impl OperatorCatalogServicePort + OperatorSelection<Items = OperatorItems> {
-    ops::operator_catalog::factory::new(OperatorItems::all(), kit)
+    ops::operator_catalog::factory::new(OperatorItems, kit)
 }
 
 /// Inject the same observer into scalar comparison and kernel execution.
@@ -66,7 +66,7 @@ where
 {
     ryo_operators::kernels::factory::new(
         &operator_catalog(kit.clone()),
-        ryo_operators::compare::factory::new(FunctionItems::all(), kit.clone()),
+        ryo_operators::compare::factory::new(FunctionItems, kit.clone()),
         dictionaries,
         kit.clone(),
         ops::kernels::concepts::select::factory::new(kit.clone()),
@@ -367,7 +367,7 @@ where
         tables,
         kit,
         dictionary,
-        FunctionItems::all(),
+        FunctionItems,
     )
 }
 /// Prepare and execute with the same configured scalar selection.

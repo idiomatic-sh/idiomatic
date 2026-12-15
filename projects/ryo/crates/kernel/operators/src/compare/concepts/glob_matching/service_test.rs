@@ -231,7 +231,7 @@ fn deep_braces_and_empty_sets_preserve_fallbacks() {
 #[test]
 fn compile_globs_records_how_alternatives_were_bound_and_keeps_unicode_matches() {
     let kit = Recorder::default();
-    let compare = crate::compare::factory::new(FunctionItems::all(), kit.clone());
+    let compare = crate::compare::factory::new(FunctionItems, kit.clone());
     for (alternatives, expected) in [
         (vec![], [false, false, false]),
         (vec!["{if-expr,match-expr}"], [true, false, false]),

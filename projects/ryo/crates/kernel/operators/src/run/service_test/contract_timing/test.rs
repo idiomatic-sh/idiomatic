@@ -275,7 +275,7 @@ fn stored_prefix_admission() -> Result<(), OperatorFault> {
 
 #[test]
 fn registered_admission() -> Result<(), OperatorFault> {
-    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
     let mut checked = HashSet::new();
     for call in test_operations::calls() {
         let name = catalog.name(&call);

@@ -57,7 +57,7 @@ const AUTHORING: &[&str] = &[
 
 #[test]
 fn authoring_catalog() {
-    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
     let observed: Vec<_> = catalog
         .operators()
         .iter()
@@ -83,7 +83,7 @@ fn authoring_catalog() {
 }
 
 fn executable_shapes(size: u32) -> usize {
-    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
     let shape = test_operations::schema();
     let mut distinct = BTreeSet::new();
     for call in test_operations::calls() {

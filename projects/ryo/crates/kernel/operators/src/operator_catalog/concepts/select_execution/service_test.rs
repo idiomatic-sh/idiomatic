@@ -72,8 +72,8 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
 
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let kernels = crate::kernels::service::KernelsService::new(
-        &crate::operator_catalog::factory::new(OperatorItems::all(), Off),
-        crate::compare::factory::new(FunctionItems::all(), Off),
+        &crate::operator_catalog::factory::new(OperatorItems, Off),
+        crate::compare::factory::new(FunctionItems, Off),
         ryo_symbols::factory::new(Off),
         Off,
         crate::kernels::concepts::select::factory::new(Off),

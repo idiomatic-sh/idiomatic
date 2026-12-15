@@ -48,7 +48,7 @@ fn ordered_join_and_binary_arity() {
         ],
         &actual,
     );
-    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
     let shape = test_dispatch::numeric_shape(2);
     let union = OperatorCall::Union(UnionArguments {
         left: 0.into(),
@@ -212,7 +212,7 @@ fn invalid_unary() -> [OperatorCall; 4] {
 fn missing_unary_and_binary_columns_preserve_diagnostics() {
     let number = named("0", CellKind::Number);
     let span = named("0", CellKind::Span);
-    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
     for (call, shape) in invalid_unary()
         .into_iter()
         .zip([&number, &number, &span, &span])
@@ -296,7 +296,7 @@ fn six_positive_operators_report_their_scoped_source_reads() {
         slot: 0.into(),
     };
     let relations = [source(11, Relation::Function), source(17, Relation::Scope)];
-    let catalog = crate::operator_catalog::factory::new(OperatorItems::all(), Off);
+    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
     let mut collected = Vec::new();
     for kind in [
         Select,

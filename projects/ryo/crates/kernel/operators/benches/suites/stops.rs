@@ -33,7 +33,7 @@ pub(crate) fn stops_new(bencher: Bencher<'_, '_>, size: u32) {
                     _,
                     _,
                 >(
-                    FunctionItems::all(),
+                    FunctionItems,
                     scan,
                     std::hint::black_box(Off),
                 )));

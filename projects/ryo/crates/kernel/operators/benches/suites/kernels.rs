@@ -854,7 +854,7 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
         ryo_operators::run::concepts::run_driver::factory::new(
             DirectKernel(builder::kernels(ryo_symbols::factory::new(Off), Off)),
             ryo_operators::stops::factory::new(
-                FunctionItems::all(),
+                FunctionItems,
                 builder::prefix(Off, &work.input.tree),
                 Off,
             ),

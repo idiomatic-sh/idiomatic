@@ -94,7 +94,7 @@ fn replay() -> Result<(), ReplayError> {
     )?;
     compare::register(&mut suite, &manifest_dir.join("tests/fixtures/compare"))?;
     suite.run_with::<CompareReplay, _>(&scalar_manifest, |kit| {
-        ryo_operators::compare::factory::new(FunctionItems::all(), kit)
+        ryo_operators::compare::factory::new(FunctionItems, kit)
     })?;
     suite.run_corpus_matrix_with::<CatalogReplay, _>(&run_dir, builder::operator_catalog)?;
     suite.run_corpus_matrix_with::<ReplacementReplay, _>(&run_dir, |kit| {
