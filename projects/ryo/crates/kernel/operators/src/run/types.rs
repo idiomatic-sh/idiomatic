@@ -386,6 +386,15 @@ pub(super) enum SlotReplacement {
     Overwritten,
 }
 
-/// Only the run component can authorize a direct frame loan.
-#[derive(Clone, Copy, Debug)]
-pub struct FrameKey(pub(super) ());
+/// An exclusive or shared worker borrow issued only inside the run component.
+///
+/// Public callers cannot turn their own mutable references into internal frame loans.
+///
+/// ```compile_fail,E0423
+/// use ryo_operators::run::types::FrameLoan;
+/// fn forge<W>(worker: &mut W) -> FrameLoan<&mut W> {
+///     FrameLoan(worker)
+/// }
+/// ```
+#[derive(Debug)]
+pub struct FrameLoan<W>(pub(super) W);

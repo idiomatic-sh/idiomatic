@@ -4,7 +4,7 @@ use super::interface::{
     WorkerFrameServicePort,
 };
 use super::interface::{FrameOwner, RunOwner};
-use super::types::FrameKey;
+use super::types::FrameLoan;
 use super::types::Materialization::{Counted, Unseen};
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
 use super::types::{NativeExtent, PrefixPassInput};
@@ -467,11 +467,11 @@ fn shrink_worklist(queue: &mut WorkQueue, cap: Count) {
 }
 
 impl<S: Tables> FrameOwner<S> for FileBuffers<S> {
-    fn inspect(&self, _key: FrameKey) -> &FileBuffers<S> {
-        self
+    fn inspect(worker: FrameLoan<&Self>) -> &FileBuffers<S> {
+        worker.0
     }
-    fn borrow_frame(&mut self, _key: FrameKey) -> &mut FileBuffers<S> {
-        self
+    fn borrow_frame(worker: FrameLoan<&mut Self>) -> &mut FileBuffers<S> {
+        worker.0
     }
 }
 
@@ -497,11 +497,11 @@ impl<D, S: Tables> AsRef<S> for RunService<D, S> {
     }
 }
 impl<D, S: Tables> FrameOwner<S> for RunService<D, S> {
-    fn inspect(&self, _key: FrameKey) -> &FileBuffers<S> {
-        &self.frame
+    fn inspect(worker: FrameLoan<&Self>) -> &FileBuffers<S> {
+        &worker.0.frame
     }
-    fn borrow_frame(&mut self, _key: FrameKey) -> &mut FileBuffers<S> {
-        &mut self.frame
+    fn borrow_frame(worker: FrameLoan<&mut Self>) -> &mut FileBuffers<S> {
+        &mut worker.0.frame
     }
 }
 impl<D, S> RunOwner<S> for RunService<D, S>
@@ -510,10 +510,9 @@ where
     D: RunDriverServicePort<S>,
 {
     fn execution(
-        &mut self,
-        _key: FrameKey,
+        worker: FrameLoan<&mut Self>,
     ) -> (&impl RunDriverServicePort<S>, &mut FileBuffers<S>) {
-        (&self.driver, &mut self.frame)
+        (&worker.0.driver, &mut worker.0.frame)
     }
 }
 impl<D, S> RunServicePort<S> for RunService<D, S>
