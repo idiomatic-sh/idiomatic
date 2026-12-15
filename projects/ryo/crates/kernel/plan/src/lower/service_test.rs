@@ -160,7 +160,7 @@ emit r subject \"k\" key(\"v\");";
 #[test]
 fn lower_enters_its_points_and_exposes_logical_columns() {
     let log = TestEventLog::default();
-    let plan = recording_lower_service(log.clone()).lower(LowerRequest {
+    let plan = recording_lower_service(&log).lower(LowerRequest {
         packs: &[
             single_pack("pack-1", ALPHA_ROOT_QUERY),
             single_pack("pack-2", ALPHA_ROOT_QUERY),
@@ -258,7 +258,7 @@ emit items subject \"file\" key(\"span\");";
 #[test]
 fn judge_with_observations_and_lower_and_judge_refuse_alike() {
     let log = TestEventLog::default();
-    let service = recording_lower_service(log.clone());
+    let service = recording_lower_service(&log);
     let kinds = sample_kinds();
     let obs = vec![BoundObservationInput {
         name: ObservationBindingName::from(String::from("obs-in")),

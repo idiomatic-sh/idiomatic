@@ -53,12 +53,14 @@ impl Prepare for KindWordsPrepare {
 }
 
 /// Bind environment recording `kind_words`.
-struct KindWordsBindEnv<D>(std::marker::PhantomData<D>);
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> BindEnv
-    for KindWordsBindEnv<D>
+struct KindWordsBindEnv<D, L>(std::marker::PhantomData<(D, L)>);
+impl<
+    L: ryo_plan::lower::interface::Lower,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+> BindEnv for KindWordsBindEnv<D, L>
 {
     type Dictionaries = D;
-    type Lower = MockLower<ryo_plan::LowerService<TestEnv>>;
+    type Lower = L;
     type Prepare = KindWordsPrepare;
     type Catalog = CatalogService;
     type Instruments = Off;
@@ -189,7 +191,7 @@ fn two_binds_give_equal_reads() {
         ],
         vec![local_rule(ord, vec![base(0), base(1)], 0)],
     );
-    let binder = BindService::<crate::cases::ServiceEnv<_, _>>::new(
+    let binder = BindService::<crate::cases::ServiceEnv<_, _, _>>::new(
         MockLower::empty(crate::cases::real_lower()),
         crate::cases::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
         CatalogService,
@@ -231,7 +233,7 @@ fn bind_passes_kind_words_only_for_claimed_language() {
         vec![local_rule(ord, vec![base(0)], 0)],
     );
     let prepare = KindWordsPrepare::default();
-    let binder = BindService::<KindWordsBindEnv<_>>::new(
+    let binder = BindService::<KindWordsBindEnv<_, _>>::new(
         MockLower::empty(crate::cases::real_lower()),
         prepare.clone(),
         CatalogService,
@@ -299,49 +301,18 @@ impl Prepare for CountingPrepare {
 }
 
 /// Real load + counting bind environment to verify `SharedSlicePlan` reuse across sibling groups.
-struct CountingBindEnv<D>(std::marker::PhantomData<D>);
+struct CountingBindEnv<D, L>(std::marker::PhantomData<(D, L)>);
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> BindEnv
-    for CountingBindEnv<D>
+impl<
+    L: ryo_plan::lower::interface::Lower,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+> BindEnv for CountingBindEnv<D, L>
 {
     type Dictionaries = D;
-    type Lower = ryo_plan::LowerService<TestEnv>;
+    type Lower = L;
     type Prepare = CountingPrepare;
     type Catalog = CatalogService;
     type Instruments = Off;
-}
-
-fn real_lower_for_test() -> ryo_plan::LowerService<TestEnv> {
-    ryo_plan::factory::new(ryo_plan::LowerParts {
-        sessions: TestEnv {
-            catalog: CatalogService,
-            operators: ryo_operators::OperatorCatalogService::new(
-                ryo_operators::OperatorItems::all(),
-                Off,
-            ),
-            instruments: Off,
-        },
-        expand: crate::cases::expansion(
-            ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            Off,
-        ),
-        kind_check: ryo_plan::KindCheckService::new(
-            CatalogService,
-            ryo_operators::CompareService::new(ryo_operators::FunctionItems::all(), Off),
-            Off,
-        ),
-        typing: ryo_plan::factory::new((
-            CatalogService,
-            ryo_relations::DescriptionService,
-            ryo_relations::TermsService,
-            ryo_plan::factory::QuerySessions(Off),
-        ))
-        .typing(),
-        passes: ryo_plan::passes::service::PassesService::new(Off),
-        partition: ryo_plan::partition::service::PartitionService::new(Off),
-        instruments: Off,
-    })
-    .lower()
 }
 
 fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
@@ -359,7 +330,7 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
             RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
-        real_lower_for_test(),
+        crate::cases::real_lower(),
         ryo_operators::PrepareService::new(
             ryo_operators::KernelsService::new(
                 &ryo_operators::OperatorCatalogService::new(
@@ -448,8 +419,8 @@ fn file_slice_bindings_share_one_prepared_program_across_sibling_groups() {
     let b0 = BindingNumber(Count::from(0_usize));
     let b1 = BindingNumber(Count::from(1_usize));
     let prepare = CountingPrepare::default();
-    let binder = BindService::<CountingBindEnv<_>>::new(
-        real_lower_for_test(),
+    let binder = BindService::<CountingBindEnv<_, _>>::new(
+        crate::cases::real_lower(),
         prepare.clone(),
         CatalogService,
         ryo_symbols::factory::new(Off),

@@ -21,7 +21,7 @@ use ryo_table::table::types::Count;
 #[test]
 fn build_logical_plan_merges_equal_steps_across_bindings() {
     let log = TestEventLog::default();
-    let service = recording_lower_service(log.clone());
+    let service = recording_lower_service(&log);
     let point = "ryo_plan::lower::concepts::merge::service::build_logical_plan";
     let pack = single_pack("r0", ALPHA_ROOT_QUERY);
     let plan = service.lower(LowerRequest {
@@ -207,4 +207,48 @@ fn assert_stored_alias(service: &impl MergeServicePort, plan: &mut Plan) {
         panic!("the simplified predicate requires an owned select");
     };
     assert_eq!(stored.as_ref(), &OperatorCall::Select(first));
+}
+
+#[test]
+fn repeated_lowering_uses_the_normalizer_chosen_for_each_fixture() {
+    use crate::cases::{NORMALIZE_SELECT, lower_with};
+    use ryo_operators::{AliasName, SourceAlias};
+
+    let shared = TestEventLog::default();
+    let first = TestEventLog::default();
+    let second = TestEventLog::default();
+    let left = lower_with(
+        shared.clone(),
+        crate::factory::new(&first).canonical(),
+        crate::PassesService::new(Off),
+        crate::PartitionService::new(Off),
+    );
+    let right = lower_with(
+        shared.clone(),
+        crate::factory::new(&second).canonical(),
+        crate::PassesService::new(Off),
+        crate::PartitionService::new(Off),
+    );
+    for (service, expected) in [(&left, [1, 0]), (&right, [1, 1]), (&left, [2, 1])] {
+        let plan = service.lower(LowerRequest {
+            packs: &[single_pack("selected", ALPHA_ROOT_QUERY)],
+            hosted: &[],
+            declared: &[],
+            kinds: &sample_kinds(),
+        });
+        assert!(plan.unplanned.is_empty());
+        assert_eq!(plan.rules.len(), 1);
+        let OperatorCall::Select(select) = &plan.rules[0].steps[1] else {
+            panic!("expected a normalized scan")
+        };
+        assert_eq!(
+            select.sources[0].alias,
+            SourceAlias::Written(AliasName::from("$0".to_owned()))
+        );
+        for (log, calls) in [(&first, expected[0]), (&second, expected[1]), (&shared, 0)] {
+            let events = log.events();
+            assert_eq!(count_enters(&events, NORMALIZE_SELECT), calls);
+            assert_eq!(count_leaves(&events, NORMALIZE_SELECT), calls);
+        }
+    }
 }

@@ -101,15 +101,16 @@ impl Catalog for ScopeOverrideCatalog {
 }
 
 /// Bind environment using [`ScopeOverrideCatalog`].
-struct OverrideBindEnv<D, P>(std::marker::PhantomData<(D, P)>);
+struct OverrideBindEnv<D, P, L>(std::marker::PhantomData<(D, P, L)>);
 
 impl<
+    L: ryo_plan::lower::interface::Lower,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     P: ryo_operators::Prepare + Send,
-> BindEnv for OverrideBindEnv<D, P>
+> BindEnv for OverrideBindEnv<D, P, L>
 {
     type Dictionaries = D;
-    type Lower = MockLower<ryo_plan::LowerService<crate::cases::TestEnv>>;
+    type Lower = L;
     type Prepare = P;
     type Catalog = ScopeOverrideCatalog;
     type Instruments = Off;
@@ -145,7 +146,7 @@ fn reads_unclaimed() {
     let mut catalog = ScopeOverrideCatalog::default();
     let _p1 = catalog.scopes.insert(Relation::Function, RowScope::File);
     let _p2 = catalog.scopes.insert(Relation::Comment, RowScope::Project);
-    let binder = BindService::<OverrideBindEnv<_, _>>::new(
+    let binder = BindService::<OverrideBindEnv<_, _, _>>::new(
         MockLower::empty(crate::cases::real_lower()),
         crate::cases::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
         catalog,

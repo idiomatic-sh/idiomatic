@@ -22,7 +22,6 @@ use ryo_operators::{
     SelectSource, SelectedColumns, SourceAlias, StepNumber, StepScope,
 };
 use ryo_plan::{
-    LowerService,
     lower::errors::PlanError,
     lower::types::{
         BindingNumber, BindingSlice, ContextObservation, ObservationProducer, PlanRelation,
@@ -80,15 +79,16 @@ impl Instruments for EventKit {
 }
 
 /// Recording test environment wiring [`EventKit`].
-struct RecordingEnv<D, P>(std::marker::PhantomData<(D, P)>);
+struct RecordingEnv<D, P, L>(std::marker::PhantomData<(D, P, L)>);
 
 impl<
+    L: ryo_plan::lower::interface::Lower,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = EventKit>,
     P: ryo_operators::Prepare + Send,
-> BindEnv for RecordingEnv<D, P>
+> BindEnv for RecordingEnv<D, P, L>
 {
     type Dictionaries = D;
-    type Lower = MockLower<LowerService<TestEnv>>;
+    type Lower = L;
     type Prepare = P;
     type Catalog = CatalogService;
     type Instruments = EventKit;
@@ -258,7 +258,7 @@ fn nothing_changes_after_load() {
         *admission(&loaded.programs, ord),
         bases(&loaded.programs, ord).to_vec(),
     );
-    let binder = BindService::<crate::cases::ServiceEnv<_, _>>::new(
+    let binder = BindService::<crate::cases::ServiceEnv<_, _, _>>::new(
         lower,
         crate::cases::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
         CatalogService,
@@ -343,7 +343,7 @@ fn load_enters_its_points() {
         kind_words: &[],
     };
     let mut dict = dictionaries.seeded(symbols(&loaded.programs));
-    let _bound = BindService::<RecordingEnv<_, _>>::new(
+    let _bound = BindService::<RecordingEnv<_, _, _>>::new(
         lower,
         crate::cases::scripted_prepare(prepare, dictionaries.clone()),
         CatalogService,
@@ -516,13 +516,15 @@ fn multi_rule_pack_preserves_pack_wide_relation_input_on_program_base() {
 }
 
 /// Real production [`BindEnv`] recording `Prepare::prepare` node counts.
-struct RealPrepareEnv<D>(std::marker::PhantomData<D>);
+struct RealPrepareEnv<D, L>(std::marker::PhantomData<(D, L)>);
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> BindEnv
-    for RealPrepareEnv<D>
+impl<
+    L: ryo_plan::lower::interface::Lower,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+> BindEnv for RealPrepareEnv<D, L>
 {
     type Dictionaries = D;
-    type Lower = LowerService<TestEnv>;
+    type Lower = L;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
     type Catalog = CatalogService;
     type Instruments = Off;
@@ -731,7 +733,7 @@ fn assert_shared_emit_shapes(programs: &Programs, ordinals: &[RuleOrdinal]) {
 
 /// Bind `ordinals` against [`sample_language`] using real lowering/preparation and verify every rule binds.
 fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
-    let binder = BindService::<RealPrepareEnv<_>>::new(
+    let binder = BindService::<RealPrepareEnv<_, _>>::new(
         crate::cases::real_lower(),
         PrepareService::new(
             KernelsService::new(

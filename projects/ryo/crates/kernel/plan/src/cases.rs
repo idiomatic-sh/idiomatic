@@ -1,5 +1,6 @@
 //! Shared unit-test helpers and local collaborator fixtures for `ryo_plan`.
 
+use crate::lower::interface::CanonicalServicePort;
 use crate::lower::service::{LowerEnv, LowerParts, LowerService};
 use crate::lower::types::{
     BaseAlias, BindingNumber, BindingSlice, GivenBase, PackPrograms, PackRule, RuleContext, RuleId,
@@ -44,75 +45,53 @@ use std::sync::{Arc, Mutex};
 pub(crate) const NORMALIZE_SELECT: &str =
     "ryo_plan::lower::concepts::canonical::service::normalize_select";
 
-/// Standard test environment using real lower-layer services and `Off` instrumentation.
-pub(crate) struct TestEnv {
-    /// Source of relation descriptions.
-    pub(crate) catalog: CatalogService,
-    /// Operators available for logical merging.
-    pub(crate) operators: OperatorCatalogService<Off>,
-    /// Recorder for merge and normalization.
-    pub(crate) instruments: Off,
-}
-
-impl LowerEnv for TestEnv {
-    type Expand = FixtureExpansion<Off>;
-    type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = crate::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        crate::factory::QuerySessions<Off>,
-    >;
-    type Passes = PassesService<Off>;
-    type Partition = PartitionService<Off>;
-    type Instruments = Off;
-}
-
-impl crate::lower::interface::MergeSessionsServicePort for TestEnv {
-    fn merge(&self) -> impl crate::lower::interface::MergeServicePort {
-        let normalization = crate::factory::new(&self.instruments).canonical();
-        crate::factory::new((
-            &self.catalog,
-            &self.operators,
-            &self.instruments,
-            normalization,
-        ))
-        .merge()
-    }
-}
-
-/// Recording test environment wiring [`TestEventLog`] through `LowerService`, `PassesService`, and `PartitionService`.
-pub(crate) struct RecordingEnv {
+/// Components selected for one planner, shared across all its merge sessions.
+struct PlannerFixture<I, N, P, R> {
     /// Source of relation descriptions.
     catalog: CatalogService,
     /// Operators available for logical merging.
     operators: OperatorCatalogService<Off>,
-    /// Recorder for merge and normalization.
-    instruments: TestEventLog,
+    /// Recorder for the merge session itself.
+    instruments: I,
+    /// Normalization service bound at fixture construction.
+    normalization: N,
+    /// The pass and partition services are stored on the lowerer.
+    phases: std::marker::PhantomData<(P, R)>,
 }
 
-impl LowerEnv for RecordingEnv {
-    type Expand = FixtureExpansion<TestEventLog>;
-    type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, TestEventLog>;
+impl<I, N, P, R> LowerEnv for PlannerFixture<I, N, P, R>
+where
+    I: Instruments,
+    N: CanonicalServicePort + Clone + Send + Sync,
+    P: crate::passes::interface::Passes,
+    R: crate::partition::interface::Partition,
+{
+    type Expand = FixtureExpansion<I>;
+    type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, I>;
     type Typing = crate::TypingService<
         CatalogService,
         DescriptionService,
         TermsService,
-        crate::factory::QuerySessions<TestEventLog>,
+        crate::factory::QuerySessions<I>,
     >;
-    type Passes = PassesService<TestEventLog>;
-    type Partition = PartitionService<TestEventLog>;
-    type Instruments = TestEventLog;
+    type Passes = P;
+    type Partition = R;
+    type Instruments = I;
 }
 
-impl crate::lower::interface::MergeSessionsServicePort for RecordingEnv {
+impl<I, N, P, R> crate::lower::interface::MergeSessionsServicePort for PlannerFixture<I, N, P, R>
+where
+    I: Instruments,
+    N: CanonicalServicePort + Clone + Send + Sync,
+    P: crate::passes::interface::Passes,
+    R: crate::partition::interface::Partition,
+{
     fn merge(&self) -> impl crate::lower::interface::MergeServicePort {
-        let normalization = crate::factory::new(&self.instruments).canonical();
         crate::factory::new((
             &self.catalog,
             &self.operators,
             &self.instruments,
-            normalization,
+            self.normalization.clone(),
         ))
         .merge()
     }
@@ -225,68 +204,66 @@ impl Instruments for TestEventLog {
     }
 }
 
-/// Build a [`LowerService`] with real lower-layer services and `Off` instrumentation.
-pub(crate) fn lower_service() -> LowerService<TestEnv> {
+/// Assemble the production lowerer with the test's selected normalization, passes and partition.
+pub(crate) fn lower_with<I, N, P, R>(
+    kit: I,
+    normalization: N,
+    passes: P,
+    partition: R,
+) -> LowerService<impl LowerEnv>
+where
+    I: Instruments,
+    N: CanonicalServicePort + Clone + Send + Sync,
+    P: crate::passes::interface::Passes,
+    R: crate::partition::interface::Partition,
+{
+    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     crate::factory::new(LowerParts {
-        sessions: TestEnv {
+        sessions: PlannerFixture::<I, N, P, R> {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            instruments: Off,
+            operators: operators.clone(),
+            instruments: kit.clone(),
+            normalization,
+            phases: std::marker::PhantomData,
         },
-        expand: expansion(
-            CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            Off,
-        ),
+        expand: expansion(CatalogService, operators, kit.clone()),
         kind_check: crate::KindCheckService::new(
             CatalogService,
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
-            Off,
+            kit.clone(),
         ),
         typing: crate::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
-            crate::factory::QuerySessions(Off),
+            crate::factory::QuerySessions(kit.clone()),
         ))
         .typing(),
-        passes: PassesService::new(Off),
-        partition: PartitionService::new(Off),
-        instruments: Off,
+        passes,
+        partition,
+        instruments: kit,
     })
     .lower()
 }
 
+/// Build a [`LowerService`] with real lower-layer services and `Off` instrumentation.
+pub(crate) fn lower_service() -> LowerService<impl LowerEnv> {
+    lower_with(
+        Off,
+        crate::factory::new(&Off).canonical(),
+        PassesService::new(Off),
+        PartitionService::new(Off),
+    )
+}
+
 /// Build a [`LowerService`] recording all plan events into `log`.
-pub(crate) fn recording_lower_service(log: TestEventLog) -> LowerService<RecordingEnv> {
-    crate::factory::new(LowerParts {
-        sessions: RecordingEnv {
-            catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            instruments: log.clone(),
-        },
-        expand: expansion(
-            CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            log.clone(),
-        ),
-        kind_check: crate::KindCheckService::new(
-            CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
-            log.clone(),
-        ),
-        typing: crate::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
-            crate::factory::QuerySessions(log.clone()),
-        ))
-        .typing(),
-        passes: PassesService::new(log.clone()),
-        partition: PartitionService::new(log.clone()),
-        instruments: log,
-    })
-    .lower()
+pub(crate) fn recording_lower_service(log: &TestEventLog) -> LowerService<impl LowerEnv + '_> {
+    lower_with(
+        log.clone(),
+        crate::factory::new(log).canonical(),
+        PassesService::new(log.clone()),
+        PartitionService::new(log.clone()),
+    )
 }
 
 /// Collect every relation name referenced anywhere in `query`.

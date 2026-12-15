@@ -228,3 +228,32 @@ fn repeated_loads_reuse_the_selected_lowerer_and_preparer() {
     assert!(lock(&logical.trace().packs).is_empty());
     assert_eq!(logical.trace().judgments.load(Ordering::Relaxed), 0);
 }
+
+#[test]
+fn the_selected_normalizer_records_each_successful_load() {
+    use instrumentation::Off;
+
+    let selected = Recorder::default();
+    let normalizer = ryo_plan::factory::new(&selected).canonical();
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let service = crate::factory::new(
+        ParseService::new(RyoQlSyntaxService::<TestEnv>::new(grammar(), Off), Off),
+        crate::cases::lower_with(normalizer),
+        crate::cases::scripted_prepare(MockPrepare::default(), dictionaries.clone()),
+        TermsService,
+        CatalogService,
+        dictionaries,
+        Off,
+    );
+    for rule in [RuleOrdinal::from(3_u32), RuleOrdinal::from(8_u32)] {
+        let answer = load_pack(&service, &["observed"], &[rule], &[]);
+        assert!(answer.refused.is_empty(), "{:?}", answer.refused);
+        assert!(answer.programs.as_ref().admitted_index.contains_key(&rule));
+    }
+    let recorded = selected.snapshot().unwrap();
+    let points = &recorded.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_plan::lower::concepts::canonical::service::normalize_select"].calls,
+        2
+    );
+}

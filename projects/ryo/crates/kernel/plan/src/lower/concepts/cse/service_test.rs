@@ -25,7 +25,7 @@ fn projection_widening_merges_syntax_scans_and_isolates_text_column() {
               emit t subject \"file\" key(\"span\");";
 
     let log = TestEventLog::default();
-    let service = recording_lower_service(log.clone());
+    let service = recording_lower_service(&log);
     let point = "ryo_plan::lower::concepts::cse::service::build_widen_plan";
     assert_eq!(count_enters(&log.events(), point), 0);
     let pack = PackPrograms {

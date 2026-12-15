@@ -48,15 +48,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 pub(crate) const SAMPLE_QUERY: &str =
     "let rows = select * from \"function\";\nemit rows subject \"file\" key(\"span\");";
 
-/// Shared test environment implementing syntax, lower, load, and bind environments with `Off`.
-pub(crate) struct TestEnv {
-    /// Source of relation descriptions.
-    pub(crate) catalog: CatalogService,
-    /// Operators available for logical merging.
-    pub(crate) operators: OperatorCatalogService<Off>,
-    /// Recorder for merge and normalization.
-    pub(crate) instruments: Off,
-}
+/// Syntax fixture using the test grammar.
+pub(crate) struct TestEnv;
 impl RyoQlSyntaxEnv for TestEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
@@ -72,19 +65,37 @@ impl RyoQlSyntaxEnv for TestEnv {
     >;
     type Instruments = Off;
 }
-impl ryo_plan::lower::service::LowerEnv for TestEnv {
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<Off>,
+
+/// Operator expansion selected at setup.
+type FixtureExpansion = ryo_plan::ExpansionService<
+    CatalogService,
+    OperatorCatalogService<Off>,
+    ArgumentsService<Off>,
+    OperatorsService<
         ArgumentsService<Off>,
-        OperatorsService<
-            ArgumentsService<Off>,
-            ParsersService<ArgumentsService<Off>, Off>,
-            TextOpsService<ArgumentsService<Off>, ParsersService<ArgumentsService<Off>, Off>, Off>,
-            Off,
-        >,
+        ParsersService<ArgumentsService<Off>, Off>,
+        TextOpsService<ArgumentsService<Off>, ParsersService<ArgumentsService<Off>, Off>, Off>,
         Off,
-    >;
+    >,
+    Off,
+>;
+
+/// Merge sessions borrowing the catalog, operators and selected normalization service.
+struct PlannerFixture<N> {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available to merge logical plans.
+    operators: OperatorCatalogService<Off>,
+    /// Recorder for merge operations.
+    instruments: Off,
+    /// Normalization selected before lowering starts.
+    normalization: N,
+}
+impl<N> ryo_plan::lower::service::LowerEnv for PlannerFixture<N>
+where
+    N: ryo_plan::lower::interface::CanonicalServicePort + Clone + Send + Sync,
+{
+    type Expand = FixtureExpansion;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = ryo_plan::TypingService<
         CatalogService,
@@ -97,24 +108,23 @@ impl ryo_plan::lower::service::LowerEnv for TestEnv {
     type Instruments = Off;
 }
 
-impl ryo_plan::lower::interface::MergeSessionsServicePort for TestEnv {
+impl<N> ryo_plan::lower::interface::MergeSessionsServicePort for PlannerFixture<N>
+where
+    N: ryo_plan::lower::interface::CanonicalServicePort + Clone + Send + Sync,
+{
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
-        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
             &self.catalog,
             &self.operators,
             &self.instruments,
-            normalization,
+            self.normalization.clone(),
         ))
         .merge()
     }
 }
 
 /// Bind expansion once for all tests that lower real programs.
-pub(crate) fn expansion(
-    operators: OperatorCatalogService<Off>,
-    kit: Off,
-) -> <TestEnv as ryo_plan::LowerEnv>::Expand {
+fn expansion(operators: OperatorCatalogService<Off>, kit: Off) -> FixtureExpansion {
     let arguments = ArgumentsService::new(kit);
     let parsers = ParsersService::new(arguments.clone(), kit);
     let text = TextOpsService::new(arguments.clone(), parsers.clone(), kit);
@@ -122,13 +132,16 @@ pub(crate) fn expansion(
     ryo_plan::ExpansionService::new(CatalogService, operators, arguments, calls, kit)
 }
 /// Bind the selected dictionary operations to the fixture.
-pub(crate) struct ServiceEnv<D, P>(std::marker::PhantomData<(D, P)>);
+pub(crate) struct ServiceEnv<D, P, L>(std::marker::PhantomData<(D, P, L)>);
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>, P: Prepare + Send>
-    BindEnv for ServiceEnv<D, P>
+impl<
+    L: Lower,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+    P: Prepare + Send,
+> BindEnv for ServiceEnv<D, P, L>
 {
     type Dictionaries = D;
-    type Lower = MockLower<ryo_plan::LowerService<TestEnv>>;
+    type Lower = L;
     type Prepare = P;
     type Catalog = CatalogService;
     type Instruments = Off;
@@ -290,17 +303,23 @@ pub(crate) fn sample_language() -> LinkedLanguage {
 }
 
 /// Bind a real planner for the duration of a test session.
-pub(crate) fn real_lower() -> ryo_plan::LowerService<TestEnv> {
+pub(crate) fn real_lower() -> impl Lower {
+    lower_with(ryo_plan::factory::new(&Off).canonical())
+}
+
+/// Bind the chosen normalizer to every merge session of the fixture.
+pub(crate) fn lower_with(
+    normalization: impl ryo_plan::lower::interface::CanonicalServicePort + Clone + Send + Sync,
+) -> impl Lower {
+    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     ryo_plan::factory::new(LowerParts {
-        sessions: TestEnv {
+        sessions: PlannerFixture {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            operators: operators.clone(),
             instruments: Off,
+            normalization,
         },
-        expand: expansion(
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            Off,
-        ),
+        expand: expansion(operators, Off),
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
@@ -559,7 +578,7 @@ pub(crate) fn bind_with(
 ) -> BoundPrograms {
     let dictionaries = ryo_symbols::factory::new(Off);
     let mut words = dictionaries.layer(&FrozenDictionary::default());
-    BindService::<ServiceEnv<_, _>>::new(
+    BindService::<ServiceEnv<_, _, _>>::new(
         MockLower::empty(real_lower()),
         scripted_prepare(prepare, dictionaries.clone()),
         CatalogService,

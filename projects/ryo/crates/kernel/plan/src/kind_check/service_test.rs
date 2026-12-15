@@ -115,9 +115,7 @@ fn kind_check_accepts_and_refuses_exact_and_pattern_queries() {
     assert_empty_vocab_behaviour(&service);
 }
 
-fn assert_empty_vocab_behaviour(
-    service: &crate::lower::service::LowerService<crate::cases::TestEnv>,
-) {
+fn assert_empty_vocab_behaviour(service: &impl crate::lower::interface::Lower) {
     let empty_kinds = KindVocabularies(Vec::new());
     let empty_query = "let n = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";\nemit n subject \"file\" key(\"span\");";
     let pack = single_pack("empty-vocab", empty_query);
@@ -145,7 +143,7 @@ fn assert_empty_vocab_behaviour(
 fn kind_check_reports_the_first_unrecognized_word_with_one_balanced_entry() {
     use crate::cases::{TestEventLog, count_enters, count_leaves, recording_lower_service};
     let log = TestEventLog::default();
-    let planner = recording_lower_service(log.clone());
+    let planner = recording_lower_service(&log);
     let pack = single_pack(
         "missing",
         "let nodes = select id,file,span from \"syntax-tree\" where kind in [\"alpha-root\",\"missing-first\",\"missing-second\"];\nemit nodes subject \"file\" key(\"id\");",

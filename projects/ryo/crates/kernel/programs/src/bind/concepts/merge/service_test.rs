@@ -153,7 +153,7 @@ fn crossings_equal_tip() {
     let lang = sample_language();
     let workers = [ordinary_worker(ord0, b0), ordinary_worker(ord1, b1)];
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let bound = BindService::<crate::cases::ServiceEnv<_, _>>::new(
+    let bound = BindService::<crate::cases::ServiceEnv<_, _, _>>::new(
         MockLower::empty(crate::cases::real_lower()),
         crate::cases::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
         CatalogService,
@@ -376,7 +376,7 @@ fn bound_plan_shares_equal_steps() {
         },
     ];
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let binder = BindService::<crate::cases::ServiceEnv<_, _>>::new(
+    let binder = BindService::<crate::cases::ServiceEnv<_, _, _>>::new(
         lower.clone(),
         crate::cases::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
         CatalogService,

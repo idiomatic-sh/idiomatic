@@ -15,13 +15,9 @@ use instrumentation::Off;
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
 };
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
-use ryo_plan::{
-    KindCheckService, LowerParts, LowerService,
-    lower::types::{BindingNumber, BindingSlice, RuleRole, WorkerRule},
-};
-use ryo_relations::{CatalogService, DescriptionService, TermsService};
+
+use ryo_plan::lower::types::{BindingNumber, BindingSlice, RuleRole, WorkerRule};
+use ryo_relations::{CatalogService, TermsService};
 use ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new;
 use ryo_ryoql::{ParseService, QueryText, RuleText, RyoQlSyntaxService};
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -29,13 +25,15 @@ use ryo_table::table::types::Count;
 use std::sync::Arc;
 
 /// Concrete `BindEnv` wired with real kernel services for `try_reuse_shared_plan` verification.
-struct RealBindEnv<D>(std::marker::PhantomData<D>);
+struct RealBindEnv<D, L>(std::marker::PhantomData<(D, L)>);
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> BindEnv
-    for RealBindEnv<D>
+impl<
+    L: ryo_plan::lower::interface::Lower,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+> BindEnv for RealBindEnv<D, L>
 {
     type Dictionaries = D;
-    type Lower = LowerService<TestEnv>;
+    type Lower = L;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
     type Catalog = CatalogService;
     type Instruments = Off;
@@ -45,53 +43,17 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Bi
 fn real_services() -> (
     impl crate::load::interface::LoadServicePort,
     BindService<
-        RealBindEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
+        RealBindEnv<
+            impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+            impl ryo_plan::lower::interface::Lower,
+        >,
     >,
 ) {
     let syntax = RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off);
     let parse = ParseService::new(syntax, Off);
     let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
-    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let lower_load = ryo_plan::factory::new(LowerParts {
-        sessions: TestEnv {
-            catalog: CatalogService,
-            operators: operators.clone(),
-            instruments: Off,
-        },
-        expand: crate::cases::expansion(operators.clone(), Off),
-        kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
-        typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
-            ryo_plan::factory::QuerySessions(Off),
-        ))
-        .typing(),
-        passes: PassesService::new(Off),
-        partition: PartitionService::new(Off),
-        instruments: Off,
-    })
-    .lower();
-    let lower_bind = ryo_plan::factory::new(LowerParts {
-        sessions: TestEnv {
-            catalog: CatalogService,
-            operators: operators.clone(),
-            instruments: Off,
-        },
-        expand: crate::cases::expansion(operators, Off),
-        kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
-        typing: ryo_plan::factory::new((
-            CatalogService,
-            DescriptionService,
-            TermsService,
-            ryo_plan::factory::QuerySessions(Off),
-        ))
-        .typing(),
-        passes: PassesService::new(Off),
-        partition: PartitionService::new(Off),
-        instruments: Off,
-    })
-    .lower();
+    let lower_load = crate::cases::real_lower();
+    let lower_bind = crate::cases::real_lower();
     let prepare_load = PrepareService::new(
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
