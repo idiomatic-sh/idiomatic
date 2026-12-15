@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 76 | 0 |
+| [Asset bugs](#asset-bugs) | 77 | 1 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,8 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [ ] **Test support placement in a contract crate** · The language interface exposes the fixture dictionary constructor behind a development feature. The closed domain-adapter rules reject the nested testing directory. Resolve a canonical test composition boundary while preserving the provider dependency restriction. Do not grant a general directory exemption.
+- [x] **Provider fixture dictionary selection** · The provider fixture and benchmark templates select the test dictionary service using the development-only feature. All 395 definitions validate. The edge dependency scenarios accept the symbol service at composition and reject a concrete provider in the SDK.
 - [x] **Shared service proof across worker boundaries** · Service-contract-test 0.1.10 verifies the selected role, inherited operations, paired results and observable effects. It rejects sibling methods that shadow an observed read or collection. All 255 scenarios pass. The full workspace comparison removed only three false positives in the Rust file view.
 - [x] **Local associated results** · A receiver can emit a handle declared and implemented alongside its owner. TM checks the resolved owner, bounds, qualified inputs, static producers, visibility and associated constants. Seven new scenarios and the focused store migration exercise this rule.
 - [x] **Mutable scratch alongside a checked output** · The single-output guard for a consuming selector also rejected 54 existing command proofs on services with mutable scratch. Keep that guard for selector interference. For an ordinary command require the adjacent independent before and after comparison on the changed output.

@@ -27,6 +27,14 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Injected symbol operations.** Published base [#1028](https://github.com/idiomatic-sh/idiomatic/pull/1028). The current table records the local full scan at `f9dee11e3`. Active findings fell from 9,973 to **9,880**, with 30 suppressions unchanged. Exactly 255 prior findings cleared and 162 appeared at changed call sites. Symbols passed with zero findings and zero suppressions. The remaining 23 crates include test support placement, worker wiring and other existing obligations. Keep the migration open.
+
+**Verified locally.** All 395 TM definitions and the locked all-target workspace build passed. The combined CLI, SDK, engine, query and symbols run passed 636 tests and doctests. The engine passed 11,502 checks, query 9,412 and symbols 686, including growth collection. Asymptote formatting and Clippy passed. After moving the two TypeScript recorder assertions into the provider case table, all 95 provider tests and strict Clippy passed. The final full scan removed exactly the two test-shape findings without additions.
+
+**Review and caller changes.** Opus review found an operator contract that rebound the default Rows case. A test now detects substitution of the selected payload. Direct dictionary reads keep their measurements, while snapshot serialization uses its internal membership probe. The SDK now takes an explicit recorder even for silent operation. See the [migration example](specs/sdk.md#migrating-existing-sdk-callers). Production providers still depend on the language contract alone.
+
+**Remote checks and next batch.** Ryo CI on [#1025](https://github.com/idiomatic-sh/idiomatic/pull/1025) reported four public API failures and two timing failures across 1,596 named captures. Ryo jobs for #1026–#1028 were still running. The separate table, store and tree integration must update its remaining engine, query and edge consumers, then repeat the checks. No performance claim or baseline update.
+
 **Query benchmark isolation.** Published base [#1027](https://github.com/idiomatic-sh/idiomatic/pull/1027). The report rejected a provider name as a batch size. Real stock-worker tests also reproduced unrelated operations entering a single scheduled pair, including a provider without arguments. Keep the strict report and run the five provider groups separately, with their original names and the requested sample count. The default run passed 9,408 checks, all four growth measurements and all five provider groups. The three worker tests, a five-sample growth run, the paired-only run, two scheduled stock requests, formatting and Clippy passed locally. Opus review exposed the argument-free case. Strict Clippy also caught ordinary warnings outside the repository’s deny-level report. The replay library and stock worker passed 76 unit and three integration tests with paired inputs, plus strict all-target Clippy on the runner and strict Clippy on the query bench. The repository gate rejected the new provider test module until the runner spec owned it. The root spec now requires both registrations and the module link. Removing either registration or disconnecting the provider fails a native scenario. These checks establish collection correctness only.
 
 **Local migration snapshot.** The first integration at `081d75699` passed a locked all-target workspace check. A full TM comparison removed 255 findings and added 165, leaving 9,883 and 30 suppressions. All 81 symbols findings cleared. Provider test placement, edge dependencies and other new findings need resolution. These results are outside the published table. Ryo CI was still running on #1025–#1027 at this checkpoint.
@@ -101,23 +109,23 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 
 | Area | Crate path under `crates/` | Active | Suppressed |
 |---|---|---:|---:|
-| Adapters | `engine` | 1,218 | 9 |
-| Adapters | `languages/interface` | 796 | 10 |
+| Adapters | `engine` | 1,243 | 9 |
+| Adapters | `languages/interface` | 787 | 10 |
 | Adapters | `kernel/table/adapters/store` | 373 | 0 |
-| Edges | `edges/sdk` | 599 | 3 |
+| Edges | `edges/sdk` | 600 | 3 |
 | Edges | `edges/cli` | 352 | 2 |
-| Kernel | `kernel/operators` | 1,955 | 5 |
+| Kernel | `kernel/operators` | 1,953 | 5 |
 | Kernel | `kernel/plan` | 590 | 0 |
 | Kernel | `kernel/ryoql` | 313 | 0 |
-| Kernel | `kernel/programs` | 167 | 0 |
+| Kernel | `kernel/programs` | 169 | 0 |
 | Kernel | `kernel/relations` | 164 | 0 |
 | Kernel | `kernel/table/interface` | 124 | 0 |
 | Kernel | `kernel/tree` | 110 | 0 |
-| Kernel | `kernel/symbols` | 81 | 0 |
-| Providers | `languages/adapters/python` | 1,043 | 0 |
-| Providers | `languages/adapters/rust` | 586 | 0 |
+| Kernel | `kernel/symbols` | 0 | 0 |
+| Providers | `languages/adapters/python` | 1,010 | 0 |
+| Providers | `languages/adapters/rust` | 591 | 0 |
 | Providers | `languages/adapters/typescript` | 328 | 0 |
-| Providers | `languages/adapters/go` | 266 | 0 |
+| Providers | `languages/adapters/go` | 265 | 0 |
 | Providers | `languages/adapters/toml` | 93 | 0 |
 | Providers | `languages/adapters/html` | 90 | 0 |
 | Providers | `languages/adapters/css` | 81 | 0 |
@@ -125,7 +133,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/json` | 19 | 0 |
 | Workflows | `workflows/query` | 524 | 1 |
 | Workflows | `workflows/validate` | 36 | 0 |
-| **Total** | **24 crates with remaining work** | **9,973** | **30** |
+| **Total** | **23 crates with remaining work** | **9,880** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
