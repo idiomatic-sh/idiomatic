@@ -68,7 +68,7 @@ pub struct FlowRoles<K, S> {
 
 /// Worker policies for resolving names and expanding syntax in source order.
 #[derive(Debug, Clone)]
-pub struct ExpansionRoles<E, D, S, N, B, M> {
+pub struct ExpansionRoles<E, D, S, N, B, M, H, P> {
     /// Read elements of the input file.
     pub elements: E,
     /// Decode source tokens.
@@ -81,4 +81,8 @@ pub struct ExpansionRoles<E, D, S, N, B, M> {
     pub builders: B,
     /// Distinguish expansions from original source.
     pub expansion_marks: M,
+    /// Reset retained structural classes between inputs.
+    pub shapes: H,
+    /// Prepare expression classes on the worker recorder.
+    pub index: P,
 }

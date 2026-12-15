@@ -82,6 +82,7 @@ fn flow_reparse_uses_the_valid_utf8_prefix() {
 #[test]
 fn expansion_names_start_with_an_empty_symbol_table() {
     use crate::Names as _;
+    use crate::ProjectInputsServicePort as _;
     let roles = super::types::ExpansionRoles {
         elements: crate::ElementReadsService,
         decoded: crate::DecodedService,
@@ -89,6 +90,8 @@ fn expansion_names_start_with_an_empty_symbol_table() {
         names: crate::NamesService,
         builders: crate::BuildersService,
         expansion_marks: crate::ExpansionMarksService,
+        shapes: crate::ShapesService,
+        index: crate::factory::new(instrumentation::Off).shapes(),
     };
     assert_eq!(
         roles.names.name_count(&crate::Symbols::default()),
