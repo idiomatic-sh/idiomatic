@@ -527,7 +527,7 @@ where
             ),
             StopsService::new(
                 ryo_operators::FunctionItems::all(),
-                ryo_operators::factory::new((rec.clone(), trees.lookup().clone())).prefix(),
+                ryo_operators::factory::new(rec.clone(), trees.lookup().clone()).prefix(),
                 rec.clone(),
             ),
             rec.clone(),
@@ -1130,7 +1130,7 @@ fn exercise_spread_point(kit: &TestInstruments) {
             ),
             StopsService::new(
                 ryo_operators::FunctionItems::all(),
-                ryo_operators::factory::new((kit.clone(), trees.lookup().clone())).prefix(),
+                ryo_operators::factory::new(kit.clone(), trees.lookup().clone()).prefix(),
                 kit.clone(),
             ),
             kit.clone(),

@@ -194,7 +194,7 @@ fn build_incomplete_reads_matches_exact_catalog_relation_and_syntax_tree() {
         kernels_svc,
         StopsService::new(
             ryo_operators::FunctionItems::all(),
-            ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
+            ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
             Off,
         ),
         Off,
@@ -422,7 +422,7 @@ fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_compl
                 crate::scan::service_test::test_kernels(),
                 StopsService::new(
                     ryo_operators::FunctionItems::all(),
-                    ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
+                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
                     Off,
                 ),
                 Off,
@@ -474,7 +474,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
                 kernels,
                 StopsService::new(
                     ryo_operators::FunctionItems::all(),
-                    ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
+                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
                     Off,
                 ),
                 Off,

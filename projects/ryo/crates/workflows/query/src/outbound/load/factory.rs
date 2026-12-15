@@ -109,7 +109,18 @@ where
     pub(super) fn program_codec(self) -> impl ProgramCodec<Instruments = I> {
         let kit = self.kit.clone();
         self.codec_with(ryo_programs::ProgramSnapshotService::new(
-            ryo_operators::factory::new((kit.clone(),)).snapshots(),
+            ryo_operators::factory::new(kit.clone(), {
+                use ryo_table::table::interface::TableServicePort as _;
+                use ryo_tree::trees::interface::TreesServicePort as _;
+                let tables = ryo_table::factory::new(
+                    instrumentation::Off,
+                    ryo_table::row_lookup::types::IndexSpare::default(),
+                );
+                ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
+                    .lookup()
+                    .clone()
+            })
+            .snapshots(),
             ryo_symbols::factory::new(kit.clone()),
             kit,
         ))

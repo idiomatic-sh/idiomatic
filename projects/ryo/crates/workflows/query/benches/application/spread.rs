@@ -426,7 +426,7 @@ where
         // the component clock. The workflow points test covers the shared recorder path.
         let sched = rayon_scheduler(WorkersAsked::from(2_u32), state.kit.clone());
         let trees = ryo_language::testing::trees::factory::new(InnerOff);
-        let prefix = ryo_operators::factory::new((InnerOff, trees.lookup().clone())).prefix();
+        let prefix = ryo_operators::factory::new(InnerOff, trees.lookup().clone()).prefix();
         let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_, _, _, _, _>> {
             language: ryo_language::LanguagePortService::new(
                 ryo_language::Languages::default(),

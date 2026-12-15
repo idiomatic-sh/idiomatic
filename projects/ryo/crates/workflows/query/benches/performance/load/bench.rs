@@ -82,7 +82,18 @@ fn load_group(bencher: divan::Bencher<'_, '_>, variant: Variant) {
                 EmptyLoader,
                 ryo_relations::CatalogService,
                 ryo_programs::ProgramSnapshotService::new(
-                    ryo_operators::factory::new((InnerOff,)).snapshots(),
+                    ryo_operators::factory::new(InnerOff, {
+                        use ryo_table::table::interface::TableServicePort as _;
+                        use ryo_tree::trees::interface::TreesServicePort as _;
+                        let tables = ryo_table::factory::new(
+                            instrumentation::Off,
+                            ryo_table::row_lookup::types::IndexSpare::default(),
+                        );
+                        ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
+                            .lookup()
+                            .clone()
+                    })
+                    .snapshots(),
                     ryo_symbols::factory::new(InnerOff),
                     InnerOff,
                 ),

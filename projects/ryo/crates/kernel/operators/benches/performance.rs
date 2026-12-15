@@ -83,7 +83,18 @@ fn selection_replays(
     suite.run_with::<kernels::SelectReplay, _>(&select, fixtures::bind_worker)?;
     let with_snapshots = |kit| {
         (bind_scan(kit), |observer| {
-            ryo_operators::factory::new((observer,)).snapshots()
+            ryo_operators::factory::new(observer, {
+                use ryo_table::table::interface::TableServicePort as _;
+                use ryo_tree::trees::interface::TreesServicePort as _;
+                let tables = ryo_table::factory::new(
+                    instrumentation::Off,
+                    ryo_table::row_lookup::types::IndexSpare::default(),
+                );
+                ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
+                    .lookup()
+                    .clone()
+            })
+            .snapshots()
         })
     };
     suite.run_with::<prepare::SelectionPlanReplay<prepare::StopMetadata>, _>(
@@ -282,7 +293,12 @@ use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget, SnapshotReplay};
 macro_rules! syntax_case {
     ($suite:ident; SnapshotReplay, $case:ident, $manifest:ident, $op:literal, $point:literal) => {
         syntax_case!($suite; SnapshotReplay, $case, $manifest, $op, $point, |kit: ryo_replay::RecordingKit| {
-            (crate::fixtures::bind_scan(crate::builder::empty_tree(),kit,crate::builder::prefix), |observer| ryo_operators::factory::new((observer,)).snapshots())
+            (crate::fixtures::bind_scan(crate::builder::empty_tree(),kit,crate::builder::prefix), |observer| ryo_operators::factory::new(observer,{
+    use ryo_table::table::interface::TableServicePort as _;
+    use ryo_tree::trees::interface::TreesServicePort as _;
+    let tables=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default());
+    ryo_tree::factory::new(instrumentation::Off,tables.row_lookup()).lookup().clone()
+}).snapshots())
         });
     };
     ($suite:ident; $replay:ident, $case:ident, $manifest:ident, $op:literal, $point:literal) => {

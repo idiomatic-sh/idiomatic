@@ -307,7 +307,7 @@ where
             ),
             StopsService::new(
                 ryo_operators::FunctionItems::all(),
-                ryo_operators::factory::new((rec.clone(), trees.lookup().clone())).prefix(),
+                ryo_operators::factory::new(rec.clone(), trees.lookup().clone()).prefix(),
                 rec.clone(),
             ),
             rec.clone(),

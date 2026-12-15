@@ -332,7 +332,7 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
     let nodes = RuleEvalService::new(
         InterruptRunner(
             &calls,
-            ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
+            ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
         ),
         crate::scan::service_test::test_catalog(),
         ryo_symbols::factory::new(Off),
@@ -758,7 +758,7 @@ fn screened_rules_bypass_both_node_factories_and_each_outcome_is_counted_once() 
     check_dispatch(RuleEvalService::new(
         InterruptRunner(
             &calls,
-            ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
+            ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
         ),
         crate::scan::service_test::test_catalog(),
         ryo_symbols::factory::new(Off),
@@ -771,7 +771,7 @@ fn screened_rules_bypass_both_node_factories_and_each_outcome_is_counted_once() 
     check_dispatch(RefusingNodes(
         &recorded,
         ryo_symbols::factory::new(Off),
-        ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
+        ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
     ));
     assert_eq!(recorded.into_inner(), ["local", "cut"]);
 }

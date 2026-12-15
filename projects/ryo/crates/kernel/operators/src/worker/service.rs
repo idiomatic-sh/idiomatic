@@ -1,53 +1,37 @@
-//! Build exactly the graph selected by the caller.
+//! Consume the recorder and the selected component constructor once.
 use super::interface::WorkerServicePort;
-use crate::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, snapshot, step_snapshot};
-use crate::run::concepts::{
-    prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
-    prefix_union,
-};
 use crate::{SnapshotServicePort, prefix::interface::PrefixServicePort};
 use instrumentation::Instruments;
-use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
-
-/// Construction inputs owned until the chosen graph consumes them.
-pub(super) struct WorkerService<D> {
-    /// Recorder and dependencies selected by the caller.
-    inputs: D,
+/// Only the selected worker component is built.
+pub(super) struct WorkerService<I, C, P> {
+    /// Caller-owned measurement policy.
+    kit: I,
+    /// Plan codec constructor.
+    codec: C,
+    /// Syntax constructor with its bound lookup.
+    prefix: P,
 }
-
-impl<D> WorkerService<D> {
-    /// Capture the inputs once.
-    pub(super) const fn new(inputs: D) -> Self {
-        Self { inputs }
+impl<I, C, P> WorkerService<I, C, P>
+where
+    I: Instruments,
+{
+    /// Capture both choices once at the edge.
+    pub(super) const fn new(kit: I, codec: C, prefix: P) -> Self {
+        Self { kit, codec, prefix }
     }
 }
-
-impl<D> WorkerServicePort<D> for WorkerService<D> {
-    fn snapshots<I>(self) -> impl SnapshotServicePort + Clone + Send + Sync
-    where
-        I: Instruments,
-        D: Into<(I,)>,
-    {
-        let (instruments,) = self.inputs.into();
-        let steps = step_snapshot::factory::new(instruments.clone());
-        let patterns = prefix_pattern_snapshot::factory::new(instruments.clone());
-        let prefixes = prefix_snapshot::factory::new(steps.clone(), patterns, instruments.clone());
-        snapshot::factory::new(steps, prefixes, instruments)
+impl<I, C, P, S, F> WorkerServicePort for WorkerService<I, C, P>
+where
+    I: Instruments,
+    C: FnOnce(I) -> S,
+    P: FnOnce(I) -> F,
+    S: SnapshotServicePort + Clone + Send + Sync,
+    F: PrefixServicePort,
+{
+    fn snapshots(self) -> impl SnapshotServicePort + Clone + Send + Sync {
+        (self.codec)(self.kit)
     }
-
-    fn prefix<I, L>(self) -> impl PrefixServicePort
-    where
-        I: Instruments,
-        L: TreeLookupServicePort,
-        D: Into<(I, L)>,
-    {
-        let (kit, lookup) = self.inputs.into();
-        let pass = prefix_match::factory::new(kit.clone(), lookup);
-        let walk = prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
-        let patterns = prefix_pattern_eval::factory::new(kit.clone(), pass.clone(), walk);
-        let scan = prefix_eval::factory::new(kit.clone(), pass.clone(), patterns.clone());
-        let tables = prefix_materialize::factory::new(kit.clone(), pass, patterns.clone());
-        let unions = prefix_union::factory::new(kit.clone(), patterns.clone(), tables.clone());
-        crate::prefix::factory::new(kit, scan, patterns, tables, unions)
+    fn prefix(self) -> impl PrefixServicePort {
+        (self.prefix)(self.kit)
     }
 }

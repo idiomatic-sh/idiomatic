@@ -538,5 +538,5 @@ where
     Tree: ryo_tree::tree_read::interface::TreeReadServicePort,
 {
     use ryo_operators::worker::interface::WorkerServicePort as _;
-    ops::factory::new((kit, tree.lookup().clone())).prefix()
+    ops::factory::new(kit, tree.lookup().clone()).prefix()
 }

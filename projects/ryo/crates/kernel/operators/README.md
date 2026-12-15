@@ -52,7 +52,7 @@ use ryo_tree::tree_read::types::Presence;
 let kit = instrumentation::Off;
 let tables = ryo_table::factory::new(kit, ryo_table::row_lookup::types::IndexSpare::default());
 let trees = ryo_tree::factory::new(kit, tables.row_lookup());
-let prefix = ryo_operators::factory::new((kit,trees.lookup().clone())).prefix();
+let prefix = ryo_operators::factory::new(kit,trees.lookup().clone()).prefix();
 let empty = ryo_operators::PreparedProgram::default();
 assert_eq!(prefix.has_matchers(&empty), Presence::Absent);
 ```

@@ -416,7 +416,7 @@ where
     let kernels = KernelsService::new(&operators, compare, dictionaries.clone(), kit.clone());
     let stops = StopsService::new(
         functions,
-        ryo_operators::factory::new((kit.clone(), trees.lookup().clone())).prefix(),
+        ryo_operators::factory::new(kit.clone(), trees.lookup().clone()).prefix(),
         kit.clone(),
     );
     ReplayCrossFile(CrossFileService::new(CrossFileParts::<

@@ -643,7 +643,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
         facts: None,
         file_words: None,
     };
-    let prefix = ryo_operators::factory::new((Off, tree.lookup().clone())).prefix();
+    let prefix = ryo_operators::factory::new(Off, tree.lookup().clone()).prefix();
     let stops = StopsService::new(ryo_operators::FunctionItems::all(), prefix, Off);
     let runner = RunService::new(crate::scan::service_test::test_kernels(), stops, Off);
     runner
@@ -816,7 +816,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
         facts: None,
         file_words: None,
     };
-    let prefix = ryo_operators::factory::new((Off, tree.lookup().clone())).prefix();
+    let prefix = ryo_operators::factory::new(Off, tree.lookup().clone()).prefix();
     let stops = StopsService::new(ryo_operators::FunctionItems::all(), prefix, Off);
     let runner = RunService::new(crate::scan::service_test::test_kernels(), stops, Off);
     runner

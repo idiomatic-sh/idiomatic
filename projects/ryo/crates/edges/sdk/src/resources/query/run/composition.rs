@@ -1248,7 +1248,7 @@ impl<K: Instruments> RunComposer<K> {
     {
         let dictionaries = &workers.dictionaries;
         let prefix =
-            ryo_operators::factory::new((self.kit.clone(), workers.trees.lookup().clone()))
+            ryo_operators::factory::new(self.kit.clone(), workers.trees.lookup().clone())
                 .prefix();
         let syntax = SharedSyntax(Arc::new(build_syntax(self.kit.clone())));
         let operator_items = ryo_operators::OperatorItems::all();
@@ -1357,6 +1357,7 @@ impl<K: Instruments> RunComposer<K> {
         impl PathGlobsOutboundPort + use<K, Words, Trees, L, Prefix>,
     >
     where
+        Trees: TreesServicePort,
         L: LowerServicePort + 'static,
         Words: ryo_language::Dictionaries<Instruments = K>,
     {
@@ -1370,7 +1371,8 @@ impl<K: Instruments> RunComposer<K> {
             workers.dictionaries.clone(),
             self.kit.clone(),
         );
-        let plans = ryo_operators::factory::new((self.kit.clone(),)).snapshots();
+        let plans = ryo_operators::factory::new(self.kit.clone(), workers.trees.lookup().clone())
+            .snapshots();
         let snapshots = ryo_programs::ProgramSnapshotService::new(
             plans,
             workers.dictionaries.clone(),

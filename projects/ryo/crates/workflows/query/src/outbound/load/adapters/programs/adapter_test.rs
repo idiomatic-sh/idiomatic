@@ -570,7 +570,18 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
     let recorder = Recorder::default();
     let loader = MockLoad::default();
     let snapshots = ryo_programs::ProgramSnapshotService::new(
-        ryo_operators::factory::new((recorder.clone(),)).snapshots(),
+        ryo_operators::factory::new(recorder.clone(), {
+            use ryo_table::table::interface::TableServicePort as _;
+            use ryo_tree::trees::interface::TreesServicePort as _;
+            let tables = ryo_table::factory::new(
+                instrumentation::Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            );
+            ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
+                .lookup()
+                .clone()
+        })
+        .snapshots(),
         ryo_symbols::factory::new(recorder.clone()),
         recorder.clone(),
     );
@@ -810,7 +821,18 @@ fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
         PackFormat::new(CatalogService, Off).program_codec(),
         {
             let snapshots = ryo_programs::ProgramSnapshotService::new(
-                ryo_operators::factory::new((Off,)).snapshots(),
+                ryo_operators::factory::new(Off, {
+                    use ryo_table::table::interface::TableServicePort as _;
+                    use ryo_tree::trees::interface::TreesServicePort as _;
+                    let tables = ryo_table::factory::new(
+                        instrumentation::Off,
+                        ryo_table::row_lookup::types::IndexSpare::default(),
+                    );
+                    ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
+                        .lookup()
+                        .clone()
+                })
+                .snapshots(),
                 ryo_symbols::factory::new(Off),
                 Off,
             );
@@ -977,7 +999,20 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     let build = PackBuildIdentity::from(String::from("build-v1"));
     let (loader, calls) = counting_real_load(ryo_symbols::factory::new(Off));
     let recorder = Recorder::default();
-    let plans = ConversionProbe::new(ryo_operators::factory::new((recorder.clone(),)).snapshots());
+    let plans = ConversionProbe::new(
+        ryo_operators::factory::new(recorder.clone(), {
+            use ryo_table::table::interface::TableServicePort as _;
+            use ryo_tree::trees::interface::TreesServicePort as _;
+            let tables = ryo_table::factory::new(
+                instrumentation::Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            );
+            ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
+                .lookup()
+                .clone()
+        })
+        .snapshots(),
+    );
     let programs = ConversionProbe::new(ryo_programs::ProgramSnapshotService::new(
         plans.clone(),
         ryo_symbols::factory::new(recorder.clone()),
@@ -1309,7 +1344,18 @@ where
     I: instrumentation::Instruments,
 {
     ryo_programs::ProgramSnapshotService::new(
-        ryo_operators::factory::new((kit.clone(),)).snapshots(),
+        ryo_operators::factory::new(kit.clone(), {
+            use ryo_table::table::interface::TableServicePort as _;
+            use ryo_tree::trees::interface::TreesServicePort as _;
+            let tables = ryo_table::factory::new(
+                instrumentation::Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            );
+            ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
+                .lookup()
+                .clone()
+        })
+        .snapshots(),
         ryo_symbols::factory::new(kit.clone()),
         kit,
     )

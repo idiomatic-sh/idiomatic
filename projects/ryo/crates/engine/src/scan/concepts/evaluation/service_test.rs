@@ -565,7 +565,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     let eval_svc = EvaluationService::new(
         pass,
         RuleEvalService::new(
-            EmptyRunner(ryo_operators::factory::new((Off, trees.lookup().clone())).prefix()),
+            EmptyRunner(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
             crate::scan::service_test::test_catalog(),
             ryo_symbols::factory::new(Off),
             crate::scan::service_test::fake_store::table(Off),
@@ -1367,7 +1367,7 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
         Off,
     );
     let executor = RuleEvalService::new(
-        EmptyRunner(ryo_operators::factory::new((Off, trees.lookup().clone())).prefix()),
+        EmptyRunner(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
         crate::scan::service_test::test_catalog(),
         dictionaries.clone(),
         table.clone(),
@@ -1427,7 +1427,7 @@ fn absent_named_relation_materializes_empty_table_without_language_lend() {
     let eval_svc = EvaluationService::new(
         pass,
         RuleEvalService::new(
-            EmptyRunner(ryo_operators::factory::new((Off, trees.lookup().clone())).prefix()),
+            EmptyRunner(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
             crate::scan::service_test::test_catalog(),
             ryo_symbols::factory::new(Off),
             crate::scan::service_test::fake_store::table(Off),

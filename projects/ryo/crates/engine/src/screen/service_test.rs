@@ -1405,7 +1405,7 @@ fn eval_spans_screen_off(
         crate::scan::service_test::test_kernels(),
         StopsService::new(
             ryo_operators::FunctionItems::all(),
-            ryo_operators::factory::new((Off, file.tree.lookup().clone())).prefix(),
+            ryo_operators::factory::new(Off, file.tree.lookup().clone()).prefix(),
             Off,
         ),
         Off,

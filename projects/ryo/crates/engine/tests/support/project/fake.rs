@@ -271,8 +271,7 @@ where
     I: Instruments + Clone,
 {
     let trees = crate::fake_store::trees(instruments.clone());
-    let prefix =
-        ryo_operators::factory::new((instruments.clone(), trees.lookup().clone())).prefix();
+    let prefix = ryo_operators::factory::new(instruments.clone(), trees.lookup().clone()).prefix();
     CrossFileService::new(CrossFileParts {
         populations: ryo_engine::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(instruments.clone()),

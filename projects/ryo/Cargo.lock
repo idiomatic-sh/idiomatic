@@ -1526,6 +1526,7 @@ dependencies = [
  "idiomatic-sh-ryo-ryoql",
  "idiomatic-sh-ryo-symbols",
  "idiomatic-sh-ryo-table",
+ "idiomatic-sh-ryo-tree",
  "thiserror 2.0.20",
 ]
 

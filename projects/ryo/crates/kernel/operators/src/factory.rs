@@ -1,13 +1,39 @@
-//! Construct a worker from the caller's selected dependencies.
+//! Assemble the worker's syntax lookup and plan codec.
+use crate::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, snapshot, step_snapshot};
+use crate::run::concepts::{
+    prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
+    prefix_union,
+};
 use crate::worker::interface::WorkerServicePort;
+use instrumentation::Instruments;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 
-/// A plan codec only needs the recorder. Syntax execution requires a tree lookup too.
+/// Bind all dependencies before the worker can create a plan codec or a syntax scan.
 ///
-/// ```compile_fail,E0277
-/// use ryo_operators::worker::interface::WorkerServicePort as _;
-/// let _ = ryo_operators::factory::new((instrumentation::Off,)).prefix();
+/// ```compile_fail,E0061
+/// let _ = ryo_operators::factory::new(instrumentation::Off);
 /// ```
 #[must_use = "select the worker operation"]
-pub fn new<D>(inputs: D) -> impl WorkerServicePort<D> {
-    crate::worker::factory::new(inputs)
+pub fn new<I, L>(kit: I, lookup: L) -> impl WorkerServicePort
+where
+    I: Instruments,
+    L: TreeLookupServicePort,
+{
+    let codec = move |instruments: I| {
+        let steps = step_snapshot::factory::new(instruments.clone());
+        let patterns = prefix_pattern_snapshot::factory::new(instruments.clone());
+        let prefixes = prefix_snapshot::factory::new(steps.clone(), patterns, instruments.clone());
+        snapshot::factory::new(steps, prefixes, instruments)
+    };
+
+    let prefix = move |kit: I| {
+        let pass = prefix_match::factory::new(kit.clone(), lookup);
+        let walk = prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
+        let patterns = prefix_pattern_eval::factory::new(kit.clone(), pass.clone(), walk);
+        let scan = prefix_eval::factory::new(kit.clone(), pass.clone(), patterns.clone());
+        let tables = prefix_materialize::factory::new(kit.clone(), pass, patterns.clone());
+        let unions = prefix_union::factory::new(kit.clone(), patterns.clone(), tables.clone());
+        crate::prefix::factory::new(kit, scan, patterns, tables, unions)
+    };
+    crate::worker::factory::new(kit, codec, prefix)
 }

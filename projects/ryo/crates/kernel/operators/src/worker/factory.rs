@@ -1,6 +1,15 @@
-//! Construct the component behind its contract.
+//! Construct the worker behind its contract.
 use super::interface::WorkerServicePort;
-/// Bind only the inputs supplied by the caller.
-pub(crate) fn new<D>(inputs: D) -> impl WorkerServicePort<D> {
-    super::service::WorkerService::new(inputs)
+use crate::{SnapshotServicePort, prefix::interface::PrefixServicePort};
+use instrumentation::Instruments;
+/// Bind both constructors to the worker recorder.
+pub(crate) fn new<I, C, P, S, F>(kit: I, codec: C, prefix: P) -> impl WorkerServicePort
+where
+    I: Instruments,
+    C: FnOnce(I) -> S,
+    P: FnOnce(I) -> F,
+    S: SnapshotServicePort + Clone + Send + Sync,
+    F: PrefixServicePort,
+{
+    super::service::WorkerService::new(kit, codec, prefix)
 }

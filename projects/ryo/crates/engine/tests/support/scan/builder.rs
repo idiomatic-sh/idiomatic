@@ -246,7 +246,7 @@ where
         ),
         StopsService::new(
             ryo_operators::FunctionItems::all(),
-            ryo_operators::factory::new((instruments.clone(), trees.lookup().clone())).prefix(),
+            ryo_operators::factory::new(instruments.clone(), trees.lookup().clone()).prefix(),
             Off,
         ),
         Off,

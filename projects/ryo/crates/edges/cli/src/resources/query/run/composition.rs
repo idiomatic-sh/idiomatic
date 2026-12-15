@@ -636,7 +636,7 @@ where
     let kit = &registered.kit;
     let dictionaries = &registered.dictionaries;
     let prefix =
-        ryo_operators::factory::new((kit.clone(), registered.trees.lookup().clone())).prefix();
+        ryo_operators::factory::new(kit.clone(), registered.trees.lookup().clone()).prefix();
     let syntax = SharedSyntax(Arc::new(build_syntax(kit.clone())));
     let operator_items = ryo_operators::OperatorItems::all();
     let function_items = ryo_operators::FunctionItems::all();

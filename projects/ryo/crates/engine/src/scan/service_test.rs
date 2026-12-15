@@ -336,7 +336,7 @@ fn make_service_and_programs() -> (
     let locate = trees.locate();
     let service = ScanService::new(ScanParts {
         pass: stub,
-        run: StubRun(ryo_operators::factory::new((Off, trees.lookup().clone())).prefix()),
+        run: StubRun(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
         stores,
         bind: stub,
         prepare_screens: stub,

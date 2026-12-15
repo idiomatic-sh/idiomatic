@@ -335,7 +335,7 @@ where
             crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
             StopsService::new(
                 ryo_operators::FunctionItems::all(),
-                ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
+                ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
                 Off,
             ),
             Off,
@@ -744,7 +744,7 @@ fn make_counting_service(
             crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
             StopsService::new(
                 ryo_operators::FunctionItems::all(),
-                ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
+                ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
                 Off,
             ),
             Off,

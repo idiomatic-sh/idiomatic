@@ -312,7 +312,7 @@ where
     FileLendService::new(
         pass,
         RuleEvalService::new(
-            StubRunner(ryo_operators::factory::new((Off, trees.lookup().clone())).prefix()),
+            StubRunner(ryo_operators::factory::new(Off, trees.lookup().clone()).prefix()),
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             ryo_symbols::factory::new(Off),
             crate::scan::service_test::fake_store::table(Off),

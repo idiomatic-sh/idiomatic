@@ -402,7 +402,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<
             ),
             StopsService::new(
                 ryo_operators::FunctionItems::all(),
-                ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
+                ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
                 Off,
             ),
             Off,

@@ -218,7 +218,18 @@ fn valid_frame(build: &PackBuildIdentity, key: PackGroupKey) -> Vec<u8> {
         PackFormat::new(CatalogService, Off).program_codec(),
         {
             let snapshots = ryo_programs::ProgramSnapshotService::new(
-                ryo_operators::factory::new((Off,)).snapshots(),
+                ryo_operators::factory::new(Off, {
+                    use ryo_table::table::interface::TableServicePort as _;
+                    use ryo_tree::trees::interface::TreesServicePort as _;
+                    let tables = ryo_table::factory::new(
+                        instrumentation::Off,
+                        ryo_table::row_lookup::types::IndexSpare::default(),
+                    );
+                    ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
+                        .lookup()
+                        .clone()
+                })
+                .snapshots(),
                 ryo_symbols::factory::new(Off),
                 Off,
             );
@@ -385,7 +396,18 @@ fn subject(input: Input) -> Result<Value, Failure> {
         PackFormat::new(CatalogService, Off).program_codec(),
         {
             let snapshots = ryo_programs::ProgramSnapshotService::new(
-                ryo_operators::factory::new((Off,)).snapshots(),
+                ryo_operators::factory::new(Off, {
+                    use ryo_table::table::interface::TableServicePort as _;
+                    use ryo_tree::trees::interface::TreesServicePort as _;
+                    let tables = ryo_table::factory::new(
+                        instrumentation::Off,
+                        ryo_table::row_lookup::types::IndexSpare::default(),
+                    );
+                    ryo_tree::factory::new(instrumentation::Off, tables.row_lookup())
+                        .lookup()
+                        .clone()
+                })
+                .snapshots(),
                 ryo_symbols::factory::new(Off),
                 Off,
             );
