@@ -1,12 +1,12 @@
 //! Exercise the two original public typecheck scenarios through the real front checker.
 
-use cucumber::World;
-use cucumber::event::ScenarioFinished;
-use cucumber::feature::Ext;
-use cucumber::gherkin::{Feature, GherkinEnv};
-use cucumber::writer::Stats;
-use std::io::{Result as IoResult, Write as _};
-use std::path::{Path, PathBuf};
+use ::cucumber::World;
+use ::cucumber::event::ScenarioFinished;
+use ::cucumber::feature::Ext;
+use ::cucumber::gherkin::{Feature, GherkinEnv};
+use ::cucumber::writer::Stats;
+use ::std::io::{Result as IoResult, Write as _};
+use ::std::path::{Path, PathBuf};
 mod check;
 
 /// State of one public typecheck scenario.
@@ -20,8 +20,8 @@ struct Behavior {
 
 /// Discover every feature under the package's tests directory without following directory symlinks.
 fn features() -> IoResult<Vec<PathBuf>> {
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let mut directories = vec![tests];
+    let tests = Path::new(::std::env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut directories = ::std::vec![tests];
     let mut features = Vec::new();
     while let Some(directory) = directories.pop() {
         for entry in std::fs::read_dir(directory)? {
@@ -43,12 +43,12 @@ fn features() -> IoResult<Vec<PathBuf>> {
 /// Fails unless every feature parses, every scenario and outline carries exactly one case word,
 /// and the features state a success and a refusal.
 fn check(features: &[PathBuf]) -> Vec<usize> {
-    assert!(!features.is_empty(), "no acceptance features discovered");
+    ::std::assert!(!features.is_empty(), "no acceptance features discovered");
     let parsed = features
         .iter()
         .map(|feature| Feature::parse_path(feature, GherkinEnv::default()).map_err(Box::new))
         .collect::<Result<Vec<_>, _>>();
-    assert!(parsed.is_ok(), "every feature parses");
+    ::std::assert!(parsed.is_ok(), "every feature parses");
     let scenarios = parsed
         .iter()
         .flatten()
@@ -59,13 +59,13 @@ fn check(features: &[PathBuf]) -> Vec<usize> {
                 .chain(feature.rules.iter().flat_map(|rule| rule.scenarios.iter()))
         })
         .collect::<Vec<_>>();
-    assert!(
+    ::std::assert!(
         scenarios.iter().all(|scenario| !scenario.steps.is_empty()),
         "every scenario has executable steps"
     );
-    assert!(
+    ::std::assert!(
         scenarios.iter().all(|scenario| {
-            (!matches!(
+            (!::std::matches!(
                 scenario.keyword.as_str(),
                 "Scenario Outline" | "Scenario Template"
             ) || !scenario.examples.is_empty())
@@ -87,7 +87,7 @@ fn check(features: &[PathBuf]) -> Vec<usize> {
             .count()
             == 1
     });
-    assert!(
+    ::std::assert!(
         one_word_each,
         "every scenario and outline carries exactly one of @succeeds, @refuses, @fails, @rejects"
     );
@@ -95,14 +95,14 @@ fn check(features: &[PathBuf]) -> Vec<usize> {
         let stated = scenarios
             .iter()
             .any(|scenario| scenario.tags.iter().any(|tag| tag == word));
-        assert!(stated, "the features have a @{word} scenario");
+        ::std::assert!(stated, "the features have a @{word} scenario");
     }
     parsed
         .iter()
         .flatten()
         .map(|source| {
             let expanded = Ext::expand_examples(source.clone());
-            assert!(expanded.is_ok(), "every outline expands");
+            ::std::assert!(expanded.is_ok(), "every outline expands");
             expanded
                 .iter()
                 .map(|feature| {
@@ -130,7 +130,7 @@ fn check(features: &[PathBuf]) -> Vec<usize> {
                                 .sum::<usize>()
                         })
                         .sum();
-                    assert!(direct + rules > 0, "every feature has executable scenarios");
+                    ::std::assert!(direct + rules > 0, "every feature has executable scenarios");
                     direct + rules
                 })
                 .sum()
@@ -144,10 +144,10 @@ async fn run(feature: PathBuf, expected_steps: usize) {
         .with_default_cli()
         .after(|_, _, scenario, finished, _| {
             Box::pin(async move {
-                if matches!(finished, ScenarioFinished::StepPassed) {
+                if ::std::matches!(finished, ScenarioFinished::StepPassed) {
                     let recorded =
-                        writeln!(std::io::stdout().lock(), "OP_SCENARIO\t{}", scenario.name);
-                    assert!(recorded.is_ok(), "write complete scenario receipt");
+                        ::std::writeln!(std::io::stdout().lock(), "OP_SCENARIO\t{}", scenario.name);
+                    ::std::assert!(recorded.is_ok(), "write complete scenario receipt");
                 }
             })
         })
@@ -156,9 +156,9 @@ async fn run(feature: PathBuf, expected_steps: usize) {
         .await;
     let failed = Stats::<Behavior>::execution_has_failed(&result);
     let some_passed = Stats::<Behavior>::passed_steps(&result) != 0;
-    assert!(!failed, "a step failed or was skipped");
-    assert!(some_passed, "no step passed");
-    assert_eq!(
+    ::std::assert!(!failed, "a step failed or was skipped");
+    ::std::assert!(some_passed, "no step passed");
+    ::std::assert_eq!(
         Stats::<Behavior>::passed_steps(&result),
         expected_steps,
         "every discovered scenario and example must execute"
