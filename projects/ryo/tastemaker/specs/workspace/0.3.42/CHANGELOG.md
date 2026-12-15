@@ -1,3 +1,7 @@
+## 0.3.42
+
+Require canonical Rust imports while preserving lexical macro scope and opaque, allocation-preserving path transfer.
+
 ## 0.3.41
 
 Inherit the shared Rust import rules from idiomatic-rust 0.3.12.
