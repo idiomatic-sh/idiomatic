@@ -9,7 +9,10 @@ use ryo_query::application::pipeline::types::{
 use ryo_query::domain::admit::types::SourceLanguage;
 use ryo_query::domain::route::types::SourceText;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
+use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
+use ryo_query::inbound::use_cases::query::types::PipelineEnv;
+use ryo_query::inbound::use_cases::query::types::PipelineParts;
 use ryo_query::outbound::cache::factory::{discard as discard_cache, file as file_cache};
 use ryo_query::outbound::cache::interface::CacheOutboundPort;
 use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheDirectory, CacheLocation};
@@ -30,7 +33,7 @@ use ryo_query::outbound::session_report::factory::{
     CheckSessionLineConnection, check_session_line, off as off_report,
 };
 use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
-use ryo_query::{QueryEnv, QueryPorts};
+
 use ryo_relations::description::types::LanguageName;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::collections::BTreeMap;
@@ -52,10 +55,10 @@ use crate::outbound::corpus::memory::{
 type QueryEnvMarker<L, C, G, K, R, F, S, I> =
     PhantomData<(fn() -> (L, C, G, K), fn() -> (R, F, S, I))>;
 
-/// Concrete `QueryEnv` over replay doubles and real adapters.
+/// Concrete `PipelineEnv` over replay doubles and real adapters.
 pub(crate) struct ReplayQueryEnv<L, C, G, K, R, F, S, I>(QueryEnvMarker<L, C, G, K, R, F, S, I>);
 
-impl<L, C, G, K, R, F, S, I> QueryEnv for ReplayQueryEnv<L, C, G, K, R, F, S, I>
+impl<L, C, G, K, R, F, S, I> PipelineEnv for ReplayQueryEnv<L, C, G, K, R, F, S, I>
 where
     L: LoadOutboundPort + 'static,
     C: CorpusOutboundPort + 'static,
@@ -107,37 +110,34 @@ where
 {
     let root_str = repo_dir.path().to_string_lossy().into_owned();
     let conn = CheckSessionLineConnection::new();
-    ryo_query::factory::new((
-        QueryPorts::<ReplayQueryEnv<_, _, _, _, _, _, _, _>> {
-            scan,
-            cross_file: ReplayCrossFile(kit.clone()),
-            language: ryo_language::LanguagePortService::new(
-                ryo_language::Languages::default(),
-                kit.clone(),
-            ),
-            load: programs_load(ReplayProgramsLoad, kit.clone()),
-            corpus: ignore_corpus(
-                RootPath::from(root_str),
-                Vec::new(),
-                SkippedDirectories::default(),
-                kit.clone(),
-            ),
-            path_globs: globset_globs(kit.clone()),
-            cache: file_cache(
-                CacheLocation {
-                    directory: CacheDirectory::from(cache_dir.path().to_path_buf()),
-                    build: CacheBuild::Explicit(BuildIdentity::from(build_id)),
-                },
-                kit.clone(),
-            ),
-            session_report: check_session_line(conn, kit.clone()),
-            refusal: unspanned_refusal(kit.clone()),
-            scheduler: sequential_scheduler(kit.clone()),
-        },
-        kit.clone(),
-    ))
-    .bind_pipeline()
-    .query()
+    ryo_query::factory::new(PipelineParts::<ReplayQueryEnv<_, _, _, _, _, _, _, _>> {
+        scan,
+        cross_file: ReplayCrossFile(kit.clone()),
+        language: ryo_language::LanguagePortService::new(
+            ryo_language::Languages::default(),
+            kit.clone(),
+        ),
+        load: programs_load(ReplayProgramsLoad, kit.clone()),
+        corpus: ignore_corpus(
+            RootPath::from(root_str),
+            Vec::new(),
+            SkippedDirectories::default(),
+            kit.clone(),
+        ),
+        path_globs: globset_globs(kit.clone()),
+        cache: file_cache(
+            CacheLocation {
+                directory: CacheDirectory::from(cache_dir.path().to_path_buf()),
+                build: CacheBuild::Explicit(BuildIdentity::from(build_id)),
+            },
+            kit.clone(),
+        ),
+        session_report: check_session_line(conn, kit.clone()),
+        refusal: unspanned_refusal(kit.clone()),
+        scheduler: sequential_scheduler(kit.clone()),
+        instruments: kit.clone(),
+    })
+    .bind_findings()
 }
 
 /// A single request must produce exactly one successful slot.
@@ -392,26 +392,23 @@ pub(crate) fn query_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result
         corpus: Corpus::Given(given),
         beside: Vec::new(),
     };
-    let uc = ryo_query::factory::new((
-        QueryPorts::<ReplayQueryEnv<_, _, _, _, _, _, _, _>> {
-            scan: ReplayScan::default(),
-            cross_file: ReplayCrossFile(InnerOff),
-            language: ryo_language::LanguagePortService::new(
-                ryo_language::Languages::default(),
-                InnerOff,
-            ),
-            load: programs_load(ReplayProgramsLoad, InnerOff),
-            corpus: memory_corpus(Vec::new(), GivenProjectInventory::default(), InnerOff),
-            path_globs: globset_globs(InnerOff),
-            cache: discard_cache(InnerOff),
-            session_report: off_report(InnerOff),
-            refusal: unspanned_refusal(InnerOff),
-            scheduler: sequential_scheduler(InnerOff),
-        },
-        InnerOff,
-    ))
-    .bind_pipeline()
-    .query();
+    let uc = ryo_query::factory::new(PipelineParts::<ReplayQueryEnv<_, _, _, _, _, _, _, _>> {
+        scan: ReplayScan::default(),
+        cross_file: ReplayCrossFile(InnerOff),
+        language: ryo_language::LanguagePortService::new(
+            ryo_language::Languages::default(),
+            InnerOff,
+        ),
+        load: programs_load(ReplayProgramsLoad, InnerOff),
+        corpus: memory_corpus(Vec::new(), GivenProjectInventory::default(), InnerOff),
+        path_globs: globset_globs(InnerOff),
+        cache: discard_cache(InnerOff),
+        session_report: off_report(InnerOff),
+        refusal: unspanned_refusal(InnerOff),
+        scheduler: sequential_scheduler(InnerOff),
+        instruments: InnerOff,
+    })
+    .bind_findings();
     bencher
         .with_inputs(|| request.clone())
         .bench_local_values(|req| {

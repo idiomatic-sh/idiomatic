@@ -1,7 +1,16 @@
-//! Closed instrumentation vocabulary for the `query` use case boundary.
+//! Pipeline construction inputs and instrumentation vocabulary for the `query` use case boundary.
 
 use super::constants::{OUTCOME_COMPLETED, POINT_QUERY_CALL};
+use crate::{
+    CacheOutboundPort, CorpusOutboundPort, LoadOutboundPort, PathGlobsOutboundPort,
+    RefusalOutboundPort, RequestHosts, SchedulerOutboundPort, SessionReportOutboundPort,
+};
+use core::fmt;
+use instrumentation::Instruments;
 use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
+use ryo_engine::{CrossFile, ProjectPopulation, Scan};
+use ryo_language::LanguagePort;
+use ryo_table::PackTables;
 
 /// Measuring points recorded directly at the `query` use-case boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -30,5 +39,75 @@ impl From<QueryUseCaseOutcome> for OutcomeName {
         match value {
             QueryUseCaseOutcome::Completed => const { outcome_literal(OUTCOME_COMPLETED) },
         }
+    }
+}
+
+/// Collaborator environment binding all static ports, engine services, and measurement kit for
+/// the query pipeline.
+pub trait PipelineEnv: Send + Sync {
+    /// Cross-file execution engine.
+    type CrossFile: CrossFile<Host = RequestHosts, Instruments = Self::Instruments>;
+    /// Per-file scan engine sharing the same table store and project population type.
+    type Scan: Scan<
+            Instruments = Self::Instruments,
+            Store = <Self::CrossFile as CrossFile>::Store,
+            Host = RequestHosts,
+            Project = ProjectPopulation<
+                <<Self::CrossFile as CrossFile>::Store as PackTables>::Packed,
+                <Self::CrossFile as CrossFile>::Instruments,
+                <Self::CrossFile as CrossFile>::Symbols,
+                <Self::CrossFile as CrossFile>::Projector,
+            >,
+        >;
+    /// Linked languages port.
+    type Language: LanguagePort<Instruments = Self::Instruments>;
+    /// Rule-group loading port.
+    type Load: LoadOutboundPort;
+    /// Repository file corpus port.
+    type Corpus: CorpusOutboundPort;
+    /// Path glob compiler and matcher port.
+    type PathGlobs: PathGlobsOutboundPort;
+    /// Persistent cross-run findings cache port.
+    type Cache: CacheOutboundPort;
+    /// Round measurement tally sink port.
+    type SessionReport: SessionReportOutboundPort;
+    /// Refused-query span attribution port.
+    type Refusal: RefusalOutboundPort;
+    /// Worker pool scheduler port.
+    type Scheduler: SchedulerOutboundPort;
+    /// Measuring kit.
+    type Instruments: Instruments;
+}
+
+/// The caller-selected dependencies for one query pipeline.
+pub struct PipelineParts<E: PipelineEnv> {
+    /// Per-file scan engine.
+    pub scan: E::Scan,
+    /// Cross-file evaluation engine.
+    pub cross_file: E::CrossFile,
+    /// Linked languages.
+    pub language: E::Language,
+    /// Compatible-group rule loader.
+    pub load: E::Load,
+    /// Repository file corpus.
+    pub corpus: E::Corpus,
+    /// Path glob matcher.
+    pub path_globs: E::PathGlobs,
+    /// Cross-run cache port.
+    pub cache: E::Cache,
+    /// Per-round tally reporter.
+    pub session_report: E::SessionReport,
+    /// Refused-query attribution port.
+    pub refusal: E::Refusal,
+    /// Worker scheduler.
+    pub scheduler: E::Scheduler,
+    /// Measuring kit.
+    pub instruments: E::Instruments,
+}
+
+impl<E: PipelineEnv> fmt::Debug for PipelineParts<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(PipelineParts))
+            .finish_non_exhaustive()
     }
 }

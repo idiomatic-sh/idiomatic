@@ -1,10 +1,11 @@
 # idiomatic-sh-ryo-query
 
-This workflow selects repository files, runs RyoQL queries and returns findings or table rows. When upgrading, replace the `Port` suffix on the nine outbound traits with `OutboundPort` in imports, bounds and implementations. For example, `PathGlobsPort` becomes `PathGlobsOutboundPort`. The old names have no aliases. Use `ryo_query::factory::new((ports, kit)).bind_pipeline().query()` for findings or end the chain with `.rows()` for tables. To supply your own `PipelineServicePort`, call `ryo_query::factory::new((pipeline, kit)).query()` or `ryo_query::factory::new((pipeline, memory, headings, kit)).rows()`. To select the row and file policies directly, build the pipeline with `ryo_query::factory::new((parts, row_keeping, unclaimed_policy)).pipeline()`. Replace `ResidentBudget::new` with `ryo_query::factory::new((memory, limit, instruments)).budget()` and `SchedulerCrossFileSpread::new` with `ryo_query::factory::new((scheduler, instruments)).spread()`.
+This workflow selects repository files, runs RyoQL queries and returns findings or table rows. When upgrading, replace the `Port` suffix on the nine outbound traits with `OutboundPort` in imports, bounds and implementations. For example, `PathGlobsPort` becomes `PathGlobsOutboundPort`. The old names have no aliases. Use `ryo_query::factory::new(parts).bind_findings()` for findings or `ryo_query::factory::new((ports, kit)).bind_rows()` for tables. To supply your own `PipelineServicePort`, call `ryo_query::factory::new((pipeline, kit)).query()` or `ryo_query::factory::new((pipeline, memory, headings, kit)).rows()`. To select the row and file policies directly, build the pipeline with `ryo_query::factory::new((parts, row_keeping, unclaimed_policy)).pipeline()`. Replace `ResidentBudget::new` with `ryo_query::factory::new((memory, limit, instruments)).budget()` and `SchedulerCrossFileSpread::new` with `ryo_query::factory::new((scheduler, instruments)).spread()`.
 
 ## Usage example
 
 ```rust
+use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use ryo_engine::{BudgetCheck, RuleBudget as _};
 use ryo_language::FilePath;
 use ryo_operators::RuleOrdinal;

@@ -1,5 +1,6 @@
 //! Plain data types and closed instrumentation vocabulary for the `rows` use case.
 
+use super::super::query::types::PipelineEnv;
 use super::constants::{
     COUNT_QUERIES_IN, COUNT_ROWS_OUT, OUTCOME_OK, OUTCOME_REFUSED, POINT_ROWS, POINT_ROWS_MEMORY,
     POINT_ROWS_REPORT, POINT_ROWS_REQUEST, RULE_ID_SEPARATOR,
@@ -8,11 +9,21 @@ use crate::application::pipeline::types::{CorpusQueryRequest, Unread};
 use crate::domain::decode::service::RowProjector;
 use crate::domain::decode::types::{RowLimit, TabularRow};
 use crate::outbound::query_headings::types::Heading;
+use crate::{
+    CacheOutboundPort, CorpusOutboundPort, LoadOutboundPort, MemoryOutboundPort,
+    PathGlobsOutboundPort, QueryHeadingsOutboundPort, RefusalOutboundPort, RequestHosts,
+    SchedulerOutboundPort, SessionReportOutboundPort,
+};
+use core::fmt;
+use instrumentation::Instruments;
 use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
 };
+use ryo_engine::{CrossFile, ProjectPopulation, Scan};
+use ryo_language::LanguagePort;
 use ryo_plan::lower::types::RuleId;
 use ryo_ryoql::RyoQlQuery;
+use ryo_table::PackTables;
 use ryo_table::{ColumnName, RowCount};
 use std::path::PathBuf;
 
@@ -66,8 +77,8 @@ pub(super) struct PlannedRowsRequest {
 /// Formats rule identifiers separated by [`RULE_ID_SEPARATOR`] directly into a formatter.
 pub(super) struct RuleIdList<'a>(pub(super) &'a [RuleId]);
 
-impl core::fmt::Display for RuleIdList<'_> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl fmt::Display for RuleIdList<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (index, id) in self.0.iter().enumerate() {
             if index > 0_usize {
                 f.write_str(RULE_ID_SEPARATOR)?;
@@ -136,4 +147,94 @@ impl From<RowsOutcome> for OutcomeName {
             RowsOutcome::Refused => const { outcome_literal(OUTCOME_REFUSED) },
         }
     }
+}
+
+/// Static collaborator environment binding every port, engine service, memory probe, headings
+/// checker, and measurement kit for [`super::interface::RowsUseCase`].
+pub trait RowsEnv: Send + Sync {
+    /// Cross-file execution engine.
+    type CrossFile: CrossFile<Host = RequestHosts, Instruments = Self::Instruments>;
+    /// Per-file scan engine sharing store and project population types with `CrossFile`.
+    type Scan: Scan<
+            Instruments = Self::Instruments,
+            Store = <Self::CrossFile as CrossFile>::Store,
+            Host = RequestHosts,
+            Project = ProjectPopulation<
+                <<Self::CrossFile as CrossFile>::Store as PackTables>::Packed,
+                <Self::CrossFile as CrossFile>::Instruments,
+                <Self::CrossFile as CrossFile>::Symbols,
+                <Self::CrossFile as CrossFile>::Projector,
+            >,
+        >;
+    /// Linked languages port.
+    type Language: LanguagePort<Instruments = Self::Instruments>;
+    /// Rule-group loader port.
+    type Load: LoadOutboundPort;
+    /// Repository corpus port.
+    type Corpus: CorpusOutboundPort;
+    /// Path glob matcher port.
+    type PathGlobs: PathGlobsOutboundPort;
+    /// Cross-run findings cache port.
+    type Cache: CacheOutboundPort;
+    /// Per-round session tally sink port.
+    type SessionReport: SessionReportOutboundPort;
+    /// Refused-query span attribution port.
+    type Refusal: RefusalOutboundPort;
+    /// Worker scheduler port.
+    type Scheduler: SchedulerOutboundPort;
+    /// Host memory budget and resident-bytes probe.
+    type Memory: MemoryOutboundPort;
+    /// Ordered query projection headings resolver.
+    type Headings: QueryHeadingsOutboundPort;
+    /// Measuring kit.
+    type Instruments: Instruments + Clone;
+}
+
+/// Caller-selected ports for the standard rows pipeline.
+pub struct RowsPorts<E: RowsEnv> {
+    /// Per-file scan engine.
+    pub scan: E::Scan,
+    /// Cross-file evaluation engine.
+    pub cross_file: E::CrossFile,
+    /// Linked languages port.
+    pub language: E::Language,
+    /// Rule-group loader port.
+    pub load: E::Load,
+    /// Repository corpus port.
+    pub corpus: E::Corpus,
+    /// Path glob compiler and matcher port.
+    pub path_globs: E::PathGlobs,
+    /// Cross-run findings cache port.
+    pub cache: E::Cache,
+    /// Round measurement tally sink port.
+    pub session_report: E::SessionReport,
+    /// Refused-query attribution port.
+    pub refusal: E::Refusal,
+    /// Worker scheduler port.
+    pub scheduler: E::Scheduler,
+    /// Host memory probe.
+    pub memory: E::Memory,
+    /// Projection headings resolver.
+    pub headings: E::Headings,
+}
+
+impl<E: RowsEnv> fmt::Debug for RowsPorts<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(RowsPorts))
+            .finish_non_exhaustive()
+    }
+}
+
+impl<E: RowsEnv> PipelineEnv for RowsPorts<E> {
+    type CrossFile = E::CrossFile;
+    type Scan = E::Scan;
+    type Language = E::Language;
+    type Load = E::Load;
+    type Corpus = E::Corpus;
+    type PathGlobs = E::PathGlobs;
+    type Cache = E::Cache;
+    type SessionReport = E::SessionReport;
+    type Refusal = E::Refusal;
+    type Scheduler = E::Scheduler;
+    type Instruments = E::Instruments;
 }

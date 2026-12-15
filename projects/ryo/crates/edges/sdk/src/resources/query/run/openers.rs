@@ -13,7 +13,7 @@ use ryo_table::WorkerShare;
 use ryo_tree::FileTree;
 use std::sync::Arc;
 
-/// Shareable wrapper around a composed [`Scan`] service so both `QueryPorts` and `RowsPorts`
+/// Shareable wrapper around a composed [`Scan`] service so both `PipelineParts` and `RowsPorts`
 /// can borrow the same scan service cleanly.
 #[derive(Debug)]
 pub(super) struct SharedScan<T>(pub(super) Arc<T>);

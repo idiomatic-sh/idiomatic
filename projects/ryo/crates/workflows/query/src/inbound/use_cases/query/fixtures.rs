@@ -12,6 +12,9 @@ use crate::application::pipeline::types::{
 };
 use crate::domain::admit::types::{QueryApplicability, SourceLanguage};
 use crate::domain::route::types::RequestHosts;
+use crate::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
+use crate::inbound::use_cases::query::types::PipelineEnv;
+use crate::inbound::use_cases::query::types::PipelineParts;
 use crate::outbound::cache::fixtures::fake::CacheFake;
 use crate::outbound::corpus::fixtures::fake::CorpusFake;
 use crate::outbound::corpus::types::{ClosedInventory, ProjectAuthorityInputs, RepositorySource};
@@ -22,7 +25,7 @@ use crate::outbound::refusal::fixtures::fake::RefusalFake;
 use crate::outbound::scheduler::fixtures::fake::SchedulerFake;
 use crate::outbound::scheduler::types::WorkerCount;
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
-use crate::{QueryEnv, QueryPorts};
+
 use instrumentation::recording::Recorder;
 use ryo_engine::{
     AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswer, CrossFileAnswers, CrossFileError,
@@ -704,7 +707,7 @@ impl LoadOutboundPort for CountingKernelLoad {
 /// Static test environment for `QueryUseCase`.
 pub(crate) struct TestQueryEnv;
 
-impl QueryEnv for TestQueryEnv {
+impl PipelineEnv for TestQueryEnv {
     type CrossFile = FakeCrossFile;
     type Scan = FakeScan;
     type Language = FakeLanguage;
@@ -789,23 +792,20 @@ pub(crate) fn build_use_case(
     let load = CountingKernelLoad::new();
     let loads = Arc::clone(&load.calls);
     let rec = Recorder::default();
-    let use_case = crate::factory::new((
-        QueryPorts::<TestQueryEnv> {
-            scan,
-            cross_file: FakeCrossFile::new(rec.clone()),
-            language: FakeLanguage,
-            load,
-            corpus: CorpusFake::from_files(Vec::new()),
-            path_globs: PathGlobsFake,
-            cache,
-            session_report: SessionReportFake::default(),
-            refusal,
-            scheduler: SchedulerFake::with_workers(workers),
-        },
-        rec,
-    ))
-    .bind_pipeline()
-    .query();
+    let use_case = crate::factory::new(PipelineParts::<TestQueryEnv> {
+        scan,
+        cross_file: FakeCrossFile::new(rec.clone()),
+        language: FakeLanguage,
+        load,
+        corpus: CorpusFake::from_files(Vec::new()),
+        path_globs: PathGlobsFake,
+        cache,
+        session_report: SessionReportFake::default(),
+        refusal,
+        scheduler: SchedulerFake::with_workers(workers),
+        instruments: rec,
+    })
+    .bind_findings();
     QueryHarness {
         use_case,
         scans,

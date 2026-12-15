@@ -4,7 +4,8 @@ use crate::outbound::corpus::memory::{expected_lines, load_corpus, matches_rows}
 use instrumentation::Instruments;
 use ryo_engine::{BudgetCheck, RuleBudget as _};
 use ryo_operators::RuleOrdinal;
-use ryo_query::factory::{self, Query};
+use ryo_query::factory;
+use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use ryo_query::outbound::memory::errors::MemoryError;
 use ryo_query::outbound::memory::interface::MemoryOutboundPort;
 use ryo_query::outbound::memory::types::{MemoryBytes, MemoryFailure};
@@ -131,7 +132,7 @@ where
     } else {
         "query.budget.fits"
     });
-    type Prepared = Option<Query<(CorpusMemory, MemoryBytes, I)>>;
+    type Prepared = Option<(CorpusMemory, MemoryBytes, I)>;
     type Expected = BudgetCheck;
     type Output<'a>
         = Result<BudgetCheck, ryo_language::ToolMessage>
@@ -165,19 +166,13 @@ where
             )));
         }
         Ok(Preparation {
-            prepared: Some(factory::new((
-                CorpusMemory(bytes),
-                MemoryBytes::from(limit),
-                kit,
-            ))),
+            prepared: Some((CorpusMemory(bytes), MemoryBytes::from(limit), kit)),
             expected: answer,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        state
-            .take()
-            .expect("fresh budget inputs for each sample")
+        factory::new(state.take().expect("fresh budget inputs for each sample"))
             .budget()
             .check(RuleOrdinal::from(u32::from(OVER_LIMIT)))
     }
@@ -218,7 +213,7 @@ where
     I: Instruments + 'static,
 {
     const OPERATION: OperationId = OperationId::new("query.budget.read_error");
-    type Prepared = Option<Query<(FailedMemory, MemoryBytes, I)>>;
+    type Prepared = Option<(FailedMemory, MemoryBytes, I)>;
     type Expected = String;
     type Output<'a>
         = Result<BudgetCheck, ryo_language::ToolMessage>
@@ -238,15 +233,13 @@ where
             reason: MemoryFailure::from(reason.to_owned()),
         });
         Ok(Preparation {
-            prepared: Some(factory::new((port, MemoryBytes::from(1000_u64), kit))),
+            prepared: Some((port, MemoryBytes::from(1000_u64), kit)),
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        state
-            .take()
-            .expect("fresh budget inputs for each sample")
+        factory::new(state.take().expect("fresh budget inputs for each sample"))
             .budget()
             .check(RuleOrdinal::from(2_u32))
     }

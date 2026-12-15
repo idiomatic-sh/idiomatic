@@ -35,6 +35,7 @@ use ryo_programs::{
     RuleCoverage, programs,
 };
 use ryo_query::domain::route::types::RequestHosts;
+use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use ryo_query::outbound::scheduler::factory::rayon as rayon_scheduler;
 use ryo_query::outbound::scheduler::types::WorkersAsked;
 use ryo_relations::{

@@ -40,7 +40,10 @@ use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, Load, LoadEntry,
     LoadRequest, LoadedRules, RuleCoverage, programs,
 };
+use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::PipelineEnv;
+use ryo_query::inbound::use_cases::query::types::PipelineParts;
 use ryo_query::outbound::cache::factory::discard as discard_cache;
 use ryo_query::outbound::corpus::factory::memory as memory_corpus;
 use ryo_query::outbound::corpus::types::{
@@ -55,7 +58,7 @@ use ryo_query::{
     CaseSource, Corpus, ExecutablePermission, NamedQuery, QueryApplicability, QueryRequest,
     RequestHosts, SourceLanguage, SourceText,
 };
-use ryo_query::{QueryEnv, QueryPorts};
+
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     catalog::types::Relation,
@@ -551,13 +554,13 @@ impl Load for AllocProgramsLoad {
     }
 }
 
-/// Generic `QueryEnv` for DHAT allocation tests.
+/// Generic `PipelineEnv` for DHAT allocation tests.
 struct AllocQueryEnv<Ca, Co, L, P, R, Sc, Sr> {
     /// Phantom marker.
     _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
 }
 
-impl<Ca, Co, L, P, R, Sc, Sr> QueryEnv for AllocQueryEnv<Ca, Co, L, P, R, Sc, Sr>
+impl<Ca, Co, L, P, R, Sc, Sr> PipelineEnv for AllocQueryEnv<Ca, Co, L, P, R, Sc, Sr>
 where
     Ca: ryo_query::CacheOutboundPort,
     Co: ryo_query::CorpusOutboundPort,
@@ -757,23 +760,20 @@ where
 fn query_allocations_scale_linearly_n_vs_4n_and_session_cache_stays_bounded() {
     let _profiler = dhat::Profiler::builder().testing().build();
 
-    let use_case = ryo_query::factory::new((
-        QueryPorts::<AllocQueryEnv<_, _, _, _, _, _, _>> {
-            scan: AllocScan,
-            cross_file: AllocCrossFile,
-            language: AllocLanguage,
-            load: programs_load(AllocProgramsLoad, AllocOff),
-            corpus: memory_corpus(Vec::new(), GivenProjectInventory::default(), AllocOff),
-            path_globs: globset_globs(AllocOff),
-            cache: discard_cache(AllocOff),
-            session_report: off_session_report(AllocOff),
-            refusal: unspanned_refusal(AllocOff),
-            scheduler: sequential_scheduler(AllocOff),
-        },
-        AllocOff,
-    ))
-    .bind_pipeline()
-    .query();
+    let use_case = ryo_query::factory::new(PipelineParts::<AllocQueryEnv<_, _, _, _, _, _, _>> {
+        scan: AllocScan,
+        cross_file: AllocCrossFile,
+        language: AllocLanguage,
+        load: programs_load(AllocProgramsLoad, AllocOff),
+        corpus: memory_corpus(Vec::new(), GivenProjectInventory::default(), AllocOff),
+        path_globs: globset_globs(AllocOff),
+        cache: discard_cache(AllocOff),
+        session_report: off_session_report(AllocOff),
+        refusal: unspanned_refusal(AllocOff),
+        scheduler: sequential_scheduler(AllocOff),
+        instruments: AllocOff,
+    })
+    .bind_findings();
 
     // Warm up SessionCache entries for both scaling shapes and any one-time allocator setup.
     let _warm_files = measure_owned_request(

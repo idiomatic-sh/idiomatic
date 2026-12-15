@@ -16,6 +16,9 @@ use crate::domain::route::service_test::fake_store::{
     Store as FakeStore, TestTable as FakeAnswers,
 };
 use crate::domain::route::types::{RequestHosts, SourceText};
+use crate::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
+use crate::inbound::use_cases::query::types::PipelineEnv;
+use crate::inbound::use_cases::query::types::PipelineParts;
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::fixtures::fake::CacheFake;
 use crate::outbound::cache::types::{CacheDirectory, CacheFailure};
@@ -35,7 +38,7 @@ use crate::outbound::scheduler::interface::SchedulerOutboundPort;
 use crate::outbound::scheduler::types::{WorkerCount, WorkersAsked};
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
 use crate::outbound::session_report::interface::SessionReportOutboundPort;
-use crate::{QueryEnv, QueryPorts};
+
 use instrumentation::recording::Recorder;
 use ryo_engine::{
     AnswerWords, CrossFileSink, FileAnswers, FileRead, JobRules, PartialCause, PartialRead,
@@ -200,10 +203,10 @@ impl Scan for RichScan {
     }
 }
 
-/// Generic `QueryEnv` wiring `RichScan` with real adapters or test doubles.
+/// Generic `PipelineEnv` wiring `RichScan` with real adapters or test doubles.
 struct RealEnv<C, G, S, R = SessionReportFake>(core::marker::PhantomData<(C, G, S, R)>);
 
-impl<C, G, S, R> QueryEnv for RealEnv<C, G, S, R>
+impl<C, G, S, R> PipelineEnv for RealEnv<C, G, S, R>
 where
     C: CorpusOutboundPort + 'static,
     G: PathGlobsOutboundPort + 'static,
@@ -475,23 +478,20 @@ fn run_rayon_determinism_scenario() -> Result<OutcomeSummary, QueryError> {
         let rec = Recorder::default();
         let scan = RichScan::new();
         let scans = Arc::clone(&scan.scans);
-        let uc = crate::factory::new((
-            QueryPorts::<RealEnv<CorpusFake, _, _>> {
-                scan,
-                cross_file: FakeCrossFile::new(rec.clone()),
-                language: FakeLanguage,
-                load: CountingKernelLoad::new(),
-                corpus: CorpusFake::from_files(Vec::new()),
-                path_globs: globset_globs(rec.clone()),
-                cache: CacheFake::new(),
-                session_report: SessionReportFake::default(),
-                refusal: RefusalFake::unspanned(),
-                scheduler: rayon_scheduler(WorkersAsked::from(workers), rec.clone()),
-            },
-            rec,
-        ))
-        .bind_pipeline()
-        .query();
+        let uc = crate::factory::new(PipelineParts::<RealEnv<CorpusFake, _, _>> {
+            scan,
+            cross_file: FakeCrossFile::new(rec.clone()),
+            language: FakeLanguage,
+            load: CountingKernelLoad::new(),
+            corpus: CorpusFake::from_files(Vec::new()),
+            path_globs: globset_globs(rec.clone()),
+            cache: CacheFake::new(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: rayon_scheduler(WorkersAsked::from(workers), rec.clone()),
+            instruments: rec,
+        })
+        .bind_findings();
         let pairs: Vec<(&str, &str)> = files
             .iter()
             .map(|(path, body)| (path.as_str(), body.as_str()))
@@ -605,23 +605,22 @@ fn run_cache_lookup_degraded_scenario() -> Result<OutcomeSummary, QueryError> {
 /// Unavailable scheduler fails runnable requests with `QueryError::Execution`.
 fn run_scheduler_failure_scenario() -> Result<OutcomeSummary, QueryError> {
     let rec = Recorder::default();
-    let uc = crate::factory::new((
-        QueryPorts::<RealEnv<CorpusFake, PathGlobsFake, FailingSchedulerFake>> {
-            scan: RichScan::new(),
-            cross_file: FakeCrossFile::new(rec.clone()),
-            language: FakeLanguage,
-            load: CountingKernelLoad::new(),
-            corpus: CorpusFake::from_files(Vec::new()),
-            path_globs: PathGlobsFake,
-            cache: CacheFake::new(),
-            session_report: SessionReportFake::default(),
-            refusal: RefusalFake::unspanned(),
-            scheduler: FailingSchedulerFake::unavailable(),
-        },
-        rec,
-    ))
-    .bind_pipeline()
-    .query();
+    let uc = crate::factory::new(PipelineParts::<
+        RealEnv<CorpusFake, PathGlobsFake, FailingSchedulerFake>,
+    > {
+        scan: RichScan::new(),
+        cross_file: FakeCrossFile::new(rec.clone()),
+        language: FakeLanguage,
+        load: CountingKernelLoad::new(),
+        corpus: CorpusFake::from_files(Vec::new()),
+        path_globs: PathGlobsFake,
+        cache: CacheFake::new(),
+        session_report: SessionReportFake::default(),
+        refusal: RefusalFake::unspanned(),
+        scheduler: FailingSchedulerFake::unavailable(),
+        instruments: rec,
+    })
+    .bind_findings();
     let report = uc
         .query(vec![single_rule_request(vec![("a.txt", "hi")])])
         .remove(0_usize)?;
@@ -922,7 +921,7 @@ struct FullQueryEnv<Ca, Co, L, P, R, Sc, Sr> {
     _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
 }
 
-impl<Ca, Co, L, P, R, Sc, Sr> QueryEnv for FullQueryEnv<Ca, Co, L, P, R, Sc, Sr>
+impl<Ca, Co, L, P, R, Sc, Sr> PipelineEnv for FullQueryEnv<Ca, Co, L, P, R, Sc, Sr>
 where
     Ca: crate::outbound::cache::interface::CacheOutboundPort,
     Co: CorpusOutboundPort,
@@ -990,28 +989,25 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
     let kit = Recorder::default();
     let scan = RichScan::new();
     let scans = Arc::clone(&scan.scans);
-    let uc = crate::factory::new((
-        QueryPorts::<RealEnv<_, _, _>> {
-            scan,
-            cross_file: FakeCrossFile::new(kit.clone()),
-            language: FakeLanguage,
-            load: CountingKernelLoad::new(),
-            corpus: ignore_corpus(
-                RootPath::from(root.to_string_lossy().into_owned()),
-                Vec::new(),
-                SkippedDirectories::default(),
-                kit.clone(),
-            ),
-            path_globs: globset_globs(kit.clone()),
-            cache: CacheFake::new(),
-            session_report: SessionReportFake::default(),
-            refusal: RefusalFake::unspanned(),
-            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
-        },
-        kit.clone(),
-    ))
-    .bind_pipeline()
-    .query();
+    let uc = crate::factory::new(PipelineParts::<RealEnv<_, _, _>> {
+        scan,
+        cross_file: FakeCrossFile::new(kit.clone()),
+        language: FakeLanguage,
+        load: CountingKernelLoad::new(),
+        corpus: ignore_corpus(
+            RootPath::from(root.to_string_lossy().into_owned()),
+            Vec::new(),
+            SkippedDirectories::default(),
+            kit.clone(),
+        ),
+        path_globs: globset_globs(kit.clone()),
+        cache: CacheFake::new(),
+        session_report: SessionReportFake::default(),
+        refusal: RefusalFake::unspanned(),
+        scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        instruments: kit.clone(),
+    })
+    .bind_findings();
     let broken = full_disk_query_request(root, "broken", broken_query());
     let mut unknown = full_disk_query_request(root, "unknown", line_count_query());
     unknown.source_language = SourceLanguage::Named(LanguageName::from("unknown".to_owned()));
@@ -1072,28 +1068,25 @@ fn run_project_only_filesystem_file_scenario() -> Result<OutcomeSummary, QueryEr
     ))
     .expect("project-only query parses");
 
-    let uc = crate::factory::new((
-        QueryPorts::<FullQueryEnv<_, _, _, _, _, _, _>> {
-            scan: full_stack::build_scan_service(),
-            cross_file: full_stack::build_cross_file_service(),
-            language: full_stack::ExtLanguagePort::new(),
-            load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
-            corpus: ignore_corpus(
-                RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
-                Vec::new(),
-                SkippedDirectories::default(),
-                instrumentation::Off,
-            ),
-            path_globs: globset_globs(instrumentation::Off),
-            cache: CacheFake::new(),
-            session_report: SessionReportFake::default(),
-            refusal: RefusalFake::unspanned(),
-            scheduler: rayon_scheduler(WorkersAsked::from(2_u32), instrumentation::Off),
-        },
-        instrumentation::Off,
-    ))
-    .bind_pipeline()
-    .query();
+    let uc = crate::factory::new(PipelineParts::<FullQueryEnv<_, _, _, _, _, _, _>> {
+        scan: full_stack::build_scan_service(),
+        cross_file: full_stack::build_cross_file_service(),
+        language: full_stack::ExtLanguagePort::new(),
+        load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
+        corpus: ignore_corpus(
+            RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
+            Vec::new(),
+            SkippedDirectories::default(),
+            instrumentation::Off,
+        ),
+        path_globs: globset_globs(instrumentation::Off),
+        cache: CacheFake::new(),
+        session_report: SessionReportFake::default(),
+        refusal: RefusalFake::unspanned(),
+        scheduler: rayon_scheduler(WorkersAsked::from(2_u32), instrumentation::Off),
+        instruments: instrumentation::Off,
+    })
+    .bind_findings();
     let report = uc
         .query(vec![full_disk_query_request(
             repo_dir.path(),
@@ -1148,28 +1141,25 @@ fn run_mixed_claimed_and_unclaimed_scenario() -> Result<OutcomeSummary, QueryErr
     ))
     .expect("function query parses");
 
-    let uc = crate::factory::new((
-        QueryPorts::<FullQueryEnv<_, _, _, _, _, _, _>> {
-            scan: full_stack::build_scan_service(),
-            cross_file: full_stack::build_cross_file_service(),
-            language: full_stack::ExtLanguagePort::new(),
-            load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
-            corpus: ignore_corpus(
-                RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
-                Vec::new(),
-                SkippedDirectories::default(),
-                instrumentation::Off,
-            ),
-            path_globs: globset_globs(instrumentation::Off),
-            cache: CacheFake::new(),
-            session_report: SessionReportFake::default(),
-            refusal: RefusalFake::unspanned(),
-            scheduler: rayon_scheduler(WorkersAsked::from(2_u32), instrumentation::Off),
-        },
-        instrumentation::Off,
-    ))
-    .bind_pipeline()
-    .query();
+    let uc = crate::factory::new(PipelineParts::<FullQueryEnv<_, _, _, _, _, _, _>> {
+        scan: full_stack::build_scan_service(),
+        cross_file: full_stack::build_cross_file_service(),
+        language: full_stack::ExtLanguagePort::new(),
+        load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
+        corpus: ignore_corpus(
+            RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
+            Vec::new(),
+            SkippedDirectories::default(),
+            instrumentation::Off,
+        ),
+        path_globs: globset_globs(instrumentation::Off),
+        cache: CacheFake::new(),
+        session_report: SessionReportFake::default(),
+        refusal: RefusalFake::unspanned(),
+        scheduler: rayon_scheduler(WorkersAsked::from(2_u32), instrumentation::Off),
+        instruments: instrumentation::Off,
+    })
+    .bind_findings();
     let report = uc
         .query(vec![full_disk_query_request(
             repo_dir.path(),

@@ -56,6 +56,8 @@ use crate::domain::route::concepts::engine_plan::types::{
     SlotExecutionPlan,
 };
 use crate::domain::route::types::{ByteLength, FileIndex, OverlayEntry, Shard, ShardBudget};
+use crate::inbound::use_cases::query::types::PipelineEnv;
+use crate::inbound::use_cases::query::types::PipelineParts;
 use crate::outbound::cache::interface::CacheOutboundPort as _;
 use crate::outbound::cache::types::{
     CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, ScopeIndex,
@@ -79,7 +81,7 @@ use crate::outbound::scheduler::interface::SchedulerOutboundPort as _;
 use crate::outbound::scheduler::types::JobCount;
 use crate::outbound::session_report::interface::SessionReportOutboundPort as _;
 use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
-use crate::{PipelineEnv, PipelineParts};
+
 use core::fmt;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,

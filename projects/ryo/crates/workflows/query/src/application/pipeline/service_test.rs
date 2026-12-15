@@ -19,7 +19,10 @@ use crate::domain::route::service_test::fake_store::{
     Store as FakeStore, TestTable as FakeAnswers,
 };
 use crate::domain::route::types::{RequestHosts, SourceText};
-use crate::factory::{PipelineEnv, PipelineParts};
+use crate::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
+use crate::inbound::use_cases::query::types::PipelineEnv;
+use crate::inbound::use_cases::query::types::PipelineParts;
+
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::fixtures::fake::CacheFake;
 use crate::outbound::cache::interface::CacheOutboundPort as _;

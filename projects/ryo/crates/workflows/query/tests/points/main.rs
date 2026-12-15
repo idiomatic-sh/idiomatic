@@ -42,8 +42,13 @@ use ryo_programs::{
 };
 use ryo_query::application::pipeline::errors::PipelineError;
 use ryo_query::application::pipeline::types::CheckedBatchResult;
+use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::PipelineEnv;
+use ryo_query::inbound::use_cases::query::types::PipelineParts;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
+use ryo_query::inbound::use_cases::rows::types::RowsEnv;
+use ryo_query::inbound::use_cases::rows::types::RowsPorts;
 use ryo_query::outbound::cache::factory::file as file_cache;
 use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheDirectory, CacheLocation};
 use ryo_query::outbound::corpus::factory::ignore as ignore_corpus;
@@ -67,8 +72,7 @@ use ryo_query::{
     RequestHosts, RowLimit, RowsError, RunRequest, SchedulerOutboundPort as _, SourceLanguage,
 };
 use ryo_query::{Glob, GlobSchema};
-use ryo_query::{QueryEnv, QueryPorts};
-use ryo_query::{RowsEnv, RowsPorts};
+
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     catalog::types::Relation,
@@ -834,13 +838,13 @@ impl MemoryOutboundPort for ExceededMemory {
     }
 }
 
-/// Generic `QueryEnv` wiring real outbound factory adapters.
+/// Generic `PipelineEnv` wiring real outbound factory adapters.
 struct RealQueryEnv<Ca, Co, L, P, R, Sc, Sr> {
     /// Phantom marker.
     _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
 }
 
-impl<Ca, Co, L, P, R, Sc, Sr> QueryEnv for RealQueryEnv<Ca, Co, L, P, R, Sc, Sr>
+impl<Ca, Co, L, P, R, Sc, Sr> PipelineEnv for RealQueryEnv<Ca, Co, L, P, R, Sc, Sr>
 where
     Ca: ryo_query::CacheOutboundPort,
     Co: ryo_query::CorpusOutboundPort,
@@ -957,23 +961,20 @@ fn build_query_use_case(
         SkippedDirectories::default(),
         kit.clone(),
     );
-    let uc = ryo_query::factory::new((
-        QueryPorts::<RealQueryEnv<_, _, _, _, _, _, _>> {
-            scan: PointsScan,
-            cross_file: PointsCrossFile(kit.clone()),
-            language: PointsLanguage,
-            load: programs_load(PointsProgramsLoad, kit.clone()),
-            corpus,
-            path_globs: globset_globs(kit.clone()),
-            cache,
-            session_report: check_session_line(conn, kit.clone()),
-            refusal: unspanned_refusal(kit.clone()),
-            scheduler: sched,
-        },
-        kit.clone(),
-    ))
-    .bind_pipeline()
-    .query();
+    let uc = ryo_query::factory::new(PipelineParts::<RealQueryEnv<_, _, _, _, _, _, _>> {
+        scan: PointsScan,
+        cross_file: PointsCrossFile(kit.clone()),
+        language: PointsLanguage,
+        load: programs_load(PointsProgramsLoad, kit.clone()),
+        corpus,
+        path_globs: globset_globs(kit.clone()),
+        cache,
+        session_report: check_session_line(conn, kit.clone()),
+        refusal: unspanned_refusal(kit.clone()),
+        scheduler: sched,
+        instruments: kit.clone(),
+    })
+    .bind_findings();
     Measured(uc)
 }
 
@@ -1121,8 +1122,7 @@ fn exercise_rows_points(
         },
         kit.clone(),
     ))
-    .bind_pipeline()
-    .rows();
+    .bind_rows();
     let rows_ok = rows_uc.rows(RunRequest {
         root: repo_dir.to_path_buf(),
         queries: vec![local_q.clone()],
@@ -1158,8 +1158,7 @@ fn exercise_rows_points(
         },
         kit.clone(),
     ))
-    .bind_pipeline()
-    .rows();
+    .bind_rows();
     let over_err = rows_over.rows(RunRequest {
         root: repo_dir.to_path_buf(),
         queries: vec![local_q],

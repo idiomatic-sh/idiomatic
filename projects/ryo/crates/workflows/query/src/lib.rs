@@ -28,7 +28,6 @@ pub use domain::decode::types::{
     SkipDetail, SkipReason, Skipped, Slot, TabularRow, Unknown, UnknownExplanation,
 };
 pub use domain::route::types::{RequestHosts, SourceText};
-pub use factory::{PipelineEnv, PipelineParts, QueryEnv, QueryPorts, RowsEnv, RowsPorts};
 pub use inbound::use_cases::query::errors::QueryError;
 pub use inbound::use_cases::rows::errors::RowsError;
 pub use inbound::use_cases::rows::types::{RunReport, RunRequest};

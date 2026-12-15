@@ -95,7 +95,7 @@ pub(crate) struct RoundDiskCorpus<F: DiskCorpusFactory> {
 
 impl<F: DiskCorpusFactory> RoundDiskCorpus<F> {
     /// Creates a disk corpus bound to `root` with an initial fresh adapter.
-    #[must_use = "pass RoundDiskCorpus into QueryPorts"]
+    #[must_use = "pass RoundDiskCorpus into PipelineParts"]
     pub(super) fn new(root: RootPath, open_disk: F) -> Self {
         let initial = Arc::new(open_disk.create_corpus(root.clone()));
         Self {

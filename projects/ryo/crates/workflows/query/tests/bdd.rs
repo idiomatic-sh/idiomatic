@@ -39,8 +39,13 @@ use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
     LoadedRules, RefusedRule, RuleCoverage, RuleRefusal, programs,
 };
+use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
+use ryo_query::inbound::use_cases::query::types::PipelineEnv;
+use ryo_query::inbound::use_cases::query::types::PipelineParts;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
+use ryo_query::inbound::use_cases::rows::types::RowsEnv;
+use ryo_query::inbound::use_cases::rows::types::RowsPorts;
 use ryo_query::outbound::cache::types::{Kept, KeptEntry, KeptKey, KeptScope};
 use ryo_query::outbound::corpus::types::{
     CorpusEntry, CorpusInput, CorpusInventory, FileOrigin, FileSize, FileStat, FileVersion,
@@ -57,8 +62,7 @@ use ryo_query::{
     RunReport, RunRequest, SchedulerError, SchedulerOutboundPort, SessionReportOutboundPort,
     SourceLanguage, SourceText, Spread,
 };
-use ryo_query::{QueryEnv, QueryPorts};
-use ryo_query::{RowsEnv, RowsPorts};
+
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     catalog::types::Relation,
@@ -981,7 +985,7 @@ impl QueryHeadingsOutboundPort for BddHeadings {
 /// BDD environment for `QueryUseCase`.
 struct BddQueryEnv;
 
-impl QueryEnv for BddQueryEnv {
+impl PipelineEnv for BddQueryEnv {
     type CrossFile = BddCrossFile;
     type Scan = BddScan;
     type Language = BddLanguage;
@@ -1079,36 +1083,33 @@ fn bdd_query_run(world: &mut Behavior) {
     let scans = Arc::new(AtomicUsize::new(0_usize));
     let loads = Arc::new(AtomicUsize::new(0_usize));
     let kit = Recorder::default();
-    let uc = ryo_query::factory::new((
-        QueryPorts::<BddQueryEnv> {
-            scan: BddScan {
-                scans: Arc::clone(&scans),
-                mode: world.scan_mode,
-                rows_per_file: 1_usize,
-            },
-            cross_file: BddCrossFile(kit.clone()),
-            language: BddLanguage,
-            load: BddLoad {
-                calls: Arc::clone(&loads),
-            },
-            corpus: BddCorpus::default(),
-            path_globs: BddGlobs,
-            cache: BddCache {
-                scopes: Arc::clone(&world.kept_scopes),
-                lookup_error: world.lookup_error.clone(),
-            },
-            session_report: BddSessionReport,
-            refusal: BddRefusal {
-                answer: world.spanned_refusal.clone(),
-            },
-            scheduler: BddScheduler {
-                fail: world.fail_scheduler,
-            },
+    let uc = ryo_query::factory::new(PipelineParts::<BddQueryEnv> {
+        scan: BddScan {
+            scans: Arc::clone(&scans),
+            mode: world.scan_mode,
+            rows_per_file: 1_usize,
         },
-        kit,
-    ))
-    .bind_pipeline()
-    .query();
+        cross_file: BddCrossFile(kit.clone()),
+        language: BddLanguage,
+        load: BddLoad {
+            calls: Arc::clone(&loads),
+        },
+        corpus: BddCorpus::default(),
+        path_globs: BddGlobs,
+        cache: BddCache {
+            scopes: Arc::clone(&world.kept_scopes),
+            lookup_error: world.lookup_error.clone(),
+        },
+        session_report: BddSessionReport,
+        refusal: BddRefusal {
+            answer: world.spanned_refusal.clone(),
+        },
+        scheduler: BddScheduler {
+            fail: world.fail_scheduler,
+        },
+        instruments: kit,
+    })
+    .bind_findings();
     world.query_results = uc.query(world.query_requests.clone());
     world.last_load_calls = loads.load(Ordering::SeqCst);
     world.last_scan_calls = scans.load(Ordering::SeqCst);
@@ -1171,8 +1172,7 @@ fn bdd_rows_run(world: &mut Behavior) {
         },
         kit,
     ))
-    .bind_pipeline()
-    .rows();
+    .bind_rows();
     world.rows_result = Some(uc.rows(RunRequest {
         root: PathBuf::from("/repo"),
         queries: world.rows_queries.clone(),

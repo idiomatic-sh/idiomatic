@@ -2,6 +2,7 @@
 
 use super::factory;
 use super::interface::BudgetServicePort as _;
+use crate::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use crate::outbound::memory::errors::MemoryError;
 use crate::outbound::memory::fixtures::fake::MemoryFake;
 use crate::outbound::memory::types::{MemoryBytes, MemoryFailure};

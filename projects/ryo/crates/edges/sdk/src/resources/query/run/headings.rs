@@ -52,7 +52,7 @@ pub(crate) struct SdkRefusal<V> {
 
 impl<V> SdkRefusal<V> {
     /// Wraps `validator` as a [`RefusalOutboundPort`].
-    #[must_use = "pass SdkRefusal into QueryPorts or RowsPorts"]
+    #[must_use = "pass SdkRefusal into PipelineParts or RowsPorts"]
     pub(crate) const fn new(validator: V) -> Self {
         Self { validator }
     }

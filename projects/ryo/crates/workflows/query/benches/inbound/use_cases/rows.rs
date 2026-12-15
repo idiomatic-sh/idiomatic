@@ -9,7 +9,10 @@ use instrumentation::Instruments;
 use ryo_language::RootPath;
 use ryo_query::RunRequest;
 use ryo_query::domain::decode::types::RowLimit;
+use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
+use ryo_query::inbound::use_cases::rows::types::RowsEnv;
+use ryo_query::inbound::use_cases::rows::types::RowsPorts;
 use ryo_query::outbound::cache::factory::{discard as discard_cache, file as file_cache};
 use ryo_query::outbound::cache::interface::CacheOutboundPort;
 use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheDirectory, CacheLocation};
@@ -33,7 +36,7 @@ use ryo_query::outbound::session_report::factory::{
     CheckSessionLineConnection, check_session_line,
 };
 use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
-use ryo_query::{RowsEnv, RowsPorts};
+
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
@@ -122,8 +125,7 @@ where
         },
         kit,
     ))
-    .bind_pipeline()
-    .rows()
+    .bind_rows()
 }
 
 /// Prepared state for [`RowsReplay`].
@@ -293,8 +295,7 @@ pub(crate) fn rows_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<
         },
         InnerOff,
     ))
-    .bind_pipeline()
-    .rows();
+    .bind_rows();
     let request = RunRequest {
         root: dir.path().to_path_buf(),
         queries: vec![make_query("filesystem.line-count")],

@@ -53,17 +53,22 @@ use ryo_plan::{LowerService, lower::types::BindingNumber};
 use ryo_programs::bind::service::BindEnv;
 use ryo_programs::load::service::LoadEnv;
 use ryo_programs::{BindService, BoundPrograms, LoadService, LoadedRules, Programs};
+use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::PipelineEnv;
+use ryo_query::inbound::use_cases::query::types::PipelineParts;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
+use ryo_query::inbound::use_cases::rows::types::RowsEnv;
+use ryo_query::inbound::use_cases::rows::types::RowsPorts;
 use ryo_query::outbound::load::types::{LoadGroups, PackCachePolicy};
 use ryo_query::outbound::path_globs::types::{Glob, GlobPathOrdinal, SortedPaths};
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
 use ryo_query::{
     CacheOutboundPort, CorpusOutboundPort, LoadOutboundPort, MemoryBudget, MemoryOutboundPort,
-    Message, PathGlobsError, PathGlobsOutboundPort, Port, QueryEnv, QueryError, QueryPorts,
-    QueryReport, QueryRequest, ReadFailure, Refusal, RefusalOutboundPort, RequestHosts, RoundTally,
-    RowsEnv, RowsError, RowsPorts, RunReport, RunRequest, SchedulerError, SchedulerOutboundPort,
-    SessionReportOutboundPort, SkippedDirectories, WorkerCount,
+    Message, PathGlobsError, PathGlobsOutboundPort, Port, QueryError, QueryReport, QueryRequest,
+    ReadFailure, Refusal, RefusalOutboundPort, RequestHosts, RoundTally, RowsError, RunReport,
+    RunRequest, SchedulerError, SchedulerOutboundPort, SessionReportOutboundPort,
+    SkippedDirectories, WorkerCount,
 };
 use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
@@ -622,7 +627,7 @@ impl<T: RefusalOutboundPort> RefusalOutboundPort for SharedRefusal<T> {
     }
 }
 
-/// Static `QueryEnv` over shared once-built engine services and a per-root or memory corpus.
+/// Static `PipelineEnv` over shared once-built engine services and a per-root or memory corpus.
 struct SdkQueryEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf> {
     /// Measuring kit type marker.
     kit: PhantomData<K>,
@@ -648,7 +653,7 @@ struct SdkQueryEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf> {
     refusal: PhantomData<Rf>,
 }
 
-impl<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf> QueryEnv
+impl<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf> PipelineEnv
     for SdkQueryEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
@@ -1143,8 +1148,8 @@ impl<K: Instruments> RunComposer<K> {
         R: SessionReportOutboundPort,
         Rf: RefusalOutboundPort,
     {
-        ryo_query::factory::new((
-            QueryPorts::<SdkQueryEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf>> {
+        ryo_query::factory::new(
+            PipelineParts::<SdkQueryEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf>> {
                 scan: parts.scan.clone(),
                 cross_file: parts.cross_file.clone(),
                 language: parts.language.clone(),
@@ -1155,11 +1160,10 @@ impl<K: Instruments> RunComposer<K> {
                 session_report: parts.session_report.clone(),
                 refusal: parts.refusal.clone(),
                 scheduler: parts.scheduler.clone(),
+                instruments: self.kit.clone(),
             },
-            self.kit.clone(),
-        ))
-        .bind_pipeline()
-        .query()
+        )
+        .bind_findings()
     }
 
     /// Builds a full production [`Linter`] once, emitting `sdk.linter.new` around composition.
@@ -1488,8 +1492,7 @@ where
             },
             self.kit.clone(),
         ))
-        .bind_pipeline()
-        .rows();
+        .bind_rows();
         rows.rows(request)
     }
 }

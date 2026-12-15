@@ -36,8 +36,12 @@ use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, Load, LoadEntry,
     LoadRequest, LoadedRules, Programs, RefusedRule, RuleCoverage, RuleRefusal, programs,
 };
+use ryo_query::PipelineServicePort;
 use ryo_query::domain::admit::types::SourceLanguage;
 use ryo_query::domain::route::types::RequestHosts;
+use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
+use ryo_query::inbound::use_cases::query::types::PipelineEnv;
+use ryo_query::inbound::use_cases::query::types::PipelineParts;
 use ryo_query::outbound::cache::errors::CacheError;
 use ryo_query::outbound::cache::factory::memory as memory_cache;
 use ryo_query::outbound::cache::interface::CacheOutboundPort;
@@ -55,7 +59,6 @@ use ryo_query::outbound::scheduler::factory::sequential as sequential_scheduler;
 use ryo_query::outbound::scheduler::interface::SchedulerOutboundPort;
 use ryo_query::outbound::session_report::factory::off as off_report;
 use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
-use ryo_query::{PipelineEnv, PipelineParts, PipelineServicePort};
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService, catalog::types::Relation,
     cells::service::RowEncoder, description::types::RelationName, form::service::FormService,

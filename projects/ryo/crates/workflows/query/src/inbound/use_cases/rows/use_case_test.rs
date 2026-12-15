@@ -8,6 +8,9 @@ use crate::application::pipeline::errors::PipelineError;
 use crate::application::pipeline::types::Port;
 use crate::domain::decode::types::{Cell, CellNumber, CellSymbol, QueryPlurality, RowLimit, Slot};
 use crate::domain::route::types::RequestHosts;
+use crate::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
+use crate::inbound::use_cases::rows::types::RowsEnv;
+use crate::inbound::use_cases::rows::types::RowsPorts;
 use crate::outbound::cache::fixtures::fake::CacheFake;
 use crate::outbound::cache::interface::CacheOutboundPort as _;
 use crate::outbound::corpus::fixtures::fake::CorpusFake;
@@ -27,7 +30,7 @@ use crate::outbound::refusal::fixtures::fake::RefusalFake;
 use crate::outbound::scheduler::fixtures::fake::SchedulerFake;
 use crate::outbound::scheduler::types::WorkerCount;
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
-use crate::{RowsEnv, RowsPorts};
+
 use instrumentation::recording::Recorder;
 use ryo_engine::{
     AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswers, CrossFileError, CrossFileRun,
@@ -691,8 +694,7 @@ fn build_rows_with_cache(
         },
         recorder,
     ))
-    .bind_pipeline()
-    .rows()
+    .bind_rows()
 }
 
 /// Builds a `RowsUseCase` over the supplied test doubles.
@@ -1242,8 +1244,7 @@ fn project_only_filesystem_file_query_returns_exact_paths_through_rows_use_case(
         },
         instrumentation::Off,
     ))
-    .bind_pipeline()
-    .rows();
+    .bind_rows();
     let report = uc
         .rows(RunRequest {
             root: repo_dir.path().to_path_buf(),
@@ -1316,8 +1317,7 @@ fn mixed_claimed_and_unclaimed_repo_runs_language_filled_query_through_rows_use_
         },
         instrumentation::Off,
     ))
-    .bind_pipeline()
-    .rows();
+    .bind_rows();
     let report = uc
         .rows(RunRequest {
             root: repo_dir.path().to_path_buf(),

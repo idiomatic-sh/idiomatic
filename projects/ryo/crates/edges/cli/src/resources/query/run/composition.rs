@@ -4,6 +4,9 @@
 
 use core::marker::PhantomData;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
+use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
+use ryo_query::inbound::use_cases::rows::types::RowsEnv;
+use ryo_query::inbound::use_cases::rows::types::RowsPorts;
 use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
 use ryo_validate::factory::ValidationFactory as _;
@@ -31,8 +34,8 @@ use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::{
     CacheOutboundPort, CorpusOutboundPort, LoadOutboundPort, MemoryBudget, MemoryBytes,
     MemoryOutboundPort, Message, PathGlobsOutboundPort, Port, ReadFailure, RefusalOutboundPort,
-    RequestHosts, RowsEnv, RowsError, RowsPorts, SchedulerOutboundPort, SessionReportOutboundPort,
-    SkippedDirectories, WorkerCount, WorkersAsked,
+    RequestHosts, RowsError, SchedulerOutboundPort, SessionReportOutboundPort, SkippedDirectories,
+    WorkerCount, WorkersAsked,
 };
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{
@@ -773,9 +776,7 @@ where
     S: SchedulerOutboundPort + 'static,
 {
     let ports = build_ports(settings, registered, pool)?;
-    Ok(ryo_query::factory::new((ports, registered.kit.clone()))
-        .bind_pipeline()
-        .rows())
+    Ok(ryo_query::factory::new((ports, registered.kit.clone())).bind_rows())
 }
 
 /// Builds a fresh Rayon worker pool and wires one [`RowsUseCase`] for `query run`.

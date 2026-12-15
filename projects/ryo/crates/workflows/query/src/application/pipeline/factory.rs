@@ -4,7 +4,9 @@ use super::interface::PipelineDomain;
 use super::interface::PipelineServicePort;
 use super::service::PipelineService;
 use super::types::UnclaimedPolicy;
-use crate::{PipelineEnv, PipelineParts};
+use crate::inbound::use_cases::query::types::PipelineEnv;
+use crate::inbound::use_cases::query::types::PipelineParts;
+
 use ryo_engine::RowKeeping;
 
 /// Allocate the bounded admission cache once for this session.

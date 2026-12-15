@@ -1,5 +1,6 @@
 //! Behavioral proofs for the scheduler-backed spread.
 
+use crate::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
 use crate::outbound::scheduler::factory::rayon as rayon_scheduler;
 use crate::outbound::scheduler::fixtures::fake::{FailingSchedulerFake, SchedulerFake};
 use crate::outbound::scheduler::interface::SchedulerOutboundPort;
