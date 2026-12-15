@@ -34,8 +34,11 @@ fn shape(arguments: &ExtendArguments, shapes: &[&Shape]) -> Result<Shape, Operat
     ))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::ExtendKernelServicePort for Owner
+use ryo_symbols::intern::interface::InternServicePort as _;
+impl<
+    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
+        + crate::compare::concepts::binding::interface::BindingServicePort,
+> super::super::interface::ExtendKernelServicePort for Owner
 {
     type Arguments = ExtendArguments;
     /// Append authored constants to the existing row columns.
@@ -43,7 +46,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         &self,
         arguments: &ExtendArguments,
         count: ryo_table::table::types::RowCount,
-        resources: &mut impl crate::run::concepts::resources::interface::Resources,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
         writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
@@ -55,7 +58,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                         PlanConstant::Text(text) => text.as_ref().parse::<bool>().map_or_else(
                             |_not_flag| {
                                 u64::from(u32::from(
-                                    resources.intern_word(text.as_ref().as_bytes().into()),
+                                    self.literals()
+                                        .intern(symbols, text.as_ref().as_bytes().into()),
                                 ))
                             },
                             u64::from,

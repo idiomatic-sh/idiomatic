@@ -63,62 +63,10 @@ fn refuses() {
     );
 }
 
-/// Model the same source-only worker capability that an empty operator sees.
-struct InvalidDocument;
-impl crate::Resources for InvalidDocument {
-    fn find_word(
-        &self,
-        _text: ryo_symbols::lookup::types::TextBytes<'_>,
-    ) -> ryo_symbols::lookup::types::TextLookup {
-        panic!("empty input cannot access row words")
-    }
-    fn intern_word(
-        &mut self,
-        _text: ryo_symbols::lookup::types::TextBytes<'_>,
-    ) -> ryo_symbols::lookup::types::TextId {
-        panic!("empty input cannot access row words")
-    }
-    fn words(&self) -> &ryo_symbols::intern::types::Dictionary {
-        panic!("empty input cannot access row words")
-    }
-
-    type Render<'a> = Self;
-    fn path(
-        &self,
-        _file: ryo_table::table::types::CellWord,
-    ) -> ryo_symbols::lookup::types::TextBytes<'_> {
-        panic!("empty input cannot read paths")
-    }
-    fn capture_path(
-        &self,
-        _file: ryo_table::table::types::CellWord,
-    ) -> Result<crate::CapturePath, OperatorFault> {
-        panic!("empty input cannot capture paths")
-    }
-    fn absent_word(&self) -> ryo_symbols::lookup::types::TextId {
-        panic!("empty input cannot query absent words")
-    }
-    fn renderer(&mut self) -> Self::Render<'_> {
-        panic!("empty input cannot render rows")
-    }
-    fn source(&self) -> crate::OpenFileBytes<'_> {
-        [0xff].as_slice().into()
-    }
-    fn symbols(&mut self) -> &mut ryo_symbols::intern::types::Dictionary {
-        panic!("empty input cannot read row words")
-    }
-}
-impl crate::RenderRows for InvalidDocument {
-    fn render<'a>(
-        &mut self,
-        _requests: impl Iterator<Item = crate::RenderRequest<'a>>,
-        _each: impl FnMut(crate::RenderOutcome) -> Result<(), OperatorFault>,
-    ) -> Result<(), OperatorFault> {
-        panic!("empty input cannot render rows")
-    }
-}
 #[test]
 fn source_not_text_before_rows() {
+    use ryo_symbols::intern::interface::InternServicePort as _;
+    use ryo_table::table_write::interface::TableWriteServicePort as _;
     let shape: ryo_table::table::schema::Shape = vec![ryo_table::table::types::ShapeColumn {
         name: "span".to_owned().into(),
         kind: ryo_table::table::types::CellKind::Span,
@@ -134,18 +82,19 @@ fn source_not_text_before_rows() {
         tab_width: 4.into(),
     };
     let mut writer = crate::test_tables::TestWriter::new(&shape);
-    let worker = crate::test_worker::kernels(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    );
+    let dictionaries = ryo_symbols::factory::new(instrumentation::Off);
+    let symbols = dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
+    let worker = crate::test_worker::kernels(dictionaries, instrumentation::Off);
     let actual = worker.fits_rendered(
         &arguments,
         &source.reader(),
         &shape,
-        &mut InvalidDocument,
+        &symbols,
+        [0xff_u8].as_slice().into(),
         &mut writer,
     );
     assert_eq!(actual, Err(OperatorFault::SourceNotText));
+    assert_eq!(writer.finish().rows_as_words(), Vec::<Vec<u64>>::new());
     assert_eq!(
         actual.expect_err("invalid UTF-8").to_string(),
         "a source that is no text"

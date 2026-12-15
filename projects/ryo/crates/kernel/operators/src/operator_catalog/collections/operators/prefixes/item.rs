@@ -1,6 +1,5 @@
 //! Catalog and execution behavior for the prefixes operator.
 use crate::operands::types::StepInputs;
-use crate::run::concepts::resources::interface::Resources;
 
 use crate::operator_catalog::types::PrefixesArguments;
 
@@ -20,8 +19,11 @@ fn shape(arguments: &PrefixesArguments, shapes: &[&Shape]) -> Result<Shape, Oper
     ))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::super::interface::PrefixesKernelServicePort for Owner
+use ryo_symbols::intern::interface::InternServicePort as _;
+impl<
+    Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
+        + crate::compare::concepts::binding::interface::BindingServicePort,
+> super::super::interface::PrefixesKernelServicePort for Owner
 {
     type Arguments = PrefixesArguments;
     /// Write each segment prefix in the order it occurs in the spelling.
@@ -30,7 +32,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
         arguments: &PrefixesArguments,
         input: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
         shape: &Shape,
-        resources: &mut impl Resources,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
         writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
     ) -> Result<(), OperatorFault> {
         use instrumentation::Instruments as _;
@@ -57,7 +59,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                     text.clear();
                     text.extend_from_slice(
                         ryo_symbols::lookup::types::TextBytes::from(
-                            &resources.symbols()
+                            &symbols
                                 [crate::operator_catalog::concepts::columns::service::low_ordinal(
                                     value,
                                 )],
@@ -72,7 +74,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Observati
                         .chain(std::iter::once(text.as_slice()))
                     {
                         let word_id =
-                            u64::from(u32::from(resources.intern_word(prefix.into()))).into();
+                            u64::from(u32::from(self.literals().intern(symbols, prefix.into())))
+                                .into();
                         crate::operator_catalog::concepts::columns::service::with_field(
                             writer,
                             input,

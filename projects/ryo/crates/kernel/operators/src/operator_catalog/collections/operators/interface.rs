@@ -208,7 +208,7 @@ pub(crate) trait ExtendKernelServicePort {
         &self,
         arguments: &Self::Arguments,
         count: ryo_table::table::types::RowCount,
-        resources: &mut impl Resources,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
         writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault>;
 }
@@ -268,7 +268,7 @@ pub(crate) trait ReplaceKernelServicePort {
         pattern: &Result<regex::bytes::Regex, OperatorFault>,
         input: &impl TableColumns,
         shape: &Shape,
-        resources: &mut impl Resources,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
         writer: &mut impl ryo_table::table_write::interface::TableWriteServicePort,
     ) -> Result<(), OperatorFault>;
 }
@@ -328,7 +328,7 @@ pub(crate) trait PrefixesKernelServicePort {
         arguments: &Self::Arguments,
         input: &impl TableColumns,
         shape: &Shape,
-        resources: &mut impl Resources,
+        symbols: &mut ryo_symbols::intern::types::Dictionary,
         writer: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault>;
 }
@@ -390,7 +390,8 @@ pub(crate) trait FitsRenderedKernelServicePort {
         arguments: &Self::Arguments,
         input: &impl TableColumns,
         shape: &Shape,
-        resources: &mut impl Resources,
+        symbols: &ryo_symbols::intern::types::Dictionary,
+        file: crate::run::concepts::resources::types::OpenFileBytes<'_>,
         writer: &mut impl RowWriteServicePort,
     ) -> Result<(), OperatorFault>;
 }

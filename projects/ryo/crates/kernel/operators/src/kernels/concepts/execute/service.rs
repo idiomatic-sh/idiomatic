@@ -7,7 +7,7 @@ use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as
 use crate::kernels::concepts::recipe::types::{PreparedStep, StepRecipe};
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::concepts::traversal::schema::SubtreeTables;
-use crate::kernels::concepts::unary::interface::UnaryServicePort as _;
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::kernels::concepts::unary::service as unary;
 use crate::operator_catalog::collections::operators::interface::AxisKernelServicePort as _;
 use crate::operator_catalog::concepts::columns::service::position;
@@ -465,7 +465,7 @@ where
     }
 }
 
-impl<Owner: ObservationServicePort> ExecuteServicePort for Owner {
+impl<Owner: ObservationServicePort + UnaryServicePort> ExecuteServicePort for Owner {
     /// Run `Axis` over its already-opened primary `source` and optional `domain` / `edge_rows`.
     fn publish_axis<'r, D, S, P, R>(
         &self,
