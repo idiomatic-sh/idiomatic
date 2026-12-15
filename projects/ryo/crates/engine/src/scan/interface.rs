@@ -81,7 +81,7 @@ pub trait CrossFileSink<S: Tables, I: instrumentation::Instruments> {
     /// Returns a [`TableError`] if packing or transferring a block fails.
     fn carry<'t>(
         &mut self,
-        source: CarrySource<'_, I>,
+        source: CarrySource<'_>,
         buffers: &mut FileBuffers<S>,
         file: FileId,
         tables: impl IntoIterator<Item = CarryTable<'t, S::Table>>,

@@ -42,7 +42,7 @@ use ryo_relations::{
     catalog::types::{Expansions, NameRef, RelationLookup},
     terms::interface::Terms,
 };
-use ryo_symbols::{Intern as _, TextBytes};
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::{
     ByteSpan, CellWord, Count, PackTables, ReservedWords, StoreFactory, Tables, WorkerShare,
 };
@@ -200,7 +200,7 @@ struct TargetLanguageVocab<'p> {
     /// Screen language target.
     screen_target: ScreenTarget<'p>,
     /// Reserved unknown-reason dictionary IDs in canonical order.
-    reserved_ids: Vec<ryo_symbols::TextId>,
+    reserved_ids: Vec<ryo_symbols::lookup::types::TextId>,
     /// Interned static kind words indexed by `KindBits`.
     kind_words: WordSlice,
     /// Interned fixed field words indexed by `FieldCode`.
@@ -209,77 +209,6 @@ struct TargetLanguageVocab<'p> {
     text_kinds: Vec<TextCarriage>,
     /// Static per-language walk metadata.
     walk: LanguageWalkSnapshot,
-}
-
-/// Reserves unknown reasons, captures walk coverage/expansions, and interns static kind/field
-/// vocabularies for one target language.
-fn prepare_target_vocab<'p, I>(
-    language: FileLanguage,
-    languages: &'p [ScanLanguage<'p, I>],
-    catalog: &CatalogSnapshot,
-    dict: &mut ryo_symbols::Dictionary<I>,
-) -> TargetLanguageVocab<'p>
-where
-    I: Instruments,
-{
-    let lang = match language {
-        FileLanguage::Claimed(lang_num) => {
-            languages.get(usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX))
-        }
-        FileLanguage::Unclaimed => None,
-    };
-    let Some(lang) = lang else {
-        return TargetLanguageVocab {
-            bind_lang: BindLanguage::Unclaimed,
-            screen_target: ScreenTarget::Unclaimed,
-            reserved_ids: Vec::new(),
-            kind_words: WordSlice::default(),
-            fixed_field_words: WordSlice::default(),
-            text_kinds: Vec::new(),
-            walk: LanguageWalkSnapshot::default(),
-        };
-    };
-    let walk = lang.connection.walk();
-    let mut reserved_ids = Vec::new();
-    for reason in walk.unknown_reasons() {
-        let spelling: &str = reason.text.into();
-        let id = dict.reserve(TextBytes::from(spelling.as_bytes()));
-        reserved_ids.push(id);
-    }
-    let kind_ids: Vec<_> = lang
-        .screen
-        .kinds
-        .iter()
-        .map(|name| dict.intern(TextBytes::from(<&str>::from(*name).as_bytes())))
-        .collect();
-    let field_ids: Vec<_> = lang
-        .screen
-        .fields
-        .iter()
-        .map(|name| dict.intern(TextBytes::from(<&str>::from(*name).as_bytes())))
-        .collect();
-    let kind_count = usize::from(walk.kind_count());
-    let text_kinds: Vec<TextCarriage> = (0_usize..kind_count)
-        .map(|idx| walk.spells(KindBits::from(u16::try_from(idx).unwrap_or(u16::MAX))))
-        .collect();
-    let mut walk_snapshot = LanguageWalkSnapshot::default();
-    for &rel in catalog.all {
-        if walk.includes_expansions(rel) == Expansions::Included {
-            let _inserted = walk_snapshot.expansions_included.insert(rel);
-        }
-        if matches!(walk.coverage(rel), Coverage::Absent(_)) {
-            let _inserted = walk_snapshot.absent_coverage.insert(rel);
-        }
-    }
-    TargetLanguageVocab {
-        bind_lang: BindLanguage::Claimed(lang.linked),
-        screen_target: ScreenTarget::Claimed(lang.screen),
-        reserved_ids,
-        kind_words: WordSlice::from_ids(kind_ids),
-        fixed_field_words: WordSlice::from_ids(field_ids),
-        text_kinds,
-        walk: walk_snapshot,
-    }
 }
 
 /// Collected binding inputs, dense binding ordinals, and referenced host sources for one group.
@@ -334,7 +263,7 @@ fn collect_group_bindings<H, I>(
 /// shared across every language group of that load via `Arc`.
 struct LoadSharedHosts<P> {
     /// Frozen dictionary seeded with `load.programs`'s symbols plus all host table words for this load.
-    dictionary: ryo_symbols::FrozenDictionary,
+    dictionary: ryo_symbols::lookup::types::FrozenDictionary,
     /// Shared immutable packed host tables interned into `dictionary`.
     tables: Arc<GroupSharedHosts<P>>,
 }
@@ -383,10 +312,86 @@ where
     L: Locate + Clone,
     Cat: Catalog,
     T: Terms,
-    D: ryo_symbols::Dictionaries<Instruments = I>,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     Tr: ryo_tree::FileTrees<Instruments = I>,
     I: Instruments,
 {
+    /// Reserves unknown reasons, captures walk coverage/expansions, and interns static kind/field
+    /// vocabularies for one target language.
+    fn prepare_target_vocab<'p>(
+        &self,
+        language: FileLanguage,
+        languages: &'p [ScanLanguage<'p, I>],
+        catalog: &CatalogSnapshot,
+        dict: &mut ryo_symbols::intern::types::Dictionary,
+    ) -> TargetLanguageVocab<'p> {
+        let lang = match language {
+            FileLanguage::Claimed(lang_num) => {
+                languages.get(usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX))
+            }
+            FileLanguage::Unclaimed => None,
+        };
+        let Some(lang) = lang else {
+            return TargetLanguageVocab {
+                bind_lang: BindLanguage::Unclaimed,
+                screen_target: ScreenTarget::Unclaimed,
+                reserved_ids: Vec::new(),
+                kind_words: WordSlice::default(),
+                fixed_field_words: WordSlice::default(),
+                text_kinds: Vec::new(),
+                walk: LanguageWalkSnapshot::default(),
+            };
+        };
+        let walk = lang.connection.walk();
+        let mut reserved_ids = Vec::new();
+        for reason in walk.unknown_reasons() {
+            let spelling: &str = reason.text.into();
+            let id = self
+                .dictionaries
+                .reserve(dict, TextBytes::from(spelling.as_bytes()));
+            reserved_ids.push(id);
+        }
+        let kind_ids: Vec<_> = lang
+            .screen
+            .kinds
+            .iter()
+            .map(|name| {
+                self.dictionaries
+                    .intern(dict, TextBytes::from(<&str>::from(*name).as_bytes()))
+            })
+            .collect();
+        let field_ids: Vec<_> = lang
+            .screen
+            .fields
+            .iter()
+            .map(|name| {
+                self.dictionaries
+                    .intern(dict, TextBytes::from(<&str>::from(*name).as_bytes()))
+            })
+            .collect();
+        let kind_count = usize::from(walk.kind_count());
+        let text_kinds: Vec<TextCarriage> = (0_usize..kind_count)
+            .map(|idx| walk.spells(KindBits::from(u16::try_from(idx).unwrap_or(u16::MAX))))
+            .collect();
+        let mut walk_snapshot = LanguageWalkSnapshot::default();
+        for &rel in catalog.all {
+            if walk.includes_expansions(rel) == Expansions::Included {
+                let _inserted = walk_snapshot.expansions_included.insert(rel);
+            }
+            if matches!(walk.coverage(rel), Coverage::Absent(_)) {
+                let _inserted = walk_snapshot.absent_coverage.insert(rel);
+            }
+        }
+        TargetLanguageVocab {
+            bind_lang: BindLanguage::Claimed(lang.linked),
+            screen_target: ScreenTarget::Claimed(lang.screen),
+            reserved_ids,
+            kind_words: WordSlice::from_ids(kind_ids),
+            fixed_field_words: WordSlice::from_ids(field_ids),
+            text_kinds,
+            walk: walk_snapshot,
+        }
+    }
     /// Constructs a [`FileVisitService`] owning its call-preparation and worker-open collaborators.
     #[must_use = "Store FileVisitService inside ScanService."]
     pub(crate) fn new(
@@ -519,7 +524,8 @@ where
         };
         let mut dict = self.dictionaries.seeded(seed_dict);
         let absent = AbsentWord::Known(ryo_programs::absent_word(load.programs));
-        let mut vocab = prepare_target_vocab(key.language, inputs.languages, catalog, &mut dict);
+        let mut vocab =
+            self.prepare_target_vocab(key.language, inputs.languages, catalog, &mut dict);
 
         let bound = self.bind.bind(
             load.programs,
@@ -575,7 +581,7 @@ where
         let release_schedule = build_release_schedule(&bound, Count::from(places.len()));
         let requirement_programs = screens.requirement_programs();
         let reserved = self.build_reserved_words_from_parts(absent, &vocab.reserved_ids, &mut dict);
-        let frozen_dict = ryo_symbols::intern::service::freeze(dict);
+        let frozen_dict = self.dictionaries.freeze(dict);
         self.instruments.leave(bind_start, &[]);
         Some(PreparedGroupWithHosts {
             group: PreparedGroup {
@@ -775,7 +781,7 @@ where
                     )
                 })
                 .collect();
-            let frozen_host_dict = ryo_symbols::intern::service::freeze(load_dict);
+            let frozen_host_dict = self.dictionaries.freeze(load_dict);
             let _prev = shared_by_load.insert(
                 load_ord,
                 LoadSharedHosts {
@@ -892,8 +898,8 @@ where
     fn build_reserved_words_from_parts(
         &self,
         absent: AbsentWord,
-        reserved_ids: &[ryo_symbols::TextId],
-        dict: &mut ryo_symbols::Dictionary<I>,
+        reserved_ids: &[ryo_symbols::lookup::types::TextId],
+        dict: &mut ryo_symbols::intern::types::Dictionary,
     ) -> ReservedWords {
         let absent_cell = match absent {
             AbsentWord::Known(id) => CellWord::from(u64::from(u32::from(id))),
@@ -906,7 +912,10 @@ where
             absent_cell,
         );
         for declared in self.terms.declared_terms() {
-            let run_id = dict.intern(TextBytes::from(<&str>::from(declared.text).as_bytes()));
+            let run_id = self.dictionaries.intern(
+                dict,
+                TextBytes::from(<&str>::from(declared.text).as_bytes()),
+            );
             ryo_table::table::service::reserve(
                 &mut reserved,
                 CellWord::from(u64::from(u32::from(declared.symbol))),
@@ -956,7 +965,7 @@ where
                 all_host_sources.extend(binding.hosted.iter().copied());
             }
         }
-        let mut groups: BTreeMap<GroupKey, GroupWorkerState<S, I>> = BTreeMap::new();
+        let mut groups: BTreeMap<GroupKey, GroupWorkerState<S>> = BTreeMap::new();
         let mut host_refusals = BTreeMap::new();
         let mut group_host_tables = BTreeMap::new();
         let mut filled_sources: FxHashSet<HostSource> = FxHashSet::default();
@@ -976,7 +985,7 @@ where
                 .map(|group| &group.dictionary);
             let empty = || {
                 self.dictionaries
-                    .layer(&ryo_symbols::FrozenDictionary::default())
+                    .layer(&ryo_symbols::lookup::types::FrozenDictionary::default())
             };
             let dictionary = if group_sources.is_empty() {
                 group_dict.map_or_else(empty, |words| self.dictionaries.layer(words))
@@ -996,7 +1005,7 @@ where
                     }
                 }
                 let _old_tables = group_host_tables.insert(key, tables);
-                let base_frozen = ryo_symbols::intern::service::freeze(base_dict);
+                let base_frozen = self.dictionaries.freeze(base_dict);
                 self.dictionaries.layer(&base_frozen)
             };
             let _old = groups.insert(
@@ -1021,7 +1030,7 @@ where
         if !ungrouped_sources.is_empty() {
             let mut scratch_dict = self
                 .dictionaries
-                .layer(&ryo_symbols::FrozenDictionary::default());
+                .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
             let extra = fill_job_host_tables(
                 &ungrouped_sources,
                 shared.state().hosted,
@@ -1203,7 +1212,7 @@ where
                 share_store.get_or_insert_with(|| self.stores.worker(WorkerShare(Count::from(1))));
             let mut scratch_dict = self
                 .dictionaries
-                .layer(&ryo_symbols::FrozenDictionary::default());
+                .layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
             let extra =
                 fill_shared_host_tables(&ungrouped_sources, hosted, store, &mut scratch_dict);
             for (src, res) in extra {
@@ -1237,7 +1246,7 @@ where
     S: Tables,
 {
     /// Finalized per-group worker states with host text cells frozen in each group's base dictionary.
-    groups: BTreeMap<GroupKey, GroupWorkerState<S, I>>,
+    groups: BTreeMap<GroupKey, GroupWorkerState<S>>,
     /// Per-source refusal entries for demand-time refusal resolution.
     host_refusals: BTreeMap<HostSource, FileRefusal>,
     /// Owned per-group host tables (single owner) released back to `host_buffers` on worker close.

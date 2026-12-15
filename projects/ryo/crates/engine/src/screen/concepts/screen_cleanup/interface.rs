@@ -1,6 +1,6 @@
 //! Release file-local screen resources before reusing a worker.
 
-use ryo_symbols::TextCount;
+use ryo_symbols::lookup::types::TextCount;
 
 /// Release file-local screen resources before reusing a worker.
 pub(crate) trait ScreenCleanup {

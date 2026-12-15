@@ -11,7 +11,7 @@ use super::types::{
 use crate::screen::concepts::compile::types::{PatternSlot, Polarity, WitnessProgram};
 use regex::bytes::Regex;
 use ryo_operators::{Compare, Function, LiteralText, PredicateOutcome};
-use ryo_symbols::TextBytes;
+use ryo_symbols::lookup::types::TextBytes;
 use std::sync::{Arc, OnceLock};
 
 /// Sub-service owning the injected `Compare` collaborator and thread-safe pattern memo.

@@ -17,7 +17,7 @@ use crate::screen::concepts::tag_probe::interface::TagProbe as _;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{ScreenCount, ScreenPoint, ScreenWord, WordMatch, WordScan};
 use instrumentation::{CountAmount, MeasurementCount};
-use ryo_symbols::TextId;
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::{ColumnNumber, Count, StoredRead as _, TableColumns as _};
 use ryo_tree::Presence;
 

@@ -1,7 +1,7 @@
 //! Owner-side screen preparation and two-pass per-file screening service.
 
 use super::concepts::clauses::interface::Clauses;
-use super::concepts::clauses::service::bind_clause_atoms;
+use super::concepts::clauses::service::ClauseBinder;
 use super::concepts::clauses::types::{ClauseBinding, ClauseTable};
 use super::concepts::compile::service::WitnessCompiler;
 use super::concepts::compile::types::{
@@ -35,7 +35,7 @@ use ryo_operators::{Compare, RuleOrdinal};
 use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::{BoundPrograms, Programs, TreeNeed};
 use ryo_relations::{catalog::types::Relation, description::interface::Description};
-use ryo_symbols::{Intern, TextBytes, TextCount};
+use ryo_symbols::lookup::types::{TextBytes, TextCount};
 use ryo_table::{Count, Position};
 use ryo_tree::{FieldCode, KindBits, Presence};
 use std::collections::BTreeSet;
@@ -48,6 +48,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub trait ScreenEnv: Send + Sync {
     /// Orders witness tests by family cost during preparation.
     type Price: Price;
+    /// Symbol operations for preparing clauses.
+    type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
     /// Runs the pre-fill contents pass over deduplicated clauses.
     type Clauses: Clauses;
     /// Runs the post-fill checks pass over compiled witness programs.
@@ -67,6 +69,8 @@ pub trait ScreenEnv: Send + Sync {
 pub struct ScreenParts<E: ScreenEnv> {
     /// Cost-ordering strategy for witness programs.
     pub price: E::Price,
+    /// Bind literal and witness vocabulary.
+    pub dictionaries: E::Dictionaries,
     /// Contents-pass strategy.
     pub clauses: E::Clauses,
     /// Checks-pass strategy.
@@ -93,6 +97,8 @@ type ScreenCompiler<E> = WitnessCompiler<
 pub struct ScreenService<E: ScreenEnv> {
     /// Cost-ordering strategy for witness programs.
     price: E::Price,
+    /// Literal clause binder.
+    binder: ClauseBinder<E::Dictionaries>,
     /// Contents-pass strategy.
     clauses: E::Clauses,
     /// Checks-pass strategy.
@@ -134,6 +140,7 @@ impl<E: ScreenEnv> ScreenService<E> {
     pub fn new(
         ScreenParts {
             price,
+            dictionaries,
             clauses,
             witness_run,
             compare,
@@ -147,6 +154,7 @@ impl<E: ScreenEnv> ScreenService<E> {
         let initial_scope = high_prefix | 1_u64;
         Self {
             price,
+            binder: ClauseBinder::new(dictionaries),
             clauses,
             witness_run,
             compiler: WitnessCompiler::new(compare, exact, description, instruments.clone()),
@@ -252,7 +260,7 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
         bound: &BoundPrograms,
         admitted: &[RuleOrdinal],
         target: ScreenTarget<'_>,
-        words: &mut impl Intern,
+        words: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Screens {
         let start = self.instruments.enter(ScreenPoint::PrepareScreens.into());
         if admitted.is_empty() {
@@ -307,10 +315,14 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
         );
 
         let bind_atoms_start = self.instruments.enter(ScreenPoint::PrepareBindAtoms.into());
-        let prepared_clauses = bind_clause_atoms(&derived, bound, target, words);
+        let prepared_clauses = self
+            .binder
+            .bind_clause_atoms(&derived, bound, target, words);
         for domain in &program.domains {
             if let ScreenDomain::Text(spelling) = domain {
-                let _id = words.intern(TextBytes::from(spelling.0.as_bytes()));
+                let _id = self
+                    .binder
+                    .intern(words, TextBytes::from(spelling.0.as_bytes()));
             }
         }
         self.instruments.leave(bind_atoms_start, &[]);

@@ -1,6 +1,5 @@
 //! Public `ScreenedFile`, `ScreenedRule`, `FileLend`, and internal screening-pass state types.
 
-use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_inputs::types::LentProvider;
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::concepts::file_visit::types::PreparedGroup;
@@ -13,7 +12,7 @@ use ryo_language::{Bytes, FieldNames, FileCompleteness, SourcePath, Symbols};
 use ryo_operators::FileBuffers;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{cells::types::FileId, description::types::LanguageName, terms::types::Symbol};
-use ryo_symbols::{Dictionary, TextId};
+use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
 use ryo_table::{CellWord, Tables};
 use ryo_tree::FileTree;
 use std::cell::RefCell;
@@ -51,9 +50,9 @@ pub struct LentWalk<'l, 'a, F, I> {
     /// Per-element token words (`NO_SYMBOL` for non-leaves or omitted kinds).
     pub words: &'a [Symbol],
     /// Per-file dictionary for catalog fills and concrete renders.
-    pub fact_words: &'l mut Dictionary<I>,
+    pub fact_words: &'l mut Dictionary,
     /// Independent per-file dictionary for named relation rows.
-    pub named_words: &'l mut Dictionary<I>,
+    pub named_words: &'l mut Dictionary,
     /// Field names of the language's tree vocabulary.
     pub fields: &'a FieldNames,
     /// Syntax and lexical completeness of the walk.
@@ -137,13 +136,12 @@ pub(crate) struct LendState {
 }
 
 /// Optional lazy fill handles wired into `FileInputs` during the post-fill checks pass.
-pub(crate) struct LazyScreenHandles<'a, 'f, S, F, I>
+pub(crate) struct LazyScreenHandles<'a, 'f, S, F>
 where
     S: Tables,
-    F: FactAccess<I>,
 {
     /// Lent language provider for first-use catalog fills.
-    pub provider: LentProvider<'a, 'f, F, I>,
+    pub provider: LentProvider<'a, 'f, F>,
     /// Mutable group buffers handle for first-use catalog fills.
     pub buffers: &'a RefCell<&'a mut FileBuffers<S>>,
 }

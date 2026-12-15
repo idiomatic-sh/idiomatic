@@ -22,7 +22,7 @@ use ryo_operators::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::TreeNeed;
 use ryo_relations::catalog::types::{Expansions, Relation};
-use ryo_symbols::{TextBytes, TextId};
+use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::{Count, NameText};
 use ryo_tree::Presence;
 use std::sync::{Arc, Mutex};

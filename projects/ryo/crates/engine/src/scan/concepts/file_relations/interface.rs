@@ -2,7 +2,7 @@
 
 use crate::scan::errors::FileRefusal;
 use ryo_operators::HostedNumber;
-use ryo_symbols::Dictionary;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::{Shape, TableFill};
 
 /// Supplies request-declared host tables written once at worker open.
@@ -15,13 +15,12 @@ pub trait HostTables: Sync {
     /// # Errors
     ///
     /// Returns [`FileRefusal`] if filling the host table fails.
-    fn fill<W, K>(
+    fn fill<W>(
         &self,
         relation: HostedNumber,
-        words: &mut Dictionary<K>,
+        words: &mut Dictionary,
         fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
-        K: instrumentation::Instruments,
         W: TableFill;
 }

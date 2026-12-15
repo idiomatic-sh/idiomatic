@@ -25,7 +25,10 @@ use rustc_hash::FxHashMap;
 use ryo_plan::{lower::types::BindingNumber, partition::types::RuleCut};
 use ryo_programs::{BoundPrograms, TreeNeed};
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::{Intern, TextBytes, TextId};
+use ryo_symbols::{
+    intern::interface::InternServicePort as Intern,
+    lookup::types::{TextBytes, TextId},
+};
 use ryo_table::{Count, NameText};
 use ryo_tree::{FieldCode, KindBits, KindsPresent, Presence, TreeRead as _};
 use std::collections::BTreeSet;
@@ -152,130 +155,151 @@ pub(super) fn intern_shape_clause(
     id
 }
 
-/// Deduplicates and interns one unbound word clause into owner-dictionary `TextId`s.
-pub(super) fn intern_word_clause(
-    raw: &RawClause,
-    origin: WordClauseOrigin,
-    words: &mut impl Intern,
-    out: &mut Vec<BoundWordClause>,
-    dedup: &mut FxHashMap<WordClauseKey, ClauseId>,
-) -> ClauseId {
-    let key = WordClauseKey {
-        raw: raw.clone(),
-        origin,
-    };
-    if let Some(&existing) = dedup.get(&key) {
-        return existing;
-    }
-    let mut ids = Vec::with_capacity(raw.0.len());
-    for spelling in raw.0.iter() {
-        let id: TextId = words.intern(TextBytes::from(spelling.0.as_bytes()));
-        ids.push(id);
-    }
-    let id = ClauseId(out.len());
-    out.push(BoundWordClause {
-        id,
-        words: ids.into_boxed_slice(),
-        has_unknown: Presence::Absent,
-        origin,
-    });
-    let _old = dedup.insert(key, id);
-    id
+/// Binds screen literals against one worker's vocabulary.
+pub(crate) struct ClauseBinder<D> {
+    /// The worker's selected dictionary service.
+    dictionaries: D,
 }
-
-/// Interns derived shape and word clause atoms into a shared [`ClauseTable`] before dictionary freeze.
-#[must_use = "Store the bound ClauseTable and merge extra_tree_needs into Screens."]
-pub(crate) fn bind_clause_atoms(
-    derived: &DerivedRequirements,
-    bound: &BoundPrograms,
-    target: ScreenTarget<'_>,
-    words: &mut impl Intern,
-) -> PreparedClauses {
-    let mut table = ClauseTable::default();
-    let (mut shape_dedup, mut word_dedup) = (FxHashMap::default(), FxHashMap::default());
-    let mut extra_tree_needs: FxHashMap<BindingNumber, Vec<TreeNeed>> = FxHashMap::default();
-    let (kinds_vocab, fields_vocab) = match target {
-        ScreenTarget::Claimed(lang) => (lang.kinds, lang.fields),
-        ScreenTarget::Unclaimed => (&[][..], &[][..]),
-    };
-    for entry in &derived.entries {
-        let Ok(reads) = ryo_programs::reads(bound, entry.binding) else {
-            continue;
+impl<D: Intern> ClauseBinder<D> {
+    /// Install the selected dictionary operations before preparing screens.
+    pub(crate) const fn new(dictionaries: D) -> Self {
+        Self { dictionaries }
+    }
+    /// Retain one literal for later lookup.
+    pub(crate) fn intern(
+        &self,
+        words: &mut ryo_symbols::intern::types::Dictionary,
+        text: TextBytes<'_>,
+    ) -> TextId {
+        self.dictionaries.intern(words, text)
+    }
+    /// Deduplicates and interns one unbound word clause into owner-dictionary `TextId`s.
+    fn intern_word_clause(
+        &self,
+        raw: &RawClause,
+        origin: WordClauseOrigin,
+        words: &mut ryo_symbols::intern::types::Dictionary,
+        out: &mut Vec<BoundWordClause>,
+        dedup: &mut FxHashMap<WordClauseKey, ClauseId>,
+    ) -> ClauseId {
+        let key = WordClauseKey {
+            raw: raw.clone(),
+            origin,
         };
-        let mut shape_ids = Vec::with_capacity(entry.requirements.shape.items.len());
-        let mut needs_fields = false;
-        for raw_shape in &entry.requirements.shape.items {
-            let cid = intern_shape_clause(
-                raw_shape,
-                kinds_vocab,
-                fields_vocab,
-                &mut table.shape_clauses,
-                &mut shape_dedup,
-            );
-            if table
-                .shape_clauses
-                .get(cid.0)
-                .is_some_and(|clause| !clause.fields.is_empty())
-            {
-                needs_fields = true;
+        if let Some(&existing) = dedup.get(&key) {
+            return existing;
+        }
+        let mut ids = Vec::with_capacity(raw.0.len());
+        for spelling in raw.0.iter() {
+            let id: TextId = self.intern(words, TextBytes::from(spelling.0.as_bytes()));
+            ids.push(id);
+        }
+        let id = ClauseId(out.len());
+        out.push(BoundWordClause {
+            id,
+            words: ids.into_boxed_slice(),
+            has_unknown: Presence::Absent,
+            origin,
+        });
+        let _old = dedup.insert(key, id);
+        id
+    }
+
+    /// Interns derived shape and word clause atoms into a shared [`ClauseTable`] before dictionary freeze.
+    #[must_use = "Store the bound ClauseTable and merge extra_tree_needs into Screens."]
+    pub(crate) fn bind_clause_atoms(
+        &self,
+        derived: &DerivedRequirements,
+        bound: &BoundPrograms,
+        target: ScreenTarget<'_>,
+        words: &mut ryo_symbols::intern::types::Dictionary,
+    ) -> PreparedClauses {
+        let mut table = ClauseTable::default();
+        let (mut shape_dedup, mut word_dedup) = (FxHashMap::default(), FxHashMap::default());
+        let mut extra_tree_needs: FxHashMap<BindingNumber, Vec<TreeNeed>> = FxHashMap::default();
+        let (kinds_vocab, fields_vocab) = match target {
+            ScreenTarget::Claimed(lang) => (lang.kinds, lang.fields),
+            ScreenTarget::Unclaimed => (&[][..], &[][..]),
+        };
+        for entry in &derived.entries {
+            let Ok(reads) = ryo_programs::reads(bound, entry.binding) else {
+                continue;
+            };
+            let mut shape_ids = Vec::with_capacity(entry.requirements.shape.items.len());
+            let mut needs_fields = false;
+            for raw_shape in &entry.requirements.shape.items {
+                let cid = intern_shape_clause(
+                    raw_shape,
+                    kinds_vocab,
+                    fields_vocab,
+                    &mut table.shape_clauses,
+                    &mut shape_dedup,
+                );
+                if table
+                    .shape_clauses
+                    .get(cid.0)
+                    .is_some_and(|clause| !clause.fields.is_empty())
+                {
+                    needs_fields = true;
+                }
+                shape_ids.push(cid);
             }
-            shape_ids.push(cid);
+            let mut word_ids = Vec::with_capacity(entry.requirements.words.items.len());
+            for raw_word in &entry.requirements.words.items {
+                word_ids.push(self.intern_word_clause(
+                    raw_word,
+                    entry.requirements.word_origin,
+                    words,
+                    &mut table.word_clauses,
+                    &mut word_dedup,
+                ));
+            }
+            let mut extra = Vec::new();
+            if needs_fields {
+                extra.push(TreeNeed::Fields);
+            }
+            if !word_ids.is_empty() {
+                extra.push(TreeNeed::Words);
+            }
+            if !extra.is_empty() {
+                let _old = extra_tree_needs.insert(entry.binding, extra);
+            }
+            let cut = match ryo_programs::bound_cut(bound, entry.binding) {
+                RuleCut::FileLocal => CutStatus::FileLocal,
+                RuleCut::ProjectOnly | RuleCut::Split(_) => CutStatus::Cut,
+            };
+            let has_late_reads = if !reads.declared.is_empty() || !reads.hosted.is_empty() {
+                Presence::Present
+            } else {
+                Presence::Absent
+            };
+            let early_retire = if cut == CutStatus::FileLocal && reads.declared.is_empty() {
+                EarlyRetireEligibility::Eligible
+            } else {
+                EarlyRetireEligibility::Deferred
+            };
+            let filled_reads: Box<[Relation]> =
+                reads.filled.iter().map(|item| item.relation).collect();
+            let _old = table.by_binding.insert(
+                entry.binding,
+                BindingClausePlan {
+                    unsatisfiable: entry.requirements.unsatisfiable,
+                    shape_clauses: shape_ids.into_boxed_slice(),
+                    word_clauses: word_ids.into_boxed_slice(),
+                    early_retire,
+                    cut,
+                    filled_reads,
+                    has_late_reads,
+                },
+            );
         }
-        let mut word_ids = Vec::with_capacity(entry.requirements.words.items.len());
-        for raw_word in &entry.requirements.words.items {
-            word_ids.push(intern_word_clause(
-                raw_word,
-                entry.requirements.word_origin,
-                words,
-                &mut table.word_clauses,
-                &mut word_dedup,
-            ));
+        PreparedClauses {
+            table,
+            extra_tree_needs,
+            insertions: derived.insertions,
         }
-        let mut extra = Vec::new();
-        if needs_fields {
-            extra.push(TreeNeed::Fields);
-        }
-        if !word_ids.is_empty() {
-            extra.push(TreeNeed::Words);
-        }
-        if !extra.is_empty() {
-            let _old = extra_tree_needs.insert(entry.binding, extra);
-        }
-        let cut = match ryo_programs::bound_cut(bound, entry.binding) {
-            RuleCut::FileLocal => CutStatus::FileLocal,
-            RuleCut::ProjectOnly | RuleCut::Split(_) => CutStatus::Cut,
-        };
-        let has_late_reads = if !reads.declared.is_empty() || !reads.hosted.is_empty() {
-            Presence::Present
-        } else {
-            Presence::Absent
-        };
-        let early_retire = if cut == CutStatus::FileLocal && reads.declared.is_empty() {
-            EarlyRetireEligibility::Eligible
-        } else {
-            EarlyRetireEligibility::Deferred
-        };
-        let filled_reads: Box<[Relation]> = reads.filled.iter().map(|item| item.relation).collect();
-        let _old = table.by_binding.insert(
-            entry.binding,
-            BindingClausePlan {
-                unsatisfiable: entry.requirements.unsatisfiable,
-                shape_clauses: shape_ids.into_boxed_slice(),
-                word_clauses: word_ids.into_boxed_slice(),
-                early_retire,
-                cut,
-                filled_reads,
-                has_late_reads,
-            },
-        );
-    }
-    PreparedClauses {
-        table,
-        extra_tree_needs,
-        insertions: derived.insertions,
     }
 }
-
 /// Populates present field words from `file.field_words()` and `tree.ids_of_field`, including sparse codes.
 fn project_present_fields<F>(file: &F, scratch: &mut ScreenScratch)
 where
