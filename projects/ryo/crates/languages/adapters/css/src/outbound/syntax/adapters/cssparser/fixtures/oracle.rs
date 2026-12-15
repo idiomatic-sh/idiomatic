@@ -69,14 +69,21 @@ pub(crate) fn oracle(text: &str, rows: &OracleRows) -> Vec<String> {
 }
 
 /// The trees pinned below `standard`, each with the file it was printed for, sorted.
-pub(in super::super) fn pinned(standard: &Path) -> Result<Vec<(PathBuf, PathBuf)>, std::io::Error> {
+pub(in super::super) fn pinned(standard: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
     let mut found = Vec::new();
     let mut folders = vec![standard.to_path_buf()];
     while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(&folder)? {
-            let item = entry?;
+        let entries = std::fs::read_dir(&folder)
+            .map_err(|error| format!("cannot list {} ({error})", folder.display()))?;
+        for entry in entries {
+            let item = entry.map_err(|error| {
+                format!("cannot read an entry in {} ({error})", folder.display())
+            })?;
             let path = item.path();
-            if path.is_dir() {
+            let metadata = path
+                .metadata()
+                .map_err(|error| format!("cannot inspect {} ({error})", path.display()))?;
+            if metadata.is_dir() {
                 folders.push(path);
                 continue;
             }
@@ -93,7 +100,7 @@ pub(in super::super) fn pinned(standard: &Path) -> Result<Vec<(PathBuf, PathBuf)
                 } else {
                     below.with_extension("css")
                 };
-                // The adapter test must read every pair, including reporting missing inputs.
+                // Keep every dump so the reader can report a missing source by path.
                 found.push((below.to_path_buf(), input));
             }
         }

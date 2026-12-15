@@ -22,7 +22,7 @@ const STANDARD: &str = "tests/fixtures/standard";
 enum Input {
     /// The elements of the text.
     Tree(&'static str),
-    /// A file and the tinycss2 tree to compare it with.
+    /// Inline CSS and the tinycss2 dump to compare it with.
     Text(&'static str, &'static str),
     /// Every relation's input, and every file of the corpus and of the suite, whose tree is pinned in `standard/`.
     Standard(&'static str),
@@ -30,8 +30,8 @@ enum Input {
 
 /// Expected values borrow the case literals. Observed values own their strings.
 type Value = Seen<'static>;
-/// Failure marker for unreadable fixture files.
-type Failure = ();
+/// The failing fixture path and the reason it could not be read.
+type Failure = String;
 
 /// What a case looks at.
 #[derive(Debug, PartialEq, Eq)]
@@ -39,7 +39,7 @@ enum Seen<'a> {
     /// The kinds of the elements, in order.
     Elements(Cow<'a, str>),
     /// The first difference between the trees, if any.
-    Standard(Option<Cow<'a, str>>),
+    Difference(Option<Cow<'a, str>>),
     /// The pinned files whose tree differs from the standard's.
     Pinned(Cow<'a, [Cow<'a, str>]>),
 }
@@ -135,7 +135,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 "stylesheet\n  at-rule media\n    block\n",
             )
         },
-        expect: Expect::Value(Seen::Standard(Some(Cow::Borrowed(
+        expect: Expect::Value(Seen::Difference(Some(Cow::Borrowed(
             "/stylesheet[0]: we have `qualified-rule`, the standard has `at-rule`",
         )))),
     },
@@ -326,24 +326,36 @@ fn subject(given: Input) -> Result<Value, Failure> {
             .join(" ");
             Ok(Seen::Elements(Cow::Owned(shown)))
         }
-        Input::Text(text, print) => Ok(Seen::Standard(
+        Input::Text(text, print) => Ok(Seen::Difference(
             first_difference(text, print).map(Cow::Owned),
         )),
         Input::Standard(directory) => {
             let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join(directory);
-            let fixtures = standard.parent().ok_or(())?;
-            let found = pinned(&standard).map_err(|_err| ())?;
+            let fixtures = standard
+                .parent()
+                .ok_or_else(|| format!("no fixture root for {}", standard.display()))?;
+            let found = pinned(&standard)?;
             if found.is_empty() {
-                return Err(());
+                return Err(format!("no .tree files under {}", standard.display()));
             }
             let mut differing = Vec::new();
             for (print, input) in found {
-                let (Ok(text), Ok(printed)) = (
-                    std::fs::read_to_string(fixtures.join(&input)),
-                    std::fs::read_to_string(standard.join(&print)),
-                ) else {
-                    return Err(());
-                };
+                let source = fixtures.join(&input);
+                let dump = standard.join(&print);
+                let text = std::fs::read_to_string(&source).map_err(|error| {
+                    format!(
+                        "cannot read {} for {} ({error})",
+                        source.display(),
+                        dump.display()
+                    )
+                })?;
+                let printed = std::fs::read_to_string(&dump).map_err(|error| {
+                    format!(
+                        "cannot read {} for {} ({error})",
+                        dump.display(),
+                        source.display()
+                    )
+                })?;
                 if first_difference(&text, &printed).is_some() {
                     differing.push(Cow::Owned(
                         input
