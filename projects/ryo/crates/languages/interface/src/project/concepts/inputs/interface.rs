@@ -6,6 +6,11 @@ use crate::author::concepts::project_context::interface::ProjectContextServicePo
 /// Bind one dependency to the caller's recorder for a project or a file walk.
 /// Each selection consumes its own binding and constructs just the requested service.
 pub trait ProjectInputsServicePort {
+    /// Binding for the edge-selected worker constructors.
+    type Registration;
+    /// Select provider registration instead of a single project policy.
+    fn registration(self) -> Self::Registration;
+
     /// Classify a path against a provider’s manifest names.
     fn files(self) -> impl FilesServicePort + Send + Sync + 'static;
 

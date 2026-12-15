@@ -99,6 +99,7 @@ fn replay() -> Result<(), ReplayError> {
     let inputs =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project_inputs");
     suite.run::<file_roles::FileRoleReplay<true, true>>(inputs.join("files/case.toml"))?;
+    suite.run::<file_roles::BindingReplay>(inputs.join("files/case.toml"))?;
     suite.run::<project_requests::StateReplay<true>>(inputs.join("context/case.toml"))?;
     suite.run::<kind_requests::KindReplay>(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

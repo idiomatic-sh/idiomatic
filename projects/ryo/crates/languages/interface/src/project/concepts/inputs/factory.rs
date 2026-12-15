@@ -7,17 +7,18 @@ use crate::author::concepts::project_context::interface::ProjectContextServicePo
 use instrumentation::Instruments;
 
 /// Only the constructor chosen by the caller will consume the kit.
-pub(crate) fn new<I, F, C, S>(
+pub(crate) fn new<I, F, C, S, R>(
     kit: I,
     files: impl FnOnce(I) -> F,
     context: impl FnOnce(I) -> C,
     shapes: impl FnOnce(I) -> S,
-) -> impl ProjectInputsServicePort
+    registration: impl FnOnce(I) -> R,
+) -> impl ProjectInputsServicePort<Registration = R>
 where
     I: Instruments,
     F: FilesServicePort + Send + Sync + 'static,
     C: ProjectContextServicePort + Send + Sync + 'static,
     S: crate::author::concepts::shapes::interface::ShapesServicePort + Send + Sync + 'static,
 {
-    ProjectInputsService::new(kit, files, context, shapes)
+    ProjectInputsService::new(kit, files, context, shapes, registration)
 }

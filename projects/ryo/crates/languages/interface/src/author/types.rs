@@ -140,7 +140,7 @@ pub struct EntryObservation {
 }
 
 /// Per-provider inputs selected by the edge before registration.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct ProjectDependencies<F, C> {
     /// Classify paths against the provider's declared manifest names.
     pub files: F,

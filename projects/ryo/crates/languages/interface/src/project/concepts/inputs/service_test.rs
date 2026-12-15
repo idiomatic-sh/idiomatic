@@ -26,9 +26,11 @@ fn selecting_one_project_input_never_constructs_its_sibling() {
                 shape_calls.set(shape_calls.get() + 1);
                 shapes::factory::new(kit)
             },
+            |_| "registered",
         )
     };
 
+    assert_eq!(binding().registration(), "registered");
     let first = binding();
     assert_eq!(calls.get(), (0, 0), "construct neither until selected");
     let _classifier = first.files();
@@ -52,24 +54,35 @@ fn selected_services_classify_manifests_resolve_observations_and_index_syntax() 
             files::factory::new,
             project_context::factory::new,
             shapes::factory::new,
+            |_| "registered",
         ),
         super::factory::new(
             Off,
             files::factory::new,
             project_context::factory::new,
             shapes::factory::new,
+            |_| "registered",
         ),
         super::factory::new(
             Off,
             files::factory::new,
             project_context::factory::new,
             shapes::factory::new,
+            |_| "registered",
+        ),
+        super::factory::new(
+            Off,
+            files::factory::new,
+            project_context::factory::new,
+            shapes::factory::new,
+            |_| "registered",
         ),
     );
 }
 
 /// Each selection consumes its own binding and yields a usable project input.
 fn check(
+    registration: impl super::interface::ProjectInputsServicePort<Registration = &'static str>,
     classifier: impl super::interface::ProjectInputsServicePort,
     observations: impl super::interface::ProjectInputsServicePort,
     syntax: impl super::interface::ProjectInputsServicePort,
@@ -82,6 +95,7 @@ fn check(
     };
 
     use crate::{ShapeExtent, ShapeIndex, ShapeStep, ShapesServicePort as _};
+    assert_eq!(registration.registration(), "registered");
     let elements = root_elements();
     let index = ShapeIndex::default();
     assert_eq!(

@@ -10,15 +10,28 @@ use crate::{
 };
 
 /// Select one production input for a project or syntax worker.
-pub fn new<I>(kit: I) -> impl ProjectInputsServicePort
+pub fn new<I, P, W>(
+    input: impl Into<crate::WalkSelection<I, P, W>>,
+) -> impl ProjectInputsServicePort<
+    Registration = impl crate::WalkDependenciesServicePort<I, Project = P, Worker = W>,
+>
 where
     I: Instruments,
 {
+    let crate::WalkSelection {
+        instruments: kit,
+        project,
+        worker,
+    } = input.into();
+    let registration = move |observer| {
+        crate::walk::concepts::walk_dependencies::factory::new(observer, project, worker)
+    };
     crate::project::concepts::inputs::factory::new(
         kit,
         files::factory::new,
         project_context::factory::new,
         shapes::factory::new,
+        registration,
     )
 }
 

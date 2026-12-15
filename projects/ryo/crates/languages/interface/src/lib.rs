@@ -117,7 +117,6 @@ pub use project::concepts::linked::types::{
 pub use project::interface::{NoPerFileProject, PerFileHandle, PerFileProject, ProjectEntrySource};
 pub use project::service::{absent, reads_manifests};
 
-pub use walk::concepts::numbered::interface::{LanguageRegistration, RegistrationServicePort};
 pub use walk::concepts::numbered::{
     schema::NumberedWalk,
     types::{OrdinaryRegistration, TypedWalkReader},
@@ -135,6 +134,14 @@ pub use walk::concepts::parse_memory::service::{
 pub use walk::concepts::parse_memory::types::{
     BrokenManifestProbe, HeapBytes, ParseMemoryMultiplier, ParseMemoryReport, ParseMemorySample,
     ScratchShrinkReport, ScratchShrinkSample,
+};
+pub use walk::concepts::{
+    bound_walk::{interface::BoundWalkServicePort, types::WalkParts},
+    numbered::interface::{LanguageRegistration, RegistrationServicePort},
+    walk_dependencies::{
+        interface::WalkDependenciesServicePort,
+        types::{TextRoles, WalkSelection},
+    },
 };
 pub use walk::constants::UNAVAILABLE_CAPABILITY;
 pub use walk::interface::{WalkFactoryServicePort, WalkScratch};
