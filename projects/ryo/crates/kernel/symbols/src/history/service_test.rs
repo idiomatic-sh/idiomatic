@@ -470,7 +470,7 @@ fn check(service: &impl HistoryServicePort) {
         VisibleSlots(1 << 32)
     );
     let history = service.publish_history(&prior, tail, WriterLine::Fork);
-    assert_eq!(service.historical_text(&history, 0.into()), old);
+    assert_eq!(TextBytes::from(&history[TextId::from(0)]), old);
     assert_eq!(
         service.historical_find(&history, old, SpellingHash::from(old), VisibleSlots(1)),
         Some(TextId::from(0))

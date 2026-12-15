@@ -252,3 +252,23 @@ fn simultaneous_shares_publish_once_and_cleared_storage_accepts_a_new_view() {
     assert_eq!(symbols.find(&replacement, old), TextLookup::Missing);
     assert_eq!(symbols.text(&replacement, id), new);
 }
+
+#[test]
+fn borrowed_slot_projections_match_live_and_retained_storage() {
+    let symbols = crate::factory::new(instrumentation::Off);
+    let mut words = symbols.layer(&FrozenDictionary::default());
+    for slot in 0_u32..27 {
+        let _id = symbols.intern(&mut words, slot.to_le_bytes().as_slice().into());
+        drop(symbols.share(&words));
+    }
+    let frozen = symbols.share(&words);
+    assert_eq!(super::types::TextCount::from(&words), 27.into());
+    assert_eq!(super::types::TextCount::from(&frozen), 27.into());
+    for slot in 0_u32..27 {
+        let id = TextId::from(slot);
+        assert_eq!(&words[id], &slot.to_le_bytes());
+        assert!(core::ptr::eq(words[id].as_ptr(), frozen[id].as_ptr()));
+    }
+    assert_eq!(&words[TextId::from(27)], &[]);
+    assert_eq!(&frozen[TextId::from(u32::MAX)], &[]);
+}

@@ -299,9 +299,6 @@ impl<I: Instruments> HistoryService<I> {
 
 impl<I: Instruments> HistoryServicePort for HistoryService<I> {
     type Instruments = I;
-    fn historical_text<'a>(&self, history: &'a FragmentHistory, id: TextId) -> TextBytes<'a> {
-        historical_text(history, id)
-    }
     fn historical_find(
         &self,
         history: &FragmentHistory,
@@ -535,4 +532,11 @@ pub(super) fn insert_for_test(
     entry: HashedSlot,
 ) -> Option<MembershipEdge> {
     add_to_page(edge, inherited, shift, writer, entry)
+}
+
+impl std::ops::Index<TextId> for FragmentHistory {
+    type Output = [u8];
+    fn index(&self, index: TextId) -> &Self::Output {
+        historical_text(self, index).into()
+    }
 }

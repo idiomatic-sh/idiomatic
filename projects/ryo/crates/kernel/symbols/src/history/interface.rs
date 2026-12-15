@@ -15,8 +15,6 @@ pub(crate) trait HistoryServicePort: Clone + Send + Sync + 'static {
         part: &Arc<SymbolSlots>,
         line: WriterLine,
     ) -> FragmentHistory;
-    /// Read a spelling from a retained segment.
-    fn historical_text<'a>(&self, history: &'a FragmentHistory, id: TextId) -> TextBytes<'a>;
     /// Probe membership up to this branch's visible prefix.
     fn historical_find(
         &self,

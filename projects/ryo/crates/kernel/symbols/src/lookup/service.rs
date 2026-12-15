@@ -341,17 +341,7 @@ impl<I: Instruments, H: HistoryServicePort<Instruments = I>> LookupServicePort
     for LookupService<I, H>
 {
     fn count<'a>(&self, words: impl Into<DictionaryView<'a>>) -> TextCount {
-        let view = words.into();
-        if let Some(next) = view.next {
-            return next;
-        }
-        match view.prefix.0.as_ref() {
-            SymbolSnapshot::Empty => TextCount::from(0),
-            SymbolSnapshot::Packed(slots) => TextCount::from(slots.as_ref()),
-            SymbolSnapshot::Persistent { count, .. } | SymbolSnapshot::Paired { count, .. } => {
-                *count
-            }
-        }
+        TextCount::from(words.into())
     }
 
     fn find<'a>(&self, words: impl Into<DictionaryView<'a>>, text: TextBytes<'_>) -> TextLookup {
@@ -361,7 +351,13 @@ impl<I: Instruments, H: HistoryServicePort<Instruments = I>> LookupServicePort
             })
     }
     fn text<'a>(&self, words: impl Into<DictionaryView<'a>>, id: TextId) -> TextBytes<'a> {
-        let view = words.into();
+        TextBytes::from((words.into(), id))
+    }
+}
+
+/// Resolve a slot against the borrowed suffix or the retained immutable segments.
+impl<'a> From<(DictionaryView<'a>, TextId)> for TextBytes<'a> {
+    fn from((view, id): (DictionaryView<'a>, TextId)) -> Self {
         if let Some(own) = view.own
             && let Some(local) = u32::from(id).checked_sub(u32::from(own.first))
         {
@@ -388,12 +384,55 @@ impl<I: Instruments, H: HistoryServicePort<Instruments = I>> LookupServicePort
             } => {
                 if u32::from(id) >= u32::from(tail.first) {
                     spelling(tail, TextId::from(u32::from(id) - u32::from(tail.first)))
-                } else if u64::from(u32::from(id)) < u64::from(self.count(seed)) {
-                    self.text(seed, id)
+                } else if u64::from(u32::from(id)) < u64::from(TextCount::from(seed)) {
+                    TextBytes::from(&seed[id])
                 } else {
-                    self.history.historical_text(history, id)
+                    TextBytes::from(&history[id])
                 }
             }
         }
+    }
+}
+
+impl From<DictionaryView<'_>> for TextCount {
+    fn from(view: DictionaryView<'_>) -> Self {
+        if let Some(next) = view.next {
+            return next;
+        }
+        match view.prefix.0.as_ref() {
+            SymbolSnapshot::Empty => TextCount::from(0),
+            SymbolSnapshot::Packed(slots) => TextCount::from(slots.as_ref()),
+            SymbolSnapshot::Persistent { count, .. } | SymbolSnapshot::Paired { count, .. } => {
+                *count
+            }
+        }
+    }
+}
+
+impl From<&Dictionary> for TextCount {
+    fn from(words: &Dictionary) -> Self {
+        words.next
+    }
+}
+impl From<&FrozenDictionary> for TextCount {
+    fn from(words: &FrozenDictionary) -> Self {
+        Self::from(DictionaryView::from(words))
+    }
+}
+impl AsRef<FrozenDictionary> for Dictionary {
+    fn as_ref(&self) -> &FrozenDictionary {
+        &self.base
+    }
+}
+impl std::ops::Index<TextId> for Dictionary {
+    type Output = [u8];
+    fn index(&self, index: TextId) -> &Self::Output {
+        TextBytes::from((DictionaryView::from(self), index)).into()
+    }
+}
+impl std::ops::Index<TextId> for FrozenDictionary {
+    type Output = [u8];
+    fn index(&self, index: TextId) -> &Self::Output {
+        TextBytes::from((DictionaryView::from(self), index)).into()
     }
 }
