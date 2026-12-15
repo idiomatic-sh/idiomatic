@@ -1,4 +1,4 @@
-//! Run the real dispatch boundary with a foreign prepared item and with one swapped operation.
+//! Run the real dispatch boundary with one swapped operation.
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::active_kernel::interface::{
     ActiveKernelFactory, ActiveKernelServicePort,
@@ -31,7 +31,7 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use std::cell::OnceCell;
 
-fn unary() -> (Shape, OperatorCall, OperatorCall) {
+pub(super) fn unary() -> (Shape, OperatorCall, OperatorCall) {
     let shape = Shape::from(vec![ShapeColumn {
         name: "item".to_owned().into(),
         kind: CellKind::Number,
@@ -46,58 +46,6 @@ fn unary() -> (Shape, OperatorCall, OperatorCall) {
         extra: Vec::new(),
     });
     (shape, project, antijoin)
-}
-
-#[test]
-fn kernel_refuses_a_step_it_did_not_prepare() {
-    let (shape, project, union) = unary();
-    let sources = [PlanInput::Relation(0.into())];
-    let both = [sources[0], sources[0]];
-    let input = TestTable::from_rows(&shape, &[&[41]]);
-    let mut work = test_worker::restore_graph(
-        crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
-        &[(&project, &sources), (&union, &both)],
-        &[shape],
-        vec![input],
-        Off,
-    )
-    .unwrap();
-    let step = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
-    let frame_slots = [const { OnceCell::new() }; 2];
-    let (driver, buffers) = work.worker.split_frame();
-    let kit = Recorder::default();
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
-    for (node, expected) in [
-        (work.node, OperatorFault::WrongOperation),
-        (u32::MAX.into(), OperatorFault::NotRun),
-        (0.into(), OperatorFault::NotRun),
-    ] {
-        let run = KernelRun {
-            program: &work.plan,
-            node,
-            buffers,
-            excluded: None,
-            frame_slots: &frame_slots,
-            primary_reader: None,
-            rows_in: 0_u64.into(),
-            output: NodeTable::Absent,
-        };
-        let refused =
-            ActiveKernelFactory::new(&kernels, driver, &mut work.input, &mut work.context)
-                .kernel(step, run);
-        assert_eq!(refused.answer, Err(expected));
-        assert!(matches!(refused.output, NodeTable::Absent));
-    }
-    let snapshot = kit.snapshot().expect("all refused dispatches closed");
-    let points = &snapshot.threads[&std::thread::current().id()].points;
-    assert_eq!(points.len(), 2);
-    let active = &points["ryo_operators::kernels::concepts::active_kernel::service::kernel"];
-    assert_eq!(active.calls, 3);
-    assert_eq!(active.outcomes["Failed"], 3);
-    let dispatch = &points["ryo_operators::kernels::service::kernel"];
-    assert_eq!(dispatch.calls, 3);
-    assert_eq!(dispatch.outcomes["Failed"], 3);
 }
 
 #[derive(Clone)]
