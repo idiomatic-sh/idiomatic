@@ -541,8 +541,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> RelationWords<D> {
         file_dict: &Dictionary,
         run_dict: &mut Dictionary,
         reserved: &ReservedWords,
-    ) -> WordMap
-where {
+    ) -> WordMap {
         let base = file_dict.as_ref();
         let base_len = u64::from(ryo_symbols::lookup::types::TextCount::from(base));
         let same_base = match &cache.base_snapshot {

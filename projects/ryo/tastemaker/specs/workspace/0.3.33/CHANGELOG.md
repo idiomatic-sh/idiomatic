@@ -1,3 +1,7 @@
+## 0.3.33
+
+Both edge composition roots can select the symbol service. The SDK still rejects provider dependencies.
+
 ## 0.3.32
 
 Check the ownership of concrete associated return handles in the same module.

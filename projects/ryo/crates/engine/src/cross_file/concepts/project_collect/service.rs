@@ -294,8 +294,7 @@ where
         symbols: &Symbols,
         raw_word: CellWord,
         words: &mut Dictionary,
-    ) -> CellWord
-where {
+    ) -> CellWord {
         let raw = u64::from(raw_word);
         if raw == NULL_WORD {
             return CellWord::from(NULL_WORD);
