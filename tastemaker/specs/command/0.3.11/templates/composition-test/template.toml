@@ -1,11 +1,11 @@
-description = "Prove substitution through compose."
+description = "Prove substitution through build."
 why = "Check the observable result after changing a supplied dependency."
 content = '''
-//! Prove substitution through compose.
+//! Prove substitution through build.
 {% if scaffold | default(false) %}
 compile_error!("TM: import Case, CaseName, Expect, Word and run for the case table");
 
-type Input = compile_error!("TM: supply the case input type");
+type Input = compile_error!("TM: supply the case input type with operation, settings, output and arguments");
 type Value = compile_error!("TM: supply the expected value type");
 type Failure = compile_error!("TM: supply the composition failure type");
 
@@ -25,9 +25,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    let parts = compile_error!("TM: construct {{ resource | pascal }}{{ part | pascal }}Parts with the workflow from input");
-    let command = super::composition::compose(parts, super::factory::new);
-    compile_error!("TM: exercise the composed command with the row request and return the observed answer")
+    let command = super::composition::build(input.operation, input.settings, input.output);
+    compile_error!("TM: run the command with input.arguments and return its observed answer")
 }
 
 #[test]
@@ -61,14 +60,14 @@ id = 'filled-composition-test'
 scenario = 'A command provides the required declarations.'
 given.files.'src/ledger/post/composition_test.rs' = '''
 use crate::cases::{Case, CaseName, Expect, Word, run};
-type Input = LedgerPostParts<Replacement>;
+type Input = PostCaseInput;
 type Value = PostReport;
 type Failure = PostError;
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case { name: CaseName("baseline"), word: Word::Succeeds, input: baseline, expect: Expect::Value(ORIGINAL) },
     Case { name: CaseName("replacement"), word: Word::Succeeds, input: replacement, expect: Expect::Value(CHANGED) },
 ];
-fn subject(input: Input) -> Result<Value, Failure> { super::composition::compose(input, super::factory::new).run(arguments()) }
+fn subject(input: Input) -> Result<Value, Failure> { super::composition::build(input.operation, input.settings, input.output).run(input.arguments) }
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
@@ -80,10 +79,10 @@ id = 'missing-composition-test-shape'
 scenario = 'The cases table is required.'
 given.files.'src/ledger/post/composition_test.rs' = '''
 use crate::cases::{Case, CaseName, Expect, Word, run};
-type Input = LedgerPostParts<Replacement>;
+type Input = PostCaseInput;
 type Value = PostReport;
 type Failure = PostError;
-fn subject(input: Input) -> Result<Value, Failure> { super::composition::compose(input, super::factory::new).run(arguments()) }
+fn subject(input: Input) -> Result<Value, Failure> { super::composition::build(input.operation, input.settings, input.output).run(input.arguments) }
 #[test]
 fn succeeds() { run(CASES, Word::Succeeds, subject); }
 '''

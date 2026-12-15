@@ -22,6 +22,8 @@ Start in the workspace that owns the change. Read its `tastemaker.toml` and run 
 
 **The final caller chooses the graph.** Depend on the consumer's contract (DIP). Supply the chosen instance through `factory::new` (DI). Every crate exports one `pub mod factory;`. Each injectable component has a crate-private factory and a private implementation. A factory binds its direct inputs. Only the composition root chooses which implementations, settings and instruments to inject.
 
+**One path per CLI command or SDK entry.** In its `composition.rs`, write only `pub(crate) fn build(...)`. Forward the caller’s typed inputs in order to `super::factory::new(...)`. Use the same `build` in substitution tests. No additional builders or test-only wiring.
+
 **Check who can swap it.** If the external caller must choose an implementation, expose the required contract and typed inputs at the public boundary. Keep the implementation private. A private constructor alone supports only an internal swap. [Prove the swap](../interface-ownership/SKILL.md#prove-a-swap) from the intended caller.
 
 Before editing assets, follow [Writing Tastemaker specs, templates and rules](../enforce-with-tools/SKILL.md#writing-tastemaker-specs-templates-and-rules). Keep templates local when designs can evolve independently. Share a template only when every consumer must change together. Compose common rules across specs. Prove overlapping generators and wiring outside the composition root are rejected.
