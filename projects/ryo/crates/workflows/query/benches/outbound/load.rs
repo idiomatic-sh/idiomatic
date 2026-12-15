@@ -101,12 +101,15 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for ReplayLoadLowerEnv
 }
 
 /// Real `ryo_programs::LoadEnv` for `LoadReplay`.
-struct ReplayLoadEnv;
-impl LoadEnv for ReplayLoadEnv {
-    type Dictionaries = ryo_symbols::DictionaryFactory<InnerOff>;
+struct ReplayLoadEnv<D>(PhantomData<fn() -> D>);
+impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = InnerOff>> LoadEnv
+    for ReplayLoadEnv<D>
+{
+    type Dictionaries = D;
     type Parse = ParseService<SyntaxService<ReplaySyntaxEnv>, InnerOff>;
     type Lower = LowerService<ReplayLoadLowerEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<InnerOff>, InnerOff>, InnerOff>;
+    type Prepare =
+        PrepareService<KernelsService<CompareService<InnerOff>, InnerOff, D>, InnerOff, D>;
     type Terms = TermsService;
     type Instruments = InnerOff;
 }
@@ -176,8 +179,12 @@ fn verify_programs(expected: &LoadExpected, loaded: &[LoadedRules]) -> Result<St
     if refused.next().is_some() {
         return Err(ReplayError::new("unexpected additional refusal"));
     }
-    match ryo_programs::ProgramSnapshotService::new(prepared_snapshots(InnerOff), InnerOff)
-        .snapshot_programs(&group.programs)
+    match ryo_programs::ProgramSnapshotService::new(
+        prepared_snapshots(InnerOff),
+        ryo_symbols::factory::new(InnerOff),
+        InnerOff,
+    )
+    .snapshot_programs(&group.programs)
     {
         Ok(snapshot)
             if group.refused.is_empty()
@@ -303,7 +310,7 @@ where
 
 /// Real loader shared by cache misses and the uncached corpus matrix.
 pub(crate) fn real_loader() -> impl ryo_programs::Load {
-    LoadService::<ReplayLoadEnv>::new(
+    LoadService::<ReplayLoadEnv<_>>::new(
         ParseService::new(
             SyntaxService::<ReplaySyntaxEnv>::new(
                 ryo_ryoql::ProgramTextService::new(
@@ -365,8 +372,10 @@ pub(crate) fn real_loader() -> impl ryo_programs::Load {
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
                 CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
+                ryo_symbols::factory::new(InnerOff),
                 InnerOff,
             ),
+            ryo_symbols::factory::new(InnerOff),
             InnerOff,
         ),
         TermsService,

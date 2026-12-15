@@ -82,6 +82,7 @@ fn load_group(bencher: divan::Bencher<'_, '_>, variant: Variant) {
                 ryo_relations::CatalogService,
                 ryo_programs::ProgramSnapshotService::new(
                     crate::outbound::load::prepared_snapshots(InnerOff),
+                    ryo_symbols::factory::new(InnerOff),
                     InnerOff,
                 ),
                 PackCachePolicy::Enabled(PackCacheLocation {

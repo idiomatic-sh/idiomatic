@@ -48,7 +48,8 @@ use ryo_relations::{
     cells::types::FileId,
     description::types::{KindVocabularies, RelationName},
 };
-use ryo_symbols::{lookup::types::{FrozenDictionary, TextBytes}, intern::interface::InternServicePort as _};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use ryo_tree::LocateService;
 use std::path::Path;
@@ -155,9 +156,9 @@ impl RuleBudget for FailOnNthRuleBudget {
 }
 
 /// Test `CrossFileEnv` wired to the scheduler-backed spread and configurable `RuleBudget`.
-struct SpreadTestEnv<S, B>(core::marker::PhantomData<(S, B)>);
+struct SpreadTestEnv<S, B, D>(core::marker::PhantomData<(S, B, D)>);
 
-impl<S, B> CrossFileEnv for SpreadTestEnv<S, B>
+impl<S, B, D: ryo_language::Dictionaries<Instruments = Off>> CrossFileEnv for SpreadTestEnv<S, B, D>
 where
     S: ryo_engine::CrossFileSpread<MinimalStore> + 'static,
     B: RuleBudget + 'static,
@@ -186,18 +187,21 @@ where
         ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Run = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
+    type Run = RunService<KernelsService<CompareService<Off>, Off, D>, StopsService<Off>, Off>;
     type Locate = LocateService<Off>;
     type Spread = S;
     type Budget = B;
     type Missing = EmptyMissing;
-    type Dictionaries = ryo_symbols::DictionaryFactory<Off>;
+    type Dictionaries = D;
     type Trees = ryo_tree::FileTreeFactory<Off>;
     type Instruments = Off;
 }
 
 /// Exercise the selected spread and budget through the engine's production entry.
-fn build_service_with_budget<S, B>(spread: S, budget: B) -> CrossFileService<SpreadTestEnv<S, B>>
+fn build_service_with_budget<S, B>(
+    spread: S,
+    budget: B,
+) -> CrossFileService<SpreadTestEnv<S, B, impl ryo_language::Dictionaries<Instruments = Off>>>
 where
     S: ryo_engine::CrossFileSpread<MinimalStore> + 'static,
     B: RuleBudget + 'static,
@@ -206,6 +210,7 @@ where
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            ryo_symbols::factory::new(Off),
             Off,
         ),
         StopsService::new(ryo_operators::FunctionItems::all(), Off),
@@ -240,7 +245,11 @@ fn build_service<S>(
     scheduler: S,
     recorder: Recorder,
 ) -> CrossFileService<
-    SpreadTestEnv<impl ryo_engine::CrossFileSpread<MinimalStore>, UnboundedBudget<Off>>,
+    SpreadTestEnv<
+        impl ryo_engine::CrossFileSpread<MinimalStore>,
+        UnboundedBudget<Off>,
+        impl ryo_language::Dictionaries<Instruments = Off>,
+    >,
 >
 where
     S: SchedulerOutboundPort + 'static,
@@ -388,17 +397,17 @@ fn build_two_group_programs() -> Programs {
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
             CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+            ryo_symbols::factory::new(rec.clone()),
             rec.clone(),
         ),
+        ryo_symbols::factory::new(rec.clone()),
         rec,
     );
 
-    let mut dict = ryo_symbols::intern::interface::InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &FrozenDictionary::default(),
-    );
-    let _empty = dict.intern(TextBytes::from(&[][..]));
-    let absent = dict.reserve(TextBytes::from(&[][..]));
+    let dict_service = ryo_symbols::factory::new(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let _empty = dict_service.intern(&mut dict, TextBytes::from(&[][..]));
+    let absent = dict_service.reserve(&mut dict, TextBytes::from(&[][..]));
     let cols: Vec<ShapeColumn> = CatalogService
         .columns(Relation::FilePackage)
         .iter()
@@ -458,7 +467,7 @@ fn build_two_group_programs() -> Programs {
             make_cross_file_entry(planned.rule, prepared)
         })
         .collect();
-    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let frozen = dict_service.freeze(dict);
     programs(frozen, absent, vec![plan], entries)
 }
 
@@ -482,7 +491,9 @@ fn assert_complete_spread(answers: &ryo_engine::CrossFileAnswers<MinimalStore>) 
 
 /// Runs a non-empty two-group cross-file batch through `service`.
 fn run_two_groups<S, B>(
-    service: &CrossFileService<SpreadTestEnv<S, B>>,
+    service: &CrossFileService<
+        SpreadTestEnv<S, B, impl ryo_language::Dictionaries<Instruments = Off>>,
+    >,
     loaded: &Programs,
 ) -> Result<ryo_engine::CrossFileAnswers<MinimalStore>, CrossFileError>
 where
