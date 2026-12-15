@@ -166,7 +166,7 @@ pub(crate) fn clear_known(
 pub(crate) fn fill_and_read_fact<'t, S, P>(
     buffers: &mut FileBuffers<S>,
     inputs: &mut P,
-    resources: &mut impl Resources<Instruments = P::Instruments>,
+    resources: &mut impl Resources,
     source: FactSource<'_>,
     slot: &'t std::cell::OnceCell<S::Table>,
 ) -> Result<S::Reader<'t>, OperatorFault>
@@ -239,7 +239,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     where
         S: Tables + 't,
         P: PlanInputs<S>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         use instrumentation::Instruments as _;
         self.operation_observer().measure_result(

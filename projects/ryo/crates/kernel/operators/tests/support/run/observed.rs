@@ -17,7 +17,6 @@ pub(crate) struct Observed<'a, Tree> {
 impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort>
     crate::PlanInputs<crate::test_tables::Store> for Observed<'_, Tree>
 {
-    type Instruments = instrumentation::Off;
     type TreeReader = Tree::Lookup;
     fn facts(
         &self,

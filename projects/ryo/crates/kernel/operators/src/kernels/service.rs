@@ -521,7 +521,7 @@ impl<
     where
         Store: Tables + 't,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         match self.resolve_input(run, owner, ordinal, slot)? {
             ResolvedInput::Ready(reader) => Ok(reader),
@@ -557,7 +557,7 @@ impl<
     where
         Store: Tables + 't,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let mut readers = Vec::with_capacity(handles.len());
         for (ord, slot) in handles.iter().enumerate() {
@@ -577,7 +577,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         if let Some(reader) = run.primary_reader.as_ref() {
             if state.primary_counted == PrimaryCount::Pending {
@@ -606,7 +606,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         if let Some(id) = self.ensure_primary(run, owner, ordinal, state)? {
             return Ok(Some(KernelProgress::NeedNode(id)));
@@ -1159,7 +1159,7 @@ impl<
     where
         S: Tables,
         P: PlanInputs<S>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let SelectProbe {
             id,
@@ -1252,7 +1252,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let phase = match run.inputs.phase() {
             crate::run::types::RunPhase::File(_) => {
@@ -1317,7 +1317,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         use crate::prepare::types::Producer;
         use crate::run::concepts::writers::service::gather_keys_ordered;
@@ -1425,7 +1425,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         use crate::prepare::types::Producer;
         use crate::run::concepts::writers::service::gather_keys_ordered;
@@ -1530,7 +1530,7 @@ impl<
     where
         Store: Tables + 't,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let st = run.buffers.as_mut();
         let slot = crate::run::concepts::writers::service::ensure_output_slot(
@@ -1566,7 +1566,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let next = if let Some(right_owned) = current {
             let out = {
@@ -1613,7 +1613,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let step_result = if let Some(found) = cached_recipe(run.buffers, frame.id, frame.node) {
             Ok(found)
@@ -1674,7 +1674,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         match probe.stack.last() {
             Some(PendingPairFrame::Anti { id: frame_id, .. }) => {
@@ -1751,7 +1751,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let step = if let Some(found) = cached_recipe(run.buffers, entry.entry_id, entry.entry_node)
         {
@@ -1827,7 +1827,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         use crate::kernels::concepts::subgraph::interface::PartitionRestriction as _;
         use crate::kernels::concepts::subgraph::schema::SlotAvailability;
@@ -1917,7 +1917,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         loop {
             match probe.phase.take() {
@@ -2034,7 +2034,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         if let Some(probe) = state.pair_probe.as_deref_mut() {
             let outcome = self.advance_pair_probe(run, probe)?;
@@ -2109,7 +2109,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         use crate::run::concepts::native_keyed::service::NativePartner;
         let kept_ord = select_order::kept_ordinal(partner);
@@ -2214,7 +2214,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let owner = run.node;
         let condition =
@@ -2293,7 +2293,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let owner = run.node;
         let BoundOperation::Select(select) = &step.data else {
@@ -2404,7 +2404,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let active = state
             .anti_stack
@@ -2497,7 +2497,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let owner = run.node;
         if let Some(done) = self.ensure_nonempty_primary(run, owner, 0.into(), state)? {
@@ -2589,7 +2589,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let owner = run.node;
         let count = node.producers.len();
@@ -2677,7 +2677,7 @@ impl<
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         let owner = run.node;
         match execute::classify(&node.call) {
@@ -2843,7 +2843,7 @@ impl<
         T: Stops<Store>,
         M: Instruments,
         P: PlanInputs<Store>,
-        R: Resources<Instruments = P::Instruments>,
+        R: Resources,
     {
         self.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::kernel)).into(),

@@ -24,36 +24,30 @@ pub trait Run<S: ryo_table::worker_tables::interface::WorkerTablesServicePort>: 
     ///
     /// # Errors
     /// Returns the evaluation fault when a provider or the requested kernel cannot supply its rows.
-    fn run<Worker>(
+    fn run(
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
         buffers: &mut FileBuffers<S>,
-        inputs: &mut impl PlanInputs<S, Instruments = Worker>,
-        resources: &mut impl Resources<Instruments = Worker>,
-    ) -> Result<(), OperatorFault>
-    where
-        Worker: instrumentation::Instruments;
+        inputs: &mut impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault>;
     /// Evaluate the as-of selection while excluding the caller’s named keys.
     ///
     /// # Errors
     /// Returns the evaluation fault when the scoped as-of input or kernel fails.
-    fn as_of_excluding<Worker>(
+    fn as_of_excluding(
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
         excluded_files: &[ryo_table::table::types::CellWord],
         buffers: &mut FileBuffers<S>,
-        inputs: &mut impl PlanInputs<S, Instruments = Worker>,
-        resources: &mut impl Resources<Instruments = Worker>,
-    ) -> Result<(), OperatorFault>
-    where
-        Worker: instrumentation::Instruments;
+        inputs: &mut impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault>;
 }
 /// The rows a run reads besides its own nodes', which the engine holds for the open file.
 pub trait PlanInputs<S: ryo_table::worker_tables::interface::WorkerTablesServicePort> {
-    /// Measurements selected for this worker’s symbol dictionary.
-    type Instruments: instrumentation::Instruments;
     /// Semantic tree borrowed from the file owner.
     type TreeReader: ryo_tree::tree_lookup::interface::TreeLookupServicePort;
     /// Borrow the relation rows or return their original failure.

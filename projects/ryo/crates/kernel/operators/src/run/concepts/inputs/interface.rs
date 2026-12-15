@@ -20,5 +20,5 @@ pub(crate) trait InputResolution {
     where
         S: Tables + 't,
         P: PlanInputs<S>,
-        R: Resources<Instruments = P::Instruments>;
+        R: Resources;
 }

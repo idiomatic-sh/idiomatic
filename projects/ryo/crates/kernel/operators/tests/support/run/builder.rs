@@ -81,7 +81,6 @@ impl<Tree> From<Inputs<Tree>> for Inputs<Tree, true> {
 impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort, const COUNTED: bool>
     PlanInputs<Store<COUNTED>> for Inputs<Tree, COUNTED>
 {
-    type Instruments = instrumentation::Off;
     type TreeReader = Tree::Lookup;
     fn facts(&self, relation: ops::RelationInput) -> ops::FactRows<TestTable> {
         match usize::try_from(u32::from(relation))
@@ -208,7 +207,6 @@ impl<Words: ryo_symbols::intern::interface::InternServicePort> Resources for Con
         &self.dictionary
     }
 
-    type Instruments = instrumentation::Off;
     type Render<'a> = &'a mut Self;
     fn path(&self, _: CellWord) -> ryo_symbols::lookup::types::TextBytes<'_> {
         b"django/input.py".as_slice().into()
