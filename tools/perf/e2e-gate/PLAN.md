@@ -27,6 +27,12 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Operator construction and replay integration.** Local TM 0.1.8 on `a25d1b642` took 8m04s and exited 1 with **9,159 findings across 20 of 25 crates and 30 suppressions**. That is a net reduction of 205 from `6b2dfa997`. Since the intermediate 9,172 scan, 13 findings cleared and an existing long-file message changed its line count. Validation is clear in the full workspace. The prefix lookup is still supplied to a binding method after construction. TM correctly flags it. Keep that and the remaining component contract proofs open.
+
+On the same integration snapshot, Asymptote passed formatting, strict Clippy, docs, doctests, main tests, component replays and replay audit. The inventory against #1073 retained all 1,633 comparisons across 949 operations. Engine tests reject switching off the injected prefix recorder. Opus asked for proof of worker reuse and populated syntax. The lookup carries services, and each read takes the current file columns. The mixed-token case checks actual hits. In `bd0c3dace`, all 12 worker contract tests, 28 operator doctests and strict all-target Clippy passed after exercising each policy twice with a file reset. These are correctness checks. Do not compare constructor timings with older measurements that included fixture cloning.
+
+**Remote evidence.** [#1073](https://github.com/idiomatic-sh/idiomatic/pull/1073) at `feacd0a1b` passed three GitHub checks while Ryo was still running. [#1070's Ryo job](https://github.com/idiomatic-sh/idiomatic/actions/runs/49538307955/job/152521107581) failed both consumer and signature checks in default and all-feature configurations and reported 83 timing failures. Investigate the comparisons before tuning. No tolerance or boundary rule changed. Allocation isolation is a separate local batch under review.
+
 **Validation review on #1073.** Opus found that adapter tests depended on the validator factory. In `2d320de5f` they now inject a real judgment function or a seven-response script directly. The adapter still implements `JudgeOutboundPort`. Its constructor receives the bound operation and kit. Only the crate factory binds the chosen planner. All 13 acceptance scenarios passed through that public factory, including the scripted planner. Strict all-target Clippy, 17 tests, two doctests and 28 capture and wrong-answer checks passed. Matched isolated scans went from 176 to 174 findings, removing just the two adapter diagnostics. The workspace scan remains the authority for total counts. Three GitHub checks passed on the earlier revision with the Ryo job still pending. Recheck the new push independently.
 
 **Worker and operator integration.** [#1073](https://github.com/idiomatic-sh/idiomatic/pull/1073) is open. Root and PR checks passed. The remote Ryo job is pending. A repeat Asymptote main suite run reported 892 extra live bytes in validation after 32 calls. All 24 isolated validation runs passed. A separate repeat reported 194 store allocations against 192 expected. The full suite passed at three test threads. Both observations remain open until their cause is isolated. Neither assertion changed. The [operator checkpoint](https://github.com/idiomatic-sh/idiomatic/tree/508cf653d) passed strict Clippy, 674 unit tests, 7 allocation tests, 17 contracts, 28 doctests and 156 replay checks with wrong-answer controls. TM in the same operator-only context fell from 2,531 to 2,484 with 189 removed and 142 added, including 72 new proof obligations. Opus reviewed the snapshot and scalar changes. In local integration the operator, query, engine, CLI and SDK libraries pass strict Clippy with the caller-selected prefix and worker lookup. The combined test fixtures and replay targets still need integration. Full-workspace counts are unchanged pending a new scan.
@@ -281,20 +287,20 @@ TM 0.1.7 validated 395 packages after two specialized specs were replaced by the
 
 Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffold generation preserved 280 files including edits to 20 factories. A filled shared expectation compiled with warnings denied and an edited span failed. The following table covers the combined local workspace scan with these changes. Asymptote 0.2.4 passed EditorConfig, merge-conflict, typos and Taplo. [#1015](https://github.com/idiomatic-sh/idiomatic/pull/1015) documents the focused check and coordinated full scan. The two cold definition checks took 2.97 seconds together. A cached repeat took 0.06 seconds. The last published tool releases are tracked separately from asset verification.
 
-**TM 0.1.8 migration inventory at local snapshot `6b2dfa997`.** Each row is the net result for that crate.
+**TM 0.1.8 migration inventory at local snapshot `a25d1b642`.** Each row is the net result for that crate.
 
 | Area | Crate path under `crates/` | Active | Suppressed |
 |---|---|---:|---:|
-| Adapters | `engine` | 1,310 | 9 |
+| Adapters | `engine` | 1,293 | 9 |
 | Adapters | `languages/interface` | 794 | 10 |
 | Adapters | `kernel/table/adapters/store` | 13 | 0 |
 | Adapters | `kernel/table/adapters/column_pool` | 0 | 0 |
-| Edges | `edges/sdk` | 566 | 3 |
-| Edges | `edges/cli` | 333 | 2 |
-| Kernel | `kernel/operators` | 2,195 | 5 |
-| Kernel | `kernel/plan` | 587 | 0 |
+| Edges | `edges/sdk` | 521 | 3 |
+| Edges | `edges/cli` | 291 | 2 |
+| Kernel | `kernel/operators` | 2,134 | 5 |
+| Kernel | `kernel/plan` | 548 | 0 |
 | Kernel | `kernel/ryoql` | 295 | 0 |
-| Kernel | `kernel/programs` | 106 | 0 |
+| Kernel | `kernel/programs` | 105 | 0 |
 | Kernel | `kernel/relations` | 163 | 0 |
 | Kernel | `kernel/table/interface` | 0 | 0 |
 | Kernel | `kernel/tree` | 0 | 0 |
@@ -310,7 +316,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/json` | 6 | 0 |
 | Workflows | `workflows/query` | 585 | 1 |
 | Workflows | `workflows/validate` | 0 | 0 |
-| **Total** | **20 crates with remaining work** | **9,364** | **30** |
+| **Total** | **20 crates with remaining work** | **9,159** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
