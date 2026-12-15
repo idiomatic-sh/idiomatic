@@ -9,17 +9,17 @@ use crate::domain::file_view::types::{CssFile, CssScratch, ParserScratch};
 use crate::domain::language::constants::{SKIPS, UNKNOWN_REASONS};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
-use crate::domain::syntax::service::{field_name, fields, kind_names};
 use crate::domain::syntax::types::{Kind, kind_of};
 use crate::domain::tokens::types::Token;
 use crate::types::CssPoint;
 use ryo_language::walk::interface::LanguageServicePort;
+use ryo_language::walk::interface::SyntaxServicePort;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
-    AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
-    FillCompleteness, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, RelationsItem,
-    Rows, SyntaxCompleteness, TextCarriage, WalkVocabulary,
+    AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness, Fillers,
+    KindBits, NoSyntaxRenderer, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
+    WalkVocabulary,
 };
 use ryo_language::{
     Count, Expansions, FileRelation, Instruments, OptionalCapability, ParseConfigurationIdentity,
@@ -30,12 +30,14 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the CSS walk use case.
 #[derive(Debug)]
-pub(super) struct WalkPorts<S, I, L, R, F>
+pub(super) struct WalkPorts<S, I, L, G, R, F>
 where
     I: Instruments,
 {
     /// Native file recognition, bound at provider construction.
     pub(super) language: L,
+    /// Grammar and ordered vocabulary of the selected parser.
+    pub(super) grammar: G,
     /// Syntax parser adapter.
     pub(super) syntax: S,
     /// Measuring kit injected at link time.
@@ -129,11 +131,12 @@ impl WalkScratch for CssScratch {
     }
 }
 
-impl<S, I, L, R, F> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, R, F>>
+impl<S, I, L, G, R, F> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, G, R, F>>
 where
     R: FillsServicePort<I>,
     F: FileViewServicePort<Instruments = I>,
     L: LanguageServicePort + Send + Sync + 'static,
+    G: SyntaxServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     I: Instruments,
 {
@@ -290,16 +293,17 @@ impl<'a, Tree: ryo_language::TreeRead, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, R, F, V, Tree> WalkUseCase
-    for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, R, F>>, V>
+impl<S, I, L, G, R, F, V, Tree> WalkUseCase
+    for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, G, R, F>>, V>
 where
     Tree: ryo_language::TreeRead,
     R: FillsServicePort<I>,
     F: FileViewServicePort<Instruments = I>,
     L: LanguageServicePort + Send + Sync + 'static,
+    G: SyntaxServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     I: Instruments,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, R, F>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, G, R, F>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -367,11 +371,12 @@ macro_rules! absent {
     };
 }
 
-impl<S, I, L, R, F> Fillers for WalkProviderService<WalkPorts<S, I, L, R, F>>
+impl<S, I, L, G, R, F> Fillers for WalkProviderService<WalkPorts<S, I, L, G, R, F>>
 where
     I: Instruments,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
+    G: SyntaxServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
     F: FileViewServicePort<Instruments = I>,
 {
@@ -506,10 +511,6 @@ where
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary {
-            kinds: kind_names(&self.ports.instruments),
-            fields: FieldNames(fields().map(field_name).collect()),
-            fixed: FixedNames(Vec::<NameText<'static>>::new()),
-        }
+        self.ports.grammar.vocabulary()
     }
 }

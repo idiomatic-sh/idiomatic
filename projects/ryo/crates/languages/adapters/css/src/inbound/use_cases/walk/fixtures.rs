@@ -140,7 +140,7 @@ fn fixture_nodes(tree: &ryo_language::FileColumns) -> Vec<u32> {
         let index = usize::try_from(u32::from(position)).unwrap_or(usize::MAX);
         let slot = preorder
             .get_mut(index)
-            .unwrap_or_else(|| panic!("unknown position {index}"));
+            .expect("known position in the fixture tree");
         assert_eq!(*slot, u32::MAX, "node visited twice");
         *slot = next;
         next += 1;

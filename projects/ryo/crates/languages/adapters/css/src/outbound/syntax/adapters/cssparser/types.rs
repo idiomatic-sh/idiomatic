@@ -1,16 +1,8 @@
 //! The types of the `cssparser` adapter: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use crate::domain::file_view::types::{OpenFrame, ParserScratch, TextBuffer, TextRange};
+use crate::domain::file_view::types::{OpenFrame, TextBuffer, TextRange};
 use crate::domain::nodes::types::Node;
 use ryo_language::ReportText;
-
-/// The destination and reusable buffers borrowed for one stylesheet.
-pub(super) struct FileOutput<'a, Tree> {
-    /// Destination for this file's syntax.
-    pub(super) builder: &'a mut Tree,
-    /// Parser workspace reused across files.
-    pub(super) scratch: &'a mut ParserScratch,
-}
 
 /// What the block of an at-rule holds: rules and declarations, as a style rule's does (`@media`, `@font-face`), or component
 /// values, for an at-rule the language does not know.

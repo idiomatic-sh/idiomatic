@@ -34,6 +34,7 @@ pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkProviderServiceP
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         crate::domain::language::factory::new(QuietKit),
+        grammar(QuietKit),
     )
 }
 
@@ -56,15 +57,42 @@ pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProvide
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
         SelectedFile,
+        grammar(QuietKit),
     )
 }
 
 /// The same parser used by the production worker.
 pub(crate) fn syntax() -> impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch> {
-    let view = crate::factory::build_view(
+    let view = view(
         QuietKit,
         ryo_language::testing::dictionaries::factory::new(QuietKit),
     );
     let targets = crate::factory::build_targets(QuietKit, view.clone());
     crate::factory::build_syntax(QuietKit, view, targets)
+}
+
+/// Bind the vocabulary and tree reader used by CSS fixtures.
+pub(crate) fn grammar<I>(
+    kit: I,
+) -> impl ryo_language::walk::interface::SyntaxServicePort + Clone + Send + Sync + 'static
+where
+    I: ryo_language::Instruments,
+{
+    let trees = ryo_language::testing::trees::factory::new(kit.clone());
+    crate::domain::syntax::factory::new(
+        kit,
+        ryo_language::CellsService,
+        ryo_language::FileTrees::lookup(&trees).clone(),
+    )
+}
+
+/// Bind the production file view to the fixture grammar.
+pub(crate) fn view<I>(
+    kit: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+) -> impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I> + Clone
+where
+    I: ryo_language::Instruments,
+{
+    crate::factory::build_view(kit.clone(), dictionaries, grammar(kit))
 }

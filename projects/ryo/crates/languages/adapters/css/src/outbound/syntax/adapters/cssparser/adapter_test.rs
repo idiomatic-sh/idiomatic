@@ -422,7 +422,7 @@ fn check_source_reader() {
     let parser = PrefixLog::default();
     let reader = PrefixLog::default();
     let source = ".café { color: red; }";
-    let view = crate::factory::build_view(
+    let view = crate::fixtures::contracts::view(
         parser.clone(),
         ryo_language::testing::dictionaries::factory::new(parser.clone()),
     );

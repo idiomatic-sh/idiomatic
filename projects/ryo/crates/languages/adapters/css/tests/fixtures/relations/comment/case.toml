@@ -15,7 +15,7 @@ sha256 = "d41de6a2f45c260abed8e46a31a3029f31767a39cef6c8a964846fe6c1556d22"
 [components]
 "walk.comment" = "src/inbound/use_cases/walk/readers/fills/service.rs"
 "syntax.read" = "src/outbound/syntax/adapters/cssparser/adapter.rs"
-"css.sheet" = "src/outbound/syntax/adapters/cssparser/writer/service.rs"
+"css.sheet" = "src/outbound/syntax/adapters/cssparser/adapter.rs"
 "walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
 "walk.finished" = "src/inbound/use_cases/walk/use_case.rs"
 "view.open" = "src/domain/file_view/service.rs"
@@ -39,7 +39,7 @@ counts = {}
 [entry_clocks]
 "walk.comment" = "ryo_css::inbound::use_cases::walk::readers::fills::service::comment"
 "syntax.read" = "ryo_css::outbound::syntax::adapters::cssparser::adapter::SyntaxCssparserAdapter.read"
-"css.sheet" = "ryo_css::outbound::syntax::adapters::cssparser::writer::service::SheetWriter.sheet_into"
+"css.sheet" = "ryo_css::outbound::syntax::adapters::cssparser::adapter::SheetWriter.sheet_into"
 "walk.syntax" = "css.walk.syntax"
 "walk.finished" = "css.walk.finished"
 "view.open" = "ryo_css::domain::file_view::service::FileViewService.open"
@@ -85,7 +85,7 @@ counts = {}
 
 [[points]]
 operation = "css.sheet"
-point = "ryo_css::outbound::syntax::adapters::cssparser::writer::service::SheetWriter.sheet_into"
+point = "ryo_css::outbound::syntax::adapters::cssparser::adapter::SheetWriter.sheet_into"
 calls = 1
 counts = {}
 
