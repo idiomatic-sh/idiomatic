@@ -199,9 +199,19 @@ pub(crate) fn bind(
     tables::factory::new(
         move |share: ryo_table::tables::types::WorkerShare| {
             let guard = pool.share(share);
-            let worker_pool = pool.for_share(&guard);
             let room = Rc::new(worker_room::types::WorkerRoom::default());
             let rooms = Rc::new(worker_room::factory::new(Rc::clone(&room), kit.clone()));
+            let storage = store::interface::ColumnStorage {
+                encoder: packed_words::factory::new(kit.clone()),
+                receiver: packed_table::factory::new(
+                    Rc::clone(&rooms),
+                    worker_reader.clone(),
+                    kit.clone(),
+                ),
+                translator: table.clone(),
+                share: guard,
+            };
+            let worker_pool = pool.for_share(&storage.share);
             let indexes = Rc::new(kept_indexes::factory::new(
                 RefCell::new(lookup.clone()),
                 kit.clone(),
@@ -212,15 +222,13 @@ pub(crate) fn bind(
             let context = Rc::new(worker_table::factory::new(
                 worker_pool,
                 kit.clone(),
-                Rc::clone(&rooms),
+                rooms,
                 indexes,
                 columns,
                 populations,
             ));
             let writers = worker_writer::factory::new(Rc::clone(&context), kit.clone());
             let distinct = distinct::factory::new(Rc::clone(&context), keys.clone(), kit.clone());
-            let encoder = packed_words::factory::new(kit.clone());
-            let receiver = packed_table::factory::new(rooms, worker_reader.clone(), kit.clone());
             let answer_kit = kit.clone();
             let answers = answer_rows::factory::new(
                 move |shape, capacity| {
@@ -248,12 +256,7 @@ pub(crate) fn bind(
                     writers,
                     answers,
                 },
-                store::interface::Transport {
-                    encoder,
-                    receiver,
-                    translator: table.clone(),
-                },
-                guard,
+                storage,
             )
         },
         inspect,

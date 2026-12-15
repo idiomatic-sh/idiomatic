@@ -371,7 +371,7 @@ fn worker_publishes_and_receives_the_same_ordered_rows() {
             Off,
         ),
     };
-    let transport = super::interface::Transport {
+    let storage = super::interface::ColumnStorage {
         encoder: concepts::packed_words::factory::new(Off),
         receiver: concepts::packed_table::factory::new(
             rooms,
@@ -379,9 +379,10 @@ fn worker_publishes_and_receives_the_same_ordered_rows() {
             Off,
         ),
         translator: types_test::table(),
+        share,
     };
     check(
-        &mut super::factory::new(context, Clone::clone(&probe), operations, transport, share),
+        &mut super::factory::new(context, Clone::clone(&probe), operations, storage),
         &probe,
     );
 }
