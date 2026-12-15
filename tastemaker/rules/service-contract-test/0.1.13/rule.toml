@@ -882,12 +882,12 @@ let written-effects = select c.id as id,t.file as file from commands as c join t
 let projections = union(left=views,right=written-effects);
 let stable-owned = antijoin(left=solo-checks,right=reassigned,left-on=["checker"],right-on=["owner"]);
 let measured-changes = select f.path as path,f.file as file,f.checker as checker,e.operation as action,e.site as site from stable-owned as f join checked-effects as e on f.checker=e.checker;
-let owned-transitions = select m.path as path,m.file as file,m.checker as checker,m.action as action,r.reader as reader from measured-changes as m join independent-results as r on m.checker=r.checker and m.site=r.site;
-let actual-transitions = select t.checker as checker,t.path as path,t.file as file,t.action as action,t.reader as reader,g.port as port from owned-transitions as t join generic as g on t.checker=g.id;
-let measured-mutations = select t.checker as checker,c.id as command,c.path as path,c.service as service,t.reader as reader,t.file as file from actual-transitions as t join commands as c on t.path=c.path and t.action=c.operation and t.port=c.port;
-let measured-access = select m.command as command,m.file as file,m.path as path,m.service as service,m.reader as reader,g.port as port from measured-mutations as m join generic as g on m.checker=g.id;
-let measured-readers = select m.command as command,m.file as file,o.id as reader from measured-access as m join operations as o on m.path=o.path and m.service=o.service and m.reader=o.operation and m.port=o.port;
-let paired-changes = select m.command as command,m.file as file,m.reader as reader from measured-readers as m join read-ops as o on m.reader=o.id;
+let owned-transitions = select m.site as site,m.path as path,m.file as file,m.checker as checker,m.action as action,r.reader as reader from measured-changes as m join independent-results as r on m.checker=r.checker and m.site=r.site;
+let actual-transitions = select t.site as site,t.checker as checker,t.path as path,t.file as file,t.action as action,t.reader as reader,g.port as port from owned-transitions as t join generic as g on t.checker=g.id;
+let measured-mutations = select t.site as site,t.checker as checker,c.id as command,c.path as path,c.service as service,t.reader as reader,t.file as file from actual-transitions as t join commands as c on t.path=c.path and t.action=c.operation and t.port=c.port;
+let measured-access = select m.site as site,m.checker as checker,m.command as command,m.file as file,m.path as path,m.service as service,m.reader as reader,g.port as port from measured-mutations as m join generic as g on m.checker=g.id;
+let measured-readers = select m.site as site,m.checker as checker,m.command as command,m.file as file,o.id as reader from measured-access as m join operations as o on m.path=o.path and m.service=o.service and m.reader=o.operation and m.port=o.port;
+let paired-changes = select m.site as site,m.checker as checker,m.command as command,m.file as file,m.reader as reader from measured-readers as m join read-ops as o on m.reader=o.id;
 let confirmed-command = select command as id,file from paired-changes;
 let confirmed-state = select reader as id,file from paired-changes;
 let owned-transitions-proof = union(left=confirmed-command,right=confirmed-state);
@@ -1220,7 +1220,7 @@ let issued-roles = select i.path as path,i.file as file,i.id as checker,i.produc
 let bounded-writers = select r.path as path,r.file as file,r.checker as checker,r.producer as producer,r.operation as operation,r.definition as definition,r.writer as writer,r.bound as bound,r.target as target from issued-roles as r join assoc-targets as a on r.path=a.path and r.target=a.target and r.port=a.port and r.member=a.member;
 let issued-ports = select b.path as path,b.file as file,b.checker as checker,b.producer as producer,b.operation as operation,b.definition as definition,b.writer as writer,b.bound as bound,b.target as target from bounded-writers as b join imports as i on b.file=i.file and b.target=i.target;
 let issued-operations = select i.path as path,i.file as file,i.producer as producer,i.definition as definition,o.id as id,o.operation as method,i.target as target from issued-ports as i join operations as o on i.path=o.path and i.writer=o.service and i.bound=o.port;
-let writer-signatures = select o.path as path,o.id as id,e.id as child,e.kind as kind from operations as o join edges as e on o.id=e.parent;
+let writer-signatures = select o.path as path,o.id as id,e.id as child,e.kind as kind from issued-operations as o join edges as e on o.id=e.parent;
 let issued-params = select w.path as path,w.id as id,s.id as param from writer-signatures as w join edges as s on w.child=s.parent where w.kind="param-list" and s.kind="self-param";
 let writer-receiver-tokens = select p.path as path,p.id as id,p.param as param,e.child as child from issued-params as p join "syntax-child" as e on p.param=e.parent;
 let issued-references = select w.path as path,w.id as id,w.param as param from writer-receiver-tokens as w join tree as t on w.child=t.id where t.text="&";
@@ -1358,8 +1358,8 @@ let nested-actions = select id from nodes where glob_any(kind,"{call-expr,method
 let complex-actions = axis(from=transitions-with-input,relation="syntax-child",direction=descendant,domain=nested-actions);
 let direct-statements = antijoin(left=only-statement,right=complex-actions,left-on=["expr"],right-on=["id"]);
 let direct-actions = select c.checker as checker,c.site as site,c.later as later from direct-statements as c join one-receiver as r on c.checker=r.checker;
-let proven-commands = select m.checker as checker,m.path as path,m.service as service,m.file as file from measured-mutations as m join paired-changes as p on m.command=p.command and m.file=p.file;
-let completed-commands = select c.checker as checker,c.path as path,c.service as service,c.file as file,a.later as later from proven-commands as c join direct-actions as a on c.checker=a.checker;
+let proven-commands = select m.checker as checker,m.site as site,m.path as path,m.service as service,m.file as file from measured-mutations as m join paired-changes as p on m.checker=p.checker and m.site=p.site and m.command=p.command and m.file=p.file;
+let completed-commands = select c.checker as checker,c.path as path,c.service as service,c.file as file,a.later as later from proven-commands as c join direct-actions as a on c.checker=a.checker and c.site=a.site;
 let terminal-results = select s.checker as checker,s.site as site,s.reader as method,l.pos as pos from independent-results as s join site-lines as l on s.site=l.site;
 let no-arg-terminal = antijoin(left=terminal-results,right=arguments-of-read,left-on=["site"],right-on=["site"]);
 let publications = select m.checker as checker,m.path as path,m.service as service,m.file as file,r.method as method from completed-commands as m join no-arg-terminal as r on m.checker=r.checker where m.later<r.pos;
@@ -1367,7 +1367,12 @@ let bound-publications = select m.path as path,m.service as service,m.file as fi
 let published-methods = select o.id as id,p.file as file from bound-publications as p join operations as o on p.path=o.path and p.service=o.service and p.port=o.port and p.method=o.operation;
 let value-publications = select p.id as id,p.file as file from published-methods as p join valued as v on p.id=v.id;
 let infallible-publications = antijoin(left=value-publications,right=fallible,left-on=["id"],right-on=["id"]);
-let owned-terminal-methods = select p.id as id,p.file as file from infallible-publications as p join consuming-operations as c on p.id=c.id;
+let publication-params = select p.id as id,p.file as file,e.id as list from infallible-publications as p join edges as e on p.id=e.parent where e.kind="param-list";
+let publication-self = select p.id as id,p.file as file,e.id as param from publication-params as p join edges as e on p.list=e.parent where e.kind="self-param";
+let receiver-children = select p.param as param,e.child as child from publication-self as p join "syntax-child" as e on p.param=e.parent;
+let nonconsuming = select c.param as param from receiver-children as c join tree as t on c.child=t.id where t.text="&" or t.kind="colon";
+let publication-receivers = antijoin(left=publication-self,right=nonconsuming,left-on=["param"],right-on=["param"]);
+let owned-terminal-methods = select id,file from publication-receivers;
 let owned-proof = union(left=individual-proof,right=owned-terminal-methods);
 let single-proof = union(left=owned-proof,right=issued-proof);
 let proven = union(left=single-proof,right=paired-proof);
@@ -7621,3 +7626,29 @@ fn check(mut writer: impl super::interface::ReadServicePort + WriteServicePort) 
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "owned-terminal-assembled"
+scenario = "An independent expected result may be assembled after the transition."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for Writer {
+    fn pending(&self) -> u8 { self.value }
+}
+impl WriteServicePort for Writer {
+    fn submit(&mut self, value: u8) { self.value = value; }
+    fn finish(self) -> (u8, u8) { (kind(), self.value) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn publishes() { check(super::factory::new(kit)); }
+fn check(mut writer: impl super::interface::ReadServicePort + WriteServicePort) {
+    let expected = 7;
+    assert_eq!(writer.pending(), 0);
+    assert_ne!(writer.pending(), expected);
+    writer.submit(7);
+    assert_eq!(writer.pending(), expected);
+    let published = (expected_kind(), expected);
+    assert_eq!(writer.finish(), published);
+}
+'''
+then.findings = []
