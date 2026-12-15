@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 0 | 14 |
-| [Asset bugs](#asset-bugs) | 92 | 11 |
+| [Asset bugs](#asset-bugs) | 92 | 12 |
 | [Asset updates](#asset-updates) | 2 | 7 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -39,6 +39,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [ ] **A domain crate can scaffold a root case test that its file roles reject.** · TM 0.1.8 generated src/cases_test.rs from the cases-test role in two domain crates. The general domain role-filenames rule rejected that exact path in both. Reconcile the two spec declarations and test both the allowed role and a stray sibling. The real shared lowering graph uses tests/support/lower/fixtures.rs.
 - [x] **Allocation harness files were absent from the closed runner spec.** · The repository root rejected the new files on #1075. Replay-runner 0.2.4 requires the runner and subprocess test. TM validation rejects placeholders in both roles and the root check passed locally.
 - [x] **Allocation targets with custom harnesses** · A workload inside a Cargo test binary with the default harness disabled could disappear from discovery. The Ryo suite rule now checks selected cases and measured workloads in domains and workflows, including direct support imports. 48 native scenarios passed. Arbitrary chains of Rust module imports are outside this check.
 - [ ] **Restored graphs and compiled expressions need checked projections** · The operator snapshot checker reduced five unresolved methods to three using direct equality for passive snapshots and glob data. For `restore_prepared`, `restore_nodes` and `compile_regex`, a single named field cannot express the observable result. Require the actual restored data or compiled expression to drive independent positive and negative assertions. A length check or successful construction alone must still fail.
