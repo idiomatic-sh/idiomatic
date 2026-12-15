@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Single-function composition for CLI commands and SDK entries.** The caller chooses implementations. The only function in an operation’s `composition.rs` is `build`. It forwards the same inputs, once each and in order, to the adjacent `factory::new`. Substitution tests call that production function. Generated both pairs of files with TM and compiled and ran both documentation examples with warnings denied. The product migration is still open. In particular, `query/run/composition.rs` in the CLI contains 14 functions including nine builders.
+
+The full TM scan on `601141c31` before these stricter rules found 8,892 issues and 30 suppressions across 19 crates. It confirmed the duplicate service names are gone. The complete Asymptote workspace tests, component replays and replay audit on #1083 passed locally. Remote PR checks are tracked separately.
+
 **Language allocation isolation.** The full run's 3,806 vs 3,662 byte failure reproduced with an extra 144 bytes on 7 of 92 controlled thread timing variations. The dedicated allocation runner at `96dce702f` passed 92 of 92 under the same perturbations. Both exact Nextest IDs still run. Temporarily retaining eight bytes failed the same comparison by eight (3,670 vs 3,662). The greedy reader control, pooled fill assertions and limits are intact. Focused language TM remained at 788 findings and ten suppressions. Taplo, Asymptote format, strict Clippy and documentation passed. Opus reviewed both observations. The workspace rerun including component replays and the replay audit is pending. #1082 passed three remote checks with Ryo still running.
 
 **Program selection and binding.** Published the typed program services and edge wiring on `refactor/ryo-program-selection` above #1081. The full local TM scan at `2395ea531` went from 8,967 findings to 8,897 with 30 suppressions. This includes the RyoQL change. Of 79 removals and nine additions, four additions report workspace name collisions. We renamed the roles to BindingMerge and ProgramSnapshot and are rerunning TM. Four require proof of the selected services and restored program result. One reports the length of the CLI command composition.
@@ -343,7 +347,7 @@ TM 0.1.7 validated 395 packages after two specialized specs were replaced by the
 
 Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffold generation preserved 280 files including edits to 20 factories. A filled shared expectation compiled with warnings denied and an edited span failed. The following table covers the combined local workspace scan with these changes. Asymptote 0.2.4 passed EditorConfig, merge-conflict, typos and Taplo. [#1015](https://github.com/idiomatic-sh/idiomatic/pull/1015) documents the focused check and coordinated full scan. The two cold definition checks took 2.97 seconds together. A cached repeat took 0.06 seconds. The last published tool releases are tracked separately from asset verification.
 
-**TM 0.1.8 migration inventory at local snapshot `2395ea531`.** Each row is the net result for that crate.
+**TM 0.1.8 migration inventory at local snapshot `601141c31`.** Each row is the net result for that crate.
 
 | Area | Crate path under `crates/` | Active | Suppressed |
 |---|---|---:|---:|
@@ -353,10 +357,10 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Adapters | `kernel/table/adapters/column_pool` | 0 | 0 |
 | Edges | `edges/sdk` | 511 | 3 |
 | Edges | `edges/cli` | 283 | 2 |
-| Kernel | `kernel/operators` | 2,032 | 5 |
-| Kernel | `kernel/plan` | 541 | 0 |
+| Kernel | `kernel/operators` | 2,031 | 5 |
+| Kernel | `kernel/plan` | 540 | 0 |
 | Kernel | `kernel/ryoql` | 274 | 0 |
-| Kernel | `kernel/programs` | 55 | 0 |
+| Kernel | `kernel/programs` | 52 | 0 |
 | Kernel | `kernel/relations` | 116 | 0 |
 | Kernel | `kernel/table/interface` | 0 | 0 |
 | Kernel | `kernel/tree` | 0 | 0 |
@@ -372,7 +376,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/json` | 6 | 0 |
 | Workflows | `workflows/query` | 583 | 1 |
 | Workflows | `workflows/validate` | 0 | 0 |
-| **Total** | **19 crates with remaining work** | **8,897** | **30** |
+| **Total** | **19 crates with remaining work** | **8,892** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
