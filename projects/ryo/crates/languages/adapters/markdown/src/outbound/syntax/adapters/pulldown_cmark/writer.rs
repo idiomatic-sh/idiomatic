@@ -1,4 +1,4 @@
-//! Lossless `FileTreeWriter` driver for `pulldown_cmark`: emits nodes, tokens, and gap tokens
+//! Lossless tree event driver for `pulldown_cmark`: emits nodes, tokens, and gap tokens
 //! (whitespace, markup, and link-reference definitions) with parent-child field roles while
 //! reusing per-worker buffers across files.
 
@@ -13,7 +13,7 @@ use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSlice, FieldCode, NameText, Offset};
 
-/// Writes a lossless Markdown syntax tree into `FileTreeWriter` using reused scratch buffers.
+/// Writes a lossless Markdown syntax tree into the tree writer using reused scratch buffers.
 pub(super) struct NumberedWriter<'b, 'd, 's, Tree, V> {
     /// Selected operations for recording decoded tokens.
     view: &'d V,

@@ -530,7 +530,7 @@ impl<
         }
     }
 
-    /// Reads TypeScript text into reused `scratch`, drops parser memory before writing `FileTreeWriter`,
+    /// Reads TypeScript text into reused `scratch`, drops parser memory before emitting tree events,
     /// and shrinks oversized scratch allocations back to soft caps before returning.
     fn project(
         &self,

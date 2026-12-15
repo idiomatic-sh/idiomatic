@@ -1,5 +1,5 @@
 //! The file tree writer adapter for `jsonc_parser`: writes the library's tokens and constructs
-//! directly into `FileTreeWriter`, each node and token with its role under the construct open,
+//! directly into the tree writer, each node and token with its role under the construct open,
 //! reusing the caller's open-construct stack across files.
 
 use super::constants::UNREAD_TEXT;

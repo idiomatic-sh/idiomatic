@@ -593,10 +593,8 @@ fn paired_allocation_comparison(
             parser_blocks > 0,
             "parser reference must allocate non-zero blocks on {name}"
         );
-        // Walk parses with Oxc into reused `OxcWalkScratch` and `FileColumns` buffers; per-run
-        // overhead beyond the single-slab Oxc parser is solely `FileTreeWriter`'s staging vectors
-        // (~12 blocks/run on `types.ts`) with zero retained bytes/blocks and zero adapter heap
-        // allocations after warmup.
+        // Oxc scratch and tree staging buffers survive each visit. Bound the
+        // remaining allocation overhead and reject any retained bytes or blocks.
         let max_allowed = parser_blocks
             .saturating_add(u64::try_from(WINDOW_RUNS).unwrap_or(20).saturating_mul(14));
         assert!(

@@ -1,4 +1,4 @@
-//! What every `syntax` adapter must pass, restated over `FileColumns` and `FileTreeWriter`.
+//! What every `syntax` adapter must pass, restated over `FileColumns` and the `TreeRead` writer.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
