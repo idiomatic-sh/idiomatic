@@ -1,6 +1,7 @@
 import sys
 from collections import Counter
 from dataclasses import replace
+from hashlib import sha256
 
 import pytest
 
@@ -745,3 +746,181 @@ def test_workflow_answers_alone_cannot_establish_a_component_move(tmp_path):
         path.write_text(path.read_text().partition("[components]")[0])
     with pytest.raises(ValueError, match="removed expected outputs"):
         timings.verify_output_coverage(tmp_path / "base", tmp_path / "head")
+
+
+@pytest.fixture
+def extended_capture(tmp_path):
+    roots = [tmp_path / arm / "projects/ryo" for arm in ("base", "head")]
+    paths = []
+    for root in roots:
+        path = write_component(root, "library", "corpus")
+        content = "format = 1\n" + path.read_text()
+        for file, data in [("input.bin", "payload"), ("answer.txt", "answer")]:
+            (path.parent / file).write_text(data)
+            content = content.replace(
+                f'sha256 = "{data}"', f'sha256 = "{sha256(data.encode()).hexdigest()}"'
+            )
+        path.write_text(content)
+        paths.append(path)
+    current = paths[1]
+    (current.parent / "width.txt").write_bytes(b"42")
+    current.write_text(
+        current.read_text()
+        + f'''
+[[files]]
+path = "width.txt"
+roles = ["expected"]
+sha256 = "{sha256(b"42").hexdigest()}"
+'''
+    )
+    return paths
+
+
+def answer_pairs(paths, *, same_package=True):
+    directories = tuple(path.parents[3] for path in paths)
+    cases = [captures(directory)["probe"] for directory in directories]
+    return timings.common_captures(
+        *cases, same_package=same_package, directories=directories
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('roles = ["expected"]', 'roles = ["input", "expected"]'),
+        ('"src/index/service.rs"', '"src/other/service.rs"'),
+        ('point = "index.run"', 'point = "other"'),
+        ("counts = {}", "counts = { extra = 2 }"),
+        ("counts = {}", 'counts = {}\n[entry_clocks]\nprobe = "index.run"'),
+        ('["value"]', '["other"]'),
+        ("calls = 1", "calls = 2"),
+        ("probe = 1", "probe = 2"),
+        ("format = 1", "format = 2"),
+        ("format = 1", "format = true"),
+        ('"width.txt"', '"alias/../width.txt"'),
+        ('"width.txt"', '"./width.txt"'),
+        ('"width.txt"', '"width.txt.capture"\nliteral_path = "width.txt"'),
+        ('roles = ["input"]', 'roles = ["input", "expected"]'),
+    ],
+)
+def test_additional_evidence_does_not_mask_other_changes(extended_capture, old, new):
+    base, head = extended_capture
+    if old == "probe = 1":
+        for path in (base, head):
+            path.write_text(path.read_text().replace("calls = 1", "calls = 2"))
+    prefix, found, suffix = head.read_text().rpartition(old)
+    assert found
+    head.write_text(prefix + new + suffix)
+    assert not answer_pairs(extended_capture)
+
+
+@pytest.mark.parametrize(
+    ("arm", "file"),
+    [(0, "answer.txt"), (1, "answer.txt"), (1, "input.bin"), (1, "width.txt")],
+)
+def test_expected_additions_check_actual_bytes_in_both_arms(
+    extended_capture, arm, file
+):
+    (extended_capture[arm].parent / file).write_bytes(b"stale digest")
+    assert not answer_pairs(extended_capture)
+
+
+@pytest.mark.parametrize("alias", ["symlink", "hardlink", "literal", "duplicate"])
+def test_extra_artifact_must_have_its_own_name_and_storage(extended_capture, alias):
+    _, head = extended_capture
+    extra = head.parent / "width.txt"
+    if alias in {"symlink", "hardlink"}:
+        answer = head.parent / "answer.txt"
+        extra.unlink()
+        if alias == "symlink":
+            extra.symlink_to(answer)
+        else:
+            extra.hardlink_to(answer)
+        head.write_text(
+            head.read_text().replace(
+                sha256(b"42").hexdigest(), sha256(answer.read_bytes()).hexdigest()
+            )
+        )
+        assert not answer_pairs(extended_capture)
+    elif alias == "literal":
+        for path in extended_capture:
+            (path.parent / "answer.txt").rename(path.parent / "answer.txt.capture")
+            path.write_text(
+                path.read_text().replace(
+                    'path = "answer.txt"',
+                    'path = "answer.txt.capture"\nliteral_path = "answer.txt"',
+                )
+            )
+        head.write_text(head.read_text().replace('"width.txt"', '"answer.txt"'))
+        with pytest.raises(ValueError, match="ambiguous workload artifact"):
+            answer_pairs(extended_capture)
+    else:
+        head.write_text(head.read_text().replace('"width.txt"', '"answer.txt"'))
+        with pytest.raises(ValueError, match="ambiguous workload artifact"):
+            answer_pairs(extended_capture)
+
+
+def test_added_evidence_never_matches_a_move(extended_capture):
+    assert not answer_pairs(extended_capture, same_package=False)
+    _, head = extended_capture
+    moved = head.parent.with_name("renamed")
+    head.parent.rename(moved)
+    assert not answer_pairs([extended_capture[0], moved / "case.toml"])
+
+
+@pytest.mark.parametrize("slow", [False, True])
+def test_extended_answers_price_both_original_receipts(
+    tmp_path, extended_capture, monkeypatch, slow, capsys
+):
+    base, head = tmp_path / "base", tmp_path / "head"
+    references = {
+        path.parents[3]: sha256(path.read_bytes()).hexdigest()
+        for path in extended_capture
+    }
+    monkeypatch.setattr(
+        timings,
+        "packages",
+        lambda root, _: [({"name": "library"}, root / "crates/library")],
+    )
+    monkeypatch.setattr(
+        timings, "reference_verifier", lambda _: (verify_report, dispatched_key)
+    )
+    monkeypatch.setattr(
+        timings, "build_binary", lambda root, *_: root / "crates/library"
+    )
+    calls = Counter()
+
+    def receipt(command, cwd, **kwargs):
+        assert command[0] == cwd
+        calls[cwd] += 1
+        rows = sample(references[cwd], "corpus")
+        for stage, value in [("present", "true"), ("calls", "1")]:
+            rows.insert(
+                4,
+                f"CHECK\tPASS\tprobe\tpoint.index.run.{stage}\tcorpus=corpus sample=1 expected={value} observed={value}",
+            )
+        rows.append("POINT\tindex.run\tcalls=1\twall_ns=5\tthread_cpu_ns=4")
+        price = 20_000 if slow and cwd.is_relative_to(head) else 10_000
+        return finished(rows).replace("wall_ns=5", f"wall_ns={price}")
+
+    monkeypatch.setattr("subprocess.check_output", receipt)
+    assert timings.run(base, head, tmp_path, "library", "probe") == int(slow)
+    assert calls == {
+        directory: 1 + timings.PAIRS * (2 if slow else 1) for directory in references
+    }
+    if slow:
+        errors = capsys.readouterr().err
+        assert "REGRESSION library/probe corpus/case.toml operation wall_ns" in errors
+        assert "point.index.run wall_ns" in errors
+
+
+def test_added_answer_cannot_replace_an_old_pinned_answer(extended_capture):
+    _, head = extended_capture
+    answer = head.parent / "answer.txt"
+    answer.write_bytes(b"changed")
+    head.write_text(
+        head.read_text().replace(
+            sha256(b"answer").hexdigest(), sha256(answer.read_bytes()).hexdigest()
+        )
+    )
+    assert not answer_pairs(extended_capture)
