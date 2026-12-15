@@ -9,12 +9,11 @@ use ops::prepare::service as preparing;
 use ops::prepare::service::PrepareService;
 use ryo_operators as ops;
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::run::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
     AntijoinArguments, CaptureArguments, CaptureSeparator, Comparator, CountMark, CountedRows,
-    ExpressionColumn, FileBuffers, FunctionItems, GroupCountArguments, GroupOrderArguments,
-    LogicalNode, NativeExtent, NodeTable, OperatorCall, PlanExpression, PlanInput, PlanInputList,
-    PlanNodeId, PlanNumber, ProbeMark, ProjectArguments, Resources, RowComparison, RowCondition,
+    ExpressionColumn, FunctionItems, GroupCountArguments, GroupOrderArguments, LogicalNode,
+    NativeExtent, NodeTable, OperatorCall, PlanExpression, PlanInput, PlanInputList, PlanNodeId,
+    PlanNumber, ProbeMark, ProjectArguments, Resources, RowComparison, RowCondition,
     SelectArguments, SelectedColumns, SourceAlias, StepScope, StopsService,
 };
 use ryo_relations::catalog::types::Relation;
@@ -289,7 +288,7 @@ fn build_declared_work<'plan>(
 ) -> Work<
     impl TreeReadServicePort + use<>,
     impl InternServicePort + use<>,
-    impl RunServicePort<Store> + RunServicePort<Store<true>> + use<>,
+    impl RunServicePort<Store> + use<>,
 > {
     let mut logical = preparing::logical_program();
     for (index, table_shape) in shapes.iter().enumerate() {
@@ -336,13 +335,13 @@ fn build_declared_work<'plan>(
     .expect("declared allocation graph prepares cleanly");
     let tree = builder::empty_tree();
     Work {
-        driver: ryo_operators::run::factory::new::<Store, Store<true>, _, _, _>(
+        worker: ryo_operators::run::factory::new(
             kernels,
             StopsService::new(FunctionItems::all(), builder::prefix(Off, &tree), Off),
+            Store::<false>::default(),
             Off,
         ),
         plan,
-        worker: FileBuffers::from(Store::<false>::default()),
         input: Inputs {
             tables,
             hosted: Vec::new(),
@@ -363,11 +362,7 @@ fn build_declared_work<'plan>(
 /// Measure one cold execution window (peak bytes, total bytes, total blocks) and verify warm zero-leak
 /// inside the same `dhat::Profiler` session so pooled buffer replacements track frees accurately.
 fn measure_declared_run(
-    work: &mut Work<
-        impl TreeReadServicePort,
-        impl InternServicePort,
-        impl RunServicePort<Store> + RunServicePort<Store<true>>,
-    >,
+    work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
     expected_rows: usize,
 ) -> ScaleMetrics {
     let _profiler = Profiler::builder().testing().build();

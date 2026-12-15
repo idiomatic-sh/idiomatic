@@ -1,12 +1,10 @@
 //! Verify logical graph binding resolves shapes, demands, and recipes.
 use super::interface::BindingServicePort as _;
-use crate::compare::service::CompareService;
-use crate::kernels::service::KernelsService;
 use crate::prepare::interface::Prepare as _;
 use crate::prepare::service as prepare;
 use crate::prepare::service::{PrepareService, shape};
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
-use crate::{FunctionItems, OperatorCall, OperatorCatalogService, OperatorItems, ProjectArguments};
+use crate::{OperatorCall, ProjectArguments};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -36,12 +34,7 @@ fn binds_logical_projection_graph() {
         },
     );
     prepare::emit(&mut logical, 0.into(), n, 0.into());
-    let kernels = KernelsService::new(
-        &OperatorCatalogService::new(OperatorItems::all(), Off),
-        CompareService::new(FunctionItems::all(), Off),
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
+    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let prepare = PrepareService::new(
         kernels,
         ryo_symbols::factory::new(Off),

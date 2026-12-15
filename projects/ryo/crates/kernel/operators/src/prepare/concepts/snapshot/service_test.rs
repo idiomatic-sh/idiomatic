@@ -11,12 +11,10 @@ use super::types::{
     RuleDemandSnapshot, ScalarSnapshot, ScanSelectivitySnapshot, SelectionSnapshot, ShapePoolId,
     StopDepsSnapshot, StopFlagsBits, SubgraphWeightValue, TraversalCostSnapshot,
 };
-use crate::compare::service::CompareService;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, LiteralText,
     PlanConstant, PlanExpression, RowComparison, SourceAlias,
 };
-use crate::kernels::service::KernelsService;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::{OperatorCall, OperatorName, SelectArguments};
 use crate::prepare::concepts::prefix_snapshot::types::{
@@ -40,7 +38,6 @@ use crate::prepare::types::{
 };
 use crate::steps::types::{PlanNodeId, RelationInput, StepNumber};
 use crate::worker::interface::WorkerServicePort as _;
-use crate::{FunctionItems, OperatorCatalogService, OperatorItems};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_relations::catalog::types::Relation;
@@ -142,12 +139,7 @@ fn sample_filter_call() -> OperatorCall {
 fn prepared_program_round_trips_pools_and_select_recipes() {
     let fixture_words = ryo_symbols::factory::new(Off);
     let prepare = PrepareService::new(
-        KernelsService::new(
-            &OperatorCatalogService::new(OperatorItems::all(), Off),
-            CompareService::new(FunctionItems::all(), Off),
-            ryo_symbols::factory::new(Off),
-            Off,
-        ),
+        crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         ryo_relations::factory::new(Off),
         Off,

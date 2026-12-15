@@ -5,7 +5,7 @@ use crate::projection::{ProjectionKit, SELECT};
 use crate::tables::{Store, TestTable};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
-use ops::{CompareServicePort as _, Function, OperatorCatalog as _, Prepare as _, Stops as _};
+use ops::{CompareServicePort as _, Function, OperatorCatalog as _, Prepare as _};
 use ryo_operators as ops;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort as _;
 use ryo_operators::operator_catalog::types::SelectedRecipe;
@@ -18,7 +18,7 @@ use ryo_operators::{
     OperatorName, PlanConstant, PlanExpression, PlanInput, PlanInputList, PrepareService,
     ProbeMark, RenderSyntaxArguments, RowComparison, RowCondition, RowsArguments,
     ScalarSelectionServicePort, SelectArguments, SelectSource, SelectedColumns, SourceAlias,
-    StepInputs, StepScope, StopsService,
+    StepInputs, StepScope,
 };
 use ryo_replay::{Capture, OperationId, RecordingKit};
 use ryo_symbols::intern::interface::InternServicePort;
@@ -370,7 +370,14 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
     let prepare = |substitute| {
         let catalog = OperatorCatalogService::new(ReplacementOperators(Some(substitute)), Off);
         let compare = CompareService::new(FunctionItems::all(), Off);
-        KernelsService::new(&catalog, compare, ryo_symbols::factory::new(Off), Off)
+        KernelsService::new(
+            &catalog,
+            compare,
+            ryo_symbols::factory::new(Off),
+            Off,
+            ops::kernels::concepts::select::factory::new(Off),
+            ops::kernels::concepts::select_uniqueness::factory::new(Off),
+        )
     };
     let valid = prepare(OperatorCall::Rows(
         RowsArguments {
@@ -445,7 +452,14 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     let mut work = crate::operations::workload(OperatorName::Rows, 1, Off).unwrap();
     let functions = FunctionItems::all();
     let compare = CompareService::new(functions.clone(), Off);
-    let kernels = KernelsService::new(&catalog, compare, ryo_symbols::factory::new(Off), Off);
+    let kernels = KernelsService::new(
+        &catalog,
+        compare,
+        ryo_symbols::factory::new(Off),
+        Off,
+        ops::kernels::concepts::select::factory::new(Off),
+        ops::kernels::concepts::select_uniqueness::factory::new(Off),
+    );
     let lookup = builder::empty_tree();
     let swapped = ops::factory::new(Off, lookup.lookup().clone()).replace::<Store, _, _>(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
@@ -579,11 +593,7 @@ fn scalar_work<Fns>(
     subject: PlanExpression,
     right: PlanExpression,
     items: Fns,
-) -> Work<
-    impl TreeReadServicePort,
-    impl InternServicePort,
-    impl RunServicePort<Store> + RunServicePort<Store<true>>,
->
+) -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>
 where
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 {
@@ -595,11 +605,7 @@ fn predicate_work<Fns>(
     subject: PlanExpression,
     right: PlanExpression,
     items: Fns,
-) -> Work<
-    impl TreeReadServicePort,
-    impl InternServicePort,
-    impl RunServicePort<Store> + RunServicePort<Store<true>>,
->
+) -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>
 where
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 {
@@ -662,15 +668,9 @@ fn selected_writer_and_predicate_drive_row_execution() {
 fn selected_writer_and_predicate_drive_stop_evaluation() {
     let mut control = scalar_work(literal("aZ"), lower("z"), FunctionItems::all());
     assert_eq!(
-        StopsService::new(
-            FunctionItems::all(),
-            builder::prefix(Off, &control.input.tree),
-            Off
-        )
-        .stopped(
+        control.worker.stopped(
             &control.plan,
             control.node,
-            &mut control.worker,
             &mut control.input,
             &mut control.context
         ),
@@ -678,16 +678,10 @@ fn selected_writer_and_predicate_drive_stop_evaluation() {
     );
     let items = replacement();
     let mut work = scalar_work(literal("aZ"), lower("z"), items.clone());
-    let stops = StopsService::new(items.clone(), builder::prefix(Off, &work.input.tree), Off);
     let before = items.selections.load(Ordering::Relaxed);
     assert_eq!(
-        stops.stopped(
-            &work.plan,
-            work.node,
-            &mut work.worker,
-            &mut work.input,
-            &mut work.context
-        ),
+        work.worker
+            .stopped(&work.plan, work.node, &mut work.input, &mut work.context),
         ops::StopAnswer::Proceed
     );
     assert!(items.selections.load(Ordering::Relaxed) > before);
@@ -746,6 +740,8 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
         compare,
         ryo_symbols::factory::new(Off),
         Off,
+        ops::kernels::concepts::select::factory::new(Off),
+        ops::kernels::concepts::select_uniqueness::factory::new(Off),
     );
     let shape = Shape::from(vec![ShapeColumn {
         name: "name".to_owned().into(),
@@ -792,13 +788,8 @@ fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
     let requests = Arc::clone(&items.1);
     let before = requests.load(Ordering::Relaxed);
     assert_eq!(
-        StopsService::new(items, builder::prefix(Off, &file.input.tree), Off).stopped(
-            &file.plan,
-            file.node,
-            &mut file.worker,
-            &mut file.input,
-            &mut file.context
-        ),
+        file.worker
+            .stopped(&file.plan, file.node, &mut file.input, &mut file.context),
         ops::StopAnswer::Proceed
     );
     assert!(

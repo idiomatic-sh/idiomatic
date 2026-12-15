@@ -6,12 +6,13 @@ use instrumentation::Off;
 use ryo_operators as ops;
 use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::prepare::service as plan;
-use ryo_operators::run::interface::WorkerFrameServicePort as _;
+use ryo_operators::run::interface::{RunServicePort as _, WorkerFrameServicePort as _};
 use ryo_operators::{
-    Comparator, CountMark, ExpressionColumn, FileBuffers, LogicalNode, NativeExtent, OperatorCall,
-    PlanConstant, PlanExpression, PlanInput, PlanInputList, PlanNodeId, PrefixPassInput,
-    Prepare as _, PrepareService, PreparedProgram, ProbeMark, RowComparison, RowCondition,
-    SelectArguments, SelectedColumns, SourceAlias, StepScope, TreeForm, TreeInput,
+    Comparator, CountMark, ExpressionColumn, FunctionItems, LogicalNode, NativeExtent,
+    OperatorCall, PlanConstant, PlanExpression, PlanInput, PlanInputList, PlanNodeId,
+    PrefixPassInput, Prepare as _, PrepareService, PreparedProgram, ProbeMark, RowComparison,
+    RowCondition, SelectArguments, SelectedColumns, SourceAlias, StepScope, StopsService, TreeForm,
+    TreeInput,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -141,7 +142,12 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
     writer.leave_node(1.into());
     let _root = writer.finished();
     let prefix = builder::prefix(Off, &tree);
-    let mut worker = FileBuffers::from(Store::<false>::default());
+    let mut worker = ops::run::factory::new(
+        builder::kernels(context.dictionaries.clone(), Off),
+        StopsService::new(FunctionItems::all(), prefix, Off),
+        Store::<false>::default(),
+        Off,
+    );
     let inputs = Inputs::<_, false> {
         tables: Vec::new(),
         hosted: Vec::new(),
@@ -156,7 +162,7 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
     };
     move || {
         worker.clear_file_memo();
-        prefix.run_prefix_pass(
+        worker.run_prefix_pass(
             &plan,
             &[node],
             &PrefixPassInput {
@@ -167,11 +173,10 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
                 text_kinds: &inputs.text_policy,
             },
             |_| NativeExtent::Own,
-            &mut worker,
         );
         (
-            prefix.compiled_matcher_count(&plan),
-            prefix.is_known_empty(&plan, node, &mut worker, &inputs, &mut context),
+            worker.prefix().compiled_matcher_count(&plan),
+            worker.is_known_empty(&plan, node, &inputs, &mut context),
         )
     }
 }

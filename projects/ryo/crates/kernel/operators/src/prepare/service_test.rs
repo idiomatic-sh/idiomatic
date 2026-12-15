@@ -2,12 +2,12 @@
 use crate::prepare::service;
 use crate::prepare::service::PrepareService;
 use crate::prepare::types::LogicalCapacity;
-use crate::run::interface::WorkerFrameServicePort as _;
+use crate::run::interface::{FrameAccess as _, RunServicePort as _, WorkerFrameServicePort as _};
 use crate::test_tables::{Store, TestTable};
 use crate::{
-    BoundObservationPlace, BoundSource, FileBuffers, FrontierPlace, Gate, LogicalNode, NodeTable,
+    BoundObservationPlace, BoundSource, FrontierPlace, FunctionItems, Gate, LogicalNode, NodeTable,
     OperatorCall, OperatorFault, PlanInput, PlanInputList, Prepare as _, PreparedProgram,
-    ProjectArguments, StepScope, SubjectScope, test_worker,
+    ProjectArguments, StepScope, StopsService, SubjectScope, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -114,15 +114,26 @@ fn graph_specific_shared_recipes() {
             }])
         );
         for _worker in 0_i32..6_i32 {
-            work.worker = FileBuffers::from(Store::<false>::default());
+            let mut worker = crate::run::factory::new(
+                test_worker::kernels(work.context.dictionaries.clone(), recorder.clone()),
+                StopsService::new(
+                    FunctionItems::all(),
+                    test_worker::prefix(recorder.clone(), &work.input.tree),
+                    recorder.clone(),
+                ),
+                Store::<false>::default(),
+                recorder.clone(),
+            );
             for _file in 0_i32..2_i32 {
-                let NodeTable::Materialized(result) = test_worker::execute(&mut work).unwrap()
-                else {
+                worker
+                    .run(&work.plan, work.node, &mut work.input, &mut work.context)
+                    .unwrap();
+                let NodeTable::Materialized(result) = worker.table(work.node) else {
                     panic!("missing projection")
                 };
                 assert_eq!(result.rows_as_words(), [vec![expected]]);
-                assert!(work.worker.scratch.steps.is_empty());
-                work.worker.ended();
+                assert!(worker.frame().scratch.steps.is_empty());
+                worker.ended();
             }
         }
         assert_eq!(recorder.snapshot().unwrap().threads[&std::thread::current().id()].points["operators.prepare.project"].calls,1);
