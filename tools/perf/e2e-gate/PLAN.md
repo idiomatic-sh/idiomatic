@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**[Integrated enforcement scan](https://github.com/idiomatic-sh/idiomatic/commit/33572f071707da476c669f2254b2a90b11508bfe).** TM 0.1.8 exited 1 after 6m21s with **9,391 active and 30 suppressed** across 20 crates. The full comparison removed 35 reports with zero additions. HTML accounted for 26, the programs test doubles for seven and the query loader for two. All six HTML reports missing from the reduced check were resolved in the full workspace.
+
+**Query load ownership.** Cache misses now use the adapter’s bound loader. The format constructs cache state independently, so it never receives a loader at call time. All 28 query load tests passed, including disabled and unavailable caches, hit and miss outcomes on the selected recorder, and nonstandard numbering. Opus reviewed the cache, instrumentation and trait bounds. Workspace Asymptote formatting, Clippy, documentation and main tests passed locally. [#1060](https://github.com/idiomatic-sh/idiomatic/pull/1060) passed remote CI. Published through [#1063](https://github.com/idiomatic-sh/idiomatic/pull/1063), with product checks pending. The replay fix for an unexpected worker dispatch receipt is separate from this scan.
+
 **HTML worker.** SWC traversal now uses the selected base resolver and the worker’s reader. URL scratch stays with the numbered writer. The lexical clock kept its identity while the replay source moved. The focused comparison dropped from 80 to 60 findings. Six other reports require full context. Package tests, formatting, strict Clippy, 257 audit checks and 234 sample checks passed locally. All 1,624 captures still pair. Opus review prompted explicit document base, template and long-to-short URL coverage. Published through [#1062](https://github.com/idiomatic-sh/idiomatic/pull/1062).
 
 **Loader test doubles.** The planner and fallback preparer are selected before executing the operation. The queue lock is released before delegation. A three-load test verifies two different faults, a successful load, worker inputs, dispatch counts and the absence of unintended judgment calls. Opus identified the change from a hard-coded judgment refusal to delegation. The programs code never calls judge on this path. The focused comparison went from 112 to 107 reports. Ten remaining factory references in shared test helpers need separate review. Formatting, strict Clippy, 73 unit tests, one contract, three doctests, 486 replay audit checks and 454 sample checks passed locally. Published through [#1061](https://github.com/idiomatic-sh/idiomatic/pull/1061).
@@ -254,7 +258,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Kernel | `kernel/operators` | 2,195 | 5 |
 | Kernel | `kernel/plan` | 590 | 0 |
 | Kernel | `kernel/ryoql` | 312 | 0 |
-| Kernel | `kernel/programs` | 112 | 0 |
+| Kernel | `kernel/programs` | 105 | 0 |
 | Kernel | `kernel/relations` | 163 | 0 |
 | Kernel | `kernel/table/interface` | 0 | 0 |
 | Kernel | `kernel/tree` | 0 | 0 |
@@ -264,13 +268,13 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/typescript` | 322 | 0 |
 | Providers | `languages/adapters/go` | 260 | 0 |
 | Providers | `languages/adapters/toml` | 89 | 0 |
-| Providers | `languages/adapters/html` | 86 | 0 |
+| Providers | `languages/adapters/html` | 60 | 0 |
 | Providers | `languages/adapters/css` | 27 | 0 |
 | Providers | `languages/adapters/markdown` | 61 | 0 |
 | Providers | `languages/adapters/json` | 6 | 0 |
-| Workflows | `workflows/query` | 587 | 1 |
+| Workflows | `workflows/query` | 585 | 1 |
 | Workflows | `workflows/validate` | 0 | 0 |
-| **Total** | **20 crates with remaining work** | **9,426** | **30** |
+| **Total** | **20 crates with remaining work** | **9,391** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
