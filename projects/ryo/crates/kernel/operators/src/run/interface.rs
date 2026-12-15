@@ -167,7 +167,9 @@ pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> 
 }
 
 /// Only the retained buffers and the worker that owns them share this implementation.
-pub(crate) trait FrameOwner<S: WorkerTablesServicePort>:
-    AsRef<FileBuffers<S>> + AsMut<FileBuffers<S>>
-{
+pub(crate) trait FrameOwner<S: WorkerTablesServicePort> {
+    /// Lend the existing frame to read-only operations.
+    fn frame_ref(&self) -> &FileBuffers<S>;
+    /// Lend the existing frame exclusively during an update.
+    fn frame_mut(&mut self) -> &mut FileBuffers<S>;
 }
