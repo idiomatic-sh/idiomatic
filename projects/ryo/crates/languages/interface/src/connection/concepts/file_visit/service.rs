@@ -13,10 +13,8 @@ use crate::connection::types::{NoteRequest, WordRequest};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_operators::TextCarriage;
 use ryo_table::table::types::{Count, NameText, Position};
-use ryo_tree::tree_read::{
-    interface::TreeReadServicePort as _,
-    types::{ElementForm, TokenText},
-};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::{ElementForm, TokenText};
 
 /// Bridge a provider's parsed model to a numbered file.
 pub(super) struct NumberedVisitService<'a, 'buffers, W, I, C, T> {
@@ -142,7 +140,7 @@ where
 
 /// Borrows the decoded or as-written spelling of a text-bearing leaf.
 fn token_spelling<'a>(
-    tree: &'a impl crate::TreeRead,
+    tree: &'a impl TreeReadServicePort,
     source: ByteSlice<'a>,
     at: Position,
     carriage: TextCarriage,

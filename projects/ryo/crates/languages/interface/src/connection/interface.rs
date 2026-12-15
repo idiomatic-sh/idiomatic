@@ -15,6 +15,7 @@ use ryo_relations::{
 };
 use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
 use ryo_table::{table::types::CellWord, table_fill::interface::TableFillServicePort as TableFill};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::KindBits;
 
 /// Helper operations called by language crates and macro expansions.
@@ -104,7 +105,7 @@ pub trait Fillers: Send + Sync + 'static {
     /// Instruments selected for the worker’s tree and dictionary layers.
     type Instruments: Instruments;
     /// File storage selected with the language worker.
-    type Tree: crate::TreeRead;
+    type Tree: TreeReadServicePort;
     /// Recorder bound to the worker that owns the relation readers.
     fn instruments(&self) -> &Self::Instruments;
 
@@ -149,7 +150,7 @@ pub trait Fillers: Send + Sync + 'static {
 /// Lent per-file view through which the engine fills relations, renders findings, and reads notes.
 pub trait FactSource {
     /// Instruments selected for the worker’s tree and dictionary layers.
-    type Tree: crate::TreeRead;
+    type Tree: TreeReadServicePort;
     /// Reports syntax and lexical completeness of the walked file.
     fn completeness(&self) -> FileCompleteness;
 

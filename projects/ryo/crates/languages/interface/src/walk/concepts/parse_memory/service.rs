@@ -38,9 +38,8 @@ use ryo_relations::{
     row_writer::types::{Missing, ReportText},
 };
 use ryo_table::table::types::{Count, Position};
-use ryo_tree::{
-    tree_read::interface::TreeReadServicePort as _, trees::interface::TreesServicePort as FileTrees,
-};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::trees::interface::TreesServicePort as FileTrees;
 
 /// Checks syntax-only parse budgets on the adapter's worker.
 #[derive(Debug)]
@@ -101,7 +100,7 @@ pub fn check_parse_memory_multiplier<P, Tree>(
 ) -> Result<ParseMemoryReport, ParseMemoryError>
 where
     P: FnMut() -> HeapBytes,
-    Tree: crate::TreeRead,
+    Tree: TreeReadServicePort,
 {
     let source_bytes = <&[u8]>::from(sample.source).len();
     if source_bytes < MIN_PARSE_MEMORY_SAMPLE_BYTES {
@@ -339,7 +338,7 @@ pub fn check_naming_routing<Tree>(
     source: ByteSlice<'_>,
 ) -> Result<(), NamingContractError>
 where
-    Tree: crate::TreeRead,
+    Tree: TreeReadServicePort,
 {
     if linked.walk().recognizes(recognized_path) != Recognition::Reads {
         return Err(NamingContractError::RecognizedPathDeclined);
@@ -464,7 +463,7 @@ ryo_relations::each_relation!(count_all_rows);
 ///
 /// Returns [`ProjectContractError`] if any H1/H2 contract invariant is violated.
 pub fn check_project_wanted_gate(
-    linked: &LanguageConnection<impl crate::TreeRead>,
+    linked: &LanguageConnection<impl TreeReadServicePort>,
     broken_manifest: BrokenManifestProbe<'_>,
     expected_per_file: PerFileSupport,
 ) -> Result<(), ProjectContractError> {
@@ -567,7 +566,7 @@ pub fn check_render_capability<Tree>(
     expected_render: RenderSupport,
 ) -> Result<(), RenderContractError>
 where
-    Tree: crate::TreeRead,
+    Tree: TreeReadServicePort,
 {
     let actual = linked.walk().render_support();
     if actual != expected_render {

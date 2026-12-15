@@ -5,9 +5,10 @@ use super::types::{
     HeapBytes, ParseMemoryReport, ParseMemorySample, ScratchShrinkReport, ScratchShrinkSample,
 };
 use crate::connection::concepts::language_connection::types::LanguageConnection;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 /// Checks syntax-only parse budgets and worker scratch retention.
-pub trait ParseMemory<Tree: crate::TreeRead> {
+pub trait ParseMemory<Tree: TreeReadServicePort> {
     /// Check the larger of the in-visit and post-visit heap peaks against the source size.
     ///
     /// # Errors

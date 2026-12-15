@@ -8,6 +8,7 @@ use crate::{
     LanguageRegistration, NumberedWalk, OrdinaryRegistration, ProjectEngine,
     RegistrationServicePort, WalkFactoryServicePort,
 };
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 /// Bind the checked engines. The ordinary registrar needs its concrete pending type for From.
 pub(crate) fn new<I, W, P, D, S, Tree>(
@@ -19,7 +20,7 @@ pub(crate) fn new<I, W, P, D, S, Tree>(
 + for<'a> Into<<OrdinaryRegistration<S, Tree> as LanguageRegistration<I>>::Pending<'a, W, P, D>>
 where
     I: Instruments,
-    Tree: crate::TreeRead,
+    Tree: TreeReadServicePort,
     S: SymbolTable + Clone + Send + Sync + 'static,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I, Tree = Tree>>,
     D: Dictionaries<Instruments = I>,
@@ -43,7 +44,7 @@ impl<W, I, D, P, S, Tree>
     )> for RegistrationService<W, I, D, P, S>
 where
     I: Instruments,
-    Tree: crate::TreeRead,
+    Tree: TreeReadServicePort,
     S: SymbolTable + Clone + Send + Sync + 'static,
     D: Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,

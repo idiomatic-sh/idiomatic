@@ -16,6 +16,7 @@ use ryo_relations::{
     terms::types::UnknownName,
 };
 use ryo_table::table::types::{Count, NameText, Position};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 /// Lifecycle contract for per-worker scratch buffers reused across file walks.
 ///
@@ -44,12 +45,12 @@ pub trait SyntaxServicePort {
     fn node(&self, file: FileId, at: Position) -> NodeId;
 
     /// Look up the grammar name for a tree element.
-    fn kind(&self, table: &impl crate::TreeRead, at: Position) -> NameText<'static>;
+    fn kind(&self, table: &impl TreeReadServicePort, at: Position) -> NameText<'static>;
 
     /// Borrow a token's exact bytes. Return an empty slice for non-tokens or unavailable spans.
     fn token_text<'a>(
         &self,
-        table: &impl crate::TreeRead,
+        table: &impl TreeReadServicePort,
         source: ByteSlice<'a>,
         at: Position,
     ) -> ByteSlice<'a>;
@@ -61,7 +62,7 @@ pub trait SyntaxOutboundPort<I: Instruments>: Sized + Send + Sync + 'static {
     /// Private parser buffers kept across files by the owning worker.
     type Scratch: Default + 'static;
     /// The writer and scratch stay borrowed until this reader is dropped.
-    type Reader<'a, Tree: crate::TreeRead>: SyntaxReadServicePort
+    type Reader<'a, Tree: TreeReadServicePort>: SyntaxReadServicePort
         + From<(&'a Self, &'a mut Tree, &'a mut Self::Scratch)>;
 }
 

@@ -7,6 +7,7 @@ use crate::connection::types::FileCompleteness;
 use core::fmt;
 use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::types::Dictionary;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 /// One walked file lent by `NumberedWalk` to the worker consumer.
 // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
@@ -48,7 +49,7 @@ where
 /// lifetime or rebuilding any buffers. Already registered files use identity.
 impl<'file, Tree, F> From<NumberedFile<'file, Tree, F>> for NumberedFile<'file, Tree>
 where
-    Tree: crate::TreeRead,
+    Tree: TreeReadServicePort,
     F: FactSource<Tree = Tree>,
 {
     fn from(file: NumberedFile<'file, Tree, F>) -> Self {

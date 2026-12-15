@@ -17,12 +17,13 @@ use ryo_relations::{
     terms::types::UnknownName,
 };
 use ryo_table::table::types::Count;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::KindBits;
 
 /// Erased per-worker reader opened from `WalkEngine::open`.
 pub trait NumberedReader {
     /// File storage selected for this worker.
-    type Tree: crate::TreeRead;
+    type Tree: TreeReadServicePort;
     /// Walks one file into `tree` and passes the numbered file to `consume`.
     ///
     /// # Errors
@@ -42,7 +43,7 @@ pub trait NumberedReader {
 /// Erased per-file walk engine stored inside `LanguageConnection`.
 pub trait WalkEngine: Send + Sync {
     /// File storage selected for this worker.
-    type Tree: crate::TreeRead;
+    type Tree: TreeReadServicePort;
     /// Optional capabilities promised by the language merged with catalog tree capabilities.
     fn capabilities(&self) -> Vec<OptionalCapability>;
 

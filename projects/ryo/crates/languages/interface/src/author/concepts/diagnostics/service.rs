@@ -187,21 +187,21 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort>
 impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort> DiagnosticRows
     for DiagnosticRowsService<I, D>
 {
-    fn write_diagnostics(
+    fn write_diagnostics<'a>(
         &self,
-        tree: &impl crate::TreeRead,
+        diagnostics: impl ExactSizeIterator<Item = Diagnostic<'a>>,
         file: FileId,
         words: &mut Dictionary,
         rows: &mut impl Rows<SyntaxErrorRow>,
     ) {
-        let count = usize::from(tree.syntax_error_count());
+        let count = diagnostics.len();
         if count == 0 {
             return;
         }
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::DiagnosticRows));
-        self.syntax_error_rows(tree, file, words, rows);
+        self.syntax_error_rows(diagnostics, file, words, rows);
         self.instruments.leave(
             start,
             &[MeasurementCount {
@@ -211,14 +211,14 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort> Diagn
         );
     }
 
-    fn syntax_error_rows(
+    fn syntax_error_rows<'a>(
         &self,
-        tree: &impl crate::TreeRead,
+        diagnostics: impl ExactSizeIterator<Item = Diagnostic<'a>>,
         file: FileId,
         words: &mut Dictionary,
         rows: &mut impl Rows<SyntaxErrorRow>,
     ) {
-        for (number, diagnostic) in tree.diagnostics().enumerate() {
+        for (number, diagnostic) in diagnostics.enumerate() {
             let ordinal = ChildOrdinal::from(u32::try_from(number).unwrap_or(u32::MAX));
             rows.write(SyntaxErrorRow {
                 id: CellsService.diagnostic_id(file, ordinal),

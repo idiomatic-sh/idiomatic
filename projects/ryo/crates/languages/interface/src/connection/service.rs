@@ -278,7 +278,7 @@ macro_rules! link {
                 where
                     I: $crate::Instruments,
                     R: $crate::LanguageRegistration<I>,
-                    W: $crate::WalkFactoryServicePort<Worker: $crate::walk::interface::WalkProviderServicePort<Instruments=I,Tree=R::Tree>>,
+                    W: $crate::WalkFactoryServicePort<Worker: $crate::walk::interface::WalkProviderServicePort<Instruments=I,Tree=<R as $crate::LanguageRegistration<I>>::Tree>>,
                     D: $crate::Dictionaries<Instruments = I>,
                     P: $crate::ProjectEngine + 'static,
                 {

@@ -21,6 +21,7 @@ use crate::connection::concepts::vocabulary::types::{LinkedName, LinkedNames, Un
 use crate::connection::types::Coverage;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::{description::types::KindVocabularies, terms::types::UnknownName};
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 /// Four little-endian bytes encoding a 32-bit language index.
 type LeWordBytes = [u8; 4];
@@ -46,7 +47,7 @@ pub struct LanguagePortService<I, Tree> {
 impl<I, Tree> LanguagePortService<I, Tree>
 where
     I: Instruments,
-    Tree: crate::TreeRead,
+    Tree: TreeReadServicePort,
 {
     /// Builds the `LanguagePort` service over the linked languages and measuring kit.
     #[must_use = "discarding the service drops the configured language port"]
@@ -127,7 +128,7 @@ enum ProjectDemand {
 
 /// Reports whether `language` declares support for at least one relation in `wanted`.
 fn language_wants_project(
-    language: &LanguageConnection<impl crate::TreeRead>,
+    language: &LanguageConnection<impl TreeReadServicePort>,
     wanted: &[ryo_relations::catalog::types::Relation],
 ) -> ProjectDemand {
     if wanted
@@ -142,7 +143,7 @@ fn language_wants_project(
 
 /// Runs the per-language project loop and validates receipts and unlisted manifests before draining rows.
 fn run_project(
-    languages: &Languages<impl crate::TreeRead>,
+    languages: &Languages<impl TreeReadServicePort>,
     project: &ProjectToRead<'_>,
     symbols: &mut Symbols,
     delivery: ProjectDelivery<'_, impl Instruments>,
@@ -218,7 +219,7 @@ fn run_project(
 impl<I, Tree> LanguagePort for LanguagePortService<I, Tree>
 where
     I: Instruments,
-    Tree: crate::TreeRead,
+    Tree: TreeReadServicePort,
 {
     type Instruments = I;
     type Tree = Tree;

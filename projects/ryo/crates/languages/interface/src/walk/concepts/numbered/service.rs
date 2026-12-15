@@ -32,12 +32,13 @@ use crate::walk::interface::{
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 /// Builds a single measurement count entry for `Instruments::leave`.
 const fn count_metric(name: CountName, value: CountAmount) -> [MeasurementCount; 1] {
     [MeasurementCount { name, value }]
 }
-use crate::TreeRead as _;
+
 use ryo_operators::TextCarriage;
 use ryo_relations::{
     CatalogService, DescriptionService,
@@ -79,7 +80,7 @@ where
     pub(super) project: P,
 }
 
-impl<I: Instruments, S, Tree: crate::TreeRead> LanguageRegistration<I>
+impl<I: Instruments, S, Tree: TreeReadServicePort> LanguageRegistration<I>
     for OrdinaryRegistration<S, Tree>
 where
     S: SymbolTable + Clone + Send + Sync + 'static,
@@ -373,7 +374,7 @@ where
     }
 }
 
-impl<Tree: crate::TreeRead, C: FnMut(NumberedFile<'_, Tree>, &mut Symbols) + ?Sized>
+impl<Tree: TreeReadServicePort, C: FnMut(NumberedFile<'_, Tree>, &mut Symbols) + ?Sized>
     NumberedConsumer for ClosureConsumer<'_, Tree, C>
 {
     type Tree = Tree;

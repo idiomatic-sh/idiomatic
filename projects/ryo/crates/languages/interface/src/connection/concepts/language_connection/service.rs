@@ -7,9 +7,10 @@ use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::concepts::vocabulary::types::LanguageBuild;
 use instrumentation::{Instruments, PointName};
 use ryo_relations::description::types::LanguageName;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::sync::Arc;
 
-impl<Tree: crate::TreeRead> LanguageConnection<Tree> {
+impl<Tree: TreeReadServicePort> LanguageConnection<Tree> {
     /// Builds a linked language from its name, build, walk engine, and project engine.
     #[must_use = "discarding the connection drops the linked language"]
     pub fn new<W, P>(name: LanguageName, build: LanguageBuild, walk: W, project: P) -> Self
