@@ -1,6 +1,13 @@
-//! The cformat grammar: reading conversion specifications from a decoded string.
+//! A local implementation of Ruff 0.16.5's `ruff_python_literal::cformat` parser.
+//!
+//! The upstream grammar is adapted from `crates/ruff_python_literal/src/cformat.rs` in the
+//! Ruff 0.16.5 source tree (MIT license, Astral Software Inc. and contributors). This parser
+//! keeps only decoded string parsing and the fields needed to describe argument consumption;
+//! parser-library types and lint policy do not cross this boundary.
 
-use super::types::{Character, Cursor, Failure, ParsedField};
+use super::constants::PARSE_POINT;
+use super::interface::PercentGrammarServicePort;
+use super::types::{Character, Cursor, Failure, FlagRun, ParsedField};
 
 use crate::domain::format_syntax::types::{
     FormatArgument, FormatCharacter, FormatErrorKind, FormatFieldOrdinal, FormatFieldValue,
@@ -9,7 +16,7 @@ use crate::domain::format_syntax::types::{
 };
 
 /// Begin reading one decoded input.
-pub(super) fn cursor(input: FormatInput<'_>) -> Cursor<'_> {
+fn cursor(input: FormatInput<'_>) -> Cursor<'_> {
     Cursor {
         characters: input.0.chars().enumerate(),
         peeked: None,
@@ -17,7 +24,7 @@ pub(super) fn cursor(input: FormatInput<'_>) -> Cursor<'_> {
 }
 
 /// Borrow the next scalar without consuming it.
-pub(super) fn peek(cursor: &mut Cursor<'_>) -> Option<Character> {
+fn peek(cursor: &mut Cursor<'_>) -> Option<Character> {
     if cursor.peeked.is_none() {
         cursor.peeked = cursor.characters.next().map(|(index, value)| Character {
             index: FormatScalarIndex(index),
@@ -197,33 +204,34 @@ fn parse_field(
     })
 }
 
-/// Consume exactly the leading flag run of one specification.
-pub(super) fn flags(cursor: &mut Cursor<'_>) -> FormatFlags {
-    std::iter::from_fn(|| {
-        let flag = flag(peek(cursor)?.value)?;
-        let _flag = advance(cursor);
+impl Iterator for FlagRun<'_, '_> {
+    type Item = FormatFlag;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let flag = flag(peek(self.0)?.value)?;
+        let _flag = advance(self.0);
         Some(flag)
-    })
-    .collect()
+    }
 }
 
-/// Parse decoded percent strings before translating the grammar's failures.
-pub(super) trait PercentGrammarServicePort {
-    /// Parse all conversions and retain their ordered argument consumption summary.
-    fn parse_percent_string(&self, input: FormatInput<'_>) -> Result<ParsedFormat, Failure>;
+/// Grammar bound to the worker's recorder.
+#[derive(Debug)]
+pub(super) struct PercentGrammarService<I> {
+    /// Records each parse on the selected worker.
+    instruments: I,
 }
 
-impl<I: ryo_language::Instruments> PercentGrammarServicePort
-    for super::adapter::FormatSyntaxRuffLiteralCformatAdapter<I>
-{
+impl<I: ryo_language::Instruments> PercentGrammarService<I> {
+    /// Bind the recorder for the lifetime of this worker.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> PercentGrammarServicePort for PercentGrammarService<I> {
     fn parse_percent_string(&self, input: FormatInput<'_>) -> Result<ParsedFormat, Failure> {
-        self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(PercentGrammar.parse_percent_string)
-            )),
-            || {
+        self.instruments
+            .measure_leaf(ryo_language::PointName::from(PARSE_POINT), || {
                 let mut cursor = cursor(input);
                 let mut fields = Vec::new();
                 let mut summary = FormatSummary::default();
@@ -243,7 +251,7 @@ impl<I: ryo_language::Instruments> PercentGrammarServicePort
                         continue;
                     }
                     let key = mapping_key(&mut cursor)?;
-                    let flags = flags(&mut cursor);
+                    let flags = FlagRun(&mut cursor).collect();
                     let parsed =
                         parse_field(&mut cursor, FormatFieldOrdinal(fields.len()), key, flags)?;
                     if matches!(parsed.field.argument, FormatArgument::Mapping(_)) {
@@ -265,7 +273,6 @@ impl<I: ryo_language::Instruments> PercentGrammarServicePort
                     fields.push(parsed.field);
                 }
                 Ok(ParsedFormat { fields, summary })
-            },
-        )
+            })
     }
 }

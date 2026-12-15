@@ -13,7 +13,7 @@ roles = ["expected"]
 sha256 = "9b07d45ee76c9493e8b2a2086d9c96eb6989acc387d9853845bfb997c43ffcae"
 
 [components]
-"brace.grammar" = "src/outbound/brace_format/adapters/ruff_literal_braceformat/service.rs"
+"brace.grammar" = "src/domain/brace_grammar/service.rs"
 
 [operations]
 "brace.grammar" = 1

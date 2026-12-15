@@ -28,9 +28,13 @@ pub(super) struct ParsedField {
 }
 
 /// Syntax failure or inability to retain a complete result.
-pub(super) enum Failure {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Failure {
     /// A concrete grammar diagnostic.
     Malformed(FormatParseError),
     /// The input could not be retained completely.
     Unavailable,
 }
+
+/// Leading percent-format flags borrowed from the conversion cursor.
+pub(super) struct FlagRun<'cursor, 'input>(pub &'cursor mut Cursor<'input>);

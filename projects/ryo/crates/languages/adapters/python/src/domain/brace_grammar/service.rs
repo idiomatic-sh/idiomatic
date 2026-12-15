@@ -1,5 +1,11 @@
-//! The brace-format grammar: reading replacement fields from a decoded string.
+//! A local implementation of Ruff 0.16.5's `ruff_python_literal::format` grammar.
+//!
+//! The field and brace grammar is adapted from `crates/ruff_python_literal/src/format.rs`
+//! (MIT license, Astral Software Inc. and contributors). This parser keeps only field roots,
+//! nesting, summary counts and generic parser categories needed by Python brace-format readers.
 
+use super::constants::PARSE_POINT;
+use super::interface::BraceGrammarServicePort;
 use super::types::{FieldType, Part};
 use crate::domain::format_syntax::types::{FormatCharacter, FormatFieldOrdinal, FormatInput};
 use crate::domain::raw_format::types::{
@@ -218,23 +224,24 @@ fn add_field(
     Ok(ordinal)
 }
 
-/// Parse replacement fields before translating failures to language outcomes.
-pub(super) trait BraceGrammarServicePort {
-    /// Parse a complete decoded format string with nested field provenance.
-    fn parse_braces(&self, input: FormatInput<'_>) -> Result<ParsedBraceFormat, BraceFormatError>;
+/// Grammar bound to the worker's recorder.
+#[derive(Debug)]
+pub(super) struct BraceGrammarService<I> {
+    /// Records each parse on the selected worker.
+    instruments: I,
 }
 
-impl<I: ryo_language::Instruments> BraceGrammarServicePort
-    for super::adapter::BraceFormatRuffLiteralBraceformatAdapter<I>
-{
+impl<I: ryo_language::Instruments> BraceGrammarService<I> {
+    /// Bind the recorder for the lifetime of this worker.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> BraceGrammarServicePort for BraceGrammarService<I> {
     fn parse_braces(&self, input: FormatInput<'_>) -> Result<ParsedBraceFormat, BraceFormatError> {
-        self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(BraceGrammar.parse)
-            )),
-            || {
+        self.instruments
+            .measure_leaf(ryo_language::PointName::from(PARSE_POINT), || {
                 let parts = parse_parts(input)?;
                 let mut parsed = ParsedBraceFormat::default();
                 for part in parts {
@@ -275,7 +282,6 @@ impl<I: ryo_language::Instruments> BraceGrammarServicePort
                     }
                 }
                 Ok(parsed)
-            },
-        )
+            })
     }
 }

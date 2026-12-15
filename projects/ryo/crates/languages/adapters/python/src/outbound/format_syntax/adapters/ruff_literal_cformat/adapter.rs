@@ -1,31 +1,31 @@
-//! A minimal adapter of Ruff 0.16.5's `ruff_python_literal::cformat` parser.
-//!
-//! The upstream grammar is adapted from `crates/ruff_python_literal/src/cformat.rs` in the
-//! Ruff 0.16.5 source tree (MIT license, Astral Software Inc. and contributors). This adapter
-//! keeps only decoded string parsing and the fields needed to describe argument consumption;
-//! parser-library types and lint policy do not cross this boundary.
+//! Translate percent grammar results into the format reader’s outcomes.
 
-use super::service::PercentGrammarServicePort as _;
-use super::types::Failure;
 use crate::domain::format_syntax::types::{FormatDialect, FormatInput, FormatParseResult};
+use crate::domain::percent_grammar::interface::PercentGrammarServicePort;
+use crate::domain::percent_grammar::types::Failure;
 use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
 
 /// The parser used by the Python language composition.
 #[derive(Debug)]
-pub(super) struct FormatSyntaxRuffLiteralCformatAdapter<I> {
+pub(super) struct FormatSyntaxRuffLiteralCformatAdapter<I, G> {
     /// Kit selected by the provider composition root.
-    pub(super) instruments: I,
+    instruments: I,
+    /// Grammar chosen when linking the worker.
+    grammar: G,
 }
 
-impl<I> FormatSyntaxRuffLiteralCformatAdapter<I> {
+impl<I, G> FormatSyntaxRuffLiteralCformatAdapter<I, G> {
     /// Bind the inputs for the lifetime of this worker.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(grammar: G, instruments: I) -> Self {
+        Self {
+            instruments,
+            grammar,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments> FormatSyntaxOutboundPort
-    for FormatSyntaxRuffLiteralCformatAdapter<I>
+impl<I: ryo_language::Instruments, G: PercentGrammarServicePort + Send + Sync + 'static>
+    FormatSyntaxOutboundPort for FormatSyntaxRuffLiteralCformatAdapter<I, G>
 {
     fn parse(&self, input: FormatInput<'_>, dialect: FormatDialect) -> FormatParseResult {
         self.instruments.measure_leaf(
@@ -35,7 +35,7 @@ impl<I: ryo_language::Instruments> FormatSyntaxOutboundPort
                 stringify!(FormatSyntaxRuffLiteralCformatAdapter.parse)
             )),
             || match dialect {
-                FormatDialect::PercentString => match self.parse_percent_string(input) {
+                FormatDialect::PercentString => match self.grammar.parse_percent_string(input) {
                     Ok(parsed) => FormatParseResult::Parsed(parsed),
                     Err(Failure::Malformed(error)) => FormatParseResult::Malformed(error),
                     Err(Failure::Unavailable) => FormatParseResult::Unavailable,

@@ -493,8 +493,14 @@ where
             codec: crate::outbound::notes::adapters::postcard::factory::new(instruments.clone()),
         },
         instruments: instruments.clone(),
-        brace_format: ruff_literal_braceformat::factory::new(instruments.clone()),
-        format_syntax: ruff_literal_cformat::factory::new(instruments.clone()),
+        brace_format: ruff_literal_braceformat::factory::new(
+            crate::domain::brace_grammar::factory::new(instruments.clone()),
+            instruments.clone(),
+        ),
+        format_syntax: ruff_literal_cformat::factory::new(
+            crate::domain::percent_grammar::factory::new(instruments.clone()),
+            instruments.clone(),
+        ),
         literal_expression: ruff_string_annotation::factory::new(instruments),
     }
 }

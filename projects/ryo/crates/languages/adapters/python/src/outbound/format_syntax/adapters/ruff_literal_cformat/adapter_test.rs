@@ -5,60 +5,20 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::format_syntax::fixtures::contract::check;
 
 use crate::domain::format_syntax::types::{
-    FormatArgument, FormatDialect, FormatErrorKind, FormatParseError, FormatParseResult,
-    FormatQuantityMode, FormatSummary, ParsedFormat,
+    FormatArgument, FormatDialect, FormatErrorKind, FormatInput, FormatParseError,
+    FormatParseResult, FormatQuantityMode, FormatSummary, ParsedFormat,
 };
-use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort as _;
+use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
 
-/// The characters after a `%`, fed to the flag grammar in order.
-type Input = &'static str;
-/// How many characters the grammar consumed as flags, and the canonical spelling of the flags it kept.
-type Value = (usize, &'static str);
-/// Reading flags is never refused.
-type Failure = ();
-
-/// The rows of this concept's cases.
-const FLAG_CASES: &[Case<Input, Value, Failure>] = &[
-    Case {
-        name: CaseName("no_flag_consumes_nothing"),
-        word: Word::Succeeds,
-        input: || "d",
-        expect: Expect::Value((0, "")),
-    },
-    Case {
-        name: CaseName("flags_are_spelled_in_ascii_order"),
-        word: Word::Succeeds,
-        input: || "0-+ #d",
-        expect: Expect::Value((5, " #+-0")),
-    },
-    Case {
-        name: CaseName("a_repeated_flag_is_kept_once"),
-        word: Word::Succeeds,
-        input: || "++-d",
-        expect: Expect::Value((3, "+-")),
-    },
-    Case {
-        name: CaseName("the_first_non_flag_stops_the_flags"),
-        word: Word::Succeeds,
-        input: || "#5-d",
-        expect: Expect::Value((1, "#")),
-    },
-];
-
-fn flag_run(input: Input) -> Value {
-    use super::service::{cursor, flags, peek};
-    use crate::domain::format_syntax::types::FormatInput;
-    let mut cursor = cursor(FormatInput(input));
-    let flags = flags(&mut cursor);
-    let next = peek(&mut cursor).expect("each case includes a non-flag");
-    (next.index.0, FlagSpelling::from(flags).0)
+fn adapter() -> impl FormatSyntaxOutboundPort {
+    super::factory::new(
+        crate::domain::percent_grammar::factory::new(QuietKit),
+        QuietKit,
+    )
 }
 
 fn parsed(source: &str) -> ParsedFormat {
-    match super::factory::new(QuietKit).parse(
-        crate::domain::format_syntax::types::FormatInput(source),
-        FormatDialect::PercentString,
-    ) {
+    match adapter().parse(FormatInput(source), FormatDialect::PercentString) {
         FormatParseResult::Parsed(parsed) => parsed,
         FormatParseResult::Malformed(_) | FormatParseResult::Unavailable => {
             panic!("expected parsed format for {source:?}, got a non-parsed result")
@@ -103,10 +63,7 @@ fn repeated_mapping_keys_and_mixed_positional_fields_are_preserved() {
 
 fn malformed_percent_and_unicode_error_indices_use_scalar_offsets() {
     assert_eq!(
-        super::factory::new(QuietKit).parse(
-            crate::domain::format_syntax::types::FormatInput("é%"),
-            FormatDialect::PercentString
-        ),
+        adapter().parse(FormatInput("é%"), FormatDialect::PercentString),
         FormatParseResult::Malformed(FormatParseError {
             kind: FormatErrorKind::IncompleteFormat,
             character: None,
@@ -114,10 +71,7 @@ fn malformed_percent_and_unicode_error_indices_use_scalar_offsets() {
         }),
     );
     assert_eq!(
-        super::factory::new(QuietKit).parse(
-            crate::domain::format_syntax::types::FormatInput("é%n"),
-            FormatDialect::PercentString
-        ),
+        adapter().parse(FormatInput("é%n"), FormatDialect::PercentString),
         FormatParseResult::Malformed(FormatParseError {
             kind: FormatErrorKind::UnsupportedFormatCharacter,
             character: Some(crate::domain::format_syntax::types::FormatCharacter('n')),
@@ -128,18 +82,15 @@ fn malformed_percent_and_unicode_error_indices_use_scalar_offsets() {
 
 fn unmatched_mapping_and_overflow_are_diagnostics() {
     assert!(matches!(
-        super::factory::new(QuietKit).parse(
-            crate::domain::format_syntax::types::FormatInput("%(name"),
-            FormatDialect::PercentString
-        ),
+        adapter().parse(FormatInput("%(name"), FormatDialect::PercentString),
         FormatParseResult::Malformed(FormatParseError {
             kind: FormatErrorKind::UnmatchedKeyParentheses,
             ..
         })
     ));
     assert!(matches!(
-        super::factory::new(QuietKit).parse(
-            crate::domain::format_syntax::types::FormatInput("%999999999999999999999s"),
+        adapter().parse(
+            FormatInput("%999999999999999999999s"),
             FormatDialect::PercentString
         ),
         FormatParseResult::Malformed(FormatParseError {
@@ -148,10 +99,7 @@ fn unmatched_mapping_and_overflow_are_diagnostics() {
         })
     ));
     assert_eq!(
-        super::factory::new(QuietKit).parse(
-            crate::domain::format_syntax::types::FormatInput("%*"),
-            FormatDialect::PercentString
-        ),
+        adapter().parse(FormatInput("%*"), FormatDialect::PercentString),
         FormatParseResult::Malformed(FormatParseError {
             kind: FormatErrorKind::IncompleteFormat,
             character: None,
@@ -159,10 +107,7 @@ fn unmatched_mapping_and_overflow_are_diagnostics() {
         }),
     );
     assert!(matches!(
-        super::factory::new(QuietKit).parse(
-            crate::domain::format_syntax::types::FormatInput("%b"),
-            FormatDialect::PercentString
-        ),
+        adapter().parse(FormatInput("%b"), FormatDialect::PercentString),
         FormatParseResult::Malformed(FormatParseError {
             kind: FormatErrorKind::UnsupportedFormatCharacter,
             character: Some(crate::domain::format_syntax::types::FormatCharacter('b')),
@@ -274,10 +219,37 @@ fn body(given: Body) {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(QuietKit));
-    run(FLAG_CASES, Word::Succeeds, |input| Ok(flag_run(input)));
+    check(&super::factory::new(
+        crate::domain::percent_grammar::factory::new(QuietKit),
+        QuietKit,
+    ));
+    let wiring = [Case {
+        name: CaseName("a grammar allocation failure stays unavailable"),
+        word: Word::Succeeds,
+        input: || FormatInput("%s"),
+        expect: Expect::Value(FormatParseResult::Unavailable),
+    }];
+    run(&wiring, Word::Succeeds, |input| {
+        Ok::<_, ()>(
+            super::factory::new(UnavailableGrammar, QuietKit)
+                .parse(input, FormatDialect::PercentString),
+        )
+    });
     run(CASES, Word::Succeeds, |given| {
         body(given);
         Ok(())
     });
+}
+
+/// A substitute for a grammar that cannot retain the parsed fields.
+struct UnavailableGrammar;
+
+impl crate::domain::percent_grammar::interface::PercentGrammarServicePort for UnavailableGrammar {
+    fn parse_percent_string(
+        &self,
+        input: FormatInput<'_>,
+    ) -> Result<ParsedFormat, crate::domain::percent_grammar::types::Failure> {
+        assert_eq!(input, FormatInput("%s"));
+        Err(crate::domain::percent_grammar::types::Failure::Unavailable)
+    }
 }
