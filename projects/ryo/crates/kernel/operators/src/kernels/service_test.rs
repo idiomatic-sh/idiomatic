@@ -98,8 +98,11 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
 }
 
 #[derive(Clone)]
-struct RefusingProject;
-impl OperatorShape<OperatorCall> for RefusingProject {
+enum ProjectOverride {
+    Refuse,
+    Publish,
+}
+impl OperatorShape<OperatorCall> for ProjectOverride {
     fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         if inputs.is_empty() {
             return Err(OperatorFault::WrongBinding);
@@ -107,10 +110,10 @@ impl OperatorShape<OperatorCall> for RefusingProject {
         test_worker::kernels(ryo_symbols::factory::new(Off), Off).shape_of(call, inputs)
     }
 }
-impl ScalarFamily for RefusingProject {
+impl ScalarFamily for ProjectOverride {
     type Selection = FunctionItems;
 }
-impl KernelPrepareServicePort for RefusingProject {
+impl KernelPrepareServicePort for ProjectOverride {
     fn prepare(
         &self,
         program: &PreparedProgram,
@@ -123,8 +126,8 @@ impl KernelPrepareServicePort for RefusingProject {
             .prepare(program, node, inputs, kind_words, symbols)
     }
 }
-impl KernelsServicePort<Store> for RefusingProject {}
-impl ActiveKernelFactory<Store> for RefusingProject {
+impl KernelsServicePort<Store> for ProjectOverride {}
+impl ActiveKernelFactory<Store> for ProjectOverride {
     fn new<'a, D, P, R>(
         kernels: &'a Self,
         _driver: &'a D,
@@ -140,10 +143,17 @@ impl ActiveKernelFactory<Store> for RefusingProject {
         kernels.clone()
     }
 }
-impl<'a> ActiveKernelServicePort<'a, Store> for RefusingProject {
+impl<'a> ActiveKernelServicePort<'a, Store> for ProjectOverride {
     fn kernel(self, step: &PreparedStep, _run: KernelRun<'a, Store>) -> KernelOutcome<TestTable> {
         assert_eq!(step.as_ref().name, OperatorName::Project);
-        OperatorFault::WrongBinding.into()
+        match self {
+            Self::Refuse => OperatorFault::WrongBinding.into(),
+            Self::Publish => {
+                let (shape, _, _) = unary();
+                let output = TestTable::from_rows(&shape, &[&[61], &[67]]);
+                (0_u64.into(), NodeTable::Materialized(output)).into()
+            }
+        }
     }
 }
 
@@ -160,7 +170,7 @@ fn swapped_shape_routes_only_the_selected_operator() {
     let swapped = crate::kernel_prepare::factory::new::<Store, _, _>(
         primary,
         OperatorName::Project,
-        RefusingProject,
+        ProjectOverride::Refuse,
         Off,
     );
     assert!(matches!(
@@ -202,7 +212,7 @@ fn swapped_kernel_answers_its_operator() {
     let swapped = crate::kernel_prepare::factory::new::<Store, _, _>(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         OperatorName::Project,
-        RefusingProject,
+        ProjectOverride::Refuse,
         Off,
     );
     let swapped = crate::kernel_prepare::factory::new::<Store, _, _>(
@@ -241,6 +251,46 @@ fn swapped_kernel_answers_its_operator() {
         panic!("ordinary union lost")
     };
     assert_eq!(result.rows_as_words(), [vec![41], vec![43]]);
+}
+
+#[test]
+fn replacement_can_publish_its_own_table_to_the_driver() {
+    let (shape, project, _) = unary();
+    let input = TestTable::from_rows(&shape, &[&[41]]);
+    let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &project,
+        [PlanInput::Relation(0.into())],
+        &[shape],
+        vec![input],
+        Off,
+    )
+    .unwrap();
+    let selected = crate::kernel_prepare::factory::new::<Store, _, _>(
+        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        OperatorName::Project,
+        ProjectOverride::Publish,
+        Off,
+    );
+    let mut driver = crate::run::factory::new(
+        selected,
+        StopsService::new(
+            FunctionItems::all(),
+            crate::builder::prefix(Off, &work.input.tree),
+            Off,
+        ),
+        Store::<false>::default(),
+        Off,
+    );
+    driver
+        .run(&work.plan, work.node, &mut work.input, &mut work.context)
+        .unwrap();
+    let NodeTable::Materialized(result) = driver.table(work.node) else {
+        panic!("replacement publication missing")
+    };
+    assert_eq!(result.rows_as_words(), [[61], [67]]);
+    driver.ended();
 }
 
 mod derived;

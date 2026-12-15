@@ -40,6 +40,31 @@ pub struct KernelOutcome<T> {
     pub(crate) output: NodeTable<TableHandle<T>>,
 }
 
+/// Transfer a replacement kernel's table to the driver. An absent result cannot be published.
+impl<T> From<(CountAmount, NodeTable<T>)> for KernelOutcome<T> {
+    fn from((rows_in, result): (CountAmount, NodeTable<T>)) -> Self {
+        let (answer, output) = match result {
+            NodeTable::Absent => (Err(OperatorFault::NotRun), NodeTable::Absent),
+            NodeTable::Empty => (Ok(()), NodeTable::Empty),
+            NodeTable::Materialized(table) => {
+                (Ok(()), NodeTable::Materialized(TableHandle::Owned(table)))
+            }
+        };
+        Self {
+            answer,
+            rows_in,
+            output,
+        }
+    }
+}
+
+/// Allow routing workers to measure completion without borrowing the owned table.
+impl<T> AsRef<Result<(), OperatorFault>> for KernelOutcome<T> {
+    fn as_ref(&self) -> &Result<(), OperatorFault> {
+        &self.answer
+    }
+}
+
 impl<T> From<OperatorFault> for KernelOutcome<T> {
     fn from(fault: OperatorFault) -> Self {
         Self {

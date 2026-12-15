@@ -146,7 +146,7 @@ where
                 )
                 .kernel(step, run)
             };
-            let outcome = if result.answer.is_ok() {
+            let outcome = if result.as_ref().is_ok() {
                 stringify!(Succeeded)
             } else {
                 stringify!(Failed)
