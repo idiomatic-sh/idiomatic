@@ -218,7 +218,7 @@ struct GroupBindingInputs {
 }
 
 /// Collects dense bindings, admitted rule ordinals, and referenced host sources for one group.
-fn collect_group_bindings<H, I>(
+fn collect_group_bindings<H>(
     places: &[BindingPlace],
     inputs: &ScanInputs<'_, H>,
 ) -> GroupBindingInputs {
@@ -273,7 +273,7 @@ struct PreparedGroupWithHosts<P> {
 
 /// Constructed sub-service owning call-preparation and worker-opening collaborators.
 #[derive(Debug)]
-pub(crate) struct FileVisitService<St, B, Sc, L, Cat, T, D, Tr, I> {
+pub(crate) struct FileVisitService<St, B, Sc, L, Cat, T, D, Tab, I> {
     /// Table store factory creating per-worker stores.
     stores: St,
     /// Program binder run per compatible load and target during `share`.
@@ -293,14 +293,12 @@ pub(crate) struct FileVisitService<St, B, Sc, L, Cat, T, D, Tr, I> {
     /// Dictionary factory.
     dictionaries: D,
     /// Resolve shared and job-local host text.
-    hosts: crate::scan::concepts::file_relations::service::RelationWords<D>,
-    /// Tree factory.
-    trees: Tr,
+    hosts: crate::scan::concepts::file_relations::service::RelationWords<D, Tab>,
     /// Measuring adapter.
     instruments: I,
 }
 
-impl<St, B, Sc, L, Cat, T, D, Tr, I> FileVisitService<St, B, Sc, L, Cat, T, D, Tr, I>
+impl<St, B, Sc, L, Cat, T, D, Tab, I> FileVisitService<St, B, Sc, L, Cat, T, D, Tab, I>
 where
     St: StoreFactory,
     B: Bind,
@@ -309,7 +307,7 @@ where
     Cat: Catalog,
     T: Terms,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-    Tr: ryo_tree::trees::interface::TreesServicePort,
+    Tab: ryo_table::table::interface::TableServicePort,
     I: Instruments,
 {
     /// Reserves unknown reasons, captures walk coverage/expansions, and interns static kind/field
@@ -400,7 +398,7 @@ where
         catalog: Cat,
         terms: T,
         dictionaries: D,
-        trees: Tr,
+        table: Tab,
         instruments: I,
     ) -> Self {
         Self {
@@ -413,10 +411,9 @@ where
             registrar: CrossingRegistrar::new(instruments.clone()),
             terms,
             hosts: crate::scan::concepts::file_relations::service::RelationWords::new(
-                dictionaries.clone(),
+                dictionaries.clone(), table,
             ),
             dictionaries,
-            trees,
             instruments,
         }
     }
@@ -801,7 +798,7 @@ where
     pub(crate) fn share_with_hosts<'p, H>(
         &self,
         inputs: ScanInputs<'p, H>,
-    ) -> SharedScan<'p, H, <St::Store as PackTables>::Packed, I>
+    ) -> SharedScan<'p, H, <St::Store as PackTables>::Packed>
     where
         H: HostTables,
     {
@@ -906,8 +903,8 @@ where
             AbsentWord::Known(id) => CellWord::from(u64::from(u32::from(id))),
             AbsentWord::Missing => CellWord::from(0_u64),
         };
-        let mut reserved = ryo_table::table::service::reserved_words(absent_cell);
-        ryo_table::table::service::reserve(
+        let mut reserved = self.hosts.table.reserved_words(absent_cell);
+        self.hosts.table.reserve(
             &mut reserved,
             CellWord::from(u64::from(u32::from(ryo_relations::NO_SYMBOL))),
             absent_cell,
@@ -917,7 +914,7 @@ where
                 dict,
                 TextBytes::from(<&str>::from(declared.text).as_bytes()),
             );
-            ryo_table::table::service::reserve(
+            self.hosts.table.reserve(
                 &mut reserved,
                 CellWord::from(u64::from(u32::from(declared.symbol))),
                 CellWord::from(u64::from(u32::from(run_id))),
@@ -928,7 +925,7 @@ where
                 u8::try_from(idx).unwrap_or(u8::MAX),
             );
             let sym = self.terms.unknown_symbol(reason);
-            ryo_table::table::service::reserve(
+            self.hosts.table.reserve(
                 &mut reserved,
                 CellWord::from(u64::from(u32::from(sym))),
                 CellWord::from(u64::from(u32::from(run_id))),
@@ -1124,7 +1121,7 @@ where
     #[must_use = "Store the opened ScanScratchCore inside ScanScratch."]
     pub(crate) fn open_core_with_hosts<'s, 'p, H>(
         &'s self,
-        shared: &'s SharedScan<'p, H, <St::Store as PackTables>::Packed, I>,
+        shared: &'s SharedScan<'p, H, <St::Store as PackTables>::Packed>,
         share: WorkerShare,
         rules: JobRules<'s>,
     ) -> ScanScratchCore<'s, St::Store, L, H>
@@ -1264,14 +1261,11 @@ struct JobHostMetadata {
 
 /// Collects deduplicated job-referenced host sources per load and eager demand-time host refusals
 /// from once-materialized [`SharedHostTables`] without opening any per-language worker groups yet.
-fn collect_job_host_metadata<P, H, I>(
+fn collect_job_host_metadata<P, H>(
     shared: &FrozenScan<'_, H>,
     shared_hosts: &SharedHostTables<P>,
     rules: JobRules<'_>,
-) -> JobHostMetadata
-where
-    I: Instruments,
-{
+) -> JobHostMetadata {
     let mut by_load_vec: BTreeMap<Count, Vec<HostSource>> = BTreeMap::new();
     let mut all_host_sources: Vec<HostSource> = Vec::new();
     for &place in rules.0 {

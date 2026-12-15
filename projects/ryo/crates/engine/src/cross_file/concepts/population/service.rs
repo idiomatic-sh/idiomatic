@@ -148,7 +148,7 @@ where
     }
 }
 
-impl<I: Instruments> VisitContext<I> {
+impl VisitContext {
     /// Borrows this visit context as a zero-clone [`ProjectRequest`] paired with `observed`.
     pub(crate) fn request<'a>(&'a self, observed: &'a ObservedEntries) -> ProjectRequest<'a> {
         ProjectRequest {
@@ -165,10 +165,10 @@ impl<I: Instruments> VisitContext<I> {
     }
 }
 
-impl<K, I, Sym, P, D: ryo_symbols::intern::interface::InternServicePort>
-    ProjectPopulation<K, I, Sym, P, D>
+impl<F, I, Sym, P, D: ryo_symbols::intern::interface::InternServicePort>
+    ProjectPopulation<F, I, Sym, P, D>
 where
-    K: Send + Sync + 'static,
+    F: StoreFactory + Send,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
     P: ryo_relations::form::interface::ProjectRows + Send + Sync,
@@ -190,7 +190,7 @@ where
     /// Returns [`FileRefusal::Project`] on missing inventory path, receipt mismatch, or engine error.
     pub(crate) fn read_visit_tables<O, W>(
         &self,
-        visit: &VisitContext<I>,
+        visit: &VisitContext,
         req: &VisitReadRequest<'_, O>,
         words: &mut Dictionary,
         fills: &mut [W],
@@ -379,7 +379,7 @@ impl<L, F, Cat, Desc, Sym, I, P, D> From<PopulationParts<L, F, Cat, Desc, Sym, I
     for ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D>
 where
     L: LanguagePort<Instruments = I>,
-    F: StoreFactory,
+    F: StoreFactory + Send,
     Cat: Catalog,
     Desc: Description,
     Sym: SymbolTable + Send + Sync,
@@ -395,7 +395,7 @@ where
 impl<L, F, Cat, Desc, Sym, I, P, D> ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D>
 where
     L: LanguagePort<Instruments = I>,
-    F: StoreFactory,
+    F: StoreFactory + Send,
     Cat: Catalog,
     Desc: Description,
     Sym: SymbolTable + Send + Sync,
@@ -477,7 +477,7 @@ where
         &self,
         inputs: &ProjectInputs<'_, O>,
         in_visit: &[Relation],
-    ) -> Option<VisitContext<I>> {
+    ) -> Option<VisitContext> {
         if self.supports_in_visit(inputs.inventory, in_visit) == Presence::Absent {
             return None;
         }
@@ -552,7 +552,7 @@ where
             let mut sub_writer = store.write(&prepared, RowCount::from(rows.len()));
             {
                 let reader = store.read(&table);
-                sub_writer.gather(&reader, &rows, &all_cols);
+                sub_writer.gather(all_cols.iter().map(|&col| rows.iter().map(move |&row| reader.cell(row,col))),RowCount::from(rows.len()));
             }
             let sub_table = sub_writer.finish();
             let Ok(packed) = pack_whole_table(store, &sub_table, Count::from(kinds.len())) else {
@@ -796,7 +796,7 @@ impl<L, F, Cat, Desc, Sym, I, P, D> BuildPopulation
     for ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D>
 where
     L: LanguagePort<Instruments = I>,
-    F: StoreFactory,
+    F: StoreFactory + Send,
     Cat: Catalog,
     Desc: Description,
     Sym: SymbolTable + Send + Sync,
@@ -805,7 +805,7 @@ where
     I: Instruments + Clone,
 {
     type Instruments = I;
-    type Population = ProjectPopulation<<F::Store as PackTables>::Packed, I, Sym, P, D>;
+    type Population = ProjectPopulation<F, I, Sym, P, D>;
 
     /// Builds the owned per-file [`ProjectPopulation`] for `selected` rule ordinals.
     fn build_project_population<O>(
@@ -830,6 +830,7 @@ where
             }
             self.instruments.leave(start, &[]);
             return ProjectPopulation {
+                stores: Arc::clone(&self.stores),
                 interner: SymbolInterner::new(Arc::clone(&self.symbols), self.dictionaries.clone()),
                 reach,
                 parts: FxHashMap::default(),
@@ -885,6 +886,7 @@ where
         );
 
         ProjectPopulation {
+                stores: Arc::clone(&self.stores),
             interner: SymbolInterner::new(Arc::clone(&self.symbols), self.dictionaries.clone()),
             reach,
             parts: build.parts,
@@ -928,10 +930,10 @@ where
     }
 }
 
-impl<K, I, Sym, P, D: ryo_symbols::intern::interface::InternServicePort> ProjectTables<I>
-    for ProjectPopulation<K, I, Sym, P, D>
+impl<F, I, Sym, P, D: ryo_symbols::intern::interface::InternServicePort> ProjectTables<I>
+    for ProjectPopulation<F, I, Sym, P, D>
 where
-    K: Send + Sync + 'static,
+    F: StoreFactory + Send,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
     P: ryo_relations::form::interface::ProjectRows + Send + Sync,
@@ -962,10 +964,10 @@ where
             return WitnessAvailability::Unavailable;
         }
         let key = FilePath::from(path.as_ref().to_owned());
-        let packed = entry.slices.get(&key);
+        let packed = entry.slices.get(&key).map(|block| self.stores.packed(block));
         let _rows =
             self.interner
-                .write_packed_slice(packed, entry.kinds, &self.words, file, words, output);
+                .write_packed_slice(packed.as_ref(), entry.kinds, &self.words, file, words, output);
         WitnessAvailability::Known
     }
 
@@ -1001,9 +1003,9 @@ where
             };
             match self.parts.get(&rel) {
                 Some(entry) if entry.source == PartSource::Precollected => {
-                    let packed = entry.slices.get(&path_key);
+                    let packed = entry.slices.get(&path_key).map(|block| self.stores.packed(block));
                     let rows = self.interner.write_packed_slice(
-                        packed,
+                        packed.as_ref(),
                         entry.kinds,
                         &self.words,
                         file,

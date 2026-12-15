@@ -65,6 +65,8 @@ pub trait ScanEnv: Sized + Send + Sync {
     /// Measuring adapter for `execute.*` points and outcomes.
     type Instruments: Instruments;
     /// Create writable dictionaries for worker groups.
+    /// Table mappings selected for the worker.
+    type Table: ryo_table::table::interface::TableServicePort;
     type Dictionaries: ryo_symbols::intern::interface::InternServicePort<Instruments = Self::Instruments>;
     /// Open worker-local file trees.
     type Trees: ryo_tree::trees::interface::TreesServicePort;
@@ -101,6 +103,8 @@ where
     pub instruments: E::Instruments,
     /// Per-group dictionary factory.
     pub dictionaries: E::Dictionaries,
+    /// Translate symbol columns for this worker.
+    pub table: E::Table,
     /// Reusable tree factory.
     pub trees: E::Trees,
 }
@@ -124,7 +128,7 @@ type EnvFileVisitService<E> = FileVisitService<
     <E as ScanEnv>::Catalog,
     <E as ScanEnv>::Terms,
     <E as ScanEnv>::Dictionaries,
-    <E as ScanEnv>::Trees,
+    <E as ScanEnv>::Table,
     <E as ScanEnv>::Instruments,
 >;
 
@@ -135,12 +139,12 @@ type EnvFileLendService<E> = FileLendService<
         <E as ScanEnv>::Run,
         <E as ScanEnv>::Operators,
         <E as ScanEnv>::Instruments,
-        <E as ScanEnv>::Dictionaries,
+        <E as ScanEnv>::Dictionaries, <E as ScanEnv>::Table, <<E as ScanEnv>::Trees as ryo_tree::trees::interface::TreesServicePort>::Lookup,
     >,
     <E as ScanEnv>::Symbols,
     <E as ScanEnv>::Locate,
     <E as ScanEnv>::Instruments,
-    <E as ScanEnv>::Dictionaries,
+    <E as ScanEnv>::Dictionaries, <E as ScanEnv>::Table, <<E as ScanEnv>::Trees as ryo_tree::trees::interface::TreesServicePort>::Lookup,
 >;
 
 /// Concrete [`Scan`] service holding its constructed sub-services and openers.
@@ -191,6 +195,7 @@ where
             openers,
             instruments,
             dictionaries,
+            table,
             trees,
         }: ScanParts<E>,
     ) -> Self {
@@ -204,11 +209,12 @@ where
             catalog,
             terms,
             dictionaries.clone(),
-            trees,
+            table.clone(),
             instruments.clone(),
         );
-        let nodes = RuleEvalService::new(run, operators, dictionaries.clone(), instruments.clone());
-        let lend = FileLendService::new(pass, nodes, symbols, dictionaries, instruments.clone());
+        let reader = ryo_tree::trees::interface::TreesServicePort::lookup(&trees);
+        let nodes = RuleEvalService::new(run, operators, dictionaries.clone(), table.clone(), reader.clone(), instruments.clone());
+        let lend = FileLendService::new(pass, nodes, symbols, dictionaries, table, reader.clone(), instruments.clone());
         Self {
             demand: FileDemandService::new(instruments.clone()),
             visit,
@@ -247,7 +253,6 @@ where
         'p,
         E::Host,
         <<E::Stores as StoreFactory>::Store as PackTables>::Packed,
-        E::Instruments,
     >
     where
         Self::Host: 'p;

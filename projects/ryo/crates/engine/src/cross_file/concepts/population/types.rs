@@ -189,7 +189,7 @@ where
 
 /// Shared request inputs and linked language connections retained for per-file `in_visit` reads.
 #[derive(Clone, Debug)]
-pub(crate) struct VisitContext<I> {
+pub(crate) struct VisitContext {
     /// Repository root path.
     pub root: RootPath,
     /// Repository authority kind (`Given` or `Disk`).
@@ -278,21 +278,23 @@ where
 
 /// Owned per-file project population returned by `CrossFile::project_population` and lent to
 /// per-file scanning through `ProjectTables`.
-pub struct ProjectPopulation<K, I, Sym, P, D>
+pub struct ProjectPopulation<F, I, Sym, P, D>
 where
-    K: Send + Sync + 'static,
+    F: ryo_table::tables::interface::TablesServicePort + Send,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
     P: ryo_relations::form::interface::ProjectRows + Send + Sync,
 {
+    /// Read shared blocks without allocating a new worker.
+    pub(crate) stores: Arc<F>,
     /// Per-rule reachability decision (`PerFile` vs `WholeProject`).
     pub(crate) reach: FxHashMap<RuleOrdinal, ProjectReach>,
     /// Relation parts across all per-file-eligible selected layouts.
-    pub(crate) parts: FxHashMap<Relation, PopulationPart<K>>,
+    pub(crate) parts: FxHashMap<Relation, PopulationPart<<F::Store as ryo_table::pack_tables::interface::PackTablesServicePort>::Packed>>,
     /// Frozen symbol dictionary decoding `Symbol` cells stored in precollected packed blocks.
     pub(crate) words: FrozenDictionary,
     /// Present when at least one eligible part reads live notes during file visits.
-    pub(crate) visit: Option<VisitContext<I>>,
+    pub(crate) visit: Option<VisitContext>,
     /// Snapshot of relation names and column kinds captured from the injected catalog.
     pub(crate) catalog: PopulationCatalog,
     /// Shared language symbol table reader retained for in-visit project reads.
@@ -304,9 +306,9 @@ where
     pub(crate) instruments: I,
 }
 
-impl<K, I, Sym, P, D> fmt::Debug for ProjectPopulation<K, I, Sym, P, D>
+impl<F, I, Sym, P, D> fmt::Debug for ProjectPopulation<F, I, Sym, P, D>
 where
-    K: Send + Sync + 'static,
+    F: ryo_table::tables::interface::TablesServicePort + Send,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
     P: ryo_relations::form::interface::ProjectRows + Send + Sync,

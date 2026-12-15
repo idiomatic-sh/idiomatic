@@ -265,16 +265,13 @@ fn fill_project_witness<S, P, O, I>(
 
 /// Returns `Presence::Present` iff `peer_slot` can safely be copied into `target_key`'s group
 /// without under-filling any column required by `target_key`.
-fn peer_slot_covers_target<H, T, I>(
+fn peer_slot_covers_target<H, T>(
     shared: &FrozenScan<'_, H>,
     target_key: GroupKey,
     peer_key: GroupKey,
     rel: Relation,
     peer_slot: &RelationSlot<T>,
-) -> Presence
-where
-    I: instrumentation::Instruments,
-{
+) -> Presence {
     if !matches!(peer_slot, RelationSlot::Table(_)) {
         return Presence::Present;
     }
@@ -323,27 +320,27 @@ where
 
 /// Bind spelling translation for this worker's file relations.
 #[derive(Debug)]
-pub(crate) struct UpfrontWords<D> {
+pub(crate) struct UpfrontWords<D, Tab, Lookup> {
     /// Fill operator inputs.
-    pub(crate) catalog: CatalogWords<D>,
+    pub(crate) catalog: CatalogWords<D, Tab, Lookup>,
 }
-impl<D: ryo_symbols::intern::interface::InternServicePort> UpfrontWords<D> {
+impl<D: ryo_symbols::intern::interface::InternServicePort, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort> UpfrontWords<D, Tab, Lookup> {
     /// Install the selected dictionary operations once.
-    pub(crate) fn new(dictionaries: D) -> Self {
+    pub(crate) fn new(dictionaries: D, table: Tab, lookup: Lookup) -> Self {
         Self {
-            catalog: CatalogWords::new(dictionaries),
+            catalog: CatalogWords::new(dictionaries,table,lookup),
         }
     }
     /// Copies any already-filled catalog or engine relations from peer groups sharing the same
     /// `(file, language)` into `target_key`'s fact cache so no relation is filled twice per file.
-    pub(crate) fn sync_group_fact_cache<S, H, I>(
+    pub(crate) fn sync_group_fact_cache<S, H>(
         &self,
         target_key: GroupKey,
         shared: &FrozenScan<'_, H>,
         reader_store: &S,
         groups: &mut BTreeMap<GroupKey, GroupWorkerState<S>>,
     ) where
-        I: instrumentation::Instruments,
+
         S: Tables,
     {
         let peer_keys: Vec<GroupKey> = groups

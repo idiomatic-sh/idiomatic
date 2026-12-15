@@ -57,12 +57,12 @@ use ryo_tree::{locate::interface::LocateServicePort as Locate, tree_read::{types
 use std::collections::BTreeMap;
 
 /// Resolves the producing language name for `language` from the frozen scan state.
-fn resolve_active_language_name<S, L, H, I>(
+fn resolve_active_language_name<S, L, H>(
     language: FileLanguage,
     core: &ScanScratchCore<'_, S, L, H>,
 ) -> LanguageName
 where
-    I: Instruments,
+
     S: Tables,
 {
     match language {
@@ -80,7 +80,7 @@ where
 }
 
 /// Releases already-populated project tables back to their owning group buffers.
-fn release_populated_tables<S, L, H, I>(
+fn release_populated_tables<S, L, H>(
     tables: BTreeMap<GroupLayoutKey, Vec<NamedEntry<S::Table>>>,
     core: &mut ScanScratchCore<'_, S, L, H>,
 ) where
@@ -97,7 +97,7 @@ fn release_populated_tables<S, L, H, I>(
 
 /// Releases every newly materialized (`Owned`) carried table in `group_batches` back to its
 /// owning group buffers after `flush_carried_frontiers` has streamed all blocks.
-fn release_carried_tables<S, L, H, I>(
+fn release_carried_tables<S, L, H>(
     group_batches: BTreeMap<GroupKey, CarryBatch<S>>,
     core: &mut ScanScratchCore<'_, S, L, H>,
 ) where
@@ -111,7 +111,7 @@ fn release_carried_tables<S, L, H, I>(
 }
 
 /// Releases named relation tables back to their owning group buffers.
-fn release_named_tables<S, L, H, I>(
+fn release_named_tables<S, L, H>(
     group_named: BTreeMap<GroupKey, NamedReadResult<S::Table>>,
     core: &mut ScanScratchCore<'_, S, L, H>,
 ) where
@@ -325,7 +325,7 @@ pub(crate) fn flush_carried_frontiers<S, L, H, I>(
 
 /// Applies `FileRefusal::IncompleteFill` ONLY to non-certified, non-`SyntaxRejected`,
 /// non-`Refused` rules whose group suffered a hard lazy fill failure on a relation the rule reads.
-pub(crate) fn apply_scoped_lazy_failures<S, H, I>(
+pub(crate) fn apply_scoped_lazy_failures<S, H>(
     failed_by_group: &FxHashMap<GroupKey, Vec<Relation>>,
     file_language: FileLanguage,
     rules: &[EnabledRule],
@@ -334,7 +334,7 @@ pub(crate) fn apply_scoped_lazy_failures<S, H, I>(
     findings: &mut FileAnswers<S>,
     first_finding_idx: Count,
 ) where
-    I: Instruments,
+
     S: Tables,
 {
     if failed_by_group.is_empty() {
@@ -418,23 +418,23 @@ fn emit_requested_notes<S, P, O, F, I>(
 }
 
 /// Constructed sub-service owning per-file screening, evaluation, and rule dispatch.
-pub(crate) struct EvaluationService<Pass, Nodes, L, I, D> {
+pub(crate) struct EvaluationService<Pass, Nodes, L, I, D, Tab, Lookup> {
     /// Resolve and propagate file relations.
-    upfront: UpfrontWords<D>,
+    upfront: UpfrontWords<D, Tab, Lookup>,
     /// Two-pass per-file screening collaborator.
     pass: Pass,
     /// Per-rule dispatch child service.
     dispatch: RuleDispatchService<Nodes, I>,
     /// Fused syntax pass shared by prepared groups.
-    prefix: ryo_operators::prefix::PrefixService<I>,
+    prefix: ryo_operators::prefix::PrefixService<I, Lookup>,
     /// Measuring adapter.
     instruments: I,
     /// Marker tying this evaluation service to its scan environment's `Locate` type.
     _locate: core::marker::PhantomData<fn() -> L>,
 }
 
-impl<Pass, Nodes, L, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
-    core::fmt::Debug for EvaluationService<Pass, Nodes, L, I, D>
+impl<Pass, Nodes, L, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
+    core::fmt::Debug for EvaluationService<Pass, Nodes, L, I, D, Tab, Lookup>
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(EvaluationService))
@@ -442,8 +442,8 @@ impl<Pass, Nodes, L, I, D: ryo_symbols::intern::interface::InternServicePort<Ins
     }
 }
 
-impl<Pass, Nodes, L, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
-    EvaluationService<Pass, Nodes, L, I, D>
+impl<Pass, Nodes, L, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
+    EvaluationService<Pass, Nodes, L, I, D, Tab, Lookup>
 where
     L: Locate,
     I: Instruments,
@@ -688,13 +688,13 @@ where
     }
     /// Constructs an [`EvaluationService`] owning `pass`, `nodes`, and `instruments`.
     #[must_use = "Store EvaluationService inside FileLendService."]
-    pub(crate) fn new(pass: Pass, nodes: Nodes, dictionaries: D, instruments: I) -> Self {
+    pub(crate) fn new(pass: Pass, nodes: Nodes, dictionaries: D, table: Tab, lookup: Lookup, instruments: I) -> Self {
         let dispatch = RuleDispatchService::new(nodes, instruments.clone());
         Self {
             pass,
-            upfront: UpfrontWords::new(dictionaries),
+            upfront: UpfrontWords::new(dictionaries,table,lookup.clone()),
             dispatch,
-            prefix: ryo_operators::prefix::PrefixService::new(instruments.clone()),
+            prefix: ryo_operators::prefix::PrefixService::new(instruments.clone(),lookup),
             instruments,
             _locate: core::marker::PhantomData,
         }
@@ -1055,13 +1055,13 @@ enum ReleasePhase {
 }
 
 /// Configures the active frame slot coloring on every prepared group matching `language`.
-fn apply_group_coloring<S, H, I>(
+fn apply_group_coloring<S, H>(
     groups: &mut BTreeMap<GroupKey, GroupWorkerState<S>>,
     shared: &FrozenScan<'_, H>,
     language: FileLanguage,
     canonical_order: BindingOrder,
 ) where
-    I: Instruments,
+
     S: Tables,
 {
     for (key, worker_group) in groups.iter_mut() {
@@ -1080,7 +1080,7 @@ fn apply_group_coloring<S, H, I>(
 }
 
 /// Releases expired frame slots for `binding`'s prepared group at `phase`.
-fn advance_group_release<S, H, I>(
+fn advance_group_release<S, H>(
     shared: &FrozenScan<'_, H>,
     groups: &mut BTreeMap<GroupKey, GroupWorkerState<S>>,
     language: FileLanguage,
@@ -1088,7 +1088,7 @@ fn advance_group_release<S, H, I>(
     phase: ReleasePhase,
     next_unreleased: &mut Vec<GroupTurnCursor>,
 ) where
-    I: Instruments,
+
     S: Tables,
 {
     let Some(spec) = shared.state().bindings.get(usize::from(binding.0)) else {
@@ -1143,14 +1143,11 @@ struct GroupTurnCursor {
 }
 
 /// Checks whether `rules` visits each prepared group's dense `BindingNumber`s in strictly ascending order.
-fn is_canonical_binding_order<H, I>(
+fn is_canonical_binding_order<H>(
     rules: &[EnabledRule],
     language: FileLanguage,
     shared: &FrozenScan<'_, H>,
-) -> BindingOrder
-where
-    I: Instruments,
-{
+) -> BindingOrder {
     let mut last_by_group: Vec<GroupTurnCursor> = Vec::new();
     for enabled in rules {
         let Some(spec) = shared.state().bindings.get(usize::from(enabled.binding.0)) else {
@@ -1285,11 +1282,11 @@ where
 }
 
 /// Activates syntax prefix roots for every non-skipped, partial-free rule on the open file.
-fn activate_surviving_prefix_roots<S, H, P, O, I>(
+fn activate_surviving_prefix_roots<S, H, P, O>(
     loop_ctx: &RuleLoopContext<'_, S, P, O>,
     state: &mut RuleDispatchState<'_, '_, S, H>,
 ) where
-    I: Instruments,
+
     S: Tables,
 {
     let shared = state.shared.state();

@@ -93,7 +93,7 @@ struct LocationColumnSpec {
 /// Locates every row of `table` by reading its first valid `Span` or `Node` column through column
 /// cursors (`reader.column(col).at(row)`), incurring zero scalar `owned_cell` crossings.
 #[must_use = "Pass the located AnswerPlace slice into AnswerTable::publish."]
-pub(crate) fn locate_answer_rows<S, I>(
+pub(crate) fn locate_answer_rows<S>(
     buffers: &mut FileBuffers<S>,
     table: &S::Table,
     shape: &Shape,
@@ -101,7 +101,7 @@ pub(crate) fn locate_answer_rows<S, I>(
     mut place_span: impl FnMut(ByteSpan) -> AnswerPlace,
 ) -> Vec<AnswerPlace>
 where
-    I: Instruments,
+
     S: Tables,
 {
     let columns = ryo_table::table::schema::Shape::as_ref(shape);
@@ -159,17 +159,17 @@ where
 }
 
 /// Constructed sub-service owning the completeness service and measuring adapter for per-rule evaluation.
-pub(crate) struct RuleEvalService<Runner, Op, I, D> {
+pub(crate) struct RuleEvalService<Runner, Op, I, D, Tab, Lookup> {
     /// Word operations used for catalog and renderer data.
-    pub(super) catalog_words: crate::scan::concepts::file_inputs::service::CatalogWords<D>,
+    pub(super) catalog_words: crate::scan::concepts::file_inputs::service::CatalogWords<D, Tab, Lookup>,
     /// Completeness service owning the operator runner and operator catalog.
     completeness: CompletenessService<Runner, Op>,
     /// Measuring adapter.
     instruments: I,
 }
 
-impl<Runner, Op, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
-    core::fmt::Debug for RuleEvalService<Runner, Op, I, D>
+impl<Runner, Op, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
+    core::fmt::Debug for RuleEvalService<Runner, Op, I, D, Tab, Lookup>
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(RuleEvalService))
@@ -177,18 +177,18 @@ impl<Runner, Op, I, D: ryo_symbols::intern::interface::InternServicePort<Instrum
     }
 }
 
-impl<Runner, Op, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
-    RuleEvalService<Runner, Op, I, D>
+impl<Runner, Op, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
+    RuleEvalService<Runner, Op, I, D, Tab, Lookup>
 where
     Op: OperatorCatalog,
     I: Instruments,
 {
     /// Constructs a [`RuleEvalService`] owning `runner`, `operators`, and `instruments`.
     #[must_use = "Store RuleEvalService inside RuleDispatchService."]
-    pub(crate) fn new(runner: Runner, operators: Op, dictionaries: D, instruments: I) -> Self {
+    pub(crate) fn new(runner: Runner, operators: Op, dictionaries: D, table: Tab, lookup: Lookup, instruments: I) -> Self {
         Self {
             catalog_words: crate::scan::concepts::file_inputs::service::CatalogWords::new(
-                dictionaries,
+                dictionaries,table,lookup,
             ),
             completeness: CompletenessService::new(runner, operators),
             instruments,
@@ -393,9 +393,9 @@ where
 }
 
 /// Short-lived exclusive access to the current node's execution resources.
-pub(crate) struct NodeExecutionService<'a, 'f, Runner, Op, S: Tables, F: FactAccess, Loc, I, D> {
+pub(crate) struct NodeExecutionService<'a, 'f, Runner, Op, S: Tables, F: FactAccess, Loc, I, D, Tab, Lookup> {
     /// Shared execution and profiling services.
-    pub(super) eval: &'a RuleEvalService<Runner, Op, I, D>,
+    pub(super) eval: &'a RuleEvalService<Runner, Op, I, D, Tab, Lookup>,
     /// Active rule's input views.
     pub(super) ctx: &'a NodeEvalContext<'a, S>,
     /// Worker buffers and dictionary.
@@ -413,8 +413,8 @@ impl<
     F,
     Loc,
     I,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-> NodeExecutionService<'_, '_, Runner, Op, S, F, Loc, I, D>
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+> NodeExecutionService<'_, '_, Runner, Op, S, F, Loc, I, D, Tab, Lookup>
 where
     S: Tables,
     Runner: Run<S>,
@@ -542,9 +542,9 @@ impl<
     F,
     Loc,
     I,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
 > super::interface::RuleEvalServicePort<S>
-    for NodeExecutionService<'_, '_, Runner, Op, S, F, Loc, I, D>
+    for NodeExecutionService<'_, '_, Runner, Op, S, F, Loc, I, D, Tab, Lookup>
 where
     S: Tables,
     Runner: Run<S>,
@@ -609,13 +609,13 @@ where
 
 /// The live operator frame owns both views of the same provider loan and
 /// consumes the result before the restricted buffers go out of scope.
-struct NodeFrameService<'a, 'f, Runner, Op, S: Tables, F: FactAccess, Loc, I, Finish, D> {
+struct NodeFrameService<'a, 'f, Runner, Op, S: Tables, F: FactAccess, Loc, I, Finish, D, Tab, Lookup> {
     /// Shared operator and completeness services.
-    eval: &'a RuleEvalService<Runner, Op, I, D>,
+    eval: &'a RuleEvalService<Runner, Op, I, D, Tab, Lookup>,
     /// File-local operator memo and table storage.
     buffers: &'a mut FileBuffers<S>,
     /// Current file's plan inputs.
-    inputs: FileInputs<'a, 'f, S, F, I, D>,
+    inputs: FileInputs<'a, 'f, S, F, D, Tab, Lookup>,
     /// Render resources borrowing the same facts as the inputs.
     resources: FileResources<'a, 'f, F, D>,
     /// Worker span locator.
@@ -632,8 +632,8 @@ impl<
     Loc,
     I,
     Finish,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-> NodeFrameService<'_, '_, Runner, Op, S, F, Loc, I, Finish, D>
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+> NodeFrameService<'_, '_, Runner, Op, S, F, Loc, I, Finish, D, Tab, Lookup>
 where
     S: Tables,
     Runner: Run<S>,
@@ -674,7 +674,7 @@ where
                 .runner()
                 .run(plan, node, buffers, &mut inputs, &mut resources)?;
             let demanded = inputs.take_demanded_catalog();
-            if RuleEvalService::<Runner, Op, I, D>::collect_demanded_partials(
+            if RuleEvalService::<Runner, Op, I, D, Tab, Lookup>::collect_demanded_partials(
                 cache, &demanded, partials,
             ) == Presence::Present
             {
@@ -698,7 +698,7 @@ where
                     })
                     .map(|()| {
                         let demanded = inputs.take_demanded_catalog();
-                        if RuleEvalService::<Runner, Op, I, D>::collect_demanded_partials(
+                        if RuleEvalService::<Runner, Op, I, D, Tab, Lookup>::collect_demanded_partials(
                             cache, &demanded, partials,
                         ) == Presence::Present
                         {

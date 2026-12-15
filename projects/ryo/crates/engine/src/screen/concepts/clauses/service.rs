@@ -368,7 +368,7 @@ where
         let complete = file.complete();
         let kinds_missing = if clause.has_kinds == Presence::Present {
             if complete.kinds == ProjectionCoverage::Complete {
-                ryo_tree::tree_read::service::intersects(file.tree().kinds_present(), &clause.kinds)
+                file.intersects(&clause.kinds)
                     == Presence::Absent
             } else {
                 false

@@ -585,14 +585,14 @@ where
 /// # Errors
 ///
 /// Returns [`FileRefusal::Answer`] if `ctx.file` has no source path in `ctx.paths`.
-fn publish_locations<S, I>(
+fn publish_locations<S>(
     words: &AnswerWords,
     buffers: &mut FileBuffers<S>,
     ctx: &CertifiedLocationContext<'_>,
     mut locate_span: impl FnMut(ByteSpan) -> AnswerPlace,
 ) -> Result<S::Answers, FileRefusal>
 where
-    I: instrumentation::Instruments,
+
     S: Tables,
 {
     let shape = location_shape(ctx.located.columns);

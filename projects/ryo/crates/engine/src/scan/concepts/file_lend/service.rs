@@ -59,8 +59,8 @@ impl<
     P,
     O,
     X,
-    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-> NumberedConsumer for VisitConsumer<'_, '_, Pass, Nodes, I, S, L, H, P, O, X, D>
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort,
+> NumberedConsumer for VisitConsumer<'_, '_, Pass, Nodes, I, S, L, H, P, O, X, D, Tab, Lookup>
 where
     S: Tables,
     L: Locate,
@@ -103,17 +103,17 @@ where
 }
 
 /// Constructed sub-service owning per-file reader delivery and evaluation dispatch.
-pub(crate) struct FileLendService<Pass, Nodes, Sym, L, I, D> {
+pub(crate) struct FileLendService<Pass, Nodes, Sym, L, I, D, Tab, Lookup> {
     /// Per-file evaluation child service.
-    eval: EvaluationService<Pass, Nodes, L, I, D>,
+    eval: EvaluationService<Pass, Nodes, L, I, D, Tab, Lookup>,
     /// Language symbol table collaborator for clearing per-visit arenas.
     symbols: Sym,
     /// Measuring adapter.
     instruments: I,
 }
 
-impl<Pass, Nodes, Sym, L, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
-    core::fmt::Debug for FileLendService<Pass, Nodes, Sym, L, I, D>
+impl<Pass, Nodes, Sym, L, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
+    core::fmt::Debug for FileLendService<Pass, Nodes, Sym, L, I, D, Tab, Lookup>
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(FileLendService))
@@ -121,8 +121,8 @@ impl<Pass, Nodes, Sym, L, I, D: ryo_symbols::intern::interface::InternServicePor
     }
 }
 
-impl<Pass, Nodes, Sym, L, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
-    FileLendService<Pass, Nodes, Sym, L, I, D>
+impl<Pass, Nodes, Sym, L, I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>, Tab: ryo_table::table::interface::TableServicePort, Lookup: ryo_tree::tree_lookup::interface::TreeLookupServicePort>
+    FileLendService<Pass, Nodes, Sym, L, I, D, Tab, Lookup>
 where
     Sym: SymbolTable,
     L: Locate,
@@ -135,9 +135,10 @@ where
         nodes: Nodes,
         symbols: Sym,
         dictionaries: D,
+        table: Tab, lookup: Lookup,
         instruments: I,
     ) -> Self {
-        let eval = EvaluationService::new(pass, nodes, dictionaries, instruments.clone());
+        let eval = EvaluationService::new(pass, nodes, dictionaries, table, lookup, instruments.clone());
         Self {
             eval,
             symbols,

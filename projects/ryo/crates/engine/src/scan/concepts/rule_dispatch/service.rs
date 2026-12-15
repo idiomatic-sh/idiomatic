@@ -11,7 +11,7 @@ use crate::scan::concepts::answers::service::{CertifiedLocationContext, Location
 use crate::scan::concepts::answers::types::AnswerPlace;
 use crate::scan::concepts::completeness::service::CoverageService;
 use crate::scan::concepts::crossing_origins::service::{
-    FilteredCrossing, ancestors_of, descendants_of, extent_limit, extract_filtered_node_ids,
+    FilteredCrossing, ancestors_of, extent_limit, extract_filtered_node_ids,
     filter_crossing_table, find_node_column,
 };
 use crate::scan::concepts::crossing_origins::types::{
@@ -95,7 +95,7 @@ where
 }
 
 /// Resolves `enabled`'s prepared group, worker group, layout, and dense binding ordinal.
-fn resolve_rule_group<'a, 's, S, H, I>(
+fn resolve_rule_group<'a, 's, S, H>(
     enabled: &EnabledRule,
     language: FileLanguage,
     shared: &'s FrozenScan<'s, H>,
@@ -569,6 +569,32 @@ where
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
 {
+/// Strict descendants of `seeds` strictly below `limit`, returned sorted and distinct.
+#[must_use = "Use the sorted descendant positions to restrict bounded crossings."]
+fn descendants_of(
+    &self,
+    seeds: &[Position],
+    limit: Position,
+) -> Vec<Position> {
+    let limit_raw = u32::from(limit);
+    let mut seen: rustc_hash::FxHashSet<Position> = rustc_hash::FxHashSet::default();
+    let mut pending: Vec<Position> = seeds
+        .iter()
+        .copied()
+        .filter(|&pos| u32::from(pos) < limit_raw)
+        .collect();
+    while let Some(parent) = pending.pop() {
+        for child in self.rule.dispatch.eval.child_rows(self.eval_ctx.tree, parent) {
+            if u32::from(child) < limit_raw && seen.insert(child) {
+                pending.push(child);
+            }
+        }
+    }
+    let mut out: Vec<Position> = seen.into_iter().collect();
+    out.sort_unstable();
+    out
+}
+
     /// Reports whether `partials` is empty, `verdict` permits screen-absent skips, and `crossing_idx`
     /// was proved absent by screening.
     fn crossing_screened_absent(
@@ -872,7 +898,7 @@ where
                     &[],
                     limit,
                 );
-                let descendants = descendants_of(self.eval_ctx.tree, &seeds, limit);
+                let descendants = self.descendants_of(&seeds, limit);
                 if descendants.is_empty() {
                     Ok(ResolvedBound::Empty)
                 } else {
@@ -962,7 +988,7 @@ where
                 let limit_raw = u32::from(extent_limit(self.eval_ctx.tree, *extent));
                 let mut rows = Vec::new();
                 for parent in parents {
-                    for child in self.eval_ctx.tree.child_rows(parent) {
+                    for child in self.rule.dispatch.eval.child_rows(self.eval_ctx.tree,parent) {
                         if u32::from(child) < limit_raw {
                             rows.push(child);
                         }
@@ -976,7 +1002,7 @@ where
                     return Ok(Vec::new());
                 }
                 let limit = extent_limit(self.eval_ctx.tree, *extent);
-                descendants_of(self.eval_ctx.tree, &from, limit)
+                self.descendants_of(&from, limit)
             }
             NodeDemand::Above(inner, extent) => {
                 let from = self.eval_node_demand(inner, partials)?;

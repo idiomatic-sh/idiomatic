@@ -469,8 +469,7 @@ fn filter_edge_candidates(
                 });
             } else {
                 for_each_position(candidates, |pos| {
-                    if tree
-                        .children_of(pos)
+                    if ryo_tree::tree_read::types::Element::from((tree,pos)).children
                         .iter()
                         .copied()
                         .any(|child| set.contains_position(child) == BitHit::Present)

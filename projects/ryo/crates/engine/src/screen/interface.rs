@@ -62,6 +62,9 @@ pub trait ScreenFile {
     /// The file's syntax tree.
     fn tree(&self) -> &ryo_tree::tree_read::types::FileColumns;
 
+    /// Ask the file worker whether a requested grammar kind occurs.
+    fn intersects(&self, kinds: &ryo_tree::tree_read::types::KindsPresent) -> ryo_tree::tree_read::types::Presence;
+
     /// The file's bytes, for text tests.
     fn source(&self) -> ByteSlice<'_>;
 

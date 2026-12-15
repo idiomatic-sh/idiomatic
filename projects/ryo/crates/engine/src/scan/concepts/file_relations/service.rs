@@ -382,13 +382,10 @@ where
     }
 }
 
-/// Bind spelling translation for this worker's file relations.
+/// Translate host values using only the selected dictionary operations.
 #[derive(Debug)]
-pub(crate) struct RelationWords<D> {
-    /// Resolve spellings in a worker dictionary.
-    pub(crate) dictionaries: D,
-}
-impl<D: ryo_symbols::intern::interface::InternServicePort> RelationWords<D> {
+pub(crate) struct HostWords<D>(pub(crate) D);
+impl<D: ryo_symbols::intern::interface::InternServicePort> HostWords<D> {
     /// Fill the selected host columns with this worker's dictionary numbering.
     pub(crate) fn fill_host<'a>(
         &self,
@@ -407,7 +404,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> RelationWords<D> {
                 cells.push(match value {
                     super::types::HostValue::Word(word) => word,
                     super::types::HostValue::Text(text) => {
-                        CellWord::from(u64::from(u32::from(self.dictionaries.intern(words, text))))
+                        CellWord::from(u64::from(u32::from(self.0.intern(words, text))))
                     }
                 });
             }
@@ -415,6 +412,19 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> RelationWords<D> {
         }
         Ok(())
     }
+}
+
+/// Bind spelling translation for this worker's file relations.
+#[derive(Debug)]
+pub(crate) struct RelationWords<D, Tab> {
+    /// Resolve spellings in a worker dictionary.
+    pub(crate) dictionaries: D,
+    /// Build the mapping from each file to the worker vocabulary.
+    pub(crate) table: Tab,
+    /// Translate host cells with the selected dictionary.
+    hosts: HostWords<D>,
+}
+impl<D: ryo_symbols::intern::interface::InternServicePort, Tab: ryo_table::table::interface::TableServicePort> RelationWords<D, Tab> {
     /// Materializes and packs each unique [`HostSource`] in `referenced` once into sendable
     /// `S::Packed` tables, interning text into `words` so every worker shares exact `TextId`s and
     /// cell buffers without repeating `HostTables::columns`.
@@ -442,8 +452,8 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> RelationWords<D> {
                     Some(shape) => {
                         let prepared = store.prepare(shape);
                         let mut filler = store.write_filled(&prepared);
-                        match self.fill_host(host.columns(source.table), words, &mut filler) {
-                            Ok(()) => match store.filled(filler) {
+                        match self.hosts.fill_host(host.columns(source.table), words, &mut filler) {
+                            Ok(()) => match ryo_table::fill_writer::interface::FillWriterServicePort::filled(filler) {
                                 Ok(validated) => {
                                     let table = store.bound(&validated);
                                     let width = ryo_table::table::schema::Shape::as_ref(shape).len();
@@ -503,7 +513,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> RelationWords<D> {
                         let prepared = ryo_operators::run::service::prepare(buffers, shape);
                         let mut filler =
                             ryo_operators::run::service::write_filled(buffers, &prepared);
-                        match self.fill_host(host.columns(source.table), words, &mut filler) {
+                        match self.hosts.fill_host(host.columns(source.table), words, &mut filler) {
                             Ok(()) => match ryo_operators::run::service::filled(buffers, filler) {
                                 Ok(validated) => {
                                     Ok(ryo_operators::run::service::bound(buffers, &validated))
@@ -526,8 +536,8 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> RelationWords<D> {
         results
     }
     /// Install the selected dictionary operations once.
-    pub(crate) fn new(dictionaries: D) -> Self {
-        Self { dictionaries }
+    pub(crate) fn new(dictionaries: D, table: Tab) -> Self {
+        Self { hosts: HostWords(dictionaries.clone()), dictionaries, table }
     }
     /// Synchronizes cached translations with `file_dict` and builds an immutable [`WordMap`]
     /// snapshot for one validated fill slot.
@@ -570,13 +580,13 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> RelationWords<D> {
                 cache.own_words.push(Half::from(u32::from(run_id)));
             }
         }
-        let mut map = ryo_table::table::service::word_map(
+        let mut map = self.table.word_map(
             WordRenumbering(&cache.base_words),
             reserved.clone(),
         );
         for (idx, &run_half) in cache.own_words.iter().enumerate() {
             let file_offset = base_len.saturating_add(u64::try_from(idx).unwrap_or(0_u64));
-            ryo_table::table::service::own(
+            self.table.own(
                 &mut map,
                 CellWord::from(file_offset),
                 CellWord::from(u64::from(u32::from(run_half))),
@@ -931,14 +941,14 @@ impl<D: ryo_symbols::intern::interface::InternServicePort> RelationWords<D> {
     }
     /// Reads all surviving language-declared named relations once in name order, retaining separate
     /// results, errors, and partials per schema.
-    pub(crate) fn read_named_tables<S, F, I>(
+    pub(crate) fn read_named_tables<S, F>(
         &self,
         facts: &mut F,
         ctx: &NamedReadContext<'_>,
         state: &mut NamedReadBuffers<'_, S>,
     ) -> NamedReadResult<S::Table>
     where
-        I: instrumentation::Instruments,
+
         S: Tables,
         F: FactAccess,
     {

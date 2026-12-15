@@ -123,19 +123,19 @@ where
     /// # Errors
     ///
     /// Propagates any [`OperatorFault`] raised while evaluating an affected cross-file step.
-    pub fn restrict_uncertain<S, Kit>(
+    pub fn restrict_uncertain<S>(
         &self,
         plan: &PreparedProgram,
         root: PlanNodeId,
         incomplete: &[IncompleteRead],
         buffers: &mut FileBuffers<S>,
-        inputs: &mut impl PlanInputs<S, Instruments = Kit>,
-        resources: &mut impl Resources<Instruments = Kit>,
+        inputs: &mut impl PlanInputs<S>,
+        resources: &mut impl Resources,
     ) -> Result<(), OperatorFault>
     where
         S: Tables,
         R: Run<S>,
-        Kit: instrumentation::Instruments,
+
     {
         if incomplete.is_empty() {
             return Ok(());
@@ -323,7 +323,7 @@ fn filter_uncertain_output<S>(
         ryo_operators::run::service::write(buffers, &prepared, RowCount::from(kept_rows.len()));
     {
         let reader = ryo_operators::run::service::read(buffers, &handle);
-        writer.gather(&reader, &kept_rows, &all_cols);
+        writer.gather(all_cols.iter().map(|&col| kept_rows.iter().map(move |&row| reader.cell(row,col))),RowCount::from(kept_rows.len()));
     }
     let filtered = writer.finish();
     ryo_operators::run::service::seed(buffers, node, filtered);

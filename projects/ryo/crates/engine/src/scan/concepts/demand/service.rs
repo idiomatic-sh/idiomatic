@@ -220,16 +220,13 @@ struct DemandAccumulator {
 }
 
 /// Accumulates one runnable binding's relation, named, and tree demands into `accum`.
-fn accumulate_binding_demand<H, I>(
+fn accumulate_binding_demand<H>(
     shared: &FrozenScan<'_, H>,
     group: &PreparedGroup,
     binding_num: BindingNumber,
     lang_decls: &'static [FileRelation],
     accum: &mut DemandAccumulator,
-) -> Result<(), BindingRefusal>
-where
-    I: instrumentation::Instruments,
-{
+) -> Result<(), BindingRefusal> {
     let reads = ryo_programs::reads(&group.bound, binding_num)
         .map_err(|err| BindingRefusal::from(err.to_string()))?;
     accum.demand.has_plan = Presence::Present;
@@ -291,15 +288,12 @@ struct ResolvedBinding<'s> {
 }
 
 /// Resolves one enabled binding into its [`ResolvedBinding`] or a [`FileRefusal`].
-fn resolve_binding_for_demand<'s, H, I>(
+fn resolve_binding_for_demand<'s, H>(
     shared: &'s FrozenScan<'s, H>,
     host_refusals: &BTreeMap<HostSource, FileRefusal>,
     language: FileLanguage,
     binding: BindingPlace,
-) -> Result<ResolvedBinding<'s>, FileRefusal>
-where
-    I: instrumentation::Instruments,
-{
+) -> Result<ResolvedBinding<'s>, FileRefusal> {
     let binding_spec = shared
         .state()
         .bindings
@@ -335,15 +329,12 @@ where
 
 /// Computes the per-file [`FileDemand`] for one selection of enabled bindings against `shared`.
 #[must_use = "Inspect FileDemand to determine whether to lend the file and what relations to request."]
-pub(crate) fn compute_file_demand<H, I>(
+pub(crate) fn compute_file_demand<H>(
     shared: &FrozenScan<'_, H>,
     host_refusals: &BTreeMap<HostSource, FileRefusal>,
     language: FileLanguage,
     rules: EnabledRules<'_>,
-) -> FileDemand
-where
-    I: instrumentation::Instruments,
-{
+) -> FileDemand {
     let mut accum = DemandAccumulator {
         named_by_name: BTreeMap::new(),
         absent_by_name: BTreeMap::new(),
@@ -407,16 +398,16 @@ where
     /// Resolves per-file demand, interning by `(language, selection)` and borrowing directly without
     /// cloning on cache hit.
     #[must_use = "Use the borrowed FileDemand to drive the file visit."]
-    pub(crate) fn resolve_file_demand<'a, S, L, H, K>(
+    pub(crate) fn resolve_file_demand<'a, S, L, H>(
         &self,
         common_demands: &'a mut FxHashMap<SelectionKey, FileDemand>,
-        core: &ScanScratchCore<'_, S, L, H, K>,
+        core: &ScanScratchCore<'_, S, L, H>,
         language: FileLanguage,
         rules: EnabledRules<'_>,
     ) -> &'a FileDemand
     where
         S: Tables,
-        K: instrumentation::Instruments,
+
     {
         let point = ScanPoint::ScanDemand.into();
         let start = self.instruments.enter(point);
