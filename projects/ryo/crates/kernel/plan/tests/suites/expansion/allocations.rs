@@ -25,6 +25,6 @@ fn empty_packs_do_not_retain_scopes() {
         assert_eq!(value.unplanned.len(), 0);
     }
     assert_eq!(crate::live_bytes(), retained);
-    // Each fresh graph may allocate its empty, shared output shape once.
+    // Each expanded pack may allocate its empty, shared output shape once.
     assert!(crate::blocks() <= before + packs);
 }

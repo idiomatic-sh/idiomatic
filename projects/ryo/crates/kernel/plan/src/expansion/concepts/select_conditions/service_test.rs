@@ -13,7 +13,7 @@ use ryo_ryoql::{ArgumentValue, Columns, Renaming};
 use ryo_ryoql::{Expression, RuleProgram};
 
 #[test]
-fn fold_expressions_combines_aliased_columns_with_and() {
+fn joined_select_conjoins_keys_and_an_unfiltered_source_matches_every_row() {
     let pack = lower_fixture::single_pack(
         "two",
         r#"let j = select l.id, l.file, l.span from "syntax-tree" as l join "syntax-tree" as r on l.id = r.id; emit j subject file key(span);"#,
@@ -60,6 +60,10 @@ fn check(owner: &impl SelectConditionsServicePort, log: &TestEventLog) {
 
     let point = "ryo_plan::expansion::concepts::filters::service::lower_select_condition";
     assert_eq!(count_enters(&log.events(), point), 0);
+    assert_eq!(
+        owner.all_conditions(std::iter::empty()),
+        RowCondition::Every
+    );
     let params = HashMap::new();
     let missing = PlanLoweringError::UnknownParameter(WrittenText::from(String::from("missing")));
     assert_eq!(owner.lower_select_condition(select, &params), Err(missing));

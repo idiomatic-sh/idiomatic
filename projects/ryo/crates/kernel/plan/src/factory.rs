@@ -245,7 +245,7 @@ where
             expansion::fragment_statements::factory::new(kit.clone(), conditions.clone());
         let parts = ExpansionParts {
             relations: expansion::relations::factory::new(catalog, kit.clone()),
-            outputs: expansion::pack::factory::new(kit.clone()),
+            pack: expansion::pack::factory::new(kit.clone()),
             fragments: fragments.clone(),
             conditions: conditions.clone(),
             joins: expansion::join::factory::new(kit.clone(), conditions, fragments),

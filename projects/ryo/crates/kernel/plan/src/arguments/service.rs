@@ -1,8 +1,8 @@
 //! Resolve repeated arguments and consume typed values by name.
+use super::constants::POINT_DEDUPLICATE_ARGS;
 use crate::arguments::interface::ArgumentsServicePort;
 use crate::arguments::types::{ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArgValue};
 use crate::deduplication::interface::DeduplicationServicePort;
-use crate::expansion::constants::POINT_DEDUPLICATE_ARGS;
 use crate::lower::types::{PlanLoweringError, WrittenText};
 use instrumentation::Instruments;
 use ryo_operators::{

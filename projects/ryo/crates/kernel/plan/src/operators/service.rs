@@ -1,16 +1,16 @@
 //! Build typed operator calls and reject unconsumed arguments.
 
-use crate::arguments::interface::ArgumentsServicePort;
-use crate::arguments::types::{
-    ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArg, OperatorSpelling,
-};
-use crate::expansion::constants::POINT_BUILD_OPERATOR_CALL;
-use crate::expansion::constants::{
+use super::constants::POINT_BUILD_OPERATOR_CALL;
+use crate::arguments::constants::{
     ARG_AFTER, ARG_BEFORE, ARG_COLUMN, ARG_COLUMNS, ARG_COUNT, ARG_DESTINATION, ARG_DIGEST,
     ARG_DISTINCT, ARG_DOMAIN, ARG_EDGE, ARG_EDGES, ARG_FROM, ARG_KEYS, ARG_LATTICE, ARG_LEFT,
     ARG_LEFT_ON, ARG_LEFT_ORDER, ARG_LOWER, ARG_ORDER, ARG_OUTPUT, ARG_POSITION, ARG_RANK,
     ARG_RELATION, ARG_RIGHT, ARG_RIGHT_ON, ARG_RIGHT_ORDER, ARG_ROOT, ARG_SETS, ARG_SOURCE,
     ARG_STATE, ARG_STEP, ARG_TEXT, ARG_UPPER, ARG_WORD,
+};
+use crate::arguments::interface::ArgumentsServicePort;
+use crate::arguments::types::{
+    ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArg, OperatorSpelling,
 };
 use crate::lower::types::{PlanLoweringError, WrittenText};
 use crate::operators::interface::OperatorsServicePort;

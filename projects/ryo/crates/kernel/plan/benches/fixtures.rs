@@ -74,8 +74,6 @@ pub(crate) fn change_merged_nodes(rows: &mut [String]) -> Result<(), ReplayError
     Ok(())
 }
 
-// Unit tests, contracts and replays mirror this wiring so each target selects its recorder.
-
 /// The pack, both roots, and their linked modules are prepared before timing.
 pub(crate) struct PackInput<X> {
     /// Public expansion service with the selected recorder.

@@ -43,7 +43,7 @@ pub(super) trait LowerEnv: Send + Sync {
     /// Selected query checker.
     type Typing: TypingServicePort;
     /// Pack expansion seam.
-    type ExpansionServicePort: ExpansionServicePort;
+    type Expansion: ExpansionServicePort;
     /// Syntax kind check seam.
     type KindCheck: KindCheck;
     /// Marking passes run over expanded steps.
@@ -68,7 +68,7 @@ where
     I: Instruments,
 {
     type Sessions = S;
-    type ExpansionServicePort = X;
+    type Expansion = X;
     type KindCheck = K;
     type Typing = T;
     type Passes = P;
@@ -88,7 +88,7 @@ pub(super) struct CutPolicies<R, F> {
 /// The same collaborator bundle projected through the service's environment.
 type BoundParts<E> = LowerParts<
     <E as LowerEnv>::Sessions,
-    <E as LowerEnv>::ExpansionServicePort,
+    <E as LowerEnv>::Expansion,
     <E as LowerEnv>::KindCheck,
     <E as LowerEnv>::Typing,
     <E as LowerEnv>::Passes,
@@ -143,7 +143,7 @@ impl<E: LowerEnv> LowerService<E> {
     #[must_use = "Constructing LowerService has no effect unless the service is used."]
     pub(super) fn new(
         sessions: E::Sessions,
-        expand: E::ExpansionServicePort,
+        expand: E::Expansion,
         kind_check: E::KindCheck,
         typing: E::Typing,
         passes: E::Passes,

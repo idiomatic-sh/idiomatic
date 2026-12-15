@@ -1,4 +1,5 @@
 //! Expansion service: lowers a pack's rules and fragments into numbered, hash-consed steps.
+use crate::arguments::constants::{ARG_FROM, ARG_LEFT, ARG_RIGHT};
 use crate::arguments::types::{ArgKey, ArgKeyRef, LoweredArg, LoweredArgValue, OperatorSpelling};
 use crate::deduplication::interface::DeduplicationServicePort;
 use crate::expansion::concepts::fragment_statements::interface::FragmentStatementsServicePort;
@@ -14,7 +15,7 @@ use crate::expansion::concepts::state::types::{
     FragmentAlias, FragmentInstance, ModuleId, ModuleRef, ObservationVisibility, PackExpander,
     ProgramScope, RelationKeyRef, RelationLen, RollbackMark, StepBinding, StepLen, UnboundStepKind,
 };
-use crate::expansion::constants::{ARG_FROM, ARG_LEFT, ARG_RIGHT, RELATION_ARGUMENTS};
+use crate::expansion::constants::RELATION_ARGUMENTS;
 use crate::expansion::interface::{ExpandRequest, ExpansionParts, ExpansionServicePort};
 use crate::expansion::types::{ExpandedFailure, ExpandedPack, Steps};
 use crate::lower::constants::{PlanCount, PlanPoint};
@@ -132,9 +133,9 @@ pub fn replace(steps: &mut Steps, step: StepNumber, call: OperatorCall, inputs: 
 
 /// Concrete [`ExpansionServicePort`] service backed by injected collaborators and `Instruments`.
 #[derive(Debug)]
-pub(super) struct ExpansionService<R, U, F, J, T, S, O, A, B, I> {
+pub(super) struct ExpansionService<R, P, F, J, C, S, O, A, B, I> {
     /// Scoped pack collaborators selected at composition.
-    parts: ExpansionParts<R, U, F, J, T, S>,
+    parts: ExpansionParts<R, P, F, J, C, S>,
     /// Operator catalog.
     operators: O,
     /// Build typed invocations after resolving inputs.
@@ -145,13 +146,13 @@ pub(super) struct ExpansionService<R, U, F, J, T, S, O, A, B, I> {
     instruments: I,
 }
 
-impl<R, U, F, J, T, S, O, A, B, I> ExpansionService<R, U, F, J, T, S, O, A, B, I>
+impl<R, P, F, J, C, S, O, A, B, I> ExpansionService<R, P, F, J, C, S, O, A, B, I>
 where
     R: RelationsServicePort,
-    U: PackServicePort,
+    P: PackServicePort,
     F: FragmentStatementsServicePort,
     J: JoinServicePort,
-    T: SelectConditionsServicePort,
+    C: SelectConditionsServicePort,
     S: StateServicePort,
     O: OperatorCatalog,
     A: DeduplicationServicePort,
@@ -161,7 +162,7 @@ where
     /// Construct the expansion service with its collaborators and measuring adapter.
     #[must_use = "Constructing ExpansionService has no effect unless the service is used."]
     pub(super) fn new(
-        parts: ExpansionParts<R, U, F, J, T, S>,
+        parts: ExpansionParts<R, P, F, J, C, S>,
         operators: O,
         arguments: A,
         calls: B,
@@ -252,7 +253,7 @@ where
             &program.emit_origin,
         )?;
         self.parts
-            .outputs
+            .pack
             .finish_written_program(expander, &scope, rule, program)
     }
 
@@ -693,14 +694,14 @@ where
     }
 }
 
-impl<R, U, F, J, T, S, O, A, B, I> ExpansionServicePort
-    for ExpansionService<R, U, F, J, T, S, O, A, B, I>
+impl<R, P, F, J, C, S, O, A, B, I> ExpansionServicePort
+    for ExpansionService<R, P, F, J, C, S, O, A, B, I>
 where
     R: RelationsServicePort,
-    U: PackServicePort,
+    P: PackServicePort,
     F: FragmentStatementsServicePort,
     J: JoinServicePort,
-    T: SelectConditionsServicePort,
+    C: SelectConditionsServicePort,
     S: StateServicePort,
     O: OperatorCatalog + Send + Sync,
     A: DeduplicationServicePort,

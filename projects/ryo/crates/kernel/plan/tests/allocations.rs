@@ -5,6 +5,8 @@ use std::io::Write;
 use std::process::Command;
 #[path = "support/expansion/builder.rs"]
 mod builder;
+#[path = "support/expansion/fixtures.rs"]
+mod inputs;
 #[path = "suites/allocations.rs"]
 mod suites;
 #[global_allocator]

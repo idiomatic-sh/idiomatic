@@ -1,6 +1,6 @@
 //! Expression and column-mention walks shared across marking passes.
 use super::interface::PlanExpressionsServicePort;
-use crate::expansion::constants::{
+use crate::arguments::constants::{
     DIR_ANCESTOR, DIR_CHILD, DIR_DEEP, DIR_DESCENDANT, DIR_NEAREST_ANCESTOR, DIR_NEXT_SIBLING,
     DIR_PARENT, DIR_PREVIOUS_SIBLING,
 };

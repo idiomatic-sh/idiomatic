@@ -323,6 +323,13 @@ impl<I: Instruments> SelectConditionsServicePort for SelectConditionsService<I> 
         }
     }
 
+    fn all_conditions(&self, predicates: impl Iterator<Item = PlanExpression>) -> RowCondition {
+        match fold_expressions(predicates, Junction::All) {
+            None => RowCondition::Every,
+            Some(cond) => RowCondition::Tested(cond.into()),
+        }
+    }
+
     fn lower_select_condition(
         &self,
         select: &Select,
@@ -345,12 +352,7 @@ impl<I: Instruments> SelectConditionsServicePort for SelectConditionsService<I> 
                 ),
             };
             let filters = lower_conjunction(&select.filters, parameters)?;
-            Ok(
-                match fold_expressions(keys.into_iter().chain(filters), Junction::All) {
-                    None => RowCondition::Every,
-                    Some(cond) => RowCondition::Tested(cond.into()),
-                },
-            )
+            Ok(self.all_conditions(keys.into_iter().chain(filters)))
         })
     }
 }

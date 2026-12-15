@@ -1,11 +1,12 @@
 //! Typing for tree axis, edge traversal (`closure`/`follow`/`cycles`), `ordered-dfs`, and `worklist`.
 use super::interface::GraphServicePort;
-use crate::expansion::constants::{
+use crate::arguments::constants::{
     ARG_AFTER, ARG_BEFORE, ARG_DESTINATION, ARG_DIRECTION, ARG_DOMAIN, ARG_EDGE, ARG_EDGES,
     ARG_FROM, ARG_KEYS, ARG_LATTICE, ARG_LOWER, ARG_ORDER, ARG_OUTPUT, ARG_RELATION, ARG_ROOT,
     ARG_SOURCE, ARG_STATE, ARG_UPPER, DIR_ANCESTOR, DIR_CHILD, DIR_DEEP, DIR_DESCENDANT,
-    DIR_NEAREST_ANCESTOR, DIR_NEXT_SIBLING, DIR_PARENT, DIR_PREVIOUS_SIBLING, OP_CYCLES,
+    DIR_NEAREST_ANCESTOR, DIR_NEXT_SIBLING, DIR_PARENT, DIR_PREVIOUS_SIBLING,
 };
+use crate::expansion::constants::OP_CYCLES;
 use crate::typing::concepts::checks::service as checks;
 use crate::typing::concepts::resolve::service as resolve;
 use crate::typing::constants::{COL_CHILD, COL_ID, COL_PARENT, COL_RELATED};

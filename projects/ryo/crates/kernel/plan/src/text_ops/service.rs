@@ -1,10 +1,7 @@
 //! Build span, text and tree operator calls.
 
-use crate::arguments::interface::ArgumentsServicePort;
-use crate::arguments::types::{ArgKeyRef, GivenArgs};
-use crate::captures::interface::CapturesServicePort;
-use crate::expansion::constants::POINT_BUILD_TEXT_AND_TREE_CALL;
-use crate::expansion::constants::{
+use super::constants::POINT_BUILD_TEXT_AND_TREE_CALL;
+use crate::arguments::constants::{
     ARG_BASE_LINE, ARG_CAPTURE, ARG_CAPTURE_LINE_OUTPUT, ARG_CAPTURE_OUTPUT,
     ARG_CAPTURE_TEXT_OUTPUT, ARG_CAPTURES, ARG_CHILD, ARG_CONTEXT, ARG_END, ARG_END_OUTPUT,
     ARG_FROM, ARG_ID, ARG_LABEL, ARG_LABELS, ARG_LEAF_LABEL, ARG_LEAVES, ARG_LINE_OUTPUT,
@@ -12,6 +9,9 @@ use crate::expansion::constants::{
     ARG_RELATION, ARG_REPLACEMENT, ARG_SEPARATOR, ARG_SPAN, ARG_START, ARG_START_OUTPUT, ARG_STEP,
     ARG_TAB_WIDTH, ARG_TEXT, ARG_TEXTS,
 };
+use crate::arguments::interface::ArgumentsServicePort;
+use crate::arguments::types::{ArgKeyRef, GivenArgs};
+use crate::captures::interface::CapturesServicePort;
 use crate::lower::types::{PlanLoweringError, WrittenText};
 use crate::text_ops::interface::TextOpsServicePort;
 use instrumentation::Instruments;

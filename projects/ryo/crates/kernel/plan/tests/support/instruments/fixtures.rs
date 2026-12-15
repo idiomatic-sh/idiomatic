@@ -1,4 +1,5 @@
 //! Local collaborator fixtures for `ryo_plan` instrumentation contract tests.
+use crate::inputs::{self, FixtureSyntaxEnv};
 use crate::recorder::EventLog;
 use instrumentation::{Instruments, Off};
 use ryo_operators::operator_catalog::service as operator_catalog;
@@ -26,9 +27,8 @@ use ryo_ryoql::parse::interface::ParseServicePort as _;
 use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
 use ryo_ryoql::{
     Check as _, CheckEnv, CheckService, CheckedQuery, ConditionSitesService,
-    ObservationInputsService, ProgramIdentityService, ProgramLineService, ProgramTextService,
-    QueryRequest, QuerySourceId, QuerySyntaxService, QueryText, QueryTokensService, QueryView,
-    RuleProgram, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService, ValidationService,
+    ObservationInputsService, QueryRequest, QuerySourceId, QueryView, RyoQlSyntaxService,
+    ValidationService,
 };
 use ryo_table::table::types::Count;
 
@@ -69,22 +69,6 @@ impl<M: Instruments, N: Instruments> MergeSessions for StandardMerge<M, N> {
         ))
         .merge()
     }
-}
-
-/// Environment wiring `ryo_ryoql::RyoQlSyntaxService` for fixture parsing.
-struct FixtureSyntaxEnv;
-
-impl RyoQlSyntaxEnv for FixtureSyntaxEnv {
-    type Documents = ProgramTextService<
-        ProgramLineService<
-            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
-            QueryTokensService<Self::Instruments>,
-            Self::Instruments,
-        >,
-        ProgramIdentityService<Self::Instruments>,
-        Self::Instruments,
-    >;
-    type Instruments = Off;
 }
 
 /// Environment wiring `ryo_ryoql::CheckService` for fixture checking.
@@ -164,7 +148,7 @@ return hits;
     .expect("filter module");
     let catalog = ryo_ql_syntax::query_module_catalog_try_new([fragment]).expect("filter catalog");
     let modules = ryo_ryoql::factory::new(
-        RyoQlSyntaxService::<FixtureSyntaxEnv>::new(grammar(), Off),
+        RyoQlSyntaxService::<FixtureSyntaxEnv>::new(inputs::grammar(), Off),
         Off,
     )
     .modules(&catalog)
@@ -175,7 +159,7 @@ return hits;
                 rule: RuleId::try_from(WrittenText::from(String::from("rule-ok")))
                     .expect("rule id"),
                 source: QuerySourceId::from(QueryView::from("rule-ok")),
-                program: parse_rule(valid_rule),
+                program: inputs::parse_rule(valid_rule),
                 role: RuleRole::Emits,
                 ordinal: RuleOrdinal::from(0_u32),
                 context: RuleContext::default(),
@@ -184,7 +168,7 @@ return hits;
                 rule: RuleId::try_from(WrittenText::from(String::from("rule-bad")))
                     .expect("rule id"),
                 source: QuerySourceId::from(QueryView::from("rule-bad")),
-                program: parse_rule(bad_kind_rule),
+                program: inputs::parse_rule(bad_kind_rule),
                 role: RuleRole::Emits,
                 ordinal: RuleOrdinal::from(1_u32),
                 context: RuleContext::default(),
@@ -212,24 +196,10 @@ pub(crate) fn first_binding_and_step() -> (BindingNumber, StepNumber) {
     )
 }
 
-/// Parse one rule string through `ryo_ryoql::factory::new`.
-fn parse_rule(source: &str) -> RuleProgram {
-    let parser = ryo_ryoql::factory::new(
-        RyoQlSyntaxService::<FixtureSyntaxEnv>::new(grammar(), Off),
-        Off,
-    );
-    let rule_text = RuleText::Written(QueryText::from(source.to_owned()));
-    parser
-        .rules(&[&rule_text])
-        .into_iter()
-        .next()
-        .expect("one parsed rule")
-}
-
 /// Front-end check one query string through `ryo_ryoql::CheckService`.
 pub(crate) fn check_query(source: &str) -> CheckedQuery {
     let checker = CheckService::<RyoqlCheckEnv>::new(
-        RyoQlSyntaxService::<FixtureSyntaxEnv>::new(grammar(), Off),
+        RyoQlSyntaxService::<FixtureSyntaxEnv>::new(inputs::grammar(), Off),
         CatalogService,
         OperatorCatalogService::new(OperatorItems::all(), Off),
         ConditionSitesService::new(Off),
@@ -252,21 +222,6 @@ pub(crate) fn check_query(source: &str) -> CheckedQuery {
         })
         .expect("contract query checks")
 }
-
-/// Wire the grammar for this fixture.
-const fn grammar() -> <FixtureSyntaxEnv as RyoQlSyntaxEnv>::Documents {
-    ProgramTextService::new(
-        ProgramLineService::new(
-            QuerySyntaxService::new(QueryTokensService::new(Off), Off),
-            QueryTokensService::new(Off),
-            Off,
-        ),
-        ProgramIdentityService::new(Off),
-        Off,
-    )
-}
-
-// Unit tests, contracts and replays mirror this wiring so each target selects its recorder.
 
 /// Wire the row parser and text builder to the same argument policy.
 fn operator_calls<I>(

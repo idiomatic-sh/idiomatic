@@ -1,10 +1,12 @@
 //! Typing for grouping, ordering, semantic rendering, and span projection calls.
 use super::interface::GroupingServicePort;
-use crate::expansion::constants::{
+use crate::arguments::constants::{
     ARG_BY, ARG_CONTEXT, ARG_COUNT, ARG_DIGEST, ARG_DISTINCT, ARG_END, ARG_END_OUTPUT, ARG_FROM,
     ARG_KEYS, ARG_LITERALS, ARG_MAX_LINE, ARG_NODE, ARG_ORDER, ARG_OUTPUT, ARG_POSITION, ARG_RANK,
-    ARG_SPAN, ARG_START, ARG_START_OUTPUT, ARG_STEP, ARG_TAB_WIDTH, ARG_TEXTS, OP_GROUP_COUNT,
-    OP_GROUP_DIGEST, OP_GROUP_MAX, OP_GROUP_MIN, OP_GROUP_ORDINAL,
+    ARG_SPAN, ARG_START, ARG_START_OUTPUT, ARG_STEP, ARG_TAB_WIDTH, ARG_TEXTS,
+};
+use crate::expansion::constants::{
+    OP_GROUP_COUNT, OP_GROUP_DIGEST, OP_GROUP_MAX, OP_GROUP_MIN, OP_GROUP_ORDINAL,
 };
 use crate::lower::types::WrittenText;
 use crate::typing::concepts::checks::service as checks;

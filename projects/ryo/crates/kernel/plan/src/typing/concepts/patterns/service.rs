@@ -1,6 +1,6 @@
 //! Typing for regex-backed source occurrence (`source-matches`) and text replacement (`replace`) calls.
 use super::interface::PatternsServicePort;
-use crate::expansion::constants::{
+use crate::arguments::constants::{
     ARG_BASE_LINE, ARG_CAPTURE, ARG_CAPTURE_LINE_OUTPUT, ARG_CAPTURE_OUTPUT,
     ARG_CAPTURE_TEXT_OUTPUT, ARG_CAPTURE_TEXTS, ARG_FROM, ARG_LINE_OUTPUT, ARG_OUTPUT, ARG_PATTERN,
     ARG_REPLACEMENT, ARG_SPAN, ARG_TEXT,

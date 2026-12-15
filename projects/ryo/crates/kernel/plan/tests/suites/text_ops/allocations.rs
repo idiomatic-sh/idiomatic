@@ -1,32 +1,40 @@
-//! Binding the selected text ops collaborators has no heap cost.
+//! Output names move from the caller without copying.
+use crate::inputs;
 use dhat::Profiler;
 use instrumentation::Off;
+use ryo_plan::text_ops::interface::TextOpsServicePort as _;
 
 #[test]
-fn bind_text_ops_without_allocating() {
+fn decode_bounds_within_output_budget() {
     if !crate::isolated(concat!(
         module_path!(),
-        "::bind_text_ops_without_allocating"
+        "::decode_bounds_within_output_budget"
     )) {
         return;
     }
     let _prof = Profiler::builder().testing().build();
-    let initial = crate::blocks();
     let retained = crate::live_bytes();
-    let calibration = std::hint::black_box(Box::new(42_u64));
-    assert!(crate::blocks() > initial);
-    drop(calibration);
-    let arguments = ryo_plan::factory::new(Off).arguments();
-    let parsers = ryo_plan::factory::new((arguments.clone(), Off)).parsers();
-    let before = crate::blocks();
-    assert_eq!(crate::live_bytes(), retained);
-    for n in [256_u32, 1024] {
+    for n in [256_u64, 1024] {
+        let initial = crate::blocks();
+        let mut allocated = 0_u64;
         for _ in 0..n {
-            let _service = std::hint::black_box(
-                ryo_plan::factory::new((arguments.clone(), parsers.clone(), Off)).text_ops(),
+            let binding = crate::blocks();
+            let arguments = ryo_plan::factory::new(Off).arguments();
+            let parsers = ryo_plan::factory::new((arguments.clone(), Off)).parsers();
+            let service = ryo_plan::factory::new((arguments, parsers, Off)).text_ops();
+
+            assert_eq!(crate::blocks(), binding);
+            let (mut given, operator, expected) = inputs::bounds();
+            let before = crate::blocks();
+            assert_eq!(
+                service.build_text_and_tree_call(&mut given, operator),
+                Ok(expected)
             );
+            assert_eq!(given.arguments.len(), 0);
+            allocated += crate::blocks() - before;
         }
-        assert_eq!(crate::blocks(), before);
+        assert!(crate::blocks() > initial);
+        assert_eq!(allocated, 0);
         assert_eq!(crate::live_bytes(), retained);
     }
 }

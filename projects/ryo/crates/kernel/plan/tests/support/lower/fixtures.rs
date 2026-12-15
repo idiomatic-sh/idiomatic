@@ -321,8 +321,6 @@ pub(crate) fn single_pack(id: &str, source: &str) -> PackPrograms {
     }
 }
 
-// Unit tests, contracts and replays mirror this wiring so each target selects its recorder.
-
 /// Wire the row parser and text builder to the same argument policy.
 pub(crate) fn operator_calls<I>(
     arguments: impl ArgumentsServicePort + Clone,

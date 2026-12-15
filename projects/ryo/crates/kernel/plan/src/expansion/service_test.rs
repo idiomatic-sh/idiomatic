@@ -633,7 +633,7 @@ fn expansion_separates_planned_rules_from_refused_ones() {
     let fragments = fragment_statements::factory::new(Off, conditions.clone());
     let parts = ExpansionParts {
         relations: relations::factory::new(CatalogService, Off),
-        outputs: pack::factory::new(Off),
+        pack: pack::factory::new(Off),
         fragments: fragments.clone(),
         joins: join::factory::new(Off, conditions.clone(), fragments),
         conditions,

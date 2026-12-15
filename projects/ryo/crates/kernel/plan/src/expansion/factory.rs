@@ -13,8 +13,8 @@ use instrumentation::Instruments;
 use ryo_operators::OperatorCatalog;
 
 /// Bind the pack graph, operator policy and recorder.
-pub(crate) fn new<R, U, F, J, T, S>(
-    parts: ExpansionParts<R, U, F, J, T, S>,
+pub(crate) fn new<R, P, F, J, C, S>(
+    parts: ExpansionParts<R, P, F, J, C, S>,
     operators: impl OperatorCatalog + Send + Sync,
     arguments: impl DeduplicationServicePort,
     calls: impl OperatorsServicePort,
@@ -22,10 +22,10 @@ pub(crate) fn new<R, U, F, J, T, S>(
 ) -> impl ExpansionServicePort
 where
     R: RelationsServicePort,
-    U: PackServicePort,
+    P: PackServicePort,
     F: FragmentStatementsServicePort,
     J: JoinServicePort,
-    T: SelectConditionsServicePort,
+    C: SelectConditionsServicePort,
     S: StateServicePort,
 {
     ExpansionService::new(parts, operators, arguments, calls, instruments)

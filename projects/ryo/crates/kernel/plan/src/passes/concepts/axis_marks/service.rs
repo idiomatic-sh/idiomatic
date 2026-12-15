@@ -1,6 +1,6 @@
 //! Downstream column-use reachability and axis exists-marking pass.
 use super::interface::AxisMarksServicePort;
-use crate::expansion::constants::{ARG_CHILD, ARG_ID};
+use crate::arguments::constants::{ARG_CHILD, ARG_ID};
 use crate::expansion::service as expansion;
 use crate::expansion::types::Steps;
 use crate::passes::concepts::axis_marks::types::ColumnUse;

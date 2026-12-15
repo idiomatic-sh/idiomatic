@@ -26,17 +26,17 @@ pub trait ExpansionServicePort: Send + Sync {
 
 /// The components that share a pack’s rule and fragment scopes.
 #[derive(Debug)]
-pub(crate) struct ExpansionParts<R, U, F, J, T, S> {
-    /// Relation lowering: context table calls, declared/bound descriptions, and interning.
+pub(crate) struct ExpansionParts<R, P, F, J, C, S> {
+    /// Resolve input relations and identify the file inventory.
     pub relations: R,
-    /// Pack expansion: initialization, rollback, rule recording, and emit building.
-    pub outputs: U,
+    /// Record declared observations and resolve the written emit.
+    pub pack: P,
     /// Statement lowering helpers: named arguments, fragment lookup, and fragment scoping.
     pub fragments: F,
     /// Pure construction of two-source `Select` calls from `join(...)` sugar arguments.
     pub joins: J,
     /// Scalar expressions, filters, projections, and constant argument lowering.
-    pub conditions: T,
-    /// Scope helpers, view extractors, and hash-consed step appending for pack expansion.
+    pub conditions: C,
+    /// Bind imports and required parameters for a rule.
     pub scopes: S,
 }
