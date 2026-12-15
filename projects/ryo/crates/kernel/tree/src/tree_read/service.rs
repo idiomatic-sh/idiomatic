@@ -219,7 +219,7 @@ impl<
         self.lookup.presence_of(&self.columns, kind)
     }
     fn intersects(&self, clause: &KindsPresent) -> Presence {
-        self.numbering.intersects(&self.columns.present, clause)
+        self.lookup.intersects(&self.columns, clause)
     }
     fn kind_codes(&self) -> &[KindBits] {
         FileSummary::from(&self.columns).kinds

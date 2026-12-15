@@ -18,6 +18,10 @@ fn check(service: &impl super::interface::TreeLookupServicePort) {
     );
     assert_eq!(service.presence_of(columns, 1.into()), Presence::Present);
     assert_eq!(service.presence_of(columns, 3.into()), Presence::Absent);
+    let included = [2, 3].map(KindBits::from).into_iter().collect();
+    let absent = [0, 3].map(KindBits::from).into_iter().collect();
+    assert_eq!(service.intersects(columns, &included), Presence::Present);
+    assert_eq!(service.intersects(columns, &absent), Presence::Absent);
     assert_eq!(service.form_of(columns, 1.into()), ElementForm::Token);
     assert_eq!(
         service.child_rows(columns, 0.into()).collect::<Vec<_>>(),
