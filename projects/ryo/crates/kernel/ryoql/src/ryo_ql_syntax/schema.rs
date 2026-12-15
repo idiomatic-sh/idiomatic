@@ -4,7 +4,13 @@ use super::service::standalone;
 use super::types::{QueryModuleCatalog, QueryModuleSource, QueryText, QueryView};
 
 /// A source identifier checked for both imported modules and directly supplied documents.
-pub(crate) struct CheckedSourceId(pub(crate) super::types::QuerySourceId);
+pub(crate) struct CheckedSourceId(super::types::QuerySourceId);
+
+impl From<CheckedSourceId> for super::types::QuerySourceId {
+    fn from(id: CheckedSourceId) -> Self {
+        id.0
+    }
+}
 
 impl TryFrom<QueryView<'_>> for CheckedSourceId {
     type Error = QueryBundleError;
