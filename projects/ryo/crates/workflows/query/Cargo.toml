@@ -57,6 +57,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../languages/interface", version = "0.2.0", features = ["testing"] }
 cargo_metadata.workspace = true
 cucumber.workspace = true
 dhat.workspace = true

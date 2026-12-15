@@ -74,6 +74,7 @@ use ryo_query::{
 use ryo_query::{Glob, GlobSchema};
 use ryo_symbols::intern::interface::InternServicePort as _;
 
+use ryo_language::FileTrees;
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     catalog::types::Relation,
@@ -81,8 +82,13 @@ use ryo_relations::{
 };
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
-use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, ShapeColumn}, schema::{ColumnNumber, Shape}}, tables::types::WorkerShare};
-use ryo_tree::LocateService;
+use ryo_table::{
+    table::{
+        schema::{ColumnNumber, Shape},
+        types::{CellKind, CellWord, ColumnName, Count, ShapeColumn},
+    },
+    tables::types::WorkerShare,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -300,20 +306,22 @@ impl WorkerState for PointsScratch {
 
 /// Fake `Scan` emitting one row per file and rule while observing the file via `file.observe`.
 #[derive(Clone, Copy, Default)]
-struct PointsScan<D>(core::marker::PhantomData<fn() -> D>);
+struct PointsScan<Trees, D>(core::marker::PhantomData<fn() -> (Trees, D)>);
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>>
-    ScanWorkers for PointsScan<D>
+impl<
+    Trees: FileTrees,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>,
+> ScanWorkers for PointsScan<Trees, D>
 {
     type Instruments = TestInstruments;
-    type Locate = LocateService<TestInstruments>;
+    type Locate = Trees::Locate;
     type Store = PointsStore;
     type Host = RequestHosts;
     type Project = ProjectPopulation<
-        PointsAnswers,
+        PointsStore,
         TestInstruments,
         SymbolTableService,
-        <PointsCrossFile<D> as CrossFile>::Projector,
+        <PointsCrossFile<Trees, D> as CrossFile>::Projector,
         D,
     >;
     type Shared<'p>
@@ -324,7 +332,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInst
         = PointsScratch
     where
         Self: 's;
-    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host, Self::Instruments>) -> Self::Shared<'p>
+    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
     where
         Self::Host: 'p,
     {
@@ -342,8 +350,10 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInst
     }
 }
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>> Scan
-    for PointsScan<D>
+impl<
+    Trees: FileTrees,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>,
+> Scan for PointsScan<Trees, D>
 {
     fn scan<'s, X, O>(
         &'s self,
@@ -431,13 +441,16 @@ impl LanguagePort for PointsLanguage {
 
 /// Fake `CrossFile` returning one cross-file answer per closed rule.
 struct PointsCrossFile<
+    Trees: FileTrees,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>,
->(CrossFileService<CfEnv<D>>);
+>(CrossFileService<CfEnv<Trees, D>>);
 
 /// Worker types for the real population and handover services.
-struct CfEnv<D>(std::marker::PhantomData<fn() -> D>);
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>>
-    CrossFileEnv for CfEnv<D>
+struct CfEnv<Trees, D>(std::marker::PhantomData<fn() -> (Trees, D)>);
+impl<
+    Trees: FileTrees,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>,
+> CrossFileEnv for CfEnv<Trees, D>
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
         ryo_engine::ProjectPopulationService<
@@ -452,7 +465,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInst
         >,
     >;
     type Dictionaries = D;
-    type Trees = ryo_tree::FileTreeFactory<TestInstruments>;
+    type Trees = Trees;
     type Language = PointsLanguage;
     type Stores = PointsStore;
     type Host = RequestHosts;
@@ -460,24 +473,26 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInst
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<TestInstruments>;
     type Symbols = SymbolTableService;
-    type Projector = <PointsCrossFile<D> as CrossFile>::Projector;
+    type Projector = <PointsCrossFile<Trees, D> as CrossFile>::Projector;
     type Run = RunService<
         KernelsService<CompareService<TestInstruments>, TestInstruments, D>,
         StopsService<TestInstruments>,
         TestInstruments,
     >;
-    type Locate = LocateService<TestInstruments>;
+    type Locate = Trees::Locate;
     type Spread = SerialSpread<TestInstruments>;
     type Budget = UnboundedBudget<TestInstruments>;
     type Missing = PointsMissing;
     type Instruments = TestInstruments;
 }
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>>
-    PointsCrossFile<D>
+impl<
+    Trees: FileTrees,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>,
+> PointsCrossFile<Trees, D>
 {
     /// Uses the same worker factories for population and handover.
-    fn new(rec: TestInstruments, dictionaries: D) -> Self {
-        Self(CrossFileService::new(CrossFileParts::<CfEnv<_>> {
+    fn new(rec: TestInstruments, dictionaries: D, trees: Trees) -> Self {
+        Self(CrossFileService::new(CrossFileParts::<CfEnv<_, _>> {
             populations: ryo_engine::ProjectPopulationFactory::default(),
             language: PointsLanguage,
             stores: PointsStore,
@@ -498,7 +513,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInst
                 StopsService::new(ryo_operators::FunctionItems::all(), rec.clone()),
                 rec.clone(),
             ),
-            locate: LocateService::new(rec.clone()),
+            locate: trees.locate(),
             spread: SerialSpread::new(rec.clone()),
             budget: UnboundedBudget::new(rec.clone()),
             missing: PointsMissing,
@@ -508,15 +523,18 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInst
                 rec.clone(),
             ),
             dictionaries,
-            trees: ryo_tree::FileTreeFactory::new(rec.clone()),
+            trees,
             instruments: rec,
         }))
     }
 }
 
-impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>> CrossFile
-    for PointsCrossFile<D>
+impl<
+    Trees: FileTrees,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>,
+> CrossFile for PointsCrossFile<Trees, D>
 {
+    type Stores = PointsStore;
     type Dictionaries = D;
     type Store = PointsStore;
     type Host = RequestHosts;
@@ -534,7 +552,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInst
         _selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
     ) -> ProjectPopulation<
-        PointsAnswers,
+        PointsStore,
         TestInstruments,
         SymbolTableService,
         Self::Projector,
@@ -864,13 +882,14 @@ impl MemoryOutboundPort for ExceededMemory {
 }
 
 /// Generic `PipelineEnv` wiring real outbound factory adapters.
-struct RealQueryEnv<D, Ca, Co, L, P, R, Sc, Sr> {
-    dictionaries: core::marker::PhantomData<fn() -> D>,
+struct RealQueryEnv<Trees, D, Ca, Co, L, P, R, Sc, Sr> {
+    dictionaries: core::marker::PhantomData<fn() -> (Trees, D)>,
     /// Phantom marker.
     _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
 }
 
 impl<
+    Trees: FileTrees,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>,
     Ca,
     Co,
@@ -879,7 +898,7 @@ impl<
     R,
     Sc,
     Sr,
-> PipelineEnv for RealQueryEnv<D, Ca, Co, L, P, R, Sc, Sr>
+> PipelineEnv for RealQueryEnv<Trees, D, Ca, Co, L, P, R, Sc, Sr>
 where
     Ca: ryo_query::CacheOutboundPort,
     Co: ryo_query::CorpusOutboundPort,
@@ -889,8 +908,8 @@ where
     Sc: ryo_query::SchedulerOutboundPort,
     Sr: ryo_query::SessionReportOutboundPort,
 {
-    type CrossFile = PointsCrossFile<D>;
-    type Scan = PointsScan<D>;
+    type CrossFile = PointsCrossFile<Trees, D>;
+    type Scan = PointsScan<Trees, D>;
     type Language = PointsLanguage;
     type Load = L;
     type Corpus = Co;
@@ -907,13 +926,14 @@ type RowsEnvMarker<Ca, Co, L, P, R, Sc, Sr, M, H> =
     core::marker::PhantomData<(fn() -> (Ca, Co, L, P), fn() -> (R, Sc, Sr, M, H))>;
 
 /// Generic `RowsEnv` wiring real outbound factory adapters.
-struct RealRowsEnv<D, Ca, Co, L, P, R, Sc, Sr, M, H> {
-    dictionaries: core::marker::PhantomData<fn() -> D>,
+struct RealRowsEnv<Trees, D, Ca, Co, L, P, R, Sc, Sr, M, H> {
+    dictionaries: core::marker::PhantomData<fn() -> (Trees, D)>,
     /// Phantom marker.
     _marker: RowsEnvMarker<Ca, Co, L, P, R, Sc, Sr, M, H>,
 }
 
 impl<
+    Trees: FileTrees,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>,
     Ca,
     Co,
@@ -924,7 +944,7 @@ impl<
     Sr,
     M,
     H,
-> RowsEnv for RealRowsEnv<D, Ca, Co, L, P, R, Sc, Sr, M, H>
+> RowsEnv for RealRowsEnv<Trees, D, Ca, Co, L, P, R, Sc, Sr, M, H>
 where
     Ca: ryo_query::CacheOutboundPort,
     Co: ryo_query::CorpusOutboundPort,
@@ -936,8 +956,8 @@ where
     M: MemoryOutboundPort,
     H: ryo_query::QueryHeadingsOutboundPort,
 {
-    type CrossFile = PointsCrossFile<D>;
-    type Scan = PointsScan<D>;
+    type CrossFile = PointsCrossFile<Trees, D>;
+    type Scan = PointsScan<Trees, D>;
     type Language = PointsLanguage;
     type Load = L;
     type Corpus = Co;
@@ -1008,9 +1028,13 @@ fn build_query_use_case(
         SkippedDirectories::default(),
         kit.clone(),
     );
-    let uc = ryo_query::factory::new(PipelineParts::<RealQueryEnv<_, _, _, _, _, _, _, _>> {
+    let uc = ryo_query::factory::new(PipelineParts::<RealQueryEnv<_, _, _, _, _, _, _, _, _>> {
         scan: PointsScan(core::marker::PhantomData),
-        cross_file: PointsCrossFile::new(kit.clone(), ryo_symbols::factory::new(kit.clone())),
+        cross_file: PointsCrossFile::new(
+            kit.clone(),
+            ryo_symbols::factory::new(kit.clone()),
+            ryo_language::testing::trees::factory::new(kit.clone()),
+        ),
         language: PointsLanguage,
         load: programs_load(PointsProgramsLoad, kit.clone()),
         corpus,
@@ -1047,12 +1071,13 @@ impl ryo_engine::CrossFileSource for EmptyProject {
 }
 
 /// `CrossFileEnv` wiring the scheduler-backed spread directly.
-struct SpreadEnv<S, D>(core::marker::PhantomData<(S, D)>);
+struct SpreadEnv<Trees, S, D>(core::marker::PhantomData<(Trees, S, D)>);
 
 impl<
+    Trees: FileTrees,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = TestInstruments>,
     S: ryo_engine::CrossFileSpread<PointsStore> + 'static,
-> CrossFileEnv for SpreadEnv<S, D>
+> CrossFileEnv for SpreadEnv<Trees, S, D>
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
         ryo_engine::ProjectPopulationService<
@@ -1067,7 +1092,7 @@ impl<
         >,
     >;
     type Dictionaries = D;
-    type Trees = ryo_tree::FileTreeFactory<TestInstruments>;
+    type Trees = Trees;
     type Language = PointsLanguage;
     type Stores = PointsStore;
     type Host = RequestHosts;
@@ -1075,13 +1100,13 @@ impl<
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<TestInstruments>;
     type Symbols = SymbolTableService;
-    type Projector = <PointsCrossFile<D> as CrossFile>::Projector;
+    type Projector = <PointsCrossFile<Trees, D> as CrossFile>::Projector;
     type Run = RunService<
         KernelsService<CompareService<TestInstruments>, TestInstruments, D>,
         StopsService<TestInstruments>,
         TestInstruments,
     >;
-    type Locate = LocateService<TestInstruments>;
+    type Locate = Trees::Locate;
     type Spread = S;
     type Budget = UnboundedBudget<TestInstruments>;
     type Missing = PointsMissing;
@@ -1091,7 +1116,8 @@ impl<
 /// Exercises the scheduler-backed spread through `CrossFileService::cross_file` to trigger `query.spread.cross_file`.
 fn exercise_spread_point(kit: &TestInstruments) {
     let sched = rayon_scheduler(WorkersAsked::from(2_u32), kit.clone());
-    let service = CrossFileService::new(CrossFileParts::<SpreadEnv<_, _>> {
+    let trees = ryo_language::testing::trees::factory::new(kit.clone());
+    let service = CrossFileService::new(CrossFileParts::<SpreadEnv<_, _, _>> {
         populations: ryo_engine::ProjectPopulationFactory::default(),
         language: PointsLanguage,
         stores: PointsStore,
@@ -1109,7 +1135,7 @@ fn exercise_spread_point(kit: &TestInstruments) {
             StopsService::new(ryo_operators::FunctionItems::all(), kit.clone()),
             kit.clone(),
         ),
-        locate: LocateService::new(kit.clone()),
+        locate: trees.locate(),
         spread: ryo_query::factory::new((sched, kit.clone())).spread(),
         budget: UnboundedBudget::new(kit.clone()),
         missing: PointsMissing,
@@ -1119,7 +1145,7 @@ fn exercise_spread_point(kit: &TestInstruments) {
             kit.clone(),
         ),
         dictionaries: ryo_symbols::factory::new(kit.clone()),
-        trees: ryo_tree::FileTreeFactory::new(kit.clone()),
+        trees,
         instruments: kit.clone(),
     });
     let mut retained = ClosedPopulations::new();
@@ -1144,9 +1170,13 @@ fn exercise_rows_points(
     let conn = CheckSessionLineConnection::default();
     let rows_root = RootPath::from(repo_dir.to_string_lossy().into_owned());
     let rows_uc = ryo_query::factory::new((
-        RowsPorts::<RealRowsEnv<_, _, _, _, _, _, _, _, _, _>> {
+        RowsPorts::<RealRowsEnv<_, _, _, _, _, _, _, _, _, _, _>> {
             scan: PointsScan(core::marker::PhantomData),
-            cross_file: PointsCrossFile::new(kit.clone(), ryo_symbols::factory::new(kit.clone())),
+            cross_file: PointsCrossFile::new(
+                kit.clone(),
+                ryo_symbols::factory::new(kit.clone()),
+                ryo_language::testing::trees::factory::new(kit.clone()),
+            ),
             language: PointsLanguage,
             load: programs_load(PointsProgramsLoad, kit.clone()),
             corpus: ignore_corpus(
@@ -1183,9 +1213,13 @@ fn exercise_rows_points(
     assert!(rows_ok.is_ok(), "rows within budget succeeds");
 
     let rows_over = ryo_query::factory::new((
-        RowsPorts::<RealRowsEnv<_, _, _, _, _, _, _, _, _, _>> {
+        RowsPorts::<RealRowsEnv<_, _, _, _, _, _, _, _, _, _, _>> {
             scan: PointsScan(core::marker::PhantomData),
-            cross_file: PointsCrossFile::new(kit.clone(), ryo_symbols::factory::new(kit.clone())),
+            cross_file: PointsCrossFile::new(
+                kit.clone(),
+                ryo_symbols::factory::new(kit.clone()),
+                ryo_language::testing::trees::factory::new(kit.clone()),
+            ),
             language: PointsLanguage,
             load: programs_load(PointsProgramsLoad, kit.clone()),
             corpus: ignore_corpus(

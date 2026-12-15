@@ -45,6 +45,7 @@ use ryo_engine::{
     PartialRelation, ProjectPopulation, ProviderFault, RuleAnswer, RuleOutcome, Scan, ScanCounters,
     ScanFile, ScanInputs, ScanResult, ScanWorkers,
 };
+use ryo_language::FileTrees;
 use ryo_language::{FilePath, FileProject, SymbolTableService};
 use ryo_plan::lower::types::WrittenText;
 use ryo_relations::{
@@ -53,8 +54,10 @@ use ryo_relations::{
     row_writer::types::Missing,
 };
 use ryo_ryoql::{Attribution, ByteOffset, QuerySpan, RefusalMessage, RefusedKind, RefusedQuery};
-use ryo_table::{table::types::{CellKind, CellWord, Count}, tables::types::WorkerShare};
-use ryo_tree::LocateService;
+use ryo_table::{
+    table::types::{CellKind, CellWord, Count},
+    tables::types::WorkerShare,
+};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -101,12 +104,12 @@ struct OutcomeSummary {
 
 /// Deterministic scan emitting rows, syntax skips, and partial unknowns.
 #[derive(Clone, Debug)]
-struct RichScan<D> {
-    dictionaries: core::marker::PhantomData<fn() -> D>,
+struct RichScan<Trees, D> {
+    dictionaries: core::marker::PhantomData<fn() -> (Trees, D)>,
     scans: Arc<AtomicUsize>,
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = Recorder>> RichScan<D> {
+impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> RichScan<Trees, D> {
     fn new() -> Self {
         Self {
             dictionaries: core::marker::PhantomData,
@@ -115,16 +118,18 @@ impl<D: ryo_language::Dictionaries<Instruments = Recorder>> RichScan<D> {
     }
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = Recorder>> ScanWorkers for RichScan<D> {
+impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> ScanWorkers
+    for RichScan<Trees, D>
+{
     type Instruments = Recorder;
-    type Locate = LocateService<Recorder>;
+    type Locate = Trees::Locate;
     type Store = FakeStore;
     type Host = RequestHosts;
     type Project = ProjectPopulation<
-        FakeAnswers,
+        FakeStore,
         Recorder,
         SymbolTableService,
-        <FakeCrossFile<D> as ryo_engine::CrossFile>::Projector,
+        <FakeCrossFile<Trees, D> as ryo_engine::CrossFile>::Projector,
         D,
     >;
     type Shared<'p>
@@ -136,7 +141,7 @@ impl<D: ryo_language::Dictionaries<Instruments = Recorder>> ScanWorkers for Rich
     where
         Self: 's;
 
-    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host, Self::Instruments>) -> Self::Shared<'p>
+    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
     where
         Self::Host: 'p,
     {
@@ -154,7 +159,9 @@ impl<D: ryo_language::Dictionaries<Instruments = Recorder>> ScanWorkers for Rich
     }
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = Recorder>> Scan for RichScan<D> {
+impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> Scan
+    for RichScan<Trees, D>
+{
     fn scan<'s, X, O>(
         &'s self,
         file: ScanFile<'_, Self::Project, O>,
@@ -207,18 +214,20 @@ impl<D: ryo_language::Dictionaries<Instruments = Recorder>> Scan for RichScan<D>
 }
 
 /// Generic `PipelineEnv` wiring `RichScan` with real adapters or test doubles.
-struct RealEnv<D, C, G, S, R = SessionReportFake>(core::marker::PhantomData<(D, C, G, S, R)>);
+struct RealEnv<Trees, D, C, G, S, R = SessionReportFake>(
+    core::marker::PhantomData<(Trees, D, C, G, S, R)>,
+);
 
-impl<D: ryo_language::Dictionaries<Instruments = Recorder>, C, G, S, R> PipelineEnv
-    for RealEnv<D, C, G, S, R>
+impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>, C, G, S, R>
+    PipelineEnv for RealEnv<Trees, D, C, G, S, R>
 where
     C: CorpusOutboundPort + 'static,
     G: PathGlobsOutboundPort + 'static,
     S: SchedulerOutboundPort + 'static,
     R: SessionReportOutboundPort + 'static,
 {
-    type CrossFile = FakeCrossFile<D>;
-    type Scan = RichScan<D>;
+    type CrossFile = FakeCrossFile<Trees, D>;
+    type Scan = RichScan<Trees, D>;
     type Language = FakeLanguage;
     type Load = CountingKernelLoad;
     type Corpus = C;
@@ -482,9 +491,13 @@ fn run_rayon_determinism_scenario() -> Result<OutcomeSummary, QueryError> {
         let rec = Recorder::default();
         let scan = RichScan::new();
         let scans = Arc::clone(&scan.scans);
-        let uc = crate::factory::new(PipelineParts::<RealEnv<_, CorpusFake, _, _>> {
+        let uc = crate::factory::new(PipelineParts::<RealEnv<_, _, CorpusFake, _, _>> {
             scan,
-            cross_file: FakeCrossFile::new(rec.clone(), ryo_symbols::factory::new(rec.clone())),
+            cross_file: FakeCrossFile::new(
+                rec.clone(),
+                ryo_symbols::factory::new(rec.clone()),
+                ryo_language::testing::trees::factory::new(rec.clone()),
+            ),
             language: FakeLanguage,
             load: CountingKernelLoad::new(),
             corpus: CorpusFake::from_files(Vec::new()),
@@ -610,10 +623,14 @@ fn run_cache_lookup_degraded_scenario() -> Result<OutcomeSummary, QueryError> {
 fn run_scheduler_failure_scenario() -> Result<OutcomeSummary, QueryError> {
     let rec = Recorder::default();
     let uc = crate::factory::new(PipelineParts::<
-        RealEnv<_, CorpusFake, PathGlobsFake, FailingSchedulerFake>,
+        RealEnv<_, _, CorpusFake, PathGlobsFake, FailingSchedulerFake>,
     > {
         scan: RichScan::new(),
-        cross_file: FakeCrossFile::new(rec.clone(), ryo_symbols::factory::new(rec.clone())),
+        cross_file: FakeCrossFile::new(
+            rec.clone(),
+            ryo_symbols::factory::new(rec.clone()),
+            ryo_language::testing::trees::factory::new(rec.clone()),
+        ),
         language: FakeLanguage,
         load: CountingKernelLoad::new(),
         corpus: CorpusFake::from_files(Vec::new()),
@@ -921,13 +938,24 @@ fn fails() {
     run(&cases(), Word::Fails, subject);
 }
 
-struct FullQueryEnv<D, Ca, Co, L, P, R, Sc, Sr> {
-    dictionaries: core::marker::PhantomData<fn() -> D>,
+struct FullQueryEnv<CrossTrees, ScanTrees, Tab, D, Ca, Co, L, P, R, Sc, Sr> {
+    dictionaries: core::marker::PhantomData<(D, CrossTrees, ScanTrees, Tab)>,
     _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = instrumentation::Off>, Ca, Co, L, P, R, Sc, Sr>
-    PipelineEnv for FullQueryEnv<D, Ca, Co, L, P, R, Sc, Sr>
+impl<
+    CrossTrees: FileTrees,
+    ScanTrees: FileTrees,
+    Tab: ryo_table::table::interface::TableServicePort,
+    D: ryo_language::Dictionaries<Instruments = instrumentation::Off>,
+    Ca,
+    Co,
+    L,
+    P,
+    R,
+    Sc,
+    Sr,
+> PipelineEnv for FullQueryEnv<CrossTrees, ScanTrees, Tab, D, Ca, Co, L, P, R, Sc, Sr>
 where
     Ca: crate::outbound::cache::interface::CacheOutboundPort,
     Co: CorpusOutboundPort,
@@ -938,10 +966,10 @@ where
     Sr: SessionReportOutboundPort,
 {
     type CrossFile = ryo_engine::CrossFileService<
-        crate::domain::route::concepts::engine_plan::service_test::FullCfEnv<D>,
+        crate::domain::route::concepts::engine_plan::service_test::FullCfEnv<D, CrossTrees>,
     >;
     type Scan = ryo_engine::ScanService<
-        crate::domain::route::concepts::engine_plan::service_test::FullScanEnv<D>,
+        crate::domain::route::concepts::engine_plan::service_test::FullScanEnv<D, ScanTrees, Tab>,
     >;
     type Language = crate::domain::route::concepts::engine_plan::service_test::ExtLanguagePort;
     type Load = L;
@@ -995,9 +1023,13 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
     let kit = Recorder::default();
     let scan = RichScan::new();
     let scans = Arc::clone(&scan.scans);
-    let uc = crate::factory::new(PipelineParts::<RealEnv<_, _, _, _>> {
+    let uc = crate::factory::new(PipelineParts::<RealEnv<_, _, _, _, _>> {
         scan,
-        cross_file: FakeCrossFile::new(kit.clone(), ryo_symbols::factory::new(kit.clone())),
+        cross_file: FakeCrossFile::new(
+            kit.clone(),
+            ryo_symbols::factory::new(kit.clone()),
+            ryo_language::testing::trees::factory::new(kit.clone()),
+        ),
         language: FakeLanguage,
         load: CountingKernelLoad::new(),
         corpus: ignore_corpus(
@@ -1074,26 +1106,28 @@ fn run_project_only_filesystem_file_scenario() -> Result<OutcomeSummary, QueryEr
     ))
     .expect("project-only query parses");
 
-    let uc = crate::factory::new(PipelineParts::<FullQueryEnv<_, _, _, _, _, _, _, _>> {
-        scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
-        cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
-            instrumentation::Off,
-        )),
-        language: full_stack::ExtLanguagePort::new(),
-        load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
-        corpus: ignore_corpus(
-            RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
-            Vec::new(),
-            SkippedDirectories::default(),
-            instrumentation::Off,
-        ),
-        path_globs: globset_globs(instrumentation::Off),
-        cache: CacheFake::new(),
-        session_report: SessionReportFake::default(),
-        refusal: RefusalFake::unspanned(),
-        scheduler: rayon_scheduler(WorkersAsked::from(2_u32), instrumentation::Off),
-        instruments: instrumentation::Off,
-    })
+    let uc = crate::factory::new(
+        PipelineParts::<FullQueryEnv<_, _, _, _, _, _, _, _, _, _, _>> {
+            scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
+            cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
+                instrumentation::Off,
+            )),
+            language: full_stack::ExtLanguagePort::new(),
+            load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
+            corpus: ignore_corpus(
+                RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
+                Vec::new(),
+                SkippedDirectories::default(),
+                instrumentation::Off,
+            ),
+            path_globs: globset_globs(instrumentation::Off),
+            cache: CacheFake::new(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: rayon_scheduler(WorkersAsked::from(2_u32), instrumentation::Off),
+            instruments: instrumentation::Off,
+        },
+    )
     .bind_findings();
     let report = uc
         .query(vec![full_disk_query_request(
@@ -1149,26 +1183,28 @@ fn run_mixed_claimed_and_unclaimed_scenario() -> Result<OutcomeSummary, QueryErr
     ))
     .expect("function query parses");
 
-    let uc = crate::factory::new(PipelineParts::<FullQueryEnv<_, _, _, _, _, _, _, _>> {
-        scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
-        cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
-            instrumentation::Off,
-        )),
-        language: full_stack::ExtLanguagePort::new(),
-        load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
-        corpus: ignore_corpus(
-            RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
-            Vec::new(),
-            SkippedDirectories::default(),
-            instrumentation::Off,
-        ),
-        path_globs: globset_globs(instrumentation::Off),
-        cache: CacheFake::new(),
-        session_report: SessionReportFake::default(),
-        refusal: RefusalFake::unspanned(),
-        scheduler: rayon_scheduler(WorkersAsked::from(2_u32), instrumentation::Off),
-        instruments: instrumentation::Off,
-    })
+    let uc = crate::factory::new(
+        PipelineParts::<FullQueryEnv<_, _, _, _, _, _, _, _, _, _, _>> {
+            scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
+            cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
+                instrumentation::Off,
+            )),
+            language: full_stack::ExtLanguagePort::new(),
+            load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
+            corpus: ignore_corpus(
+                RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
+                Vec::new(),
+                SkippedDirectories::default(),
+                instrumentation::Off,
+            ),
+            path_globs: globset_globs(instrumentation::Off),
+            cache: CacheFake::new(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: rayon_scheduler(WorkersAsked::from(2_u32), instrumentation::Off),
+            instruments: instrumentation::Off,
+        },
+    )
     .bind_findings();
     let report = uc
         .query(vec![full_disk_query_request(

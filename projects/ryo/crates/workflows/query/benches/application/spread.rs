@@ -10,6 +10,7 @@ use ryo_engine::{
     Handovers, ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile, RequestPlace, RowKeeping,
     ScanBinding, UnboundedBudget,
 };
+use ryo_language::FileTrees;
 use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, ObservedEntries, ObservedEntryState,
     ProjectSearchScope, RootPath, SourcePath, SymbolTableService,
@@ -45,8 +46,10 @@ use ryo_relations::{
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
-use ryo_table::table::{types::{ColumnName, Count, ShapeColumn}, schema::{ColumnNumber, Shape}};
-use ryo_tree::LocateService;
+use ryo_table::table::{
+    schema::{ColumnNumber, Shape},
+    types::{ColumnName, Count, ShapeColumn},
+};
 use std::marker::PhantomData;
 use std::path::Path;
 
@@ -279,14 +282,14 @@ impl ryo_engine::CrossFileSource for ReplayEmptyProject {
 }
 
 /// `CrossFileEnv` wiring the scheduler-backed spread.
-struct ReplaySpreadEnv<S, D>(PhantomData<(S, D)>);
+struct ReplaySpreadEnv<S, D, Trees>(PhantomData<(S, D, Trees)>);
 
-impl<S, D: ryo_language::Dictionaries<Instruments = InnerOff>> CrossFileEnv
-    for ReplaySpreadEnv<S, D>
+impl<S, Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = InnerOff>> CrossFileEnv
+    for ReplaySpreadEnv<S, D, Trees>
 where
     S: ryo_engine::CrossFileSpread<ReplayStore> + 'static,
 {
-    type Trees = ryo_tree::FileTreeFactory<InnerOff>;
+    type Trees = Trees;
     type Dictionaries = D;
     type Language = ryo_language::LanguagePortService<InnerOff>;
     type Stores = ReplayStore;
@@ -317,7 +320,7 @@ where
         StopsService<InnerOff>,
         InnerOff,
     >;
-    type Locate = LocateService<InnerOff>;
+    type Locate = Trees::Locate;
     type Spread = S;
     type Budget = UnboundedBudget<InnerOff>;
     type Missing = ReplayMissing;
@@ -441,13 +444,14 @@ where
         // starts receive before spread and finishes cross_file after it. Keep both outside
         // the component clock. The workflow points test covers the shared recorder path.
         let sched = rayon_scheduler(WorkersAsked::from(2_u32), state.kit.clone());
-        let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_, _>> {
+        let trees = ryo_language::testing::trees::factory::new(InnerOff);
+        let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_, _, _>> {
             language: ryo_language::LanguagePortService::new(
                 ryo_language::Languages::default(),
                 InnerOff,
             ),
             dictionaries: ryo_symbols::factory::new(InnerOff),
-            trees: ryo_tree::FileTreeFactory::new(InnerOff),
+            trees: trees.clone(),
             stores: ReplayStore,
             catalog: CatalogService,
             description: DescriptionService,
@@ -459,7 +463,7 @@ where
                 StopsService::new(ryo_operators::FunctionItems::all(), InnerOff),
                 InnerOff,
             ),
-            locate: LocateService::new(InnerOff),
+            locate: trees.locate(),
             spread: ryo_query::factory::new((sched, state.kit.clone())).spread(),
             budget: UnboundedBudget::new(InnerOff),
             missing: ReplayMissing,
