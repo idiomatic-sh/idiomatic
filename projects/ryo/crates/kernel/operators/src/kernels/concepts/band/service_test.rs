@@ -1,6 +1,19 @@
 //! Verify sorted-band join/semi-join and pushdown exact parity against brute-force evaluation.
 #![cfg(test)]
-use super::service::classify_band;
+use super::interface::BandServicePort;
+use super::schema::{BandHandled, PairContext, PairPhase};
+use super::service;
+use crate::OperatorFault;
+use crate::compare::schema::ScalarCell;
+use crate::compare::types::Scalar;
+use crate::operator_catalog::collections::operators::select::types::{
+    Candidates, Multiplicity, Selection,
+};
+use ryo_table::{
+    table::types::{KeyReach, RowNumber},
+    table_columns::interface::TableColumnsServicePort as _,
+};
+
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, PlanExpression, PlanNumber, RowComparison,
     SourceAlias, WholeNumber,
@@ -252,7 +265,6 @@ fn sorted_band_matches_oracle_across_comparators_extremes_and_probe_modes() {
 
 #[test]
 fn classify_band_extracts_equality_keys_and_inequality_bounds() {
-    use crate::compare::types::Scalar;
     let cond = Scalar::And(
         Box::new(Scalar::Compare(
             Comparator::Equal,
@@ -272,7 +284,8 @@ fn classify_band_extracts_equality_keys_and_inequality_bounds() {
             )),
         )),
     );
-    let shape = classify_band(&cond, super::schema::BandSide::Right).expect("band recognized");
+    let shape =
+        service::classify_band(&cond, super::schema::BandSide::Right).expect("band recognized");
     assert_eq!(shape.eqs.len(), 1);
     assert_eq!(shape.band_col, 1.into());
     assert_eq!(shape.bounds.len(), 2);
@@ -439,7 +452,7 @@ fn single_file_equijoin_skips_file_postings_index() {
 struct TranslatedSliceCol<'a>(&'a [u64]);
 
 impl ryo_table::column_read::interface::ColumnReadServicePort for TranslatedSliceCol<'_> {
-    fn at(&self, row: ryo_table::table::types::RowNumber) -> ryo_table::table::types::CellWord {
+    fn at(&self, row: RowNumber) -> ryo_table::table::types::CellWord {
         ryo_table::table::types::CellWord::from(
             self.0[usize::try_from(u32::from(row)).expect("row fits usize")],
         )
@@ -469,7 +482,7 @@ impl ryo_table::stored_read::interface::StoredReadServicePort for NoRowsOfTable<
     }
     fn cell(
         &self,
-        row: ryo_table::table::types::RowNumber,
+        row: RowNumber,
         column: ryo_table::table::schema::ColumnNumber,
     ) -> ryo_table::table::types::CellWord {
         ryo_table::table::types::CellWord::from(
@@ -494,7 +507,7 @@ impl ryo_table::table_read::interface::TableReadServicePort for NoRowsOfTable<'_
         &self,
         column: ryo_table::table::schema::ColumnNumber,
         key: ryo_table::table::types::CellWord,
-        into: &mut Vec<ryo_table::table::types::RowNumber>,
+        into: &mut Vec<RowNumber>,
     ) {
         assert!(
             self.allow_matching,
@@ -505,9 +518,7 @@ impl ryo_table::table_read::interface::TableReadServicePort for NoRowsOfTable<'_
         let col = self.cols[usize::try_from(u32::from(column)).expect("col fits usize")];
         for (idx, &word) in col.iter().enumerate() {
             if word == target {
-                into.push(ryo_table::table::types::RowNumber::from(
-                    u32::try_from(idx).expect("idx fits u32"),
-                ));
+                into.push(RowNumber::from(u32::try_from(idx).expect("idx fits u32")));
             }
         }
     }
@@ -522,7 +533,7 @@ impl ryo_table::table_read::interface::TableReadServicePort for NoRowsOfTable<'_
         &self,
         column: ryo_table::table::schema::ColumnNumber,
         key: ryo_table::table::types::CellWord,
-    ) -> impl Iterator<Item = ryo_table::table::types::RowNumber> + '_ {
+    ) -> impl Iterator<Item = RowNumber> + '_ {
         assert!(
             self.allow_matching,
             "asymmetric EveryPiece ScanPartner must not invoke find()"
@@ -532,11 +543,7 @@ impl ryo_table::table_read::interface::TableReadServicePort for NoRowsOfTable<'_
         col.iter()
             .enumerate()
             .filter(move |(_, word)| **word == target)
-            .map(|(index, _)| {
-                ryo_table::table::types::RowNumber::from(
-                    u32::try_from(index).expect("idx fits u32"),
-                )
-            })
+            .map(|(index, _)| RowNumber::from(u32::try_from(index).expect("idx fits u32")))
     }
 }
 
@@ -545,19 +552,8 @@ fn run_no_rows_of_join(
     lhs: &NoRowsOfTable<'_>,
     rhs: &NoRowsOfTable<'_>,
     probe: &ProbeMark,
-    reaches: [ryo_table::table::types::KeyReach; 2],
+    reaches: [KeyReach; 2],
 ) -> Vec<(u32, u32)> {
-    use super::interface::BandServicePort as _;
-    use super::schema::{PairContext, PairPhase};
-    use crate::compare::schema::ScalarCell;
-    use crate::compare::types::Scalar;
-    use crate::operator_catalog::collections::operators::select::types::{
-        Candidates, Multiplicity, Selection,
-    };
-    use ryo_table::{
-        table::types::RowNumber, table_columns::interface::TableColumnsServicePort as _,
-    };
-
     let select = Selection {
         admission: None,
         candidates: Candidates::Pair {
@@ -585,7 +581,7 @@ fn run_no_rows_of_join(
         phase: PairPhase::CrossFile,
         reaches,
     };
-    let eval = |_term: &Scalar, _rows: &[RowNumber]| -> Result<ScalarCell, crate::OperatorFault> {
+    let eval = |_term: &Scalar, _rows: &[RowNumber]| -> Result<ScalarCell, OperatorFault> {
         panic!("exact single-column equijoin requires no residual eval")
     };
     let mut pairs = Vec::new();
@@ -597,15 +593,13 @@ fn run_no_rows_of_join(
                 Ok(())
             })
             .run_pair(&select, probe),
-        Ok(super::schema::BandHandled::Handled)
+        Ok(BandHandled::Handled)
     );
     pairs
 }
 
 #[test]
 fn cross_file_asymmetric_everypiece_equijoin_scans_large_partner_without_rows_of() {
-    use ryo_table::table::types::KeyReach;
-
     let driver_keys = [42_u64, u64::MAX, 7, 42, 999, 100];
     let driver_tags = [10_u64, 20, 30, 40, 50, 60];
     let mut partner_keys = vec![1_000_000_u64; 5_000];
@@ -687,16 +681,6 @@ fn cross_file_asymmetric_everypiece_equijoin_scans_large_partner_without_rows_of
 
 #[test]
 fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
-    use super::interface::BandServicePort as _;
-    use super::schema::{BandHandled, PairContext, PairPhase};
-    use crate::OperatorFault;
-    use crate::compare::types::Scalar;
-    use crate::operator_catalog::collections::operators::select::types::{
-        Candidates, Multiplicity, Selection,
-    };
-    use ryo_table::{
-        table::types::KeyReach, table_columns::interface::TableColumnsServicePort as _,
-    };
     let kit = instrumentation::recording::Recorder::default();
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let shape = schema(&[("n", CellKind::Number)]);
@@ -729,7 +713,7 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
                 ctx,
                 |term, _| {
                     if let Scalar::Value(CellKind::Flag, word) = term {
-                        Ok(crate::compare::schema::ScalarCell(CellKind::Flag, *word))
+                        Ok(ScalarCell(CellKind::Flag, *word))
                     } else {
                         Err(OperatorFault::SourceNotText)
                     }
@@ -760,12 +744,7 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
 }
 
 /// A sink fault must leave the band ready to run the same request again.
-fn check(worker: &mut impl super::interface::BandServicePort) {
-    use super::schema::BandHandled;
-    use crate::compare::types::Scalar;
-    use crate::operator_catalog::collections::operators::select::types::{
-        Candidates, Multiplicity, Selection,
-    };
+fn check(worker: &mut impl BandServicePort) {
     let select = Selection {
         admission: None,
         candidates: Candidates::All,
@@ -775,7 +754,7 @@ fn check(worker: &mut impl super::interface::BandServicePort) {
     };
     assert_eq!(
         worker.run_pair(&select, &ProbeMark::Unmarked),
-        Err(crate::OperatorFault::NotRun)
+        Err(OperatorFault::NotRun)
     );
     assert_eq!(
         worker.run_pair(&select, &ProbeMark::Unmarked),
@@ -785,11 +764,6 @@ fn check(worker: &mut impl super::interface::BandServicePort) {
 
 #[test]
 fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced() {
-    use super::schema::{PairContext, PairPhase};
-    use crate::compare::schema::ScalarCell;
-    use ryo_table::{
-        table::types::KeyReach, table_columns::interface::TableColumnsServicePort as _,
-    };
     let kit = instrumentation::recording::Recorder::default();
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
     let shape = schema(&[("n", CellKind::Number)]);
@@ -818,7 +792,7 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
             |pair, _| {
                 observed.push(pair.map(u32::from));
                 if observed.len() == 1 {
-                    Err(crate::OperatorFault::NotRun)
+                    Err(OperatorFault::NotRun)
                 } else {
                     Ok(())
                 }
@@ -833,4 +807,37 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
     assert_eq!(point.calls, 2);
     assert_eq!(point.outcomes["Failed"], 1);
     assert_eq!(point.outcomes["Succeeded"], 1);
+}
+
+#[test]
+fn factory_retries_the_failed_row_before_advancing() {
+    let shape = schema(&[("n", CellKind::Number)]);
+    let left = TestTable::from_rows(&shape, &[&[5], &[6]]);
+    let right = TestTable::from_rows(&shape, &[&[9]]);
+    let readers = [left.reader(), right.reader()];
+    let columns = readers
+        .each_ref()
+        .map(|reader| vec![reader.column(0.into())]);
+    let ctx = PairContext {
+        columns: &columns,
+        bucketed: [None, None],
+        phase: PairPhase::CrossFile,
+        reaches: [KeyReach::EveryPiece; 2],
+    };
+    let mut observed = Vec::new();
+    check(&mut super::factory::new(
+        &Off,
+        Some(readers.each_ref()),
+        ctx,
+        |_, _| Ok(ScalarCell(CellKind::Flag, 1_u64.into())),
+        |pair, _| {
+            observed.push(pair.map(u32::from));
+            if observed.len() == 1 {
+                Err(OperatorFault::NotRun)
+            } else {
+                Ok(())
+            }
+        },
+    ));
+    assert_eq!(observed, [[0, 0], [0, 0], [1, 0]]);
 }

@@ -576,7 +576,7 @@ where
     }
     /// Select the domain lookup once per walk.
     fn axis_run<R>(
-        &mut self,
+        self,
         args: &AxisArguments,
         shape: &Shape,
         domain_shape: &Shape,
@@ -625,7 +625,7 @@ where
 
     /// Emit axis matches filtered by `allowed`, supporting both indexed domains and universal tree walks.
     fn axis_run_filtered<R>(
-        &mut self,
+        self,
         args: &AxisArguments,
         shape: &Shape,
         links: &Links<'_, P, R>,
@@ -635,7 +635,7 @@ where
         R: TableRead,
     {
         let input = self.input;
-        let writer = &mut *self.writer;
+        let writer = self.writer;
         let src = input.column(borrowed_ordinal(shape, AXIS_ID)?);
         let output_columns = input.all_columns()?;
         let mut seen = VisitedNodes::default();
@@ -737,7 +737,7 @@ where
         self.kit
     }
     fn walk(
-        mut self,
+        self,
         program: &PreparedProgram,
         node: &BoundNode,
         args: &AxisArguments,

@@ -1505,7 +1505,7 @@ where
     }
     /// Decide whether a two-source select should use sorted-band and select its plan.
     fn select_band_plan<'a>(
-        &mut self,
+        &self,
         select: &'a Selection,
         args_probe: &ProbeMark,
         phase: PairPhase,
