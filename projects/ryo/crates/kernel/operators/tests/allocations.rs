@@ -12,6 +12,8 @@ mod graph_allocations;
 mod row_allocations;
 #[path = "suites/allocations.rs"]
 mod suites;
+#[path = "support/prefix/builder.rs"]
+mod syntax;
 #[path = "support/tables/fake.rs"]
 mod tables;
 

@@ -2,6 +2,7 @@
 pub(crate) mod compare;
 pub(crate) mod kernels;
 pub(crate) mod operator_catalog;
+pub(crate) mod prefix;
 pub(crate) mod prepare;
 pub(crate) mod run;
 pub(crate) mod stops;

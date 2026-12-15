@@ -11,5 +11,7 @@ mod projection;
 mod recorder;
 #[path = "suites/contracts.rs"]
 mod suites;
+#[path = "support/prefix/builder.rs"]
+mod syntax;
 #[path = "support/tables/fake.rs"]
 mod tables;

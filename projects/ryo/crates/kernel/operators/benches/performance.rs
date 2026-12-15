@@ -286,8 +286,8 @@ kernel_subjects!(
     kernel_worklist => Worklist,
 );
 
-use prepare::{HitReplay, PrefixReplay, PrefixTarget, SnapshotReplay};
 use ryo_replay::{OperationId, ReplayError};
+use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget, SnapshotReplay};
 
 /// Pair one syntax operation with its exact point and fixture.
 macro_rules! syntax_case {
