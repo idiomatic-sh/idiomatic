@@ -516,7 +516,7 @@ class ConsumerTests(unittest.TestCase):
             probe("Available", "tools", "tools::records::Entry"), {"Available"}
         )
         with self.assertRaisesRegex(RuntimeError, "unresolved import"):
-            probe("tools::records::Enrty")
+            probe("tools::records::MissingEntry")
         with self.assertRaisesRegex(RuntimeError, "not public with features enabled"):
             probe("tools::records::Hidden")
         with self.assertRaisesRegex(RuntimeError, "unresolved import"):
