@@ -898,8 +898,7 @@ use ryo_table::{
     fill_writer::interface::FillWriterServicePort as _,
     stored_read::interface::StoredReadServicePort as _,
     table::types::{AnswerLocation, CellWord, PackedColumn},
-    table_fill::interface::TableFillServicePort as TableFill,
-    table_write::interface::TableWriteServicePort as TableWrite,
+    table_fill::interface::TableFillServicePort as _,
     worker_tables::interface::WorkerTablesServicePort as _,
 };
 
@@ -985,7 +984,9 @@ fn transfer(
         )
         .map_err(|_fault| op::OperatorFault::ShapeMismatch)?;
     // Include an empty shard to check that population preserves its following rows.
-    let empty = TableWrite::finish(worker.writes().write(&layout, 0.into()));
+    let empty = ryo_table::table_write::interface::TableWriteServicePort::finish(
+        worker.writes().write(&layout, 0.into()),
+    );
     let joined = worker
         .writes()
         .population(&layout, &[&empty, &packed])
@@ -999,7 +1000,7 @@ fn transfer(
     let mut fill = worker.writes().write_filled(&line_layout);
     let mut numbers = fill.take();
     numbers.extend((1..=rows).map(|n| CellWord::from(u64::from(n))));
-    TableFill::column(&mut fill, numbers);
+    fill.column(numbers);
     let validated = fill
         .filled()
         .map_err(|_fault| op::OperatorFault::ShapeMismatch)?;
