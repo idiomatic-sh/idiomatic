@@ -9,8 +9,12 @@ pub(super) enum TreePoint {
 }
 
 /// One-based line number.
+///
+/// ```compile_fail,E0603
+/// let _value = ryo_tree::locate::types::Line(1);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Line(pub LineStorage);
+pub struct Line(LineStorage);
 
 impl From<u32> for Line {
     fn from(value: u32) -> Self {
@@ -24,8 +28,12 @@ impl From<Line> for u32 {
 }
 
 /// One-based character position within a line.
+///
+/// ```compile_fail,E0603
+/// let _value = ryo_tree::locate::types::LineColumn(1);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct LineColumn(pub LineColumnStorage);
+pub struct LineColumn(LineColumnStorage);
 
 impl From<u32> for LineColumn {
     fn from(value: u32) -> Self {

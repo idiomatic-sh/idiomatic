@@ -187,7 +187,7 @@ pub struct FieldCode(pub GrammarWord);
 
 /// Packed structural flags for tree elements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Flags(pub GrammarWord);
+pub struct Flags(pub(super) GrammarWord);
 
 /// Whether a node was inserted by the grammar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -295,7 +295,21 @@ pub enum NodeColumn {
     Text,
 }
 
-/// Keep the frequently read kind, field and ordinal headers together ahead of lazy index storage.
+/// Passive columns of a file. The default value represents an empty file.
+/// Only the writer can populate the columns and establish their matching lengths.
+///
+/// ```compile_fail,E0616
+/// let mut file = ryo_tree::tree_read::types::FileColumns::default();
+/// file.kind.clear();
+/// ```
+///
+/// ```compile_fail,E0603
+/// use ryo_tree::tree_read::schema::Topology;
+/// ```
+///
+/// ```compile_fail,E0603
+/// use ryo_tree::tree_read::service::TreeReadService;
+/// ```
 #[repr(C)]
 #[derive(Default)]
 pub struct FileColumns {
@@ -464,6 +478,8 @@ pub(crate) enum Structure {
 pub(crate) enum Completion {
     /// Parser may still append elements.
     Open,
+    /// A classifier owns the field vector until it is published or the writer resets.
+    Classifying,
     /// Columns were finalized for public reads.
     Finished,
 }

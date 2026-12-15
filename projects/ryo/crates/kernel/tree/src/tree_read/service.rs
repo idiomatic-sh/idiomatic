@@ -171,6 +171,10 @@ impl<
     }
 
     fn finished(&mut self) -> &Self {
+        assert!(
+            self.staging.state != Completion::Classifying,
+            "return classified fields before finishing"
+        );
         if self.staging.state == Completion::Open {
             let _published = self.numbering.publish(&mut self.staging, &mut self.columns);
             self.publication
@@ -180,10 +184,15 @@ impl<
         self
     }
     fn take_fields(&mut self) -> Vec<FieldCode> {
+        assert!(
+            self.staging.state != Completion::Classifying,
+            "field column already taken"
+        );
         if self.staging.state == Completion::Finished {
             return Vec::new();
         }
         let _published = self.numbering.publish(&mut self.staging, &mut self.columns);
+        self.staging.state = Completion::Classifying;
         let fields = std::mem::take(&mut self.columns.field);
         self.columns
             .topology
@@ -196,6 +205,10 @@ impl<
         if self.staging.state == Completion::Finished {
             return;
         }
+        assert!(
+            self.staging.state == Completion::Classifying,
+            "take fields before publishing"
+        );
         assert_eq!(
             fields.len(),
             self.columns.kind.len(),
@@ -211,6 +224,7 @@ impl<
             );
         }
         self.columns.field = fields;
+        self.staging.state = Completion::Open;
     }
     fn kinds(&self) -> impl Iterator<Item = KindBits> + '_ {
         self.lookup.kinds(&self.columns)
