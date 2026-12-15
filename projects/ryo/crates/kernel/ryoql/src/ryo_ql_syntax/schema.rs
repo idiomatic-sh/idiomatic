@@ -4,22 +4,22 @@ use super::service::standalone;
 use super::types::{QueryModuleCatalog, QueryModuleSource, QueryText, QueryView};
 
 /// A source identifier checked for both imported modules and directly supplied documents.
-pub(crate) struct CheckedSourceId(super::types::QuerySourceId);
+pub(crate) struct CheckedSourceId<'a>(QueryView<'a>);
 
-impl From<CheckedSourceId> for super::types::QuerySourceId {
-    fn from(id: CheckedSourceId) -> Self {
-        id.0
+impl<'a> AsRef<QueryView<'a>> for CheckedSourceId<'a> {
+    fn as_ref(&self) -> &QueryView<'a> {
+        &self.0
     }
 }
 
-impl TryFrom<QueryView<'_>> for CheckedSourceId {
+impl<'a> TryFrom<QueryView<'a>> for CheckedSourceId<'a> {
     type Error = QueryBundleError;
 
-    fn try_from(value: QueryView<'_>) -> Result<Self, Self::Error> {
+    fn try_from(value: QueryView<'a>) -> Result<Self, Self::Error> {
         if <&str>::from(value).trim().is_empty() {
             return Err(QueryBundleError::BlankSourceId);
         }
-        Ok(Self(value.into()))
+        Ok(Self(value))
     }
 }
 

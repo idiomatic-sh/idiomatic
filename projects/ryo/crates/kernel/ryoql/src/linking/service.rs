@@ -17,7 +17,7 @@ pub(crate) fn source_id(
 ) -> Result<QuerySourceId, LinkingError> {
     let module = crate::query_tokens::types::QueryView::from(import.module.as_ref());
     crate::ryo_ql_syntax::schema::CheckedSourceId::try_from(module)
-        .map(QuerySourceId::from)
+        .map(|id| QuerySourceId::from(*id.as_ref()))
         .map_err(|error| {
             located(
                 source,
