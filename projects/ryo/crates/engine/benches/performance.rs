@@ -70,14 +70,9 @@ fn workers<I>(
 where
     I: instrumentation::Instruments,
 {
-    use ryo_table::table::interface::TableServicePort as _;
-    let table = ryo_table::factory::new(
-        kit.clone(),
-        ryo_table::row_lookup::types::IndexSpare::default(),
-    );
     Workers {
-        trees: ryo_tree::factory::new(kit.clone(), table.clone().row_lookup()),
-        table,
+        trees: crate::fake_store::trees(kit.clone()),
+        table: crate::fake_store::table(kit.clone()),
         dictionaries: ryo_symbols::factory::new(kit.clone()),
         unmeasured: ryo_symbols::factory::new(instrumentation::Off),
         kit,

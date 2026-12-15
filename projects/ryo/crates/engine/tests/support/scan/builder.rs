@@ -1,6 +1,5 @@
 //! `ScanService` wiring, `WholeFileOpeners`, `HostTables`, `ProjectTables`, `RecordingSink`, and scan helpers.
 
-use ryo_tree::trees::interface::TreesServicePort as _;
 use crate::fake_store::{CrossingCounter, NoCount, Store, TestTable};
 use crate::program_builder::{BindFixture, bind_with};
 use crate::screen_fixture::{RecordedScreenEnv, screen_with};
@@ -23,7 +22,17 @@ use ryo_operators::{
 use ryo_plan::lower::types::BindingSlice;
 use ryo_programs::BindService;
 use ryo_relations::{CatalogService, TermsService, cells::types::FileId};
-use ryo_table::{table::{types::{Count, RowCount}, schema::Shape, errors::TableError}, stored_read::interface::StoredReadServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_table::table::interface::TableServicePort;
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        errors::TableError,
+        schema::Shape,
+        types::{Count, RowCount},
+    },
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::trees::interface::TreesServicePort;
 use std::sync::Arc;
 
 type EngineRun<O> = RunService<KernelsService<CompareService<Off>, Off, O>, StopsService<Off>, Off>;
@@ -84,17 +93,21 @@ impl<K: Instruments> ProjectTables<K> for DemoProjectTables {
 
 /// Open the demo walk once for each scan worker.
 pub(crate) struct DemoOpeners<
+    T: TreesServicePort,
     I: Instruments,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
 > {
-    walk: Arc<NumberedWalk<DemoWalkFactory<I, D>, I, D, SymbolTableService>>,
+    walk: Arc<NumberedWalk<DemoWalkFactory<I, D>, I, D, SymbolTableService, T>>,
 }
 
-impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
-    DemoOpeners<I, D>
+impl<
+    T: TreesServicePort,
+    I: Instruments,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+> DemoOpeners<T, I, D>
 {
     /// Creates a `DemoOpeners` backed by `DemoWalkFactory`.
-    pub(crate) fn new(kit: I, dictionaries: D) -> Self {
+    pub(crate) fn new(kit: I, dictionaries: D, trees: T) -> Self {
         Self {
             walk: Arc::new(
                 NumberedWalk::try_from((
@@ -102,6 +115,7 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instru
                     dictionaries,
                     || SymbolTableService,
                     kit,
+                    trees,
                 ))
                 .expect("demo walk links"),
             ),
@@ -109,12 +123,15 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instru
     }
 }
 
-impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
-    WholeFileOpeners for DemoOpeners<I, D>
+impl<
+    T: TreesServicePort,
+    I: Instruments,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+> WholeFileOpeners for DemoOpeners<T, I, D>
 {
     type Instruments = I;
     type Reader<'s>
-        = ryo_language::TypedWalkReader<'s, DemoWalkFactory<I, D>, I, D, SymbolTableService>
+        = ryo_language::TypedWalkReader<'s, DemoWalkFactory<I, D>, I, D, SymbolTableService, T>
     where
         Self: 's;
 
@@ -124,39 +141,50 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instru
 }
 
 /// Concrete `ScreeningPassEnv` wired to `ScreenService` and `I`.
-pub(crate) struct DemoPassEnv<I, D>(std::marker::PhantomData<(I, D)>);
+pub(crate) struct DemoPassEnv<I, D, T, A>(std::marker::PhantomData<(I, D, T, A)>);
 
-impl<I, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>> ScreeningPassEnv
-    for DemoPassEnv<I, D>
+impl<
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
+    I,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+> ScreeningPassEnv for DemoPassEnv<I, D, T, A>
 where
     I: Instruments + Clone + 'static,
 {
     type Dictionaries = D;
+    type Table = A;
+    type Trees = T;
     type Screen = crate::subject::ScreenService<RecordedScreenEnv<I, D>>;
     type Symbols = SymbolTableService;
     type Instruments = I;
 }
 
 /// Concrete `ScanEnv` wiring every real `ryo_engine` and kernel service.
-pub(crate) struct DemoScanEnv<I, D, O, C = NoCount>(std::marker::PhantomData<(I, D, O, C)>);
+pub(crate) struct DemoScanEnv<I, D, O, T, A, C = NoCount>(
+    std::marker::PhantomData<(I, D, O, T, A, C)>,
+);
 
 impl<
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
     I,
     C,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-> ScanEnv for DemoScanEnv<I, D, O, C>
+> ScanEnv for DemoScanEnv<I, D, O, T, A, C>
 where
     I: Instruments + Clone + 'static,
     C: CrossingCounter + 'static,
 {
     type Dictionaries = D;
+    type Table = A;
     type Host = DemoHost;
     type Project = DemoProjectTables;
     type Stores = Store<C>;
-    type Locate = LocateService<Off>;
-    type Openers = DemoOpeners<I, D>;
-    type ScreeningPass = ScreeningPassService<DemoPassEnv<I, D>>;
+    type Locate = T::Locate;
+    type Openers = DemoOpeners<T, I, D>;
+    type ScreeningPass = ScreeningPassService<DemoPassEnv<I, D, T, A>>;
     type Run = EngineRun<O>;
     type Bind = BindService<BindFixture<I, D, O>>;
     type PrepareScreens = crate::subject::ScreenService<RecordedScreenEnv<I, D>>;
@@ -165,7 +193,7 @@ where
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
     type Instruments = I;
-    type Trees = ryo_tree::FileTreeFactory<I>;
+    type Trees = T;
 }
 
 /// Builds a full real `ScanService` wired to `instruments` and `stores`.
@@ -177,6 +205,8 @@ pub(crate) fn scan_service_with<I, C>(
         I,
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+        impl TreesServicePort,
+        impl TableServicePort,
         C,
     >,
 >
@@ -184,6 +214,8 @@ where
     I: Instruments + Clone + 'static,
     C: CrossingCounter + 'static,
 {
+    let table = crate::fake_store::table(instruments.clone());
+    let trees = ryo_tree::factory::new(instruments.clone(), table.clone().row_lookup());
     let pass = ScreeningPassService::new(
         screen_with(
             instruments.clone(),
@@ -191,6 +223,8 @@ where
         ),
         SymbolTableService,
         ryo_symbols::factory::new(instruments.clone()),
+        table.clone(),
+        trees.clone(),
         instruments.clone(),
     );
     let run = RunService::new(
@@ -216,7 +250,7 @@ where
             instruments.clone(),
             ryo_symbols::factory::new(instruments.clone()),
         ),
-        locate: crate::fake_store::trees(Off).locate(),
+        locate: trees.locate(),
         catalog: CatalogService,
         terms: TermsService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
@@ -224,8 +258,10 @@ where
         openers: DemoOpeners::new(
             instruments.clone(),
             ryo_symbols::factory::new(instruments.clone()),
+            trees.clone(),
         ),
-        trees: crate::fake_store::trees(instruments.clone()),
+        trees,
+        table,
         dictionaries: ryo_symbols::factory::new(instruments.clone()),
         instruments,
     })
@@ -239,6 +275,8 @@ pub(crate) fn scan_service<I>(
         I,
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
+        impl TreesServicePort,
+        impl TableServicePort,
         NoCount,
     >,
 >

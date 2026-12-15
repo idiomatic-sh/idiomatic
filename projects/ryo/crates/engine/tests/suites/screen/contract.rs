@@ -648,7 +648,7 @@ fn build_parent_child_tree(
     parent_kind: u16,
     child_kind: u16,
     child_field: u16,
-) -> impl TreeReadServicePort + use<> {
+) -> impl TreeReadServicePort {
     use ryo_table::table::types::Offset;
     use ryo_tree::{
         tree_events::interface::TreeEventsServicePort as _,
