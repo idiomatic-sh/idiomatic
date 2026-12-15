@@ -1,5 +1,6 @@
 //! Unit tests for `RuleDispatchService` and `flush_buffer_counts`.
 
+use ryo_table::table::interface::TableServicePort as _;
 use super::interface::RuleDispatchServicePort as _;
 use super::service::{RuleDispatchService, flush_buffer_counts};
 use super::types::{PopulatedLayouts, QueuedFrontierKind, RuleDispatchState, RuleLoopContext};
@@ -70,7 +71,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::table::{types::{ByteSpan, CellKind, CellWord, ColumnName, ShapeColumn}, schema::ColumnNumber};
 use ryo_table::{table::{types::Count, schema::Shape}, tables::types::WorkerShare};
-use ryo_tree::{LocateService, tree_read::types::Presence};
+use ryo_tree::{tree_read::types::Presence};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -148,32 +149,26 @@ impl Screen for EmptyScreen {
 
 struct InterruptRunner<'a>(&'a std::sync::atomic::AtomicU32);
 impl Run<TestStore> for InterruptRunner<'_> {
-    fn run<K>(
+    fn run(
         &self,
         _program: &PreparedProgram,
         _node: PlanNodeId,
         _buffers: &mut FileBuffers<TestStore>,
-        _inputs: &mut impl PlanInputs<TestStore, Instruments = K>,
-        _resources: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault>
-    where
-        K: instrumentation::Instruments,
-    {
+        _inputs: &mut impl PlanInputs<TestStore>,
+        _resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault> {
         let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Err(OperatorFault::Interrupted)
     }
-    fn as_of_excluding<K>(
+    fn as_of_excluding(
         &self,
         _program: &PreparedProgram,
         _node: PlanNodeId,
         _excluded_files: &[CellWord],
         _buffers: &mut FileBuffers<TestStore>,
-        _inputs: &mut impl PlanInputs<TestStore, Instruments = K>,
-        _resources: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault>
-    where
-        K: instrumentation::Instruments,
-    {
+        _inputs: &mut impl PlanInputs<TestStore>,
+        _resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault> {
         Ok(())
     }
 }
@@ -251,11 +246,11 @@ fn dispatch_visit()
             bind: EmptyBind,
             prepare_screens: EmptyScreen,
         },
-        LocateService::new(Off),
+        crate::scan::service_test::fake_store::table(Off).locate(),
         CatalogService,
         TermsService,
         ryo_symbols::factory::new(Off),
-        ryo_tree::FileTreeFactory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
         Off,
     )
 }
@@ -550,7 +545,7 @@ fn dispatch_group() -> PreparedGroup {
         dictionary: ryo_symbols::lookup::types::FrozenDictionary::default(),
         absent: AbsentWord::Missing,
         reserved_ids: Box::new([]),
-        reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
+        reserved: crate::scan::service_test::fake_store::table(instrumentation::Off).reserved_words(CellWord::from(0_u64)),
         kind_words: WordSlice::default(),
         fixed_field_words: WordSlice::default(),
         text_kinds: Box::new([]),
@@ -651,7 +646,7 @@ fn dispatch_turns(
 fn run_turns(
     nodes: impl NodeFactoryServicePort<TestStore, Off>,
     loop_ctx: &RuleLoopContext<'_, TestStore, (), DummyObserve>,
-    core: &mut ScanScratchCore<'_, TestStore, LocateService<Off>, EmptyHost, Off>,
+    core: &mut ScanScratchCore<'_, TestStore, impl ryo_tree::locate::interface::LocateServicePort, EmptyHost>,
 ) -> (
     FileAnswers<TestStore>,
     ScanCounters,

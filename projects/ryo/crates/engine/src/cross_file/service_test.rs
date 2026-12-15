@@ -1,6 +1,7 @@
 //! Integration unit tests for `CrossFileService` across `project_population`, `receive`, and
 //! `cross_file`.
 
+use ryo_tree::trees::interface::TreesServicePort as _;
 use super::concepts::budget::interface::RuleBudget;
 use super::concepts::budget::service::UnboundedBudget;
 use super::concepts::carry::types::Handover;
@@ -53,7 +54,6 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextId;
 
 use ryo_table::table::{schema::{ColumnNumber, Shape}, types::Count};
-use ryo_tree::LocateService;
 use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::path::Path;
@@ -309,7 +309,7 @@ where
     CrossFileService::new(CrossFileParts {
         populations: crate::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(Off),
-        trees: ryo_tree::FileTreeFactory::new(Off),
+        trees: crate::scan::service_test::fake_store::trees(Off),
         language: TestLang(populations),
         stores: Store::default(),
         catalog: CatalogService,
@@ -321,7 +321,7 @@ where
             StopsService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        locate: LocateService::new(Off),
+        locate: crate::scan::service_test::fake_store::trees(Off).locate(),
         spread,
         budget,
         missing: TestMissing,
@@ -701,7 +701,7 @@ fn make_counting_service(
     let svc = CrossFileService::<CountingEnv<_>>::new(CrossFileParts {
         populations: crate::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(Off),
-        trees: ryo_tree::FileTreeFactory::new(Off),
+        trees: crate::scan::service_test::fake_store::trees(Off),
         language: CountingLang {
             calls: std::sync::Arc::clone(&calls),
             refuse_relation,
@@ -716,7 +716,7 @@ fn make_counting_service(
             StopsService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        locate: LocateService::new(Off),
+        locate: crate::scan::service_test::fake_store::trees(Off).locate(),
         spread: SerialSpread::new(Off),
         budget: UnboundedBudget::new(Off),
         missing: TestMissing,

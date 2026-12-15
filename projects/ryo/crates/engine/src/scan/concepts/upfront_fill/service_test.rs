@@ -1,5 +1,6 @@
 //! Unit tests for `upfront_fill::service`.
 
+use ryo_table::table::interface::TableServicePort as _;
 use super::service::collect_upfront_relations;
 use super::types::{GroupRuleEntry, UpfrontFillContext};
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords};
@@ -55,7 +56,7 @@ fn make_group(bound: ryo_programs::BoundPrograms, walk: LanguageWalkSnapshot) ->
         dictionary: FrozenDictionary::default(),
         absent: AbsentWord::Missing,
         reserved_ids: Box::new([]),
-        reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
+        reserved: crate::scan::service_test::fake_store::table(instrumentation::Off).reserved_words(CellWord::from(0_u64)),
         kind_words: WordSlice::default(),
         fixed_field_words: WordSlice::default(),
         text_kinds: Box::new([]),
@@ -272,7 +273,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
         fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
-        reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
+        reserved: crate::scan::service_test::fake_store::table(instrumentation::Off).reserved_words(CellWord::from(0_u64)),
         answer_words: AnswerWords::new(),
         screen_scratch: ScreenScratch::default(),
         lines_interned: ryo_tree::tree_read::types::Presence::Absent,
@@ -344,7 +345,7 @@ fn make_worker_group(stores: &Store) -> GroupWorkerState<Store> {
         fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
-        reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
+        reserved: crate::scan::service_test::fake_store::table(instrumentation::Off).reserved_words(CellWord::from(0_u64)),
         answer_words: AnswerWords::new(),
         screen_scratch: ScreenScratch::default(),
         lines_interned: ryo_tree::tree_read::types::Presence::Absent,

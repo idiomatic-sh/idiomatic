@@ -19,7 +19,7 @@ fn phase_inputs_and_resources_expose_admitted_and_empty_render() {
     let facts = FxHashMap::default();
     let hosted = FxHashMap::default();
     let frontiers = FxHashMap::default();
-    let empty_tree = ryo_tree::FileTreeFactory::new(instrumentation::Off).empty();
+    let empty_tree = crate::scan::service_test::fake_store::trees(instrumentation::Off).empty();
     let admitted = [CellWord::from(2_u64)];
     let inputs = PhaseInputs::<TestStore, instrumentation::Off> {
         admitted: &admitted,

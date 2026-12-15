@@ -27,7 +27,7 @@ fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
     let facts = FxHashMap::default();
     let hosted = FxHashMap::default();
     let frontiers = FxHashMap::default();
-    let empty_tree = ryo_tree::FileTreeFactory::new(instrumentation::Off).empty();
+    let empty_tree = crate::scan::service_test::fake_store::trees(instrumentation::Off).empty();
     let admitted = [CellWord::from(0_u64)];
     let inputs = PhaseInputs::<TestStore, instrumentation::Off> {
         admitted: &admitted,

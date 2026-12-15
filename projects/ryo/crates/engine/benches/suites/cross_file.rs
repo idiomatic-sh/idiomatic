@@ -1,5 +1,6 @@
 //! Replay and synthetic growth workloads for [`ryo_engine::CrossFileService`].
 
+use ryo_tree::trees::interface::TreesServicePort as _;
 use super::scan::carry_files_into_handovers;
 use crate::Workers;
 use crate::corpus::{
@@ -39,7 +40,6 @@ use ryo_relations::{
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as Words;
 use ryo_table::{table::{schema::ColumnNumber, types::{Count, RowNumber}}, stored_read::interface::StoredReadServicePort as _};
-use ryo_tree::LocateService;
 use std::hint::black_box;
 use std::marker::PhantomData;
 use std::path::Path;
@@ -367,7 +367,7 @@ where
     let svc = CrossFileService::new(CrossFileParts {
         populations: ProjectPopulationFactory::default(),
         dictionaries: dictionaries.clone(),
-        trees: ryo_tree::FileTreeFactory::new(kit.clone()),
+        trees: crate::fake_store::trees(kit.clone()),
         language: BenchLanguagePort(memberships, PhantomData),
         stores: Store::default(),
         catalog: CatalogService,
@@ -375,7 +375,7 @@ where
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         symbols: SymbolTableService,
         run: build_run_service(unmeasured.clone()),
-        locate: LocateService::new(Off),
+        locate: crate::fake_store::trees(Off).locate(),
         spread: SerialSpread::new(kit.clone()),
         budget: UnboundedBudget::new(kit.clone()),
         missing: BenchMissing,

@@ -4,6 +4,7 @@
 #[path = "../../tests/support/tables/fake.rs"]
 pub(crate) mod fake_store;
 
+use ryo_tree::trees::interface::TreesServicePort as _;
 use super::concepts::file_lend::service_test::TestReader;
 use crate::{
     BindingLayout, BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, EnabledRule,
@@ -39,7 +40,6 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::{table::{schema::{ColumnNumber, Shape}, types::Count, errors::TableError}, table_fill::interface::TableFillServicePort as TableFill, tables::types::WorkerShare};
-use ryo_tree::LocateService;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -148,7 +148,7 @@ impl ScreeningPass<TestStore, LocateService<Off>, Self, Self, Off> for TestStub 
         &self,
         _: &ScanFile<'_, Self, O>,
         _: FileLend<'_, '_, F>,
-        _: &mut ScanScratch<'_, TestStore, LocateService<Off>, Self, (), Off>,
+        _: &mut ScanScratch<'_, TestStore, impl ryo_tree::locate::interface::LocateServicePort, Self, (), Off>,
     ) -> ScreenedFile
     where
         O: FileProject,
@@ -191,31 +191,25 @@ impl Bind for TestStub {
     }
 }
 impl Run<TestStore> for TestStub {
-    fn run<K>(
+    fn run(
         &self,
         _: &PreparedProgram,
         _: PlanNodeId,
         _: &mut FileBuffers<TestStore>,
-        _: &mut impl PlanInputs<TestStore, Instruments = K>,
-        _: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault>
-    where
-        K: instrumentation::Instruments,
-    {
+        _: &mut impl PlanInputs<TestStore>,
+        _: &mut impl Resources,
+    ) -> Result<(), OperatorFault> {
         Ok(())
     }
-    fn as_of_excluding<K>(
+    fn as_of_excluding(
         &self,
         _: &PreparedProgram,
         _: PlanNodeId,
         _: &[ryo_table::table::types::CellWord],
         _: &mut FileBuffers<TestStore>,
-        _: &mut impl PlanInputs<TestStore, Instruments = K>,
-        _: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault>
-    where
-        K: instrumentation::Instruments,
-    {
+        _: &mut impl PlanInputs<TestStore>,
+        _: &mut impl Resources,
+    ) -> Result<(), OperatorFault> {
         Ok(())
     }
 }
@@ -227,7 +221,7 @@ impl ryo_language::TypedReader for StubWorker {
         visit: ryo_language::VisitRequest<'_>,
         tree: &mut ryo_tree::FileTree<Off>,
         symbols: &mut ryo_language::Symbols,
-        consume: &mut impl ryo_language::NumberedConsumer<Instruments = Off>,
+        consume: &mut impl ryo_language::NumberedConsumer,
     ) -> Result<(), ryo_language::WalkError> {
         std::mem::replace(&mut self.0, TestReader::Deliver(1)).visit(visit, tree, symbols, consume)
     }
@@ -310,7 +304,7 @@ fn make_service_and_programs() -> (
 ) {
     let stub = TestStub::default();
     let stores = Store::default();
-    let locate = LocateService::new(Off);
+    let locate = crate::scan::service_test::fake_store::trees(Off).locate();
     let service = ScanService::new(ScanParts {
         pass: stub,
         run: stub,
@@ -324,7 +318,7 @@ fn make_service_and_programs() -> (
         symbols: SymbolTableService,
         openers: stub,
         dictionaries: ryo_symbols::factory::new(Off),
-        trees: ryo_tree::FileTreeFactory::new(Off),
+        trees: crate::scan::service_test::fake_store::trees(Off),
         instruments: Off,
     });
     let dict_service = ryo_symbols::factory::new(Off);
@@ -442,7 +436,7 @@ fn check_worker_recovery<'s>(
         TestEnv<impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>,
     >,
     file: ScanFile<'_, TestStub, TestStub>,
-    scratch: &mut ScanScratch<'s, TestStore, LocateService<Off>, TestStub, StubWorker, Off>,
+    scratch: &mut ScanScratch<'s, TestStore, impl ryo_tree::locate::interface::LocateServicePort, TestStub, StubWorker, Off>,
     findings: &mut FileAnswers<TestStore>,
     sink: &mut RecordingSink,
 ) {

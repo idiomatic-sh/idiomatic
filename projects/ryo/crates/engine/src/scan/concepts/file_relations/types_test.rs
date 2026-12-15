@@ -1,5 +1,6 @@
 //! Unit tests for `WordTranslationCache`, `ExtentBounds`, and `NamedReadResult`.
 
+use ryo_table::table::interface::TableServicePort as _;
 use super::types::{ExtentBounds, NamedReadResult, WordTranslationCache};
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -19,7 +20,7 @@ fn word_translation_cache_retains_base_and_clears_file_suffix() {
     let _own0 = file_dict_service.intern(&mut file_dict, TextBytes::from(&b"own0"[..]));
     let mut run_dict =
         ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
-    let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));
+    let reserved = crate::scan::service_test::fake_store::table(instrumentation::Off).reserved_words(CellWord::from(0_u64));
 
     let mut cache = WordTranslationCache::default();
     let _map1 = super::service::RelationWords::new(ryo_symbols::factory::new(instrumentation::Off))

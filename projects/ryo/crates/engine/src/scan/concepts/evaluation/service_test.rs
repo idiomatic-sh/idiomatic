@@ -1,6 +1,9 @@
 //! Unit tests for `EvaluationService`, `flush_carried_frontiers`, `populate_project_layouts`,
 //! and `apply_scoped_lazy_failures`.
 
+use ryo_tree::trees::interface::TreesServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_table::table::interface::TableServicePort as _;
 use super::service::{
     EvaluationService, apply_scoped_lazy_failures, flush_carried_frontiers,
     populate_project_layouts,
@@ -67,7 +70,6 @@ use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn}, schema::{ColumnNumber, Shape}, errors::TableError}, table_fill::interface::TableFillServicePort as TableFill, table_write::interface::TableWriteServicePort as _, tables::types::WorkerShare};
-use ryo_tree::LocateService;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -284,31 +286,25 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Sc
 
 struct EmptyRunner;
 impl Run<TestStore> for EmptyRunner {
-    fn run<K>(
+    fn run(
         &self,
         _: &PreparedProgram,
         _: PlanNodeId,
         _: &mut FileBuffers<TestStore>,
-        _: &mut impl PlanInputs<TestStore, Instruments = K>,
-        _: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault>
-    where
-        K: instrumentation::Instruments,
-    {
+        _: &mut impl PlanInputs<TestStore>,
+        _: &mut impl Resources,
+    ) -> Result<(), OperatorFault> {
         Ok(())
     }
-    fn as_of_excluding<K>(
+    fn as_of_excluding(
         &self,
         _: &PreparedProgram,
         _: PlanNodeId,
         _: &[CellWord],
         _: &mut FileBuffers<TestStore>,
-        _: &mut impl PlanInputs<TestStore, Instruments = K>,
-        _: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault>
-    where
-        K: instrumentation::Instruments,
-    {
+        _: &mut impl PlanInputs<TestStore>,
+        _: &mut impl Resources,
+    ) -> Result<(), OperatorFault> {
         Ok(())
     }
 }
@@ -325,7 +321,7 @@ fn empty_group() -> PreparedGroup {
         dictionary: FrozenDictionary::default(),
         absent: AbsentWord::Missing,
         reserved_ids: Box::new([]),
-        reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
+        reserved: crate::scan::service_test::fake_store::table(instrumentation::Off).reserved_words(CellWord::from(0_u64)),
         kind_words: WordSlice::default(),
         fixed_field_words: WordSlice::default(),
         text_kinds: Box::new([]),
@@ -415,7 +411,7 @@ fn make_group_with_reads(places: &[(BindingPlace, Option<Relation>)]) -> Prepare
         dictionary: FrozenDictionary::default(),
         absent: AbsentWord::Missing,
         reserved_ids: Box::new([]),
-        reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
+        reserved: crate::scan::service_test::fake_store::table(instrumentation::Off).reserved_words(CellWord::from(0_u64)),
         kind_words: WordSlice::default(),
         fixed_field_words: WordSlice::default(),
         text_kinds: Box::new([]),
@@ -432,7 +428,7 @@ fn make_group_with_reads(places: &[(BindingPlace, Option<Relation>)]) -> Prepare
 }
 
 fn translate_word(
-    scratch: &mut ScanScratch<'_, TestStore, LocateService<Off>, EmptyHost, (), Off>,
+    scratch: &mut ScanScratch<'_, TestStore, impl ryo_tree::locate::interface::LocateServicePort, EmptyHost, (), Off>,
     key: GroupKey,
     text: &[u8],
 ) -> (ryo_symbols::lookup::types::TextId, CellWord) {
@@ -454,7 +450,7 @@ fn translate_word(
         );
     (
         id,
-        ryo_table::table::service::run_word(&map, CellWord::from(u64::from(u32::from(id)))),
+        crate::scan::service_test::fake_store::table(instrumentation::Off).run_word(&map, CellWord::from(u64::from(u32::from(id)))),
     )
 }
 
@@ -495,11 +491,11 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
             bind: EmptyBind,
             prepare_screens: EmptyScreen,
         },
-        LocateService::new(Off),
+        crate::scan::service_test::fake_store::table(Off).locate(),
         CatalogService,
         TermsService,
         ryo_symbols::factory::new(Off),
-        ryo_tree::FileTreeFactory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
         Off,
     );
     let shared = visit.share(ScanInputs {
@@ -670,11 +666,11 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
             bind: EmptyBind,
             prepare_screens: EmptyScreen,
         },
-        LocateService::new(Off),
+        crate::scan::service_test::fake_store::table(Off).locate(),
         CatalogService,
         TermsService,
         ryo_symbols::factory::new(Off),
-        ryo_tree::FileTreeFactory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
         Off,
     );
     let mut core = visit.open_core(
@@ -980,7 +976,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>
 
     fn notes(
         &mut self,
-        _tree: &ryo_tree::FileTree<Off>,
+        _tree: &ryo_tree::tree_read::types::FileColumns,
         _bytes: ryo_language::ByteSlice<'_>,
         _out: &mut Bytes,
     ) {
@@ -996,7 +992,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>
 }
 
 fn assert_both_groups_have_shared_function_row(
-    scratch: &mut ScanScratch<'_, TestStore, LocateService<Off>, EmptyHost, (), Off>,
+    scratch: &mut ScanScratch<'_, TestStore, impl ryo_tree::locate::interface::LocateServicePort, EmptyHost, (), Off>,
     catalog: &CatalogSnapshot,
     keys: [GroupKey; 2],
 ) {
@@ -1033,15 +1029,15 @@ fn assert_both_groups_have_shared_function_row(
     }
 }
 
-fn build_single_root_tree() -> ryo_tree::FileTree<Off> {
+fn build_single_root_tree() -> impl ryo_tree::tree_read::interface::TreeReadServicePort {
     use ryo_table::table::types::Offset;
     use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 
-    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(Off));
-    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(2_usize));
+    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(&crate::scan::service_test::fake_store::trees(Off));
+    let sink = tree.writer(Count::from(2_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0_u32));
     sink.leave_node(Offset::from(4_u32));
-    let _done = ryo_tree::tree_write::service::finished(&mut sink);
+    let _done = sink.finished();
     tree
 }
 
@@ -1057,18 +1053,18 @@ static TWO_LOAD_NAMED_SCHEMA: ryo_language::FileRelation = ryo_language::FileRel
 fn open_two_load_scratch<'p>(
     frozen: &'p FrozenScan<'p, EmptyHost>,
     places: &'p [BindingPlace],
-) -> ScanScratch<'p, TestStore, LocateService<Off>, EmptyHost, (), Off> {
+) -> ScanScratch<'p, TestStore, impl ryo_tree::locate::interface::LocateServicePort, EmptyHost, (), Off> {
     let visit = FileVisitService::new(
         crate::scan::concepts::file_visit::types::FilePreparation {
             stores: Store::default(),
             bind: EmptyBind,
             prepare_screens: EmptyScreen,
         },
-        LocateService::new(Off),
+        crate::scan::service_test::fake_store::table(Off).locate(),
         CatalogService,
         TermsService,
         ryo_symbols::factory::new(Off),
-        ryo_tree::FileTreeFactory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
         Off,
     );
     let core = visit.open_core(frozen, WorkerShare(Count::from(1_usize)), JobRules(places));

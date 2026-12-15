@@ -15,7 +15,6 @@ use ryo_language::{
     RootPath, SourcePath,
 };
 use ryo_relations::cells::types::FileId;
-use ryo_tree::LocateService;
 use std::path::Path;
 
 type TestStore = Store;

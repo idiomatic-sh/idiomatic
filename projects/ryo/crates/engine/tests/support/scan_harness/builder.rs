@@ -1,5 +1,6 @@
 //! Contract-only `ScanService` session runner eliminating repetitive share/open boilerplate.
 
+use ryo_tree::trees::interface::TreesServicePort as _;
 use crate::fake_store::Store;
 use crate::program_builder::linked_language;
 use crate::recorder::PointLog;
@@ -339,11 +340,10 @@ pub(crate) fn build_host_scan_service() -> ScanService<
         CompareService, KernelsService, OperatorCatalogService, RunService, StopsService,
     };
     use ryo_relations::{CatalogService, TermsService};
-    use ryo_tree::LocateService;
-    use std::sync::Arc;
+        use std::sync::Arc;
 
     ScanService::new(ScanParts {
-        trees: ryo_tree::FileTreeFactory::new(Off),
+        trees: crate::fake_store::trees(Off),
         dictionaries: ryo_symbols::factory::new(Off),
         pass: ScreeningPassService::new(
             screen_with(Off, ryo_symbols::factory::new(Off)),
@@ -368,7 +368,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<
             ryo_symbols::factory::new(Off),
         ),
         prepare_screens: screen_with(Off, ryo_symbols::factory::new(Off)),
-        locate: LocateService::new(Off),
+        locate: crate::fake_store::trees(Off).locate(),
         catalog: CatalogService,
         terms: TermsService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),

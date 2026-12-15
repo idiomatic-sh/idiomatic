@@ -470,7 +470,6 @@ impl ProjectEngine for PanicOnPerFileProjectEngine {
 struct DummyWalkEngine<I>(std::marker::PhantomData<I>);
 
 impl<I: instrumentation::Instruments> ryo_language::WalkEngine for DummyWalkEngine<I> {
-    type Instruments = I;
     fn capabilities(&self) -> Vec<ryo_relations::catalog::types::OptionalCapability> {
         Vec::new()
     }
@@ -495,7 +494,7 @@ impl<I: instrumentation::Instruments> ryo_language::WalkEngine for DummyWalkEngi
         &[]
     }
 
-    fn open(&self) -> Box<dyn ryo_language::NumberedReader<Instruments = I> + '_> {
+    fn open(&self) -> Box<dyn ryo_language::NumberedReader + '_> {
         panic!("open unused in per-file support test");
     }
 

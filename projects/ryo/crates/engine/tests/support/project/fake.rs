@@ -1,5 +1,6 @@
 //! Shared `LanguagePort`, `MissingContribution`, and `CrossFileService` doubles.
 
+use ryo_tree::trees::interface::TreesServicePort as _;
 use crate::fake_store::Store;
 use crate::scan_builder::DemoHost;
 use crate::subject::{
@@ -23,7 +24,6 @@ use ryo_relations::{
     description::types::KindVocabularies, row_writer::interface::Rows,
 };
 use ryo_table::table::types::NameText;
-use ryo_tree::LocateService;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -265,7 +265,7 @@ where
     CrossFileService::new(CrossFileParts {
         populations: ryo_engine::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(instruments.clone()),
-        trees: ryo_tree::FileTreeFactory::new(instruments.clone()),
+        trees: crate::fake_store::trees(instruments.clone()),
         language: DemoWorkerLanguage(port, PhantomData),
         stores: Store::default(),
         catalog: CatalogService,
@@ -282,7 +282,7 @@ where
             StopsService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        locate: LocateService::new(Off),
+        locate: crate::fake_store::trees(Off).locate(),
         spread,
         budget,
         missing: DemoMissing,

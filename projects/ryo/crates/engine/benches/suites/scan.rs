@@ -1,5 +1,6 @@
 //! Replay and synthetic growth workloads for [`ryo_engine::ScanService`].
 
+use ryo_tree::trees::interface::TreesServicePort as _;
 use crate::Workers;
 use crate::corpus::{
     Branch, FixtureFile, ProjectionAnswers, PublishedRows, check_all, check_ops, decode_capture,
@@ -34,7 +35,6 @@ use ryo_relations::{CatalogService, TermsService, description::types::LanguageNa
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as Words;
 use ryo_table::{table::{schema::ColumnNumber, types::{Count, RowNumber}}, stored_read::interface::StoredReadServicePort as _, tables::types::WorkerShare};
-use ryo_tree::LocateService;
 use std::collections::HashMap;
 use std::hint::black_box;
 use std::marker::PhantomData;
@@ -74,7 +74,7 @@ impl<I: Instruments, D: Words<Instruments = I>> ryo_language::TypedReader
         visit: ryo_language::VisitRequest<'_>,
         tree: &mut ryo_tree::FileTree<I>,
         symbols: &mut ryo_language::Symbols,
-        consume: &mut impl ryo_language::NumberedConsumer<Instruments = I>,
+        consume: &mut impl ryo_language::NumberedConsumer,
     ) -> Result<(), ryo_language::WalkError> {
         ryo_language::TypedReader::visit(&mut self.0.open_typed(), visit, tree, symbols, consume)
     }
@@ -253,13 +253,13 @@ where
         stores: Store::default(),
         bind: build_binder(unmeasured.clone(), dictionaries.clone()),
         prepare_screens: build_screen_service(unmeasured.clone(), Off, build_exact_service(Off)),
-        locate: LocateService::new(Off),
+        locate: crate::fake_store::trees(Off).locate(),
         catalog: CatalogService,
         terms: TermsService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         symbols: SymbolTableService,
         openers: ScanOpeners(walk_arc),
-        trees: ryo_tree::FileTreeFactory::new(kit.clone()),
+        trees: crate::fake_store::trees(kit.clone()),
         dictionaries: dictionaries.clone(),
         instruments: kit,
     });

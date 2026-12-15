@@ -1,5 +1,6 @@
 //! `ScanService` wiring, `WholeFileOpeners`, `HostTables`, `ProjectTables`, `RecordingSink`, and scan helpers.
 
+use ryo_tree::trees::interface::TreesServicePort as _;
 use crate::fake_store::{CrossingCounter, NoCount, Store, TestTable};
 use crate::program_builder::{BindFixture, bind_with};
 use crate::screen_fixture::{RecordedScreenEnv, screen_with};
@@ -23,7 +24,6 @@ use ryo_plan::lower::types::BindingSlice;
 use ryo_programs::BindService;
 use ryo_relations::{CatalogService, TermsService, cells::types::FileId};
 use ryo_table::{table::{types::{Count, RowCount}, schema::Shape, errors::TableError}, stored_read::interface::StoredReadServicePort as _, worker_tables::interface::WorkerTablesServicePort as Tables};
-use ryo_tree::LocateService;
 use std::sync::Arc;
 
 type EngineRun<O> = RunService<KernelsService<CompareService<Off>, Off, O>, StopsService<Off>, Off>;
@@ -216,7 +216,7 @@ where
             instruments.clone(),
             ryo_symbols::factory::new(instruments.clone()),
         ),
-        locate: LocateService::new(Off),
+        locate: crate::fake_store::trees(Off).locate(),
         catalog: CatalogService,
         terms: TermsService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
@@ -225,7 +225,7 @@ where
             instruments.clone(),
             ryo_symbols::factory::new(instruments.clone()),
         ),
-        trees: ryo_tree::FileTreeFactory::new(instruments.clone()),
+        trees: crate::fake_store::trees(instruments.clone()),
         dictionaries: ryo_symbols::factory::new(instruments.clone()),
         instruments,
     })

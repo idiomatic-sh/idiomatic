@@ -38,7 +38,7 @@ fn no_fact_source_returns_complete_refused_and_not_applicable_defaults() {
     );
     assert_eq!(ans, FactAnswer::Refused(AbsenceCause::NoSuchConstruct));
 
-    let tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(instrumentation::Off));
+    let tree = ryo_tree::trees::interface::TreesServicePort::empty(&crate::scan::service_test::fake_store::trees(instrumentation::Off));
     let mut fillers = [filler];
     let named = super::interface::FactAccess::<instrumentation::Off>::named(
         &mut source,

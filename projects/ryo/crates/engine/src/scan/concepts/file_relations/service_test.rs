@@ -1,6 +1,7 @@
 //! Unit tests for `file_relations`: catalog snapshot, engine classification, extent checks,
 //! host tables, line counting, and named reads.
 
+use ryo_table::table::interface::TableServicePort as _;
 use super::interface::HostTables;
 use super::service::{check_column_extent, count_lines};
 use super::types::{
@@ -31,7 +32,6 @@ use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn}, schema::{ColumnNumber, Shape}}, stored_read::interface::StoredReadServicePort as _, table_fill::interface::TableFillServicePort as TableFill, table_write::interface::TableWriteServicePort as _, tables::types::WorkerShare};
-use ryo_tree::FileTree;
 
 struct StaticHost {
     shapes: Vec<Shape>,
@@ -64,7 +64,6 @@ struct MockFacts {
 }
 
 impl FactSource for MockFacts {
-    type Instruments = instrumentation::Off;
     fn completeness(&self) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
@@ -100,7 +99,7 @@ impl FactSource for MockFacts {
     }
     fn notes(
         &mut self,
-        _tree: &FileTree<instrumentation::Off>,
+        _tree: &ryo_tree::tree_read::types::FileColumns,
         _bytes: ByteSlice<'_>,
         _out: &mut Bytes,
     ) {
@@ -460,7 +459,7 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
 
     let mut named_dict =
         ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
-    let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));
+    let reserved = crate::scan::service_test::fake_store::table(instrumentation::Off).reserved_words(CellWord::from(0_u64));
     let mut cache = WordTranslationCache::default();
     let lang = LanguageName::from("mock-lang".to_owned());
     let ctx = NamedReadContext {

@@ -46,7 +46,6 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::{table::{schema::{ColumnNumber, Shape}, types::Count}, table_fill::interface::TableFillServicePort as TableFill, tables::types::WorkerShare};
-use ryo_tree::{FileTree, LocateService};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -203,31 +202,25 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Sc
 
 struct StubRunner;
 impl Run<TestStore> for StubRunner {
-    fn run<K>(
+    fn run(
         &self,
         _program: &PreparedProgram,
         _node: PlanNodeId,
         _buffers: &mut FileBuffers<TestStore>,
-        _inputs: &mut impl PlanInputs<TestStore, Instruments = K>,
-        _resources: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault>
-    where
-        K: instrumentation::Instruments,
-    {
+        _inputs: &mut impl PlanInputs<TestStore>,
+        _resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault> {
         Ok(())
     }
-    fn as_of_excluding<K>(
+    fn as_of_excluding(
         &self,
         _program: &PreparedProgram,
         _node: PlanNodeId,
         _excluded_files: &[ryo_table::table::types::CellWord],
         _buffers: &mut FileBuffers<TestStore>,
-        _inputs: &mut impl PlanInputs<TestStore, Instruments = K>,
-        _resources: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault>
-    where
-        K: instrumentation::Instruments,
-    {
+        _inputs: &mut impl PlanInputs<TestStore>,
+        _resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault> {
         Ok(())
     }
 }
@@ -317,11 +310,11 @@ fn make_test_visit_svc()
             bind: StubBind,
             prepare_screens: StubScreen,
         },
-        LocateService::new(Off),
+        crate::scan::service_test::fake_store::table(Off).locate(),
         CatalogService,
         TermsService,
         ryo_symbols::factory::new(Off),
-        ryo_tree::FileTreeFactory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
         Off,
     )
 }
@@ -329,7 +322,7 @@ fn make_test_visit_svc()
 fn with_visit(
     run: impl FnOnce(
         ScanFile<'_, StubProject, StubObserve>,
-        &mut ScanScratch<'_, TestStore, LocateService<Off>, EmptyHost, (), Off>,
+        &mut ScanScratch<'_, TestStore, impl ryo_tree::locate::interface::LocateServicePort, EmptyHost, (), Off>,
         &[ScanBinding],
     ),
 ) {
@@ -539,7 +532,7 @@ fn visit_test_reader<R>(
         impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     >,
     file: ScanFile<'_, StubProject, StubObserve>,
-    scratch: &mut ScanScratch<'_, TestStore, LocateService<Off>, EmptyHost, (), Off>,
+    scratch: &mut ScanScratch<'_, TestStore, impl ryo_tree::locate::interface::LocateServicePort, EmptyHost, (), Off>,
     findings: &mut FileAnswers<TestStore>,
     sink: &mut RecordingSink,
     reader: &mut R,
@@ -562,7 +555,6 @@ where
 
 struct DummyFacts;
 impl ryo_language::FactSource for DummyFacts {
-    type Instruments = Off;
     fn completeness(&self) -> ryo_language::FileCompleteness {
         ryo_language::FileCompleteness {
             syntax: ryo_language::SyntaxCompleteness::Complete,
@@ -590,7 +582,7 @@ impl ryo_language::FactSource for DummyFacts {
     }
     fn notes(
         &mut self,
-        _tree: &FileTree<Off>,
+        _tree: &ryo_tree::tree_read::types::FileColumns,
         _source: ryo_language::ByteSlice<'_>,
         _out: &mut ryo_language::Bytes,
     ) {
@@ -617,7 +609,7 @@ impl TypedReader for TestReader {
         _request: VisitRequest<'_>,
         tree: &mut FileTree<Off>,
         symbols: &mut Symbols,
-        consume: &mut impl NumberedConsumer<Instruments = Off>,
+        consume: &mut impl NumberedConsumer,
     ) -> Result<(), WalkError> {
         let deliveries = match self {
             Self::Abort => std::panic::resume_unwind(Box::new(())),

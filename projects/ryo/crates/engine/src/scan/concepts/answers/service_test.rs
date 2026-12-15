@@ -1,5 +1,7 @@
 //! Unit tests for `AnswerTable::publish`, subject admission, deduplication, and certified location publication.
 
+use ryo_tree::trees::interface::TreesServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use super::service::{
     CertifiedLocationContext, LocationPublisher, retain_candidates, subject_admitted,
 };
@@ -28,7 +30,7 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::{table::{types::{ByteSpan, CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, ShapeColumn}, schema::{ColumnNumber, Shape}}, stored_read::interface::StoredReadServicePort as _, table_write::interface::TableWriteServicePort as _, tables::types::WorkerShare};
-use ryo_tree::{LocateService, locate::{types::{Line, LineColumn, Place, PlaceBytes}, interface::LocateServicePort as _}, tree_events::interface::TreeEventsServicePort as _};
+use ryo_tree::{locate::{types::{Line, LineColumn, Place, PlaceBytes}, interface::LocateServicePort as _}, tree_events::interface::TreeEventsServicePort as _};
 
 type TestStore = Store;
 
@@ -349,16 +351,16 @@ fn publish_locations_writes_certified_nodes_and_refuses_missing_path() {
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let kit = instrumentation::recording::Recorder::default();
-    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(&ryo_tree::FileTreeFactory::new(kit.clone()));
+    let mut tree = ryo_tree::trees::interface::TreesServicePort::empty(&crate::scan::service_test::fake_store::trees(kit.clone()));
     {
-        let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+        let sink = tree.writer(Count::from(4_usize));
         sink.enter_node(1_u16.into(), 0_u16.into(), 0_u32.into());
         sink.token(2_u16.into(), 0_u16.into(), 0_u32.into(), 3_u32.into());
         sink.leave_node(3_u32.into());
-        let _finished = ryo_tree::tree_write::service::finished(&mut sink);
+        let _finished = sink.finished();
     }
     let words = AnswerWords::new();
-    let mut locator = LocateService::new(Off);
+    let mut locator = crate::scan::service_test::fake_store::trees(Off).locate();
     let bit_words = [BitWord(0b10_u64)];
     let columns = [
         LocationColumn::File,

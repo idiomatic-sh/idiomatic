@@ -27,7 +27,7 @@ use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::{table::{types::{CellKind, CellWord, ColumnName, Count, RowNumber, ShapeColumn}, schema::{ColumnNumber, Shape}}, stored_read::interface::StoredReadServicePort as _, worker_tables::interface::WorkerTablesServicePort as _, tables::types::WorkerShare};
-use ryo_tree::{LocateService, tree_read::types::Presence};
+use ryo_tree::{tree_read::types::Presence};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -272,11 +272,11 @@ fn prepare_open_common_vs_individual_demand_and_close_point() {
             bind: RefusingBind,
             prepare_screens: EmptyScreen,
         },
-        LocateService::new(Off),
+        crate::scan::service_test::fake_store::table(Off).locate(),
         CatalogService,
         TermsService,
         ryo_symbols::factory::new(recorder.clone()),
-        ryo_tree::FileTreeFactory::new(recorder.clone()),
+        crate::scan::service_test::fake_store::table(recorder.clone()),
         recorder.clone(),
     );
     let frozen = visit.share(inputs);
@@ -399,11 +399,11 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
             bind: RefusingBind,
             prepare_screens: EmptyScreen,
         },
-        LocateService::new(Off),
+        crate::scan::service_test::fake_store::table(Off).locate(),
         CatalogService,
         TermsService,
         ryo_symbols::factory::new(Off),
-        ryo_tree::FileTreeFactory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
         Off,
     );
     let frozen = visit.share(inputs);
@@ -518,11 +518,11 @@ fn counting_host_visit_service()
             bind: RefusingBind,
             prepare_screens: EmptyScreen,
         },
-        LocateService::new(Off),
+        crate::scan::service_test::fake_store::table(Off).locate(),
         CatalogService,
         TermsService,
         ryo_symbols::factory::new(Off),
-        ryo_tree::FileTreeFactory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
         Off,
     )
 }
@@ -666,11 +666,11 @@ fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
             bind: RefusingBind,
             prepare_screens: EmptyScreen,
         },
-        LocateService::new(Off),
+        crate::scan::service_test::fake_store::table(Off).locate(),
         CatalogService,
         TermsService,
         ryo_symbols::factory::new(Off),
-        ryo_tree::FileTreeFactory::new(Off),
+        crate::scan::service_test::fake_store::table(Off),
         Off,
     );
     let shared = visit.share_with_hosts(ScanInputs {
