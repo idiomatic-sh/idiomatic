@@ -140,7 +140,8 @@ fn replay() -> Result<(), ReplayError> {
         .run_corpus_matrix_with::<dispatch::ProjectFiles, _>(&dir, dispatch::ProjectFiles::bind)?;
     suite.run_corpus_matrix_with::<dispatch::LastReaders, _>(&dir, dispatch::LastReaders::bind)?;
     suite.run_corpus_matrix_with::<dispatch::SpreadJobs, _>(&dir, dispatch::SpreadJobs::bind)?;
-    suite.run_corpus_matrix_with::<RuleBudgetReplay, _>(&dir, RuleBudgetReplay::bind)?;
+    suite
+        .run_corpus_matrix_with::<RuleBudgetReplay, _>(&dir, |kit| RuleBudgetReplay::bind(&kit))?;
     suite.run_corpus_matrix_with::<dispatch::NumberFiles, _>(&dir, dispatch::NumberFiles::bind)?;
     suite.run_corpus_matrix_with::<dispatch::LocateCandidates, _>(
         &dir,

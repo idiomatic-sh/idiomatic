@@ -7,7 +7,7 @@ use crate::outbound::memory::fixtures::fake::MemoryFake;
 use crate::outbound::memory::types::{MemoryBytes, MemoryFailure};
 use instrumentation::recording::Recorder;
 use ryo_engine::BudgetCheck;
-use ryo_engine::cross_file::interface::RuleBudgetServicePort as _;
+use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_operators::RuleOrdinal;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
@@ -203,7 +203,7 @@ fn budget_compares_each_reading_and_preserves_probe_failure() {
     let cap_lookups = AtomicUsize::new(0);
     let probe = GrowingMemory {
         cap_lookups: &cap_lookups,
-        next: AtomicU64::new(512),
+        next: AtomicU64::new(511),
         last_readable: 513,
     };
     check(&super::factory::new(
@@ -214,18 +214,29 @@ fn budget_compares_each_reading_and_preserves_probe_failure() {
     assert_eq!(cap_lookups.load(Ordering::Relaxed), 0);
     let snapshot = recorder.snapshot().expect("balanced checks");
     let point = &snapshot.threads[&std::thread::current().id()].points["query.budget.check"];
-    assert_eq!(point.calls, 3);
+    assert_eq!(point.calls, 5);
     assert_eq!(
         point.outcomes,
-        std::collections::BTreeMap::from([("fits", 1), ("exceeds", 1), ("read_error", 1)])
+        std::collections::BTreeMap::from([("fits", 2), ("exceeds", 1), ("read_error", 2)])
     );
 }
 
-fn check(service: &impl BudgetServicePort) {
+fn check<S>(service: &S)
+where
+    S: BudgetServicePort + RuleBudgetServicePort,
+{
+    assert_eq!(
+        service.check(RuleOrdinal::from(0_u32)),
+        Ok(BudgetCheck::Fits)
+    );
     assert_eq!(service.budget(), Ok(BudgetCheck::Fits));
     assert_eq!(service.budget(), Ok(BudgetCheck::Exceeds));
     let failure = MemoryError::Unreadable {
         reason: MemoryFailure::from("probe disconnected".to_owned()),
     };
     assert_eq!(service.budget(), Err(failure));
+    let message = ryo_language::ToolMessage::from(
+        "cannot read the machine's memory: probe disconnected".to_owned(),
+    );
+    assert_eq!(service.check(RuleOrdinal::from(1_u32)), Err(message));
 }

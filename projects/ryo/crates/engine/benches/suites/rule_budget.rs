@@ -17,14 +17,14 @@ pub(crate) struct RuleBudgetReplay;
 impl RuleBudgetReplay {
     /// Give the budget the same recorder as its coordinator.
     pub(crate) fn bind(
-        kit: RecordingKit,
+        kit: &RecordingKit,
     ) -> CrossFileWorkers<
         ComponentKit,
-        impl Words<Instruments = ComponentKit>,
-        impl Words<Instruments = Off>,
-        impl TreesServicePort,
-        impl TableServicePort + 'static,
-        impl RuleBudgetServicePort,
+        impl Words<Instruments = ComponentKit> + use<>,
+        impl Words<Instruments = Off> + use<>,
+        impl TreesServicePort + use<>,
+        impl TableServicePort + 'static + use<>,
+        impl RuleBudgetServicePort + use<>,
     > {
         cross_file_workers(kit.at_point("cross_file.budget.check"))
     }
