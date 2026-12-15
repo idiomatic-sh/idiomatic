@@ -62,19 +62,19 @@ fn check(service: &mut impl super::super::super::interface::TreeReadServicePort)
     );
     service.enter_node(5.into(), 0.into(), 0.into());
     service.enter_node(6.into(), 0.into(), 0.into());
+    let embedded_child = ryo_table::table::types::Position::from(5);
+    let span = ByteSpan {
+        start: 0.into(),
+        end: 1.into(),
+    };
+    assert_ne!(service.span_of(embedded_child), span);
+    service.leave_node(1.into());
+    assert_eq!(service.span_of(embedded_child), span);
     let seven = ryo_table::table::types::Count::from(7);
     assert_ne!(service.element_count(), seven);
     service.token(2.into(), 0.into(), 0.into(), 1.into());
     service.leave_node(1.into());
     assert_eq!(service.element_count(), seven);
-    let embedded = ryo_table::table::types::Position::from(4);
-    let span = ByteSpan {
-        start: 0.into(),
-        end: 1.into(),
-    };
-    assert_ne!(service.span_of(embedded), span);
-    service.leave_node(1.into());
-    assert_eq!(service.span_of(embedded), span);
     let _read = service.finished();
     assert_eq!(service.form_of(6.into()), ElementForm::Token);
     assert_eq!(service.decoded_of(3.into()), TokenText::Decoded("a".into()));
