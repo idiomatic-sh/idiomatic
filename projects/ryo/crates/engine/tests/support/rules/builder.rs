@@ -116,7 +116,7 @@ pub(crate) fn split_planned_rule(
             *slot = StepScope::PerFile;
         }
     }
-    let width = ryo_table::table::schema::Shape::as_ref(crossing_shape).len();
+    let width = Shape::as_ref(crossing_shape).len();
     let all_cols: Box<[ColumnNumber]> = (0..width)
         .map(|col_idx| ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX)))
         .collect();
@@ -605,7 +605,7 @@ pub(crate) fn build_bounded_split_rule() -> PlannedRule {
     use ryo_relations::catalog::types::Relation;
 
     let tree_shape = catalog_shape(Relation::SyntaxTree);
-    let width = ryo_table::table::schema::Shape::as_ref(&tree_shape).len();
+    let width = Shape::as_ref(&tree_shape).len();
     let all_cols: Box<[ColumnNumber]> = (0..width)
         .map(|col_idx| ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX)))
         .collect();

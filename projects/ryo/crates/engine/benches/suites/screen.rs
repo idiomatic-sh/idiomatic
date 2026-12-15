@@ -193,16 +193,18 @@ impl<R: TreeReadServicePort, O: Words<Instruments = Off>> ScreenFile
 }
 
 /// Builds one [`PreparedFile`] from a decoded [`FixtureFile`].
-fn prepare_file<R: TreeReadServicePort>(
+fn prepare_file<R>(
     mut tree: R,
     words_service: &impl Words<Instruments = Off>,
     idx: u32,
     file: &FixtureFile,
     store: &mut BenchStore,
-    fn_shape: &Shape,
-    link_shape: &Shape,
+    [fn_shape, link_shape]: [&Shape; 2],
     dict: &mut Dictionary,
-) -> Result<PreparedFile<R>, ReplayError> {
+) -> Result<PreparedFile<R>, ReplayError>
+where
+    R: TreeReadServicePort,
+{
     let writer = tree.writer(Count::from(512));
     write_file_tree(writer, &file.events);
     let _done = writer.finished();
@@ -427,12 +429,14 @@ fn verify_projections(
 }
 
 /// Shared setup helper creating `Programs`, `BoundPrograms`, store, dictionary, and files.
-fn build_screen_state<I, D, O, T: TreesServicePort, A: TableServicePort + 'static>(
+fn build_screen_state<I, D, O, T, A>(
     present: &str,
     raw: &[FixtureFile],
     kit: Workers<I, D, O, T, A>,
 ) -> Result<ScreenPrepared<I, D, O, T::File>, ReplayError>
 where
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
     I: Instruments,
@@ -477,8 +481,7 @@ where
                 u32::try_from(idx).unwrap_or(u32::MAX),
                 file,
                 &mut store,
-                &fn_shape,
-                &link_shape,
+                [&fn_shape, &link_shape],
                 &mut dict,
             )
         })
@@ -584,11 +587,12 @@ fn verify_screen_views() -> Result<(), ReplayError> {
 }
 
 /// Executes `prepare_screens` plus per-file `contents` and `checks`, optionally inside `bencher`.
-fn run_screen_pass<I, D, O, R: TreeReadServicePort>(
+fn run_screen_pass<I, D, O, R>(
     state: &mut ScreenPrepared<I, D, O, R>,
     bencher: Option<Bencher<'_, '_>>,
 ) -> ScreenObserved
 where
+    R: TreeReadServicePort,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
     I: Instruments,
@@ -758,16 +762,21 @@ pub(crate) fn contents_and_checks(bencher: Bencher<'_, '_>, count: u32) {
     }
 }
 
+/// Prepared screen component shared by the cold and recovered branches.
+type BranchPreparation<D, O, R> = Result<
+    Preparation<ScreenPrepared<ryo_replay::ComponentKit, D, O, R>, ScreenObserved>,
+    ReplayError,
+>;
+
 /// Independent single-file decisions for a literal match, a miss, or recovered syntax.
-pub(crate) fn branch_case<D, O, T: TreesServicePort, A: TableServicePort + 'static>(
+pub(crate) fn branch_case<D, O, T, A>(
     capture: &Capture,
     kit: Workers<ryo_replay::ComponentKit, D, O, T, A>,
     branch: Branch,
-) -> Result<
-    Preparation<ScreenPrepared<ryo_replay::ComponentKit, D, O, T::File>, ScreenObserved>,
-    ReplayError,
->
+) -> BranchPreparation<D, O, T::File>
 where
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
     D: Words<Instruments = ryo_replay::ComponentKit>,
     O: Words<Instruments = Off>,
 {

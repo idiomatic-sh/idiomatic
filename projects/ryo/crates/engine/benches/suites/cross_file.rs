@@ -273,7 +273,7 @@ fn verify_join<const REQUESTS: usize>(
 }
 
 /// Check the selected builder against the captured reach before timing the coordinator.
-fn check_population<O, T: TreesServicePort>(
+fn check_population<O, T>(
     dictionaries: O,
     programs: &Programs,
     inventory: &[FilePath],
@@ -281,6 +281,7 @@ fn check_population<O, T: TreesServicePort>(
     whole: u64,
 ) -> Result<(), ReplayError>
 where
+    T: TreesServicePort,
     O: Words<Instruments = Off>,
 {
     let builder = <BenchCrossFileEnv<Off, O, O, T> as CrossFileEnv>::Populations::default().create(
@@ -355,13 +356,15 @@ pub(crate) struct CrossFilePrepared<
 }
 
 /// Builds a [`CrossFilePrepared`] harness from decoded corpus files, memberships, and kit.
-fn build_cross_file_state<I, D, O, T: TreesServicePort, A: TableServicePort + 'static>(
+fn build_cross_file_state<I, D, O, T, A>(
     present: &str,
     files: Vec<FixtureFile>,
     memberships: Vec<(u32, u32)>,
     workers: Workers<I, D, O, T, A>,
 ) -> CrossFilePrepared<I, D, O, T, A>
 where
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
     I: Instruments + Clone,
@@ -411,17 +414,12 @@ where
 }
 
 /// Populate the project, scan the files, receive both workers and evaluate the requests.
-fn run_cross_file_pass<
-    I,
-    D,
-    O,
-    T: TreesServicePort,
-    A: TableServicePort + 'static,
-    const REQUESTS: usize,
->(
+fn run_cross_file_pass<I, D, O, T, A, const REQUESTS: usize>(
     state: &CrossFilePrepared<I, D, O, T, A>,
 ) -> Result<CrossFileObserved, ReplayError>
 where
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
     I: Instruments + Clone,

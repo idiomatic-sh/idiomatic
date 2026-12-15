@@ -522,13 +522,12 @@ fn assert_crossing_snapshot(snap: crate::store_recorder::CrossingSnapshot, row_c
     );
 }
 
-fn scan_crossing_file<'a, D, O, T: TreesServicePort, A: TableServicePort + 'static>(
-    service: &'a crate::subject::ScanService<
-        crate::scan_builder::DemoScanEnv<Off, D, O, T, A, Crossings>,
-    >,
-    scratch: &mut <crate::subject::ScanService<
-        crate::scan_builder::DemoScanEnv<Off, D, O, T, A, Crossings>,
-    > as ScanWorkers>::Scratch<'a>,
+type CrossingService<D, O, T, A> =
+    crate::subject::ScanService<crate::scan_builder::DemoScanEnv<Off, D, O, T, A, Crossings>>;
+
+fn scan_crossing_file<'a, D, O, T, A>(
+    service: &'a CrossingService<D, O, T, A>,
+    scratch: &mut <CrossingService<D, O, T, A> as ScanWorkers>::Scratch<'a>,
     crossings: &Crossings,
     file_idx: u32,
     path: SourcePath<'_>,
@@ -536,6 +535,8 @@ fn scan_crossing_file<'a, D, O, T: TreesServicePort, A: TableServicePort + 'stat
     enabled: &[EnabledRule],
 ) -> crate::store_recorder::CrossingSnapshot
 where
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
     O: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
 {
@@ -985,13 +986,15 @@ struct HostJoinCase<'a> {
     msg: &'a str,
 }
 
-fn assert_host_join_case<'a, D, T: TreesServicePort, A: TableServicePort + 'static>(
+fn assert_host_join_case<'a, D, T, A>(
     service: &'a crate::subject::ScanService<crate::scan_harness::HostScanEnv<D, T, A>>,
     scratch: &mut <crate::subject::ScanService<crate::scan_harness::HostScanEnv<D,T,A>> as ScanWorkers>::Scratch<'a>,
     sink: &mut RecordingSink,
     place: BindingPlace,
     case: HostJoinCase<'_>,
 ) where
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
 {
     let observe = DemoFileProject(ProjectSearchScope::Undeclared);
