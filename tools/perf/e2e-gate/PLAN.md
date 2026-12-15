@@ -27,6 +27,14 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**[Integrated enforcement scan](https://github.com/idiomatic-sh/idiomatic/commit/d179c14cdb5778888d79596f4ac7597fffe5916f).** TM 0.1.8 exited 1 after 6m56s with **9,386 active and 30 suppressed** across 20 crates. Five plan factory reports cleared with zero additions. The three latest full scans reduced 9,547 to 9,386. The stronger per-load assertion followed this scan. A focused programs check added no reports on the changed code, with two context-dependent reports in an unchanged benchmark fixture. All 1,624 component captures retained matching timing baselines against [#1055](https://github.com/idiomatic-sh/idiomatic/pull/1055). This is a coverage check. No speedup is claimed.
+
+**Fixture construction.** Planner and program tests select normalization once at setup. Borrowed sessions use the bound normalizer. The shared fixtures replaced five duplicate session implementations. Two tests alternate normalizers and verify the selected recorder after repeated successful loads. Opus review prompted a balanced snapshot across all recording threads after each load. The package suites passed 228 tests and doctests, 4,216 replay audit checks and 3,956 sample checks. The final assertion passed the programs suite and strict Clippy. Local workspace formatting, Clippy, main tests, documentation and repository CI tests passed. The full main tests preceded the stronger assertion.
+
+**Compiled contracts.** Default and all-feature signature checks failed across 25 libraries with eight factory violations and 2,582 references outside their contracts. These overlap TM findings and must be tracked separately. Comparing the default graph to [#1058](https://github.com/idiomatic-sh/idiomatic/pull/1058) removed the programs factory violation and two references to the private LoadEnv, with zero additions. The CLI, SDK, engine, operators and RyoQL still lack a public factory::new. Plan exposes Planner and QuerySessions and returns a non-contract result. Next fix the producer contracts and run both feature modes again.
+
+**Publication.** [#1056](https://github.com/idiomatic-sh/idiomatic/pull/1056) through [#1065](https://github.com/idiomatic-sh/idiomatic/pull/1065) are open in order. The focused TM skill update passed its remote checks. Ryo checks are still pending. The workspace remains in migration. Do not treat replay coverage as architectural compliance or a performance comparison.
+
 **Worker pack replay.** An earlier CI job rejected an unexpected component dispatch. Reproduced with the exact worker.pack selector and a failing runner test. The operator benchmark owns this workflow point. It now records the call and rows as an ordinary workflow span. The runner rejects component dispatches without a declared production source. Compare the pack point directly for historical measurements. The outer replay time now covers the workflow and is not interchangeable with the old selected point.
 
 **Verification.** Asymptote component-replays and replay-audit both passed locally for the production fix. The inventory has **1,624 component captures and 219 workflow captures** across 25 packages. The 946 component operations and 60 workflow operations have independent selectors. This checks the registered corpus only. The operator package passed 156 wrong-answer controls. Opus review prompted an explicit test of the missing source and rejection reason. That final assertion passed in the 86-test replay suite. Both documented commands passed on all four worker.pack fixtures. Repository checks also passed. Published through [#1064](https://github.com/idiomatic-sh/idiomatic/pull/1064). Remote product checks, full-workload parity and performance comparisons remain separate.
@@ -260,7 +268,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Edges | `edges/sdk` | 570 | 3 |
 | Edges | `edges/cli` | 337 | 2 |
 | Kernel | `kernel/operators` | 2,195 | 5 |
-| Kernel | `kernel/plan` | 590 | 0 |
+| Kernel | `kernel/plan` | 585 | 0 |
 | Kernel | `kernel/ryoql` | 312 | 0 |
 | Kernel | `kernel/programs` | 105 | 0 |
 | Kernel | `kernel/relations` | 163 | 0 |
@@ -278,7 +286,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/json` | 6 | 0 |
 | Workflows | `workflows/query` | 585 | 1 |
 | Workflows | `workflows/validate` | 0 | 0 |
-| **Total** | **20 crates with remaining work** | **9,391** | **30** |
+| **Total** | **20 crates with remaining work** | **9,386** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
