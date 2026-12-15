@@ -27,6 +27,10 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Worker result proofs.** The table now records the local full scan of `0a9935034` against `012255476`. TM removed 14 checker findings and added none, leaving 10,034 active and 30 suppressed. This measured only the rule change. [The allocation harness](https://github.com/idiomatic-sh/idiomatic/pull/1032) is a separate change in the next integration scan.
+
+**Enforcement.** Service contract 0.1.11 checks independent outputs across paired issued handles, borrowed results on a single local port and full ordered output of standard exact-size streams. All 395 definitions passed including 275 scenarios for this rule. Opus raised possible inequality and shadowing bypasses. All 14 writer mutations also failed independently. The new cases reject inequality-only output, an incomplete fallible reader, partial streams and lookalike iterator types. Verifying the ordered elements does not test a custom iterator's size hint. Full-stack verification and CI remain pending.
+
 **Operator allocation isolation.** The [TM workflow](https://github.com/idiomatic-sh/idiomatic/pull/1031) documents one integration scan per stable batch, product and repository scopes and full CI per PR. The operator suite intermittently reported retained bytes in different cases with default parallelism. An initial failure poisoned the shared lock and masked the other six results. Running serially passed. Each case now reruns itself in its own single-thread child. The parent serializes child processes and preserves measurement output. Opus review prompted the peak-memory and output safeguards.
 
 **Local evidence.** On `d4b075898`, five seven-thread runs passed all seven cases each with unchanged limits. Strict Clippy passed for the allocation target. A deliberately missing child name exited successfully with zero cases, which the parent rejected. Full integration and remote CI remain pending. The last full architecture count is unchanged until the integrated scan completes.
@@ -121,7 +125,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 |---|---|---:|---:|
 | Adapters | `engine` | 1,389 | 9 |
 | Adapters | `languages/interface` | 810 | 10 |
-| Adapters | `kernel/table/adapters/store` | 45 | 0 |
+| Adapters | `kernel/table/adapters/store` | 34 | 0 |
 | Adapters | `kernel/table/adapters/column_pool` | 0 | 0 |
 | Edges | `edges/sdk` | 579 | 3 |
 | Edges | `edges/cli` | 346 | 2 |
@@ -131,7 +135,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Kernel | `kernel/programs` | 169 | 0 |
 | Kernel | `kernel/relations` | 163 | 0 |
 | Kernel | `kernel/table/interface` | 0 | 0 |
-| Kernel | `kernel/tree` | 6 | 0 |
+| Kernel | `kernel/tree` | 3 | 0 |
 | Kernel | `kernel/symbols` | 0 | 0 |
 | Providers | `languages/adapters/python` | 1,017 | 0 |
 | Providers | `languages/adapters/rust` | 591 | 0 |
@@ -144,7 +148,7 @@ Local TM 0.1.7 validated 395 packages. Across the six designs, repeating scaffol
 | Providers | `languages/adapters/json` | 19 | 0 |
 | Workflows | `workflows/query` | 558 | 1 |
 | Workflows | `workflows/validate` | 36 | 0 |
-| **Total** | **22 crates with remaining work** | **10,048** | **30** |
+| **Total** | **22 crates with remaining work** | **10,034** | **30** |
 
 The original inventory had 15,251 findings. Before the asset work the [same production sources](https://github.com/idiomatic-sh/idiomatic/commit/5cebd2ec9) had 8,289. The checks have changed since then. These are diagnostic counts across 1,634 reported paths. They cannot measure percentage of engineering work completed. The 311 directories with a shared service declaration finding contain 5,960 findings across all rules.
 
