@@ -56,18 +56,17 @@ fn copy_matching_accepts_hits_in_input_order() {
         name: "value".to_owned().into(),
         kind: CellKind::Number,
     }]);
-    let table = TestTable::from_rows(&shape, &[&[7], &[5], &[3]]);
-    let reader = table.reader();
-    let cursors = super::service::all_columns(&reader).unwrap();
+    let left = TestTable::from_rows(&shape, &[&[7], &[5], &[3], &[7], &[5]]);
+    let right = TestTable::from_rows(&shape, &[&[3], &[7], &[7]]);
     let mut writer = TestWriter::new(&shape);
     owner
-        .copy_matching(&reader, &cursors, &mut writer, |row| {
-            if u32::from(row) == 1 {
-                RowHit::Miss
-            } else {
-                RowHit::Hit
-            }
-        })
+        .copy_matching(
+            &left.reader(),
+            &right.reader(),
+            &[0.into()],
+            RowHit::Hit,
+            &mut writer,
+        )
         .unwrap();
     assert_eq!(writer.finish().rows_as_words(), [vec![7], vec![3]]);
     let snapshot = kit.snapshot().unwrap();
@@ -102,6 +101,38 @@ impl StoredRead for Overflow {
         panic!("no columns")
     }
 }
+#[test]
+fn copy_matching_compares_every_reordered_column_and_preserves_first_misses() {
+    use super::interface::ColumnsServicePort as _;
+    use crate::test_tables::{TestTable, TestWriter};
+    use ryo_table::{table::types::RowHit, table_write::interface::TableWriteServicePort as _};
+    let owner = crate::test_worker::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
+    let shape = crate::test_dispatch::numeric_shape(2);
+    let left = TestTable::from_rows(&shape, &[&[3, 9], &[3, 8], &[2, 9], &[3, 8], &[1, 4]]);
+    let right = TestTable::from_rows(&shape, &[&[9, 3], &[4, 1], &[3, 8]]);
+    let mut writer = TestWriter::new(&shape);
+    owner
+        .copy_matching(
+            &left.reader(),
+            &right.reader(),
+            &[1.into(), 0.into()],
+            RowHit::Miss,
+            &mut writer,
+        )
+        .unwrap();
+    assert_eq!(writer.finish().rows_as_words(), [vec![3, 8], vec![2, 9]]);
+}
+
+#[cfg(target_pointer_width = "64")]
+impl ryo_table::table_columns::interface::TableColumnsServicePort for Overflow {
+    type Cursor<'a> = crate::test_tables::TestCursor<'a>;
+    fn column(&self, _: ColumnNumber) -> Self::Cursor<'_> {
+        panic!("no columns")
+    }
+}
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn copy_matching_rejects_unaddressable_rows_before_filtering() {
@@ -114,12 +145,15 @@ fn copy_matching_rejects_unaddressable_rows_before_filtering() {
     let shape = Shape::from(Vec::new());
     let table = TestTable::from_rows(&shape, &[]);
     let reader = table.reader();
-    let cursors = super::service::all_columns(&reader).unwrap();
     let mut writer = TestWriter::new(&shape);
     assert_eq!(
-        owner.copy_matching(&Overflow, &cursors, &mut writer, |_| panic!(
-            "no predicate calls"
-        )),
+        owner.copy_matching(
+            &Overflow,
+            &reader,
+            &[],
+            ryo_table::table::types::RowHit::Hit,
+            &mut writer
+        ),
         Err(crate::OperatorFault::ShapeMismatch)
     );
     assert_eq!(usize::from(writer.finish().rows()), 0);

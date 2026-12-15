@@ -450,15 +450,6 @@ pub(crate) trait GroupMaxKernelServicePort {
 
 /// Keep distinct left rows missing from the right input.
 pub(crate) trait DifferenceKernelServicePort {
-    /// Keep left rows according to a membership probe.
-    fn members(
-        &self,
-        left: &impl TableColumns,
-        right: &impl TableColumns,
-        order: &[ryo_table::table::schema::ColumnNumber],
-        expected: ryo_table::table::types::RowHit,
-        writer: &mut impl RowWriteServicePort,
-    ) -> Result<(), OperatorFault>;
     /// Keep distinct left rows missing from the right input.
     fn difference(
         &self,

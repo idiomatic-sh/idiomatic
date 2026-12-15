@@ -2,13 +2,15 @@
 
 /// Select and append complete rows without allocating a row buffer.
 pub(crate) trait ColumnsServicePort {
-    /// Visit all addressable source rows in order, appending only hits.
+    /// Keep the first copy of each left row whose membership in the right input
+    /// agrees with the requested hit or miss. Read right columns in left schema order.
     fn copy_matching(
         &self,
-        source: &impl ryo_table::stored_read::interface::StoredReadServicePort,
-        columns: &[impl ryo_table::column_read::interface::ColumnReadServicePort],
+        left: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        right: &impl ryo_table::table_columns::interface::TableColumnsServicePort,
+        order: &[ryo_table::table::schema::ColumnNumber],
+        expected: ryo_table::table::types::RowHit,
         writer: &mut impl RowWriteServicePort,
-        keep: impl FnMut(ryo_table::table::types::RowNumber) -> ryo_table::table::types::RowHit,
     ) -> Result<(), crate::operator_catalog::errors::OperatorFault>;
 }
 

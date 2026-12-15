@@ -658,37 +658,6 @@ pub(crate) fn first_by_cell(
     Occurrence::Repeated
 }
 
-/// Publish a group's first key row and its computed number fields in the aggregate's declared order.
-pub(crate) fn write_numbers(
-    source: &impl ryo_table::stored_read::interface::StoredReadServicePort,
-    first: RowNumber,
-    keys: &[ryo_table::table::schema::ColumnNumber],
-    cursors: &[impl ColumnRead],
-    numbers: &[ryo_table::table::types::CellWord],
-    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWriteServicePort,
-) {
-    let index = |column: ryo_table::table::schema::ColumnNumber| {
-        usize::try_from(u32::from(column)).unwrap_or(usize::MAX)
-    };
-    crate::operator_catalog::concepts::columns::service::append_row(
-        writer,
-        (keys.len() + numbers.len()).into(),
-        |field| {
-            keys.get(index(field))
-                .map_or(ryo_table::table::types::CellKind::Number, |&column| {
-                    source.kind(column)
-                })
-        },
-        |field| {
-            let at = index(field);
-            match cursors.get(at) {
-                Some(column) => column.at(first),
-                None => *core::ops::Index::index(numbers, at - keys.len()),
-            }
-        },
-    );
-}
-
 /// Shrink `vec` back to `cap` (clearing first) only when its capacity exceeds `cap`.
 #[inline]
 fn shrink_vec<T>(vec: &mut Vec<T>, cap: ryo_table::table::types::Count) {
