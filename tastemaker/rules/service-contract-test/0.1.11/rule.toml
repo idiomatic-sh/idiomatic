@@ -6248,3 +6248,84 @@ impl super::interface::ReaderServicePort for Reader {
 }
 '''
 then.findings = [{path="src/read/service.rs"}, {path="src/reader/service.rs"}]
+
+[[scenarios]]
+id = "paired-writer-inequality"
+scenario = "Inequality does not prove that a publication equals the independent expectation."
+given.files.'src/read/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::interface::ReadServicePort { todo!() }
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Draft: domain::write::WriterServicePort;
+    fn draft(&self, limit: usize) -> Self::Draft;
+}
+'''
+given.files.'src/read/service.rs' = '''
+use domain::write::WriterServicePort;
+use domain::types::Amount;
+use crate::data::Record;
+struct Host;
+struct Draft;
+impl super::interface::ReadServicePort for Host {
+    type Draft = Draft;
+    fn draft(&self, limit: usize) -> Self::Draft { todo!() }
+}
+impl WriterServicePort for Draft {
+    fn push(&mut self, n: usize) {}
+    fn publish(self) -> Record { todo!() }
+}
+impl From<&Record> for Amount { fn from(data: &Record) -> Self { todo!() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::write::WriterServicePort;
+use domain::types::Amount;
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl super::interface::ReadServicePort) {
+    let limit = 8;
+    let zero = Amount::from(0);
+    let one = Amount::from(1);
+
+    let empty = service.draft(limit);
+    let before = empty.publish();
+    assert_ne!(Amount::from(&before), zero);
+    let mut draft = service.draft(limit);
+    draft.push(7);
+    let record = draft.publish();
+    assert_ne!(Amount::from(&record), one);
+}
+'''
+then.findings = [{path = "src/read/service.rs"}, {path = "src/read/service.rs"}, {path = "src/read/service.rs"}]
+
+[[scenarios]]
+id = "borrowed-fallible-reader"
+scenario = "An assertion on one successful result of a fallible reader cannot certify the shared projection."
+given.files.'src/read/service.rs' = '''
+impl super::interface::ReadServicePort for ReadService {
+    type Cursor = Cursor;
+    fn read(&self) -> &Self::Cursor { todo!() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+trait ReadServicePort {
+    type Cursor: crate::reader::interface::ReaderServicePort;
+    fn read(&self) -> &Self::Cursor;
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.read().read(5), Ok(6)); }
+'''
+given.files.'src/reader/service.rs' = '''
+impl super::interface::ReaderServicePort for Reader {
+    fn read(&self, n: u8) -> Result<u8, Failure> { n.checked_add(1).ok_or(Failure::Overflow) }
+}
+'''
+given.files.'src/reader/service_test.rs' = '''
+#[test] fn runs() { check(&super::factory::new(kit)); }
+fn check(reader: &impl ReaderServicePort) {
+    assert_eq!(reader.read(5), Ok(6));
+    assert_eq!(reader.read(255), Err(Failure::Overflow));
+}
+'''
+then.findings = [{path = "src/read/service.rs"}]
