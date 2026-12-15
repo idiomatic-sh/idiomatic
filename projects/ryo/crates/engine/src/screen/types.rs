@@ -11,8 +11,8 @@ use super::constants::{
 };
 use crate::screen::concepts::clauses::types::{ClauseTable, FileClauseState, RuleRequirements};
 use crate::screen::concepts::compile::types::WitnessProgram;
-use crate::screen::concepts::evaluate::types::{BitWord, WitnessBitMask, WitnessEvalState};
 use crate::screen::concepts::exact::types::LocationColumn;
+use crate::screen::concepts::witness_run::types::{BitWord, WitnessBitMask, WitnessEvalState};
 use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
 };
@@ -424,5 +424,16 @@ pub struct ScreenParts<P, D, C, W, M, A, R, I> {
     /// Static relation description lookup.
     pub description: R,
     /// Measuring adapter.
+    pub instruments: I,
+}
+
+/// Preparation inputs supplied at the engine boundary.
+#[derive(Debug)]
+pub struct CostInputs<C, P, I> {
+    /// Compaction policy applied to the ordered instructions.
+    pub compactor: C,
+    /// Price assigned to each witness family.
+    pub price: P,
+    /// Recorder for this preparation pass.
     pub instruments: I,
 }

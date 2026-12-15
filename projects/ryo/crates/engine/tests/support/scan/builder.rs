@@ -145,7 +145,7 @@ impl<
     }
 }
 
-/// Concrete `ScreeningPassEnv` wired to `ScreenService` and `I`.
+/// Concrete `ScreeningPassEnv` wired to `ScreenServicePort` and `I`.
 pub(crate) struct DemoPassEnv<S, I, D, T, A>(std::marker::PhantomData<(S, I, D, T, A)>);
 
 impl<

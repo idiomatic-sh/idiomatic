@@ -1,12 +1,11 @@
-//! `ScreenFile` double backed by a real `TreeReadServicePort` and pooled local fake tables, plus `ScreenService` factory.
+//! `ScreenFile` double backed by a real `TreeReadServicePort` and pooled local fake tables, plus `ScreenServicePort` factory.
 
 use crate::fake_store::{CrossingCounter, NoCount, Store, TestTable};
 use crate::subject::selection::interface::SelectionServicePort as _;
 use crate::subject::{
-    Availability, ClausesService, Completeness, DomainDemand, ExactService, Facts, Numbering,
-    Offered, ParseRecovery, PositionWords, Presence, ProjectionCoverage, RelationOffer, RowsKnown,
-    ScreenFile, ScreenLanguage, ScreenParts, ScreenServicePort, ScreenWord, WitnessRunService,
-    WordMatch, WordScan,
+    Availability, Completeness, DomainDemand, ExactService, Facts, Numbering, Offered,
+    ParseRecovery, PositionWords, Presence, ProjectionCoverage, RelationOffer, RowsKnown,
+    ScreenFile, ScreenLanguage, ScreenParts, ScreenServicePort, ScreenWord, WordMatch, WordScan,
 };
 use instrumentation::{Instruments, Off};
 use ryo_language::{ByteSlice, IdentifierTest, LanguageNumber, SourcePath, SourceWords, WordForm};
@@ -67,7 +66,7 @@ impl IdentifierTest for DemoIdentifiers {
 /// Shared static identifier classifier instance.
 pub(crate) static DEMO_IDENTIFIERS: DemoIdentifiers = DemoIdentifiers;
 
-/// Builds a real `ScreenService` wired to `instruments`.
+/// Builds a real `ScreenServicePort` wired to `instruments`.
 pub(crate) fn screen_service<I>(instruments: I) -> impl ScreenServicePort
 where
     I: Instruments,
@@ -82,14 +81,20 @@ where
 {
     crate::subject::factory::new(ScreenParts {
         dictionaries,
-        price: crate::subject::factory::new(crate::subject::selection::types::CostInputs {
+        price: crate::subject::factory::new(crate::subject::screen::types::CostInputs {
             compactor: crate::subject::factory::new(instruments.clone()).compact(),
             price: Count::from,
             instruments: instruments.clone(),
         })
         .cost(),
-        clauses: ClausesService::new(instruments.clone()),
-        witness_run: WitnessRunService::new(instruments.clone()),
+        clauses: crate::subject::factory::new(instruments.clone()).clauses(),
+        witness_run: crate::subject::factory::new(
+            crate::subject::selection::types::WitnessRunInputs {
+                guards: crate::subject::factory::new(instruments.clone()).probe(),
+                instruments: instruments.clone(),
+            },
+        )
+        .witness_run(),
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
         exact: ExactService::new(
             CatalogService,

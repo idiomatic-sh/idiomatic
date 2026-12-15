@@ -11,8 +11,8 @@ use super::types::{
 use crate::scan::constants::NULL_WORD;
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
-use crate::screen::concepts::evaluate::types::BitWord;
 use crate::screen::concepts::exact::types::LocationColumn;
+use crate::screen::concepts::witness_run::types::BitWord;
 use crate::screen::types::{LocatedNodes, NodeSet};
 use instrumentation::Off;
 use ryo_language::SourcePath;

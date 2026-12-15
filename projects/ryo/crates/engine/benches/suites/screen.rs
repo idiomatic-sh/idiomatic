@@ -1,4 +1,4 @@
-//! Replay and synthetic growth workloads for [`ryo_engine::ScreenService`].
+//! Replay and synthetic growth workloads for [`ryo_engine::ScreenServicePort`].
 
 use crate::corpus::{
     Branch, FixtureFile, check_all, check_ops, decode_capture, relation_shape, synthetic_file,
@@ -11,7 +11,6 @@ use crate::screening::{
     screen_vocab,
 };
 use crate::walk::{fill_functions, fill_token_links};
-use crate::workers::Workers;
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_engine::screen::concepts::clauses::types::ClauseBinding;
@@ -27,8 +26,8 @@ use ryo_engine::{
     ScreenServicePort, ScreenTarget, ScreenWord, Verdict, WitnessProgram, WordMatch, WordScan,
 };
 use ryo_engine::{Occupancy, ProvedNodes as _, ScreenPlan as _, ScreenResults as _};
+use ryo_engine::{ProbeServicePort as _, selection::interface::SelectionServicePort as _};
 use ryo_language::{ByteSlice, SourcePath};
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::{
     BoundSource, FrontierPlace, InputNumber, OperatorName, PlanNodeId, PreparedProgram,
     RuleOrdinal, TreeForm,
@@ -46,7 +45,6 @@ use ryo_relations::{
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as Words;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::table::interface::TableServicePort;
 use ryo_tree::trees::interface::TreesServicePort;
 
 use ryo_symbols::lookup::types::TextBytes;
@@ -289,7 +287,7 @@ pub(crate) struct ScreenPrepared<S, O: Words<Instruments = Off>, R>(
     O,
 );
 
-/// Check fixture expectations on a separate instance before creating the measured screen.
+/// Check fixture expectations on a separate instance outside the measured screen pass.
 fn verify_exact_analysis(
     exact: &impl ExactAnalysis,
     programs: &Programs,
@@ -430,26 +428,17 @@ fn verify_projections(
 }
 
 /// Shared setup helper creating `Programs`, `BoundPrograms`, store, dictionary, and files.
-fn build_screen_state<I, D, O, T, A, Prefix, S>(
+fn build_screen_state<O, T, S>(
     present: &str,
     raw: &[FixtureFile],
-    kit: (Workers<I, D, O, T, A, Prefix>, S),
+    kit: (S, O, T),
 ) -> Result<ScreenPrepared<S, O, T::File>, ReplayError>
 where
     S: ScreenServicePort + 'static,
     T: TreesServicePort,
-    A: TableServicePort + 'static,
-    Prefix: PrefixServicePort + 'static,
-    D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
-    I: Instruments,
 {
-    let (
-        Workers {
-            unmeasured, trees, ..
-        },
-        screen,
-    ) = kit;
+    let (screen, unmeasured, trees) = kit;
     let programs = build_engine_programs(present);
     let mut dict = unmeasured.seeded(ryo_programs::symbols(&programs));
     let linked = bench_linked_language();
@@ -548,6 +537,22 @@ fn verify_screen_views() -> Result<(), ReplayError> {
         .first()
         .ok_or_else(|| ReplayError::new("missing three-token file"))?;
     let view = CorpusScreenFile(file, &state.3, &state.4, &state.5, &state.7);
+    // A known skip is final. An unknown binding survives without witness work.
+    let mut guarded = [Verdict::Skip, Verdict::ExactCandidate];
+    let unknown = BindingNumber(Count::from(2_usize));
+    let mut probe_scratch = ScreenScratch::default();
+    let survivors = ryo_engine::factory::new(Off).probe().resolve(
+        &screens,
+        &[bindings[0], unknown],
+        &view,
+        &mut probe_scratch,
+        &mut guarded,
+    );
+    if survivors != Count::from(1_usize) || guarded != [Verdict::Skip, Verdict::Run] {
+        return Err(ReplayError::new(
+            "row guards changed a skip or lost an unknown binding",
+        ));
+    }
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run; 2];
     state
@@ -666,17 +671,10 @@ where
     }
 }
 
-/// Replay `ScreenService` (`prepare_screens`, `contents`, `checks`) across the four corpora.
+/// Replay `ScreenServicePort` (`prepare_screens`, `contents`, `checks`) across the four corpora.
 pub(crate) struct ScreenReplay;
-impl<
-    I,
-    D: Words<Instruments = I>,
-    O: Words<Instruments = Off>,
-    T: TreesServicePort,
-    A: TableServicePort + 'static,
-    Prefix: PrefixServicePort + 'static,
-    S: ScreenServicePort + 'static,
-> ReplayCase<I, (Workers<I, D, O, T, A, Prefix>, S)> for ScreenReplay
+impl<I, O: Words<Instruments = Off>, T: TreesServicePort, S: ScreenServicePort + 'static>
+    ReplayCase<I, (S, O, T)> for ScreenReplay
 where
     I: Instruments,
 {
@@ -690,12 +688,12 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: (Workers<I, D, O, T, A, Prefix>, S),
+        kit: (S, O, T),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let fixture = decode_capture(capture)?;
         check_ops(
             capture,
-            <Self as ReplayCase<I, (Workers<I, D, O, T, A, Prefix>, S)>>::OPERATION,
+            <Self as ReplayCase<I, (S, O, T)>>::OPERATION,
             fixture.files.len(),
         )?;
         verify_screen_views()?;
@@ -755,7 +753,7 @@ where
     }
 }
 
-/// Divan growth workload timing `ScreenService` contents and witness checks across `count` files.
+/// Divan growth workload timing `ScreenServicePort` contents and witness checks across `count` files.
 pub(crate) fn contents_and_checks(bencher: Bencher<'_, '_>, count: u32) {
     let raw: Vec<FixtureFile> = (0_u32..count)
         .map(|idx| synthetic_file(idx, "target"))
@@ -772,17 +770,14 @@ type BranchPreparation<S, O, R> =
     Result<Preparation<ScreenPrepared<S, O, R>, ScreenObserved>, ReplayError>;
 
 /// Independent single-file decisions for a literal match, a miss, or recovered syntax.
-pub(crate) fn branch_case<D, O, T, A, Prefix, S>(
+pub(crate) fn branch_case<O, T, S>(
     capture: &Capture,
-    kit: (Workers<ryo_replay::ComponentKit, D, O, T, A, Prefix>, S),
+    kit: (S, O, T),
     branch: Branch,
 ) -> BranchPreparation<S, O, T::File>
 where
     S: ScreenServicePort + 'static,
     T: TreesServicePort,
-    A: TableServicePort + 'static,
-    Prefix: PrefixServicePort + 'static,
-    D: Words<Instruments = ryo_replay::ComponentKit>,
     O: Words<Instruments = Off>,
 {
     verify_screen_views()?;

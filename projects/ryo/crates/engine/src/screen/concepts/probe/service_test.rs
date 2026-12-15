@@ -1,5 +1,6 @@
 //! Tests for bitset position iteration and direct byte pattern matching.
 
+use super::interface::ProbeServicePort;
 use super::service::{eval_fact_domain, for_each_position, match_word_cached};
 use super::types::PatternCheck;
 use crate::screen::concepts::compile::types::{
@@ -7,20 +8,21 @@ use crate::screen::concepts::compile::types::{
     ScreenDomain, WitnessFact, WitnessProgram,
 };
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::evaluate::types::{
-    DomainMemoAnswer, NeedMemoAnswer, WitnessBitMask, WitnessEvalState,
-};
-use crate::screen::concepts::fact_words::interface::MatchFactWords as _;
-use crate::screen::concepts::fact_words::service::FactWordProbe;
+use crate::screen::concepts::fact_words;
+use crate::screen::concepts::fact_words::interface::FactWordsServicePort as _;
 use crate::screen::concepts::patterns::service::match_bytes_direct;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, CompiledPattern, PatternMatch};
 use crate::screen::concepts::position_set::interface::PositionSet as _;
+use crate::screen::concepts::witness_run::types::{
+    DomainMemoAnswer, NeedMemoAnswer, WitnessBitMask, WitnessEvalState,
+};
 use crate::screen::concepts::witness_scratch::interface::WitnessScratch as _;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
     ScreenWord, WordMatch, WordScan,
 };
+use crate::screen::types::{ScreenScratch, Screens, Verdict};
 use instrumentation::Off;
 use ryo_language::{ByteSlice, SourcePath};
 use ryo_operators::FrontierPlace;
@@ -268,7 +270,7 @@ fn huge_fact_keys_fall_back_to_unconstrained_and_unknown_pattern_returns_may_hol
         PatternMatch::Unknown
     );
     assert_eq!(
-        FactWordProbe::new(Off).evaluate(
+        fact_words::factory::new(Off).evaluate(
             &program,
             FactSlot(0_usize),
             ColumnNumber::from(1_u32),
@@ -335,7 +337,7 @@ fn fact_column_index_returns_all_matching_positions_for_duplicate_values() {
     let present: Vec<u32> = (0_u32..16_u32)
         .filter(|&raw| {
             mask.contains_position(Position::from(raw))
-                == crate::screen::concepts::evaluate::types::BitHit::Present
+                == crate::screen::concepts::witness_run::types::BitHit::Present
         })
         .collect();
     assert_eq!(
@@ -343,4 +345,44 @@ fn fact_column_index_returns_all_matching_positions_for_duplicate_values() {
         vec![2_u32, 5_u32, 9_u32],
         "flat FactColumnIndex must collect all duplicate and multi-literal matches"
     );
+}
+
+#[test]
+fn only_non_skipped_bindings_without_witnesses_survive() {
+    check(&super::factory::new(Off));
+}
+fn check(service: &impl ProbeServicePort) {
+    let file = HugeKeyFile {
+        tree: ryo_tree::factory::new(
+            Off,
+            ryo_table::table::interface::TableServicePort::row_lookup(ryo_table::factory::new(
+                Off,
+                ryo_table::row_lookup::types::IndexSpare::default(),
+            )),
+        )
+        .empty(),
+        keys: vec![u64::from(u32::MAX - 1_u32)],
+        vals: vec![7_u64],
+    };
+
+    let screens = Screens {
+        program: WitnessProgram::empty(),
+        clauses: crate::screen::concepts::clauses::types::ClauseTable::default(),
+        asked_first: Box::new([]),
+        tree_needs: rustc_hash::FxHashMap::default(),
+        word_intern_bindings: rustc_hash::FxHashSet::default(),
+        requirement_programs: Count::from(0_usize),
+    };
+    let bindings = [
+        BindingNumber(Count::from(0_usize)),
+        BindingNumber(Count::from(1_usize)),
+    ];
+    let mut scratch = ScreenScratch::default();
+    let mut verdicts = [Verdict::Skip, Verdict::ExactCandidate];
+    assert_eq!(
+        service.resolve(&screens, &bindings, &file, &mut scratch, &mut verdicts),
+        Count::from(1_usize)
+    );
+    assert_eq!(verdicts, [Verdict::Skip, Verdict::Run]);
+    assert_eq!(scratch.eval.active_bindings, Vec::<Count>::new());
 }

@@ -4,8 +4,8 @@ use super::interface::CostServicePort;
 use crate::screen::concepts::compact;
 use crate::screen::concepts::compact::interface::CompactServicePort;
 use crate::screen::concepts::compile::types::{
-    DomainId, ExactEligibility, FactAvailability, FactSlot, NeedId, ScreenDomain, ScreenNeed,
-    WitnessFact, WitnessProgram,
+    DomainId, ExactEligibility, FactAvailability, FactSlot, NEED_ANY, NeedId, ScreenDomain,
+    ScreenNeed, WitnessFact, WitnessProgram,
 };
 use crate::screen::concepts::cost::types::WitnessFamily;
 use instrumentation::Off;
@@ -15,29 +15,21 @@ use ryo_tree::tree_read::types::{KindBits, Presence};
 
 #[test]
 fn domain_and_need_families_classify_shape_and_logic() {
-    let families = std::sync::Mutex::new(Vec::new());
-    let service = super::factory::new(
-        compact::factory::new(Off),
-        |family| {
-            families.lock().expect("record prices").push(family);
-            Count::from(family)
-        },
-        Off,
-    );
-    let mut program = WitnessProgram::empty();
-    program
-        .domains
-        .push(ScreenDomain::Kind(KindBits::from(1_u16)));
-    program.needs.push(ScreenNeed::Some(DomainId(2_usize)));
-    program.roots.extend([NeedId(2_usize), NeedId(0_usize)]);
-    service.arrange(&mut program);
+    let kind_dom = ScreenDomain::Kind(KindBits::from(1_u16));
     assert_eq!(
-        *families.lock().expect("read prices"),
-        [
-            WitnessFamily::Shape,
-            WitnessFamily::Shape,
-            WitnessFamily::Logic,
-        ]
+        super::service::domain_family(&kind_dom, &[]),
+        WitnessFamily::Shape,
+        "Kind domain must belong to WitnessFamily::Shape"
+    );
+    assert_eq!(
+        super::service::need_family(&ScreenNeed::Some(DomainId(0_usize)), &[kind_dom], &[]),
+        WitnessFamily::Shape,
+        "Some(Kind) need must inherit WitnessFamily::Shape"
+    );
+    assert_eq!(
+        super::service::need_family(&ScreenNeed::Any, &[], &[]),
+        WitnessFamily::Logic,
+        "Any need must belong to WitnessFamily::Logic"
     );
 }
 
@@ -54,7 +46,7 @@ impl CompactServicePort for Capture<'_> {
 }
 
 #[test]
-fn replacement_compactor_receives_only_reachable_costs() {
+fn replacement_compactor_receives_one_cost_per_need_and_zero_for_unreachable() {
     let costs = std::sync::Mutex::new(Vec::new());
     let service = super::factory::new(
         Capture(&costs),
@@ -83,6 +75,15 @@ fn arrangement_preserves_tests_and_orders_cheaper_first() {
 }
 
 fn check(service: &impl CostServicePort) {
+    // A duplicate universal need folds to the stable sentinel, regardless of arena layout.
+    let mut duplicate = WitnessProgram::empty();
+    duplicate.roots.push(NeedId(duplicate.needs.len()));
+    duplicate.needs.push(ScreenNeed::Any);
+    let canonical = vec![NEED_ANY];
+    assert_ne!(duplicate.roots, canonical);
+    service.arrange(&mut duplicate);
+    assert_eq!(duplicate.roots, canonical);
+
     let mut program = WitnessProgram::empty();
     let state = &mut program;
     if let Some(&rel) = CatalogService.all().first() {
@@ -117,16 +118,15 @@ fn check(service: &impl CostServicePort) {
     });
     state.roots.push(both);
 
-    let expected = vec![NeedId(4_usize)];
-    assert_ne!(program.roots, expected);
+    let uncompressed = program.needs.len();
     service.arrange(&mut program);
-    assert_eq!(program.roots, expected);
+    assert_eq!(program.needs.len(), uncompressed.saturating_sub(1));
     assert_eq!(
         program.roots.len(),
         1_usize,
         "arrangement must preserve every root"
     );
-    let root_id = program.roots.first().copied().unwrap_or(NeedId(0_usize));
+    let root_id = *program.roots.first().expect("surviving root");
     let ordered = matches!(
         program.needs.get(root_id.0),
         Some(ScreenNeed::Both { left, right })

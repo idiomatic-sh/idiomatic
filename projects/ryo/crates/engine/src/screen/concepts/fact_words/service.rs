@@ -1,11 +1,7 @@
 //! Per-file distinct fact-word caching for `ScreenNeed::FactColumnMatches`.
 
-use super::interface::MatchFactWords;
+use super::interface::FactWordsServicePort;
 use crate::screen::concepts::compile::types::{FactSlot, PatternSlot, Polarity, WitnessProgram};
-use crate::screen::concepts::evaluate::constants::{BITS_PER_WORD, MAX_FACT_WORD_BITSET_ID};
-use crate::screen::concepts::evaluate::types::{
-    BitWord, FactColumnKey, FactColumnWords, NeedMemoAnswer, TagSlotTable, WitnessEvalState,
-};
 use crate::screen::concepts::patterns::service::match_bytes_direct;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, PatternMatch};
 use crate::screen::concepts::probe::service::{
@@ -14,6 +10,10 @@ use crate::screen::concepts::probe::service::{
 };
 use crate::screen::concepts::probe::types::PatternCheck;
 use crate::screen::concepts::tag_probe::interface::TagProbe as _;
+use crate::screen::concepts::witness_run::constants::{BITS_PER_WORD, MAX_FACT_WORD_BITSET_ID};
+use crate::screen::concepts::witness_run::types::{
+    BitWord, FactColumnKey, FactColumnWords, NeedMemoAnswer, TagSlotTable, WitnessEvalState,
+};
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{ScreenCount, ScreenPoint, ScreenWord, WordMatch, WordScan};
 use instrumentation::{CountAmount, MeasurementCount};
@@ -428,19 +428,19 @@ where
 
 /// Match fact column words only for live, uncached witness needs.
 #[derive(Clone, Debug)]
-pub(crate) struct FactWordProbe<I> {
+pub(super) struct FactWordsService<I> {
     /// Recorder supplied by the witness evaluator.
     instruments: I,
 }
 
-impl<I: instrumentation::Instruments> FactWordProbe<I> {
+impl<I: instrumentation::Instruments> FactWordsService<I> {
     /// Bind once for the lifetime of the evaluator.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I> MatchFactWords for FactWordProbe<I>
+impl<I> FactWordsServicePort for FactWordsService<I>
 where
     I: instrumentation::Instruments,
 {

@@ -1,12 +1,10 @@
 //! Engine construction inputs.
 
-/// Preparation inputs supplied at the engine boundary.
+/// Policies for evaluating witness programs after filling the required facts.
 #[derive(Debug)]
-pub struct CostInputs<C, P, I> {
-    /// Compaction policy applied to the ordered instructions.
-    pub compactor: C,
-    /// Price assigned to each witness family.
-    pub price: P,
-    /// Recorder for this preparation pass.
+pub struct WitnessRunInputs<G, I> {
+    /// Pre-witness guards decide which bindings still require evaluation.
+    pub guards: G,
+    /// Recorder for evaluating facts and witnesses.
     pub instruments: I,
 }

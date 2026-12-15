@@ -1,22 +1,23 @@
 //! Fact existence probes, lazy column value-to-position indexing, and cached pattern tests.
 
+use super::interface::ProbeServicePort;
 use super::types::{GuardContext, GuardDecision};
 use crate::screen::concepts::compile::types::{
     FactColumnFilter, FactScalarTest, FactSlot, FlagTarget, PatternSlot, Polarity, ScreenDomain,
     WitnessProgram,
 };
 use crate::screen::concepts::distinct_words::interface::DistinctWords as _;
-use crate::screen::concepts::evaluate::constants::{
-    BITS_PER_WORD, LITERAL_LIST_END, MAX_FACT_BITMASK_KEY,
-};
-use crate::screen::concepts::evaluate::types::{
-    DomainMemoAnswer, FactColumnIndex, FactColumnKey, FactSlotStatus, IndexedWord, NeedMemoAnswer,
-    PosLink, PreparedTagProbe, SlotVerdict, TagSlotTable, WitnessBitMask, WitnessEvalState,
-};
 use crate::screen::concepts::patterns::service::test_pattern;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, CompiledPattern, PatternMatch};
 use crate::screen::concepts::position_set::interface::PositionSet as _;
 use crate::screen::concepts::tag_probe::interface::TagProbe as _;
+use crate::screen::concepts::witness_run::constants::{
+    BITS_PER_WORD, LITERAL_LIST_END, MAX_FACT_BITMASK_KEY,
+};
+use crate::screen::concepts::witness_run::types::{
+    DomainMemoAnswer, FactColumnIndex, FactColumnKey, FactSlotStatus, IndexedWord, NeedMemoAnswer,
+    PosLink, PreparedTagProbe, SlotVerdict, TagSlotTable, WitnessBitMask, WitnessEvalState,
+};
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
     Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown, ScreenCount, ScreenPoint,
@@ -723,21 +724,22 @@ fn evaluate_binding_guard(
 
 /// Resolve deferred exclusions and check partial or recovered input before exact screening.
 #[derive(Clone, Debug)]
-pub(crate) struct RowGuardProbe<I> {
+pub(super) struct ProbeService<I> {
     /// Measuring adapter shared with the witness pass.
     instruments: I,
 }
-impl<I> RowGuardProbe<I>
+impl<I> ProbeService<I>
 where
     I: Instruments,
 {
     /// Bind the recorder once when constructing the witness pass.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
-
+}
+impl<I: Instruments> ProbeServicePort for ProbeService<I> {
     /// Queue unresolved bindings and return the number already known to require evaluation.
-    pub(crate) fn resolve<F>(
+    fn resolve<F>(
         &self,
         screens: &Screens,
         bindings: &[BindingNumber],

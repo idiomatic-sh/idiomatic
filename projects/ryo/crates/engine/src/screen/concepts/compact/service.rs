@@ -339,7 +339,7 @@ fn group_associative_needs(state: &mut WitnessProgram, costs: &[Count]) {
 
 /// Compiles lazy neighbor edge descriptors for `Both(candidates, Parents/Children)`.
 #[must_use = "Store the compiled edge descriptors on WitnessProgram."]
-fn compile_lazy_edges(domains: &[ScreenDomain]) -> Vec<Option<WitnessEdge>> {
+pub(super) fn compile_lazy_edges(domains: &[ScreenDomain]) -> Vec<Option<WitnessEdge>> {
     let mut edges = vec![None; domains.len()];
     for (idx, domain) in domains.iter().enumerate() {
         let ScreenDomain::Both { left, right } = *domain else {

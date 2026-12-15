@@ -4,10 +4,10 @@ use super::types::{
     Availability, NodeSet, Numbering, Occupancy, ScreenRequirements, ScreenScratch, Screens,
     Verdict,
 };
-use crate::screen::concepts::evaluate::types::{BitWord, WitnessBitMask};
 use crate::screen::concepts::position_set::interface::PositionSet as _;
 use crate::screen::concepts::proved_nodes::interface::ProvedNodes as _;
 use crate::screen::concepts::screen_results::interface::ScreenResults as _;
+use crate::screen::concepts::witness_run::types::{BitWord, WitnessBitMask};
 use ryo_plan::lower::types::BindingNumber;
 use ryo_table::table::types::{Count, Position};
 
@@ -101,8 +101,8 @@ fn screen_scratch_default_reports_empty_absent_and_zero_deltas() {
 
 #[test]
 fn worker_cleanup_forgets_file_results_and_only_invalidates_ephemeral_words() {
-    use super::concepts::evaluate::types::TaggedSlot;
     use super::concepts::screen_cleanup::interface::ScreenCleanup as _;
+    use super::concepts::witness_run::types::TaggedSlot;
     use super::concepts::witness_scratch::interface::WitnessScratch as _;
     use ryo_symbols::lookup::types::{TextCount, TextId};
     use ryo_tree::tree_read::types::Presence;

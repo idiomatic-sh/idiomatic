@@ -69,18 +69,17 @@ pub use scan::types::{
     ScanBinding, ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanTarget, SelectionNumber,
     SyntaxGate,
 };
-pub use screen::concepts::clauses::interface::Clauses;
-pub use screen::concepts::clauses::service::ClausesService;
+pub use screen::concepts::clauses::interface::ClausesServicePort;
 pub use screen::concepts::compile::types::WitnessProgram;
 pub use screen::concepts::cost::types::WitnessFamily;
-pub use screen::concepts::evaluate::interface::WitnessRun;
-pub use screen::concepts::evaluate::service::WitnessRunService;
 pub use screen::concepts::exact::interface::ExactAnalysis;
 pub use screen::concepts::exact::service::ExactService;
 pub use screen::concepts::exact::types::LocationColumn;
+pub use screen::concepts::probe::interface::ProbeServicePort;
 pub use screen::concepts::proved_nodes::interface::ProvedNodes;
 pub use screen::concepts::screen_plan::interface::ScreenPlan;
 pub use screen::concepts::screen_results::interface::ScreenResults;
+pub use screen::concepts::witness_run::interface::WitnessRunServicePort;
 pub use screen::interface::{ScreenFile, ScreenServicePort};
 pub use screen::types::{
     Availability, Completeness, DomainDemand, Facts, LocatedNodes, NodeSet, Numbering, Occupancy,

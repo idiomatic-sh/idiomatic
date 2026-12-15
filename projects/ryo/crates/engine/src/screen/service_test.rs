@@ -24,17 +24,15 @@ use crate::screen::concepts::exact::interface::{
     SourceMetadata,
 };
 
-use super::concepts::clauses::interface::Clauses as _;
-use super::concepts::clauses::service::ClausesService;
+use super::concepts::clauses::interface::ClausesServicePort as _;
 use super::concepts::clauses::types::{
     BindingClausePlan, ClauseTable, CutStatus, EarlyRetireEligibility, UnsatisfiableFlag,
 };
 use super::concepts::compile::types::{
     BindingWitnessPlan, NEED_EMPTY, RootIndex, ScreenDomain, WitnessProgram,
 };
-use super::concepts::evaluate::interface::WitnessRun as _;
-use super::concepts::evaluate::service::WitnessRunService;
 use super::concepts::exact::service::ExactService;
+use super::concepts::witness_run::interface::WitnessRunServicePort as _;
 use super::interface::{ScreenFile, ScreenServicePort};
 use super::types::ScreenParts;
 use super::types::{
@@ -245,14 +243,18 @@ impl<T: TreeReadServicePort> ScreenFile for BlankFile<T> {
 fn make_service(kit: &RecordingKit) -> impl ScreenServicePort {
     crate::factory::new(ScreenParts {
         dictionaries: ryo_symbols::factory::new(kit.clone()),
-        price: crate::factory::new(crate::selection::types::CostInputs {
+        price: crate::factory::new(crate::screen::types::CostInputs {
             compactor: crate::factory::new(kit.clone()).compact(),
             price: Count::from,
             instruments: kit.clone(),
         })
         .cost(),
-        clauses: ClausesService::new(kit.clone()),
-        witness_run: WitnessRunService::new(kit.clone()),
+        clauses: crate::factory::new(kit.clone()).clauses(),
+        witness_run: crate::factory::new(crate::selection::types::WitnessRunInputs {
+            guards: crate::factory::new(kit.clone()).probe(),
+            instruments: kit.clone(),
+        })
+        .witness_run(),
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
         exact: ExactService::new(
             CatalogService,
@@ -385,14 +387,19 @@ fn empty_screens_without_recording_leave_bindings_run() {
     let mut scratch = ScreenScratch::default();
     let binding = BindingNumber(Count::from(0_usize));
     let mut verdicts = [Verdict::Run];
-    ClausesService::new(Off).contents(
+    crate::factory::new(Off).clauses().contents(
         &Screens::empty(),
         &[binding],
         &file,
         &mut scratch,
         &mut verdicts,
     );
-    WitnessRunService::new(Off).checks(
+    crate::factory::new(crate::selection::types::WitnessRunInputs {
+        guards: crate::factory::new(Off).probe(),
+        instruments: Off,
+    })
+    .witness_run()
+    .checks(
         &Screens::empty(),
         &[binding],
         &file,
@@ -818,14 +825,18 @@ where
 {
     crate::factory::new(ScreenParts {
         dictionaries: ryo_symbols::factory::new(Off),
-        price: crate::factory::new(crate::selection::types::CostInputs {
+        price: crate::factory::new(crate::screen::types::CostInputs {
             compactor: crate::factory::new(Off).compact(),
             price: Count::from,
             instruments: Off,
         })
         .cost(),
-        clauses: ClausesService::new(Off),
-        witness_run: WitnessRunService::new(Off),
+        clauses: crate::factory::new(Off).clauses(),
+        witness_run: crate::factory::new(crate::selection::types::WitnessRunInputs {
+            guards: crate::factory::new(Off).probe(),
+            instruments: Off,
+        })
+        .witness_run(),
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
         exact,
         description: DescriptionService,
@@ -2993,8 +3004,12 @@ fn screen_service_contract() {
             Count::from,
             Off,
         ),
-        clauses: ClausesService::new(Off),
-        witness_run: WitnessRunService::new(Off),
+        clauses: crate::factory::new(Off).clauses(),
+        witness_run: crate::factory::new(crate::selection::types::WitnessRunInputs {
+            guards: crate::factory::new(Off).probe(),
+            instruments: Off,
+        })
+        .witness_run(),
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
         exact: catalog_exact(),
         description: DescriptionService,

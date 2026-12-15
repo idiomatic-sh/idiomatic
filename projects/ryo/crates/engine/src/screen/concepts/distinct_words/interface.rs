@@ -1,6 +1,6 @@
 //! Lazy scan over distinct words in a column.
 
-use crate::screen::concepts::evaluate::types::BitHit;
+use crate::screen::concepts::witness_run::types::BitHit;
 use ryo_symbols::lookup::types::TextId;
 
 /// Lazy scan over distinct words in a column.

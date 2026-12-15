@@ -4,8 +4,8 @@ use crate::workers::Workers;
 use instrumentation::{Instruments, Off};
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    Availability, ClausesService, ExactService, Numbering, Offered, RelationOffer, ScreenLanguage,
-    ScreenParts, ScreenServicePort, WitnessRunService,
+    Availability, ExactService, Numbering, Offered, RelationOffer, ScreenLanguage, ScreenParts,
+    ScreenServicePort,
 };
 use ryo_language::{IdentifierTest, LanguageNumber, NameText, SourceWords, WordForm};
 use ryo_operators::prefix::interface::PrefixServicePort;
@@ -219,14 +219,18 @@ where
     I: Instruments,
 {
     let (price, clauses, witness) = (
-        ryo_engine::factory::new(ryo_engine::selection::types::CostInputs {
+        ryo_engine::factory::new(ryo_engine::screen::types::CostInputs {
             compactor: ryo_engine::factory::new(kit.clone()).compact(),
             price: ryo_table::table::types::Count::from,
             instruments: kit.clone(),
         })
         .cost(),
-        ClausesService::new(kit.clone()),
-        WitnessRunService::new(kit.clone()),
+        ryo_engine::factory::new(kit.clone()).clauses(),
+        ryo_engine::factory::new(ryo_engine::selection::types::WitnessRunInputs {
+            guards: ryo_engine::factory::new(kit.clone()).probe(),
+            instruments: kit.clone(),
+        })
+        .witness_run(),
     );
     ryo_engine::factory::new(ScreenParts {
         dictionaries,
@@ -274,16 +278,13 @@ pub(crate) fn bench_screen_language<'a>(
 /// Bind both the pricing policy and screen to the measuring worker before preparation.
 pub(crate) fn bind_screen<I, D, O, T, A, Prefix>(
     workers: Workers<I, D, O, T, A, Prefix>,
-) -> (Workers<I, D, O, T, A, Prefix>, impl ScreenServicePort)
+) -> (impl ScreenServicePort, O, T)
 where
     I: Instruments,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
 {
-    let screen = build_screen_service(
-        workers.dictionaries.clone(),
-        workers.kit.clone(),
-        build_exact_service(workers.kit.clone()),
-    );
-    (workers, screen)
+    let exact = build_exact_service(workers.kit.clone());
+    let screen = build_screen_service(workers.dictionaries, workers.kit, exact);
+    (screen, workers.unmeasured, workers.trees)
 }

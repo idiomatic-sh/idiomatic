@@ -21,7 +21,7 @@ struct ScoredNeed {
 
 /// Classifies the witness family of a single node domain instruction.
 #[must_use = "Use the family classification to price a domain instruction."]
-fn domain_family(domain: &ScreenDomain, facts: &[WitnessFact]) -> WitnessFamily {
+pub(super) fn domain_family(domain: &ScreenDomain, facts: &[WitnessFact]) -> WitnessFamily {
     match *domain {
         ScreenDomain::Any
         | ScreenDomain::Empty
@@ -43,7 +43,7 @@ fn domain_family(domain: &ScreenDomain, facts: &[WitnessFact]) -> WitnessFamily 
 
 /// Classifies the witness family of a single file need instruction.
 #[must_use = "Use the family classification to price a file need instruction."]
-fn need_family(
+pub(super) fn need_family(
     need: &ScreenNeed,
     domains: &[ScreenDomain],
     facts: &[WitnessFact],
@@ -240,19 +240,19 @@ fn schedule_program(
 
 /// Order witness branches and then compact the reachable instructions.
 #[derive(Debug)]
-pub(super) struct CostService<I, C, P> {
+pub(super) struct CostService<C, P, I> {
     /// Caller-selected schedule, compaction pass and recorder.
-    inputs: crate::selection::types::CostInputs<C, P, I>,
+    inputs: crate::screen::types::CostInputs<C, P, I>,
 }
 
-impl<I, C, P> CostService<I, C, P>
+impl<C, P, I> CostService<C, P, I>
 where
     I: Instruments,
 {
     /// Bind both ordering choices before a program is prepared.
     pub(super) const fn new(compactor: C, price: P, instruments: I) -> Self {
         Self {
-            inputs: crate::selection::types::CostInputs {
+            inputs: crate::screen::types::CostInputs {
                 compactor,
                 price,
                 instruments,
@@ -261,7 +261,7 @@ where
     }
 }
 
-impl<I, C, P> CostServicePort for CostService<I, C, P>
+impl<C, P, I> CostServicePort for CostService<C, P, I>
 where
     I: Instruments,
     C: CompactServicePort,
