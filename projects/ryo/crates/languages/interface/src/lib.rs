@@ -100,7 +100,7 @@ pub use connection::errors::{ProjectError, WalkError};
 pub use connection::interface::{
     Connection, FactSource, FileNotes, FillDispatch, FillItem, Fillers, KeyedFillDispatch,
     KeyedFillItem, NamedFills, NamedWriter, NoSyntaxRenderer, ParsedNoteWriter, SourceNoteWriter,
-    SyntaxRenderer,
+    SyntaxRenderer, SyntaxWriter,
 };
 pub use connection::service::ConnectionService;
 pub use connection::types::{

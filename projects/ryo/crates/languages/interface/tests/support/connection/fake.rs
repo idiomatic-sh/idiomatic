@@ -9,9 +9,8 @@ use ryo_language::{
     AbsenceCause, CellKind, Cells as _, CellsService, Column, FileColumn, FileId, FilePath,
     FileRelation, FileTreeWriter, ManifestName, ManifestReader, NodeId, Offset, OptionalCapability,
     ParsedVisitServicePort, Position, PrimaryFileRole, ProjectError, ProjectRequest, ProjectUse,
-    Recognition, Relation, RenderOutcome, RenderReason, RenderRequest, Resolved, SourcePath,
-    SourceWords, Support, TokenLink, TokenLinkColumn, TokenLinkRow, UnknownName, WalkError,
-    WalkRequest, absent,
+    Recognition, Relation, RenderOutcome, RenderReason, Resolved, SourcePath, SourceWords, Support,
+    TokenLink, TokenLinkColumn, TokenLinkRow, UnknownName, WalkError, WalkRequest, absent,
 };
 use ryo_language::{Expansions, Symbol};
 use ryo_language::{FileTreeFactory, FileTrees as _};
@@ -115,24 +114,17 @@ ryo_language::fills! {
 impl<I: instrumentation::Instruments, D: ryo_language::Dictionaries>
     ryo_language::SyntaxRenderer<ConnWalk<I, D>> for ConnWalk<I, D>
 {
-    const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
-
-    fn renderer(worker: &Self) -> &Self {
-        worker
-    }
-    fn render(
-        &self,
-        _file: &mut ConnFileState,
-        request: RenderRequest<'_>,
-        words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        if u32::from(request.node).is_multiple_of(2_u32) {
-            let text = self.1.intern(words, TextBytes::from(&b"rendered-expr"[..]));
-            Ok(RenderOutcome::Rendered(text))
-        } else {
-            Ok(RenderOutcome::Unsupported(RenderReason::from(1_u8)))
-        }
-    }
+    const RENDER: Option<ryo_language::SyntaxWriter<Self>> =
+        Some(|worker, _file, request, words| {
+            if u32::from(request.node).is_multiple_of(2_u32) {
+                let text = worker
+                    .1
+                    .intern(words, TextBytes::from(&b"rendered-expr"[..]));
+                Ok(RenderOutcome::Rendered(text))
+            } else {
+                Ok(RenderOutcome::Unsupported(RenderReason::from(1_u8)))
+            }
+        });
 }
 
 /// Scoped fixture binding for one provider, writer, scratch buffer and visitor.

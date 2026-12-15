@@ -10,7 +10,6 @@ use super::interface::{
 };
 use super::types::{
     FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, FillExtent, NamedRequest,
-    RenderSupport,
 };
 use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord};
 use instrumentation::{
@@ -30,21 +29,7 @@ use ryo_tree::FileTree;
 pub struct ConnectionService;
 
 impl<W: Fillers + ?Sized> SyntaxRenderer<W> for NoSyntaxRenderer {
-    const SUPPORT: RenderSupport = RenderSupport::Unsupported;
-
-    fn renderer(_worker: &W) -> &Self {
-        &Self
-    }
-    fn render(
-        &self,
-        _file: &mut W::File<'_>,
-        _request: RenderRequest<'_>,
-        _words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::Unsupported(RenderReason::from(
-            UNRENDERED_LANGUAGE_REASON,
-        )))
-    }
+    const RENDER: Option<super::interface::SyntaxWriter<W>> = None;
 }
 
 impl Connection for ConnectionService {
@@ -243,9 +228,9 @@ macro_rules! file_source_answers {
                 request: RenderRequest<'_>,
                 words: &mut Dictionary,
             ) -> Result<RenderOutcome, WalkError> {
-                match W::Renderer::SUPPORT {
-                    RenderSupport::Supported => W::Renderer::renderer(self.worker).render(self.file, request, words),
-                    RenderSupport::Unsupported => Ok(RenderOutcome::Unsupported(
+                match W::Renderer::RENDER {
+                    Some(render) => render(self.worker,self.file,request,words),
+                    None => Ok(RenderOutcome::Unsupported(
                         RenderReason::from(UNRENDERED_LANGUAGE_REASON),
                     )),
                 }
