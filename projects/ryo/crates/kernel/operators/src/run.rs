@@ -1,5 +1,5 @@
-/// Internal worker evaluation sub-concepts.
-pub(crate) mod concepts;
+/// Worker evaluation policies.
+pub mod concepts;
 pub(crate) mod constants;
 #[cfg(test)]
 mod constants_test;

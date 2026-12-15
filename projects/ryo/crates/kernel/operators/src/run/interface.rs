@@ -7,6 +7,7 @@ use crate::prepare::types::{
     BoundObservationPlace, Demand, FrontierPlace, HostedNumber, InputNumber, PreparedProgram,
 };
 pub use crate::run::concepts::resources::interface::{RenderRows, Resources};
+use crate::run::concepts::run_driver::interface::RunDriverServicePort;
 use crate::run::types::{
     FactRows, FieldWords, FileBuffers, HeldRows, NativeExtent, RunPhase, TextCarriage,
 };
@@ -118,38 +119,6 @@ pub trait RunServicePort<S: WorkerTablesServicePort>:
         R: Resources;
 }
 
-/// Recursively evaluate producers with the execution’s existing frame.
-pub trait RunDriverServicePort<S: WorkerTablesServicePort>: Sync {
-    /// Borrow the configured syntax worker shared by active scans and lazy probes.
-    type Prefix: PrefixServicePort;
-    /// Borrow the configured syntax worker.
-    fn prefix(&self) -> &Self::Prefix;
-    /// Make the requested node with the worker’s current inputs, or return its fault.
-    ///
-    /// # Errors
-    /// Returns the evaluation fault when a provider or the requested kernel cannot supply its rows.
-    fn run(
-        &self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        buffers: &mut FileBuffers<S>,
-        inputs: &mut impl PlanInputs<S>,
-        resources: &mut impl Resources,
-    ) -> Result<(), OperatorFault>;
-    /// Evaluate the as-of selection while excluding the caller’s named keys.
-    ///
-    /// # Errors
-    /// Returns the evaluation fault when the scoped as-of input or kernel fails.
-    fn as_of_excluding(
-        &self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        excluded_files: &[CellWord],
-        buffers: &mut FileBuffers<S>,
-        inputs: &mut impl PlanInputs<S>,
-        resources: &mut impl Resources,
-    ) -> Result<(), OperatorFault>;
-}
 /// The rows a run reads besides its own nodes', which the engine holds for the open file.
 pub trait PlanInputs<S: WorkerTablesServicePort> {
     /// Semantic tree borrowed from the file owner.

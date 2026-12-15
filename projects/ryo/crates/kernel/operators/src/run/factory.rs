@@ -1,5 +1,5 @@
 //! Bind the evaluator, kernels, and stop policy before opening a run.
-use super::concepts::evaluate;
+use super::concepts::run_driver;
 use super::interface::RunServicePort;
 use super::service::RunService;
 use crate::compare::collections::functions::interface::ScalarFamily;
@@ -21,6 +21,6 @@ where
     T: Stops<S> + ScalarFamily<Selection = K::Selection>,
     I: Instruments,
 {
-    let evaluator = evaluate::factory::new(instruments.clone());
-    RunService::new(kernels, stops, store, evaluator, instruments)
+    let driver = run_driver::factory::new(kernels, stops, instruments);
+    RunService::new(driver, store)
 }
