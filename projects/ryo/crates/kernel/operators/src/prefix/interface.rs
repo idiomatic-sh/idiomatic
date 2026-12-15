@@ -87,12 +87,3 @@ pub trait PrefixServicePort: Clone + Send + Sync {
     where
         S: Tables;
 }
-
-/// Configure a syntax pass for the lookup selected by the caller.
-pub trait PrefixBindingsServicePort {
-    /// Use the chosen syntax lookup for active scans, deferred probes and materialization.
-    fn prefix(
-        self,
-        lookup: impl ryo_tree::tree_lookup::interface::TreeLookupServicePort,
-    ) -> impl PrefixServicePort;
-}

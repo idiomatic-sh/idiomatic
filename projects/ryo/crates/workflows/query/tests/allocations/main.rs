@@ -20,10 +20,12 @@ use ryo_language::{
     LinkedNames, ManifestReading, ProjectAnswer, ProjectEntries, ProjectSearchScope, ProjectToRead,
     RootPath, SymbolTableService, ToolMessage, UnknownReasons,
 };
-use ryo_operators::prefix::interface::{PrefixBindingsServicePort as _, PrefixServicePort};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+};
+use ryo_operators::{
+    prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
 };
 use ryo_plan::PartitionService;
 use ryo_plan::PassesService;
@@ -317,7 +319,7 @@ where
             ),
             StopsService::new(
                 ryo_operators::FunctionItems::all(),
-                ryo_operators::factory::new(AllocOff).prefix(trees.lookup().clone()),
+                ryo_operators::factory::new((AllocOff, trees.lookup().clone())).prefix(),
                 AllocOff,
             ),
             AllocOff,

@@ -22,8 +22,8 @@ use ryo_language::{
     ObservedEntries, ObservedEntryState, ProjectSearchScope, RootPath, SourcePath,
     SymbolTableService,
 };
-use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     FileBuffers, HostedNumber, OperatorCatalogService, OperatorFault, PlanInputs, PlanNodeId,
     PreparedProgram, Resources, RuleOrdinal, Run,
@@ -336,7 +336,7 @@ fn make_service_and_programs() -> (
     let locate = trees.locate();
     let service = ScanService::new(ScanParts {
         pass: stub,
-        run: StubRun(ryo_operators::factory::new(Off).prefix(trees.lookup().clone())),
+        run: StubRun(ryo_operators::factory::new((Off, trees.lookup().clone())).prefix()),
         stores,
         bind: stub,
         prepare_screens: stub,

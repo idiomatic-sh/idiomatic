@@ -31,8 +31,8 @@ use ryo_language::{
     ProjectSearchScope, ProjectToRead, RefusedManifest, RootPath, SourcePath, SymbolTableService,
     Symbols, ToolMessage, UnknownReasons,
 };
-use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     CompareService, HostedNumber, KernelsService, OperatorCatalogService, PlanNodeId,
     PreparedProgram, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
@@ -335,7 +335,7 @@ where
             crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
             StopsService::new(
                 ryo_operators::FunctionItems::all(),
-                ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+                ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
                 Off,
             ),
             Off,
@@ -744,7 +744,7 @@ fn make_counting_service(
             crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
             StopsService::new(
                 ryo_operators::FunctionItems::all(),
-                ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+                ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
                 Off,
             ),
             Off,

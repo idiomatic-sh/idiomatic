@@ -6,6 +6,7 @@ use crate::fixtures::{
 };
 use instrumentation::Off;
 use ryo_operators::RuleOrdinal;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_plan::lower::types::BindingSlice;
 use ryo_programs::{HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadedRules};
 use ryo_programs::{
@@ -350,12 +351,12 @@ pub(crate) fn snapshots(
     let kit = kit.at_point("ryo_programs::load::concepts::snapshot::service::snapshot_programs");
     (
         ryo_programs::ProgramSnapshotService::new(
-            ryo_operators::factory::new(kit.clone()),
+            ryo_operators::factory::new((kit.clone(),)).snapshots(),
             ryo_symbols::factory::new(kit.clone()),
             kit,
         ),
         ryo_programs::ProgramSnapshotService::new(
-            ryo_operators::factory::new(Off),
+            ryo_operators::factory::new((Off,)).snapshots(),
             ryo_symbols::factory::new(Off),
             Off,
         ),

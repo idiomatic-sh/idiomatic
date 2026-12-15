@@ -19,10 +19,12 @@ use ryo_language::{
     FilePath, FileProject, LanguagePortService, Languages, RootPath, SymbolTableService,
     ToolMessage,
 };
-use ryo_operators::prefix::interface::{PrefixBindingsServicePort as _, PrefixServicePort};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+};
+use ryo_operators::{
+    prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
 };
 use ryo_plan::{
     ArgumentsService, ExpansionService, KindCheckService, OperatorsService, ParsersService,
@@ -414,7 +416,7 @@ where
     let kernels = KernelsService::new(&operators, compare, dictionaries.clone(), kit.clone());
     let stops = StopsService::new(
         functions,
-        ryo_operators::factory::new(kit.clone()).prefix(trees.lookup().clone()),
+        ryo_operators::factory::new((kit.clone(), trees.lookup().clone())).prefix(),
         kit.clone(),
     );
     ReplayCrossFile(CrossFileService::new(CrossFileParts::<

@@ -8,6 +8,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::load::factory::PackFormat;
 use crate::outbound::load::types::PackBuildIdentity;
 use instrumentation::Off;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
 };
@@ -217,7 +218,7 @@ fn valid_frame(build: &PackBuildIdentity, key: PackGroupKey) -> Vec<u8> {
         PackFormat::new(CatalogService, Off).program_codec(),
         {
             let snapshots = ryo_programs::ProgramSnapshotService::new(
-                ryo_operators::factory::new(Off),
+                ryo_operators::factory::new((Off,)).snapshots(),
                 ryo_symbols::factory::new(Off),
                 Off,
             );
@@ -384,7 +385,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
         PackFormat::new(CatalogService, Off).program_codec(),
         {
             let snapshots = ryo_programs::ProgramSnapshotService::new(
-                ryo_operators::factory::new(Off),
+                ryo_operators::factory::new((Off,)).snapshots(),
                 ryo_symbols::factory::new(Off),
                 Off,
             );

@@ -7,7 +7,7 @@ use crate::screen::concepts::compile::types::{
 use crate::screen::concepts::exact::types::{
     ColumnProvenance, DomainColumnAlignment, FactKeyColumn, Proof, SourceColumnInfo,
 };
-use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{BoundSource, OperatorName, PlanNodeId, PreparedProgram};
 use ryo_relations::catalog::types::{FactForm, RowScope, TreeCoverage, TreeReading};
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -1405,7 +1405,7 @@ fn eval_spans_screen_off(
         crate::scan::service_test::test_kernels(),
         StopsService::new(
             ryo_operators::FunctionItems::all(),
-            ryo_operators::factory::new(Off).prefix(file.tree.lookup().clone()),
+            ryo_operators::factory::new((Off, file.tree.lookup().clone())).prefix(),
             Off,
         ),
         Off,

@@ -44,7 +44,7 @@ assert_eq!(
     PredicateOutcome::Holds
 );
 
-use ryo_operators::prefix::interface::{PrefixBindingsServicePort as _, PrefixServicePort as _};
+use ryo_operators::{worker::interface::WorkerServicePort as _, prefix::interface::PrefixServicePort as _};
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_tree::trees::interface::TreesServicePort as _;
 use ryo_tree::tree_read::types::Presence;
@@ -52,7 +52,7 @@ use ryo_tree::tree_read::types::Presence;
 let kit = instrumentation::Off;
 let tables = ryo_table::factory::new(kit, ryo_table::row_lookup::types::IndexSpare::default());
 let trees = ryo_tree::factory::new(kit, tables.row_lookup());
-let prefix = ryo_operators::factory::new(kit).prefix(trees.lookup().clone());
+let prefix = ryo_operators::factory::new((kit,trees.lookup().clone())).prefix();
 let empty = ryo_operators::PreparedProgram::default();
 assert_eq!(prefix.has_matchers(&empty), Presence::Absent);
 ```

@@ -12,6 +12,7 @@ use crate::load::service::{
 use crate::load::types::{LoadRequest, PackSource, RuleSource};
 use crate::{ProgramSnapshotService, ProgramSnapshots as _};
 use instrumentation::Off;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
 };
@@ -151,7 +152,7 @@ fn snapshot_and_restore_round_trips_shared_plan_and_hits_try_reuse_shared_plan()
     let kit = instrumentation::recording::Recorder::default();
     let plan_kit = instrumentation::recording::Recorder::default();
     let selected = ProgramSnapshotService::new(
-        ryo_operators::factory::new(plan_kit.clone()),
+        ryo_operators::factory::new((plan_kit.clone(),)).snapshots(),
         ryo_symbols::factory::new(kit.clone()),
         kit.clone(),
     );
@@ -281,7 +282,7 @@ fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
     let kit = instrumentation::recording::Recorder::default();
     assert_eq!(
         ProgramSnapshotService::new(
-            ryo_operators::factory::new(kit.clone()),
+            ryo_operators::factory::new((kit.clone(),)).snapshots(),
             ryo_symbols::factory::new(kit.clone()),
             kit.clone()
         )
@@ -322,7 +323,7 @@ fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
         languages: &languages,
     });
     let codec = ProgramSnapshotService::new(
-        ryo_operators::factory::new(Off),
+        ryo_operators::factory::new((Off,)).snapshots(),
         ryo_symbols::factory::new(Off),
         Off,
     );

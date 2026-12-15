@@ -15,8 +15,8 @@ use crate::subject::{
 };
 use crate::walk_fixture::{DemoFileProject, demo_connection};
 use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
-use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_programs::Programs;
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 use ryo_table::table::interface::TableServicePort;
@@ -402,7 +402,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<
             ),
             StopsService::new(
                 ryo_operators::FunctionItems::all(),
-                ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+                ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
                 Off,
             ),
             Off,

@@ -29,8 +29,8 @@ use ryo_language::{
     ObservedEntryState, ProjectSearchScope, RootPath, SourcePath, SymbolTableService, Symbols,
     TypedReader, VisitRequest, WalkError,
 };
-use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     FileBuffers, HostedNumber, OperatorCatalogService, OperatorFault, PlanInputs, PlanNodeId,
     PreparedProgram, Resources, RuleOrdinal, Run,
@@ -312,7 +312,7 @@ where
     FileLendService::new(
         pass,
         RuleEvalService::new(
-            StubRunner(ryo_operators::factory::new(Off).prefix(trees.lookup().clone())),
+            StubRunner(ryo_operators::factory::new((Off, trees.lookup().clone())).prefix()),
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             ryo_symbols::factory::new(Off),
             crate::scan::service_test::fake_store::table(Off),

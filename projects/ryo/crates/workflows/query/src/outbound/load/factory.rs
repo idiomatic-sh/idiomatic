@@ -25,6 +25,8 @@ use super::adapters::programs::types::{CodecPrimitives, PackCacheState};
 use super::interface::LoadOutboundPort;
 use super::types::PackCachePolicy;
 use instrumentation::Instruments;
+#[cfg(test)]
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_programs::load::interface::LoadServicePort;
 
 use ryo_relations::catalog::interface::Catalog;
@@ -107,7 +109,7 @@ where
     pub(super) fn program_codec(self) -> impl ProgramCodec<Instruments = I> {
         let kit = self.kit.clone();
         self.codec_with(ryo_programs::ProgramSnapshotService::new(
-            ryo_operators::factory::new(kit.clone()),
+            ryo_operators::factory::new((kit.clone(),)).snapshots(),
             ryo_symbols::factory::new(kit.clone()),
             kit,
         ))

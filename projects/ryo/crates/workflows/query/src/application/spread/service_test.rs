@@ -22,10 +22,12 @@ use ryo_language::{
     ProjectEntries, ProjectSearchScope, ProjectToRead, RootPath, SourcePath, SymbolTableService,
     ToolMessage, UnknownReasons,
 };
-use ryo_operators::prefix::interface::{PrefixBindingsServicePort as _, PrefixServicePort};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+};
+use ryo_operators::{
+    prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
 };
 use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
@@ -235,7 +237,7 @@ where
         ),
         StopsService::new(
             ryo_operators::FunctionItems::all(),
-            ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+            ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
             Off,
         ),
         Off,

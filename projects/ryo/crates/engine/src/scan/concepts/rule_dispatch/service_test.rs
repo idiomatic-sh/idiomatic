@@ -47,8 +47,8 @@ use ryo_language::{
     FilePath, FileProject, LanguageNaming, ObservedEntries, ObservedEntryState, ProjectSearchScope,
     RootPath, SourcePath,
 };
-use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     ColumnSet, LogicalNode, OperatorCall, PlanInput, PlanInputList, Prepare as _, PrepareService,
     StepNumber, StepScope, SubjectScope,
@@ -332,7 +332,7 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
     let nodes = RuleEvalService::new(
         InterruptRunner(
             &calls,
-            ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+            ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
         ),
         crate::scan::service_test::test_catalog(),
         ryo_symbols::factory::new(Off),
@@ -758,7 +758,7 @@ fn screened_rules_bypass_both_node_factories_and_each_outcome_is_counted_once() 
     check_dispatch(RuleEvalService::new(
         InterruptRunner(
             &calls,
-            ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+            ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
         ),
         crate::scan::service_test::test_catalog(),
         ryo_symbols::factory::new(Off),
@@ -771,7 +771,7 @@ fn screened_rules_bypass_both_node_factories_and_each_outcome_is_counted_once() 
     check_dispatch(RefusingNodes(
         &recorded,
         ryo_symbols::factory::new(Off),
-        ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+        ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
     ));
     assert_eq!(recorded.into_inner(), ["local", "cut"]);
 }

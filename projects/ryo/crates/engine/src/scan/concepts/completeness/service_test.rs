@@ -4,8 +4,8 @@ use super::service::{CompletenessService, EmptinessProof, covered_empty, reachab
 use super::types::{IncompleteRead, IncompleteScope};
 use crate::scan::service_test::fake_store::{Store, TestTable};
 use instrumentation::Off;
-use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     AdmittedSubjects, AntijoinArguments, AsOfArguments, AsOfBound, CapturePath, Demand, FactRows,
@@ -284,7 +284,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
     let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let trees = crate::scan::service_test::fake_store::trees(Off);
     let runner = RecordingRunner {
-        prefix: ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+        prefix: ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
         excluded_seen: Mutex::new(Vec::new()),
         run_rows: vec![(1_u64, 10_u64), (2_u64, 20_u64)],
     };
@@ -389,7 +389,7 @@ fn restrict_uncertain_excludes_files_on_as_of() {
     let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let trees = crate::scan::service_test::fake_store::trees(Off);
     let runner = RecordingRunner {
-        prefix: ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+        prefix: ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
         excluded_seen: Mutex::new(Vec::new()),
         run_rows: Vec::new(),
     };

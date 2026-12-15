@@ -17,6 +17,8 @@ pub mod prepare;
 pub mod run;
 /// Ordinals and relation inputs in an authored or prepared plan.
 pub mod steps;
+/// Bind plan codecs or syntax execution to their worker inputs.
+pub mod worker;
 /// Restricted table writes for engine workers.
 pub mod worker_write;
 pub use compare::interface::{Compare, ScalarSelectionServicePort};

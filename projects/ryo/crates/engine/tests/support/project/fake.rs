@@ -13,8 +13,8 @@ use ryo_language::{
     ProjectDependency, ProjectDependencyState, ProjectEntries, ProjectToRead, RootPath,
     SymbolTable as _, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
-use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, RunService, StopsService,
 };
@@ -271,7 +271,8 @@ where
     I: Instruments + Clone,
 {
     let trees = crate::fake_store::trees(instruments.clone());
-    let prefix = ryo_operators::factory::new(instruments.clone()).prefix(trees.lookup().clone());
+    let prefix =
+        ryo_operators::factory::new((instruments.clone(), trees.lookup().clone())).prefix();
     CrossFileService::new(CrossFileParts {
         populations: ryo_engine::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(instruments.clone()),

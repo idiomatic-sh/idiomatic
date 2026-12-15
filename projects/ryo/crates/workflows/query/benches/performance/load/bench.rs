@@ -2,6 +2,7 @@
 
 use crate::outbound::corpus::memory::InnerOff;
 use ryo_operators::RuleOrdinal;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_plan::lower::types::{RuleId, RuleRole, WrittenText};
 use ryo_programs::{LoadRequest, LoadedRules, load::interface::LoadServicePort};
 use ryo_query::outbound::load::factory::{programs, programs_with_blake3_cache};
@@ -81,7 +82,7 @@ fn load_group(bencher: divan::Bencher<'_, '_>, variant: Variant) {
                 EmptyLoader,
                 ryo_relations::CatalogService,
                 ryo_programs::ProgramSnapshotService::new(
-                    ryo_operators::factory::new(InnerOff),
+                    ryo_operators::factory::new((InnerOff,)).snapshots(),
                     ryo_symbols::factory::new(InnerOff),
                     InnerOff,
                 ),

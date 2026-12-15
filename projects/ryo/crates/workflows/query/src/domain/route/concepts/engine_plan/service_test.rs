@@ -28,11 +28,13 @@ use ryo_language::{
     TextBytes, TextCarriage, ToolMessage, TreeRead, UnknownName, UnknownReasons, WalkError,
     WalkKinds, WalkRequest, WalkVocabulary,
 };
-use ryo_operators::prefix::interface::{PrefixBindingsServicePort as _, PrefixServicePort};
 use ryo_operators::{
     ColumnSet, CompareService, KernelsService, LogicalNode, LogicalProgram, OperatorCall,
     OperatorCatalogService, PlanInput, PlanInputList, PlanNodeId, Prepare as _, PrepareService,
     RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+};
+use ryo_operators::{
+    prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
 };
 use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
@@ -968,7 +970,7 @@ where
         ),
         StopsService::new(
             ryo_operators::FunctionItems::all(),
-            ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+            ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
             Off,
         ),
         Off,
@@ -1037,7 +1039,7 @@ where
             ),
             StopsService::new(
                 ryo_operators::FunctionItems::all(),
-                ryo_operators::factory::new(Off).prefix(trees.lookup().clone()),
+                ryo_operators::factory::new((Off, trees.lookup().clone())).prefix(),
                 Off,
             ),
             Off,

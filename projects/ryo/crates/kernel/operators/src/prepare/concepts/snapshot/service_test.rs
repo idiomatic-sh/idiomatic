@@ -41,6 +41,7 @@ use crate::prepare::types::{
     StepScope, StepSummary, SubjectScope, TreeForm, TreeInput,
 };
 use crate::steps::types::{RelationInput, StepNumber};
+use crate::worker::interface::WorkerServicePort as _;
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -200,7 +201,7 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
         .expect("prepare succeeds");
     let kit = instrumentation::recording::Recorder::default();
     let initial_words = ryo_symbols::lookup::types::TextCount::from(&dict);
-    let snapshots = crate::factory::new(kit.clone());
+    let snapshots = crate::factory::new((kit.clone(),)).snapshots();
     let snap = snapshots.snapshot_prepared(&prepared);
     assert_eq!(snap.regexes.len(), 1_usize, "regex deduplicated in pool");
     let restored = snapshots
@@ -499,7 +500,7 @@ fn nan_finite_bound_node() -> BoundNodeSnapshot {
 #[test]
 fn restore_prepared_rejects_corrupted_indices_patterns_and_cycles() {
     let recorder = instrumentation::recording::Recorder::default();
-    let selected = crate::factory::new(recorder.clone());
+    let selected = crate::factory::new((recorder.clone(),)).snapshots();
     let restore_point = "ryo_operators::prepare::concepts::snapshot::service::restore_prepared";
     let mut bad_regex_pool = empty_snapshot();
     bad_regex_pool.prefix.byte_predicates = vec![BytePredicateSnapshot::Regex(RegexPoolId(9_u32))];
@@ -602,7 +603,7 @@ fn restore_prepared_rejects_cycles_arity_mismatches_and_duplicates() {
     use crate::prepare::types::BoundSource;
     use crate::steps::types::PlanNodeId;
 
-    let selected = crate::factory::new(Off);
+    let selected = crate::factory::new((Off,)).snapshots();
     let mut self_cycle = empty_snapshot();
     self_cycle.calls = vec![OperatorCall::Base(RelationInput::from(0_u32))];
     self_cycle.shapes = vec![Shape::from(Vec::new())];

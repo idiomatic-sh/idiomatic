@@ -16,10 +16,12 @@ use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, ObservedEntries, ObservedEntryState,
     ProjectSearchScope, RootPath, SourcePath, SymbolTableService,
 };
-use ryo_operators::prefix::interface::{PrefixBindingsServicePort as _, PrefixServicePort};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+};
+use ryo_operators::{
+    prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
 };
 use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
@@ -424,7 +426,7 @@ where
         // the component clock. The workflow points test covers the shared recorder path.
         let sched = rayon_scheduler(WorkersAsked::from(2_u32), state.kit.clone());
         let trees = ryo_language::testing::trees::factory::new(InnerOff);
-        let prefix = ryo_operators::factory::new(InnerOff).prefix(trees.lookup().clone());
+        let prefix = ryo_operators::factory::new((InnerOff, trees.lookup().clone())).prefix();
         let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_, _, _, _, _>> {
             language: ryo_language::LanguagePortService::new(
                 ryo_language::Languages::default(),

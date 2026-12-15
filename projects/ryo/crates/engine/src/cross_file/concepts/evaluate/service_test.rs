@@ -33,8 +33,8 @@ use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, ObservedEntries, ObservedEntryState,
     ProjectSearchScope, RootPath, ToolMessage,
 };
-use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     FileBuffers, HostedNumber, InputNumber, LogicalNode, OperatorCall, OperatorFault, PlanInput,
     PlanInputList, PlanInputs, PlanNodeId, Prepare as _, PreparedProgram, ProjectArguments,
@@ -146,7 +146,7 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
             catalog: Arc::new(CatalogService),
             operators: Arc::new(crate::scan::service_test::test_catalog()),
         },
-        NoRun(ryo_operators::factory::new(Off).prefix(trees.lookup().clone())),
+        NoRun(ryo_operators::factory::new((Off, trees.lookup().clone())).prefix()),
         trees.locate(),
         ConstBudget(Ok(BudgetCheck::Fits)),
         Off,
@@ -301,7 +301,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
             catalog: Arc::new(CatalogService),
             operators: Arc::new(crate::scan::service_test::test_catalog()),
         },
-        NoRun(ryo_operators::factory::new(Off).prefix(trees.lookup().clone())),
+        NoRun(ryo_operators::factory::new((Off, trees.lookup().clone())).prefix()),
         trees.locate(),
         ConstBudget(Ok(BudgetCheck::Exceeds)),
         Off,
@@ -325,7 +325,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
             catalog: Arc::new(CatalogService),
             operators: Arc::new(crate::scan::service_test::test_catalog()),
         },
-        NoRun(ryo_operators::factory::new(Off).prefix(trees.lookup().clone())),
+        NoRun(ryo_operators::factory::new((Off, trees.lookup().clone())).prefix()),
         trees.locate(),
         ConstBudget(Err(ToolMessage::from("procfs unreadable".to_owned()))),
         Off,
@@ -486,7 +486,7 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
             catalog: Arc::new(CatalogService),
             operators: Arc::new(crate::scan::service_test::test_catalog()),
         },
-        NoRun(ryo_operators::factory::new(Off).prefix(trees.lookup().clone())),
+        NoRun(ryo_operators::factory::new((Off, trees.lookup().clone())).prefix()),
         trees.locate(),
         budget,
         Off,

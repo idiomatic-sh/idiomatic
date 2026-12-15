@@ -15,8 +15,8 @@ use ryo_language::{
     Bytes, Dictionary, FileProject, LanguageNumber, ManifestText, NoteRequest, NumberedWalk,
     Relation, SourcePath, SymbolTableService, TableFill,
 };
-use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     CompareService, FileBuffers, HostedNumber, KernelsService, OperatorCatalogService, RuleOrdinal,
     RunService, StopsService,
@@ -246,7 +246,7 @@ where
         ),
         StopsService::new(
             ryo_operators::FunctionItems::all(),
-            ryo_operators::factory::new(instruments.clone()).prefix(trees.lookup().clone()),
+            ryo_operators::factory::new((instruments.clone(), trees.lookup().clone())).prefix(),
             Off,
         ),
         Off,

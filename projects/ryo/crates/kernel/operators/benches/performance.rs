@@ -18,6 +18,7 @@ mod ordered_current;
 mod ordered_study;
 /// Isolated benchmark and replay suites per concept.
 mod suites;
+use ryo_operators::worker::interface::WorkerServicePort as _;
 use std::io;
 use suites::{compare, kernels, operator_catalog, prepare, run, stops};
 
@@ -80,7 +81,11 @@ fn selection_replays(
     let bind_scan = |kit| fixtures::bind_scan(builder::empty_tree(), kit, builder::prefix);
     let select = ryo_replay::Capture::manifest(&kernels_dir.join("select"));
     suite.run_with::<kernels::SelectReplay, _>(&select, fixtures::bind_worker)?;
-    let with_snapshots = |kit| (bind_scan(kit), ryo_operators::factory::new);
+    let with_snapshots = |kit| {
+        (bind_scan(kit), |observer| {
+            ryo_operators::factory::new((observer,)).snapshots()
+        })
+    };
     suite.run_with::<prepare::SelectionPlanReplay<prepare::StopMetadata>, _>(
         &select,
         with_snapshots,
@@ -277,7 +282,7 @@ use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget, SnapshotReplay};
 macro_rules! syntax_case {
     ($suite:ident; SnapshotReplay, $case:ident, $manifest:ident, $op:literal, $point:literal) => {
         syntax_case!($suite; SnapshotReplay, $case, $manifest, $op, $point, |kit: ryo_replay::RecordingKit| {
-            (crate::fixtures::bind_scan(crate::builder::empty_tree(),kit,crate::builder::prefix), ryo_operators::factory::new)
+            (crate::fixtures::bind_scan(crate::builder::empty_tree(),kit,crate::builder::prefix), |observer| ryo_operators::factory::new((observer,)).snapshots())
         });
     };
     ($suite:ident; $replay:ident, $case:ident, $manifest:ident, $op:literal, $point:literal) => {

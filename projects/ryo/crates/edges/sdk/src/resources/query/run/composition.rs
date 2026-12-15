@@ -43,10 +43,12 @@ use ryo_language::{
     LanguagePort, LanguagePortService, Languages, LinkedNames, ManifestReading, ProjectAnswer,
     ProjectEntries, ProjectToRead, RootPath, SymbolTableService, Symbols, UnknownReasons,
 };
-use ryo_operators::prefix::interface::{PrefixBindingsServicePort as _, PrefixServicePort};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
     RunService, StopsService,
+};
+use ryo_operators::{
+    prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
 };
 use ryo_plan::lower::types::LowerParts;
 use ryo_plan::partition::service::PartitionService;
@@ -1246,7 +1248,8 @@ impl<K: Instruments> RunComposer<K> {
     {
         let dictionaries = &workers.dictionaries;
         let prefix =
-            ryo_operators::factory::new(self.kit.clone()).prefix(workers.trees.lookup().clone());
+            ryo_operators::factory::new((self.kit.clone(), workers.trees.lookup().clone()))
+                .prefix();
         let syntax = SharedSyntax(Arc::new(build_syntax(self.kit.clone())));
         let operator_items = ryo_operators::OperatorItems::all();
         let function_items = ryo_operators::FunctionItems::all();
@@ -1367,7 +1370,7 @@ impl<K: Instruments> RunComposer<K> {
             workers.dictionaries.clone(),
             self.kit.clone(),
         );
-        let plans = ryo_operators::factory::new(self.kit.clone());
+        let plans = ryo_operators::factory::new((self.kit.clone(),)).snapshots();
         let snapshots = ryo_programs::ProgramSnapshotService::new(
             plans,
             workers.dictionaries.clone(),

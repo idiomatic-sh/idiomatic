@@ -21,10 +21,12 @@ use ryo_language::{
     ProjectEntries, ProjectSearchScope, ProjectToRead, RootPath, SymbolTableService, ToolMessage,
     UnknownReasons,
 };
-use ryo_operators::prefix::interface::{PrefixBindingsServicePort as _, PrefixServicePort};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+};
+use ryo_operators::{
+    prefix::interface::PrefixServicePort, worker::interface::WorkerServicePort as _,
 };
 use ryo_plan::PartitionService;
 use ryo_plan::PassesService;
@@ -525,7 +527,7 @@ where
             ),
             StopsService::new(
                 ryo_operators::FunctionItems::all(),
-                ryo_operators::factory::new(rec.clone()).prefix(trees.lookup().clone()),
+                ryo_operators::factory::new((rec.clone(), trees.lookup().clone())).prefix(),
                 rec.clone(),
             ),
             rec.clone(),
@@ -1128,7 +1130,7 @@ fn exercise_spread_point(kit: &TestInstruments) {
             ),
             StopsService::new(
                 ryo_operators::FunctionItems::all(),
-                ryo_operators::factory::new(kit.clone()).prefix(trees.lookup().clone()),
+                ryo_operators::factory::new((kit.clone(), trees.lookup().clone())).prefix(),
                 kit.clone(),
             ),
             kit.clone(),

@@ -34,10 +34,10 @@ pub(crate) fn bind<I>(
 where
     I: instrumentation::Instruments,
 {
-    use ryo_operators::prefix::interface::PrefixBindingsServicePort as _;
+    use ryo_operators::worker::interface::WorkerServicePort as _;
     use ryo_tree::trees::interface::TreesServicePort as _;
     let trees = fake_store::trees(kit.clone());
-    let prefix = ryo_operators::factory::new(kit.clone()).prefix(trees.lookup().clone());
+    let prefix = ryo_operators::factory::new((kit.clone(), trees.lookup().clone())).prefix();
     Workers {
         trees,
         prefix,
