@@ -1,7 +1,9 @@
 //! Unit proofs for `run::concepts::prefix_materialize::service` suspension and empty guards.
 #![cfg(test)]
 
+use crate::PlanInputs as _;
 use crate::prepare::types::PreparedProgram;
+use crate::run::concepts::prefix::interface::PrefixExecution as _;
 use crate::run::concepts::prefix::types::PrefixSuspendDepth;
 use crate::run::concepts::prefix_materialize::interface::PrefixTables as _;
 use crate::run::types::NativeExtent;
@@ -34,18 +36,19 @@ fn try_materialize_returns_none_when_suspended_or_unbound() {
             .layer(&ryo_symbols::lookup::types::FrozenDictionary::default()),
         bytes: Vec::new(),
     };
-    let answer = crate::run::concepts::prefix_match::service::PrefixPass::new(
-        &instrumentation::Off,
-        inputs.tree.lookup(),
-    )
-    .materialize_prefix(
-        &program,
-        PlanNodeId::from(0_u32),
-        &mut buffers,
-        &inputs,
-        &mut resources,
-    )
-    .expect("no fault");
+    let owner = builder::kernels(
+        ryo_symbols::factory::new(instrumentation::Off),
+        instrumentation::Off,
+    );
+    let answer = owner
+        .try_materialize(
+            &program,
+            PlanNodeId::from(0_u32),
+            &mut buffers,
+            &inputs,
+            &mut resources,
+        )
+        .expect("no fault");
     assert!(answer.is_none());
 }
 
@@ -96,11 +99,21 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
     };
     let owner = crate::run::concepts::prefix_match::service::PrefixPass::new(
         &kit,
-        work.input.tree.lookup(),
+        work.input.tree_reader(),
     );
+    let columns = crate::run::concepts::prefix_materialize::types::HitColumns {
+        tree: work.input.tree(),
+        kind_words: work.input.kind_words(),
+        text_kinds: work.input.text_kinds(),
+        field_words: match work.input.field_words() {
+            crate::run::types::FieldWords::Fixed(words)
+            | crate::run::types::FieldWords::File(words) => words,
+        },
+    };
+
     let positions = [1.into(), 2.into()];
     let mut write = |context: &mut builder::Context<_>| {
-        owner.write_hit_tuples(&mut work.worker, &work.input, context, &spec, &positions)
+        owner.write_hit_tuples(&mut work.worker, &columns, context, &spec, &positions)
     };
     assert!(matches!(
         write(&mut work.context),
