@@ -21,7 +21,7 @@ use crate::run::concepts::prefix::types::{
 use crate::run::concepts::prefix_match::interface::AnchorSelection as _;
 use crate::run::concepts::prefix_match::service::PrefixPass;
 use crate::run::concepts::prefix_match::service::{
-    eval_field_condition, eval_ordinal_cmp, inspect_seed, slice_for_extent,
+    eval_field_condition, eval_ordinal_cmp, inspect_seed,
 };
 use crate::run::concepts::prefix_match::types::SeedStatus;
 use crate::run::concepts::prefix_match::types::{EvalOutcome, GuardEvalCtx};
@@ -113,12 +113,7 @@ impl<
         if invalid_vec.get(kind_code).copied() == Some(self.frame.file_epoch) {
             return WalkOutcome::Fallback;
         }
-        let slice = slice_for_extent(
-            &self.frame.input.tree[kind],
-            self.frame.is_own,
-            self.frame.limit,
-            self.frame.has_embedded,
-        );
+        let slice = self.visible_positions(&self.frame.input.tree[kind]);
         for &pos in slice {
             if self
                 .pass
@@ -384,6 +379,17 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
     fn frame(&self) -> &PatternEvalCtx<'_> {
         &self.frame
     }
+    #[inline]
+    fn visible_positions<'positions>(
+        &self,
+        positions: &'positions [Position],
+    ) -> &'positions [Position] {
+        if self.frame.has_embedded == Presence::Absent || self.frame.is_own == Presence::Absent {
+            return positions;
+        }
+        let end = positions.partition_point(|pos| *pos < self.frame.limit);
+        positions.get(..end).unwrap_or(positions)
+    }
     /// Check a candidate against the active predicates.
     fn check(&self, node: &NodeCheck, at: Position) -> EvalOutcome {
         self.pass
@@ -418,13 +424,9 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
                 self.pass.reader().presence_of(self.frame.input.tree, kind) == Presence::Present
                     && (self.frame.has_embedded == Presence::Absent
                         || self.frame.is_own == Presence::Absent
-                        || !slice_for_extent(
-                            &self.frame.input.tree[kind],
-                            self.frame.is_own,
-                            self.frame.limit,
-                            self.frame.has_embedded,
-                        )
-                        .is_empty())
+                        || !self
+                            .visible_positions(&self.frame.input.tree[kind])
+                            .is_empty())
             });
             if !any_present {
                 return Presence::Present;
@@ -455,12 +457,8 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
                     .is_ok()
                     && let Ok(code) = u16::try_from(field_idx)
                 {
-                    let slice = slice_for_extent(
-                        &self.frame.input.tree[FieldCode::from(code)],
-                        self.frame.is_own,
-                        self.frame.limit,
-                        self.frame.has_embedded,
-                    );
+                    let slice =
+                        self.visible_positions(&self.frame.input.tree[FieldCode::from(code)]);
                     for &pos in slice {
                         let kind_idx = usize::from(u16::from(
                             Element::from((self.frame.input.tree, pos)).kind,
@@ -528,12 +526,7 @@ impl<I: instrumentation::Instruments, T: ryo_tree::tree_lookup::interface::TreeL
             if self.pass.reader().presence_of(self.frame.input.tree, kind) == Presence::Absent {
                 continue;
             }
-            let slice = slice_for_extent(
-                &self.frame.input.tree[kind],
-                self.frame.is_own,
-                self.frame.limit,
-                self.frame.has_embedded,
-            );
+            let slice = self.visible_positions(&self.frame.input.tree[kind]);
             total = total.saturating_add(slice.len());
         }
         Count::from(total)

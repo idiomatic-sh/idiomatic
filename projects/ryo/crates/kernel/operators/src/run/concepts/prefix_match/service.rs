@@ -661,18 +661,3 @@ impl<
         }
     }
 }
-
-/// Slice sorted tree positions to the visible extent (`Own` vs `Whole`).
-#[inline]
-pub(crate) fn slice_for_extent(
-    slice: &[Position],
-    is_own: Presence,
-    limit: Position,
-    has_embedded: Presence,
-) -> &[Position] {
-    if has_embedded == Presence::Absent || is_own == Presence::Absent {
-        return slice;
-    }
-    let end = slice.partition_point(|pos| *pos < limit);
-    slice.get(..end).unwrap_or(slice)
-}
