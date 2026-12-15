@@ -36,7 +36,7 @@ use crate::output::progress::ProgressSlot;
 use crate::output::render::factory::render;
 use crate::output::render::interface::{Encoded, Render as _};
 use crate::output::render::types::Format;
-use crate::resources::{CliRunner, CommandLine, command};
+use crate::resources::{CliRunnerServicePort as _, CommandLine, command};
 
 /// What a row gives the command: either a command line or a focused seam/contract proof.
 enum CaseInput {
@@ -622,10 +622,10 @@ fn query_run_names_no_sdk_type() {
         !command_src.contains("ryo_sdk"),
         "query run command.rs must name no SDK type"
     );
-    // Also exercise the public `command()` and `CliRunner` entry points so every public item is live.
+    // Also exercise the public `command()` and `factory::new` entry points so every public item is live.
     let tree = command();
     assert_eq!(tree.get_name(), "ryo", "root clap command is named ryo");
-    let runner = CliRunner::new(
+    let runner = crate::factory::new(
         RootPath::from(".".to_owned()),
         WorkerCount::from(1_u32),
         Off,

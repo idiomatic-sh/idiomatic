@@ -66,9 +66,11 @@ impl<I, R, Words, Trees> fmt::Debug for Edge<I, R, Words, Trees> {
     }
 }
 
-/// The command boundary selected after parsing.
+/// The CLI runner and command boundaries.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum CommandPoint {
+    /// Parse the arguments, connect the project, dispatch and render the answer.
+    Dispatch,
     /// Execute a query and deliver its rows.
     Run,
     /// Validate and present a query.
@@ -78,6 +80,7 @@ pub(crate) enum CommandPoint {
 impl From<CommandPoint> for instrumentation::PointName {
     fn from(point: CommandPoint) -> Self {
         match point {
+            CommandPoint::Dispatch => const { instrumentation::point_literal(b"cli.runner") },
             CommandPoint::Run => const { instrumentation::point_literal(b"cli.query.run") },
             CommandPoint::Validate => {
                 const { instrumentation::point_literal(b"cli.query.validate") }

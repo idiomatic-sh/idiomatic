@@ -4,6 +4,7 @@
 #[cfg(test)]
 pub(crate) mod cases;
 mod edge;
+pub mod factory;
 mod languages;
 #[cfg(test)]
 mod languages_test;

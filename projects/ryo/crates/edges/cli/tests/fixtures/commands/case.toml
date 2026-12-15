@@ -43,6 +43,7 @@ sha256 = "5942bcc6d71df80e791eef902729c4ea576890239b5c2033d7a75042d9f0463a"
 "cli.render.rows.lines" = "cli.render.rows"
 
 [components]
+"cli.runner" = "src/resources/service.rs"
 "cli.render.rows.lines" = "src/output/schemas.rs"
 "cli.render.rows" = "src/output/schemas.rs"
 "cli.render.json" = "src/output/render/adapters/json/adapter.rs"
@@ -53,6 +54,7 @@ sha256 = "5942bcc6d71df80e791eef902729c4ea576890239b5c2033d7a75042d9f0463a"
 "cli.query.run" = "src/resources/query/run/command.rs"
 
 [operations]
+"cli.runner" = 1
 "cli.render.rows.lines" = 1
 "cli.render.rows" = 1
 "cli.render.json" = 1
@@ -110,7 +112,14 @@ point = "cli.render.rows"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "cli.runner"
+point = "cli.runner"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"cli.runner" = ["exit-and-output"]
 "cli.render.rows.lines" = ["exit-and-output"]
 "cli.render.rows" = ["exit-and-output"]
 "cli.render.json" = ["exit-and-output"]

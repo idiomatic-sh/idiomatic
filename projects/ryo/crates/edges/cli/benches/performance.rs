@@ -1,4 +1,4 @@
-//! Divan benchmarks for `idiomatic-sh-ryo` driving the public `ryo_cli::resources::CliRunner`
+//! Divan benchmarks for `idiomatic-sh-ryo` driving the public `ryo_cli::resources::CliRunnerServicePort`
 //! entry over generated inputs for `query run` and `query validate`.
 
 #[path = "performance/render/bench.rs"]
@@ -6,7 +6,7 @@ mod render;
 
 use divan::{Bencher, black_box};
 use instrumentation::Off;
-use ryo_cli::resources::{CliRunner, CommandLine};
+use ryo_cli::resources::{CliRunnerServicePort, CommandLine};
 use ryo_language::RootPath;
 use ryo_query::WorkerCount;
 use std::ffi::OsString;
@@ -25,7 +25,7 @@ fn generated_repo(count: usize) -> Option<tempfile::TempDir> {
     Some(dir)
 }
 
-/// Benchmarks `query run` through `CliRunner::run` over 4 and 16 generated files.
+/// Benchmarks `query run` through `CliRunnerServicePort::run` over 4 and 16 generated files.
 #[divan::bench(args = [4_usize, 16_usize])]
 fn query_run_entry(bencher: Bencher<'_, '_>, count: usize) {
     let Some(dir) = generated_repo(count) else {
@@ -42,11 +42,11 @@ fn query_run_entry(bencher: Bencher<'_, '_>, count: usize) {
         OsString::from("--text"),
         OsString::from(FUNCTION_QUERY),
     ];
-    let runner = CliRunner::new(RootPath::from(root_text), WorkerCount::from(1_u32), Off);
+    let runner = ryo_cli::factory::new(RootPath::from(root_text), WorkerCount::from(1_u32), Off);
     bencher.bench_local(|| black_box(runner.run(CommandLine(args.clone()))));
 }
 
-/// Benchmarks `query validate` through `CliRunner::run` over 1 and 4 repeated queries.
+/// Benchmarks `query validate` through `CliRunnerServicePort::run` over 1 and 4 repeated queries.
 #[divan::bench(args = [1_usize, 4_usize])]
 fn query_validate_entry(bencher: Bencher<'_, '_>, repeats: usize) {
     let args = vec![
@@ -57,7 +57,7 @@ fn query_validate_entry(bencher: Bencher<'_, '_>, repeats: usize) {
         OsString::from("--text"),
         OsString::from(FUNCTION_QUERY),
     ];
-    let runner = CliRunner::new(
+    let runner = ryo_cli::factory::new(
         RootPath::from(".".to_owned()),
         WorkerCount::from(1_u32),
         Off,
@@ -70,25 +70,27 @@ fn query_validate_entry(bencher: Bencher<'_, '_>, repeats: usize) {
 }
 
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError, Suite,
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError, Suite,
 };
 
 /// One CLI invocation, keeping the input directory alive through execution.
-struct Invocation {
+struct Invocation<R> {
     /// Real CLI composition root with one selected production point.
-    runner: CliRunner<ComponentKit>,
+    runner: R,
     /// Complete command line including the executable name.
     command: CommandLine,
     /// Directory holding the one queryable file.
     _root: tempfile::TempDir,
 }
 
-impl Invocation {
+impl<R> Invocation<R>
+where
+    R: CliRunnerServicePort,
+{
     /// Construct the input and load the independent expected bytes.
     fn prepare(
         capture: &Capture,
-        kit: &RecordingKit,
+        bind: impl FnOnce(RootPath, &'static str) -> R,
         point: &'static str,
         command: &str,
         format: &[&str],
@@ -111,11 +113,7 @@ impl Invocation {
             .path()
             .to_str()
             .ok_or_else(|| ReplayError::new("non-UTF-8 root"))?;
-        let runner = CliRunner::new(
-            RootPath::from(path.to_owned()),
-            WorkerCount::from(1_u32),
-            kit.at_point(point),
-        );
+        let runner = bind(RootPath::from(path.to_owned()), point);
         Ok(Preparation {
             prepared: Some(Self {
                 runner,
@@ -143,16 +141,20 @@ macro_rules! command_case {
     };
     ($name:ident, $operation:literal, $point:literal, $command:literal, $format:expr, $expected:literal) => {
         struct $name;
-        impl ReplayCase<RecordingKit> for $name {
+        impl<F, R> ReplayCase<RecordingKit, F> for $name
+        where
+            F: FnOnce(RootPath, &'static str) -> R,
+            R: CliRunnerServicePort + 'static,
+        {
             const OPERATION: OperationId = OperationId::new($operation);
-            type Prepared = Option<Invocation>;
+            type Prepared = Option<Invocation<R>>;
             type Expected = Vec<u8>;
             type Output<'a> = Result<Vec<u8>, ReplayError>;
             fn prepare(
                 capture: &Capture,
-                kit: RecordingKit,
+                kit: F,
             ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-                Invocation::prepare(capture, &kit, $point, $command, $format, $expected)
+                Invocation::prepare(capture, kit, $point, $command, $format, $expected)
             }
             fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
                 state
@@ -184,6 +186,13 @@ macro_rules! command_case {
     };
 }
 
+command_case!(
+    RunnerDispatch,
+    "cli.runner",
+    "run",
+    &["--json"],
+    "run.expected"
+);
 command_case!(
     JsonAnswer,
     "cli.render.json",
@@ -248,14 +257,20 @@ fn replay() -> Result<(), ReplayError> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/commands");
     let capture = Capture::manifest(&dir);
     let mut suite = Suite::from_env(std::io::stdout())?;
-    suite.run::<JsonAnswer>(&capture)?;
-    suite.run::<MarkdownAnswer>(&capture)?;
-    suite.run::<TerminalAnswer>(&capture)?;
-    suite.run::<QuietAnswer>(&capture)?;
-    suite.run::<RenderRows>(&capture)?;
-    suite.run::<RenderLines>(&capture)?;
-    suite.run::<RunCommand>(&capture)?;
-    suite.run::<ValidateCommand>(&capture)?;
+    let bind = |kit: RecordingKit| {
+        move |root, point| {
+            ryo_cli::factory::new(root, WorkerCount::from(1_u32), kit.at_point(point))
+        }
+    };
+    suite.run_with::<RunnerDispatch, _>(&capture, bind)?;
+    suite.run_with::<JsonAnswer, _>(&capture, bind)?;
+    suite.run_with::<MarkdownAnswer, _>(&capture, bind)?;
+    suite.run_with::<TerminalAnswer, _>(&capture, bind)?;
+    suite.run_with::<QuietAnswer, _>(&capture, bind)?;
+    suite.run_with::<RenderRows, _>(&capture, bind)?;
+    suite.run_with::<RenderLines, _>(&capture, bind)?;
+    suite.run_with::<RunCommand, _>(&capture, bind)?;
+    suite.run_with::<ValidateCommand, _>(&capture, bind)?;
     suite.finish()
 }
 

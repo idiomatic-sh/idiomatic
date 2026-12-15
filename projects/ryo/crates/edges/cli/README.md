@@ -5,12 +5,12 @@ The `ryo` command lets developers validate RyoQL queries and run them against a 
 ## Usage example
 
 ```rust
-use ryo_cli::resources::{CliRunner, CommandLine};
+use ryo_cli::resources::{CliRunnerServicePort as _, CommandLine};
 use ryo_language::RootPath;
 use ryo_query::WorkerCount;
 use std::process::ExitCode;
 
-let runner = CliRunner::new(
+let runner = ryo_cli::factory::new(
     RootPath::from(".".to_owned()),
     WorkerCount::from(1_u32),
     instrumentation::Off,

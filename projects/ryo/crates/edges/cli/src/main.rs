@@ -21,6 +21,8 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
+use ryo_cli::resources::CliRunnerServicePort as _;
+
 fn main() -> std::process::ExitCode {
     let start = std::env::current_dir().map_or_else(
         |_| ".".to_owned(),
@@ -35,7 +37,7 @@ fn main() -> std::process::ExitCode {
         Ok(workers) => u32::try_from(workers.get()).unwrap_or(u32::MAX),
         Err(_) => 1_u32,
     };
-    let runner = ryo_cli::resources::CliRunner::new(
+    let runner = ryo_cli::factory::new(
         ryo_language::RootPath::from(start),
         ryo_query::WorkerCount::from(machine),
         instrumentation::Off,

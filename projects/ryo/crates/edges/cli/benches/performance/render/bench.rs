@@ -1,6 +1,7 @@
 //! Compare all answer formats for the same command and query.
-use super::{CliRunner, CommandLine, FUNCTION_QUERY, Off, OsString, RootPath, WorkerCount};
+use super::{CommandLine, FUNCTION_QUERY, Off, OsString, RootPath, WorkerCount};
 use divan::{Bencher, black_box};
+use ryo_cli::resources::CliRunnerServicePort as _;
 
 /// Parse, validate and render one answer, capturing each format in memory.
 #[divan::bench(args = ["json", "markdown", "terminal", "quiet"])]
@@ -14,7 +15,7 @@ fn validation_answer(bencher: Bencher<'_, '_>, format: &str) {
     } else {
         args.extend(["--format".into(), format.into()]);
     }
-    let runner = CliRunner::new(
+    let runner = ryo_cli::factory::new(
         RootPath::from(".".to_owned()),
         WorkerCount::from(1_u32),
         Off,
