@@ -315,10 +315,10 @@ impl From<QueryOutcome> for OutcomeName {
     }
 }
 
-/// Whether physical disk observation via `CorpusPort` is allowed for a request slot.
+/// Whether physical disk observation via `CorpusOutboundPort` is allowed for a request slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DiskAccess {
-    /// Request reads from disk through `CorpusPort`.
+    /// Request reads from disk through `CorpusOutboundPort`.
     Permitted,
     /// Request is backed exclusively by in-memory `Given` sources.
     GivenOnly,
@@ -374,7 +374,7 @@ pub(super) enum HeldSource {
     Resident(HeldBytes),
     /// Disk file read on demand by workers during scanning and lazily during cross-file location.
     OnDisk {
-        /// Corpus entry (stamped or listed) handed to `CorpusPort::read`.
+        /// Corpus entry (stamped or listed) handed to `CorpusOutboundPort::read`.
         entry: OwnedCorpusEntry,
         /// Observed byte length used for shard routing before reading file contents.
         length: ByteLength,
@@ -455,7 +455,7 @@ pub(super) struct ListedSlot {
     pub(super) paths: SortedPaths,
     /// Overlay files keyed by path (last writer wins).
     pub(super) overlays: BTreeMap<FilePath, OverlayEntry>,
-    /// Whether files may be read from disk via `CorpusPort`.
+    /// Whether files may be read from disk via `CorpusOutboundPort`.
     pub(super) disk_access: DiskAccess,
     /// Unread files reported during walk inventory.
     pub(super) walk_unread: Vec<Unread>,
@@ -517,7 +517,7 @@ pub(super) struct AdmittedSlot<G> {
     pub(super) rule_globs: Vec<RuleGlobs<G>>,
     /// Retained effective file versions in canonical path order.
     pub(super) files: Vec<HeldFile>,
-    /// Derived scope key for `CachePort`.
+    /// Derived scope key for `CacheOutboundPort`.
     pub(super) scope_key: KeptKey,
 }
 
@@ -584,7 +584,7 @@ pub(super) struct BatchCounters {
     pub(super) cache_reasons: BTreeMap<SessionFailureReason, Count>,
 }
 
-/// One pending slot awaiting `LoadPort::load` paired with its session cache key.
+/// One pending slot awaiting `LoadOutboundPort::load` paired with its session cache key.
 #[derive(Clone, Copy)]
 pub(super) struct PendingAdmission {
     /// Zero-based index inside the pending slot slice.

@@ -6,13 +6,13 @@ use super::types::{QueryUseCaseOutcome, QueryUseCasePoint};
 use crate::application::pipeline::service::{PipelineEnv, PipelineParts, PipelineService};
 use crate::application::pipeline::types::{CorpusQueryRequest, QueryReport};
 use crate::domain::route::types::RequestHosts;
-use crate::outbound::cache::interface::CachePort;
-use crate::outbound::corpus::interface::CorpusPort;
-use crate::outbound::load::interface::LoadPort;
-use crate::outbound::path_globs::interface::PathGlobsPort;
-use crate::outbound::refusal::interface::RefusalPort;
-use crate::outbound::scheduler::interface::SchedulerPort;
-use crate::outbound::session_report::interface::SessionReportPort;
+use crate::outbound::cache::interface::CacheOutboundPort;
+use crate::outbound::corpus::interface::CorpusOutboundPort;
+use crate::outbound::load::interface::LoadOutboundPort;
+use crate::outbound::path_globs::interface::PathGlobsOutboundPort;
+use crate::outbound::refusal::interface::RefusalOutboundPort;
+use crate::outbound::scheduler::interface::SchedulerOutboundPort;
+use crate::outbound::session_report::interface::SessionReportOutboundPort;
 use core::fmt;
 use instrumentation::{Instruments, OutcomeName, PointName};
 use ryo_engine::{CrossFile, ProjectPopulation, Scan};
@@ -39,19 +39,19 @@ pub trait QueryEnv: Send + Sync {
     /// Linked languages port.
     type Language: LanguagePort<Instruments = Self::Instruments>;
     /// Compatible-group rule loader port.
-    type Load: LoadPort;
+    type Load: LoadOutboundPort;
     /// Repository file corpus port.
-    type Corpus: CorpusPort;
+    type Corpus: CorpusOutboundPort;
     /// Path glob matcher port.
-    type PathGlobs: PathGlobsPort;
+    type PathGlobs: PathGlobsOutboundPort;
     /// Cross-run findings cache port.
-    type Cache: CachePort;
+    type Cache: CacheOutboundPort;
     /// Per-round session tally sink port.
-    type SessionReport: SessionReportPort;
+    type SessionReport: SessionReportOutboundPort;
     /// Refused-query span attribution port.
-    type Refusal: RefusalPort;
+    type Refusal: RefusalOutboundPort;
     /// Worker scheduler port.
-    type Scheduler: SchedulerPort;
+    type Scheduler: SchedulerOutboundPort;
     /// Measuring kit.
     type Instruments: Instruments + Clone;
 }

@@ -1,6 +1,6 @@
 //! Composition root for `query run`: wires `RowsUseCaseImpl`, `ScanService`, `CrossFileService`,
 //! `ValidateUseCaseImpl` (for `CliRefusal`), `CliHeadings`, `CliOpeners`, one shared `Stores`,
-//! and one shared `SchedulerPort` with zero SDK dependency.
+//! and one shared `SchedulerOutboundPort` with zero SDK dependency.
 
 use core::marker::PhantomData;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
@@ -29,9 +29,10 @@ use ryo_programs::load::service::LoadEnv;
 use ryo_programs::{BindService, LoadService};
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::{
-    CachePort, CorpusPort, LoadPort, MemoryBudget, MemoryBytes, MemoryPort, Message, PathGlobsPort,
-    Port, ReadFailure, RefusalPort, RequestHosts, ResidentBudget, RowsEnv, RowsError, RowsPorts,
-    SchedulerCrossFileSpread, SchedulerPort, SessionReportPort, SkippedDirectories, WorkerCount,
+    CacheOutboundPort, CorpusOutboundPort, LoadOutboundPort, MemoryBudget, MemoryBytes,
+    MemoryOutboundPort, Message, PathGlobsOutboundPort, Port, ReadFailure, RefusalOutboundPort,
+    RequestHosts, ResidentBudget, RowsEnv, RowsError, RowsPorts, SchedulerCrossFileSpread,
+    SchedulerOutboundPort, SessionReportOutboundPort, SkippedDirectories, WorkerCount,
     WorkersAsked,
 };
 use ryo_relations::terms::service::VocabularyReader;
@@ -103,7 +104,10 @@ pub(crate) struct Pool<S> {
 
 /// Builds the run's single Rayon worker pool from `machine`.
 #[must_use = "pass Pool into composition::build"]
-pub(crate) fn build_pool<I>(machine: WorkerCount, kit: I) -> Pool<impl SchedulerPort + 'static>
+pub(crate) fn build_pool<I>(
+    machine: WorkerCount,
+    kit: I,
+) -> Pool<impl SchedulerOutboundPort + 'static>
 where
     I: Instruments,
 {
@@ -128,7 +132,7 @@ struct ProbedMemory<M> {
 fn build_memory<I>(
     memory: MemoryBudget,
     kit: I,
-) -> Result<ProbedMemory<impl MemoryPort + 'static>, RowsError>
+) -> Result<ProbedMemory<impl MemoryOutboundPort + 'static>, RowsError>
 where
     I: Instruments,
 {
@@ -316,8 +320,8 @@ impl<I, B, S, Co> CrossFileEnv for CliCrossFileEnv<I, B, S, Co>
 where
     I: Instruments,
     B: RuleBudget,
-    S: SchedulerPort,
-    Co: CorpusPort,
+    S: SchedulerOutboundPort,
+    Co: CorpusOutboundPort,
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
         ryo_engine::ProjectPopulationService<
@@ -377,14 +381,14 @@ impl<I, B, S, Co, Ld, Pg, C, R, Rf, Mem> RowsEnv for CliRowsEnv<I, B, S, Co, Ld,
 where
     I: Instruments,
     B: RuleBudget,
-    S: SchedulerPort,
-    Co: CorpusPort,
-    Ld: LoadPort,
-    Pg: PathGlobsPort,
-    C: CachePort,
-    R: SessionReportPort,
-    Rf: RefusalPort,
-    Mem: MemoryPort,
+    S: SchedulerOutboundPort,
+    Co: CorpusOutboundPort,
+    Ld: LoadOutboundPort,
+    Pg: PathGlobsOutboundPort,
+    C: CacheOutboundPort,
+    R: SessionReportOutboundPort,
+    Rf: RefusalOutboundPort,
+    Mem: MemoryOutboundPort,
 {
     type CrossFile = CrossFileService<CliCrossFileEnv<I, B, S, Co>>;
     type Scan = ScanService<CliScanEnv<I>>;
@@ -642,20 +646,20 @@ pub(crate) fn build_ports<I, S>(
             I,
             impl RuleBudget + 'static,
             S,
-            impl CorpusPort + 'static,
-            impl LoadPort + 'static,
-            impl PathGlobsPort + 'static,
-            impl CachePort + 'static,
-            impl SessionReportPort + 'static,
+            impl CorpusOutboundPort + 'static,
+            impl LoadOutboundPort + 'static,
+            impl PathGlobsOutboundPort + 'static,
+            impl CacheOutboundPort + 'static,
+            impl SessionReportOutboundPort + 'static,
             CliRefusal<impl ValidateUseCase + 'static>,
-            impl MemoryPort + 'static,
+            impl MemoryOutboundPort + 'static,
         >,
     >,
     RowsError,
 >
 where
     I: Instruments,
-    S: SchedulerPort + 'static,
+    S: SchedulerOutboundPort + 'static,
 {
     let kit = registered.kit.clone();
     let named = collect_named_declarations(&registered.languages.0)
@@ -775,7 +779,7 @@ pub(crate) fn build<I, S>(
 ) -> Result<impl RowsUseCase, RowsError>
 where
     I: Instruments,
-    S: SchedulerPort + 'static,
+    S: SchedulerOutboundPort + 'static,
 {
     let ports = build_ports(settings, registered, pool)?;
     Ok(

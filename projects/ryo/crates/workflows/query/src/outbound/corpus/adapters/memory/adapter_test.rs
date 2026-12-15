@@ -1,4 +1,4 @@
-//! Contract, shared-buffer, inventory completeness, and cache-bound tests for [`CorpusMemoryAdapter`].
+//! Contract, shared-buffer, inventory completeness, and cache-bound tests for `CorpusMemoryAdapter`.
 
 use super::adapter::{CorpusMemoryAdapter, validate_memory_read};
 use super::constants::UNKNOWN_OBSERVATIONS;
@@ -8,7 +8,7 @@ use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::factory::memory as memory_factory;
 use crate::outbound::corpus::fixtures::contract::check;
 use crate::outbound::corpus::fixtures::fake::NoopInstruments;
-use crate::outbound::corpus::interface::CorpusPort as _;
+use crate::outbound::corpus::interface::CorpusOutboundPort as _;
 use crate::outbound::corpus::types::{
     CorpusEntry, CorpusFile, CorpusInventory, CorpusListing, FileExecutable, FileOrigin, FileSize,
     ObservationLimit, ObservationStatus, OwnedFileBytes, Stamp, StampedEntry,
@@ -37,7 +37,7 @@ fn contract_files() -> Vec<CorpusFile> {
 
 #[test]
 fn passes_contract() {
-    let adapter = CorpusMemoryAdapter::new(
+    let adapter = super::factory::new(
         contract_files(),
         GivenProjectInventory::default(),
         NoopInstruments,
@@ -54,7 +54,7 @@ fn passes_contract() {
 
 #[test]
 fn given_file_bytes_are_shared_without_copy_and_stamp_is_given() {
-    let adapter = CorpusMemoryAdapter::new(
+    let adapter = super::factory::new(
         contract_files(),
         GivenProjectInventory::default(),
         NoopInstruments,
@@ -78,7 +78,7 @@ fn given_file_bytes_are_shared_without_copy_and_stamp_is_given() {
 
 #[test]
 fn completeness_and_unknown_observations_tracking() {
-    let partial = CorpusMemoryAdapter::new(
+    let partial = super::factory::new(
         contract_files(),
         GivenProjectInventory {
             entries: vec![EntryObservation {
@@ -121,7 +121,7 @@ fn completeness_and_unknown_observations_tracking() {
         ]
     );
 
-    let complete = CorpusMemoryAdapter::new(
+    let complete = super::factory::new(
         contract_files(),
         GivenProjectInventory {
             entries: Vec::new(),
@@ -137,7 +137,7 @@ fn completeness_and_unknown_observations_tracking() {
     let mut dup_files = contract_files();
     dup_files.push(contract_files().remove(0_usize));
     let dup_adapter =
-        CorpusMemoryAdapter::new(dup_files, GivenProjectInventory::default(), NoopInstruments);
+        super::factory::new(dup_files, GivenProjectInventory::default(), NoopInstruments);
     let CorpusInventory::Walked(entries) = dup_adapter
         .inventory(CorpusListing::Walked)
         .expect("walked succeeds")
@@ -154,7 +154,7 @@ fn completeness_and_unknown_observations_tracking() {
 #[test]
 fn duplicate_paths_resolve_consistently_last_wins() {
     // Duplicate paths resolve consistently (last-wins) between inventory, stat, and stamped read.
-    let dup_pair = CorpusMemoryAdapter::new(
+    let dup_pair = super::factory::new(
         vec![
             CorpusFile {
                 executable: FileExecutable::PosixNotExecutable,
@@ -234,14 +234,17 @@ fn memory_enforces_max_read_file_bytes_and_stamp_stability_and_non_silent_cap() 
         })
     );
 
-    let adapter = CorpusMemoryAdapter::with_observation_limit(
+    let adapter = CorpusMemoryAdapter::new(
         contract_files(),
         GivenProjectInventory {
             entries: Vec::new(),
             completeness: ProjectInventoryCompleteness::Partial,
         },
+        UnknownObservations {
+            limit: ObservationLimit(2_usize),
+            ..UnknownObservations::default()
+        },
         NoopInstruments,
-        ObservationLimit(2_usize),
     );
     let stale = StampedEntry {
         path: FilePath::from(String::from("a/one.rs")),
@@ -288,6 +291,7 @@ fn memory_enforces_max_read_file_bytes_and_stamp_stability_and_non_silent_cap() 
             entries: Vec::new(),
             completeness: ProjectInventoryCompleteness::Partial,
         },
+        UnknownObservations::default(),
         NoopInstruments,
     );
     let count = 66_000_usize;

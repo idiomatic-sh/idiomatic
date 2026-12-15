@@ -1,6 +1,6 @@
-//! In-memory fake implementation of `SessionReportPort` for unit tests.
+//! In-memory fake implementation of `SessionReportOutboundPort` for unit tests.
 
-use super::super::interface::SessionReportPort;
+use super::super::interface::SessionReportOutboundPort;
 use super::super::types::RoundTally;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use std::sync::{Mutex, PoisonError};
@@ -19,7 +19,7 @@ impl Instruments for NoopInstruments {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Genuine in-memory fake of [`SessionReportPort`] capturing every submitted [`RoundTally`].
+/// Genuine in-memory fake of [`SessionReportOutboundPort`] capturing every submitted [`RoundTally`].
 #[derive(Debug, Default)]
 pub(crate) struct SessionReportFake {
     /// Recorded tallies in submission order.
@@ -36,7 +36,7 @@ impl SessionReportFake {
     }
 }
 
-impl SessionReportPort for SessionReportFake {
+impl SessionReportOutboundPort for SessionReportFake {
     fn round(&self, tally: &RoundTally) {
         self.rounds
             .lock()

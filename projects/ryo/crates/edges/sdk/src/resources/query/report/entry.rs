@@ -8,12 +8,12 @@ use super::composition::{
 use super::connections::connect;
 use super::types::{CheckSessionLineReport, NodeCountersEventReport, OffReport, ReportPoint};
 use instrumentation::Instruments;
-use ryo_query::outbound::session_report::interface::SessionReportPort;
+use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
 use std::io::{self, Write};
 
 /// Returns a report sink that discards every round tally.
 #[must_use = "pass the session report sink into Linter::instrumented"]
-pub fn off() -> OffReport<InstrumentsOff, impl SessionReportPort> {
+pub fn off() -> OffReport<InstrumentsOff, impl SessionReportOutboundPort> {
     build_off()
 }
 
@@ -34,13 +34,16 @@ where
 
 /// Returns a report sink emitting `ryo::node_counters` tracing events using silent instrumentation.
 #[must_use = "pass the session report sink into Linter::instrumented"]
-pub fn node_counters_event() -> NodeCountersEventReport<InstrumentsOff, impl SessionReportPort> {
+pub fn node_counters_event()
+-> NodeCountersEventReport<InstrumentsOff, impl SessionReportOutboundPort> {
     build_node_counters_event_silent()
 }
 
 /// Returns a report sink emitting `ryo::node_counters` tracing events instrumented with `kit`.
 #[must_use = "pass the session report sink into Linter::instrumented"]
-pub fn node_counters_event_with<I>(kit: I) -> NodeCountersEventReport<I, impl SessionReportPort>
+pub fn node_counters_event_with<I>(
+    kit: I,
+) -> NodeCountersEventReport<I, impl SessionReportOutboundPort>
 where
     I: Instruments,
 {

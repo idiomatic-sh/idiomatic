@@ -6,7 +6,7 @@ use super::types::WorkerPool;
 use crate::domain::capacity::types::{SharedScheduler, Workers};
 use instrumentation::Instruments;
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread, WorkersAsked};
-use ryo_query::{SchedulerError, SchedulerPort, WorkerCount};
+use ryo_query::{SchedulerError, SchedulerOutboundPort, WorkerCount};
 use std::sync::Arc;
 
 /// Clamps `asked` to the host's logical CPU count so oversized requests never spawn excessive OS
@@ -31,7 +31,7 @@ impl From<Workers> for WorkerPool {
     }
 }
 
-impl<S: SchedulerPort> WorkerPool<S> {
+impl<S: SchedulerOutboundPort> WorkerPool<S> {
     /// Eagerly validates that the underlying thread pool can spawn and run a task on its owner
     /// thread.
     ///
@@ -44,13 +44,13 @@ impl<S: SchedulerPort> WorkerPool<S> {
 }
 
 impl WorkerPool {
-    /// Wraps a caller-supplied [`SchedulerPort`] and worker count without building a new pool.
+    /// Wraps a caller-supplied [`SchedulerOutboundPort`] and worker count without building a new pool.
     /// Clone the returned [`WorkerPool`] to share one scheduler across multiple `Linter` or
     /// `Runner` instances.
     #[must_use = "pass the WorkerPool into Linter or Runner"]
     pub fn over<S>(scheduler: S, workers: WorkerCount) -> WorkerPool<S>
     where
-        S: SchedulerPort + 'static,
+        S: SchedulerOutboundPort + 'static,
     {
         WorkerPool {
             scheduler: Arc::new(scheduler),
@@ -149,7 +149,7 @@ impl<S, K: Instruments> PoolScheduler<S, K> {
     }
 }
 
-impl<S: SchedulerPort, K: Instruments> SchedulerPort for PoolScheduler<S, K> {
+impl<S: SchedulerOutboundPort, K: Instruments> SchedulerOutboundPort for PoolScheduler<S, K> {
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
     where
         J: Send,

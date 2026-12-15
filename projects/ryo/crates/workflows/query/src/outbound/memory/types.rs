@@ -86,7 +86,7 @@ impl fmt::Display for BudgetBasisPoints {
     }
 }
 
-/// Memory budget policy injected into a [`super::interface::MemoryPort`] adapter at construction.
+/// Memory budget policy injected into a [`super::interface::MemoryOutboundPort`] adapter at construction.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MemoryBudget {

@@ -1,12 +1,12 @@
-//! Shared behavioral contract that every `SessionReportPort` adapter and fake must pass.
+//! Shared behavioral contract that every `SessionReportOutboundPort` adapter and fake must pass.
 
-use super::super::interface::SessionReportPort;
+use super::super::interface::SessionReportOutboundPort;
 use super::super::types::{RoundTally, SessionFailureReason};
 use ryo_table::Count;
 use std::collections::BTreeMap;
 
-/// Runs the shared `SessionReportPort` contract against any implementation.
-pub(crate) fn check(adapter: &impl SessionReportPort) {
+/// Runs the shared `SessionReportOutboundPort` contract against any implementation.
+pub(crate) fn check(adapter: &impl SessionReportOutboundPort) {
     let mut reasons = BTreeMap::new();
     let prev = reasons.insert(
         SessionFailureReason::from(String::from("missing file\ninjected")),

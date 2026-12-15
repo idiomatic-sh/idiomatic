@@ -1,37 +1,35 @@
 //! Builds the `corpus` port adapters by constructor injection.
 
-use super::adapters::ignore::adapter::CorpusIgnoreAdapter;
-use super::adapters::memory::adapter::CorpusMemoryAdapter;
-use super::interface::CorpusPort;
+use super::interface::CorpusOutboundPort;
 use super::types::{CorpusFile, SkippedDirectories};
 use instrumentation::Instruments;
 use ryo_language::{GivenProjectInventory, RootPath};
 
 /// Builds the disk-backed corpus adapter over `root`, optional `beside` overlay files, `skipped`
 /// directory exclusions, and the measuring `kit`.
-#[must_use = "use the returned disk corpus adapter as a CorpusPort"]
+#[must_use = "use the returned disk corpus adapter as a CorpusOutboundPort"]
 pub fn ignore<I>(
     root: RootPath,
     beside: Vec<CorpusFile>,
     skipped: SkippedDirectories,
     kit: I,
-) -> impl CorpusPort
+) -> impl CorpusOutboundPort
 where
     I: Instruments,
 {
-    CorpusIgnoreAdapter::new(root, beside, skipped, kit)
+    super::adapters::ignore::factory::new(root, beside, skipped, kit)
 }
 
 /// Builds the in-memory corpus adapter over caller-supplied `files`, `inventory`, and the
 /// measuring `kit`. Construction makes no filesystem call.
-#[must_use = "use the returned memory corpus adapter as a CorpusPort"]
+#[must_use = "use the returned memory corpus adapter as a CorpusOutboundPort"]
 pub fn memory<I>(
     files: Vec<CorpusFile>,
     inventory: GivenProjectInventory,
     kit: I,
-) -> impl CorpusPort
+) -> impl CorpusOutboundPort
 where
     I: Instruments,
 {
-    CorpusMemoryAdapter::new(files, inventory, kit)
+    super::adapters::memory::factory::new(files, inventory, kit)
 }

@@ -1,6 +1,5 @@
-//! Contract and instrumentation proofs for [`SessionReportNodeCountersEventAdapter`].
+//! Contract and instrumentation proofs for `SessionReportNodeCountersEventAdapter`.
 
-use super::adapter::SessionReportNodeCountersEventAdapter;
 use crate::outbound::session_report::factory::node_counters_event as node_counters_event_factory;
 use crate::outbound::session_report::fixtures::contract::check;
 use crate::outbound::session_report::fixtures::fake::NoopInstruments;
@@ -9,7 +8,7 @@ use instrumentation::recording::Recorder;
 #[test]
 fn passes_contract() {
     let recorder = Recorder::default();
-    let adapter = SessionReportNodeCountersEventAdapter::new(recorder.clone());
+    let adapter = super::factory::new(recorder.clone());
     let events = crate::outbound::session_report::fixtures::events::Events::default();
     events.observe(|| check(&adapter));
     assert_eq!(

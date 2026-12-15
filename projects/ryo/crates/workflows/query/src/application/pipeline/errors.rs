@@ -117,7 +117,7 @@ pub enum PipelineError {
         /// Provider fault code.
         code: ProviderFault,
     },
-    /// A refused rule query attributed with a source span through `RefusalPort`.
+    /// A refused rule query attributed with a source span through `RefusalOutboundPort`.
     #[error("rule `{id}`: {}", error.message)]
     Rule {
         /// Rule identifier.
@@ -139,7 +139,7 @@ pub enum PipelineError {
         /// Maximum permitted byte size.
         budget: FileSize,
     },
-    /// A rule could not run and `RefusalPort` supplied no span.
+    /// A rule could not run and `RefusalOutboundPort` supplied no span.
     #[error("rule `{id}`: {reason}")]
     Unrunnable {
         /// Rule identifier.

@@ -64,9 +64,9 @@ use ryo_query::outbound::session_report::factory::{
     CheckSessionLineConnection, check_session_line,
 };
 use ryo_query::{
-    ClosedInventory, Corpus, CorpusPort as _, MemoryError, MemoryPort, NamedQuery,
-    PathGlobsPort as _, QueryApplicability, QueryError, QueryReport, QueryRequest, RequestHosts,
-    RowLimit, RowsError, RunRequest, SchedulerPort as _, SourceLanguage,
+    ClosedInventory, Corpus, CorpusOutboundPort as _, MemoryError, MemoryOutboundPort, NamedQuery,
+    PathGlobsOutboundPort as _, QueryApplicability, QueryError, QueryReport, QueryRequest,
+    RequestHosts, RowLimit, RowsError, RunRequest, SchedulerOutboundPort as _, SourceLanguage,
 };
 use ryo_query::{Glob, GlobSchema};
 use ryo_relations::{
@@ -731,11 +731,11 @@ impl Load for PointsProgramsLoad {
     }
 }
 
-/// Scripted `MemoryPort` driving budget exhaustion cleanly.
+/// Scripted `MemoryOutboundPort` driving budget exhaustion cleanly.
 #[derive(Clone, Copy)]
 struct ExceededMemory;
 
-impl MemoryPort for ExceededMemory {
+impl MemoryOutboundPort for ExceededMemory {
     fn budget(&self) -> Result<MemoryBytes, MemoryError> {
         Ok(MemoryBytes::from(100_u64))
     }
@@ -752,13 +752,13 @@ struct RealQueryEnv<Ca, Co, L, P, R, Sc, Sr> {
 
 impl<Ca, Co, L, P, R, Sc, Sr> QueryEnv for RealQueryEnv<Ca, Co, L, P, R, Sc, Sr>
 where
-    Ca: ryo_query::CachePort,
-    Co: ryo_query::CorpusPort,
-    L: ryo_query::LoadPort,
-    P: ryo_query::PathGlobsPort,
-    R: ryo_query::RefusalPort,
-    Sc: ryo_query::SchedulerPort,
-    Sr: ryo_query::SessionReportPort,
+    Ca: ryo_query::CacheOutboundPort,
+    Co: ryo_query::CorpusOutboundPort,
+    L: ryo_query::LoadOutboundPort,
+    P: ryo_query::PathGlobsOutboundPort,
+    R: ryo_query::RefusalOutboundPort,
+    Sc: ryo_query::SchedulerOutboundPort,
+    Sr: ryo_query::SessionReportOutboundPort,
 {
     type CrossFile = PointsCrossFile;
     type Scan = PointsScan;
@@ -785,15 +785,15 @@ struct RealRowsEnv<Ca, Co, L, P, R, Sc, Sr, M, H> {
 
 impl<Ca, Co, L, P, R, Sc, Sr, M, H> RowsEnv for RealRowsEnv<Ca, Co, L, P, R, Sc, Sr, M, H>
 where
-    Ca: ryo_query::CachePort,
-    Co: ryo_query::CorpusPort,
-    L: ryo_query::LoadPort,
-    P: ryo_query::PathGlobsPort,
-    R: ryo_query::RefusalPort,
-    Sc: ryo_query::SchedulerPort,
-    Sr: ryo_query::SessionReportPort,
-    M: MemoryPort,
-    H: ryo_query::QueryHeadingsPort,
+    Ca: ryo_query::CacheOutboundPort,
+    Co: ryo_query::CorpusOutboundPort,
+    L: ryo_query::LoadOutboundPort,
+    P: ryo_query::PathGlobsOutboundPort,
+    R: ryo_query::RefusalOutboundPort,
+    Sc: ryo_query::SchedulerOutboundPort,
+    Sr: ryo_query::SessionReportOutboundPort,
+    M: MemoryOutboundPort,
+    H: ryo_query::QueryHeadingsOutboundPort,
 {
     type CrossFile = PointsCrossFile;
     type Scan = PointsScan;
@@ -909,7 +909,7 @@ impl ryo_engine::CrossFileSource for EmptyProject {
 /// `CrossFileEnv` wiring `SchedulerCrossFileSpread` directly.
 struct SpreadEnv<S>(core::marker::PhantomData<S>);
 
-impl<S: ryo_query::SchedulerPort + 'static> CrossFileEnv for SpreadEnv<S> {
+impl<S: ryo_query::SchedulerOutboundPort + 'static> CrossFileEnv for SpreadEnv<S> {
     type Populations = ryo_engine::ProjectPopulationFactory<
         ryo_engine::ProjectPopulationService<
             Self::Language,
@@ -1380,7 +1380,7 @@ fn every_declared_measuring_point_is_entered_and_strictly_balanced() {
                 .first(),
             Some(Err(QueryError::Unrunnable { .. }))
         ),
-        "broken rule refuses via RefusalPort"
+        "broken rule refuses via RefusalOutboundPort"
     );
 
     exercise_rows_points(repo_dir.path(), cache_dir.path(), local_q, &kit);

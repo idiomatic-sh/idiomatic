@@ -1,7 +1,8 @@
 //! Disk-backed `corpus` adapter implemented over the `ignore` walker.
 
-pub(crate) mod adapter;
+mod adapter;
 pub(super) mod constants;
+pub(crate) mod factory;
 pub(crate) mod types;
 
 #[cfg(test)]

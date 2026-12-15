@@ -1,13 +1,12 @@
-//! Contract, bounded-buffer, and formatter proofs for [`SessionReportCheckSessionLineAdapter`].
+//! Contract, bounded-buffer, and formatter proofs for `SessionReportCheckSessionLineAdapter`.
 
-use super::adapter::SessionReportCheckSessionLineAdapter;
 use super::connection::CheckSessionLineConnection;
 use super::constants::TALLY_BUFFER;
 use super::types::TallyBuffer;
 use crate::outbound::session_report::factory::check_session_line as check_session_line_factory;
 use crate::outbound::session_report::fixtures::contract::check;
 use crate::outbound::session_report::fixtures::fake::NoopInstruments;
-use crate::outbound::session_report::interface::SessionReportPort as _;
+use crate::outbound::session_report::interface::SessionReportOutboundPort as _;
 use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
 use instrumentation::recording::Recorder;
 use ryo_table::Count;
@@ -16,7 +15,7 @@ use std::collections::BTreeMap;
 #[test]
 fn passes_contract() {
     let conn = CheckSessionLineConnection::new();
-    let adapter = SessionReportCheckSessionLineAdapter::new(conn, NoopInstruments);
+    let adapter = super::factory::new(conn, NoopInstruments);
     check(&adapter);
 
     let factory_conn = CheckSessionLineConnection::new();
@@ -34,7 +33,8 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
 
     let recorder = Recorder::default();
     let connection = CheckSessionLineConnection::new();
-    let adapter = SessionReportCheckSessionLineAdapter::new(connection.clone(), recorder.clone());
+    let reader = connection.clone();
+    let adapter = super::factory::new(connection.clone(), recorder.clone());
 
     let total_rounds = TALLY_BUFFER + 10_usize;
     for round_index in 0_usize..total_rounds {
@@ -109,14 +109,14 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
         "all cumulative totals and last-round fields"
     );
 
-    let mut via_adapter = Vec::new();
-    adapter
-        .write(&mut via_adapter)
-        .expect("write via adapter succeeds");
+    let mut via_reader = Vec::new();
+    reader
+        .write(&mut via_reader)
+        .expect("write via cloned connection succeeds");
     assert_eq!(
-        String::from_utf8(via_adapter).expect("utf8"),
+        String::from_utf8(via_reader).expect("utf8"),
         text,
-        "connection and adapter must format identical output"
+        "shared connections must format identical output"
     );
 
     let snapshot = recorder.snapshot().expect("balanced spans");

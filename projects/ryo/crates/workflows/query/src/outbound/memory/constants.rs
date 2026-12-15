@@ -1,9 +1,9 @@
 //! Stable measuring-point, outcome, and scaling constants for the `memory` port.
 
-/// Measuring point covering `MemoryPort::budget`.
+/// Measuring point covering `MemoryOutboundPort::budget`.
 pub(crate) const POINT_MEMORY_BUDGET: &[u8] = b"memory.budget";
 
-/// Measuring point covering `MemoryPort::resident_bytes`.
+/// Measuring point covering `MemoryOutboundPort::resident_bytes`.
 pub(crate) const POINT_MEMORY_RESIDENT_BYTES: &[u8] = b"memory.resident_bytes";
 
 /// Outcome name when memory resolution succeeded.

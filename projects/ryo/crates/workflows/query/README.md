@@ -7,7 +7,7 @@ This workflow selects repository files, runs RyoQL queries over them and turns e
 ```rust
 use ryo_language::FilePath;
 use ryo_query::outbound::path_globs::factory::globset;
-use ryo_query::{Glob, GlobPathOrdinal, GlobSchema, PathGlobsPort, SortedPaths};
+use ryo_query::{Glob, GlobPathOrdinal, GlobSchema, PathGlobsOutboundPort, SortedPaths};
 
 let paths = SortedPaths::from(vec![
     FilePath::from("README.md".to_owned()),

@@ -1,7 +1,6 @@
 //! Behavioral, atomic persistence, locking, permissions, error, and instrumentation proofs for
-//! [`CacheFileAdapter`].
+//! `CacheFileAdapter`.
 
-use super::adapter::CacheFileAdapter;
 use super::constants::FINDINGS_FILE;
 use super::writer::running_build;
 use crate::outbound::cache::constants::MAX_KEPT_SCOPES;
@@ -9,7 +8,7 @@ use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::factory::file as file_factory;
 use crate::outbound::cache::fixtures::contract::{check, check_retaining};
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
-use crate::outbound::cache::interface::CachePort as _;
+use crate::outbound::cache::interface::CacheOutboundPort as _;
 use crate::outbound::cache::types::{
     BuildIdentity, CacheBuild, CacheDirectory, CacheFailure, CacheLocation, CachePoint, Kept,
     KeptEntry, KeptKey, KeptRecord, KeptScope, ScopeLookup,
@@ -56,7 +55,7 @@ fn passes_contract_and_retaining_suite() {
         directory: CacheDirectory(dir.path().to_path_buf()),
         build: CacheBuild::Explicit(BuildIdentity::from("contract-build")),
     };
-    let adapter = CacheFileAdapter::new(location, NoopInstruments);
+    let adapter = super::factory::new(location, NoopInstruments);
     check(&adapter);
 
     let dir_two = tempdir().expect("second tempdir created");
@@ -103,14 +102,14 @@ fn running_build_is_deterministic_and_persists_across_instances() {
 #[test]
 fn corrupt_and_other_build_files_read_empty_with_corrupt_outcome_and_unchanged_is_noop() {
     let dir = tempdir().expect("tempdir created");
-    let build_a = CacheFileAdapter::new(
+    let build_a = super::factory::new(
         CacheLocation {
             directory: CacheDirectory(dir.path().to_path_buf()),
             build: CacheBuild::Explicit(BuildIdentity::from("build-a")),
         },
         NoopInstruments,
     );
-    let build_b = CacheFileAdapter::new(
+    let build_b = super::factory::new(
         CacheLocation {
             directory: CacheDirectory(dir.path().to_path_buf()),
             build: CacheBuild::Explicit(BuildIdentity::from("build-b")),
@@ -129,7 +128,7 @@ fn corrupt_and_other_build_files_read_empty_with_corrupt_outcome_and_unchanged_i
 
     // Unchanged keep emits Unchanged and leaves exact bytes intact.
     let recorder = Recorder::default();
-    let metered = CacheFileAdapter::new(
+    let metered = super::factory::new(
         CacheLocation {
             directory: CacheDirectory(dir.path().to_path_buf()),
             build: CacheBuild::Explicit(BuildIdentity::from("build-a")),
@@ -158,7 +157,7 @@ fn corrupt_and_other_build_files_read_empty_with_corrupt_outcome_and_unchanged_i
     let findings_path = dir.path().join(FINDINGS_FILE);
     write(&findings_path, b"corrupt-bytes").expect("corrupt bytes written");
     let corrupt_recorder = Recorder::default();
-    let corrupt_reader = CacheFileAdapter::new(
+    let corrupt_reader = super::factory::new(
         CacheLocation {
             directory: CacheDirectory(dir.path().to_path_buf()),
             build: CacheBuild::Explicit(BuildIdentity::from("build-a")),
@@ -193,7 +192,7 @@ fn keep_refuses_corrupt_store_and_replaces_other_build() {
     let kept = Kept {
         scopes: vec![entry(3_u8)],
     };
-    let adapter = CacheFileAdapter::new(
+    let adapter = super::factory::new(
         CacheLocation {
             directory: CacheDirectory(dir.path().to_path_buf()),
             build: CacheBuild::Explicit(BuildIdentity::from("build-a")),
@@ -220,14 +219,14 @@ fn keep_refuses_corrupt_store_and_replaces_other_build() {
 
     // Valid cache belonging to a different build is still cleanly replaced on keep().
     let other_build_dir = tempdir().expect("other build tempdir");
-    let writer_a = CacheFileAdapter::new(
+    let writer_a = super::factory::new(
         CacheLocation {
             directory: CacheDirectory(other_build_dir.path().to_path_buf()),
             build: CacheBuild::Explicit(BuildIdentity::from("build-a")),
         },
         NoopInstruments,
     );
-    let writer_b = CacheFileAdapter::new(
+    let writer_b = super::factory::new(
         CacheLocation {
             directory: CacheDirectory(other_build_dir.path().to_path_buf()),
             build: CacheBuild::Explicit(BuildIdentity::from("build-b")),
@@ -280,7 +279,7 @@ fn unreadable_findings_file_degrades_to_empty_with_unreadable_outcome() {
     std::fs::create_dir_all(&findings_path).expect("findings.bin created as directory");
 
     let recorder = Recorder::default();
-    let adapter = CacheFileAdapter::new(
+    let adapter = super::factory::new(
         CacheLocation {
             directory: CacheDirectory(dir.path().to_path_buf()),
             build: CacheBuild::Explicit(BuildIdentity::from("build-unreadable")),
@@ -325,7 +324,7 @@ fn reports_unreadable_unwritable_and_unidentified_errors() {
     write(&regular_file, b"plain").expect("regular file written");
 
     let bad_dir = CacheDirectory(regular_file.clone());
-    let adapter = CacheFileAdapter::new(
+    let adapter = super::factory::new(
         CacheLocation {
             directory: bad_dir.clone(),
             build: CacheBuild::Explicit(BuildIdentity::from("build-err")),
@@ -351,7 +350,7 @@ fn reports_unreadable_unwritable_and_unidentified_errors() {
     );
 
     let unid_dir = tempdir().expect("unid tempdir created");
-    let unid_adapter = CacheFileAdapter::new(
+    let unid_adapter = super::factory::new(
         CacheLocation {
             directory: CacheDirectory(unid_dir.path().to_path_buf()),
             build: CacheBuild::Unavailable(CacheFailure::from("missing exe")),
@@ -373,7 +372,7 @@ fn reports_unreadable_unwritable_and_unidentified_errors() {
 #[test]
 fn caps_at_max_kept_scopes_and_serializes_concurrent_writers() {
     let dir = tempdir().expect("tempdir created");
-    let adapter = Arc::new(CacheFileAdapter::new(
+    let adapter = Arc::new(super::factory::new(
         CacheLocation {
             directory: CacheDirectory(dir.path().to_path_buf()),
             build: CacheBuild::Explicit(BuildIdentity::from("build-cap")),

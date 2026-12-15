@@ -4,7 +4,7 @@ use crate::outbound::corpus::memory::{expected_lines, load_corpus, matches_rows}
 use instrumentation::Instruments;
 use ryo_query::outbound::memory::errors::MemoryError;
 use ryo_query::outbound::memory::factory::sysinfo as sysinfo_memory;
-use ryo_query::outbound::memory::interface::MemoryPort as _;
+use ryo_query::outbound::memory::interface::MemoryOutboundPort as _;
 use ryo_query::outbound::memory::types::{BudgetBasisPoints, MemoryBudget, MemoryBytes};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::marker::PhantomData;
@@ -17,7 +17,7 @@ pub(crate) struct MemoryState<I> {
     kit: I,
 }
 
-/// Replay case for `MemoryPort::{budget, resident_bytes}`.
+/// Replay case for `MemoryOutboundPort::{budget, resident_bytes}`.
 pub(crate) struct MemoryReplay<I>(PhantomData<I>);
 
 impl<I> ReplayCase<I> for MemoryReplay<I>

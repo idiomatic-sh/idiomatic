@@ -3,7 +3,7 @@
 use crate::outbound::corpus::memory::InnerOff;
 use ryo_language::{FilePath, GivenProjectInventory, RootPath};
 use ryo_query::outbound::corpus::factory::{ignore, memory};
-use ryo_query::outbound::corpus::interface::CorpusPort as _;
+use ryo_query::outbound::corpus::interface::CorpusOutboundPort as _;
 use ryo_query::outbound::corpus::types::{
     CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
     OwnedCorpusEntry, OwnedFileBytes, SkippedDirectories,
@@ -40,7 +40,7 @@ fn sample_files() -> Vec<CorpusFile> {
 /// Reads every listed entry from `adapter` and returns total byte count.
 fn sum_inventory<C>(adapter: &C, inv: CorpusInventory) -> usize
 where
-    C: ryo_query::outbound::corpus::interface::CorpusPort,
+    C: ryo_query::outbound::corpus::interface::CorpusOutboundPort,
 {
     match inv {
         CorpusInventory::Walked(entries) => entries

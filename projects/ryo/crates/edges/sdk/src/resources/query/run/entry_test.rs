@@ -36,10 +36,10 @@ use ryo_query::outbound::memory::errors::MemoryError;
 use ryo_query::outbound::memory::types::MemoryFailure;
 use ryo_query::outbound::scheduler::types::{JobNumber, Spread};
 use ryo_query::{
-    ClosedInventory, Corpus, CorpusListing, MemoryBudget, MemoryBytes, MemoryPort, Port,
-    ProjectAuthorityInputs, QueryError, QueryHeadingsPort as _, QueryReport, QueryRequest, Refusal,
-    RefusalPort as _, RepositorySource, RowLimit, RowsError, RunRequest, SchedulerError,
-    SchedulerPort, SourceLanguage, WorkerCount,
+    ClosedInventory, Corpus, CorpusListing, MemoryBudget, MemoryBytes, MemoryOutboundPort, Port,
+    ProjectAuthorityInputs, QueryError, QueryHeadingsOutboundPort as _, QueryReport, QueryRequest,
+    Refusal, RefusalOutboundPort as _, RepositorySource, RowLimit, RowsError, RunRequest,
+    SchedulerError, SchedulerOutboundPort, SourceLanguage, WorkerCount,
 };
 use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
@@ -77,7 +77,7 @@ struct CountingScheduler {
     owner_calls: Arc<AtomicUsize>,
 }
 
-impl SchedulerPort for CountingScheduler {
+impl SchedulerOutboundPort for CountingScheduler {
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
     where
         J: Send,
@@ -209,7 +209,7 @@ impl ValidateUseCase for ScriptedValidator {
     }
 }
 
-/// Scripted `MemoryPort` counting `budget()` calls and returning configurable answers.
+/// Scripted `MemoryOutboundPort` counting `budget()` calls and returning configurable answers.
 struct ScriptedMemoryPort {
     /// Number of times `budget()` has been invoked.
     budget_calls: Arc<AtomicUsize>,
@@ -223,7 +223,7 @@ struct ScriptedMemoryPort {
     resident: u64,
 }
 
-impl MemoryPort for ScriptedMemoryPort {
+impl MemoryOutboundPort for ScriptedMemoryPort {
     fn budget(&self) -> Result<MemoryBytes, MemoryError> {
         let call = self.budget_calls.fetch_add(1_usize, Ordering::Relaxed);
         if self.fail_budget {

@@ -3,7 +3,7 @@
 use super::service::SchedulerCrossFileSpread;
 use crate::outbound::scheduler::factory::rayon as rayon_scheduler;
 use crate::outbound::scheduler::fixtures::fake::{FailingSchedulerFake, SchedulerFake};
-use crate::outbound::scheduler::interface::SchedulerPort;
+use crate::outbound::scheduler::interface::SchedulerOutboundPort;
 use crate::outbound::scheduler::types::{WorkerCount, WorkersAsked};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -158,7 +158,7 @@ struct SpreadTestEnv<S, B>(core::marker::PhantomData<(S, B)>);
 
 impl<S, B> CrossFileEnv for SpreadTestEnv<S, B>
 where
-    S: SchedulerPort + 'static,
+    S: SchedulerOutboundPort + 'static,
     B: RuleBudget + 'static,
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
@@ -202,7 +202,7 @@ fn build_service_with_budget<S, B>(
     recorder: Recorder,
 ) -> CrossFileService<SpreadTestEnv<S, B>>
 where
-    S: SchedulerPort + 'static,
+    S: SchedulerOutboundPort + 'static,
     B: RuleBudget + 'static,
 {
     let run = RunService::new(
@@ -244,7 +244,7 @@ fn build_service<S>(
     recorder: Recorder,
 ) -> CrossFileService<SpreadTestEnv<S, UnboundedBudget<Off>>>
 where
-    S: SchedulerPort + 'static,
+    S: SchedulerOutboundPort + 'static,
 {
     build_service_with_budget(scheduler, UnboundedBudget::new(Off), recorder)
 }
@@ -484,7 +484,7 @@ fn run_two_groups<S, B>(
     loaded: &Programs,
 ) -> Result<ryo_engine::CrossFileAnswers<MinimalStore>, CrossFileError>
 where
-    S: SchedulerPort + 'static,
+    S: SchedulerOutboundPort + 'static,
     B: RuleBudget + 'static,
 {
     let root = RootPath::from("/repo".to_owned());

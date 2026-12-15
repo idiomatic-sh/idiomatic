@@ -7,7 +7,7 @@ use instrumentation::Instruments;
 use ryo_language::RootPath;
 use ryo_query::outbound::cache::types::{CacheBuild, CachePersistence, Kept};
 use ryo_query::outbound::load::types::PackCachePolicy;
-use ryo_query::{CacheError, CachePort, SkippedDirectories, WorkerCount};
+use ryo_query::{CacheError, CacheOutboundPort, SkippedDirectories, WorkerCount};
 use std::path::PathBuf;
 
 /// On-disk findings store retaining its native directory path so walks beneath the same root skip
@@ -33,7 +33,7 @@ pub struct OffCache<I: Instruments, C> {
     pub(super) kit: PhantomData<I>,
 }
 
-impl<I: Instruments, C: CachePort> CachePort for OffCache<I, C> {
+impl<I: Instruments, C: CacheOutboundPort> CacheOutboundPort for OffCache<I, C> {
     fn persistence(&self) -> CachePersistence {
         CachePersistence::Discard
     }
@@ -47,7 +47,7 @@ impl<I: Instruments, C: CachePort> CachePort for OffCache<I, C> {
     }
 }
 
-impl<I: Instruments, C: CachePort> KeptRun for OffCache<I, C> {
+impl<I: Instruments, C: CacheOutboundPort> KeptRun for OffCache<I, C> {
     fn skipped(&self, root: &RootPath) -> SkippedDirectories {
         self.inner.skipped(root)
     }
@@ -70,7 +70,7 @@ pub struct MemoryCache<I: Instruments, C> {
     pub(super) kit: PhantomData<I>,
 }
 
-impl<I: Instruments, C: CachePort> CachePort for MemoryCache<I, C> {
+impl<I: Instruments, C: CacheOutboundPort> CacheOutboundPort for MemoryCache<I, C> {
     fn persistence(&self) -> CachePersistence {
         self.inner.persistence()
     }
@@ -84,7 +84,7 @@ impl<I: Instruments, C: CachePort> CachePort for MemoryCache<I, C> {
     }
 }
 
-impl<I: Instruments, C: CachePort> KeptRun for MemoryCache<I, C> {
+impl<I: Instruments, C: CacheOutboundPort> KeptRun for MemoryCache<I, C> {
     fn skipped(&self, root: &RootPath) -> SkippedDirectories {
         self.inner.skipped(root)
     }
@@ -107,7 +107,7 @@ pub struct FileCache<I: Instruments, C> {
     pub(super) kit: PhantomData<I>,
 }
 
-impl<I: Instruments, C: CachePort> CachePort for FileCache<I, C> {
+impl<I: Instruments, C: CacheOutboundPort> CacheOutboundPort for FileCache<I, C> {
     fn persistence(&self) -> CachePersistence {
         self.inner.persistence()
     }
@@ -121,7 +121,7 @@ impl<I: Instruments, C: CachePort> CachePort for FileCache<I, C> {
     }
 }
 
-impl<I: Instruments, C: CachePort> KeptRun for FileCache<I, C> {
+impl<I: Instruments, C: CacheOutboundPort> KeptRun for FileCache<I, C> {
     fn skipped(&self, root: &RootPath) -> SkippedDirectories {
         self.inner.skipped(root)
     }

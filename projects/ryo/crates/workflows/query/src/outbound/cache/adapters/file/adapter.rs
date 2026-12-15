@@ -7,7 +7,7 @@ use super::writer::{
     read_raw_file, resolve_build, validate_directory_readable,
 };
 use crate::outbound::cache::errors::CacheError;
-use crate::outbound::cache::interface::CachePort;
+use crate::outbound::cache::interface::CacheOutboundPort;
 use crate::outbound::cache::types::{
     BuildIdentity, CacheCount, CacheDirectory, CacheLocation, CacheOutcome, CachePersistence,
     CachePoint, Kept, RecordBytes,
@@ -16,9 +16,9 @@ use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
 
-/// File-backed [`CachePort`] adapter storing findings under `findings.bin`.
+/// File-backed [`CacheOutboundPort`] adapter storing findings under `findings.bin`.
 #[derive(Debug)]
-pub(crate) struct CacheFileAdapter<I> {
+pub(super) struct CacheFileAdapter<I> {
     /// Directory containing `findings.bin`.
     directory: CacheDirectory,
     /// Build identity resolved once at construction time.
@@ -29,8 +29,8 @@ pub(crate) struct CacheFileAdapter<I> {
 
 impl<I> CacheFileAdapter<I> {
     /// Builds a file-backed cache adapter, resolving its build identity once.
-    #[must_use = "use the constructed file cache adapter as a CachePort"]
-    pub(crate) fn new(location: CacheLocation, instruments: I) -> Self {
+    #[must_use = "use the constructed file cache adapter as a CacheOutboundPort"]
+    pub(super) fn new(location: CacheLocation, instruments: I) -> Self {
         let build = resolve_build(&location.build);
         Self {
             directory: location.directory,
@@ -126,7 +126,7 @@ impl<I: Instruments> CacheFileAdapter<I> {
     }
 }
 
-impl<I: Instruments> CachePort for CacheFileAdapter<I> {
+impl<I: Instruments> CacheOutboundPort for CacheFileAdapter<I> {
     fn persistence(&self) -> CachePersistence {
         CachePersistence::Active
     }

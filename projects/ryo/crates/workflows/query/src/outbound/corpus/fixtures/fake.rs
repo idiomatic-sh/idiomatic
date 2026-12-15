@@ -1,8 +1,8 @@
-//! In-memory fake implementation of `CorpusPort` for unit tests.
+//! In-memory fake implementation of `CorpusOutboundPort` for unit tests.
 
 use super::super::constants::{CANNOT_READ_FILE, FILE_NOT_IN_CORPUS, MAX_READ_FILE_BYTES};
 use super::super::errors::CorpusError;
-use super::super::interface::CorpusPort;
+use super::super::interface::CorpusOutboundPort;
 use super::super::types::{
     CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
     FileOrigin, FileSize, FileStat, FileVersion, OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes,
@@ -28,7 +28,7 @@ impl Instruments for NoopInstruments {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Genuine in-memory fake of [`CorpusPort`] backed by deterministic maps and observation tracking.
+/// Genuine in-memory fake of [`CorpusOutboundPort`] backed by deterministic maps and observation tracking.
 #[derive(Debug)]
 pub(crate) struct CorpusFake {
     /// Files keyed by repository-relative path in sorted order.
@@ -86,7 +86,7 @@ impl CorpusFake {
     }
 }
 
-impl CorpusPort for CorpusFake {
+impl CorpusOutboundPort for CorpusFake {
     fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
         let overlay: Vec<CorpusInput> = self
             .files

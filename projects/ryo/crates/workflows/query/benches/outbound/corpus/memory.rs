@@ -306,7 +306,7 @@ pub(crate) struct MemoryCorpusState<I> {
     kit: I,
 }
 
-/// Replay case for `corpus::factory::memory` covering all 8 `CorpusPort` methods.
+/// Replay case for `corpus::factory::memory` covering all 8 `CorpusOutboundPort` methods.
 pub(crate) struct MemoryCorpusReplay<I>(PhantomData<I>);
 
 impl<I> ReplayCase<I> for MemoryCorpusReplay<I>

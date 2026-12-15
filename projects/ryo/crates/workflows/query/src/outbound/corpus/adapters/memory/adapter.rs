@@ -1,16 +1,12 @@
-//! In-memory `CorpusPort` adapter over caller-supplied files and `GivenProjectInventory`.
+//! In-memory `CorpusOutboundPort` adapter over caller-supplied files and `GivenProjectInventory`.
 
 use super::constants::{CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR};
 use super::types::UnknownObservations;
-#[cfg(test)]
-use super::types::UnknownObservationsState;
 use crate::outbound::corpus::constants::{
     CANNOT_READ_FILE, FILE_NOT_IN_CORPUS, MAX_READ_FILE_BYTES,
 };
 use crate::outbound::corpus::errors::CorpusError;
-use crate::outbound::corpus::interface::CorpusPort;
-#[cfg(test)]
-use crate::outbound::corpus::types::ObservationLimit;
+use crate::outbound::corpus::interface::CorpusOutboundPort;
 use crate::outbound::corpus::types::{
     CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
     CorpusOutcome, CorpusPoint, EntryIndex, FileExecutable, FileOrigin, FileSize, FileStat,
@@ -23,13 +19,11 @@ use ryo_language::{
     FilePath, GivenProjectInventory, ObservedEntryState, ProjectInventoryCompleteness,
 };
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
-#[cfg(test)]
-use std::sync::Mutex;
 use std::sync::PoisonError;
 
 /// In-memory corpus adapter serving caller-supplied files without any filesystem I/O.
 #[derive(Debug)]
-pub(crate) struct CorpusMemoryAdapter<I> {
+pub(super) struct CorpusMemoryAdapter<I> {
     /// Supplied files in caller order (duplicates preserved for `inventory`).
     files: Vec<CorpusFile>,
     /// O(1) index mapping canonical file path to last-occurrence index in `files`
@@ -64,10 +58,11 @@ fn insert_ancestor_dirs(path: &FilePath, dirs: &mut FxHashSet<FilePath>) {
 
 impl<I> CorpusMemoryAdapter<I> {
     /// Builds an in-memory corpus adapter with zero filesystem calls and O(1) path indices.
-    #[must_use = "use the constructed memory corpus adapter as a CorpusPort"]
-    pub(crate) fn new(
+    #[must_use = "use the constructed memory corpus adapter as a CorpusOutboundPort"]
+    pub(super) fn new(
         files: Vec<CorpusFile>,
         project_inventory: GivenProjectInventory,
+        unknown_observations: UnknownObservations,
         instruments: I,
     ) -> Self {
         let mut by_path = FxHashMap::with_capacity_and_hasher(files.len(), FxBuildHasher);
@@ -98,25 +93,9 @@ impl<I> CorpusMemoryAdapter<I> {
             inventory_entries,
             inventory_dirs,
             inventory_completeness: project_inventory.completeness,
-            unknown_observations: UnknownObservations::default(),
+            unknown_observations,
             instruments,
         }
-    }
-
-    /// Builds an in-memory corpus adapter with an explicit unknown-observation cap (for tests).
-    #[cfg(test)]
-    pub(super) fn with_observation_limit(
-        files: Vec<CorpusFile>,
-        project_inventory: GivenProjectInventory,
-        instruments: I,
-        limit: ObservationLimit,
-    ) -> Self {
-        let mut adapter = Self::new(files, project_inventory, instruments);
-        adapter.unknown_observations = UnknownObservations {
-            state: Mutex::new(UnknownObservationsState::default()),
-            limit,
-        };
-        adapter
     }
 
     /// Reports whether unknown observation recording stayed complete or hit its configured cap.
@@ -226,7 +205,7 @@ fn all_supplied_inputs(files: &[CorpusFile]) -> Vec<CorpusInput> {
         .collect()
 }
 
-impl<I: Instruments> CorpusPort for CorpusMemoryAdapter<I> {
+impl<I: Instruments> CorpusOutboundPort for CorpusMemoryAdapter<I> {
     fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
         let start = self.instruments.enter(CorpusPoint::Inventory.into());
         let (inventory, count) = match listing {

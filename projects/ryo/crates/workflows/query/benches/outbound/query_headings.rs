@@ -5,7 +5,7 @@ use crate::outbound::corpus::memory::{
 };
 use instrumentation::Instruments;
 use ryo_query::outbound::query_headings::factory::empty as empty_headings;
-use ryo_query::outbound::query_headings::interface::QueryHeadingsPort as _;
+use ryo_query::outbound::query_headings::interface::QueryHeadingsOutboundPort as _;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::marker::PhantomData;
 
@@ -17,7 +17,7 @@ pub(crate) struct QueryHeadingsState<I> {
     kit: I,
 }
 
-/// Replay case for `QueryHeadingsPort::headings`.
+/// Replay case for `QueryHeadingsOutboundPort::headings`.
 pub(crate) struct QueryHeadingsReplay<I>(PhantomData<I>);
 
 impl<I> ReplayCase<I> for QueryHeadingsReplay<I>

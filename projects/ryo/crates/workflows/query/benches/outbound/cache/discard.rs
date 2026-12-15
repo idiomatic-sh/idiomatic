@@ -3,7 +3,7 @@
 use crate::outbound::corpus::memory::{CorpusFixture, expected_lines, load_corpus, matches_rows};
 use instrumentation::Instruments;
 use ryo_query::outbound::cache::factory::discard as discard_cache;
-use ryo_query::outbound::cache::interface::CachePort as _;
+use ryo_query::outbound::cache::interface::CacheOutboundPort as _;
 use ryo_query::outbound::cache::types::{Kept, KeptEntry, KeptKey, KeptRecord, KeptScope};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::marker::PhantomData;
@@ -16,7 +16,7 @@ pub(crate) struct DiscardState<I> {
     kit: I,
 }
 
-/// Replay case for `cache::factory::discard` (`CachePort::{keep, read}`).
+/// Replay case for `cache::factory::discard` (`CacheOutboundPort::{keep, read}`).
 pub(crate) struct DiscardReplay<I>(PhantomData<I>);
 
 impl<I> ReplayCase<I> for DiscardReplay<I>

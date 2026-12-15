@@ -13,8 +13,8 @@ Feature: query
     Then slot 0 succeeds and slot 1 fails with SourceLanguage
 
   @refuses
-  Scenario: refused rule delegates to RefusalPort
-    Given a query harness with a broken rule and a spanned RefusalPort
+  Scenario: refused rule delegates to RefusalOutboundPort
+    Given a query harness with a broken rule and a spanned RefusalOutboundPort
     When query runs the batch
     Then slot 0 fails with QueryError Rule
 

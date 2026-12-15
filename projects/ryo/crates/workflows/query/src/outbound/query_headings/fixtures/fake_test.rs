@@ -1,7 +1,7 @@
 //! Contract and error-variant proofs for [`QueryHeadingsFake`].
 
 use super::super::super::errors::QueryHeadingsError;
-use super::super::super::interface::QueryHeadingsPort as _;
+use super::super::super::interface::QueryHeadingsOutboundPort as _;
 use super::super::super::types::{Heading, Message};
 use super::super::contract::check;
 use super::QueryHeadingsFake;

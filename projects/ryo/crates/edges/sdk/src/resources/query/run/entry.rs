@@ -15,8 +15,8 @@ use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::rows::errors::RowsError;
 use ryo_query::inbound::use_cases::rows::types::{RunReport, RunRequest};
 use ryo_query::outbound::memory::types::MemoryBudget;
-use ryo_query::outbound::scheduler::interface::SchedulerPort;
-use ryo_query::outbound::session_report::interface::SessionReportPort;
+use ryo_query::outbound::scheduler::interface::SchedulerOutboundPort;
+use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
 
 impl Linter<()> {
     /// Builds and wires every part of the linter once with silent instrumentation (`InstrumentsOff`)
@@ -32,7 +32,7 @@ impl Linter<()> {
     ) -> Linter<impl LintEntryServicePort>
     where
         C: KeptRun + 'static,
-        S: SchedulerPort + 'static,
+        S: SchedulerOutboundPort + 'static,
     {
         build_silent_linter(connect(), languages, pool, cache)
     }
@@ -49,8 +49,8 @@ impl Linter<()> {
     where
         C: KeptRun + 'static,
         K: Instruments,
-        R: SessionReportPort + 'static,
-        S: SchedulerPort + 'static,
+        R: SessionReportOutboundPort + 'static,
+        S: SchedulerOutboundPort + 'static,
     {
         build_linter(connect(), languages, pool, cache, report)
     }
@@ -78,7 +78,7 @@ impl Runner<()> {
         memory: MemoryBudget,
     ) -> Runner<impl RunEntryServicePort>
     where
-        S: SchedulerPort + 'static,
+        S: SchedulerOutboundPort + 'static,
     {
         build_silent_runner(connect(), languages, pool, memory)
     }
@@ -93,7 +93,7 @@ impl Runner<()> {
     ) -> Runner<impl RunEntryServicePort>
     where
         K: Instruments,
-        S: SchedulerPort + 'static,
+        S: SchedulerOutboundPort + 'static,
     {
         build_runner(connect(), languages, pool, memory)
     }

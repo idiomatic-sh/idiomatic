@@ -1,6 +1,7 @@
 //! Fallback refusal adapter always returning `Refusal::Unspanned`.
 
-pub(crate) mod adapter;
+mod adapter;
+pub(crate) mod factory;
 
 #[cfg(test)]
 mod adapter_test;

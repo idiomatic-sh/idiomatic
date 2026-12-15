@@ -1,6 +1,7 @@
 //! Tracing event adapter for the `session_report` port emitting `ryo::node_counters`.
 
-pub(crate) mod adapter;
+mod adapter;
+pub(crate) mod factory;
 
 #[cfg(test)]
 mod adapter_test;

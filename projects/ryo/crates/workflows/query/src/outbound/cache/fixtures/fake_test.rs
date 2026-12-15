@@ -1,7 +1,7 @@
 //! Contract and fault-injection proofs for [`CacheFake`].
 
 use super::super::super::errors::CacheError;
-use super::super::super::interface::CachePort as _;
+use super::super::super::interface::CacheOutboundPort as _;
 use super::super::super::types::{CacheDirectory, CacheFailure, Kept};
 use super::super::contract::{check, check_retaining};
 use super::CacheFake;

@@ -72,7 +72,7 @@ pub struct PackCacheLocation {
     pub build: PackBuild,
 }
 
-/// Whether on-disk `.ryopack` precompiled rule-pack caching is enabled for a [`super::interface::LoadPort`].
+/// Whether on-disk `.ryopack` precompiled rule-pack caching is enabled for a [`super::interface::LoadOutboundPort`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PackCachePolicy {
     /// Disable on-disk pack caching and always lower fresh.
@@ -130,7 +130,7 @@ pub struct LoadGroups<'a> {
 /// Measuring points recorded by `load` port adapters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LoadPoint {
-    /// Entire [`super::interface::LoadPort::load`] envelope.
+    /// Entire [`super::interface::LoadOutboundPort::load`] envelope.
     Groups,
     /// Single group forwarded to `ryo_programs::Load::load`.
     Group,

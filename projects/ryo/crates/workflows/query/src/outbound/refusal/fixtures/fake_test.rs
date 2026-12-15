@@ -1,6 +1,6 @@
 //! Contract and scripted-spanned proofs for [`RefusalFake`].
 
-use super::super::super::interface::RefusalPort as _;
+use super::super::super::interface::RefusalOutboundPort as _;
 use super::super::super::types::{Refusal, RefusalText};
 use super::super::contract::check;
 use super::RefusalFake;

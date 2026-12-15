@@ -1,4 +1,4 @@
-//! Scheduler-backed `CrossFileSpread` adapter bridging `SchedulerPort` to
+//! Scheduler-backed `CrossFileSpread` adapter bridging `SchedulerOutboundPort` to
 //! `ryo_engine::CrossFileSpread`.
 
 pub mod constants;

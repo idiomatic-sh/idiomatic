@@ -91,7 +91,7 @@ pub use ryo_query::RowsError as RunError;
 pub use ryo_query::RunReport;
 pub use ryo_query::RunRequest;
 pub use ryo_query::SchedulerError;
-pub use ryo_query::SchedulerPort;
+pub use ryo_query::SchedulerOutboundPort;
 pub use ryo_query::SkipReason;
 pub use ryo_query::Skipped;
 pub use ryo_query::Slot;

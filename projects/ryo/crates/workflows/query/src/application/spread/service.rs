@@ -1,8 +1,8 @@
-//! Concrete [`ryo_engine::CrossFileSpread`] backed by [`SchedulerPort`] and a measurement kit.
+//! Concrete [`ryo_engine::CrossFileSpread`] backed by [`SchedulerOutboundPort`] and a measurement kit.
 
 use super::constants::MAX_CROSS_FILE_SHARDS;
 use super::types::{SpreadCount, SpreadOutcome, SpreadPoint};
-use crate::outbound::scheduler::interface::SchedulerPort;
+use crate::outbound::scheduler::interface::SchedulerOutboundPort;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
@@ -11,7 +11,7 @@ use ryo_engine::{
 };
 use ryo_table::Tables;
 
-/// Dispatches cross-file rule shards across an injected [`SchedulerPort`] and merges shard answers
+/// Dispatches cross-file rule shards across an injected [`SchedulerOutboundPort`] and merges shard answers
 /// in deterministic shard order.
 #[derive(Debug)]
 pub struct SchedulerCrossFileSpread<S, I> {
@@ -34,7 +34,7 @@ impl<S, I> SchedulerCrossFileSpread<S, I> {
 
 impl<S, T, I> CrossFileSpread<T> for SchedulerCrossFileSpread<S, I>
 where
-    S: SchedulerPort,
+    S: SchedulerOutboundPort,
     T: Tables,
     I: Instruments,
 {

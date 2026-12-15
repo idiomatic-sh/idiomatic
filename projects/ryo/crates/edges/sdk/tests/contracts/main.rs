@@ -19,7 +19,7 @@ use ryo::query::{
     ProducerSelection, ProjectAuthorityInputs, ProjectSearchScope, QueryApplicability,
     QueryBundleError, QueryError, QueryModuleCatalog, QueryModuleSource, QueryRequest, QuerySpan,
     QueryText, QueryView, RefusedKind, RegistrationError, RepositorySource, RowLimit, RowsError,
-    RuleId, RunRequest, Runner, RyoQlQuery, SchedulerPort as _, SkipReason, Skipped, Slot,
+    RuleId, RunRequest, Runner, RyoQlQuery, SchedulerOutboundPort as _, SkipReason, Skipped, Slot,
     SourceLanguage, SourceText, ValidateError, ValidateRequest, Validator, WorkerCount, WorkerPool,
     Workers, WrittenText, cache, operator_word, query_module_catalog_try_new,
     query_module_source_try_new, report, with_modules,

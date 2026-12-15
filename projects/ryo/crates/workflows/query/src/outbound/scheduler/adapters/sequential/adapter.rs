@@ -1,7 +1,7 @@
-//! Single-threaded inline implementation of [`SchedulerPort`].
+//! Single-threaded inline implementation of [`SchedulerOutboundPort`].
 
 use crate::outbound::scheduler::errors::SchedulerError;
-use crate::outbound::scheduler::interface::SchedulerPort;
+use crate::outbound::scheduler::interface::SchedulerOutboundPort;
 use crate::outbound::scheduler::types::{
     JobCount, JobNumber, SchedulerCount, SchedulerOutcome, SchedulerPoint, Spread, SpreadCounts,
     WorkerCount,
@@ -71,20 +71,20 @@ impl<I: Instruments> Drop for SpanGuard<'_, I> {
 
 /// Scheduler adapter executing every job inline on the calling thread in deterministic order.
 #[derive(Debug)]
-pub(crate) struct SchedulerSequentialAdapter<I> {
+pub(super) struct SchedulerSequentialAdapter<I> {
     /// Measuring kit injected at construction.
     instruments: I,
 }
 
 impl<I> SchedulerSequentialAdapter<I> {
     /// Builds a single-worker sequential scheduler with `instruments`.
-    #[must_use = "use the constructed sequential scheduler adapter as a SchedulerPort"]
-    pub(crate) const fn new(instruments: I) -> Self {
+    #[must_use = "use the constructed sequential scheduler adapter as a SchedulerOutboundPort"]
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> SchedulerPort for SchedulerSequentialAdapter<I> {
+impl<I: Instruments> SchedulerOutboundPort for SchedulerSequentialAdapter<I> {
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
     where
         J: Send,

@@ -27,8 +27,9 @@ use ryo_query::outbound::memory::errors::MemoryError;
 use ryo_query::outbound::query_headings::types::Heading;
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
 use ryo_query::{
-    CorpusPort, MemoryBytes, MemoryPort, Message, QueryHeadingsError, QueryHeadingsPort, Refusal,
-    RefusalPort, SchedulerError, SchedulerPort, SkippedDirectories,
+    CorpusOutboundPort, MemoryBytes, MemoryOutboundPort, Message, QueryHeadingsError,
+    QueryHeadingsOutboundPort, Refusal, RefusalOutboundPort, SchedulerError, SchedulerOutboundPort,
+    SkippedDirectories,
 };
 use ryo_relations::description::types::{HostedRelation, KindVocabularies};
 use ryo_ryoql::syntax::errors::SyntaxError;
@@ -242,7 +243,7 @@ impl<T: LanguagePort> LanguagePort for SharedLanguage<T> {
     }
 }
 
-/// Zero-erasure `Arc` wrapper sharing one [`SchedulerPort`] between `RowsPorts` and cross-file spread.
+/// Zero-erasure `Arc` wrapper sharing one [`SchedulerOutboundPort`] between `RowsPorts` and cross-file spread.
 #[derive(Debug)]
 pub(crate) struct SharedScheduler<S>(pub(crate) Arc<S>);
 
@@ -252,7 +253,7 @@ impl<S> Clone for SharedScheduler<S> {
     }
 }
 
-impl<S: SchedulerPort> SchedulerPort for SharedScheduler<S> {
+impl<S: SchedulerOutboundPort> SchedulerOutboundPort for SharedScheduler<S> {
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
     where
         J: Send,
@@ -341,7 +342,7 @@ pub(crate) struct CliMissingContribution<I, Co> {
     pub(super) open_corpus: fn(RootPath, SkippedDirectories, I) -> Co,
 }
 
-impl<I: Instruments, Co: CorpusPort> MissingContribution for CliMissingContribution<I, Co> {
+impl<I: Instruments, Co: CorpusOutboundPort> MissingContribution for CliMissingContribution<I, Co> {
     fn missing_contribution(&self, root: &RootPath, path: &FilePath) -> ToolMessage {
         let corpus = (self.open_corpus)(root.clone(), self.skipped.clone(), self.kit.clone());
         let originating = OriginatingRoot::from(root.clone());
@@ -370,7 +371,7 @@ fn origin_scope(origin: &QueryOrigin) -> OriginScope {
     }
 }
 
-/// Implements [`RefusalPort`] over any [`ValidateUseCase`], attributing refused queries to source
+/// Implements [`RefusalOutboundPort`] over any [`ValidateUseCase`], attributing refused queries to source
 /// spans and preserving external module/trace origins.
 #[derive(Debug)]
 pub(crate) struct CliRefusal<V> {
@@ -379,14 +380,14 @@ pub(crate) struct CliRefusal<V> {
 }
 
 impl<V> CliRefusal<V> {
-    /// Wraps `validator` as a [`RefusalPort`].
+    /// Wraps `validator` as a [`RefusalOutboundPort`].
     #[must_use = "pass CliRefusal into RowsPorts"]
     pub(crate) const fn new(validator: V) -> Self {
         Self { validator }
     }
 }
 
-impl<V: ValidateUseCase> RefusalPort for CliRefusal<V> {
+impl<V: ValidateUseCase> RefusalOutboundPort for CliRefusal<V> {
     fn refusal(&self, query: &RyoQlQuery, hosted: &[HostedRelation]) -> Refusal {
         let root_len = <&str>::from(query_root(query)).len();
         let whole = QuerySpan {
@@ -450,7 +451,7 @@ impl<V: ValidateUseCase> RefusalPort for CliRefusal<V> {
     }
 }
 
-/// Independent headings preflight adapter implementing [`QueryHeadingsPort`].
+/// Independent headings preflight adapter implementing [`QueryHeadingsOutboundPort`].
 pub(crate) struct CliHeadings<C, L> {
     /// Shared RyoQL checker.
     pub(super) check: C,
@@ -467,7 +468,7 @@ impl<C, L> fmt::Debug for CliHeadings<C, L> {
     }
 }
 
-impl<C, L> QueryHeadingsPort for CliHeadings<C, L>
+impl<C, L> QueryHeadingsOutboundPort for CliHeadings<C, L>
 where
     C: Check,
     L: Lower,
@@ -511,7 +512,7 @@ where
     }
 }
 
-/// Shareable handle wrapping one [`MemoryPort`] for `ResidentBudget` and `FixedBudgetMemory`.
+/// Shareable handle wrapping one [`MemoryOutboundPort`] for `ResidentBudget` and `FixedBudgetMemory`.
 #[derive(Debug)]
 pub(crate) struct SharedMemory<M>(pub(super) Arc<M>);
 
@@ -521,7 +522,7 @@ impl<M> Clone for SharedMemory<M> {
     }
 }
 
-impl<M: MemoryPort> MemoryPort for SharedMemory<M> {
+impl<M: MemoryOutboundPort> MemoryOutboundPort for SharedMemory<M> {
     fn budget(&self) -> Result<MemoryBytes, MemoryError> {
         self.0.budget()
     }
@@ -540,7 +541,7 @@ pub(crate) struct FixedBudgetMemory<M> {
     pub(super) captured: MemoryBytes,
 }
 
-impl<M: MemoryPort> MemoryPort for FixedBudgetMemory<M> {
+impl<M: MemoryOutboundPort> MemoryOutboundPort for FixedBudgetMemory<M> {
     fn budget(&self) -> Result<MemoryBytes, MemoryError> {
         Ok(self.captured)
     }

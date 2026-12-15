@@ -1,6 +1,6 @@
 //! In-memory fake of the `load` port for core unit tests.
 
-use super::super::interface::LoadPort;
+use super::super::interface::LoadOutboundPort;
 use super::super::types::LoadGroups;
 use ryo_programs::{LoadedRules, programs};
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
@@ -23,7 +23,7 @@ pub(crate) fn empty_loaded_rules() -> LoadedRules {
     }
 }
 
-/// Genuine in-memory fake implementing [`LoadPort`] with optional scripted responses.
+/// Genuine in-memory fake implementing [`LoadOutboundPort`] with optional scripted responses.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LoadFake {
     /// Optional scripted per-group answers returned in FIFO order.
@@ -58,7 +58,7 @@ impl LoadFake {
     }
 }
 
-impl LoadPort for LoadFake {
+impl LoadOutboundPort for LoadFake {
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         let mut count = self
             .groups_loaded

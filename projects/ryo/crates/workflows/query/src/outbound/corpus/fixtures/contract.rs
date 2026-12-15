@@ -1,7 +1,7 @@
-//! Shared behavioral contract that every `CorpusPort` adapter and fake must pass.
+//! Shared behavioral contract that every `CorpusOutboundPort` adapter and fake must pass.
 
 use super::super::errors::CorpusError;
-use super::super::interface::CorpusPort;
+use super::super::interface::CorpusOutboundPort;
 use super::super::types::{
     CorpusEntry, CorpusInput, CorpusInventory, CorpusListing, FileExecutable, FileSize, FileStat,
     OriginatingRoot, OwnedCorpusEntry, PathList, RootState, Stamp, StampedEntry,
@@ -10,7 +10,7 @@ use ryo_language::{FilePath, ObservedEntryState, RootPath};
 use std::path::Path;
 
 /// Verifies `root`, `inventory` (walked and listed), and `read` behavior.
-fn check_inventory_and_reads(adapter: &impl CorpusPort) {
+fn check_inventory_and_reads(adapter: &impl CorpusOutboundPort) {
     assert_eq!(
         adapter.root(),
         RootState::Usable,
@@ -72,7 +72,7 @@ fn check_inventory_and_reads(adapter: &impl CorpusPort) {
 }
 
 /// Verifies `stat`, `executable`, `missing_contribution`, `observe_entry`, and `observed`.
-fn check_metadata_and_observations(adapter: &impl CorpusPort) {
+fn check_metadata_and_observations(adapter: &impl CorpusOutboundPort) {
     let one_path = FilePath::from(String::from("a/one.rs"));
     let missing_path = FilePath::from(String::from("no/such.rs"));
     let version = adapter
@@ -182,9 +182,9 @@ fn check_metadata_and_observations(adapter: &impl CorpusPort) {
     );
 }
 
-/// Runs the shared `CorpusPort` contract against an adapter provisioned with `a/one.rs`
+/// Runs the shared `CorpusOutboundPort` contract against an adapter provisioned with `a/one.rs`
 /// containing `"fn one() {}\n"` and `b/two.rs` containing `"fn two() {}\n"`.
-pub(crate) fn check(adapter: &impl CorpusPort) {
+pub(crate) fn check(adapter: &impl CorpusOutboundPort) {
     check_inventory_and_reads(adapter);
     check_metadata_and_observations(adapter);
     ryo_replay::report::contract_subject(module_path!(), adapter);

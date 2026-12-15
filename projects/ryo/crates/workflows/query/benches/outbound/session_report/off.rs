@@ -5,7 +5,7 @@ use crate::outbound::corpus::memory::{expected_lines, matches_rows};
 use crate::report_events::Events;
 use instrumentation::Instruments;
 use ryo_query::outbound::session_report::factory::off as off_report;
-use ryo_query::outbound::session_report::interface::SessionReportPort as _;
+use ryo_query::outbound::session_report::interface::SessionReportOutboundPort as _;
 use ryo_query::outbound::session_report::types::RoundTally;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::marker::PhantomData;
@@ -18,7 +18,7 @@ pub(crate) struct OffState<I> {
     kit: I,
 }
 
-/// Replay case for `session_report::factory::off` (`SessionReportPort::round`).
+/// Replay case for `session_report::factory::off` (`SessionReportOutboundPort::round`).
 pub(crate) struct OffReplay<I>(PhantomData<I>);
 
 impl<I> ReplayCase<I> for OffReplay<I>

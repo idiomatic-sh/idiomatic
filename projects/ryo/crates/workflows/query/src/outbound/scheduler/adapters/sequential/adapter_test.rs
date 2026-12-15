@@ -1,17 +1,16 @@
-//! Contract and inline-execution tests for [`SchedulerSequentialAdapter`].
+//! Contract and inline-execution tests for `SchedulerSequentialAdapter`.
 
-use super::adapter::SchedulerSequentialAdapter;
 use crate::outbound::scheduler::factory::sequential as sequential_factory;
 use crate::outbound::scheduler::fixtures::contract::check;
 use crate::outbound::scheduler::fixtures::fake::NoopInstruments;
-use crate::outbound::scheduler::interface::SchedulerPort as _;
+use crate::outbound::scheduler::interface::SchedulerOutboundPort as _;
 use instrumentation::recording::Recorder;
 use std::thread;
 
 #[test]
 fn passes_contract() {
     let recorder = Recorder::default();
-    let adapter = SchedulerSequentialAdapter::new(recorder.clone());
+    let adapter = super::factory::new(recorder.clone());
     check(&adapter);
 
     let caller = thread::current().id();

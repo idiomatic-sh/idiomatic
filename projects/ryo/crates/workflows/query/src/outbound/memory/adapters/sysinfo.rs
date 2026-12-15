@@ -1,7 +1,8 @@
 //! Host-backed `sysinfo` adapter for the `memory` port.
 
-pub(crate) mod adapter;
+mod adapter;
 mod constants;
+pub(crate) mod factory;
 
 #[cfg(test)]
 mod adapter_test;

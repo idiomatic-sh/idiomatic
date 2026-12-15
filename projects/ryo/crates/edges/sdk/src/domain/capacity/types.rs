@@ -2,14 +2,14 @@
 
 use core::num::NonZeroUsize;
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
-use ryo_query::{SchedulerError, SchedulerPort};
+use ryo_query::{SchedulerError, SchedulerOutboundPort};
 use std::sync::Arc;
 
 /// Positive number of worker threads requested when constructing a worker pool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Workers(pub NonZeroUsize);
 
-/// Shared handle forwarding [`SchedulerPort`] calls to one underlying scheduler instance.
+/// Shared handle forwarding [`SchedulerOutboundPort`] calls to one underlying scheduler instance.
 #[derive(Debug)]
 pub(crate) struct SharedScheduler<S>(Arc<S>);
 
@@ -27,7 +27,7 @@ impl<S> Clone for SharedScheduler<S> {
     }
 }
 
-impl<S: SchedulerPort> SchedulerPort for SharedScheduler<S> {
+impl<S: SchedulerOutboundPort> SchedulerOutboundPort for SharedScheduler<S> {
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
     where
         J: Send,
@@ -64,7 +64,9 @@ pub(crate) enum ClosedSpreadScheduler<P, S> {
     Single(S),
 }
 
-impl<P: SchedulerPort, S: SchedulerPort> SchedulerPort for ClosedSpreadScheduler<P, S> {
+impl<P: SchedulerOutboundPort, S: SchedulerOutboundPort> SchedulerOutboundPort
+    for ClosedSpreadScheduler<P, S>
+{
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
     where
         J: Send,

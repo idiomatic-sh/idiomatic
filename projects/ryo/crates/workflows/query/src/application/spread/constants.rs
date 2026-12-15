@@ -1,6 +1,6 @@
 //! Stable measuring point, count, and outcome literals for the `spread` application service.
 
-/// Upper bound on cross-file shard fan-out submitted to `SchedulerPort::spread`.
+/// Upper bound on cross-file shard fan-out submitted to `SchedulerOutboundPort::spread`.
 ///
 /// Bounding concurrent cross-file shards prevents simultaneous per-shard working-set spikes
 /// across repo-wide carried populations and host tables while preserving deterministic

@@ -1,8 +1,8 @@
-//! Caller-supplied Rayon thread-pool implementation of [`SchedulerPort`].
+//! Caller-supplied Rayon thread-pool implementation of [`SchedulerOutboundPort`].
 
 use super::connection::PoolConnection;
 use crate::outbound::scheduler::errors::SchedulerError;
-use crate::outbound::scheduler::interface::SchedulerPort;
+use crate::outbound::scheduler::interface::SchedulerOutboundPort;
 use crate::outbound::scheduler::types::{
     JobCount, JobNumber, SchedulerCount, SchedulerOutcome, SchedulerPoint, Spread, SpreadCounts,
     WorkerCount,
@@ -118,7 +118,7 @@ impl<I: Instruments> Drop for SpanGuard<'_, I> {
 
 /// Scheduler adapter dispatching work over a caller-supplied [`PoolConnection`].
 #[derive(Debug)]
-pub(crate) struct SchedulerRayonOverAdapter<P, I> {
+pub(super) struct SchedulerRayonOverAdapter<P, I> {
     /// Caller-supplied pool reference.
     pool: P,
     /// Measuring kit injected at construction.
@@ -127,8 +127,8 @@ pub(crate) struct SchedulerRayonOverAdapter<P, I> {
 
 impl<P, I> SchedulerRayonOverAdapter<P, I> {
     /// Builds a scheduler over a caller-supplied pool and measuring kit.
-    #[must_use = "use the constructed shared-pool scheduler adapter as a SchedulerPort"]
-    pub(crate) const fn new(pool: P, instruments: I) -> Self {
+    #[must_use = "use the constructed shared-pool scheduler adapter as a SchedulerOutboundPort"]
+    pub(super) const fn new(pool: P, instruments: I) -> Self {
         Self { pool, instruments }
     }
 }
@@ -233,7 +233,7 @@ where
         .ok_or(SchedulerError::NoWorkers)
 }
 
-impl<P, I> SchedulerPort for SchedulerRayonOverAdapter<P, I>
+impl<P, I> SchedulerOutboundPort for SchedulerRayonOverAdapter<P, I>
 where
     P: PoolConnection,
     I: Instruments,

@@ -13,7 +13,7 @@ use ryo_language::{GivenProjectInventory, ProjectSearchScope};
 use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheFailure, Kept};
 use ryo_query::{
-    CacheError, CachePort as _, ClosedInventory, Corpus, CorpusListing, NamedQuery,
+    CacheError, CacheOutboundPort as _, ClosedInventory, Corpus, CorpusListing, NamedQuery,
     ProjectAuthorityInputs, QueryApplicability, QueryError, QueryRequest, RepositorySource,
     SourceLanguage,
 };
@@ -68,9 +68,9 @@ enum CompositionOutcome {
     },
     /// Observed REQ-SDK-9 unidentified-build behavior with a real rule.
     UnidentifiedBehavior {
-        /// `CachePort::read()` returned `Err(CacheError::Unidentified)` preserving the diagnostic.
+        /// `CacheOutboundPort::read()` returned `Err(CacheError::Unidentified)` preserving the diagnostic.
         read_unidentified: bool,
-        /// `CachePort::keep()` returned `Err(CacheError::Unidentified)` preserving the diagnostic.
+        /// `CacheOutboundPort::keep()` returned `Err(CacheError::Unidentified)` preserving the diagnostic.
         keep_unidentified: bool,
         /// Empty batch answer length.
         empty_len: usize,

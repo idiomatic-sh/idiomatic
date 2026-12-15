@@ -8,7 +8,7 @@ pub(crate) const SESSION_CACHE: usize = 64_usize;
 /// [`super::types::DiskObservationLog`]; exceeding this cap skips cache publication.
 pub(crate) const DISK_OBSERVATION_LOG: usize = 65_536_usize;
 
-/// Target upper bound on parallel scan shards submitted to `SchedulerPort::spread`.
+/// Target upper bound on parallel scan shards submitted to `SchedulerOutboundPort::spread`.
 pub(super) const MAX_SCAN_SHARDS: usize = 64_usize;
 
 /// Minimum source byte length classifying a file as giant for concurrent admission bounding (`512 KiB`).

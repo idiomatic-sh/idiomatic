@@ -1,4 +1,4 @@
-//! Runs the shared `SessionReportPort` contract and recording proofs against [`SessionReportFake`].
+//! Runs the shared `SessionReportOutboundPort` contract and recording proofs against [`SessionReportFake`].
 
 use super::super::contract::check;
 use super::SessionReportFake;

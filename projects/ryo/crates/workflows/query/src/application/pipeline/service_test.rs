@@ -23,33 +23,33 @@ use crate::domain::route::service_test::fake_store::{
 use crate::domain::route::types::{RequestHosts, SourceText};
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::fixtures::fake::CacheFake;
-use crate::outbound::cache::interface::CachePort as _;
+use crate::outbound::cache::interface::CacheOutboundPort as _;
 use crate::outbound::cache::types::{CacheDirectory, CacheFailure};
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::factory::ignore as ignore_corpus;
 use crate::outbound::corpus::fixtures::fake::CorpusFake;
-use crate::outbound::corpus::interface::CorpusPort;
+use crate::outbound::corpus::interface::CorpusOutboundPort;
 use crate::outbound::corpus::types::{
     ClosedInventory, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
     FileExecutable, FileOrigin, FileSize, FileStat, FileVersion, OriginatingRoot, OwnedCorpusEntry,
     OwnedFileBytes, PathList, ProjectAuthorityInputs, ReadFailure, RepositorySource, RootState,
     SkippedDirectories, Stamp, StampedEntry,
 };
-use crate::outbound::load::interface::LoadPort;
+use crate::outbound::load::interface::LoadOutboundPort;
 use crate::outbound::load::types::{LoadGroup, LoadGroups};
 use crate::outbound::memory::types::MemoryBytes;
 use crate::outbound::path_globs::factory::globset as globset_globs;
 use crate::outbound::path_globs::fixtures::fake::PathGlobsFake;
-use crate::outbound::path_globs::interface::PathGlobsPort;
+use crate::outbound::path_globs::interface::PathGlobsOutboundPort;
 use crate::outbound::path_globs::types::{Glob, GlobSchema};
 use crate::outbound::query_headings::types::Message;
 use crate::outbound::refusal::fixtures::fake::RefusalFake;
 use crate::outbound::scheduler::fixtures::fake::SchedulerFake;
-use crate::outbound::scheduler::interface::SchedulerPort;
+use crate::outbound::scheduler::interface::SchedulerOutboundPort;
 use crate::outbound::scheduler::types::WorkerCount;
 use crate::outbound::session_report::factory::{CheckSessionLineConnection, check_session_line};
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
-use crate::outbound::session_report::interface::SessionReportPort;
+use crate::outbound::session_report::interface::SessionReportOutboundPort;
 use instrumentation::recording::Recorder;
 use ryo_engine::{
     AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswers, CrossFileEnv, CrossFileError,
@@ -711,7 +711,7 @@ fn load_matrix_group(
     }
 }
 
-impl LoadPort for MatrixLoad {
+impl LoadOutboundPort for MatrixLoad {
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let rec = Recorder::default();
@@ -776,11 +776,11 @@ struct MatrixEnv<C, G, S, R = SessionReportFake, Ca = CacheFake, Sc = MatrixScan
 
 impl<C, G, S, R, Ca, Sc> PipelineEnv for MatrixEnv<C, G, S, R, Ca, Sc>
 where
-    C: CorpusPort + 'static,
-    G: PathGlobsPort + 'static,
-    S: SchedulerPort + 'static,
-    R: SessionReportPort + 'static,
-    Ca: crate::outbound::cache::interface::CachePort + 'static,
+    C: CorpusOutboundPort + 'static,
+    G: PathGlobsOutboundPort + 'static,
+    S: SchedulerOutboundPort + 'static,
+    R: SessionReportOutboundPort + 'static,
+    Ca: crate::outbound::cache::interface::CacheOutboundPort + 'static,
     Sc: Scan<
             Instruments = Recorder,
             Store = FakeStore,
@@ -811,7 +811,7 @@ struct ScriptedCorpus {
     unstable_reads: bool,
 }
 
-impl CorpusPort for ScriptedCorpus {
+impl CorpusOutboundPort for ScriptedCorpus {
     fn root(&self) -> RootState {
         RootState::Usable
     }
@@ -1276,13 +1276,13 @@ struct FullPipelineEnv<Ca, Co, L, P, R, Sc, Sr> {
 
 impl<Ca, Co, L, P, R, Sc, Sr> PipelineEnv for FullPipelineEnv<Ca, Co, L, P, R, Sc, Sr>
 where
-    Ca: crate::outbound::cache::interface::CachePort,
-    Co: CorpusPort,
-    L: LoadPort,
-    P: PathGlobsPort,
-    R: crate::outbound::refusal::interface::RefusalPort,
-    Sc: SchedulerPort,
-    Sr: SessionReportPort,
+    Ca: crate::outbound::cache::interface::CacheOutboundPort,
+    Co: CorpusOutboundPort,
+    L: LoadOutboundPort,
+    P: PathGlobsOutboundPort,
+    R: crate::outbound::refusal::interface::RefusalOutboundPort,
+    Sc: SchedulerOutboundPort,
+    Sr: SessionReportOutboundPort,
 {
     type CrossFile =
         CrossFileService<crate::domain::route::concepts::engine_plan::service_test::FullCfEnv>;
@@ -1464,11 +1464,11 @@ fn mixed_claimed_and_unclaimed_repo_runs_language_filled_query_through_pipeline(
     assert_eq!(names, vec!["fn_alpha".to_owned(), "fn_beta".to_owned()]);
 }
 
-/// Recording `SessionReportPort` handle backed by a shared `Arc<Mutex<Vec<RoundTally>>>`.
+/// Recording `SessionReportOutboundPort` handle backed by a shared `Arc<Mutex<Vec<RoundTally>>>`.
 #[derive(Clone, Default)]
 struct SharedRoundRecorder(Arc<std::sync::Mutex<Vec<crate::RoundTally>>>);
 
-impl SessionReportPort for SharedRoundRecorder {
+impl SessionReportOutboundPort for SharedRoundRecorder {
     fn round(&self, tally: &crate::RoundTally) {
         self.0
             .lock()
@@ -1560,13 +1560,13 @@ where
                 >,
             >,
         >,
-    Ca: crate::outbound::cache::interface::CachePort,
-    Co: CorpusPort,
-    L: LoadPort,
-    P: PathGlobsPort,
-    R: crate::outbound::refusal::interface::RefusalPort,
-    Sc: SchedulerPort,
-    Sr: SessionReportPort,
+    Ca: crate::outbound::cache::interface::CacheOutboundPort,
+    Co: CorpusOutboundPort,
+    L: LoadOutboundPort,
+    P: PathGlobsOutboundPort,
+    R: crate::outbound::refusal::interface::RefusalOutboundPort,
+    Sc: SchedulerOutboundPort,
+    Sr: SessionReportOutboundPort,
 {
     type CrossFile =
         CrossFileService<crate::domain::route::concepts::engine_plan::service_test::FullCfEnv>;
@@ -1934,7 +1934,7 @@ struct SecondReadUnstableCorpus {
     fail_on_call: usize,
 }
 
-impl CorpusPort for SecondReadUnstableCorpus {
+impl CorpusOutboundPort for SecondReadUnstableCorpus {
     fn inventory(&self, _listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
         Ok(CorpusInventory::Walked(vec![CorpusInput::Available(
             OwnedCorpusEntry::Stamped(StampedEntry {
@@ -1999,7 +1999,7 @@ impl CorpusPort for SecondReadUnstableCorpus {
 
 struct DiscardTestCache;
 
-impl crate::outbound::cache::interface::CachePort for DiscardTestCache {
+impl crate::outbound::cache::interface::CacheOutboundPort for DiscardTestCache {
     fn persistence(&self) -> crate::outbound::cache::types::CachePersistence {
         crate::outbound::cache::types::CachePersistence::Discard
     }
@@ -2113,7 +2113,7 @@ struct SecondReadDivergingCorpus {
     mode: SecondReadDivergence,
 }
 
-impl CorpusPort for SecondReadDivergingCorpus {
+impl CorpusOutboundPort for SecondReadDivergingCorpus {
     fn inventory(&self, _listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
         Ok(CorpusInventory::Walked(vec![CorpusInput::Available(
             OwnedCorpusEntry::Stamped(StampedEntry {

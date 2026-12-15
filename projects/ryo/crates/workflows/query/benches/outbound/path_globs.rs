@@ -4,7 +4,7 @@ use crate::outbound::corpus::memory::{CorpusFixture, expected_lines, load_corpus
 use instrumentation::Instruments;
 use ryo_language::FilePath;
 use ryo_query::outbound::path_globs::factory::globset as globset_globs;
-use ryo_query::outbound::path_globs::interface::PathGlobsPort as _;
+use ryo_query::outbound::path_globs::interface::PathGlobsOutboundPort as _;
 use ryo_query::outbound::path_globs::types::SortedPaths;
 use ryo_query::{Glob, GlobSchema};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -18,7 +18,7 @@ pub(crate) struct PathGlobsState<I> {
     kit: I,
 }
 
-/// Replay case for `PathGlobsPort::{parse, compile, select}`.
+/// Replay case for `PathGlobsOutboundPort::{parse, compile, select}`.
 pub(crate) struct PathGlobsReplay<I>(PhantomData<I>);
 
 impl<I> ReplayCase<I> for PathGlobsReplay<I>

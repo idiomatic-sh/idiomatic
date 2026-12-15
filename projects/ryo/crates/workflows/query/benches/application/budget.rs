@@ -6,7 +6,7 @@ use ryo_engine::{BudgetCheck, RuleBudget as _};
 use ryo_operators::RuleOrdinal;
 use ryo_query::application::budget::service::ResidentBudget;
 use ryo_query::outbound::memory::errors::MemoryError;
-use ryo_query::outbound::memory::interface::MemoryPort;
+use ryo_query::outbound::memory::interface::MemoryOutboundPort;
 use ryo_query::outbound::memory::types::{MemoryBytes, MemoryFailure};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::marker::PhantomData;
@@ -15,7 +15,7 @@ use std::marker::PhantomData;
 #[derive(Clone, Copy)]
 pub(crate) struct CorpusMemory(u64);
 
-impl MemoryPort for CorpusMemory {
+impl MemoryOutboundPort for CorpusMemory {
     fn budget(&self) -> Result<MemoryBytes, MemoryError> {
         Ok(MemoryBytes::from(self.0.saturating_mul(2)))
     }
@@ -191,7 +191,7 @@ where
 /// A memory port with a deterministic operating-system read error.
 pub(crate) struct FailedMemory(MemoryError);
 
-impl MemoryPort for FailedMemory {
+impl MemoryOutboundPort for FailedMemory {
     fn budget(&self) -> Result<MemoryBytes, MemoryError> {
         Err(self.0.clone())
     }

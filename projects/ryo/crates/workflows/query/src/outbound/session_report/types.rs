@@ -39,7 +39,7 @@ impl fmt::Display for SessionFailureReason {
     }
 }
 
-/// One completed nonempty epoch tally handed to [`super::interface::SessionReportPort::round`].
+/// One completed nonempty epoch tally handed to [`super::interface::SessionReportOutboundPort::round`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RoundTally {
     /// Returned result slots.

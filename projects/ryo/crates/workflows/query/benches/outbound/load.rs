@@ -22,7 +22,7 @@ use ryo_programs::{
     program_emit,
 };
 use ryo_query::outbound::load::factory::programs as programs_load;
-use ryo_query::outbound::load::interface::LoadPort as _;
+use ryo_query::outbound::load::interface::LoadOutboundPort as _;
 use ryo_query::outbound::load::types::{LoadGroup, LoadGroups, LoadPack, LoadRule};
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -214,7 +214,7 @@ pub(crate) struct LoadState<I> {
     kit: I,
 }
 
-/// Replay case for `LoadPort::load` backed by the real `ryo_programs::LoadService`.
+/// Replay case for `LoadOutboundPort::load` backed by the real `ryo_programs::LoadService`.
 pub(crate) struct LoadReplay<I>(PhantomData<I>);
 
 impl<I> ReplayCase<I> for LoadReplay<I>

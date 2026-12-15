@@ -1,4 +1,4 @@
-//! Disk-backed `CorpusPort` adapter using `ignore::WalkBuilder` and single-`fstat` reads.
+//! Disk-backed `CorpusOutboundPort` adapter using `ignore::WalkBuilder` and single-`fstat` reads.
 
 use super::constants::{
     CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR, EXACT_SKIP_PREFIX, GIT_DIRECTORY,
@@ -12,9 +12,7 @@ use crate::outbound::corpus::constants::{
     CANNOT_READ_FILE, MAX_READ_FILE_BYTES, ROOT_NOT_DIRECTORY,
 };
 use crate::outbound::corpus::errors::CorpusError;
-use crate::outbound::corpus::interface::CorpusPort;
-#[cfg(test)]
-use crate::outbound::corpus::types::ObservationLimit;
+use crate::outbound::corpus::interface::CorpusOutboundPort;
 use crate::outbound::corpus::types::{
     CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
     CorpusOutcome, CorpusPoint, DeviceNumber, DiskMode, EntryIndex, FileExecutable, FileIdentity,
@@ -29,14 +27,12 @@ use ryo_language::{FilePath, ObservedEntryState, RootPath};
 use std::fs::{File, Metadata};
 use std::io::{ErrorKind, Read as _};
 use std::path::{Component, MAIN_SEPARATOR, Path, PathBuf};
-#[cfg(test)]
-use std::sync::Mutex;
 use std::sync::{MutexGuard, PoisonError, mpsc};
 use std::time::UNIX_EPOCH;
 
 /// Disk-backed corpus adapter over one root, optional overlay files, and directory exclusions.
 #[derive(Debug)]
-pub(crate) struct CorpusIgnoreAdapter<I> {
+pub(super) struct CorpusIgnoreAdapter<I> {
     /// Repository root directory.
     root: RootPath,
     /// Overlay files served ahead of disk for reads, stats, and executable checks.
@@ -54,11 +50,12 @@ pub(crate) struct CorpusIgnoreAdapter<I> {
 
 impl<I> CorpusIgnoreAdapter<I> {
     /// Builds a disk corpus adapter over `root`, `beside`, `skipped`, and `instruments`.
-    #[must_use = "use the constructed disk corpus adapter as a CorpusPort"]
-    pub(crate) fn new(
+    #[must_use = "use the constructed disk corpus adapter as a CorpusOutboundPort"]
+    pub(super) fn new(
         root: RootPath,
         beside: Vec<CorpusFile>,
         skipped: SkippedDirectories,
+        observed_cache: ObservedEntriesCache,
         instruments: I,
     ) -> Self {
         let mut beside_by_path = FxHashMap::with_capacity_and_hasher(beside.len(), FxBuildHasher);
@@ -70,26 +67,9 @@ impl<I> CorpusIgnoreAdapter<I> {
             beside,
             beside_by_path,
             skipped,
-            observed_cache: ObservedEntriesCache::default(),
+            observed_cache,
             instruments,
         }
-    }
-
-    /// Builds a disk corpus adapter with an explicit observation cache cap (for tests).
-    #[cfg(test)]
-    pub(super) fn with_observation_limit(
-        root: RootPath,
-        beside: Vec<CorpusFile>,
-        skipped: SkippedDirectories,
-        instruments: I,
-        limit: ObservationLimit,
-    ) -> Self {
-        let mut adapter = Self::new(root, beside, skipped, instruments);
-        adapter.observed_cache = ObservedEntriesCache {
-            state: Mutex::new(ObservedEntriesState::default()),
-            limit,
-        };
-        adapter
     }
 
     /// Reports whether physical observation recording stayed complete or hit its configured cap.
@@ -562,7 +542,7 @@ fn read_disk_file(
     })
 }
 
-impl<I: Instruments> CorpusPort for CorpusIgnoreAdapter<I> {
+impl<I: Instruments> CorpusOutboundPort for CorpusIgnoreAdapter<I> {
     fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
         let start = self.instruments.enter(CorpusPoint::Inventory.into());
         let result = match listing {

@@ -41,21 +41,21 @@ use ryo_query::domain::admit::types::SourceLanguage;
 use ryo_query::domain::route::types::RequestHosts;
 use ryo_query::outbound::cache::errors::CacheError;
 use ryo_query::outbound::cache::factory::memory as memory_cache;
-use ryo_query::outbound::cache::interface::CachePort;
+use ryo_query::outbound::cache::interface::CacheOutboundPort;
 use ryo_query::outbound::cache::types::{CachePersistence, Kept};
 use ryo_query::outbound::corpus::factory::{ignore as ignore_corpus, memory as memory_corpus};
-use ryo_query::outbound::corpus::interface::CorpusPort;
+use ryo_query::outbound::corpus::interface::CorpusOutboundPort;
 use ryo_query::outbound::corpus::types::SkippedDirectories;
 use ryo_query::outbound::load::factory::programs as programs_load;
-use ryo_query::outbound::load::interface::LoadPort;
+use ryo_query::outbound::load::interface::LoadOutboundPort;
 use ryo_query::outbound::path_globs::factory::globset as globset_globs;
-use ryo_query::outbound::path_globs::interface::PathGlobsPort;
+use ryo_query::outbound::path_globs::interface::PathGlobsOutboundPort;
 use ryo_query::outbound::refusal::factory::unspanned as unspanned_refusal;
-use ryo_query::outbound::refusal::interface::RefusalPort;
+use ryo_query::outbound::refusal::interface::RefusalOutboundPort;
 use ryo_query::outbound::scheduler::factory::sequential as sequential_scheduler;
-use ryo_query::outbound::scheduler::interface::SchedulerPort;
+use ryo_query::outbound::scheduler::interface::SchedulerOutboundPort;
 use ryo_query::outbound::session_report::factory::off as off_report;
-use ryo_query::outbound::session_report::interface::SessionReportPort;
+use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService, catalog::types::Relation,
     cells::service::RowEncoder, description::types::RelationName, form::service::FormService,
@@ -89,13 +89,13 @@ struct ReplayPipelineEnv<L, C, G, K, R, F, S, I>(PipelineEnvMarker<L, C, G, K, R
 
 impl<L, C, G, K, R, F, S, I> PipelineEnv for ReplayPipelineEnv<L, C, G, K, R, F, S, I>
 where
-    L: LoadPort + 'static,
-    C: CorpusPort + 'static,
-    G: PathGlobsPort + 'static,
-    K: CachePort + 'static,
-    R: SessionReportPort + 'static,
-    F: RefusalPort + 'static,
-    S: SchedulerPort + 'static,
+    L: LoadOutboundPort + 'static,
+    C: CorpusOutboundPort + 'static,
+    G: PathGlobsOutboundPort + 'static,
+    K: CacheOutboundPort + 'static,
+    R: SessionReportOutboundPort + 'static,
+    F: RefusalOutboundPort + 'static,
+    S: SchedulerOutboundPort + 'static,
     I: Instruments,
 {
     type Scan = ReplayScan<I>;
@@ -709,9 +709,9 @@ where
 /// Share the real memory store so the observer can read exactly what the pipeline kept.
 struct ObservedStore<C>(Arc<C>);
 
-impl<C> CachePort for ObservedStore<C>
+impl<C> CacheOutboundPort for ObservedStore<C>
 where
-    C: CachePort,
+    C: CacheOutboundPort,
 {
     fn persistence(&self) -> CachePersistence {
         self.0.persistence()

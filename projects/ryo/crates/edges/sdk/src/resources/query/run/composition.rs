@@ -59,11 +59,12 @@ use ryo_query::outbound::load::types::{LoadGroups, PackCachePolicy};
 use ryo_query::outbound::path_globs::types::{Glob, GlobPathOrdinal, SortedPaths};
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
 use ryo_query::{
-    CachePort, CorpusPort, LoadPort, MemoryBudget, MemoryPort, Message, PathGlobsError,
-    PathGlobsPort, Port, QueryEnv, QueryError, QueryPorts, QueryReport, QueryRequest, ReadFailure,
-    Refusal, RefusalPort, RequestHosts, ResidentBudget, RoundTally, RowsEnv, RowsError, RowsPorts,
-    RunReport, RunRequest, SchedulerCrossFileSpread, SchedulerError, SchedulerPort,
-    SessionReportPort, SkippedDirectories, WorkerCount,
+    CacheOutboundPort, CorpusOutboundPort, LoadOutboundPort, MemoryBudget, MemoryOutboundPort,
+    Message, PathGlobsError, PathGlobsOutboundPort, Port, QueryEnv, QueryError, QueryPorts,
+    QueryReport, QueryRequest, ReadFailure, Refusal, RefusalOutboundPort, RequestHosts,
+    ResidentBudget, RoundTally, RowsEnv, RowsError, RowsPorts, RunReport, RunRequest,
+    SchedulerCrossFileSpread, SchedulerError, SchedulerOutboundPort, SessionReportOutboundPort,
+    SkippedDirectories, WorkerCount,
 };
 use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
@@ -85,7 +86,7 @@ impl Default for LanguageRegistrations<InstrumentsOff> {
     }
 }
 
-impl<I: Instruments> SchedulerPort for DefaultScheduler<I> {
+impl<I: Instruments> SchedulerOutboundPort for DefaultScheduler<I> {
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
     where
         J: Send,
@@ -124,7 +125,7 @@ impl<I: Instruments> SchedulerPort for DefaultScheduler<I> {
     }
 }
 
-impl<I: Instruments> SchedulerPort for SequentialScheduler<I> {
+impl<I: Instruments> SchedulerOutboundPort for SequentialScheduler<I> {
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
     where
         J: Send,
@@ -403,7 +404,7 @@ impl<K, B, CS, M> CrossFileEnv for SdkCrossFileEnv<K, B, CS, M>
 where
     K: Instruments,
     B: RuleBudget,
-    CS: SchedulerPort,
+    CS: SchedulerOutboundPort,
     M: MissingContribution,
 {
     type Populations = ryo_engine::ProjectPopulationFactory<
@@ -542,7 +543,7 @@ impl<T: LanguagePort> LanguagePort for SharedLanguage<T> {
     }
 }
 
-/// Static zero-erasure `Arc` forwarding wrapper for [`LoadPort`].
+/// Static zero-erasure `Arc` forwarding wrapper for [`LoadOutboundPort`].
 #[derive(Debug)]
 struct SharedLoad<T>(Arc<T>);
 
@@ -552,13 +553,13 @@ impl<T> Clone for SharedLoad<T> {
     }
 }
 
-impl<T: LoadPort> LoadPort for SharedLoad<T> {
+impl<T: LoadOutboundPort> LoadOutboundPort for SharedLoad<T> {
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         self.0.load(groups)
     }
 }
 
-/// Static zero-erasure `Arc` forwarding wrapper for [`PathGlobsPort`].
+/// Static zero-erasure `Arc` forwarding wrapper for [`PathGlobsOutboundPort`].
 #[derive(Debug)]
 struct SharedPathGlobs<T>(Arc<T>);
 
@@ -568,7 +569,7 @@ impl<T> Clone for SharedPathGlobs<T> {
     }
 }
 
-impl<T: PathGlobsPort> PathGlobsPort for SharedPathGlobs<T> {
+impl<T: PathGlobsOutboundPort> PathGlobsOutboundPort for SharedPathGlobs<T> {
     type Compiled = T::Compiled;
 
     fn compile(&self, globs: &[Glob]) -> Result<Self::Compiled, PathGlobsError> {
@@ -590,7 +591,7 @@ impl<T: PathGlobsPort> PathGlobsPort for SharedPathGlobs<T> {
     }
 }
 
-/// Static zero-erasure `Arc` forwarding wrapper for [`SessionReportPort`].
+/// Static zero-erasure `Arc` forwarding wrapper for [`SessionReportOutboundPort`].
 #[derive(Debug)]
 struct SharedSessionReport<T>(Arc<T>);
 
@@ -600,13 +601,13 @@ impl<T> Clone for SharedSessionReport<T> {
     }
 }
 
-impl<T: SessionReportPort> SessionReportPort for SharedSessionReport<T> {
+impl<T: SessionReportOutboundPort> SessionReportOutboundPort for SharedSessionReport<T> {
     fn round(&self, tally: &RoundTally) {
         self.0.round(tally);
     }
 }
 
-/// Static zero-erasure `Arc` forwarding wrapper for [`RefusalPort`].
+/// Static zero-erasure `Arc` forwarding wrapper for [`RefusalOutboundPort`].
 #[derive(Debug)]
 struct SharedRefusal<T>(Arc<T>);
 
@@ -616,7 +617,7 @@ impl<T> Clone for SharedRefusal<T> {
     }
 }
 
-impl<T: RefusalPort> RefusalPort for SharedRefusal<T> {
+impl<T: RefusalOutboundPort> RefusalOutboundPort for SharedRefusal<T> {
     fn refusal(&self, query: &RyoQlQuery, hosted: &[HostedRelation]) -> Refusal {
         self.0.refusal(query, hosted)
     }
@@ -653,15 +654,15 @@ impl<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf> QueryEnv
 where
     K: Instruments,
     B: RuleBudget,
-    S: SchedulerPort,
-    CS: SchedulerPort,
-    Co: CorpusPort,
+    S: SchedulerOutboundPort,
+    CS: SchedulerOutboundPort,
+    Co: CorpusOutboundPort,
     M: MissingContribution,
-    Ld: LoadPort,
-    Pg: PathGlobsPort,
-    C: CachePort,
-    R: SessionReportPort,
-    Rf: RefusalPort,
+    Ld: LoadOutboundPort,
+    Pg: PathGlobsOutboundPort,
+    C: CacheOutboundPort,
+    R: SessionReportOutboundPort,
+    Rf: RefusalOutboundPort,
 {
     type CrossFile = SharedCrossFile<SdkCrossFileService<K, B, CS, M>>;
     type Scan = SharedScan<ScanService<SdkScanEnv<K>>>;
@@ -676,7 +677,7 @@ where
     type Instruments = K;
 }
 
-/// Static `RowsEnv` extending the shared services with a concrete [`MemoryPort`] and
+/// Static `RowsEnv` extending the shared services with a concrete [`MemoryOutboundPort`] and
 /// [`SdkHeadings`].
 struct SdkRowsEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem> {
     /// Measuring kit type marker.
@@ -710,16 +711,16 @@ impl<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem> RowsEnv
 where
     K: Instruments,
     B: RuleBudget,
-    S: SchedulerPort,
-    CS: SchedulerPort,
-    Co: CorpusPort,
+    S: SchedulerOutboundPort,
+    CS: SchedulerOutboundPort,
+    Co: CorpusOutboundPort,
     M: MissingContribution,
-    Ld: LoadPort,
-    Pg: PathGlobsPort,
-    C: CachePort,
-    R: SessionReportPort,
-    Rf: RefusalPort,
-    Mem: MemoryPort,
+    Ld: LoadOutboundPort,
+    Pg: PathGlobsOutboundPort,
+    C: CacheOutboundPort,
+    R: SessionReportOutboundPort,
+    Rf: RefusalOutboundPort,
+    Mem: MemoryOutboundPort,
 {
     type CrossFile = SharedCrossFile<SdkCrossFileService<K, B, CS, M>>;
     type Scan = SharedScan<ScanService<SdkScanEnv<K>>>;
@@ -760,8 +761,8 @@ pub(crate) struct ComposedParts<K, B, S, CS, M, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
     B: RuleBudget,
-    S: SchedulerPort,
-    CS: SchedulerPort,
+    S: SchedulerOutboundPort,
+    CS: SchedulerOutboundPort,
     M: MissingContribution,
 {
     /// Constructed per-file scan engine.
@@ -790,8 +791,8 @@ impl<K, B, S, CS, M, Ld, Pg, C, R, Rf> Clone for ComposedParts<K, B, S, CS, M, L
 where
     K: Instruments,
     B: RuleBudget,
-    S: SchedulerPort + Clone,
-    CS: SchedulerPort,
+    S: SchedulerOutboundPort + Clone,
+    CS: SchedulerOutboundPort,
     M: MissingContribution,
     C: Clone,
 {
@@ -862,7 +863,7 @@ pub(crate) fn compose<K, B, S, M, Ld, Pg, C, R, Rf>(
 where
     K: Instruments,
     B: RuleBudget,
-    S: SchedulerPort + Clone,
+    S: SchedulerOutboundPort + Clone,
     M: MissingContribution,
 {
     let kit = parts.kit;
@@ -988,7 +989,7 @@ impl<K: Instruments> RunComposer<K> {
         scheduler: &S,
     ) -> SdkClosedScheduler<S, K>
     where
-        S: SchedulerPort + Clone,
+        S: SchedulerOutboundPort + Clone,
     {
         let host_cap = u32::from(self.connections.host_workers()).max(1_u32);
         let effective_closed = u32::from(closed_workers).min(host_cap);
@@ -1086,9 +1087,9 @@ impl<K: Instruments> RunComposer<K> {
         pack_cache: PackCachePolicy,
         workers: &WorkerFactories<K>,
     ) -> SharedRunPorts<
-        impl LoadPort + use<K>,
-        impl RefusalPort + use<K>,
-        impl PathGlobsPort + use<K>,
+        impl LoadOutboundPort + use<K>,
+        impl RefusalOutboundPort + use<K>,
+        impl PathGlobsOutboundPort + use<K>,
     > {
         let parse = ParseService::new(kernels.syntax.clone(), self.kit.clone());
         let loader = LoadService::<SdkLoadEnv<K>>::new(
@@ -1139,15 +1140,15 @@ impl<K: Instruments> RunComposer<K> {
     ) -> impl QueryUseCase + use<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
     where
         B: RuleBudget,
-        S: SchedulerPort + Clone,
-        CS: SchedulerPort,
-        Co: CorpusPort,
+        S: SchedulerOutboundPort + Clone,
+        CS: SchedulerOutboundPort,
+        Co: CorpusOutboundPort,
         M: MissingContribution,
-        Ld: LoadPort,
-        Pg: PathGlobsPort,
-        C: CachePort + Clone,
-        R: SessionReportPort,
-        Rf: RefusalPort,
+        Ld: LoadOutboundPort,
+        Pg: PathGlobsOutboundPort,
+        C: CacheOutboundPort + Clone,
+        R: SessionReportOutboundPort,
+        Rf: RefusalOutboundPort,
     {
         ryo_query::inbound::use_cases::query::use_case::QueryUseCaseImpl::<
             SdkQueryEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf>,
@@ -1178,8 +1179,8 @@ impl<K: Instruments> RunComposer<K> {
     ) -> Linter<impl LintEntryServicePort>
     where
         C: KeptRun + 'static,
-        R: SessionReportPort + 'static,
-        S: SchedulerPort + 'static,
+        R: SessionReportOutboundPort + 'static,
+        S: SchedulerOutboundPort + 'static,
     {
         let start = self.kit.enter(PointName::from(SdkRunPoint::LinterNew));
         let workers = languages.workers;
@@ -1251,7 +1252,7 @@ impl<K: Instruments> RunComposer<K> {
         Linter { inner: measured }
     }
 
-    /// Builds a composed [`Runner`] over an injected [`MemoryPort`] so services are wired once and
+    /// Builds a composed [`Runner`] over an injected [`MemoryOutboundPort`] so services are wired once and
     /// `memory.budget()` is probed exactly once per [`Runner::run`] invocation.
     fn build_runner_with_memory<S, M>(
         self,
@@ -1260,8 +1261,8 @@ impl<K: Instruments> RunComposer<K> {
         memory_port: M,
     ) -> Runner<impl RunEntryServicePort>
     where
-        S: SchedulerPort + 'static,
-        M: MemoryPort + 'static,
+        S: SchedulerOutboundPort + 'static,
+        M: MemoryOutboundPort + 'static,
     {
         let workers = languages.workers;
         let linked = Languages(languages.connections);
@@ -1373,8 +1374,8 @@ impl<K: Instruments> RunComposer<K> {
 struct RunEntryService<K, S, M, D, F, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
-    S: SchedulerPort + Clone,
-    M: MemoryPort,
+    S: SchedulerOutboundPort + Clone,
+    M: MemoryOutboundPort,
     D: DiskCorpusFactory,
     F: MissingContribution,
 {
@@ -1422,15 +1423,15 @@ impl<K, S, M, D, F, Ld, Pg, C, R, Rf> RunEntryServicePort
     for RunEntryService<K, S, M, D, F, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
-    S: SchedulerPort + Clone + 'static,
-    M: MemoryPort + 'static,
+    S: SchedulerOutboundPort + Clone + 'static,
+    M: MemoryOutboundPort + 'static,
     D: DiskCorpusFactory + Clone + 'static,
     F: MissingContribution + Clone + 'static,
-    Ld: LoadPort + 'static,
-    Pg: PathGlobsPort + 'static,
-    C: CachePort + Clone + 'static,
-    R: SessionReportPort + 'static,
-    Rf: RefusalPort + 'static,
+    Ld: LoadOutboundPort + 'static,
+    Pg: PathGlobsOutboundPort + 'static,
+    C: CacheOutboundPort + Clone + 'static,
+    R: SessionReportOutboundPort + 'static,
+    Rf: RefusalOutboundPort + 'static,
 {
     fn run(&self, request: RunRequest) -> Result<RunReport, RowsError> {
         if request.root.to_str().is_none() {
@@ -1510,7 +1511,7 @@ pub(super) fn build_silent_linter<C, S>(
 ) -> Linter<impl LintEntryServicePort>
 where
     C: KeptRun + 'static,
-    S: SchedulerPort + 'static,
+    S: SchedulerOutboundPort + 'static,
 {
     build_linter(
         connections,
@@ -1532,8 +1533,8 @@ pub(super) fn build_linter<C, K, R, S>(
 where
     C: KeptRun + 'static,
     K: Instruments,
-    R: SessionReportPort + 'static,
-    S: SchedulerPort + 'static,
+    R: SessionReportOutboundPort + 'static,
+    S: SchedulerOutboundPort + 'static,
 {
     RunComposer::new(connections, languages.kit.clone())
         .build_linter(languages, pool, cache, report)
@@ -1547,7 +1548,7 @@ pub(super) fn build_silent_runner<S>(
     memory: MemoryBudget,
 ) -> Runner<impl RunEntryServicePort>
 where
-    S: SchedulerPort + 'static,
+    S: SchedulerOutboundPort + 'static,
 {
     let memory_port = ryo_query::outbound::memory::factory::sysinfo(memory, InstrumentsOff);
     RunComposer::new(connections, languages.kit).build_runner_with_memory(
@@ -1567,13 +1568,13 @@ pub(super) fn build_runner<K, S>(
 ) -> Runner<impl RunEntryServicePort>
 where
     K: Instruments,
-    S: SchedulerPort + 'static,
+    S: SchedulerOutboundPort + 'static,
 {
     let memory_port = ryo_query::outbound::memory::factory::sysinfo(memory, languages.kit.clone());
     build_runner_with_memory(connections, languages, pool, memory_port)
 }
 
-/// Builds a [`Runner`] over an injected [`MemoryPort`] so tests can verify single-probe and
+/// Builds a [`Runner`] over an injected [`MemoryOutboundPort`] so tests can verify single-probe and
 /// failure-propagation behavior without touching the host OS probe.
 pub(super) fn build_runner_with_memory<K, S, M>(
     connections: QueryRunConnections,
@@ -1583,8 +1584,8 @@ pub(super) fn build_runner_with_memory<K, S, M>(
 ) -> Runner<impl RunEntryServicePort>
 where
     K: Instruments,
-    S: SchedulerPort + 'static,
-    M: MemoryPort + 'static,
+    S: SchedulerOutboundPort + 'static,
+    M: MemoryOutboundPort + 'static,
 {
     RunComposer::new(connections, languages.kit.clone()).build_runner_with_memory(
         languages,

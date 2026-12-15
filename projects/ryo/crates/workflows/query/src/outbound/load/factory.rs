@@ -7,7 +7,6 @@
 //! The frame-read measurement covers validation, payload decoding and domain
 //! restoration, excluding disk I/O.
 
-use super::adapters::programs::adapter::LoadProgramsAdapter;
 use super::adapters::programs::concepts::operator_codec::service::PackRelations;
 use super::adapters::programs::concepts::pack_key::service::PackKeyService;
 use super::adapters::programs::concepts::{
@@ -22,8 +21,8 @@ use super::adapters::programs::concepts::{
     program_codec::service::{ProgramCodec, ProgramCodecService},
     step_codec::service::StepCodecService,
 };
-use super::adapters::programs::types::CodecPrimitives;
-use super::interface::LoadPort;
+use super::adapters::programs::types::{CodecPrimitives, PackCacheState};
+use super::interface::LoadOutboundPort;
 use super::types::PackCachePolicy;
 use instrumentation::Instruments;
 use ryo_programs::Load;
@@ -31,24 +30,24 @@ use ryo_programs::Load;
 use ryo_relations::catalog::interface::Catalog;
 
 /// Wraps a `ryo_programs::Load` service as the `load` port without on-disk pack caching.
-#[must_use = "use the constructed programs load adapter as a LoadPort"]
-pub fn programs<L, I>(loader: L, kit: I) -> impl LoadPort
+#[must_use = "use the constructed programs load adapter as a LoadOutboundPort"]
+pub fn programs<L, I>(loader: L, kit: I) -> impl LoadOutboundPort
 where
     L: Load + 'static,
     I: Instruments,
 {
-    LoadProgramsAdapter::new(loader, kit)
+    super::adapters::programs::factory::new(loader, (), kit)
 }
 
 /// Wraps a `ryo_programs::Load` service with canonical BLAKE3 keys and a fail-closed on-disk `.ryopack` cache.
-#[must_use = "use the constructed cached programs load adapter as a LoadPort"]
+#[must_use = "use the constructed cached programs load adapter as a LoadOutboundPort"]
 pub fn programs_with_blake3_cache<L, C, X, I>(
     loader: L,
     catalog: C,
     snapshots: X,
     cache: PackCachePolicy,
     kit: I,
-) -> impl LoadPort
+) -> impl LoadOutboundPort
 where
     L: Load + 'static,
     C: Catalog + Clone + Send + Sync,
@@ -82,25 +81,27 @@ where
         loader: L,
         snapshots: X,
         cache: PackCachePolicy,
-    ) -> impl LoadPort
+    ) -> impl LoadOutboundPort
     where
         L: Load,
         X: ryo_programs::ProgramSnapshots<Instruments = I> + Clone + Send + Sync,
     {
         let kit = self.kit.clone();
-        LoadProgramsAdapter::with_cache(
+        super::adapters::programs::factory::new(
             loader,
-            cache,
-            PackKeyService::new(
-                self.catalog.clone(),
-                ryo_relations::CatalogService,
-                kit.clone(),
-            ),
-            FrameCodecService::new(
-                super::adapters::programs::types::PostcardEnvelope,
-                self.codec_with(snapshots.clone()),
-                move |snapshot| snapshots.restore_programs(snapshot),
-                kit.clone(),
+            PackCacheState::resolve(
+                cache,
+                PackKeyService::new(
+                    self.catalog.clone(),
+                    ryo_relations::CatalogService,
+                    kit.clone(),
+                ),
+                FrameCodecService::new(
+                    super::adapters::programs::types::PostcardEnvelope,
+                    self.codec_with(snapshots.clone()),
+                    move |snapshot| snapshots.restore_programs(snapshot),
+                    kit.clone(),
+                ),
             ),
             kit,
         )

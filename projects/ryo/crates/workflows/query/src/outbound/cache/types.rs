@@ -104,7 +104,7 @@ pub struct KeptEntry {
     pub scope: KeptScope,
 }
 
-/// Whether a [`super::interface::CachePort`] retains and serves entries or discards all writes.
+/// Whether a [`super::interface::CacheOutboundPort`] retains and serves entries or discards all writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CachePersistence {
     /// Store reads and keeps findings entries.
@@ -240,13 +240,13 @@ impl From<ScopeIndex> for usize {
 /// Measuring points recorded by `cache` port adapters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CachePoint {
-    /// One [`super::interface::CachePort::read`] invocation.
+    /// One [`super::interface::CacheOutboundPort::read`] invocation.
     Read,
     /// Reading raw bytes from `.ryo_cache/findings.bin`.
     ReadIo,
     /// Decoding on-disk bytes into [`Kept`].
     ReadDecode,
-    /// One [`super::interface::CachePort::keep`] invocation.
+    /// One [`super::interface::CacheOutboundPort::keep`] invocation.
     Keep,
     /// Encoding merged scopes into on-disk bytes.
     KeepEncode,

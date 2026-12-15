@@ -50,13 +50,14 @@ use ryo_query::outbound::corpus::types::{
 };
 use ryo_query::outbound::load::types::LoadGroups;
 use ryo_query::{
-    CacheError, CachePort, CaseSource, ClosedInventory, Corpus, CorpusError, CorpusFile,
-    CorpusListing, CorpusPort, ExecutablePermission, Glob, GlobPathOrdinal, Heading, JobNumber,
-    LoadPort, MemoryBytes, MemoryError, MemoryPort, NamedQuery, PathGlobsError, PathGlobsPort,
-    ProjectAuthorityInputs, QueryApplicability, QueryError, QueryHeadingsError, QueryHeadingsPort,
-    QueryReport, QueryRequest, ReadFailure, Refusal, RefusalPort, RepositorySource, RequestHosts,
-    RoundTally, RowLimit, RowsError, RunReport, RunRequest, SchedulerError, SchedulerPort,
-    SessionReportPort, SourceLanguage, SourceText, Spread,
+    CacheError, CacheOutboundPort, CaseSource, ClosedInventory, Corpus, CorpusError, CorpusFile,
+    CorpusListing, CorpusOutboundPort, ExecutablePermission, Glob, GlobPathOrdinal, Heading,
+    JobNumber, LoadOutboundPort, MemoryBytes, MemoryError, MemoryOutboundPort, NamedQuery,
+    PathGlobsError, PathGlobsOutboundPort, ProjectAuthorityInputs, QueryApplicability, QueryError,
+    QueryHeadingsError, QueryHeadingsOutboundPort, QueryReport, QueryRequest, ReadFailure, Refusal,
+    RefusalOutboundPort, RepositorySource, RequestHosts, RoundTally, RowLimit, RowsError,
+    RunReport, RunRequest, SchedulerError, SchedulerOutboundPort, SessionReportOutboundPort,
+    SourceLanguage, SourceText, Spread,
 };
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
@@ -106,7 +107,7 @@ struct Behavior {
     lookup_error: Option<CacheError>,
     /// Whether the BDD scheduler should fail with `SchedulerError::NoWorkers`.
     fail_scheduler: bool,
-    /// Optional spanned refusal returned by `RefusalPort`.
+    /// Optional spanned refusal returned by `RefusalOutboundPort`.
     spanned_refusal: Option<Refusal>,
     /// Scan mode active for `query` scenarios.
     scan_mode: BddScanMode,
@@ -130,7 +131,7 @@ struct Behavior {
     rows_limit: RowLimit,
     /// Captured `rows` verdict.
     rows_result: Option<Result<RunReport, RowsError>>,
-    /// Observed `MemoryPort::budget` calls during `rows`.
+    /// Observed `MemoryOutboundPort::budget` calls during `rows`.
     rows_memory_budget_calls: usize,
 }
 
@@ -504,7 +505,7 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for BddLoadEnv {
     }
 }
 
-/// Self-contained `LoadPort` counting every load envelope call.
+/// Self-contained `LoadOutboundPort` counting every load envelope call.
 #[derive(Clone, Debug)]
 struct BddLoad {
     /// Envelope call counter.
@@ -632,7 +633,7 @@ fn bdd_load_group(
     }
 }
 
-impl LoadPort for BddLoad {
+impl LoadOutboundPort for BddLoad {
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let rec = Recorder::default();
@@ -692,7 +693,7 @@ impl LoadPort for BddLoad {
     }
 }
 
-/// In-memory `CorpusPort` for BDD scenarios.
+/// In-memory `CorpusOutboundPort` for BDD scenarios.
 #[derive(Clone, Debug, Default)]
 struct BddCorpus {
     /// Stored files keyed by path.
@@ -708,7 +709,7 @@ fn given_stamp(file: &CorpusFile) -> Stamp {
     }
 }
 
-impl CorpusPort for BddCorpus {
+impl CorpusOutboundPort for BddCorpus {
     fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
         match listing {
             CorpusListing::Listed(paths) => Ok(CorpusInventory::Listed {
@@ -785,11 +786,11 @@ impl CorpusPort for BddCorpus {
     fn observed(&self, _visit: impl FnMut(&Path, ObservedEntryState)) {}
 }
 
-/// Simple `PathGlobsPort` accepting all paths when filters are empty.
+/// Simple `PathGlobsOutboundPort` accepting all paths when filters are empty.
 #[derive(Clone, Copy, Debug, Default)]
 struct BddGlobs;
 
-impl PathGlobsPort for BddGlobs {
+impl PathGlobsOutboundPort for BddGlobs {
     type Compiled = Vec<String>;
 
     fn compile(&self, globs: &[Glob]) -> Result<Self::Compiled, PathGlobsError> {
@@ -823,7 +824,7 @@ impl PathGlobsPort for BddGlobs {
     }
 }
 
-/// In-memory `CachePort` for BDD scenarios.
+/// In-memory `CacheOutboundPort` for BDD scenarios.
 #[derive(Clone, Debug)]
 struct BddCache {
     /// Shared kept scopes map.
@@ -832,7 +833,7 @@ struct BddCache {
     lookup_error: Option<CacheError>,
 }
 
-impl CachePort for BddCache {
+impl CacheOutboundPort for BddCache {
     fn persistence(&self) -> ryo_query::outbound::cache::types::CachePersistence {
         ryo_query::outbound::cache::types::CachePersistence::Active
     }
@@ -863,35 +864,35 @@ impl CachePort for BddCache {
     }
 }
 
-/// Discard `SessionReportPort` for BDD.
+/// Discard `SessionReportOutboundPort` for BDD.
 #[derive(Clone, Copy, Debug, Default)]
 struct BddSessionReport;
 
-impl SessionReportPort for BddSessionReport {
+impl SessionReportOutboundPort for BddSessionReport {
     fn round(&self, _tally: &RoundTally) {}
 }
 
-/// Scripted `RefusalPort` for BDD.
+/// Scripted `RefusalOutboundPort` for BDD.
 #[derive(Clone, Debug)]
 struct BddRefusal {
     /// Scripted answer (`Unspanned` when `None`).
     answer: Option<Refusal>,
 }
 
-impl RefusalPort for BddRefusal {
+impl RefusalOutboundPort for BddRefusal {
     fn refusal(&self, _query: &RyoQlQuery, _hosted: &[HostedRelation]) -> Refusal {
         self.answer.clone().unwrap_or(Refusal::Unspanned)
     }
 }
 
-/// Inline sequential `SchedulerPort` for BDD.
+/// Inline sequential `SchedulerOutboundPort` for BDD.
 #[derive(Clone, Copy, Debug, Default)]
 struct BddScheduler {
     /// Whether `spread` should fail with `SchedulerError::NoWorkers`.
     fail: bool,
 }
 
-impl SchedulerPort for BddScheduler {
+impl SchedulerOutboundPort for BddScheduler {
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
     where
         J: Send,
@@ -935,7 +936,7 @@ impl SchedulerPort for BddScheduler {
     }
 }
 
-/// Scripted `MemoryPort` for BDD `rows` scenarios.
+/// Scripted `MemoryOutboundPort` for BDD `rows` scenarios.
 #[derive(Clone, Debug)]
 struct BddMemory {
     /// Scripted budget answer.
@@ -946,7 +947,7 @@ struct BddMemory {
     budget_calls: Arc<AtomicUsize>,
 }
 
-impl MemoryPort for BddMemory {
+impl MemoryOutboundPort for BddMemory {
     fn budget(&self) -> Result<MemoryBytes, MemoryError> {
         let _prev = self.budget_calls.fetch_add(1_usize, Ordering::SeqCst);
         self.budget.clone()
@@ -960,14 +961,14 @@ impl MemoryPort for BddMemory {
 /// Shared synchronized queue of scripted heading results.
 type HeadingQueue = Arc<Mutex<VecDeque<Result<Vec<Heading>, QueryHeadingsError>>>>;
 
-/// Scripted `QueryHeadingsPort` for BDD `rows` scenarios.
+/// Scripted `QueryHeadingsOutboundPort` for BDD `rows` scenarios.
 #[derive(Clone, Debug)]
 struct BddHeadings {
     /// Queued answers popped in query order.
     answers: HeadingQueue,
 }
 
-impl QueryHeadingsPort for BddHeadings {
+impl QueryHeadingsOutboundPort for BddHeadings {
     fn headings(&self, _query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
         self.answers
             .lock()

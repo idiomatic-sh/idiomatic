@@ -3,7 +3,7 @@
 use crate::outbound::corpus::memory::{CorpusFixture, expected_lines, load_corpus, matches_rows};
 use instrumentation::Instruments;
 use ryo_query::outbound::cache::factory::memory as memory_cache;
-use ryo_query::outbound::cache::interface::CachePort as _;
+use ryo_query::outbound::cache::interface::CacheOutboundPort as _;
 use ryo_query::outbound::cache::types::{Kept, KeptEntry, KeptKey, KeptRecord, KeptScope};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::marker::PhantomData;
@@ -16,7 +16,7 @@ pub(crate) struct MemoryCacheState<I> {
     kit: I,
 }
 
-/// Replay case for `cache::factory::memory` (`CachePort::{keep, read}`).
+/// Replay case for `cache::factory::memory` (`CacheOutboundPort::{keep, read}`).
 pub(crate) struct MemoryCacheReplay<I>(PhantomData<I>);
 
 impl<I> ReplayCase<I> for MemoryCacheReplay<I>

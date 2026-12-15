@@ -1,12 +1,12 @@
 //! Stable measuring-point, outcome, and count names for the `path_globs` port.
 
-/// Measuring point covering `PathGlobsPort::compile`.
+/// Measuring point covering `PathGlobsOutboundPort::compile`.
 pub(crate) const POINT_PATH_GLOBS_COMPILE: &[u8] = b"path_globs.compile";
 
-/// Measuring point covering `PathGlobsPort::parse`.
+/// Measuring point covering `PathGlobsOutboundPort::parse`.
 pub(crate) const POINT_PATH_GLOBS_PARSE: &[u8] = b"path_globs.parse";
 
-/// Measuring point covering `PathGlobsPort::select`.
+/// Measuring point covering `PathGlobsOutboundPort::select`.
 pub(crate) const POINT_PATH_GLOBS_SELECT: &[u8] = b"path_globs.select";
 
 /// Count name for globs compiled in one call.

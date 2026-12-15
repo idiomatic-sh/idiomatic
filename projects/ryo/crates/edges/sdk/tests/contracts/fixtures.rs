@@ -4,10 +4,10 @@
 //! `RecordingInstruments`.
 
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use ryo::query::report::{RoundTally, SessionReportPort};
+use ryo::query::report::{RoundTally, SessionReportOutboundPort};
 use ryo::query::{
     EntryObservation, FilePath, Glob, LanguageName, LanguageRegistrations, ObservedEntryState,
-    SchedulerError, SchedulerPort,
+    SchedulerError, SchedulerOutboundPort,
 };
 use ryo_language::author::types::RootPath;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
@@ -951,7 +951,7 @@ pub(crate) fn multi_language_registrations() -> Result<LanguageRegistrations<Off
     Ok(bundle)
 }
 
-/// Local counting [`SchedulerPort`] running every job inline while tallying spreads and owner calls.
+/// Local counting [`SchedulerOutboundPort`] running every job inline while tallying spreads and owner calls.
 #[derive(Clone, Default)]
 pub(crate) struct CountingScheduler {
     /// Total jobs executed through `spread`.
@@ -962,7 +962,7 @@ pub(crate) struct CountingScheduler {
     pub(crate) owner_calls: Arc<AtomicUsize>,
 }
 
-impl SchedulerPort for CountingScheduler {
+impl SchedulerOutboundPort for CountingScheduler {
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
     where
         J: Send,
@@ -1000,7 +1000,7 @@ impl SchedulerPort for CountingScheduler {
     }
 }
 
-/// Local recording [`SessionReportPort`] capturing every [`RoundTally`] delivered per round.
+/// Local recording [`SessionReportOutboundPort`] capturing every [`RoundTally`] delivered per round.
 #[derive(Clone, Default)]
 pub(crate) struct RecordingReport {
     /// Ordered list of recorded round tallies.
@@ -1017,7 +1017,7 @@ impl RecordingReport {
     }
 }
 
-impl SessionReportPort for RecordingReport {
+impl SessionReportOutboundPort for RecordingReport {
     fn round(&self, tally: &RoundTally) {
         self.rounds
             .lock()

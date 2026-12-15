@@ -11,7 +11,7 @@ use ryo_query::outbound::cache::types::{
 use ryo_query::outbound::load::types::{
     PackBuild, PackCacheDirectory, PackCacheLocation, PackCachePolicy,
 };
-use ryo_query::{CachePort as _, WorkerCount};
+use ryo_query::{CacheOutboundPort as _, WorkerCount};
 use std::path::Path;
 
 /// Selector variant exercised by one `CASES` row.

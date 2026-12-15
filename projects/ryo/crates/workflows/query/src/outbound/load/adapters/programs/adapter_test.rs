@@ -1,7 +1,6 @@
 //! Contract, group-order forwarding, on-disk `.ryopack` cache, and instrumentation proofs for
-//! [`LoadProgramsAdapter`].
+//! `LoadProgramsAdapter`.
 
-use super::adapter::LoadProgramsAdapter;
 use super::concepts::frame_codec::service::{FrameCodec, FrameCodecService};
 use super::concepts::operator_codec::service::PackRelations;
 use super::concepts::pack_key::service::PackKey;
@@ -9,7 +8,7 @@ use super::concepts::pack_key::service::PackKeyService;
 use super::concepts::pack_wire::types::{WireBytes, WireOwnedBytes};
 use super::concepts::program_codec::service::ProgramCodec;
 use super::constants::{MAX_CACHED_PACKS, PACK_CHECKSUM_BYTES, PACK_FILE_EXTENSION};
-use super::types::{EncodedPack, PackFrameFault};
+use super::types::{EncodedPack, PackCacheState, PackFrameFault};
 use super::types::{PackDecodeFault, PackGroupKey};
 use super::types::{PackVersion, VersionLabel};
 use super::writer::{pack_file_path, packs_dir};
@@ -19,7 +18,7 @@ use crate::outbound::load::factory::{programs as programs_factory, programs_with
 use crate::outbound::load::fixtures::contract::check;
 use crate::outbound::load::fixtures::fake::empty_loaded_rules;
 use crate::outbound::load::fixtures::queries;
-use crate::outbound::load::interface::LoadPort as _;
+use crate::outbound::load::interface::LoadOutboundPort as _;
 use crate::outbound::load::types::{
     LoadGroup, LoadGroups, LoadOutcome, LoadPack, LoadPoint, LoadRule, PackBuild,
     PackBuildIdentity, PackCacheDirectory, PackCacheLocation, PackCachePolicy,
@@ -314,7 +313,7 @@ fn group_outcome_count(recorder: &Recorder, outcome: LoadOutcome) -> u64 {
 
 #[test]
 fn passes_contract() {
-    let adapter = LoadProgramsAdapter::new(MockLoad::default(), NoopInstruments);
+    let adapter = super::factory::new(MockLoad::default(), (), NoopInstruments);
     check(&adapter);
 
     let built = programs_factory(MockLoad::default(), NoopInstruments);
@@ -611,26 +610,28 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
         crate::outbound::load::fixtures::snapshots::prepared_snapshots(recorder.clone()),
         recorder.clone(),
     );
-    let adapter = LoadProgramsAdapter::with_cache(
+    let adapter = super::factory::new(
         loader.clone(),
-        PackCachePolicy::Enabled(PackCacheLocation {
-            directory: directory.clone(),
-            build: PackBuild::Explicit(build),
-        }),
-        AlternateKeys(PackKeyService::new(
-            CatalogService,
-            CatalogService,
-            recorder.clone(),
-        )),
-        MarkedFrame(FrameCodecService::new(
-            crate::outbound::load::adapters::programs::types::PostcardEnvelope,
-            MarkedPayload(PackFormat::new(CatalogService, recorder.clone()).program_codec()),
-            |snapshot| {
-                let _previous = restores.fetch_add(1, Ordering::SeqCst);
-                snapshots.restore_programs(snapshot)
-            },
-            recorder.clone(),
-        )),
+        PackCacheState::resolve(
+            PackCachePolicy::Enabled(PackCacheLocation {
+                directory: directory.clone(),
+                build: PackBuild::Explicit(build),
+            }),
+            AlternateKeys(PackKeyService::new(
+                CatalogService,
+                CatalogService,
+                recorder.clone(),
+            )),
+            MarkedFrame(FrameCodecService::new(
+                crate::outbound::load::adapters::programs::types::PostcardEnvelope,
+                MarkedPayload(PackFormat::new(CatalogService, recorder.clone()).program_codec()),
+                |snapshot| {
+                    let _previous = restores.fetch_add(1, Ordering::SeqCst);
+                    snapshots.restore_programs(snapshot)
+                },
+                recorder.clone(),
+            )),
+        ),
         recorder.clone(),
     );
     assert_eq!(adapter.load(LoadGroups { groups: &groups }).len(), 1);

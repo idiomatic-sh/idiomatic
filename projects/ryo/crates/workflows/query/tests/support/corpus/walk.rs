@@ -1,7 +1,7 @@
 //! Shared observations and post-timing checks for both corpus adapter replays.
 
 use ryo_language::{FilePath, ObservedEntryState, RootPath};
-use ryo_query::outbound::corpus::interface::CorpusPort;
+use ryo_query::outbound::corpus::interface::CorpusOutboundPort;
 use ryo_query::outbound::corpus::types::{
     CorpusEntry, CorpusInput, CorpusInventory, CorpusListing, FileExecutable, FileOrigin, FileStat,
     FileVersion, OriginatingRoot, OwnedCorpusEntry, RootState, StampedEntry,
@@ -62,7 +62,7 @@ pub(crate) struct Walk {
 }
 
 /// Exercise all eight port methods, retaining errors and original file buffers.
-pub(crate) fn walk(adapter: &impl CorpusPort, root: RootPath) -> Result<Walk, ReplayError> {
+pub(crate) fn walk(adapter: &impl CorpusOutboundPort, root: RootPath) -> Result<Walk, ReplayError> {
     let usable = adapter.root();
     let CorpusInventory::Walked(inputs) = adapter
         .inventory(CorpusListing::Walked)

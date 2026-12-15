@@ -450,14 +450,14 @@ pub enum ResolvedSourceLanguage {
 pub enum RefusalDisposition {
     /// Rule lacked a required parameter (`MissingParameter`).
     MissingParameter,
-    /// Rule compared an unknown syntax kind (`Unrunnable` directly without calling `RefusalPort`).
+    /// Rule compared an unknown syntax kind (`Unrunnable` directly without calling `RefusalOutboundPort`).
     UnknownKind {
         /// Original diagnostic message.
         reason: DiagnosticText,
     },
-    /// Rule failed lowering for another reason and should consult `RefusalPort` once.
+    /// Rule failed lowering for another reason and should consult `RefusalOutboundPort` once.
     ConsultRefusalPort {
-        /// Fallback diagnostic message if `RefusalPort` answers `Unspanned`.
+        /// Fallback diagnostic message if `RefusalOutboundPort` answers `Unspanned`.
         fallback: DiagnosticText,
     },
 }

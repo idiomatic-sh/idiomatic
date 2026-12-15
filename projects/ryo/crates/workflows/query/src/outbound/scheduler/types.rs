@@ -106,7 +106,7 @@ impl fmt::Display for JobNumber {
     }
 }
 
-/// Ordered results returned by [`super::interface::SchedulerPort::spread`].
+/// Ordered results returned by [`super::interface::SchedulerOutboundPort::spread`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Spread<T> {
     /// One answer per submitted job, in deterministic job-index order.

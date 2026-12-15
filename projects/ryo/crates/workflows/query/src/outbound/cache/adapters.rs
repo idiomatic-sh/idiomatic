@@ -1,5 +1,5 @@
 //! Implementations of the `cache` port.
 
-pub(super) mod discard;
-pub(super) mod file;
-pub(super) mod memory;
+pub(crate) mod discard;
+pub(crate) mod file;
+pub(crate) mod memory;

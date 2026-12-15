@@ -1,6 +1,6 @@
 //! Contract and scripted-response proofs for [`LoadFake`].
 
-use super::super::super::interface::LoadPort as _;
+use super::super::super::interface::LoadOutboundPort as _;
 use super::super::super::types::{LoadGroup, LoadGroups};
 use super::super::contract::check;
 use super::{LoadFake, empty_loaded_rules};

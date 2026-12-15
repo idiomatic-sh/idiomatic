@@ -9,7 +9,7 @@ use ryo_language::{FilePath, ObservedEntryState};
 use std::path::Path;
 
 /// Owns repository file discovery, content reads, metadata stats, and project entry observations.
-pub trait CorpusPort: Send + Sync {
+pub trait CorpusOutboundPort: Send + Sync {
     /// Lists the files of one request: walks the root for `Walked`, or retains caller paths for
     /// `Listed` with no filesystem calls.
     ///

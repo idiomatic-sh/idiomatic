@@ -5,7 +5,7 @@ use crate::outbound::corpus::memory::{
 };
 use instrumentation::Instruments;
 use ryo_query::outbound::refusal::factory::unspanned as unspanned_refusal;
-use ryo_query::outbound::refusal::interface::RefusalPort as _;
+use ryo_query::outbound::refusal::interface::RefusalOutboundPort as _;
 use ryo_query::outbound::refusal::types::Refusal;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::marker::PhantomData;
@@ -18,7 +18,7 @@ pub(crate) struct RefusalState<I> {
     kit: I,
 }
 
-/// Replay case for `RefusalPort::refusal`.
+/// Replay case for `RefusalOutboundPort::refusal`.
 pub(crate) struct RefusalReplay<I>(PhantomData<I>);
 
 impl<I> ReplayCase<I> for RefusalReplay<I>

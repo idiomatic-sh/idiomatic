@@ -3,7 +3,7 @@
 use crate::outbound::corpus::memory::{CorpusFixture, expected_lines, load_corpus, matches_rows};
 use instrumentation::Instruments;
 use ryo_query::outbound::scheduler::factory::sequential as sequential_scheduler;
-use ryo_query::outbound::scheduler::interface::SchedulerPort as _;
+use ryo_query::outbound::scheduler::interface::SchedulerOutboundPort as _;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::marker::PhantomData;
 
@@ -15,7 +15,7 @@ pub(crate) struct SequentialState<I> {
     kit: I,
 }
 
-/// Replay case for `scheduler::factory::sequential` (`SchedulerPort::{on_owner, spread}`).
+/// Replay case for `scheduler::factory::sequential` (`SchedulerOutboundPort::{on_owner, spread}`).
 pub(crate) struct SequentialReplay<I>(PhantomData<I>);
 
 impl<I> ReplayCase<I> for SequentialReplay<I>

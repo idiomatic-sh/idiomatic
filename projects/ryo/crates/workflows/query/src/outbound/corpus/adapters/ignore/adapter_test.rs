@@ -1,4 +1,4 @@
-//! Contract, gitignore, skipped-directory, stability, and cache-bound tests for [`CorpusIgnoreAdapter`].
+//! Contract, gitignore, skipped-directory, stability, and cache-bound tests for `CorpusIgnoreAdapter`.
 
 use super::adapter::{CorpusIgnoreAdapter, check_read_size_ceiling, read_is_stable};
 use super::constants::OBSERVED_ENTRIES_CACHE;
@@ -8,7 +8,7 @@ use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::factory::ignore as ignore_factory;
 use crate::outbound::corpus::fixtures::contract::check;
 use crate::outbound::corpus::fixtures::fake::NoopInstruments;
-use crate::outbound::corpus::interface::CorpusPort as _;
+use crate::outbound::corpus::interface::CorpusOutboundPort as _;
 use crate::outbound::corpus::types::{
     CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
     FileOrigin, FileSize, FileStat, ObservationLimit, ObservationStatus, OriginatingRoot,
@@ -34,7 +34,7 @@ fn contract_dir() -> TempDir {
 fn passes_contract() {
     let dir = contract_dir();
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
-    let adapter = CorpusIgnoreAdapter::new(
+    let adapter = super::factory::new(
         root.clone(),
         Vec::new(),
         SkippedDirectories::default(),
@@ -82,7 +82,7 @@ fn walked_respects_gitignore_skipped_directories_and_deterministic_sort() {
         FilePath::from(String::from("vendor")),
         FilePath::from(String::from("./exact/sub")),
     ]);
-    let adapter = CorpusIgnoreAdapter::new(root, Vec::new(), skipped, NoopInstruments);
+    let adapter = super::factory::new(root, Vec::new(), skipped, NoopInstruments);
     let walked = adapter
         .inventory(CorpusListing::Walked)
         .expect("walked inventory succeeds");
@@ -111,8 +111,7 @@ fn beside_overrides_read_stat_executable_but_not_observe_entry() {
         path: overlay_path.clone(),
         bytes: OwnedFileBytes::from(b"overlay bytes".as_slice()),
     }];
-    let adapter =
-        CorpusIgnoreAdapter::new(root, beside, SkippedDirectories::default(), NoopInstruments);
+    let adapter = super::factory::new(root, beside, SkippedDirectories::default(), NoopInstruments);
 
     let read = adapter
         .read(CorpusEntry::Listed(&overlay_path))
@@ -139,7 +138,7 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
     let dir = contract_dir();
     let recorder = Recorder::default();
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
-    let adapter = CorpusIgnoreAdapter::new(
+    let adapter = super::factory::new(
         root.clone(),
         Vec::new(),
         SkippedDirectories::default(),
@@ -180,7 +179,7 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
     assert_eq!(reopened.as_ref(), "cannot read the file");
 
     let file_as_root = RootPath::from(dir.path().join("a/one.rs").to_string_lossy().into_owned());
-    let not_dir_adapter = CorpusIgnoreAdapter::new(
+    let not_dir_adapter = super::factory::new(
         file_as_root,
         Vec::new(),
         SkippedDirectories::default(),
@@ -198,7 +197,7 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
             .to_string_lossy()
             .into_owned(),
     );
-    let unavailable = CorpusIgnoreAdapter::new(
+    let unavailable = super::factory::new(
         missing_root,
         Vec::new(),
         SkippedDirectories::default(),
@@ -248,12 +247,15 @@ fn ignore_tracks_observation_cap_and_beside_stamp_stability_without_65k_truncati
         path: overlay_path.clone(),
         bytes: OwnedFileBytes::from(b"fn overlay() {}\n".as_slice()),
     }];
-    let capped = CorpusIgnoreAdapter::with_observation_limit(
+    let capped = CorpusIgnoreAdapter::new(
         root.clone(),
         beside,
         SkippedDirectories::default(),
+        ObservedEntriesCache {
+            limit: ObservationLimit(2_usize),
+            ..ObservedEntriesCache::default()
+        },
         NoopInstruments,
-        ObservationLimit(2_usize),
     );
     let stale_overlay = StampedEntry {
         path: overlay_path.clone(),
@@ -297,6 +299,7 @@ fn ignore_tracks_observation_cap_and_beside_stamp_stability_without_65k_truncati
         root,
         Vec::new(),
         SkippedDirectories::default(),
+        ObservedEntriesCache::default(),
         NoopInstruments,
     );
     let count = 66_000_usize;
@@ -340,7 +343,7 @@ fn ignore_tracks_observation_cap_and_beside_stamp_stability_without_65k_truncati
 fn rejects_path_traversal_and_absolute_paths_and_non_regular_files() {
     let dir = contract_dir();
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
-    let adapter = CorpusIgnoreAdapter::new(
+    let adapter = super::factory::new(
         root.clone(),
         Vec::new(),
         SkippedDirectories::default(),
@@ -408,7 +411,7 @@ fn parent_gitignore_does_not_hide_corpus_files_and_malformed_gitignore_does_not_
     fs::write(child.join("sub/.gitignore"), b"[z-a]\n").expect("write bad gitignore");
 
     let root = RootPath::from(child.to_string_lossy().into_owned());
-    let adapter = CorpusIgnoreAdapter::new(
+    let adapter = super::factory::new(
         root,
         Vec::new(),
         SkippedDirectories::default(),
@@ -482,7 +485,7 @@ fn check_unix_non_utf8_and_fifo() {
         .expect("invoke mkfifo");
     assert!(status.success(), "mkfifo must succeed");
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
-    let adapter = CorpusIgnoreAdapter::new(
+    let adapter = super::factory::new(
         root,
         Vec::new(),
         SkippedDirectories::default(),

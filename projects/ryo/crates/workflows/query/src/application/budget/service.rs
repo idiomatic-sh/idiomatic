@@ -1,7 +1,7 @@
-//! Concrete [`ryo_engine::RuleBudget`] backed by an injected [`MemoryPort`] and measurement kit.
+//! Concrete [`ryo_engine::RuleBudget`] backed by an injected [`MemoryOutboundPort`] and measurement kit.
 
 use super::types::{BudgetOutcome, BudgetPoint};
-use crate::outbound::memory::interface::MemoryPort;
+use crate::outbound::memory::interface::MemoryOutboundPort;
 use crate::outbound::memory::types::MemoryBytes;
 use instrumentation::{Instruments, OutcomeName, PointName};
 use ryo_engine::{BudgetCheck, RuleBudget};
@@ -31,7 +31,7 @@ impl<M, I> ResidentBudget<M, I> {
     }
 }
 
-impl<M: MemoryPort, I: Instruments> RuleBudget for ResidentBudget<M, I> {
+impl<M: MemoryOutboundPort, I: Instruments> RuleBudget for ResidentBudget<M, I> {
     fn check(&self, _rule: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
         let point = PointName::from(BudgetPoint::Check);
         let start = self.instruments.enter(point);

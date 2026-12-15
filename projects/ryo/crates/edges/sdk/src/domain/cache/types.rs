@@ -3,7 +3,7 @@
 use ryo_language::RootPath;
 use ryo_query::outbound::cache::types::{CachePersistence, Kept};
 use ryo_query::outbound::load::types::PackCachePolicy;
-use ryo_query::{CacheError, CachePort, Message, SkippedDirectories, WorkerCount};
+use ryo_query::{CacheError, CacheOutboundPort, Message, SkippedDirectories, WorkerCount};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -69,7 +69,7 @@ pub(crate) fn normalize_path_with(
 ///
 /// The three built-in adapters (`cache::off`, `cache::memory`, and `cache::at`) implement this
 /// trait; a caller may also implement it for a custom store.
-pub trait KeptRun: CachePort {
+pub trait KeptRun: CacheOutboundPort {
     /// Returns the directories a disk walk beneath `root` must skip for this store.
     fn skipped(&self, root: &RootPath) -> SkippedDirectories;
 
@@ -89,14 +89,14 @@ pub(crate) struct InProcessStore<C> {
 }
 
 impl<C> InProcessStore<C> {
-    /// Wraps an in-process [`CachePort`] adapter as a [`KeptRun`] store.
+    /// Wraps an in-process [`CacheOutboundPort`] adapter as a [`KeptRun`] store.
     #[must_use = "pass InProcessStore into SDK composition or return to the caller"]
     pub(crate) const fn new(inner: C) -> Self {
         Self { inner }
     }
 }
 
-impl<C: CachePort> CachePort for InProcessStore<C> {
+impl<C: CacheOutboundPort> CacheOutboundPort for InProcessStore<C> {
     fn persistence(&self) -> CachePersistence {
         self.inner.persistence()
     }
@@ -110,7 +110,7 @@ impl<C: CachePort> CachePort for InProcessStore<C> {
     }
 }
 
-impl<C: CachePort> KeptRun for InProcessStore<C> {
+impl<C: CacheOutboundPort> KeptRun for InProcessStore<C> {
     fn skipped(&self, _root: &RootPath) -> SkippedDirectories {
         SkippedDirectories(Vec::new())
     }
@@ -165,7 +165,7 @@ impl<C> Clone for SharedKeptRun<C> {
     }
 }
 
-impl<C: CachePort> CachePort for SharedKeptRun<C> {
+impl<C: CacheOutboundPort> CacheOutboundPort for SharedKeptRun<C> {
     fn persistence(&self) -> CachePersistence {
         self.inner.persistence()
     }

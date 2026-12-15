@@ -1,11 +1,11 @@
 //! Shared behavioral contract every `cache` adapter and fake must pass.
 
 use super::super::constants::MAX_KEPT_SCOPES;
-use super::super::interface::CachePort;
+use super::super::interface::CacheOutboundPort;
 use super::super::types::{CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope};
 
-/// Verifies the baseline `CachePort` contract honored by every store (retaining or discard).
-pub(crate) fn check(adapter: &impl CachePort) {
+/// Verifies the baseline `CacheOutboundPort` contract honored by every store (retaining or discard).
+pub(crate) fn check(adapter: &impl CacheOutboundPort) {
     let initial = adapter.read().expect("fresh store read succeeds");
     assert!(
         initial.scopes.is_empty(),
@@ -44,7 +44,7 @@ pub(crate) fn check(adapter: &impl CachePort) {
 }
 
 /// Verifies retention, update-order replacement, and 8-scope eviction for retaining stores.
-pub(crate) fn check_retaining(adapter: &impl CachePort) {
+pub(crate) fn check_retaining(adapter: &impl CacheOutboundPort) {
     let first_key = KeptKey([11_u8; 16]);
     let second_key = KeptKey([12_u8; 16]);
     let initial = Kept {

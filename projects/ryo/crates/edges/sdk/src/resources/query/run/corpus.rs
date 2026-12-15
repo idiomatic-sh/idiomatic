@@ -15,7 +15,7 @@ use ryo_query::outbound::corpus::types::{
     OriginatingRoot, ReadFailure, RootState,
 };
 use ryo_query::{
-    Corpus, CorpusError, CorpusPort, Message, QueryError, QueryReport, QueryRequest,
+    Corpus, CorpusError, CorpusOutboundPort, Message, QueryError, QueryReport, QueryRequest,
     SkippedDirectories,
 };
 use ryo_table::Count;
@@ -27,10 +27,10 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 /// use-case table so long-lived linters scanning unbounded temporary directories cannot leak memory.
 const MAX_RETAINED_ROOTS: usize = 64_usize;
 
-/// Factory trait constructing a fresh disk-backed [`CorpusPort`] for a given [`RootPath`].
+/// Factory trait constructing a fresh disk-backed [`CorpusOutboundPort`] for a given [`RootPath`].
 pub(crate) trait DiskCorpusFactory: Send + Sync {
     /// Concrete disk corpus adapter constructed for one root.
-    type Corpus: CorpusPort;
+    type Corpus: CorpusOutboundPort;
 
     /// Builds a fresh disk corpus rooted at `root`.
     fn create_corpus(&self, root: RootPath) -> Self::Corpus;
@@ -69,7 +69,7 @@ where
     C: crate::domain::cache::types::KeptRun,
     K: Instruments,
     F: Fn(RootPath, SkippedDirectories, K) -> D + Send + Sync,
-    D: CorpusPort,
+    D: CorpusOutboundPort,
 {
     type Corpus = D;
 
@@ -81,7 +81,7 @@ where
     }
 }
 
-/// Per-root disk [`CorpusPort`] that swaps in a fresh `CorpusIgnoreAdapter` at the start of every
+/// Per-root disk [`CorpusOutboundPort`] that swaps in a fresh `CorpusIgnoreAdapter` at the start of every
 /// `lint` round (preventing stale `observe_entry` memoization across rounds) and clones its `Arc`
 /// before any filesystem I/O so no lock is ever held across disk reads or Rayon dispatch.
 pub(crate) struct RoundDiskCorpus<F: DiskCorpusFactory> {
@@ -138,7 +138,7 @@ impl<F: DiskCorpusFactory> fmt::Debug for RoundDiskCorpus<F> {
     }
 }
 
-impl<F: DiskCorpusFactory> CorpusPort for RoundDiskCorpus<F> {
+impl<F: DiskCorpusFactory> CorpusOutboundPort for RoundDiskCorpus<F> {
     fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
         let corpus = self.snapshot();
         corpus.inventory(listing)

@@ -1,7 +1,6 @@
 //! Contract, owner-thread, nested-spread, panic-abort, `WorkersAsked(0)`, and refusal tests for
-//! [`SchedulerRayonOverAdapter`].
+//! `SchedulerRayonOverAdapter`.
 
-use super::adapter::SchedulerRayonOverAdapter;
 use super::connection::OwnedPoolConnection;
 use crate::outbound::scheduler::errors::SchedulerError;
 use crate::outbound::scheduler::factory::{
@@ -9,7 +8,7 @@ use crate::outbound::scheduler::factory::{
 };
 use crate::outbound::scheduler::fixtures::contract::check;
 use crate::outbound::scheduler::fixtures::fake::NoopInstruments;
-use crate::outbound::scheduler::interface::SchedulerPort as _;
+use crate::outbound::scheduler::interface::SchedulerOutboundPort as _;
 use crate::outbound::scheduler::types::{SchedulerFailure, SchedulerPoint, WorkersAsked};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
@@ -85,7 +84,7 @@ fn passes_contract_across_owned_shared_and_default_worker_pools() {
             .build()
             .expect("build rayon pool"),
     );
-    let adapter = SchedulerRayonOverAdapter::new(pool, NoopInstruments);
+    let adapter = super::factory::new(pool, NoopInstruments);
     check(&adapter);
 
     let via_owned = rayon_factory(WorkersAsked::from(2_u32), NoopInstruments);
@@ -104,7 +103,7 @@ fn passes_contract_across_owned_shared_and_default_worker_pools() {
 #[test]
 fn on_owner_lands_on_one_thread_and_nested_spread_finishes() {
     let recorder = Recorder::default();
-    let adapter = SchedulerRayonOverAdapter::new(
+    let adapter = super::factory::new(
         OwnedPoolConnection::new(WorkersAsked::from(2_u32)),
         recorder.clone(),
     );
@@ -157,7 +156,7 @@ fn on_owner_lands_on_one_thread_and_nested_spread_finishes() {
 
 #[test]
 fn refused_pool_and_panicking_job_abort_remaining_work_and_keep_spans_balanced() {
-    let refused = SchedulerRayonOverAdapter::new(
+    let refused = super::factory::new(
         OwnedPoolConnection::refused(SchedulerError::Unavailable {
             reason: SchedulerFailure::from(String::from("pool refused")),
         }),
@@ -174,7 +173,7 @@ fn refused_pool_and_panicking_job_abort_remaining_work_and_keep_spans_balanced()
 
     let recorder = Recorder::default();
     let notifier = JobLeaveNotifier::new(recorder.clone());
-    let adapter = SchedulerRayonOverAdapter::new(
+    let adapter = super::factory::new(
         OwnedPoolConnection::new(WorkersAsked::from(2_u32)),
         notifier.clone(),
     );

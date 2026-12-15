@@ -5,9 +5,9 @@ use super::schemas::read as read_round_count;
 use super::types::{CheckSessionLineReport, NodeCountersEventReport, OffReport, RoundPresence};
 use core::marker::PhantomData;
 use instrumentation::{Instruments, Off as InstrumentsOff};
-use ryo_query::{RoundTally, SessionReportPort};
+use ryo_query::{RoundTally, SessionReportOutboundPort};
 
-impl<I: Instruments> SessionReportPort for CheckSessionLineReport<I> {
+impl<I: Instruments> SessionReportOutboundPort for CheckSessionLineReport<I> {
     fn round(&self, tally: &RoundTally) {
         if matches!(read_round_count(tally.calls), RoundPresence::Zero) {
             return;
@@ -33,7 +33,7 @@ pub(crate) fn compose<R>(parts: QueryReportParts<R>) -> R {
 
 /// Builds the silent session report sink that discards every round tally.
 #[must_use = "pass the session report sink into Linter::instrumented"]
-pub(crate) fn build_off() -> OffReport<InstrumentsOff, impl SessionReportPort> {
+pub(crate) fn build_off() -> OffReport<InstrumentsOff, impl SessionReportOutboundPort> {
     OffReport {
         inner: compose(QueryReportParts {
             sink: ryo_query::outbound::session_report::factory::off(InstrumentsOff),
@@ -70,7 +70,7 @@ where
 /// Builds an uninstrumented tracing `ryo::node_counters` report sink.
 #[must_use = "pass the session report sink into Linter::instrumented"]
 pub(crate) fn build_node_counters_event_silent()
--> NodeCountersEventReport<InstrumentsOff, impl SessionReportPort> {
+-> NodeCountersEventReport<InstrumentsOff, impl SessionReportOutboundPort> {
     build_node_counters_event(InstrumentsOff)
 }
 
@@ -78,7 +78,7 @@ pub(crate) fn build_node_counters_event_silent()
 #[must_use = "pass the session report sink into Linter::instrumented"]
 pub(crate) fn build_node_counters_event<I>(
     kit: I,
-) -> NodeCountersEventReport<I, impl SessionReportPort>
+) -> NodeCountersEventReport<I, impl SessionReportOutboundPort>
 where
     I: Instruments,
 {

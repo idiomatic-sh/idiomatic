@@ -6,7 +6,7 @@ use super::entry::{
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_query::{RoundTally, SessionReportPort as _};
+use ryo_query::{RoundTally, SessionReportOutboundPort as _};
 use ryo_table::Count;
 use std::sync::{Arc, Mutex, PoisonError};
 

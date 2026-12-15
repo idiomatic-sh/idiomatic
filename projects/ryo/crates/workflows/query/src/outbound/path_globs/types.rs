@@ -11,7 +11,7 @@ use instrumentation::{
 use ryo_language::FilePath;
 
 /// Strictly sorted, deduplicated repository-relative paths required by
-/// [`super::interface::PathGlobsPort::select`].
+/// [`super::interface::PathGlobsOutboundPort::select`].
 ///
 /// The inner vector is private so unsorted slices cannot bypass canonical sorting:
 ///
@@ -44,7 +44,7 @@ impl From<SortedPaths> for Vec<FilePath> {
     }
 }
 
-/// Zero-based index into a sorted path slice returned by [`super::interface::PathGlobsPort::select`].
+/// Zero-based index into a sorted path slice returned by [`super::interface::PathGlobsOutboundPort::select`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct GlobPathOrdinal(pub u32);
 

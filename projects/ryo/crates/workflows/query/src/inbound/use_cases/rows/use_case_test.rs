@@ -10,19 +10,19 @@ use crate::application::pipeline::types::Port;
 use crate::domain::decode::types::{Cell, CellNumber, CellSymbol, QueryPlurality, RowLimit, Slot};
 use crate::domain::route::types::RequestHosts;
 use crate::outbound::cache::fixtures::fake::CacheFake;
-use crate::outbound::cache::interface::CachePort as _;
+use crate::outbound::cache::interface::CacheOutboundPort as _;
 use crate::outbound::corpus::fixtures::fake::CorpusFake;
 use crate::outbound::corpus::types::{
     CorpusFile, FileExecutable, FileSize, OwnedFileBytes, ReadFailure,
 };
-use crate::outbound::load::interface::LoadPort;
+use crate::outbound::load::interface::LoadOutboundPort;
 use crate::outbound::load::types::LoadGroups;
 use crate::outbound::memory::errors::MemoryError;
-use crate::outbound::memory::interface::MemoryPort;
+use crate::outbound::memory::interface::MemoryOutboundPort;
 use crate::outbound::memory::types::{MemoryBytes, MemoryFailure};
 use crate::outbound::path_globs::fixtures::fake::PathGlobsFake;
 use crate::outbound::query_headings::errors::QueryHeadingsError;
-use crate::outbound::query_headings::interface::QueryHeadingsPort;
+use crate::outbound::query_headings::interface::QueryHeadingsOutboundPort;
 use crate::outbound::query_headings::types::{Heading, Message};
 use crate::outbound::refusal::fixtures::fake::RefusalFake;
 use crate::outbound::scheduler::fixtures::fake::SchedulerFake;
@@ -450,11 +450,11 @@ fn build_rows_lower(
     .lower()
 }
 
-/// Self-contained `LoadPort` for `rows` tests using public `ryo_programs::programs(...)`.
+/// Self-contained `LoadOutboundPort` for `rows` tests using public `ryo_programs::programs(...)`.
 #[derive(Clone, Debug, Default)]
 struct RowsKernelLoad;
 
-impl LoadPort for RowsKernelLoad {
+impl LoadOutboundPort for RowsKernelLoad {
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         let rec = Recorder::default();
         let operators =
@@ -555,7 +555,7 @@ impl LoadPort for RowsKernelLoad {
     }
 }
 
-/// Sequence-scripted `MemoryPort` supporting distinct before/after readings and call counting.
+/// Sequence-scripted `MemoryOutboundPort` supporting distinct before/after readings and call counting.
 #[derive(Clone, Debug)]
 struct SequenceMemory {
     /// Budget answer.
@@ -580,7 +580,7 @@ impl SequenceMemory {
     }
 }
 
-impl MemoryPort for SequenceMemory {
+impl MemoryOutboundPort for SequenceMemory {
     fn budget(&self) -> Result<MemoryBytes, MemoryError> {
         let _prev = self.budget_calls.fetch_add(1_usize, Ordering::SeqCst);
         self.budget.clone()
@@ -604,7 +604,7 @@ impl MemoryPort for SequenceMemory {
 /// Shared synchronized queue of scripted heading answers.
 type HeadingQueue = Arc<Mutex<VecDeque<Result<Vec<Heading>, QueryHeadingsError>>>>;
 
-/// Scripted `QueryHeadingsPort` answering a queue of per-query results.
+/// Scripted `QueryHeadingsOutboundPort` answering a queue of per-query results.
 #[derive(Clone, Debug)]
 struct SequenceHeadings {
     /// Per-query answers popped in order.
@@ -620,7 +620,7 @@ impl SequenceHeadings {
     }
 }
 
-impl QueryHeadingsPort for SequenceHeadings {
+impl QueryHeadingsOutboundPort for SequenceHeadings {
     fn headings(&self, _query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
         self.answers
             .lock()
@@ -1135,7 +1135,7 @@ fn pipeline_budget_size_path_and_language_errors_map_cleanly() {
 #[derive(Clone, Copy, Default)]
 struct PlentyMemory;
 
-impl MemoryPort for PlentyMemory {
+impl MemoryOutboundPort for PlentyMemory {
     fn budget(&self) -> Result<MemoryBytes, MemoryError> {
         Ok(MemoryBytes::from(u64::MAX))
     }
@@ -1148,7 +1148,7 @@ impl MemoryPort for PlentyMemory {
 #[derive(Clone, Copy, Default)]
 struct RegressionHeadings;
 
-impl QueryHeadingsPort for RegressionHeadings {
+impl QueryHeadingsOutboundPort for RegressionHeadings {
     fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
         let root_text: &str = ryo_ryoql::syntax::service::root(query).into();
         if root_text.contains("filesystem.file") {
@@ -1170,13 +1170,13 @@ struct FullRowsEnv<Ca, Co, L, P, R, Sc, Sr> {
 
 impl<Ca, Co, L, P, R, Sc, Sr> RowsEnv for FullRowsEnv<Ca, Co, L, P, R, Sc, Sr>
 where
-    Ca: crate::outbound::cache::interface::CachePort,
-    Co: crate::outbound::corpus::interface::CorpusPort,
-    L: LoadPort,
-    P: crate::outbound::path_globs::interface::PathGlobsPort,
-    R: crate::outbound::refusal::interface::RefusalPort,
-    Sc: crate::outbound::scheduler::interface::SchedulerPort,
-    Sr: crate::outbound::session_report::interface::SessionReportPort,
+    Ca: crate::outbound::cache::interface::CacheOutboundPort,
+    Co: crate::outbound::corpus::interface::CorpusOutboundPort,
+    L: LoadOutboundPort,
+    P: crate::outbound::path_globs::interface::PathGlobsOutboundPort,
+    R: crate::outbound::refusal::interface::RefusalOutboundPort,
+    Sc: crate::outbound::scheduler::interface::SchedulerOutboundPort,
+    Sr: crate::outbound::session_report::interface::SessionReportOutboundPort,
 {
     type CrossFile = ryo_engine::CrossFileService<
         crate::domain::route::concepts::engine_plan::service_test::FullCfEnv,

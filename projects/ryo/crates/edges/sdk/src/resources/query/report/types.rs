@@ -4,7 +4,7 @@ use super::super::InstrumentsOff;
 use super::connections::SessionLineConnection;
 use core::marker::PhantomData;
 use instrumentation::Instruments;
-use ryo_query::{RoundTally, SessionReportPort};
+use ryo_query::{RoundTally, SessionReportOutboundPort};
 
 /// Decoded result of checking a round count through [`super::schemas::RoundCountSchema`].
 pub(super) enum RoundPresence {
@@ -32,7 +32,7 @@ pub struct OffReport<I: Instruments, R> {
     pub(super) kit: PhantomData<I>,
 }
 
-impl<I: Instruments, R: SessionReportPort> SessionReportPort for OffReport<I, R> {
+impl<I: Instruments, R: SessionReportOutboundPort> SessionReportOutboundPort for OffReport<I, R> {
     fn round(&self, tally: &RoundTally) {
         self.inner.round(tally);
     }
@@ -47,7 +47,9 @@ pub struct NodeCountersEventReport<I: Instruments, R> {
     pub(super) kit: PhantomData<I>,
 }
 
-impl<I: Instruments, R: SessionReportPort> SessionReportPort for NodeCountersEventReport<I, R> {
+impl<I: Instruments, R: SessionReportOutboundPort> SessionReportOutboundPort
+    for NodeCountersEventReport<I, R>
+{
     fn round(&self, tally: &RoundTally) {
         self.inner.round(tally);
     }

@@ -2,7 +2,7 @@
 
 use crate::outbound::corpus::memory::InnerOff;
 use ryo_query::outbound::cache::factory::{discard, file, memory};
-use ryo_query::outbound::cache::interface::CachePort as _;
+use ryo_query::outbound::cache::interface::CacheOutboundPort as _;
 use ryo_query::outbound::cache::types::{
     BuildIdentity, CacheBuild, CacheDirectory, CacheLocation, Kept, KeptEntry, KeptKey, KeptRecord,
     KeptScope,

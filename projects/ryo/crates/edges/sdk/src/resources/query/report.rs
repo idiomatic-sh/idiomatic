@@ -11,7 +11,7 @@ pub(crate) mod types;
 mod entry_test;
 
 pub use ryo_query::RoundTally;
-pub use ryo_query::SessionReportPort;
+pub use ryo_query::SessionReportOutboundPort;
 
 pub use entry::{
     check_session_line, check_session_line_with, node_counters_event, node_counters_event_with, off,

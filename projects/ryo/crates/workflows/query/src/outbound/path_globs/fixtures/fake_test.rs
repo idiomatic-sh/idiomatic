@@ -1,4 +1,4 @@
-//! Runs the shared `PathGlobsPort` contract against [`PathGlobsFake`].
+//! Runs the shared `PathGlobsOutboundPort` contract against [`PathGlobsFake`].
 
 use super::super::contract::check;
 use super::PathGlobsFake;

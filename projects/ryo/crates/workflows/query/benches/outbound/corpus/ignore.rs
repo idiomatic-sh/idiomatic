@@ -20,7 +20,7 @@ pub(crate) struct IgnoreState<I> {
     kit: I,
 }
 
-/// Replay case for `corpus::factory::ignore` covering all 8 `CorpusPort` methods.
+/// Replay case for `corpus::factory::ignore` covering all 8 `CorpusOutboundPort` methods.
 pub(crate) struct IgnoreReplay<I>(PhantomData<I>);
 
 impl<I> ReplayCase<I> for IgnoreReplay<I>

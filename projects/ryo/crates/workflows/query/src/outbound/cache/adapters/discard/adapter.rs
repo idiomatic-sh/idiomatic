@@ -1,26 +1,26 @@
-//! Null [`CachePort`] adapter discarding every update and always reading empty.
+//! Null [`CacheOutboundPort`] adapter discarding every update and always reading empty.
 
 use crate::outbound::cache::errors::CacheError;
-use crate::outbound::cache::interface::CachePort;
+use crate::outbound::cache::interface::CacheOutboundPort;
 use crate::outbound::cache::types::{CacheOutcome, CachePersistence, CachePoint, Kept};
 use instrumentation::{Instruments, OutcomeName, PointName};
 
-/// Null [`CachePort`] adapter used when persistence is disabled.
+/// Null [`CacheOutboundPort`] adapter used when persistence is disabled.
 #[derive(Debug)]
-pub(crate) struct CacheDiscardAdapter<I> {
+pub(super) struct CacheDiscardAdapter<I> {
     /// Injected measurement kit.
     instruments: I,
 }
 
 impl<I> CacheDiscardAdapter<I> {
     /// Builds a discard cache adapter with its measurement kit.
-    #[must_use = "use the constructed discard cache adapter as a CachePort"]
-    pub(crate) const fn new(instruments: I) -> Self {
+    #[must_use = "use the constructed discard cache adapter as a CacheOutboundPort"]
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> CachePort for CacheDiscardAdapter<I> {
+impl<I: Instruments> CacheOutboundPort for CacheDiscardAdapter<I> {
     fn persistence(&self) -> CachePersistence {
         CachePersistence::Discard
     }

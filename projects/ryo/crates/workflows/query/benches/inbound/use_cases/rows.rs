@@ -12,28 +12,28 @@ use ryo_query::domain::decode::types::RowLimit;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
 use ryo_query::inbound::use_cases::rows::use_case::{RowsEnv, RowsPorts, RowsUseCaseImpl};
 use ryo_query::outbound::cache::factory::{discard as discard_cache, file as file_cache};
-use ryo_query::outbound::cache::interface::CachePort;
+use ryo_query::outbound::cache::interface::CacheOutboundPort;
 use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheDirectory, CacheLocation};
 use ryo_query::outbound::corpus::factory::ignore as ignore_corpus;
-use ryo_query::outbound::corpus::interface::CorpusPort;
+use ryo_query::outbound::corpus::interface::CorpusOutboundPort;
 use ryo_query::outbound::corpus::types::SkippedDirectories;
 use ryo_query::outbound::load::factory::programs as programs_load;
-use ryo_query::outbound::load::interface::LoadPort;
+use ryo_query::outbound::load::interface::LoadOutboundPort;
 use ryo_query::outbound::memory::factory::sysinfo as sysinfo_memory;
-use ryo_query::outbound::memory::interface::MemoryPort;
+use ryo_query::outbound::memory::interface::MemoryOutboundPort;
 use ryo_query::outbound::memory::types::{BudgetBasisPoints, MemoryBudget};
 use ryo_query::outbound::path_globs::factory::globset as globset_globs;
-use ryo_query::outbound::path_globs::interface::PathGlobsPort;
+use ryo_query::outbound::path_globs::interface::PathGlobsOutboundPort;
 use ryo_query::outbound::query_headings::factory::empty as empty_headings;
-use ryo_query::outbound::query_headings::interface::QueryHeadingsPort;
+use ryo_query::outbound::query_headings::interface::QueryHeadingsOutboundPort;
 use ryo_query::outbound::refusal::factory::unspanned as unspanned_refusal;
-use ryo_query::outbound::refusal::interface::RefusalPort;
+use ryo_query::outbound::refusal::interface::RefusalOutboundPort;
 use ryo_query::outbound::scheduler::factory::sequential as sequential_scheduler;
-use ryo_query::outbound::scheduler::interface::SchedulerPort;
+use ryo_query::outbound::scheduler::interface::SchedulerOutboundPort;
 use ryo_query::outbound::session_report::factory::{
     CheckSessionLineConnection, check_session_line,
 };
-use ryo_query::outbound::session_report::interface::SessionReportPort;
+use ryo_query::outbound::session_report::interface::SessionReportOutboundPort;
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
@@ -51,15 +51,15 @@ struct ReplayRowsEnv<L, C, G, K, R, F, S, M, H, I>(RowsEnvMarker<L, C, G, K, R, 
 
 impl<L, C, G, K, R, F, S, M, H, I> RowsEnv for ReplayRowsEnv<L, C, G, K, R, F, S, M, H, I>
 where
-    L: LoadPort + 'static,
-    C: CorpusPort + 'static,
-    G: PathGlobsPort + 'static,
-    K: CachePort + 'static,
-    R: SessionReportPort + 'static,
-    F: RefusalPort + 'static,
-    S: SchedulerPort + 'static,
-    M: MemoryPort + 'static,
-    H: QueryHeadingsPort + 'static,
+    L: LoadOutboundPort + 'static,
+    C: CorpusOutboundPort + 'static,
+    G: PathGlobsOutboundPort + 'static,
+    K: CacheOutboundPort + 'static,
+    R: SessionReportOutboundPort + 'static,
+    F: RefusalOutboundPort + 'static,
+    S: SchedulerOutboundPort + 'static,
+    M: MemoryOutboundPort + 'static,
+    H: QueryHeadingsOutboundPort + 'static,
     I: Instruments,
 {
     type Scan = ReplayScan<I>;

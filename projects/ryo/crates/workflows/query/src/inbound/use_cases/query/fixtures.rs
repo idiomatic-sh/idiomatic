@@ -13,7 +13,7 @@ use crate::inbound::use_cases::query::use_case::{QueryEnv, QueryPorts, QueryUseC
 use crate::outbound::cache::fixtures::fake::CacheFake;
 use crate::outbound::corpus::fixtures::fake::CorpusFake;
 use crate::outbound::corpus::types::{ClosedInventory, ProjectAuthorityInputs, RepositorySource};
-use crate::outbound::load::interface::LoadPort;
+use crate::outbound::load::interface::LoadOutboundPort;
 use crate::outbound::load::types::LoadGroups;
 use crate::outbound::path_globs::fixtures::fake::PathGlobsFake;
 use crate::outbound::refusal::fixtures::fake::RefusalFake;
@@ -497,11 +497,11 @@ impl ryo_plan::lower::interface::MergeSessionsServicePort for FixtureLowerEnv {
     }
 }
 
-/// Self-contained `LoadPort` test double building valid prepared `Programs` through public
+/// Self-contained `LoadOutboundPort` test double building valid prepared `Programs` through public
 /// `ryo_programs::programs(...)` and refusing rules containing the broken fixture marker.
 #[derive(Clone, Debug)]
 pub(crate) struct CountingKernelLoad {
-    /// Total `LoadPort::load` envelope calls observed.
+    /// Total `LoadOutboundPort::load` envelope calls observed.
     pub(crate) calls: Arc<AtomicUsize>,
 }
 
@@ -638,7 +638,7 @@ fn load_one_fixture_group(
     }
 }
 
-impl LoadPort for CountingKernelLoad {
+impl LoadOutboundPort for CountingKernelLoad {
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let rec = Recorder::default();

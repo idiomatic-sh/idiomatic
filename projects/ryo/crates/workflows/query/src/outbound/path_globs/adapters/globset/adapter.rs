@@ -1,5 +1,5 @@
 //! Fast literal binary-search, prefix range, and `globset::GlobSet` implementation of
-//! [`PathGlobsPort`].
+//! [`PathGlobsOutboundPort`].
 
 use super::constants::{
     GLOB_META_CHARS, PATH_SEPARATOR, PREFIX_DISALLOWED_CHARS, PREFIX_STOP_CHARS,
@@ -9,7 +9,7 @@ use super::types::{
     PathPrefix, PrefixCount, SearchCost,
 };
 use crate::outbound::path_globs::errors::PathGlobsError;
-use crate::outbound::path_globs::interface::PathGlobsPort;
+use crate::outbound::path_globs::interface::PathGlobsOutboundPort;
 use crate::outbound::path_globs::types::{
     Glob, GlobPathOrdinal, GlobRefusal, GlobSchema, PathGlobsCount, PathGlobsOutcome,
     PathGlobsPoint, SortedPaths,
@@ -18,17 +18,17 @@ use globset::{GlobBuilder, GlobSetBuilder};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::FilePath;
 
-/// `PathGlobsPort` adapter combining literal binary search, prefix narrowing, and `globset`.
+/// `PathGlobsOutboundPort` adapter combining literal binary search, prefix narrowing, and `globset`.
 #[derive(Debug)]
-pub(crate) struct PathGlobsGlobsetAdapter<I> {
+pub(super) struct PathGlobsGlobsetAdapter<I> {
     /// Measuring kit injected at construction.
     instruments: I,
 }
 
 impl<I> PathGlobsGlobsetAdapter<I> {
     /// Builds a `globset` path-globs adapter with measuring `instruments`.
-    #[must_use = "use the constructed globset adapter as a PathGlobsPort"]
-    pub(crate) const fn new(instruments: I) -> Self {
+    #[must_use = "use the constructed globset adapter as a PathGlobsOutboundPort"]
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
@@ -251,7 +251,7 @@ fn select_indices(
     }
 }
 
-impl<I: Instruments> PathGlobsPort for PathGlobsGlobsetAdapter<I> {
+impl<I: Instruments> PathGlobsOutboundPort for PathGlobsGlobsetAdapter<I> {
     type Compiled = CompiledPathGlobs;
 
     fn compile(&self, globs: &[Glob]) -> Result<Self::Compiled, PathGlobsError> {

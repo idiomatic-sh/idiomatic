@@ -1,6 +1,6 @@
 //! Measuring-vocabulary literals for the `load` port.
 
-/// Measuring point recorded around one [`super::interface::LoadPort::load`] envelope.
+/// Measuring point recorded around one [`super::interface::LoadOutboundPort::load`] envelope.
 pub(crate) const LOAD_GROUPS_POINT: &[u8] = b"load.groups";
 
 /// Measuring point recorded around loading one compatible rule/schema group.

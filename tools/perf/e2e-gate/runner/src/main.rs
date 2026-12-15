@@ -6,7 +6,7 @@ use cpu_time::ProcessTime;
 use instrumentation::{
     Instruments, MeasurementCount, OutcomeName, PointName, outcome_literal, point_literal,
 };
-use ryo::query::report::{RoundTally, SessionReportPort};
+use ryo::query::report::{RoundTally, SessionReportOutboundPort};
 use ryo::query::{
     CaseSource, Cell, ClosedInventory, ColumnName, Corpus, CorpusListing, ExecutablePermission,
     FilePath, FlagState, GivenProjectInventory, Glob, GlobSchema, HostColumnName, HostKind,
@@ -77,7 +77,7 @@ struct TallyCollector {
     rounds: Arc<Mutex<Vec<RoundTally>>>,
 }
 
-impl SessionReportPort for TallyCollector {
+impl SessionReportOutboundPort for TallyCollector {
     fn round(&self, tally: &RoundTally) {
         if let Ok(mut guard) = self.rounds.lock() {
             guard.push(tally.clone());
@@ -1869,7 +1869,7 @@ mod tests {
     use super::*;
     use instrumentation::recording::ThreadSnapshot;
     use ryo_query::outbound::path_globs::factory::globset as globset_factory;
-    use ryo_query::outbound::path_globs::interface::PathGlobsPort;
+    use ryo_query::outbound::path_globs::interface::PathGlobsOutboundPort;
     use ryo_query::outbound::path_globs::types::{GlobPathOrdinal, SortedPaths};
 
     #[test]

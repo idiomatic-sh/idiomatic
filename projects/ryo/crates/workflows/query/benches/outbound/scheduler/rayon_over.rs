@@ -3,7 +3,7 @@
 use crate::outbound::corpus::memory::{CorpusFixture, expected_lines, load_corpus, matches_rows};
 use instrumentation::Instruments;
 use ryo_query::outbound::scheduler::factory::{SharedPoolConnection, rayon_over};
-use ryo_query::outbound::scheduler::interface::SchedulerPort as _;
+use ryo_query::outbound::scheduler::interface::SchedulerOutboundPort as _;
 use ryo_query::outbound::scheduler::types::WorkersAsked;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::marker::PhantomData;
@@ -18,7 +18,7 @@ pub(crate) struct RayonOverState<I> {
     kit: I,
 }
 
-/// Replay case for `scheduler::factory::rayon_over` (`SchedulerPort::{on_owner, spread}`).
+/// Replay case for `scheduler::factory::rayon_over` (`SchedulerOutboundPort::{on_owner, spread}`).
 pub(crate) struct RayonOverReplay<I>(PhantomData<I>);
 
 impl<I> ReplayCase<I> for RayonOverReplay<I>

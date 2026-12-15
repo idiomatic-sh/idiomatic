@@ -1,30 +1,30 @@
 //! Stable measuring-point, outcome, and count names for the `corpus` port.
 
-/// Measuring point covering `CorpusPort::inventory`.
+/// Measuring point covering `CorpusOutboundPort::inventory`.
 pub(crate) const POINT_CORPUS_INVENTORY: &[u8] = b"corpus.inventory";
 
-/// Measuring point covering the parallel filesystem walk in `CorpusPort::inventory`.
+/// Measuring point covering the parallel filesystem walk in `CorpusOutboundPort::inventory`.
 pub(crate) const POINT_CORPUS_INVENTORY_WALK: &[u8] = b"corpus.inventory.walk";
 
-/// Measuring point covering `CorpusPort::read`.
+/// Measuring point covering `CorpusOutboundPort::read`.
 pub(crate) const POINT_CORPUS_READ: &[u8] = b"corpus.read";
 
-/// Measuring point covering `CorpusPort::root`.
+/// Measuring point covering `CorpusOutboundPort::root`.
 pub(crate) const POINT_CORPUS_ROOT: &[u8] = b"corpus.root";
 
-/// Measuring point covering `CorpusPort::stat`.
+/// Measuring point covering `CorpusOutboundPort::stat`.
 pub(crate) const POINT_CORPUS_STAT: &[u8] = b"corpus.stat";
 
-/// Measuring point covering `CorpusPort::executable`.
+/// Measuring point covering `CorpusOutboundPort::executable`.
 pub(crate) const POINT_CORPUS_EXECUTABLE: &[u8] = b"corpus.executable";
 
-/// Measuring point covering `CorpusPort::observe_entry`.
+/// Measuring point covering `CorpusOutboundPort::observe_entry`.
 pub(crate) const POINT_CORPUS_OBSERVE_ENTRY: &[u8] = b"corpus.observe_entry";
 
-/// Measuring point covering `CorpusPort::observed`.
+/// Measuring point covering `CorpusOutboundPort::observed`.
 pub(crate) const POINT_CORPUS_OBSERVED: &[u8] = b"corpus.observed";
 
-/// Measuring point covering `CorpusPort::missing_contribution`.
+/// Measuring point covering `CorpusOutboundPort::missing_contribution`.
 pub(crate) const POINT_CORPUS_MISSING_CONTRIBUTION: &[u8] = b"corpus.missing_contribution";
 
 /// Count name for entries produced by `inventory` or `observed`.

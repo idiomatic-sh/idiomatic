@@ -5,7 +5,7 @@ use instrumentation::Instruments;
 use ryo_query::outbound::session_report::factory::{
     CheckSessionLineConnection, check_session_line,
 };
-use ryo_query::outbound::session_report::interface::SessionReportPort as _;
+use ryo_query::outbound::session_report::interface::SessionReportOutboundPort as _;
 use ryo_query::outbound::session_report::types::RoundTally;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_table::Count;
@@ -19,7 +19,7 @@ pub(crate) struct CheckSessionLineState<I> {
     kit: I,
 }
 
-/// Replay case for `session_report::factory::check_session_line` (`SessionReportPort::round`).
+/// Replay case for `session_report::factory::check_session_line` (`SessionReportOutboundPort::round`).
 pub(crate) struct CheckSessionLineReplay<I>(PhantomData<I>);
 
 impl<I> ReplayCase<I> for CheckSessionLineReplay<I>

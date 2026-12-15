@@ -1,6 +1,6 @@
 //! Stable measuring-point and outcome names for the `session_report` port.
 
-/// Measuring point covering `SessionReportPort::round`.
+/// Measuring point covering `SessionReportOutboundPort::round`.
 pub(crate) const POINT_SESSION_REPORT_ROUND: &[u8] = b"session_report.round";
 
 /// Outcome name when the `off` adapter drops a round tally.

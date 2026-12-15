@@ -1,5 +1,5 @@
 //! What `query run` promises its caller, one row of `CASES` for each case it has, plus seam proofs
-//! over fakes (`RowsUseCase`, `ValidateUseCase`, `SchedulerPort`) and the 45 frozen answer byte gate.
+//! over fakes (`RowsUseCase`, `ValidateUseCase`, `SchedulerOutboundPort`) and the 45 frozen answer byte gate.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10,8 +10,9 @@ use ryo_language::RootPath;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
 use ryo_query::{
-    Cell, CellNumber, Heading, MemoryBudget, Message, Refusal, RefusalPort as _, RowLimit,
-    RowsError, RunReport, RunRequest, SchedulerError, SchedulerPort, Slot, TabularRow, WorkerCount,
+    Cell, CellNumber, Heading, MemoryBudget, Message, Refusal, RefusalOutboundPort as _, RowLimit,
+    RowsError, RunReport, RunRequest, SchedulerError, SchedulerOutboundPort, Slot, TabularRow,
+    WorkerCount,
 };
 use ryo_ryoql::{
     Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryView,
@@ -630,11 +631,11 @@ fn query_run_names_no_sdk_type() {
     );
 }
 
-/// Local recording [`SchedulerPort`] proving `query run` composes one shared scheduler.
+/// Local recording [`SchedulerOutboundPort`] proving `query run` composes one shared scheduler.
 #[derive(Debug, Default)]
 struct RecordingScheduler;
 
-impl SchedulerPort for RecordingScheduler {
+impl SchedulerOutboundPort for RecordingScheduler {
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
     where
         J: Send,

@@ -1,4 +1,4 @@
-//! Resident-memory `RuleBudget` adapter bridging `MemoryPort` to `ryo_engine::RuleBudget`.
+//! Resident-memory `RuleBudget` adapter bridging `MemoryOutboundPort` to `ryo_engine::RuleBudget`.
 
 pub mod constants;
 pub mod service;

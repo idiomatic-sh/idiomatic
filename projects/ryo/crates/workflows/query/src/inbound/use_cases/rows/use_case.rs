@@ -8,18 +8,18 @@ use super::types::{RowsCount, RowsOutcome, RowsPoint, RowsProjection, RunReport,
 use crate::application::pipeline::service::{PipelineEnv, PipelineParts, PipelineService};
 use crate::application::pipeline::types::{Port, UnclaimedPolicy};
 use crate::domain::route::types::RequestHosts;
-use crate::outbound::cache::interface::CachePort;
-use crate::outbound::corpus::interface::CorpusPort;
+use crate::outbound::cache::interface::CacheOutboundPort;
+use crate::outbound::corpus::interface::CorpusOutboundPort;
 use crate::outbound::corpus::types::ReadFailure;
-use crate::outbound::load::interface::LoadPort;
-use crate::outbound::memory::interface::MemoryPort;
+use crate::outbound::load::interface::LoadOutboundPort;
+use crate::outbound::memory::interface::MemoryOutboundPort;
 use crate::outbound::memory::types::MemoryBytes;
-use crate::outbound::path_globs::interface::PathGlobsPort;
-use crate::outbound::query_headings::interface::QueryHeadingsPort;
+use crate::outbound::path_globs::interface::PathGlobsOutboundPort;
+use crate::outbound::query_headings::interface::QueryHeadingsOutboundPort;
 use crate::outbound::query_headings::types::Message;
-use crate::outbound::refusal::interface::RefusalPort;
-use crate::outbound::scheduler::interface::SchedulerPort;
-use crate::outbound::session_report::interface::SessionReportPort;
+use crate::outbound::refusal::interface::RefusalOutboundPort;
+use crate::outbound::scheduler::interface::SchedulerOutboundPort;
+use crate::outbound::session_report::interface::SessionReportOutboundPort;
 use core::fmt;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
@@ -49,23 +49,23 @@ pub trait RowsEnv: Send + Sync {
     /// Linked languages port.
     type Language: LanguagePort<Instruments = Self::Instruments>;
     /// Rule-group loader port.
-    type Load: LoadPort;
+    type Load: LoadOutboundPort;
     /// Repository corpus port.
-    type Corpus: CorpusPort;
+    type Corpus: CorpusOutboundPort;
     /// Path glob matcher port.
-    type PathGlobs: PathGlobsPort;
+    type PathGlobs: PathGlobsOutboundPort;
     /// Cross-run findings cache port.
-    type Cache: CachePort;
+    type Cache: CacheOutboundPort;
     /// Per-round session tally sink port.
-    type SessionReport: SessionReportPort;
+    type SessionReport: SessionReportOutboundPort;
     /// Refused-query span attribution port.
-    type Refusal: RefusalPort;
+    type Refusal: RefusalOutboundPort;
     /// Worker scheduler port.
-    type Scheduler: SchedulerPort;
+    type Scheduler: SchedulerOutboundPort;
     /// Host memory budget and resident-bytes probe.
-    type Memory: MemoryPort;
+    type Memory: MemoryOutboundPort;
     /// Ordered query projection headings resolver.
-    type Headings: QueryHeadingsPort;
+    type Headings: QueryHeadingsOutboundPort;
     /// Measuring kit.
     type Instruments: Instruments + Clone;
 }
@@ -119,7 +119,7 @@ impl<E: RowsEnv> PipelineEnv for RowsPorts<E> {
     type Instruments = E::Instruments;
 }
 
-/// Implements [`RowsUseCase`] over [`PipelineService`], [`MemoryPort`], and [`QueryHeadingsPort`].
+/// Implements [`RowsUseCase`] over [`PipelineService`], [`MemoryOutboundPort`], and [`QueryHeadingsOutboundPort`].
 pub struct RowsUseCaseImpl<E: RowsEnv> {
     /// Underlying nine-step query execution pipeline.
     pipeline: PipelineService<RowsPorts<E>>,

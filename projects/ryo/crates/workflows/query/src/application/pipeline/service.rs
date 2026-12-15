@@ -60,28 +60,28 @@ use crate::domain::route::service::OverlayMerger;
 use crate::domain::route::types::{
     ByteLength, FileIndex, OverlayEntry, RequestHosts, Shard, ShardBudget,
 };
-use crate::outbound::cache::interface::CachePort;
+use crate::outbound::cache::interface::CacheOutboundPort;
 use crate::outbound::cache::types::{
     CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, ScopeIndex,
 };
 use crate::outbound::corpus::constants::MAX_READ_FILE_BYTES;
 use crate::outbound::corpus::errors::CorpusError;
-use crate::outbound::corpus::interface::CorpusPort;
+use crate::outbound::corpus::interface::CorpusOutboundPort;
 use crate::outbound::corpus::types::{
     ClosedInventory, CorpusEntry, CorpusInput, CorpusInventory, CorpusListing, DiskMode,
     FileExecutable, FileOrigin, FileStat, FileVersion, OwnedCorpusEntry, ReadFailure,
     RepositorySource, RootState, Stamp, StampedEntry,
 };
-use crate::outbound::load::interface::LoadPort;
+use crate::outbound::load::interface::LoadOutboundPort;
 use crate::outbound::load::types::{LoadGroup, LoadGroups, LoadPack, LoadRule};
-use crate::outbound::path_globs::interface::PathGlobsPort;
+use crate::outbound::path_globs::interface::PathGlobsOutboundPort;
 use crate::outbound::path_globs::types::{GlobPathOrdinal, SortedPaths};
 use crate::outbound::query_headings::types::Message;
-use crate::outbound::refusal::interface::RefusalPort;
+use crate::outbound::refusal::interface::RefusalOutboundPort;
 use crate::outbound::refusal::types::Refusal;
-use crate::outbound::scheduler::interface::SchedulerPort;
+use crate::outbound::scheduler::interface::SchedulerOutboundPort;
 use crate::outbound::scheduler::types::JobCount;
-use crate::outbound::session_report::interface::SessionReportPort;
+use crate::outbound::session_report::interface::SessionReportOutboundPort;
 use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
 use core::fmt;
 use instrumentation::{
@@ -140,7 +140,7 @@ struct SlotAnswer {
     answer: Result<QueryReport, PipelineError>,
 }
 
-/// Output of steps 2 through 8 returned from `SchedulerPort::on_owner`.
+/// Output of steps 2 through 8 returned from `SchedulerOutboundPort::on_owner`.
 struct RunnableBatchOutput<E2> {
     /// Answers for every runnable slot.
     answers: Vec<SlotAnswer>,
@@ -198,19 +198,19 @@ pub trait PipelineEnv: Send + Sync {
     /// Linked languages port.
     type Language: LanguagePort<Instruments = Self::Instruments>;
     /// Rule-group loading port.
-    type Load: LoadPort;
+    type Load: LoadOutboundPort;
     /// Repository file corpus port.
-    type Corpus: CorpusPort;
+    type Corpus: CorpusOutboundPort;
     /// Path glob compiler and matcher port.
-    type PathGlobs: PathGlobsPort;
+    type PathGlobs: PathGlobsOutboundPort;
     /// Persistent cross-run findings cache port.
-    type Cache: CachePort;
+    type Cache: CacheOutboundPort;
     /// Round measurement tally sink port.
-    type SessionReport: SessionReportPort;
+    type SessionReport: SessionReportOutboundPort;
     /// Refused-query span attribution port.
-    type Refusal: RefusalPort;
+    type Refusal: RefusalOutboundPort;
     /// Worker pool scheduler port.
-    type Scheduler: SchedulerPort;
+    type Scheduler: SchedulerOutboundPort;
     /// Measuring kit.
     type Instruments: Instruments;
 }
@@ -293,7 +293,7 @@ impl<E: PipelineEnv> fmt::Debug for PipelineService<E> {
     }
 }
 
-/// File-project bridge answering overlay and supplied evidence before consulting `CorpusPort`.
+/// File-project bridge answering overlay and supplied evidence before consulting `CorpusOutboundPort`.
 struct OverlayProject<'a, C> {
     /// Paths supplied via `given_sources` or `beside` overlays.
     overlay_paths: &'a BTreeSet<FilePath>,
@@ -309,7 +309,7 @@ struct OverlayProject<'a, C> {
     observations: &'a DiskObservationLog,
 }
 
-impl<C: CorpusPort> FileProject for OverlayProject<'_, C> {
+impl<C: CorpusOutboundPort> FileProject for OverlayProject<'_, C> {
     fn entry(&self, path: &Path) -> ObservedEntryState {
         if let Some(raw) = path.to_str() {
             let file_path = FilePath::from(raw.to_owned());
@@ -363,7 +363,7 @@ impl<C: CorpusPort> FileProject for OverlayProject<'_, C> {
     }
 }
 
-/// File-project bridge consulting `CorpusPort::observe_entry` directly for physical collection
+/// File-project bridge consulting `CorpusOutboundPort::observe_entry` directly for physical collection
 /// and lazily reading deferred disk files for cross-file span location.
 pub(super) struct PhysicalProject<'a, C> {
     /// Underlying corpus port.
@@ -380,7 +380,7 @@ pub(super) struct PhysicalProject<'a, C> {
     pub(super) scanned_digests: &'a BTreeMap<FileIndex, ContentDigest>,
 }
 
-impl<C: CorpusPort> FileProject for PhysicalProject<'_, C> {
+impl<C: CorpusOutboundPort> FileProject for PhysicalProject<'_, C> {
     fn entry(&self, path: &Path) -> ObservedEntryState {
         let state = self.corpus.observe_entry(path);
         record_disk_observation(self.observations, path, state);
@@ -404,7 +404,7 @@ impl<C: CorpusPort> FileProject for PhysicalProject<'_, C> {
     }
 }
 
-impl<C: CorpusPort> CrossFileSource for PhysicalProject<'_, C> {
+impl<C: CorpusOutboundPort> CrossFileSource for PhysicalProject<'_, C> {
     fn read_bytes(&self, path: SourcePath<'_>) -> ProjectSource {
         if self.disk_access == DiskAccess::GivenOnly {
             return ProjectSource::Unavailable;
@@ -573,7 +573,7 @@ fn project_notes_for_file(
 /// Borrowed inputs passed into parallel scan shard execution.
 struct ScanRunContext<'a, E: PipelineEnv + 'a> {
     /// Admitted slot under execution.
-    slot: &'a AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+    slot: &'a AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
     /// Loaded programs and screen requirements.
     loaded: &'a LoadedGroupState,
     /// Prepared host tables and bindings.
@@ -621,7 +621,7 @@ struct GroupedCrossFileRequests {
 /// Inputs passed into the cross-file evaluation phase.
 struct CrossFileContext<'a, E: PipelineEnv> {
     /// Admitted slot under execution.
-    slot: &'a AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+    slot: &'a AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
     /// Loaded programs for this slot.
     programs: &'a Programs,
     /// Prepared bindings and host tables.
@@ -1007,7 +1007,7 @@ pub(super) fn merge_walk_unread(report: &mut QueryReport, walk_unread: &[Unread]
     report.unread.dedup();
 }
 
-/// Encodes one completed report into a [`KeptEntry`] queued for `CachePort::keep`.
+/// Encodes one completed report into a [`KeptEntry`] queued for `CacheOutboundPort::keep`.
 fn push_kept_entry<G>(
     slot: &AdmittedSlot<G>,
     report: &QueryReport,
@@ -1730,10 +1730,10 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// Reads the cache once, serves valid hits, and degrades cache read errors to misses.
     fn lookup_kept_slots(
         &self,
-        admitted: Vec<AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>>,
+        admitted: Vec<AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>>,
         answers: &mut Vec<SlotAnswer>,
         counters: &mut BatchCounters,
-    ) -> Vec<AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>> {
+    ) -> Vec<AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>> {
         let kept_point = PointName::from(QueryPoint::Kept);
         let kept_start = self.parts.instruments.enter(kept_point);
         let snapshot = match self.parts.cache.read() {
@@ -1831,7 +1831,8 @@ impl<E: PipelineEnv> PipelineService<E> {
         listed: ListedSlot,
         connections: &[LanguageConnection<E::Instruments>],
         prepared_languages: &[PreparedLanguage],
-    ) -> Result<AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>, PipelineError> {
+    ) -> Result<AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>, PipelineError>
+    {
         let admit_point = PointName::from(QueryPoint::Admit);
         let admit_start = self.parts.instruments.enter(admit_point);
         let source_language =
@@ -1925,11 +1926,12 @@ impl<E: PipelineEnv> PipelineService<E> {
         })
     }
 
-    /// Compiles request-level and per-rule include/exclude globs via `PathGlobsPort`.
+    /// Compiles request-level and per-rule include/exclude globs via `PathGlobsOutboundPort`.
     fn compile_slot_globs(
         &self,
         request: &CorpusQueryRequest,
-    ) -> Result<CompiledSlotGlobs<<E::PathGlobs as PathGlobsPort>::Compiled>, PipelineError> {
+    ) -> Result<CompiledSlotGlobs<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>, PipelineError>
+    {
         let globs_start = self
             .parts
             .instruments
@@ -2020,7 +2022,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         }
     }
 
-    /// Admits one effective file version from overlay or `CorpusPort` via stat-only metadata,
+    /// Admits one effective file version from overlay or `CorpusOutboundPort` via stat-only metadata,
     /// keeping only overlays and in-memory `Given` entries resident and deferring all disk reads
     /// to parallel workers.
     fn read_effective_file(&self, path: &FilePath, listed: &ListedSlot) -> HeldFile {
@@ -2100,7 +2102,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// walk-time unread records.
     fn execute_pending_slots(
         &self,
-        pending: &[AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>],
+        pending: &[AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>],
         connections: &[LanguageConnection<E::Instruments>],
         prepared_languages: &[PreparedLanguage],
         counters: &mut BatchCounters,
@@ -2174,10 +2176,10 @@ impl<E: PipelineEnv> PipelineService<E> {
         results
     }
 
-    /// Resolves cached admissions and invokes `LoadPort::load` once for all missing slots.
+    /// Resolves cached admissions and invokes `LoadOutboundPort::load` once for all missing slots.
     fn load_pending_groups(
         &self,
-        pending: &[AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>],
+        pending: &[AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>],
         prepared_languages: &[PreparedLanguage],
     ) -> LoadedPendingGroups {
         let slot_hosted: Vec<SlotHosted> = pending
@@ -2267,10 +2269,10 @@ impl<E: PipelineEnv> PipelineService<E> {
         }
     }
 
-    /// Invokes `LoadPort::load` once with all missing slots in first-occurrence order.
+    /// Invokes `LoadOutboundPort::load` once with all missing slots in first-occurrence order.
     fn load_missing_slots(
         &self,
-        pending: &[AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>],
+        pending: &[AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>],
         ordered_missing: &[PendingAdmission],
         linked_languages: &[LinkedLanguage],
     ) -> Vec<ryo_programs::LoadedRules> {
@@ -2338,7 +2340,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// Maps a load-time [`ryo_programs::RefusedRule`] to its [`PipelineError`].
     fn map_rule_refusal(
         &self,
-        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
         refused: &ryo_programs::RefusedRule,
     ) -> PipelineError {
         let idx = usize::try_from(u32::from(refused.rule)).unwrap_or(usize::MAX);
@@ -2373,7 +2375,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// Routes admitted files into balanced worker shards and records `QueryPoint::Route`.
     fn route_slot_shards(
         &self,
-        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
         selected_per_rule: &[SelectedRuleFiles],
         programs: &Programs,
         scan_bindings: &[ScanBinding],
@@ -2430,7 +2432,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// Prepares per-file project tables and builds the slot execution plan.
     fn plan_slot_with_population<'a>(
         &self,
-        slot: &'a AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+        slot: &'a AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
         loaded: &LoadedGroupState,
         physical_project: &PhysicalProject<'a, E::Corpus>,
         project_authority: ProjectAuthority<'_>,
@@ -2470,7 +2472,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// Executes steps 4 through 7 for one admitted slot with resident `Programs`.
     fn execute_single_slot(
         &self,
-        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
         loaded: &LoadedGroupState,
         connections: &[LanguageConnection<E::Instruments>],
         prepared_languages: &[PreparedLanguage],
@@ -2576,7 +2578,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// publication eligibility from read stability and disk observation completeness.
     fn decode_and_finalize_slot(
         &self,
-        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
         loaded_programs: &Programs,
         outputs: &ExecutedSlotOutputs<'_, <E::Scan as ScanWorkers>::Store>,
         file_languages: &[FileLanguage],
@@ -2650,7 +2652,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// project relation.
     fn collect_slot_unread(
         &self,
-        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
         loaded_programs: &Programs,
         file_languages: &[FileLanguage],
         worker_failures: &BTreeMap<FileIndex, HeldReadFailure>,
@@ -2718,7 +2720,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// Evaluates compiled request and rule globs against the slot's canonical [`SortedPaths`].
     fn select_rule_files(
         &self,
-        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsOutboundPort>::Compiled>,
     ) -> Vec<SelectedRuleFiles> {
         let mut selected_per_rule = Vec::with_capacity(slot.specs.len());
         let mut tmp_selected: Vec<GlobPathOrdinal> = Vec::new();
@@ -2757,7 +2759,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         }
     }
 
-    /// Shares immutable scan inputs, fans shards across `SchedulerPort::spread`, and collects
+    /// Shares immutable scan inputs, fans shards across `SchedulerOutboundPort::spread`, and collects
     /// ordered file outcomes and worker handovers.
     fn run_scan_shards(
         &self,

@@ -1,15 +1,14 @@
-//! Behavioral proofs for [`CacheDiscardAdapter`].
+//! Behavioral proofs for `CacheDiscardAdapter`.
 
-use super::adapter::CacheDiscardAdapter;
 use crate::outbound::cache::factory::discard as discard_factory;
 use crate::outbound::cache::fixtures::contract::check;
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
-use crate::outbound::cache::interface::CachePort as _;
+use crate::outbound::cache::interface::CacheOutboundPort as _;
 use crate::outbound::cache::types::{Kept, KeptEntry, KeptKey, KeptRecord, KeptScope};
 
 #[test]
 fn passes_contract_and_reads_empty_after_keep() {
-    let adapter = CacheDiscardAdapter::new(NoopInstruments);
+    let adapter = super::factory::new(NoopInstruments);
     check(&adapter);
 
     let built = discard_factory(NoopInstruments);

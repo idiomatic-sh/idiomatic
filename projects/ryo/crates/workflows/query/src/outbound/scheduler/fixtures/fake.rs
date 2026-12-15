@@ -1,7 +1,7 @@
-//! In-memory fake implementation of `SchedulerPort` for unit tests.
+//! In-memory fake implementation of `SchedulerOutboundPort` for unit tests.
 
 use super::super::errors::SchedulerError;
-use super::super::interface::SchedulerPort;
+use super::super::interface::SchedulerOutboundPort;
 use super::super::types::{JobCount, JobNumber, SchedulerFailure, Spread, WorkerCount};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 
@@ -19,7 +19,7 @@ impl Instruments for NoopInstruments {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Genuine in-memory fake of [`SchedulerPort`] executing jobs deterministically inline.
+/// Genuine in-memory fake of [`SchedulerOutboundPort`] executing jobs deterministically inline.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SchedulerFake {
     /// Reported worker count.
@@ -33,7 +33,7 @@ impl SchedulerFake {
     }
 }
 
-impl SchedulerPort for SchedulerFake {
+impl SchedulerOutboundPort for SchedulerFake {
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
     where
         J: Send,
@@ -78,7 +78,7 @@ impl SchedulerPort for SchedulerFake {
     }
 }
 
-/// Failing fake of [`SchedulerPort`] that refuses every operation with a scripted error.
+/// Failing fake of [`SchedulerOutboundPort`] that refuses every operation with a scripted error.
 #[derive(Clone, Debug)]
 pub(crate) struct FailingSchedulerFake {
     /// Error returned by `spread` and `on_owner`.
@@ -96,7 +96,7 @@ impl FailingSchedulerFake {
     }
 }
 
-impl SchedulerPort for FailingSchedulerFake {
+impl SchedulerOutboundPort for FailingSchedulerFake {
     fn spread<J, T, F>(&self, _jobs: Vec<J>, _work: F) -> Result<Spread<T>, SchedulerError>
     where
         J: Send,

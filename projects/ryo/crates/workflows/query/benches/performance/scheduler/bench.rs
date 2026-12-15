@@ -4,7 +4,7 @@ use crate::outbound::corpus::memory::InnerOff;
 use ryo_query::outbound::scheduler::factory::{
     SharedPoolConnection, rayon as rayon_scheduler, rayon_over, sequential,
 };
-use ryo_query::outbound::scheduler::interface::SchedulerPort as _;
+use ryo_query::outbound::scheduler::interface::SchedulerOutboundPort as _;
 use ryo_query::outbound::scheduler::types::WorkersAsked;
 
 /// Number of jobs scheduled per iteration.

@@ -1,8 +1,8 @@
-//! Runs the shared `SchedulerPort` contract and error proofs against [`SchedulerFake`] and
+//! Runs the shared `SchedulerOutboundPort` contract and error proofs against [`SchedulerFake`] and
 //! [`FailingSchedulerFake`].
 
 use super::super::super::errors::SchedulerError;
-use super::super::super::interface::SchedulerPort as _;
+use super::super::super::interface::SchedulerOutboundPort as _;
 use super::super::super::types::WorkerCount;
 use super::super::contract::check;
 use super::{FailingSchedulerFake, SchedulerFake};

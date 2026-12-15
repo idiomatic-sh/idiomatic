@@ -119,7 +119,7 @@ fn query_validate_files(bencher: Bencher<'_, '_>) {
     });
 }
 
-use ryo::query::report::{self, RoundTally, SessionReportPort as _};
+use ryo::query::report::{self, RoundTally, SessionReportOutboundPort as _};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError, Suite,
@@ -284,7 +284,7 @@ impl ReplayCase<RecordingKit> for ValidationReplay {
     }
 }
 
-use ryo_query::CachePort as _;
+use ryo_query::CacheOutboundPort as _;
 use ryo_query::outbound::cache::types::{
     CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope,
 };

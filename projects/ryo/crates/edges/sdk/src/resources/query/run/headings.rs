@@ -8,7 +8,8 @@ use ryo_plan::{lower::errors::PlanError, lower::interface::Lower};
 use ryo_query::outbound::memory::errors::MemoryError;
 use ryo_query::outbound::query_headings::types::Heading;
 use ryo_query::{
-    MemoryBytes, MemoryPort, Message, QueryHeadingsError, QueryHeadingsPort, Refusal, RefusalPort,
+    MemoryBytes, MemoryOutboundPort, Message, QueryHeadingsError, QueryHeadingsOutboundPort,
+    Refusal, RefusalOutboundPort,
 };
 use ryo_relations::description::types::{HostedRelation, KindVocabularies, RelationName};
 use ryo_ryoql::syntax::service::{query_source_id_text, root as query_root, sites as trace_sites};
@@ -41,7 +42,7 @@ fn origin_scope(origin: &QueryOrigin) -> OriginScope {
     }
 }
 
-/// Translates `ValidateUseCase` answers into `ryo_query`'s [`RefusalPort`] span attributions.
+/// Translates `ValidateUseCase` answers into `ryo_query`'s [`RefusalOutboundPort`] span attributions.
 #[derive(Debug)]
 pub(crate) struct SdkRefusal<V> {
     /// Composed validator explaining refused rule queries.
@@ -49,14 +50,14 @@ pub(crate) struct SdkRefusal<V> {
 }
 
 impl<V> SdkRefusal<V> {
-    /// Wraps `validator` as a [`RefusalPort`].
+    /// Wraps `validator` as a [`RefusalOutboundPort`].
     #[must_use = "pass SdkRefusal into QueryPorts or RowsPorts"]
     pub(crate) const fn new(validator: V) -> Self {
         Self { validator }
     }
 }
 
-impl<V: ValidateUseCase> RefusalPort for SdkRefusal<V> {
+impl<V: ValidateUseCase> RefusalOutboundPort for SdkRefusal<V> {
     fn refusal(&self, query: &RyoQlQuery, hosted: &[HostedRelation]) -> Refusal {
         let root_len = <&str>::from(query_root(query)).len();
         let whole = QuerySpan {
@@ -186,7 +187,7 @@ impl<C, L> SdkHeadings<C, L> {
     }
 }
 
-impl<C: Check, L: Lower> QueryHeadingsPort for SdkHeadings<C, L> {
+impl<C: Check, L: Lower> QueryHeadingsOutboundPort for SdkHeadings<C, L> {
     fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
         let root_text: &str = query_root(query).into();
         if root_text.trim().is_empty() {
@@ -226,14 +227,14 @@ impl<C: Check, L: Lower> QueryHeadingsPort for SdkHeadings<C, L> {
     }
 }
 
-/// Shareable handle wrapping one [`MemoryPort`] so `ResidentBudget` and `FixedBudgetMemory` share
+/// Shareable handle wrapping one [`MemoryOutboundPort`] so `ResidentBudget` and `FixedBudgetMemory` share
 /// a single probe instance.
 #[derive(Debug)]
 pub(super) struct SharedMemory<M>(Arc<M>);
 
 impl<M> SharedMemory<M> {
     /// Wraps `memory` in a shared handle.
-    #[must_use = "share MemoryPort between ResidentBudget and RowsPorts"]
+    #[must_use = "share MemoryOutboundPort between ResidentBudget and RowsPorts"]
     pub(super) fn new(memory: M) -> Self {
         Self(Arc::new(memory))
     }
@@ -245,7 +246,7 @@ impl<M> Clone for SharedMemory<M> {
     }
 }
 
-impl<M: MemoryPort> MemoryPort for SharedMemory<M> {
+impl<M: MemoryOutboundPort> MemoryOutboundPort for SharedMemory<M> {
     fn budget(&self) -> Result<MemoryBytes, MemoryError> {
         self.0.budget()
     }
@@ -274,7 +275,7 @@ impl<M> FixedBudgetMemory<M> {
     }
 }
 
-impl<M: MemoryPort> MemoryPort for FixedBudgetMemory<M> {
+impl<M: MemoryOutboundPort> MemoryOutboundPort for FixedBudgetMemory<M> {
     fn budget(&self) -> Result<MemoryBytes, MemoryError> {
         Ok(self.captured)
     }

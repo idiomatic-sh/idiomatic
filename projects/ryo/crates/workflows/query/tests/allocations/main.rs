@@ -559,13 +559,13 @@ struct AllocQueryEnv<Ca, Co, L, P, R, Sc, Sr> {
 
 impl<Ca, Co, L, P, R, Sc, Sr> QueryEnv for AllocQueryEnv<Ca, Co, L, P, R, Sc, Sr>
 where
-    Ca: ryo_query::CachePort,
-    Co: ryo_query::CorpusPort,
-    L: ryo_query::LoadPort,
-    P: ryo_query::PathGlobsPort,
-    R: ryo_query::RefusalPort,
-    Sc: ryo_query::SchedulerPort,
-    Sr: ryo_query::SessionReportPort,
+    Ca: ryo_query::CacheOutboundPort,
+    Co: ryo_query::CorpusOutboundPort,
+    L: ryo_query::LoadOutboundPort,
+    P: ryo_query::PathGlobsOutboundPort,
+    R: ryo_query::RefusalOutboundPort,
+    Sc: ryo_query::SchedulerOutboundPort,
+    Sr: ryo_query::SessionReportOutboundPort,
 {
     type CrossFile = AllocCrossFile;
     type Scan = AllocScan;

@@ -1,11 +1,11 @@
-//! [`LoadPort`] adapter forwarding each group in order to `ryo_programs::Load`, with optional
+//! [`LoadOutboundPort`] adapter forwarding each group in order to `ryo_programs::Load`, with optional
 //! fail-closed on-disk `.ryopack` caching.
 
 use super::concepts::frame_codec::service::FrameCodec;
 use super::concepts::pack_key::service::PackKey;
 use super::types::{PackCacheState, PackFrameBytes};
-use super::writer::{read_pack_bytes, remove_pack_file, resolve_pack_build, write_pack_atomic};
-use crate::outbound::load::interface::LoadPort;
+use super::writer::{read_pack_bytes, remove_pack_file, write_pack_atomic};
+use crate::outbound::load::interface::LoadOutboundPort;
 use crate::outbound::load::types::{
     LoadCount, LoadGroup, LoadGroups, LoadOutcome, LoadPoint, PackCachePolicy,
 };
@@ -17,7 +17,7 @@ use ryo_programs::{Load, LoadRequest, LoadedRules, PackSource, RuleSource};
 /// Adapter wrapping `ryo_programs::Load` to lower each compatible group in order, optionally
 /// caching refusal-free compiled [`ryo_programs::Programs`] on disk as `.ryopack` files.
 #[derive(Debug)]
-pub(crate) struct LoadProgramsAdapter<L, I, C> {
+pub(super) struct LoadProgramsAdapter<L, I, C> {
     /// Underlying `ryo_programs::Load` collaborator.
     loader: L,
     /// Cache policy state. The uncached adapter stores `()`, the cached adapter holds the resolved state when available.
@@ -26,44 +26,9 @@ pub(crate) struct LoadProgramsAdapter<L, I, C> {
     instruments: I,
 }
 
-impl<L, I: Instruments> LoadProgramsAdapter<L, I, ()> {
-    /// Builds a `programs` load adapter over `loader` and `instruments` with on-disk caching disabled.
-    #[must_use = "use the constructed programs load adapter as a LoadPort"]
-    pub(in crate::outbound::load) const fn new(loader: L, instruments: I) -> Self {
-        Self {
-            loader,
-            cache: (),
-            instruments,
-        }
-    }
-}
-
-impl<L, I: Instruments, K: PackKey<Instruments = I>, P: FrameCodec<Instruments = I>>
-    LoadProgramsAdapter<L, I, Option<PackCacheState<K, P>>>
-{
-    /// Builds a `programs` load adapter with a configurable on-disk `.ryopack` cache policy.
-    ///
-    /// When `policy` is `Disabled`, or when its build identity cannot be resolved, caching degrades
-    /// cleanly to uncached loading.
-    #[must_use = "use the constructed programs load adapter as a LoadPort"]
-    pub(in crate::outbound::load) fn with_cache(
-        loader: L,
-        policy: PackCachePolicy,
-        keys: K,
-        codec: P,
-        instruments: I,
-    ) -> Self {
-        let cache = match policy {
-            PackCachePolicy::Disabled => None,
-            PackCachePolicy::Enabled(loc) => {
-                resolve_pack_build(&loc.build).map(|build| PackCacheState {
-                    keys,
-                    codec,
-                    directory: loc.directory,
-                    build,
-                })
-            }
-        };
+impl<L, I, C> LoadProgramsAdapter<L, I, C> {
+    /// Bind the chosen loader, cache state and measurement kit.
+    pub(super) const fn new(loader: L, cache: C, instruments: I) -> Self {
         Self {
             loader,
             cache,
@@ -112,71 +77,94 @@ where
     loader.load(request)
 }
 
-impl<L: Load, I: Instruments> LoadPort for LoadProgramsAdapter<L, I, ()> {
-    fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
-        self.load_groups(groups, |group, _point| load_uncached(&self.loader, group))
-    }
-}
-
-impl<L: Load, I: Instruments, K: PackKey<Instruments = I>, P: FrameCodec<Instruments = I>> LoadPort
-    for LoadProgramsAdapter<L, I, Option<PackCacheState<K, P>>>
-{
-    fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
-        self.load_groups(groups, |group, group_point| {
-            if let Some(cache) = &self.cache {
-                let key = cache
-                    .keys
-                    .compute_group_key(P::VERSION, &cache.build, group);
-                let (hit, corrupt_on_disk) = match read_pack_bytes(&cache.directory, key) {
-                    Ok(raw) => match cache.codec.decode_pack(raw, &cache.build, key) {
-                        Ok(programs) => (Some(programs), false),
-                        Err(_err) => (None, true),
-                    },
-                    Err(_err) => (None, false),
-                };
-                if let Some(programs) = hit {
-                    self.instruments
-                        .outcome(group_point, OutcomeName::from(LoadOutcome::Hit));
-                    LoadedRules {
-                        programs,
-                        refused: Vec::new(),
-                    }
-                } else {
-                    let compiled = load_uncached(&self.loader, group);
-                    if compiled.refused.is_empty()
-                        && let Ok(encoded) =
-                            cache
-                                .codec
-                                .encode_pack(&cache.build, key, &compiled.programs)
-                    {
-                        write_pack_atomic(
-                            &cache.directory,
-                            key,
-                            PackFrameBytes(encoded.0.as_slice()),
-                        );
-                    } else if corrupt_on_disk {
-                        remove_pack_file(&cache.directory, key);
-                    } else {
-                        // Refused groups are not persisted and had no stale pack file to remove.
-                    }
-                    self.instruments
-                        .outcome(group_point, OutcomeName::from(LoadOutcome::Miss));
-                    compiled
-                }
-            } else {
-                load_uncached(&self.loader, group)
-            }
+impl<K, E> PackCacheState<K, E> {
+    /// Resolve the configured build once. An unavailable identity disables persistence.
+    pub(in crate::outbound::load) fn resolve(
+        policy: PackCachePolicy,
+        keys: K,
+        codec: E,
+    ) -> Option<Self> {
+        let PackCachePolicy::Enabled(location) = policy else {
+            return None;
+        };
+        let build = super::writer::resolve_pack_build(&location.build)?;
+        Some(Self {
+            keys,
+            codec,
+            directory: location.directory,
+            build,
         })
     }
 }
 
-impl<L, I: Instruments, C> LoadProgramsAdapter<L, I, C> {
-    /// Record the same group boundaries for either cache configuration.
-    fn load_groups(
+/// Resolves each group once, compiling it only on a cache miss or when storage is disabled.
+pub(crate) trait GroupCache<I>: Send + Sync {
+    /// Return the compiled rules and the outcome of any cache lookup.
+    fn resolve(
         &self,
-        groups: LoadGroups<'_>,
-        load: impl Fn(&LoadGroup<'_>, PointName) -> LoadedRules,
-    ) -> Vec<LoadedRules> {
+        group: &LoadGroup<'_>,
+        compile: impl FnOnce() -> LoadedRules,
+    ) -> (LoadedRules, Option<LoadOutcome>);
+}
+
+impl<I> GroupCache<I> for () {
+    fn resolve(
+        &self,
+        _group: &LoadGroup<'_>,
+        compile: impl FnOnce() -> LoadedRules,
+    ) -> (LoadedRules, Option<LoadOutcome>) {
+        (compile(), None)
+    }
+}
+
+impl<I: Instruments, K: PackKey<Instruments = I>, P: FrameCodec<Instruments = I>> GroupCache<I>
+    for Option<PackCacheState<K, P>>
+{
+    fn resolve(
+        &self,
+        group: &LoadGroup<'_>,
+        compile: impl FnOnce() -> LoadedRules,
+    ) -> (LoadedRules, Option<LoadOutcome>) {
+        let Some(cache) = self else {
+            return (compile(), None);
+        };
+        let key = cache
+            .keys
+            .compute_group_key(P::VERSION, &cache.build, group);
+        let (hit, corrupt_on_disk) = match read_pack_bytes(&cache.directory, key) {
+            Ok(raw) => match cache.codec.decode_pack(raw, &cache.build, key) {
+                Ok(programs) => (Some(programs), false),
+                Err(_err) => (None, true),
+            },
+            Err(_err) => (None, false),
+        };
+        if let Some(programs) = hit {
+            return (
+                LoadedRules {
+                    programs,
+                    refused: Vec::new(),
+                },
+                Some(LoadOutcome::Hit),
+            );
+        }
+        let compiled = compile();
+        if compiled.refused.is_empty()
+            && let Ok(encoded) = cache
+                .codec
+                .encode_pack(&cache.build, key, &compiled.programs)
+        {
+            write_pack_atomic(&cache.directory, key, PackFrameBytes(encoded.0.as_slice()));
+        } else if corrupt_on_disk {
+            remove_pack_file(&cache.directory, key);
+        } else {
+            // Refused groups are not persisted and had no stale pack file to remove.
+        }
+        (compiled, Some(LoadOutcome::Miss))
+    }
+}
+
+impl<L: Load, I: Instruments, C: GroupCache<I>> LoadOutboundPort for LoadProgramsAdapter<L, I, C> {
+    fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         let envelope_point = PointName::from(LoadPoint::Groups);
         let envelope_start = self.instruments.enter(envelope_point);
 
@@ -185,7 +173,13 @@ impl<L, I: Instruments, C> LoadProgramsAdapter<L, I, C> {
 
         for group in groups.groups {
             let group_start = self.instruments.enter(group_point);
-            let loaded = load(group, group_point);
+            let (loaded, outcome) = self
+                .cache
+                .resolve(group, || load_uncached(&self.loader, group));
+            if let Some(outcome) = outcome {
+                self.instruments
+                    .outcome(group_point, OutcomeName::from(outcome));
+            }
             self.instruments.leave(group_start, &[]);
             results.push(loaded);
         }

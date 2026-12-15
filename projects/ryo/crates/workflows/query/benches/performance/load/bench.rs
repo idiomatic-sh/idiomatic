@@ -5,7 +5,7 @@ use ryo_operators::RuleOrdinal;
 use ryo_plan::lower::types::{RuleId, RuleRole, WrittenText};
 use ryo_programs::{Load, LoadRequest, LoadedRules};
 use ryo_query::outbound::load::factory::{programs, programs_with_blake3_cache};
-use ryo_query::outbound::load::interface::LoadPort as _;
+use ryo_query::outbound::load::interface::LoadOutboundPort as _;
 use ryo_query::outbound::load::types::{
     LoadGroup, LoadGroups, LoadPack, LoadRule, PackBuild, PackBuildIdentity, PackCacheDirectory,
     PackCacheLocation, PackCachePolicy,
@@ -45,7 +45,7 @@ impl Load for EmptyLoader {
     }
 }
 
-/// Measures `LoadPort::load` across `programs` and `programs_with_blake3_cache` variants.
+/// Measures `LoadOutboundPort::load` across `programs` and `programs_with_blake3_cache` variants.
 #[divan::bench(args = Variant::ALL)]
 fn load_group(bencher: divan::Bencher<'_, '_>, variant: Variant) {
     let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");

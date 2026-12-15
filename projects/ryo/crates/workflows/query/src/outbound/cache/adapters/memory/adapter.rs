@@ -1,18 +1,18 @@
-//! Bounded in-memory [`CachePort`] adapter for in-process reuse.
+//! Bounded in-memory [`CacheOutboundPort`] adapter for in-process reuse.
 
 use super::constants::KEPT_SCOPES;
 use super::types::KeptScopes;
 use crate::outbound::cache::errors::CacheError;
-use crate::outbound::cache::interface::CachePort;
+use crate::outbound::cache::interface::CacheOutboundPort;
 use crate::outbound::cache::types::{CacheCount, CacheOutcome, CachePersistence, CachePoint, Kept};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
 use std::sync::PoisonError;
 
-/// In-process [`CachePort`] adapter keeping at most `MAX_KEPT_SCOPES` scopes.
+/// In-process [`CacheOutboundPort`] adapter keeping at most `MAX_KEPT_SCOPES` scopes.
 #[derive(Debug)]
-pub(crate) struct CacheMemoryAdapter<I> {
+pub(super) struct CacheMemoryAdapter<I> {
     /// Bounded retained scopes owned by this adapter instance.
     scopes: KeptScopes,
     /// Injected measurement kit.
@@ -21,8 +21,8 @@ pub(crate) struct CacheMemoryAdapter<I> {
 
 impl<I> CacheMemoryAdapter<I> {
     /// Builds an empty in-memory cache adapter.
-    #[must_use = "use the constructed memory cache adapter as a CachePort"]
-    pub(crate) fn new(instruments: I) -> Self {
+    #[must_use = "use the constructed memory cache adapter as a CacheOutboundPort"]
+    pub(super) fn new(instruments: I) -> Self {
         Self {
             scopes: KeptScopes::default(),
             instruments,
@@ -30,7 +30,7 @@ impl<I> CacheMemoryAdapter<I> {
     }
 }
 
-impl<I: Instruments> CachePort for CacheMemoryAdapter<I> {
+impl<I: Instruments> CacheOutboundPort for CacheMemoryAdapter<I> {
     fn persistence(&self) -> CachePersistence {
         CachePersistence::Active
     }

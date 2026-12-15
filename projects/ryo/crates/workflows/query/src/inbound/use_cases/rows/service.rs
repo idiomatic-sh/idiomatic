@@ -8,7 +8,7 @@ use crate::domain::decode::types::{QueryPlurality, RowLimit};
 use crate::outbound::corpus::types::{
     ClosedInventory, CorpusListing, ProjectAuthorityInputs, RepositorySource,
 };
-use crate::outbound::query_headings::interface::QueryHeadingsPort;
+use crate::outbound::query_headings::interface::QueryHeadingsOutboundPort;
 use crate::outbound::query_headings::types::{Heading, Message};
 use instrumentation::Instruments;
 use ryo_language::{GivenProjectInventory, ProjectSearchScope};
@@ -28,7 +28,7 @@ pub(super) const fn plurality_of(queries: &[RyoQlQuery]) -> QueryPlurality {
 
 /// Resolve headings before planning so a refused query never reaches the pipeline.
 pub(super) fn prepare_request(
-    projection: &RowsProjection<impl QueryHeadingsPort, impl Instruments>,
+    projection: &RowsProjection<impl QueryHeadingsOutboundPort, impl Instruments>,
     request: &RunRequest,
     plurality: QueryPlurality,
 ) -> Result<PlannedRowsRequest, RowsError> {
@@ -117,7 +117,7 @@ fn build_query_request(
 
 /// Converts a completed [`QueryReport`] and checked headings into a finished [`RunReport`].
 pub(super) fn finish_report(
-    projection: &RowsProjection<impl QueryHeadingsPort, impl Instruments>,
+    projection: &RowsProjection<impl QueryHeadingsOutboundPort, impl Instruments>,
     heading_names: &[Vec<ColumnName>],
     report: QueryReport,
     limit: RowLimit,

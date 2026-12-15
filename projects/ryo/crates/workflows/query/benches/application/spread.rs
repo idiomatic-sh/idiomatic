@@ -37,7 +37,7 @@ use ryo_programs::{
 use ryo_query::application::spread::service::SchedulerCrossFileSpread;
 use ryo_query::domain::route::types::RequestHosts;
 use ryo_query::outbound::scheduler::factory::rayon as rayon_scheduler;
-use ryo_query::outbound::scheduler::interface::SchedulerPort;
+use ryo_query::outbound::scheduler::interface::SchedulerOutboundPort;
 use ryo_query::outbound::scheduler::types::WorkersAsked;
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService, catalog::interface::Catalog as _,
@@ -277,7 +277,7 @@ struct ReplaySpreadEnv<S, I>(PhantomData<(S, I)>);
 
 impl<S, I> CrossFileEnv for ReplaySpreadEnv<S, I>
 where
-    S: SchedulerPort + 'static,
+    S: SchedulerOutboundPort + 'static,
     I: Instruments,
 {
     type Trees = ryo_tree::FileTreeFactory<InnerOff>;

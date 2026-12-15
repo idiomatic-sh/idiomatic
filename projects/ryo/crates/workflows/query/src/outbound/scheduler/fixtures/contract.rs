@@ -1,10 +1,10 @@
-//! Shared behavioral contract that every `SchedulerPort` adapter and fake must pass.
+//! Shared behavioral contract that every `SchedulerOutboundPort` adapter and fake must pass.
 
-use super::super::interface::SchedulerPort;
+use super::super::interface::SchedulerOutboundPort;
 use super::super::types::{JobCount, Spread};
 
-/// Runs the shared `SchedulerPort` contract against any healthy implementation.
-pub(crate) fn check(adapter: &impl SchedulerPort) {
+/// Runs the shared `SchedulerOutboundPort` contract against any healthy implementation.
+pub(crate) fn check(adapter: &impl SchedulerOutboundPort) {
     let empty: Spread<u32> = adapter
         .spread(Vec::<u32>::new(), |_number, value| value)
         .expect("empty job batch succeeds");

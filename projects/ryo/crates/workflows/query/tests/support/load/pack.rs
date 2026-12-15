@@ -13,7 +13,7 @@ use ryo_programs::{
     bases, program_emit,
 };
 use ryo_query::outbound::load::factory::programs_with_blake3_cache;
-use ryo_query::outbound::load::interface::LoadPort as _;
+use ryo_query::outbound::load::interface::LoadOutboundPort as _;
 use ryo_query::outbound::load::types::{
     LoadGroup, LoadGroups, LoadPack, LoadRule, PackBuild, PackBuildIdentity, PackCacheDirectory,
     PackCacheLocation, PackCachePolicy,

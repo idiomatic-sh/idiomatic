@@ -26,21 +26,21 @@ use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::fixtures::fake::CacheFake;
 use crate::outbound::cache::types::{CacheDirectory, CacheFailure};
 use crate::outbound::corpus::fixtures::fake::CorpusFake;
-use crate::outbound::corpus::interface::CorpusPort;
+use crate::outbound::corpus::interface::CorpusOutboundPort;
 use crate::outbound::corpus::types::{FileExecutable, FileSize, ReadFailure};
 use crate::outbound::memory::types::MemoryBytes;
 use crate::outbound::path_globs::factory::globset as globset_globs;
 use crate::outbound::path_globs::fixtures::fake::PathGlobsFake;
-use crate::outbound::path_globs::interface::PathGlobsPort;
+use crate::outbound::path_globs::interface::PathGlobsOutboundPort;
 use crate::outbound::query_headings::types::Message;
 use crate::outbound::refusal::fixtures::fake::RefusalFake;
 use crate::outbound::refusal::types::Refusal;
 use crate::outbound::scheduler::factory::rayon as rayon_scheduler;
 use crate::outbound::scheduler::fixtures::fake::FailingSchedulerFake;
-use crate::outbound::scheduler::interface::SchedulerPort;
+use crate::outbound::scheduler::interface::SchedulerOutboundPort;
 use crate::outbound::scheduler::types::{WorkerCount, WorkersAsked};
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
-use crate::outbound::session_report::interface::SessionReportPort;
+use crate::outbound::session_report::interface::SessionReportOutboundPort;
 use instrumentation::recording::Recorder;
 use ryo_engine::{
     AnswerWords, CrossFileSink, FileAnswers, FileRead, JobRules, PartialCause, PartialRead,
@@ -212,10 +212,10 @@ struct RealEnv<C, G, S, R = SessionReportFake>(core::marker::PhantomData<(C, G, 
 
 impl<C, G, S, R> QueryEnv for RealEnv<C, G, S, R>
 where
-    C: CorpusPort + 'static,
-    G: PathGlobsPort + 'static,
-    S: SchedulerPort + 'static,
-    R: SessionReportPort + 'static,
+    C: CorpusOutboundPort + 'static,
+    G: PathGlobsOutboundPort + 'static,
+    S: SchedulerOutboundPort + 'static,
+    R: SessionReportOutboundPort + 'static,
 {
     type CrossFile = FakeCrossFile;
     type Scan = RichScan;
@@ -575,7 +575,7 @@ fn run_unknown_language_scenario() -> Result<OutcomeSummary, QueryError> {
     })
 }
 
-/// Broken rule delegates to `RefusalPort` and surfaces `QueryError::Rule`.
+/// Broken rule delegates to `RefusalOutboundPort` and surfaces `QueryError::Rule`.
 fn run_spanned_refusal_scenario() -> Result<OutcomeSummary, QueryError> {
     let harness = build_use_case(
         WorkerCount::from(1_u32),
@@ -945,13 +945,13 @@ struct FullQueryEnv<Ca, Co, L, P, R, Sc, Sr> {
 
 impl<Ca, Co, L, P, R, Sc, Sr> QueryEnv for FullQueryEnv<Ca, Co, L, P, R, Sc, Sr>
 where
-    Ca: crate::outbound::cache::interface::CachePort,
-    Co: CorpusPort,
-    L: crate::outbound::load::interface::LoadPort,
-    P: PathGlobsPort,
-    R: crate::outbound::refusal::interface::RefusalPort,
-    Sc: SchedulerPort,
-    Sr: SessionReportPort,
+    Ca: crate::outbound::cache::interface::CacheOutboundPort,
+    Co: CorpusOutboundPort,
+    L: crate::outbound::load::interface::LoadOutboundPort,
+    P: PathGlobsOutboundPort,
+    R: crate::outbound::refusal::interface::RefusalOutboundPort,
+    Sc: SchedulerOutboundPort,
+    Sr: SessionReportOutboundPort,
 {
     type CrossFile = ryo_engine::CrossFileService<
         crate::domain::route::concepts::engine_plan::service_test::FullCfEnv,

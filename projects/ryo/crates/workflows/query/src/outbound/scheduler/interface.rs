@@ -5,7 +5,7 @@ use super::types::{JobCount, JobNumber, Spread};
 
 /// Dispatches numbered job batches across configured workers and executes callbacks on the
 /// pool's owner thread.
-pub trait SchedulerPort: Send + Sync {
+pub trait SchedulerOutboundPort: Send + Sync {
     /// Runs `work` once per element in `jobs` with its zero-based [`JobNumber`] and returns the
     /// results in deterministic job-index order.
     ///

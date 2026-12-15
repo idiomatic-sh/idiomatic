@@ -394,7 +394,7 @@ pub enum OwnedCorpusEntry {
     Stamped(StampedEntry),
 }
 
-/// Borrowed view of one corpus entry passed to `CorpusPort::read`.
+/// Borrowed view of one corpus entry passed to `CorpusOutboundPort::read`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CorpusEntry<'a> {
     /// Borrows a listed pathname without allocating.
@@ -434,7 +434,7 @@ pub enum CorpusInput {
     },
 }
 
-/// The files of one request returned by `CorpusPort::inventory`.
+/// The files of one request returned by `CorpusOutboundPort::inventory`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CorpusInventory {
     /// Retains the caller's shared path list and carries overlay replacements and additions.
@@ -457,7 +457,7 @@ pub struct FileVersion {
     pub stamp: Stamp,
 }
 
-/// Answer of `CorpusPort::stat`: a regular file, absent, or a non-file entry.
+/// Answer of `CorpusOutboundPort::stat`: a regular file, absent, or a non-file entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileStat {
     /// A regular file is present with its stamp.
@@ -468,7 +468,7 @@ pub enum FileStat {
     NotAFile(FileSize),
 }
 
-/// Answer of `CorpusPort::root`: whether a project may be read beneath the corpus root.
+/// Answer of `CorpusOutboundPort::root`: whether a project may be read beneath the corpus root.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RootState {
     /// The root is a usable directory (disk) or there is no disk to check (memory).
@@ -479,7 +479,7 @@ pub enum RootState {
     Unavailable(ReadFailure),
 }
 
-/// Originating slot root passed to `CorpusPort::missing_contribution`.
+/// Originating slot root passed to `CorpusOutboundPort::missing_contribution`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct OriginatingRoot(pub RootPath);
 
@@ -497,7 +497,7 @@ impl From<OriginatingRoot> for RootPath {
     }
 }
 
-/// One recorded native-path entry observation emitted by `CorpusPort::observed`.
+/// One recorded native-path entry observation emitted by `CorpusOutboundPort::observed`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileObservation {
     /// Original native path consulted.
@@ -591,7 +591,7 @@ impl From<CorpusCount> for CountName {
     }
 }
 
-/// Outcome recorded for `CorpusPort::read`.
+/// Outcome recorded for `CorpusOutboundPort::read`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ReadOutcome {
     /// File bytes and stamp were read cleanly.
@@ -615,7 +615,7 @@ impl From<ReadOutcome> for OutcomeName {
     }
 }
 
-/// Outcome recorded for `CorpusPort::stat`.
+/// Outcome recorded for `CorpusOutboundPort::stat`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StatOutcome {
     /// Regular file found.

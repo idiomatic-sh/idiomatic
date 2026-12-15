@@ -33,8 +33,8 @@ fn mixed_batch(world: &mut Behavior) {
     world.query_requests = vec![good, bad];
 }
 
-/// Sets up a query harness with a broken rule and a spanned `RefusalPort`.
-#[given(expr = "a query harness with a broken rule and a spanned RefusalPort")]
+/// Sets up a query harness with a broken rule and a spanned `RefusalOutboundPort`.
+#[given(expr = "a query harness with a broken rule and a spanned RefusalOutboundPort")]
 fn broken_rule_spanned(world: &mut Behavior) {
     let rules = single_rule_map("bad", broken_query());
     world.query_requests = vec![given_request(rules, vec![("a.txt", "abc")])];

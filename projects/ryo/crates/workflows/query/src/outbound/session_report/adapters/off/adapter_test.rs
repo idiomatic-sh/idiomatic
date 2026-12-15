@@ -1,6 +1,5 @@
-//! Contract and recorder proofs for [`SessionReportOffAdapter`].
+//! Contract and recorder proofs for `SessionReportOffAdapter`.
 
-use super::adapter::SessionReportOffAdapter;
 use crate::outbound::session_report::factory::off as off_factory;
 use crate::outbound::session_report::fixtures::contract::check;
 use crate::outbound::session_report::fixtures::fake::NoopInstruments;
@@ -9,7 +8,7 @@ use instrumentation::recording::Recorder;
 #[test]
 fn passes_contract() {
     let recorder = Recorder::default();
-    let adapter = SessionReportOffAdapter::new(recorder.clone());
+    let adapter = super::factory::new(recorder.clone());
     let events = crate::outbound::session_report::fixtures::events::Events::default();
     events.observe(|| check(&adapter));
     assert!(

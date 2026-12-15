@@ -3,7 +3,7 @@
 use crate::outbound::corpus::memory::{CorpusFixture, expected_lines, load_corpus, matches_rows};
 use instrumentation::Instruments;
 use ryo_query::outbound::cache::factory::file as file_cache;
-use ryo_query::outbound::cache::interface::CachePort as _;
+use ryo_query::outbound::cache::interface::CacheOutboundPort as _;
 use ryo_query::outbound::cache::types::{
     BuildIdentity, CacheBuild, CacheDirectory, CacheLocation, Kept, KeptEntry, KeptKey, KeptRecord,
     KeptScope,
@@ -22,7 +22,7 @@ pub(crate) struct FileState<I> {
     kit: I,
 }
 
-/// Replay case for `cache::factory::file` (`CachePort::{keep, read}`).
+/// Replay case for `cache::factory::file` (`CacheOutboundPort::{keep, read}`).
 pub(crate) struct FileReplay<I>(PhantomData<I>);
 
 impl<I> ReplayCase<I> for FileReplay<I>

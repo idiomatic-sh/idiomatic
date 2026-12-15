@@ -1,7 +1,7 @@
-//! Runs the shared `CorpusPort` contract and error-variant proofs against [`CorpusFake`].
+//! Runs the shared `CorpusOutboundPort` contract and error-variant proofs against [`CorpusFake`].
 
 use super::super::super::errors::CorpusError;
-use super::super::super::interface::CorpusPort as _;
+use super::super::super::interface::CorpusOutboundPort as _;
 use super::super::super::types::{
     ClosedInventory, FileObservation, FileSize, PathList, ProjectAuthorityInputs, ReadFailure,
     RepositorySource, RootState,

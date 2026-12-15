@@ -1,17 +1,17 @@
-//! Contract, policy-calculation, and live-host tests for [`MemorySysinfoAdapter`].
+//! Contract, policy-calculation, and live-host tests for `MemorySysinfoAdapter`.
 
-use super::adapter::{MemorySysinfoAdapter, resolve_budget};
+use super::adapter::resolve_budget;
 use crate::outbound::memory::errors::MemoryError;
 use crate::outbound::memory::factory::sysinfo as sysinfo_factory;
 use crate::outbound::memory::fixtures::contract::check;
 use crate::outbound::memory::fixtures::fake::NoopInstruments;
-use crate::outbound::memory::interface::MemoryPort as _;
+use crate::outbound::memory::interface::MemoryOutboundPort as _;
 use crate::outbound::memory::types::{BudgetBasisPoints, MemoryBudget, MemoryBytes};
 use instrumentation::recording::Recorder;
 
 #[test]
 fn passes_contract() {
-    let adapter = MemorySysinfoAdapter::new(MemoryBudget::Machine, NoopInstruments);
+    let adapter = super::factory::new(MemoryBudget::Machine, NoopInstruments);
     check(&adapter);
 
     let via_factory = sysinfo_factory(MemoryBudget::Unbounded, NoopInstruments);
@@ -21,7 +21,7 @@ fn passes_contract() {
 #[test]
 fn budget_policies_and_error_cases() {
     let recorder = Recorder::default();
-    let fraction = MemorySysinfoAdapter::new(
+    let fraction = super::factory::new(
         MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(2_500_u16)),
         recorder.clone(),
     );

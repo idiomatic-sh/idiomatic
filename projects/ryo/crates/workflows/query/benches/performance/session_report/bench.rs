@@ -4,7 +4,7 @@ use crate::outbound::corpus::memory::InnerOff;
 use ryo_query::outbound::session_report::factory::{
     CheckSessionLineConnection, check_session_line, node_counters_event, off,
 };
-use ryo_query::outbound::session_report::interface::SessionReportPort as _;
+use ryo_query::outbound::session_report::interface::SessionReportOutboundPort as _;
 use ryo_query::outbound::session_report::types::RoundTally;
 use ryo_table::Count;
 

@@ -33,7 +33,7 @@ impl Display for RefusalText {
     }
 }
 
-/// Answer returned by [`super::interface::RefusalPort::refusal`].
+/// Answer returned by [`super::interface::RefusalOutboundPort::refusal`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// Validation produced a spanned refusal for the query.
