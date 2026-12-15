@@ -1,13 +1,13 @@
 //! Unit tests for `EvaluateService` (`run_shard`, `publish_emit_answer`, budget checks, and
 //! early last-reader table release).
 
-use super::service::EvaluateService;
+use super::interface::EvaluateServicePort as _;
 use super::types::{MemoAdmissionGate, PublishRequest};
 use crate::cross_file::concepts::framing::types::{RequestIndex, ShardData, WorkEntry};
 use crate::cross_file::concepts::joined::types::{
     BlockKey, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier, ShardPaths,
 };
-use crate::cross_file::concepts::last_reader::service::LastReaderService;
+use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort as _;
 use crate::cross_file::concepts::last_reader::types::{
     ReaderItem, ReaderTracker, RepeatEligibility, WorkScope,
 };
@@ -140,7 +140,7 @@ impl RuleBudgetServicePort for ConstBudget {
 fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
     let factory = Arc::new(Store::default());
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    let svc = EvaluateService::new(
+    let svc = super::factory::new(
         crate::cross_file::concepts::evaluate::types::EvaluationSources {
             stores: Arc::clone(&factory),
             catalog: Arc::new(CatalogService),
@@ -295,7 +295,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
 
     // Budget Exceeds -> RuleAnswer::Refused(FileRefusal::OverBudget)
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    let svc_exceeds = EvaluateService::new(
+    let svc_exceeds = super::factory::new(
         crate::cross_file::concepts::evaluate::types::EvaluationSources {
             stores: Arc::clone(&stores),
             catalog: Arc::new(CatalogService),
@@ -319,7 +319,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
     ));
 
     // Budget Err -> CrossFileError::MemoryRead(original message)
-    let svc_err = EvaluateService::new(
+    let svc_err = super::factory::new(
         crate::cross_file::concepts::evaluate::types::EvaluationSources {
             stores,
             catalog: Arc::new(CatalogService),
@@ -425,7 +425,7 @@ fn build_release_tracker(inv: &[FilePath], joined: &JoinedHandovers<TestStore>) 
             frontier_files: &[],
         },
     ];
-    LastReaderService::new(Off).count_readers(&items, joined)
+    crate::cross_file::concepts::last_reader::factory::new(Off).count_readers(&items, joined)
 }
 
 #[test]
@@ -480,7 +480,7 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
         snapshots: Arc::clone(&snapshots),
     };
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    let svc = EvaluateService::new(
+    let svc = super::factory::new(
         crate::cross_file::concepts::evaluate::types::EvaluationSources {
             stores,
             catalog: Arc::new(CatalogService),

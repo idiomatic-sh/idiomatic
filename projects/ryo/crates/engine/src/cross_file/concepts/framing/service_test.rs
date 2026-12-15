@@ -1,6 +1,7 @@
 //! Unit tests for `FramingService` work-group planning, host binding, and inventory numbering.
 
-use super::service::{FramingService, number_inventory};
+use super::interface::FramingServicePort as _;
+use super::service::number_inventory;
 use super::types::{FactBindInput, HostBindRequest, RequestIndex, ShardTableCache, WorkEntry};
 use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
 use crate::cross_file::types::{
@@ -78,7 +79,7 @@ impl HostTables for MockHost {
 
 #[test]
 fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
-    let svc = FramingService::new(
+    let svc = super::factory::new(
         Arc::new(CatalogService),
         Arc::new(crate::scan::service_test::test_catalog()),
         ryo_symbols::factory::new(Off),
@@ -166,7 +167,7 @@ impl HostTables for FileAndNumberHost {
 
 #[test]
 fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
-    let svc = FramingService::new(
+    let svc = super::factory::new(
         Arc::new(CatalogService),
         Arc::new(crate::scan::service_test::test_catalog()),
         ryo_symbols::factory::new(Off),
@@ -345,7 +346,7 @@ fn single_rule_programs() -> Programs {
 
 #[test]
 fn plan_work_groups_empty_run_produces_zero_groups() {
-    let svc = FramingService::new(
+    let svc = super::factory::new(
         Arc::new(CatalogService),
         Arc::new(crate::scan::service_test::test_catalog()),
         ryo_symbols::factory::new(Off),
@@ -364,7 +365,7 @@ fn plan_work_groups_empty_run_produces_zero_groups() {
 
 #[test]
 fn plan_work_groups_orders_by_deterministic_load_index_not_heap_address() {
-    let svc = FramingService::new(
+    let svc = super::factory::new(
         Arc::new(CatalogService),
         Arc::new(crate::scan::service_test::test_catalog()),
         ryo_symbols::factory::new(Off),
@@ -472,7 +473,7 @@ fn plan_work_groups_orders_by_deterministic_load_index_not_heap_address() {
 
 #[test]
 fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
-    let svc = FramingService::new(
+    let svc = super::factory::new(
         Arc::new(CatalogService),
         Arc::new(crate::scan::service_test::test_catalog()),
         ryo_symbols::factory::new(Off),

@@ -1,6 +1,7 @@
 //! Request readiness, withheld checks, path validation, closed plan verification, Decision 22
 //! candidate span placement, and per-file `LocateCache` operations.
 
+use super::interface::ReadinessServicePort;
 use super::types::{
     CachedDiskSource, CutPresence, LocateCache, PerFileLocators, ReadinessRequest, ReadinessVerdict,
 };
@@ -409,7 +410,7 @@ struct FrontierReadiness {
 /// Sub-service owning the injected catalog and operator catalog for evaluating request readiness,
 /// closed plan scope verification, and withheld verdicts.
 #[derive(Debug)]
-pub(crate) struct ReadinessService<Cat, Op> {
+pub(super) struct ReadinessService<Cat, Op> {
     /// Shared relation catalog metadata.
     catalog: Arc<Cat>,
     /// Shared operator catalog metadata.
@@ -422,7 +423,7 @@ where
     Op: OperatorCatalog,
 {
     /// Constructs a readiness service owning `catalog` and `operators`.
-    pub(crate) const fn new(catalog: Arc<Cat>, operators: Arc<Op>) -> Self {
+    pub(super) const fn new(catalog: Arc<Cat>, operators: Arc<Op>) -> Self {
         Self { catalog, operators }
     }
 
@@ -473,67 +474,6 @@ where
             | OperatorName::Words => false,
         };
         unverified.then(|| self.operators.word(name))
-    }
-
-    /// Validates every demanded non-carried operator step in `plan` for cross-file scope safety.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FileRefusal::Project`] with `project scope is unverified for {op}` when an operator
-    /// is unverified in cross-file scope or when `order`/`subtree-class` runs on an uncertain input.
-    pub(crate) fn validate_closed_plan(
-        &self,
-        plan: &PreparedProgram,
-        root: PlanNodeId,
-        carried_nodes: &FxHashSet<PlanNodeId>,
-        incomplete: &[IncompleteRead],
-    ) -> Result<(), FileRefusal> {
-        let mut demanded = Vec::new();
-        let mut visited = FxHashSet::default();
-        let mut stack = vec![(root, false)];
-        while let Some((node, done)) = stack.pop() {
-            if done {
-                demanded.push(node);
-                continue;
-            }
-            if !visited.insert(node) {
-                continue;
-            }
-            stack.push((node, true));
-            if carried_nodes.contains(&node) {
-                continue;
-            }
-            for &src in ryo_operators::prepare::service::inputs(plan, node) {
-                if !visited.contains(&src) {
-                    stack.push((src, false));
-                }
-            }
-        }
-
-        let mut uncertain: FxHashSet<PlanNodeId> =
-            incomplete.iter().map(|item| item.input).collect();
-        for node in demanded {
-            let node_inputs = ryo_operators::prepare::service::inputs(plan, node);
-            if node_inputs.iter().any(|src| uncertain.contains(src)) {
-                let _ins = uncertain.insert(node);
-            }
-            if carried_nodes.contains(&node) {
-                continue;
-            }
-            let call = ryo_operators::prepare::service::call(plan, node);
-            let certainty = if uncertain.contains(&node) {
-                InputCertainty::Uncertain
-            } else {
-                InputCertainty::Certain
-            };
-            if let Some(word) = self.unverified_operator_word(call, certainty) {
-                let text: &str = word.into();
-                return Err(FileRefusal::Project(ProjectRefusal::from(format!(
-                    "{MSG_UNVERIFIED_SCOPE_PREFIX}{text}"
-                ))));
-            }
-        }
-        Ok(())
     }
 
     /// Returns the catalog name of `filesystem.file` from the injected catalog.
@@ -682,14 +622,68 @@ where
             all_skipped,
         })
     }
+}
 
-    /// Inspects project partials, per-file frontiers, syntax rejections, and absent files to
-    /// determine whether a rule is withheld or ready to evaluate with its [`IncompleteRead`] set.
-    ///
-    /// # Errors
-    ///
-    /// Propagates any per-file [`FileRefusal`] carried in a cut frontier.
-    pub(crate) fn prepare_request_readiness<S>(
+impl<Cat, Op> ReadinessServicePort for ReadinessService<Cat, Op>
+where
+    Cat: Catalog + Send + Sync,
+    Op: OperatorCatalog + Send + Sync,
+{
+    fn validate_closed_plan(
+        &self,
+        plan: &PreparedProgram,
+        root: PlanNodeId,
+        carried_nodes: &FxHashSet<PlanNodeId>,
+        incomplete: &[IncompleteRead],
+    ) -> Result<(), FileRefusal> {
+        let mut demanded = Vec::new();
+        let mut visited = FxHashSet::default();
+        let mut stack = vec![(root, false)];
+        while let Some((node, done)) = stack.pop() {
+            if done {
+                demanded.push(node);
+                continue;
+            }
+            if !visited.insert(node) {
+                continue;
+            }
+            stack.push((node, true));
+            if carried_nodes.contains(&node) {
+                continue;
+            }
+            for &src in ryo_operators::prepare::service::inputs(plan, node) {
+                if !visited.contains(&src) {
+                    stack.push((src, false));
+                }
+            }
+        }
+
+        let mut uncertain: FxHashSet<PlanNodeId> =
+            incomplete.iter().map(|item| item.input).collect();
+        for node in demanded {
+            let node_inputs = ryo_operators::prepare::service::inputs(plan, node);
+            if node_inputs.iter().any(|src| uncertain.contains(src)) {
+                let _ins = uncertain.insert(node);
+            }
+            if carried_nodes.contains(&node) {
+                continue;
+            }
+            let call = ryo_operators::prepare::service::call(plan, node);
+            let certainty = if uncertain.contains(&node) {
+                InputCertainty::Uncertain
+            } else {
+                InputCertainty::Certain
+            };
+            if let Some(word) = self.unverified_operator_word(call, certainty) {
+                let text: &str = word.into();
+                return Err(FileRefusal::Project(ProjectRefusal::from(format!(
+                    "{MSG_UNVERIFIED_SCOPE_PREFIX}{text}"
+                ))));
+            }
+        }
+        Ok(())
+    }
+    fn prepare_request_readiness<S>(
         &self,
         req: &ReadinessRequest<'_, S>,
     ) -> Result<ReadinessVerdict, FileRefusal>

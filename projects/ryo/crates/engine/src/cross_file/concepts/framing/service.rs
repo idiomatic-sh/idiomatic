@@ -1,20 +1,22 @@
 //! Work-group planning across requests, host/fact binding, inventory numbering, and per-entry
 //! input framing for cross-file evaluation.
 
+use super::interface::FramingServicePort;
 use super::types::{
     BoundRequestFacts, CacheAdmission, FactBindInput, FileSource, FrameEntryInput, FramedEval,
     HostBindRequest, LoadIndex, RequestIndex, ShardHostKey, ShardProjectKey, ShardScratch,
     ShardTableCache, WorkEntry, WorkGroupKey, WorkPlan,
 };
-use crate::cross_file::concepts::joined::service::{
-    JoinedService, build_inventory_table, build_joined_frontiers,
-};
+use crate::cross_file::concepts::joined::interface::JoinedServicePort;
+use crate::cross_file::concepts::joined::service::{build_inventory_table, build_joined_frontiers};
 use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
-use crate::cross_file::concepts::last_reader::service::LastReaderService;
+use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
+use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
+
 use crate::cross_file::concepts::last_reader::types::ReaderItem;
 use crate::cross_file::concepts::population::types::ProjectPopulationSlot;
 use crate::cross_file::concepts::readiness::service::{
-    ReadinessService, request_file_id, request_file_path, resolve_admitted_paths,
+    request_file_id, request_file_path, resolve_admitted_paths,
 };
 use crate::cross_file::concepts::repeats::types::{
     CarriedMemoTable, HostedMemoTable, ProjectMemoTable,
@@ -28,9 +30,7 @@ use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::FilePath;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{
-    FileBuffers, HostedNumber, OperatorCatalog, PlanNodeId, RelationInput, RuleOrdinal,
-};
+use ryo_operators::{FileBuffers, HostedNumber, PlanNodeId, RelationInput, RuleOrdinal};
 use ryo_plan::partition::types::RuleCut;
 use ryo_programs::{BoundEmit, Programs};
 use ryo_relations::{
@@ -300,41 +300,39 @@ where
 /// Sub-service owning catalog, operator catalog, joined table materialization, last-reader
 /// counting, and instrumentation for work-group planning and per-entry input framing.
 #[derive(Debug)]
-pub(crate) struct FramingService<Cat, Op, I, D> {
+pub(super) struct FramingService<Cat, J, Validation, Readers, I, D> {
     /// Shared relation catalog metadata.
     catalog: Arc<Cat>,
     /// Joined project table materialization sub-service.
-    joined: JoinedService<Cat, I, D>,
+    joined: J,
     /// Resolve host text in the evaluation dictionary.
     hosts: crate::scan::concepts::file_relations::service::HostWords<D>,
     /// Readiness and closed-plan validation sub-service.
-    readiness: ReadinessService<Cat, Op>,
+    readiness: Validation,
     /// Last-reader reference counting sub-service.
-    last_reader: LastReaderService<I>,
+    last_reader: Readers,
     /// Measuring adapter.
     instruments: I,
 }
 
-impl<Cat, Op, I, D: ryo_symbols::intern::interface::InternServicePort> FramingService<Cat, Op, I, D>
+impl<Cat, J, Validation, Readers, I, D: ryo_symbols::intern::interface::InternServicePort>
+    FramingService<Cat, J, Validation, Readers, I, D>
 where
     Cat: Catalog,
-    Op: OperatorCatalog,
+    J: JoinedServicePort,
+    Validation: ReadinessServicePort,
+    Readers: LastReaderServicePort,
     I: Instruments + Clone,
 {
     /// Constructs a framing service owning `catalog`, `operators`, and `instruments`.
-    pub(crate) fn new(
+    pub(super) fn new(
         catalog: Arc<Cat>,
-        operators: Arc<Op>,
+        joined: J,
+        readiness: Validation,
+        last_reader: Readers,
         dictionaries: D,
         instruments: I,
     ) -> Self {
-        let joined = JoinedService::new(
-            Arc::clone(&catalog),
-            dictionaries.clone(),
-            instruments.clone(),
-        );
-        let readiness = ReadinessService::new(Arc::clone(&catalog), operators);
-        let last_reader = LastReaderService::new(instruments.clone());
         Self {
             catalog,
             joined,
@@ -345,12 +343,56 @@ where
         }
     }
 
-    /// Collects project-scope catalog relations read by `rule` in `programs`.
-    pub(crate) fn project_relations_for_rule(
+    /// Resolves or caches the joined inventory numbering for `inventory_scope` while recording
+    /// `CrossFilePoint::JoinedNumber`.
+    fn resolve_inventory_numbers<S, L>(
         &self,
-        programs: &Programs,
-        rule: RuleOrdinal,
-    ) -> Vec<Relation> {
+        inventory_scope: Count,
+        inventory: &[FilePath],
+        scratch: &mut ShardScratch<'_, S, L, I>,
+    ) -> Result<Arc<[FileId]>, FileRefusal>
+    where
+        S: Tables,
+    {
+        let num_start = self.instruments.enter(CrossFilePoint::JoinedNumber.into());
+        let inv_result: Result<Arc<[FileId]>, FileRefusal> =
+            if let Some(cached) = scratch.table_cache.inventory_numbers.get(&inventory_scope) {
+                Ok(Arc::clone(cached))
+            } else {
+                let computed =
+                    number_inventory(inventory, &mut scratch.paths).map(Arc::<[FileId]>::from);
+                if let Ok(numbers) = &computed
+                    && scratch.table_cache.inventory_numbers.len() < MAX_SHARD_CACHED_TABLES
+                {
+                    let _prev = scratch
+                        .table_cache
+                        .inventory_numbers
+                        .insert(inventory_scope, Arc::clone(numbers));
+                }
+                computed
+            };
+        let inv_count = inv_result.as_ref().map_or(0_usize, |slice| slice.len());
+        self.instruments.leave(
+            num_start,
+            &[MeasurementCount {
+                name: CrossFileCount::RowsIn.into(),
+                value: CountAmount::from(u64::try_from(inv_count).unwrap_or(u64::MAX)),
+            }],
+        );
+        inv_result
+    }
+}
+
+impl<Cat, J, Validation, Readers, I, D: ryo_symbols::intern::interface::InternServicePort>
+    FramingServicePort<I> for FramingService<Cat, J, Validation, Readers, I, D>
+where
+    Cat: Catalog + Send + Sync,
+    J: JoinedServicePort,
+    Validation: ReadinessServicePort,
+    Readers: LastReaderServicePort,
+    I: Instruments + Clone,
+{
+    fn project_relations_for_rule(&self, programs: &Programs, rule: RuleOrdinal) -> Vec<Relation> {
         let mut rels = Vec::new();
         for base in ryo_programs::bases(programs, rule) {
             if let RelationLookup::Found(rel) = self
@@ -364,10 +406,7 @@ where
         }
         rels
     }
-
-    /// Gathers flat work entries, counts frontier/block readers, and groups deterministically by
-    /// `(load_index, rule, binding)`.
-    pub(crate) fn plan_work_groups<S, H, O>(
+    fn plan_work_groups<S, H, O>(
         &self,
         run: &CrossFileRun<'_, H, O>,
         request_pop_slots: &[ProjectPopulationSlot],
@@ -479,14 +518,7 @@ where
             groups: grouped_map.into_values().collect(),
         }
     }
-
-    /// Fills every host table referenced by `req.binding.hosted` from `req.hosted_suppliers` into `buffers`,
-    /// reusing shard-cached immutable host tables (and their lazy column indexes) when available.
-    ///
-    /// # Errors
-    ///
-    /// Preserves any original host [`FileRefusal`] or table validation error.
-    pub(crate) fn bind_request_hosts_cached<S, H>(
+    fn bind_request_hosts_cached<S, H>(
         &self,
         req: &HostBindRequest<'_, H>,
         buffers: &mut FileBuffers<S>,
@@ -576,13 +608,7 @@ where
         self.instruments.leave(start, &[]);
         Ok(bound)
     }
-
-    /// Pre-binds `filesystem.file` and project relations for a cross-file rule evaluation.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FileRefusal`] if inventory synthesis or path interning fails.
-    pub(crate) fn bind_request_facts<S>(
+    fn bind_request_facts<S>(
         &self,
         input: &FactBindInput<'_, S>,
         shard_paths: &mut ShardPaths<'_>,
@@ -665,52 +691,7 @@ where
             project_for_memo,
         })
     }
-
-    /// Resolves or caches the joined inventory numbering for `inventory_scope` while recording
-    /// `CrossFilePoint::JoinedNumber`.
-    fn resolve_inventory_numbers<S, L>(
-        &self,
-        inventory_scope: Count,
-        inventory: &[FilePath],
-        scratch: &mut ShardScratch<'_, S, L, I>,
-    ) -> Result<Arc<[FileId]>, FileRefusal>
-    where
-        S: Tables,
-    {
-        let num_start = self.instruments.enter(CrossFilePoint::JoinedNumber.into());
-        let inv_result: Result<Arc<[FileId]>, FileRefusal> =
-            if let Some(cached) = scratch.table_cache.inventory_numbers.get(&inventory_scope) {
-                Ok(Arc::clone(cached))
-            } else {
-                let computed =
-                    number_inventory(inventory, &mut scratch.paths).map(Arc::<[FileId]>::from);
-                if let Ok(numbers) = &computed
-                    && scratch.table_cache.inventory_numbers.len() < MAX_SHARD_CACHED_TABLES
-                {
-                    let _prev = scratch
-                        .table_cache
-                        .inventory_numbers
-                        .insert(inventory_scope, Arc::clone(numbers));
-                }
-                computed
-            };
-        let inv_count = inv_result.as_ref().map_or(0_usize, |slice| slice.len());
-        self.instruments.leave(
-            num_start,
-            &[MeasurementCount {
-                name: CrossFileCount::RowsIn.into(),
-                value: CountAmount::from(u64::try_from(inv_count).unwrap_or(u64::MAX)),
-            }],
-        );
-        inv_result
-    }
-
-    /// Numbers inventory, validates admitted paths, binds hosts/frontiers/facts, and validates plan.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FileRefusal`] if path validation, host/frontier/fact binding, or plan verification fails.
-    pub(crate) fn frame_ready_entry<'a, S, H, O, L>(
+    fn frame_ready_entry<'a, S, H, O, L>(
         &self,
         input: &FrameEntryInput<'a, S, H, O>,
         scratch: &mut ShardScratch<'_, S, L, I>,

@@ -1,7 +1,8 @@
 //! Unit tests for `WorkerTransfer`, `CrossFileSink` on `FileHandover`, and `CarryService`.
 
 use super::interface::CarryNumbers;
-use super::service::CarryService;
+use super::interface::CarryServicePort as _;
+
 use super::types::{CarryBlock, Handover, TransferVocabulary, WorkerTransfer};
 use crate::cross_file::concepts::joined::types::{BlockKey, FrontierSlotKey, OwnedCutFrontier};
 use crate::cross_file::types::Handovers;
@@ -248,7 +249,7 @@ fn send_worker_file(
     ]);
     let table = wr.finish();
 
-    let carry_svc = CarryService::new(Off, dict_service);
+    let carry_svc = super::factory::new(Off, dict_service);
     let mut sink = carry_svc.file(handover);
     let retained = [ColumnNumber::from(0_u32), ColumnNumber::from(1_u32)];
     let reserved = [reserved_id];
@@ -301,7 +302,7 @@ fn file_handover_keeps_packed_rows_notes_manifest_and_joins_deterministically() 
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut buf_b =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let carry_svc = CarryService::new(Off, ryo_symbols::factory::new(Off));
+    let carry_svc = super::factory::new(Off, ryo_symbols::factory::new(Off));
 
     let base_dict_service = ryo_symbols::factory::new(Off);
     let mut base_dict = base_dict_service.layer(&FrozenDictionary::default());
@@ -406,7 +407,7 @@ fn file_handover_keeps_packed_rows_notes_manifest_and_joins_deterministically() 
 #[test]
 fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped() {
     let factory = Store::default();
-    let carry_svc = CarryService::new(Off, ryo_symbols::factory::new(Off));
+    let carry_svc = super::factory::new(Off, ryo_symbols::factory::new(Off));
     let base_dict_service = ryo_symbols::factory::new(Off);
     let mut base_dict = base_dict_service.layer(&FrozenDictionary::default());
     let absent_id = base_dict_service.reserve(&mut base_dict, TextBytes::from(&b""[..]));
@@ -547,7 +548,7 @@ fn missing_destination_absent_returns_missing_public_null() {
         absent: AbsentWord::Known(src_absent),
         language: FileLanguage::Unclaimed,
     };
-    let carry_svc = CarryService::new(Off, base_dict_service);
+    let carry_svc = super::factory::new(Off, base_dict_service);
     let mut sink = carry_svc.file(&mut handover);
     let res = sink.carry(
         source,
@@ -618,7 +619,7 @@ fn assert_joined_equivalent(
 #[test]
 fn consuming_handover_join_is_identical_across_worker_counts_and_drops_transfer_maps() {
     let factory = Store::default();
-    let carry_svc = CarryService::new(Off, ryo_symbols::factory::new(Off));
+    let carry_svc = super::factory::new(Off, ryo_symbols::factory::new(Off));
     let base_dict_service = ryo_symbols::factory::new(Off);
     let mut base_dict = base_dict_service.layer(&FrozenDictionary::default());
     let absent_id = base_dict_service.reserve(&mut base_dict, TextBytes::from(&b""[..]));
@@ -712,7 +713,7 @@ fn build_mixed_frontier_handover(b0: BindingPlace, req0: RequestPlace) -> Handov
     use crate::scan::concepts::outcomes::types::PartialRead;
     use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
     use ryo_relations::{description::types::RelationName, row_writer::types::Missing};
-    let carry_svc = CarryService::new(Off, ryo_symbols::factory::new(Off));
+    let carry_svc = super::factory::new(Off, ryo_symbols::factory::new(Off));
 
     let mut handover = Handover::<TestStore>::new(
         &FrozenDictionary::default(),
@@ -778,7 +779,7 @@ fn partial_free_empty_cut_frontiers_are_implicit_while_partials_rejected_and_ref
     use ryo_plan::partition::types::{Crossing, CrossingBound, Cut};
 
     let factory = Store::default();
-    let carry_svc = CarryService::new(Off, ryo_symbols::factory::new(Off));
+    let carry_svc = super::factory::new(Off, ryo_symbols::factory::new(Off));
     let b0 = BindingPlace(Count::from(0_usize));
     let req0 = RequestPlace::from(0_u32);
     let handover = build_mixed_frontier_handover(b0, req0);

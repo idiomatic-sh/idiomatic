@@ -1,5 +1,6 @@
 //! `PlanInputs`, `Resources`, `RenderRows` implementations and joined population construction.
 
+use super::interface::JoinedServicePort;
 #[cfg(test)]
 use super::types::BlockPresence;
 use super::types::{
@@ -602,7 +603,7 @@ where
 
 /// Sub-service owning the injected catalog for materializing packed closed project relations.
 #[derive(Debug)]
-pub(crate) struct JoinedService<Cat, I, D> {
+pub(super) struct JoinedService<Cat, I, D> {
     /// Shared relation catalog metadata.
     catalog: Arc<Cat>,
     /// Resolve collected spelling IDs.
@@ -617,36 +618,12 @@ where
     I: Instruments,
 {
     /// Constructs a joined table materialization service owning `catalog`.
-    pub(crate) const fn new(catalog: Arc<Cat>, dictionaries: D, instruments: I) -> Self {
+    pub(super) const fn new(catalog: Arc<Cat>, dictionaries: D, instruments: I) -> Self {
         Self {
             catalog,
             dictionaries,
             instruments,
         }
-    }
-
-    /// Re-numbers a packed closed project relation into the active worker's file and word numbering
-    /// and wraps it as a store-backed `S::Table`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FileRefusal`] if interning a project path exceeds `u32::MAX`.
-    pub(crate) fn materialize_project_table<S>(
-        &self,
-        relation: Relation,
-        collected: &CollectedPopulation<S::Packed>,
-        packed: &S::Packed,
-        shard_paths: &mut ShardPaths<'_>,
-        words: &mut Dictionary,
-        buffers: &mut FileBuffers<S>,
-    ) -> Result<S::Table, FileRefusal>
-    where
-        S: Tables,
-    {
-        self.instruments.measure(
-            concat!(module_path!(), stringify!(::materialize_project_table)).into(),
-            || self.renumber_project_rows(relation, collected, packed, shard_paths, words, buffers),
-        )
     }
 
     /// Translate collected paths and word IDs before populating the worker table.
@@ -759,5 +736,30 @@ pub(crate) fn map_collected_cell(
             })
         }
         CellKind::Span | CellKind::Number | CellKind::Flag => raw,
+    }
+}
+
+impl<Cat, I, D: ryo_symbols::intern::interface::InternServicePort> JoinedServicePort
+    for JoinedService<Cat, I, D>
+where
+    Cat: Catalog + Send + Sync,
+    I: Instruments,
+{
+    fn materialize_project_table<S>(
+        &self,
+        relation: Relation,
+        collected: &CollectedPopulation<S::Packed>,
+        packed: &S::Packed,
+        shard_paths: &mut ShardPaths<'_>,
+        words: &mut Dictionary,
+        buffers: &mut FileBuffers<S>,
+    ) -> Result<S::Table, FileRefusal>
+    where
+        S: Tables,
+    {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::materialize_project_table)).into(),
+            || self.renumber_project_rows(relation, collected, packed, shard_paths, words, buffers),
+        )
     }
 }

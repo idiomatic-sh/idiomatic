@@ -1,25 +1,28 @@
 //! Interleaved shard execution, per-request cross-file rule evaluation, repeat/node memo
 //! seeding, and `AnswerTable::publish` driver.
 
+use super::interface::EvaluateServicePort;
 use super::types::{
     LocatedEmit, MemoAdmissionGate, PartialPresence, PublishRequest, ReadyEntryInput, RepeatSeeded,
     SharedOperators,
 };
-use crate::cross_file::concepts::framing::service::FramingService;
+use crate::cross_file::concepts::framing::interface::FramingServicePort;
+use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
+use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
+use crate::cross_file::concepts::repeats::interface::RepeatsServicePort;
+
 use crate::cross_file::concepts::framing::types::{
     FrameEntryInput, FramedEval, GroupMemos, ShardData, ShardScratch, ShardTableCache, WorkEntry,
 };
 use crate::cross_file::concepts::joined::types::{PhaseInputs, PhaseResources, ShardPaths};
-use crate::cross_file::concepts::last_reader::service::LastReaderService;
+
 use crate::cross_file::concepts::last_reader::types::RepeatEligibility;
 use crate::cross_file::concepts::population::types::{CollectedPopulation, ProjectPopulationSlot};
-use crate::cross_file::concepts::readiness::service::ReadinessService;
+
 use crate::cross_file::concepts::readiness::types::{
     CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict,
 };
-use crate::cross_file::concepts::repeats::service::{
-    RepeatsService, find_evaluated, reuse_get, reuse_remember,
-};
+use crate::cross_file::concepts::repeats::service::{find_evaluated, reuse_get, reuse_remember};
 use crate::cross_file::concepts::repeats::types::{
     EvaluatedMemo, MemoCandidate, NodeReuseCandidate, NodeReuseMemo, ReuseToggle,
 };
@@ -45,7 +48,6 @@ use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::SourcePath;
 use ryo_operators::{FileBuffers, NodeTable, OperatorCatalog, Run};
 use ryo_plan::partition::types::RuleCut;
-use ryo_relations::catalog::interface::Catalog;
 use ryo_table::{
     pack_tables::interface::PackTablesServicePort as PackTables,
     stored_read::interface::StoredReadServicePort as _,
@@ -128,7 +130,7 @@ where
 
 /// Sub-service owning store factory, completeness runner, locator template, budget guard,
 /// sub-services, and instrumentation for interleaved cross-file shard evaluation.
-pub(crate) struct EvaluateService<F, Cat, Op, R, L, B, I, T, D> {
+pub(super) struct EvaluateService<F, Frame, Readers, Validation, Reuse, Op, R, L, B, I, T, D> {
     /// Shared table store factory creating one worker store per shard.
     stores: Arc<F>,
     /// Completeness and operator graph evaluation sub-service.
@@ -138,13 +140,13 @@ pub(crate) struct EvaluateService<F, Cat, Op, R, L, B, I, T, D> {
     /// Per-rule memory/work budget guard.
     budget: B,
     /// Framing sub-service for host/frontier/fact binding.
-    framing: FramingService<Cat, Op, I, D>,
+    framing: Frame,
     /// Readiness sub-service for withheld and partial-read evaluation.
-    readiness: ReadinessService<Cat, Op>,
+    readiness: Validation,
     /// Last-reader sub-service for releasing carried tables immediately after their final reader.
-    last_reader: LastReaderService<I>,
+    last_reader: Readers,
     /// Repeats analysis sub-service for intermediate node reuse.
-    repeats: RepeatsService<Cat, I>,
+    repeats: Reuse,
     /// Measuring adapter.
     instruments: I,
     /// Creates worker dictionaries from frozen words.
@@ -153,50 +155,47 @@ pub(crate) struct EvaluateService<F, Cat, Op, R, L, B, I, T, D> {
     trees: T,
 }
 
-impl<F, Cat, Op, R, L, B, I, T, D> fmt::Debug for EvaluateService<F, Cat, Op, R, L, B, I, T, D> {
+impl<F, Frame, Readers, Validation, Reuse, Op, R, L, B, I, T, D> fmt::Debug
+    for EvaluateService<F, Frame, Readers, Validation, Reuse, Op, R, L, B, I, T, D>
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(EvaluateService))
             .finish_non_exhaustive()
     }
 }
 
-impl<F, Cat, Op, R, L, B, I, T, D> EvaluateService<F, Cat, Op, R, L, B, I, T, D>
+impl<F, Frame, Readers, Validation, Reuse, Op, R, L, B, I, T, D>
+    EvaluateService<F, Frame, Readers, Validation, Reuse, Op, R, L, B, I, T, D>
 where
-    F: StoreFactory,
-    Cat: Catalog,
-    Op: OperatorCatalog,
-    R: Run<F::Store>,
-    L: Locate + Clone,
+    F: StoreFactory + Send + Sync,
+    Frame: FramingServicePort<I>,
+    Readers: LastReaderServicePort,
+    Validation: ReadinessServicePort,
+    Reuse: RepeatsServicePort,
+    Op: OperatorCatalog + Send + Sync,
+    R: Run<F::Store> + Send + Sync,
+    L: Locate + Clone + Send + Sync,
     B: RuleBudgetServicePort,
     D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
     T: ryo_tree::trees::interface::TreesServicePort,
     I: Instruments + Clone,
 {
     /// Constructs a shard evaluation service owning its collaborators and sub-services.
-    pub(crate) fn new(
-        super::types::EvaluationSources {
+    pub(super) fn new(
+        super::types::EvaluationServices {
             stores,
-            catalog,
-            operators,
-        }: super::types::EvaluationSources<F, Cat, Op>,
-        runner: R,
+            framing,
+            last_reader,
+            readiness,
+            repeats,
+        }: super::types::EvaluationServices<F, Frame, Readers, Validation, Reuse>,
+        completeness: CompletenessService<R, SharedOperators<Op>>,
         locate: L,
         budget: B,
         instruments: I,
         dictionaries: D,
         trees: T,
     ) -> Self {
-        let completeness =
-            CompletenessService::new(runner, SharedOperators(Arc::clone(&operators)));
-        let framing = FramingService::new(
-            Arc::clone(&catalog),
-            Arc::clone(&operators),
-            dictionaries.clone(),
-            instruments.clone(),
-        );
-        let readiness = ReadinessService::new(Arc::clone(&catalog), operators);
-        let last_reader = LastReaderService::new(instruments.clone());
-        let repeats = RepeatsService::new(catalog, instruments.clone());
         Self {
             stores,
             completeness,
@@ -210,56 +209,6 @@ where
             dictionaries,
             trees,
         }
-    }
-
-    /// Executes all program groups assigned to interleaved shard `(ordinal, width)`.
-    ///
-    /// # Errors
-    ///
-    /// Propagates [`CrossFileError::MemoryRead`] if any rule's budget check returns a read error.
-    pub(crate) fn run_shard<H, O>(
-        &self,
-        data: &ShardData<'_, F::Store, H, O>,
-        ordinal: ShardOrdinal,
-        width: ShardCount,
-    ) -> Result<JobAnswers<F::Store>, CrossFileError>
-    where
-        H: HostTables,
-        O: CrossFileSource,
-    {
-        let shard_idx = usize::try_from(u32::from(ordinal)).unwrap_or(0_usize);
-        let step = usize::try_from(u32::from(width))
-            .unwrap_or(1_usize)
-            .max(1_usize);
-
-        let mut answers = JobAnswers::new();
-        let mut scratch = ShardScratch {
-            buffers: FileBuffers::from(self.stores.worker(WorkerShare(Count::from(step)))),
-            words: self.dictionaries.seeded(data.shared_words),
-            paths: ShardPaths::borrowing(&data.joined.paths, &data.joined.path_ids),
-            answer_words: AnswerWords::new(),
-            locate_cache: LocateCache::new(self.locate.clone(), self.instruments.clone()),
-            table_cache: ShardTableCache::default(),
-        };
-
-        let run_result = (|| -> Result<JobAnswers<F::Store>, CrossFileError> {
-            for group in data.groups.iter().skip(shard_idx).step_by(step) {
-                let mut memos = GroupMemos {
-                    evaluated: EvaluatedMemo::default(),
-                    reuse: NodeReuseMemo::new(Count::from(group.len())),
-                };
-                for entry in group {
-                    let result = self.evaluate_work_entry(data, entry, &mut scratch, &mut memos);
-                    self.last_reader
-                        .release_after_reader(data.tracker, entry.order, data.joined);
-                    let answer = result?;
-                    answers.push_tagged(entry.order, answer);
-                }
-            }
-            Ok(answers)
-        })();
-        scratch.table_cache.release_all(&mut scratch.buffers);
-        run_result
     }
 
     /// Evaluates one work entry inside a shard, always calling `request_ended` on every exit.
@@ -623,14 +572,69 @@ where
             table,
         }))
     }
+}
 
-    /// Locates candidate emit rows, admits repeat memo entries when eligible, and publishes the
-    /// deduplicated [`AnswerTable`] through [`AnswerTable::publish`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FileRefusal`] if span validation or answer typing/publication fails.
-    pub(crate) fn publish_emit_answer<O>(
+impl<F, Frame, Readers, Validation, Reuse, Op, R, L, B, I, T, D> EvaluateServicePort<F, L, I>
+    for EvaluateService<F, Frame, Readers, Validation, Reuse, Op, R, L, B, I, T, D>
+where
+    F: StoreFactory + Send + Sync,
+    Frame: FramingServicePort<I>,
+    Readers: LastReaderServicePort,
+    Validation: ReadinessServicePort,
+    Reuse: RepeatsServicePort,
+    Op: OperatorCatalog + Send + Sync,
+    R: Run<F::Store> + Send + Sync,
+    L: Locate + Clone + Send + Sync,
+    B: RuleBudgetServicePort,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    T: ryo_tree::trees::interface::TreesServicePort,
+    I: Instruments + Clone,
+{
+    fn run_shard<H, O>(
+        &self,
+        data: &ShardData<'_, F::Store, H, O>,
+        ordinal: ShardOrdinal,
+        width: ShardCount,
+    ) -> Result<JobAnswers<F::Store>, CrossFileError>
+    where
+        H: HostTables,
+        O: CrossFileSource,
+    {
+        let shard_idx = usize::try_from(u32::from(ordinal)).unwrap_or(0_usize);
+        let step = usize::try_from(u32::from(width))
+            .unwrap_or(1_usize)
+            .max(1_usize);
+
+        let mut answers = JobAnswers::new();
+        let mut scratch = ShardScratch {
+            buffers: FileBuffers::from(self.stores.worker(WorkerShare(Count::from(step)))),
+            words: self.dictionaries.seeded(data.shared_words),
+            paths: ShardPaths::borrowing(&data.joined.paths, &data.joined.path_ids),
+            answer_words: AnswerWords::new(),
+            locate_cache: LocateCache::new(self.locate.clone(), self.instruments.clone()),
+            table_cache: ShardTableCache::default(),
+        };
+
+        let run_result = (|| -> Result<JobAnswers<F::Store>, CrossFileError> {
+            for group in data.groups.iter().skip(shard_idx).step_by(step) {
+                let mut memos = GroupMemos {
+                    evaluated: EvaluatedMemo::default(),
+                    reuse: NodeReuseMemo::new(Count::from(group.len())),
+                };
+                for entry in group {
+                    let result = self.evaluate_work_entry(data, entry, &mut scratch, &mut memos);
+                    self.last_reader
+                        .release_after_reader(data.tracker, entry.order, data.joined);
+                    let answer = result?;
+                    answers.push_tagged(entry.order, answer);
+                }
+            }
+            Ok(answers)
+        })();
+        scratch.table_cache.release_all(&mut scratch.buffers);
+        run_result
+    }
+    fn publish_emit_answer<O>(
         &self,
         buffers: &mut FileBuffers<F::Store>,
         req: &PublishRequest<'_, F::Store>,

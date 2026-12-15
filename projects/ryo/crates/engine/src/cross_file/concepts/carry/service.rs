@@ -2,6 +2,7 @@
 //! `CrossFileSink`, shard `receive` finalization, and deterministic file-order handover joining.
 
 use super::interface::CarryNumbers;
+use super::interface::CarryServicePort;
 use super::types::{
     CarriedEntry, CarryBlock, FileHandover, FileHandoverRecord, FinalizeState, FrontierRecord,
     Handover, IntakeState, PackedSuffix, SourceNumbers, SuffixEnd, TransferVocabulary, WordSlot,
@@ -471,7 +472,7 @@ impl PackedSuffix {
 
 /// Sub-service owning instrumentation for handover suffix finalization and coordinator join.
 #[derive(Clone, Debug)]
-pub(crate) struct CarryService<I, D> {
+pub(super) struct CarryService<I, D> {
     /// Creates coordinator dictionaries using the worker kit.
     dictionaries: D,
     /// Measuring adapter for `cross_file.receive` and `cross_file.carry.join`.
@@ -482,37 +483,10 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instru
     CarryService<I, D>
 {
     /// Constructs a carry service instrumented with `instruments`.
-    pub(crate) const fn new(instruments: I, dictionaries: D) -> Self {
+    pub(super) const fn new(instruments: I, dictionaries: D) -> Self {
         Self {
             dictionaries,
             instruments,
-        }
-    }
-
-    /// Opens the intake for the next file, handed to `ScanServicePort::scan` as its `CrossFileSink`.
-    ///
-    /// If this handover has already been finalized by `CrossFileServicePort::receive`, the returned intake
-    /// refuses `carry` calls and commits nothing on drop.
-    #[must_use = "Pass FileHandover to ScanServicePort::scan; a silent intake commits nothing on drop."]
-    pub(crate) fn file<'a, S>(&'a self, handover: &'a mut Handover<S>) -> FileHandover<'a, S, D>
-    where
-        S: Tables,
-    {
-        let intake = match handover.finalized {
-            FinalizeState::Open => IntakeState::Open,
-            FinalizeState::Finalized => IntakeState::Finalized,
-        };
-        FileHandover {
-            handover,
-            dictionaries: &self.dictionaries,
-            intake,
-            file: None,
-            blocks: Vec::new(),
-            block_positions: FxHashMap::default(),
-            frontiers: Vec::new(),
-            notes: None,
-            manifest: None,
-            last_dispatched_request: None,
         }
     }
 
@@ -766,8 +740,33 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instru
             self.freeze_suffix(handover);
         }
     }
-    /// Finalizes one shard's transfer-world suffix once after all file sinks have dropped.
-    pub(crate) fn finalize_handover<S>(&self, handover: &mut Handover<S>)
+}
+
+impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>>
+    CarryServicePort<D> for CarryService<I, D>
+{
+    fn file<'a, S>(&'a self, handover: &'a mut Handover<S>) -> FileHandover<'a, S, D>
+    where
+        S: Tables,
+    {
+        let intake = match handover.finalized {
+            FinalizeState::Open => IntakeState::Open,
+            FinalizeState::Finalized => IntakeState::Finalized,
+        };
+        FileHandover {
+            handover,
+            dictionaries: &self.dictionaries,
+            intake,
+            file: None,
+            blocks: Vec::new(),
+            block_positions: FxHashMap::default(),
+            frontiers: Vec::new(),
+            notes: None,
+            manifest: None,
+            last_dispatched_request: None,
+        }
+    }
+    fn finalize_handover<S>(&self, handover: &mut Handover<S>)
     where
         S: Tables,
     {
@@ -786,13 +785,7 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instru
             }],
         );
     }
-
-    /// Joins every worker's handover in canonical sorted order and renumbers each packed block once.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`TableError::TooManyRows`] if combined distinct paths exceed `u32::MAX`.
-    pub(crate) fn join_handovers<S>(
+    fn join_handovers<S>(
         &self,
         mut handed: Handovers<S>,
         base_prefix: Option<&FrozenDictionary>,

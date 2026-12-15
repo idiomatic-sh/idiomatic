@@ -3,6 +3,7 @@
 //! Closed project population key construction, caching, provider collection, row staging,
 //! symbol decoding, observation batching, and packed slice writing.
 
+use super::interface::ProjectCollectServicePort;
 use super::types::{
     ClosedCollectRequest, DigestState, DigestTag, InventoryInputs, ObservationFreshness,
     ProjectRowCollector, RawWord, ReceiptCheck, RelationWriter, RowWidth, StagedPartial,
@@ -733,7 +734,7 @@ where
 /// Sub-service owning language, catalog, symbol table, missing-contribution lookup, and
 /// instrumentation for closed project population collection and caching.
 #[derive(Debug)]
-pub(crate) struct ProjectCollectService<L, Cat, Sym, M, I, D> {
+pub(super) struct ProjectCollectService<L, Cat, Sym, M, I, D> {
     /// Shared linked-language port.
     language: Arc<L>,
     /// Writer service owning the shared catalog and symbol table.
@@ -756,7 +757,7 @@ where
     I: Instruments,
 {
     /// Constructs a closed project collection service owning its collaborators.
-    pub(crate) fn new(
+    pub(super) fn new(
         language: Arc<L>,
         catalog: Arc<Cat>,
         symbols: Arc<Sym>,
@@ -771,42 +772,6 @@ where
             instruments,
             dictionaries,
         }
-    }
-
-    /// Collects a closed project population on a cache miss or stale hit, promotes fresh hits to
-    /// MRU, and inserts only `Ok` results into `retained` (refusals are never cached).
-    ///
-    /// Returns a shared handle to the collected population so the active `cross_file` run remains
-    /// insulated from subsequent cross-run cache evictions.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FileRefusal`] when closed collection fails; nothing is inserted into `retained`.
-    pub(crate) fn ensure_closed_population<S, O>(
-        &self,
-        store: &mut S,
-        req: &ClosedCollectRequest<'_, S, O>,
-        retained: &mut ClosedPopulations<S::Packed>,
-    ) -> Result<Arc<CollectedPopulation<S::Packed>>, FileRefusal>
-    where
-        S: Tables,
-        O: FileProject,
-    {
-        let key = closed_population_key(req.inputs, req.inventory_files, req.joined, req.wanted);
-        if let Some(cached) = retained.find(&key) {
-            if check_observation_freshness(req.inputs.observe, &cached.observed)
-                == ObservationFreshness::Fresh
-            {
-                if let Some(promoted) = retained.find_and_promote(&key) {
-                    return Ok(promoted);
-                }
-            } else {
-                retained.remove(&key);
-            }
-        }
-        let collected = Arc::new(self.collect_closed_once(store, req, &key.wanted)?);
-        retained.insert(key, Arc::clone(&collected));
-        Ok(collected)
     }
 
     /// Collects per-file notes, manifests, and missing-file refusals for a closed project read.
@@ -1041,5 +1006,42 @@ where
             consulted: answer.consulted,
             observed: observed.as_slice().to_vec(),
         })
+    }
+}
+
+impl<L, Cat, Sym, M, I, D> ProjectCollectServicePort for ProjectCollectService<L, Cat, Sym, M, I, D>
+where
+    L: LanguagePort<Instruments = I>,
+    Cat: Catalog + Send + Sync,
+    Sym: SymbolTable + Send + Sync,
+    M: MissingContribution,
+    D: ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+    I: Instruments,
+{
+    fn ensure_closed_population<S, O>(
+        &self,
+        store: &mut S,
+        req: &ClosedCollectRequest<'_, S, O>,
+        retained: &mut ClosedPopulations<S::Packed>,
+    ) -> Result<Arc<CollectedPopulation<S::Packed>>, FileRefusal>
+    where
+        S: Tables,
+        O: FileProject,
+    {
+        let key = closed_population_key(req.inputs, req.inventory_files, req.joined, req.wanted);
+        if let Some(cached) = retained.find(&key) {
+            if check_observation_freshness(req.inputs.observe, &cached.observed)
+                == ObservationFreshness::Fresh
+            {
+                if let Some(promoted) = retained.find_and_promote(&key) {
+                    return Ok(promoted);
+                }
+            } else {
+                retained.remove(&key);
+            }
+        }
+        let collected = Arc::new(self.collect_closed_once(store, req, &key.wanted)?);
+        retained.insert(key, Arc::clone(&collected));
+        Ok(collected)
     }
 }

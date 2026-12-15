@@ -1,9 +1,8 @@
 //! Unit tests for observation sorting/deduplication, packed slice writing, closed project
 //! population collection, caching, receipt refusal, and missing contribution handling.
 
-use super::service::{
-    ProjectCollectService, observe_sorted_entries, pack_whole_table, receipt_matches,
-};
+use super::interface::ProjectCollectServicePort;
+use super::service::{observe_sorted_entries, pack_whole_table, receipt_matches};
 use super::types::{ClosedCollectRequest, ReceiptCheck};
 use crate::cross_file::concepts::joined::types::{JoinedHandovers, LanguageNotes};
 use crate::cross_file::concepts::missing::interface::MissingContribution;
@@ -297,7 +296,7 @@ fn closed_population_caches_and_preserves_unread_vs_missing_contribution() {
         bad_receipt: false,
     });
     let missing_calls = Arc::new(AtomicUsize::new(0_usize));
-    let svc = ProjectCollectService::new(
+    let svc = super::factory::new(
         Arc::clone(&lang),
         Arc::new(CatalogService),
         Arc::new(SymbolTableService),
@@ -367,7 +366,7 @@ fn mismatched_observation_receipt_refuses_and_is_not_cached() {
         calls: AtomicUsize::new(0_usize),
         bad_receipt: true,
     });
-    let svc = ProjectCollectService::new(
+    let svc = super::factory::new(
         lang,
         Arc::new(CatalogService),
         Arc::new(SymbolTableService),
@@ -410,14 +409,7 @@ fn mismatched_observation_receipt_refuses_and_is_not_cached() {
 }
 
 fn collect_once<O>(
-    svc: &ProjectCollectService<
-        MockLang,
-        CatalogService,
-        SymbolTableService,
-        StubMissing,
-        Off,
-        impl ryo_symbols::intern::interface::InternServicePort<Instruments = Off>,
-    >,
+    svc: &impl ProjectCollectServicePort,
     store: &mut TestStore,
     inputs: &ProjectInputs<'_, O>,
     inv_files: &[RequestFile<'_>],
@@ -443,7 +435,7 @@ fn changed_notes_root_check_and_stale_observations_miss_closed_cache() {
         calls: AtomicUsize::new(0_usize),
         bad_receipt: false,
     });
-    let svc = ProjectCollectService::new(
+    let svc = super::factory::new(
         Arc::clone(&lang),
         Arc::new(CatalogService),
         Arc::new(SymbolTableService),

@@ -130,3 +130,17 @@ pub(crate) struct EvaluationSources<F, Cat, Op> {
     /// Operator catalog for cross-file evaluation.
     pub(crate) operators: Arc<Op>,
 }
+
+/// Worker policies bound when opening a shard evaluator.
+pub(super) struct EvaluationServices<F, Frame, Readers, Validation, Reuse> {
+    /// Worker stores.
+    pub(super) stores: Arc<F>,
+    /// Plan input preparation.
+    pub(super) framing: Frame,
+    /// Release of carried tables.
+    pub(super) last_reader: Readers,
+    /// Admission and withholding decisions.
+    pub(super) readiness: Validation,
+    /// Repeat analysis.
+    pub(super) repeats: Reuse,
+}

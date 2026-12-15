@@ -1,6 +1,8 @@
 //! Request readiness, withheld diagnostics, closed plan verification, and Decision 22 placement.
 
-pub mod service;
+pub(crate) mod factory;
+pub(crate) mod interface;
+pub(crate) mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;

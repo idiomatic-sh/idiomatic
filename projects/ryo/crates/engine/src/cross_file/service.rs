@@ -1,12 +1,16 @@
 //! Concrete `CrossFileService<E>` implementation and its `CrossFileEnv` collaborator environment.
 
-use super::concepts::carry::service::CarryService;
+use crate::cross_file::concepts::carry::interface::CarryServicePort;
+use crate::cross_file::concepts::evaluate::interface::EvaluateServicePort;
+use crate::cross_file::concepts::framing::interface::FramingServicePort;
+use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
+use crate::cross_file::concepts::project_collect::interface::ProjectCollectServicePort;
+
 use super::concepts::carry::types::Handover;
-use super::concepts::evaluate::service::EvaluateService;
-use super::concepts::framing::service::FramingService;
+
 use super::concepts::framing::types::{RequestIndex, ShardData};
 use super::concepts::joined::types::JoinedHandovers;
-use super::concepts::last_reader::service::LastReaderService;
+
 use super::concepts::missing::interface::MissingContribution;
 use super::concepts::population::interface::{BuildPopulation, PopulationFactory};
 use super::concepts::population::service::PopulationParts;
@@ -14,9 +18,7 @@ use super::concepts::population::types::{
     ClosedPopulations, CollectedPopulation, CollectedRequests, InventoryInputsDigest,
     ProjectPopulation, ProjectPopulationSlot,
 };
-use super::concepts::project_collect::service::{
-    ProjectCollectService, check_observation_freshness,
-};
+use super::concepts::project_collect::service::check_observation_freshness;
 use super::concepts::project_collect::types::{
     ClosedCollectRequest, DigestState, ObservationFreshness,
 };
@@ -164,59 +166,47 @@ type PopulationPartsFor<E> = PopulationParts<
     <E as CrossFileEnv>::Dictionaries,
 >;
 
-/// Environment-specialized closed project collection sub-service.
-type EnvProjectCollectService<E> = ProjectCollectService<
-    <E as CrossFileEnv>::Language,
-    <E as CrossFileEnv>::Catalog,
-    <E as CrossFileEnv>::Symbols,
-    <E as CrossFileEnv>::Missing,
-    <E as CrossFileEnv>::Instruments,
-    <E as CrossFileEnv>::Dictionaries,
->;
-
-/// Environment-specialized shard evaluation sub-service.
-type EnvEvaluateService<E> = EvaluateService<
-    <E as CrossFileEnv>::Stores,
-    <E as CrossFileEnv>::Catalog,
-    <E as CrossFileEnv>::Operators,
-    <E as CrossFileEnv>::Run,
-    <E as CrossFileEnv>::Locate,
-    <E as CrossFileEnv>::Budget,
-    <E as CrossFileEnv>::Instruments,
-    <E as CrossFileEnv>::Trees,
-    <E as CrossFileEnv>::Dictionaries,
->;
-
 /// Concrete [`CrossFileServicePort`] service owning its constructed sub-services and collaborators.
-pub(super) struct CrossFileService<E>
+pub(super) struct CrossFileService<E, Transfer, Collect, Frame, Shard, Readers>
 where
     E: CrossFileEnv,
+    Transfer: CarryServicePort<E::Dictionaries>,
+    Collect: ProjectCollectServicePort,
+    Frame: FramingServicePort<E::Instruments>,
+    Shard: EvaluateServicePort<E::Stores, E::Locate, E::Instruments>,
+    Readers: LastReaderServicePort,
 {
     /// Shared worker store factory.
     stores: Arc<E::Stores>,
     /// Handover suffix finalization and coordinator join sub-service.
-    carry: CarryService<E::Instruments, E::Dictionaries>,
+    carry: Transfer,
     /// Opens worker handovers and replaces the shared coordinator dictionary.
     dictionaries: E::Dictionaries,
     /// Pre-scan per-file project population sub-service.
     population: <E::Populations as PopulationFactory<PopulationPartsFor<E>>>::Builder,
     /// Closed project population collection and caching sub-service.
-    project_collect: EnvProjectCollectService<E>,
+    project_collect: Collect,
     /// Work-group planning and framing sub-service.
-    framing: FramingService<E::Catalog, E::Operators, E::Instruments, E::Dictionaries>,
+    framing: Frame,
     /// Interleaved shard evaluation sub-service.
-    evaluate: EnvEvaluateService<E>,
+    evaluate: Shard,
     /// Last-reader release sub-service.
-    last_reader: LastReaderService<E::Instruments>,
+    last_reader: Readers,
     /// Shard spread policy.
     spread: E::Spread,
     /// Measuring adapter.
     instruments: E::Instruments,
 }
 
-impl<E> fmt::Debug for CrossFileService<E>
+impl<E, Transfer, Collect, Frame, Shard, Readers> fmt::Debug
+    for CrossFileService<E, Transfer, Collect, Frame, Shard, Readers>
 where
     E: CrossFileEnv,
+    Transfer: CarryServicePort<E::Dictionaries>,
+    Collect: ProjectCollectServicePort,
+    Frame: FramingServicePort<E::Instruments>,
+    Shard: EvaluateServicePort<E::Stores, E::Locate, E::Instruments>,
+    Readers: LastReaderServicePort,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(CrossFileService))
@@ -373,68 +363,42 @@ where
     slots: CollectedRequestSlots<S::Packed>,
 }
 
-impl<E> CrossFileService<E>
+impl<E, Transfer, Collect, Frame, Shard, Readers>
+    CrossFileService<E, Transfer, Collect, Frame, Shard, Readers>
 where
     E: CrossFileEnv,
+    Transfer: CarryServicePort<E::Dictionaries>,
+    Collect: ProjectCollectServicePort,
+    Frame: FramingServicePort<E::Instruments>,
+    Shard: EvaluateServicePort<E::Stores, E::Locate, E::Instruments>,
+    Readers: LastReaderServicePort,
 {
-    /// Receives every cross-file collaborator at composition time through [`CrossFileParts`].
-    #[must_use = "Constructing CrossFileService has no effect unless CrossFileServicePort methods are called."]
-    pub(super) fn new(parts: CrossFileParts<E>) -> Self {
-        let language = Arc::new(parts.language);
-        let stores = Arc::new(parts.stores);
-        let catalog = Arc::new(parts.catalog);
-        let operators = Arc::new(parts.operators);
-        let symbols = Arc::new(parts.symbols);
-        let carry = CarryService::new(parts.instruments.clone(), parts.dictionaries.clone());
-        let population = parts.populations.create(PopulationParts {
-            language: Arc::clone(&language),
-            stores: Arc::clone(&stores),
-            catalog: Arc::clone(&catalog),
-            description: parts.description,
-            symbols: Arc::clone(&symbols),
-            projector: parts.projector,
-            instruments: parts.instruments.clone(),
-            dictionaries: parts.dictionaries.clone(),
-        });
-        let project_collect = ProjectCollectService::new(
-            language,
-            Arc::clone(&catalog),
-            symbols,
-            parts.missing,
-            parts.instruments.clone(),
-            parts.dictionaries.clone(),
-        );
-        let framing = FramingService::new(
-            Arc::clone(&catalog),
-            Arc::clone(&operators),
-            parts.dictionaries.clone(),
-            parts.instruments.clone(),
-        );
-        let evaluate = EvaluateService::new(
-            crate::cross_file::concepts::evaluate::types::EvaluationSources {
-                stores: Arc::clone(&stores),
-                catalog,
-                operators,
-            },
-            parts.run,
-            parts.locate,
-            parts.budget,
-            parts.instruments.clone(),
-            parts.dictionaries.clone(),
-            parts.trees,
-        );
-        let last_reader = LastReaderService::new(parts.instruments.clone());
+    /// Bind the worker roles chosen by the cross-file factory.
+    pub(super) fn new(
+        stores: Arc<E::Stores>,
+        population: <E::Populations as PopulationFactory<PopulationPartsFor<E>>>::Builder,
+        super::types::CrossFileWorkers {
+            carry,
+            project_collect,
+            framing,
+            evaluate,
+            last_reader,
+        }: super::types::CrossFileWorkers<Transfer, Collect, Frame, Shard, Readers>,
+        dictionaries: E::Dictionaries,
+        spread: E::Spread,
+        instruments: E::Instruments,
+    ) -> Self {
         Self {
             stores,
             carry,
-            dictionaries: parts.dictionaries,
+            dictionaries,
             population,
             project_collect,
             framing,
             evaluate,
             last_reader,
-            spread: parts.spread,
-            instruments: parts.instruments,
+            spread,
+            instruments,
         }
     }
 
@@ -656,9 +620,15 @@ where
     }
 }
 
-impl<E> CrossFileServicePort for CrossFileService<E>
+impl<E, Transfer, Collect, Frame, Shard, Readers> CrossFileServicePort
+    for CrossFileService<E, Transfer, Collect, Frame, Shard, Readers>
 where
     E: CrossFileEnv,
+    Transfer: CarryServicePort<E::Dictionaries>,
+    Collect: ProjectCollectServicePort,
+    Frame: FramingServicePort<E::Instruments>,
+    Shard: EvaluateServicePort<E::Stores, E::Locate, E::Instruments>,
+    Readers: LastReaderServicePort,
 {
     type Store = <E::Stores as StoreFactory>::Store;
     type Stores = E::Stores;

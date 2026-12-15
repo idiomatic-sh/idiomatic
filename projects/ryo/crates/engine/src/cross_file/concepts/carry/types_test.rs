@@ -1,6 +1,6 @@
 //! Unit tests for `Handover` and `FileHandover` silence and path interning.
 
-use super::service::CarryService;
+use super::interface::CarryServicePort as _;
 use super::types::{Handover, TransferVocabulary};
 use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarrySource, CarryTable};
@@ -43,7 +43,7 @@ fn handover_keeps_nothing_of_a_silent_file() {
         &ryo_symbols::factory::new(Off),
     );
     {
-        let carry_svc = CarryService::new(Off, ryo_symbols::factory::new(Off));
+        let carry_svc = super::factory::new(Off, ryo_symbols::factory::new(Off));
         let _silent = carry_svc.file(&mut handover);
     }
     assert_eq!(handover.record_count(), Count::from(0_usize));
@@ -139,7 +139,7 @@ fn finalized_handover_refuses_carry_and_reserved_length_mismatch_returns_error()
         absent: AbsentWord::Known(absent_id),
         language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
     };
-    let carry_svc = CarryService::new(Off, ryo_symbols::factory::new(Off));
+    let carry_svc = super::factory::new(Off, ryo_symbols::factory::new(Off));
     let res = carry_svc.file(&mut h_mismatch).carry(
         bad_source,
         &mut buf,

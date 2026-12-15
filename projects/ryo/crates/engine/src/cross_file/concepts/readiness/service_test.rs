@@ -1,6 +1,7 @@
 //! Unit tests for `ReadinessService`, path admission checks, and Decision 22 span placement.
 
-use super::service::{ReadinessService, resolve_admitted_paths};
+use super::interface::ReadinessServicePort as _;
+use super::service::resolve_admitted_paths;
 use super::types::{CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict};
 use crate::cross_file::concepts::framing::types::FileSource;
 use crate::cross_file::concepts::joined::types::{
@@ -288,7 +289,7 @@ fn empty_joined() -> JoinedHandovers<TestStore> {
 
 #[test]
 fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
-    let svc = ReadinessService::new(
+    let svc = super::factory::new(
         Arc::new(CatalogService),
         Arc::new(crate::scan::service_test::test_catalog()),
     );

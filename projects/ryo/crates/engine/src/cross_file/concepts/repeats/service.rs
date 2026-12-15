@@ -1,6 +1,7 @@
 //! Cell-budget accounting, `EvaluatedMemo` lookup/admission via `same_rows`, and `NodeReuseMemo`
 //! seeding via `FileBuffers::seed`.
 
+use super::interface::RepeatsServicePort;
 use super::types::{
     CarriedMemoTable, EvaluatedMemo, HostedMemoTable, MemoAdmission, MemoCandidate,
     NodeReuseCandidate, NodeReuseMemo, ProjectMemoTable, RememberedEvaluation, RememberedNode,
@@ -80,7 +81,7 @@ where
 
 /// Sub-service owning the injected catalog to identify reusable intermediate plan nodes.
 #[derive(Debug)]
-pub(crate) struct RepeatsService<Cat, I> {
+pub(super) struct RepeatsService<Cat, I> {
     /// Shared relation catalog metadata.
     catalog: Arc<Cat>,
     /// Production measurement adapter.
@@ -93,106 +94,11 @@ where
     I: Instruments,
 {
     /// Constructs a repeats analysis service owning `catalog`.
-    pub(crate) const fn new(catalog: Arc<Cat>, instruments: I) -> Self {
+    pub(super) const fn new(catalog: Arc<Cat>, instruments: I) -> Self {
         Self {
             catalog,
             instruments,
         }
-    }
-
-    /// Offers a freshly evaluated table to the group memo and counts accepted entries.
-    pub(crate) fn admit_evaluation<S>(
-        &self,
-        memo: &mut EvaluatedMemo<S>,
-        buffers: &mut FileBuffers<S>,
-        candidate: &MemoCandidate<'_, S>,
-    ) -> MemoAdmission
-    where
-        S: Tables,
-    {
-        let start = self
-            .instruments
-            .enter(concat!(module_path!(), stringify!(::admit_evaluation)).into());
-        let admission = try_remember(memo, buffers, candidate);
-        self.instruments.leave(
-            start,
-            &[MeasurementCount {
-                name: CrossFileCount::RowsOut.into(),
-                value: CountAmount::from(u64::from(admission == MemoAdmission::Admitted)),
-            }],
-        );
-        admission
-    }
-
-    /// Computes per-node dependency bitmasks for all demanded nodes in `plan` rooted at `root`.
-    ///
-    /// Any non-root demanded node whose mask contains neither `VARIABLE` nor `RESTORED` can safely
-    /// be seeded from and stored into [`NodeReuseMemo`] across requests in the same group.
-    pub(crate) fn compute_reusable_nodes(
-        &self,
-        programs: &Programs,
-        rule: RuleOrdinal,
-        plan: &PreparedProgram,
-        root: PlanNodeId,
-        carried_nodes: &FxHashSet<PlanNodeId>,
-    ) -> Vec<NodeReuseCandidate> {
-        let mut demanded = Vec::new();
-        let mut visited = FxHashSet::default();
-        let mut stack = vec![(root, false)];
-        while let Some((node, done)) = stack.pop() {
-            if done {
-                demanded.push(node);
-                continue;
-            }
-            if !visited.insert(node) {
-                continue;
-            }
-            stack.push((node, true));
-            if carried_nodes.contains(&node) {
-                continue;
-            }
-            for &src in ryo_operators::prepare::service::inputs(plan, node) {
-                if !visited.contains(&src) {
-                    stack.push((src, false));
-                }
-            }
-        }
-
-        let fs_file_name: &str = self.catalog.name(FilesystemFile::relation()).into();
-        let bases: &[ProgramBase] = ryo_programs::bases(programs, rule);
-        let mut base_by_node: FxHashMap<PlanNodeId, &str> = FxHashMap::default();
-        for base in bases {
-            let _prev = base_by_node.insert(base.node, base.name.as_ref());
-        }
-
-        let mut masks: FxHashMap<PlanNodeId, ReuseDeps> = FxHashMap::default();
-        let mut reusable = Vec::new();
-        for node in demanded {
-            let node_inputs = ryo_operators::prepare::service::inputs(plan, node);
-            let mask = if carried_nodes.contains(&node) {
-                ReuseDeps::RESTORED
-            } else if let Some(&name) = base_by_node.get(&node) {
-                if name == fs_file_name {
-                    ReuseDeps::INVENTORY
-                } else {
-                    ReuseDeps::VARIABLE
-                }
-            } else if node_inputs.is_empty() {
-                ReuseDeps::HOST
-            } else {
-                let mut combined = ReuseDeps::NONE;
-                for &src in node_inputs {
-                    combined =
-                        combined.union(masks.get(&src).copied().unwrap_or(ReuseDeps::VARIABLE));
-                }
-                combined
-            };
-            let _prev = masks.insert(node, mask);
-            if node != root && mask.disposition() != ReuseDisposition::Unreusable {
-                reusable.push(NodeReuseCandidate { node, deps: mask });
-            }
-        }
-        reusable
     }
 }
 
@@ -444,5 +350,100 @@ pub(crate) fn reuse_remember<S>(
             table,
         });
         memo.entry_count = Count::from(usize::from(memo.entry_count).saturating_add(1_usize));
+    }
+}
+
+impl<Cat, I> RepeatsServicePort for RepeatsService<Cat, I>
+where
+    Cat: Catalog + Send + Sync,
+    I: Instruments,
+{
+    fn admit_evaluation<S>(
+        &self,
+        memo: &mut EvaluatedMemo<S>,
+        buffers: &mut FileBuffers<S>,
+        candidate: &MemoCandidate<'_, S>,
+    ) -> MemoAdmission
+    where
+        S: Tables,
+    {
+        let start = self
+            .instruments
+            .enter(concat!(module_path!(), stringify!(::admit_evaluation)).into());
+        let admission = try_remember(memo, buffers, candidate);
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: CrossFileCount::RowsOut.into(),
+                value: CountAmount::from(u64::from(admission == MemoAdmission::Admitted)),
+            }],
+        );
+        admission
+    }
+    fn compute_reusable_nodes(
+        &self,
+        programs: &Programs,
+        rule: RuleOrdinal,
+        plan: &PreparedProgram,
+        root: PlanNodeId,
+        carried_nodes: &FxHashSet<PlanNodeId>,
+    ) -> Vec<NodeReuseCandidate> {
+        let mut demanded = Vec::new();
+        let mut visited = FxHashSet::default();
+        let mut stack = vec![(root, false)];
+        while let Some((node, done)) = stack.pop() {
+            if done {
+                demanded.push(node);
+                continue;
+            }
+            if !visited.insert(node) {
+                continue;
+            }
+            stack.push((node, true));
+            if carried_nodes.contains(&node) {
+                continue;
+            }
+            for &src in ryo_operators::prepare::service::inputs(plan, node) {
+                if !visited.contains(&src) {
+                    stack.push((src, false));
+                }
+            }
+        }
+
+        let fs_file_name: &str = self.catalog.name(FilesystemFile::relation()).into();
+        let bases: &[ProgramBase] = ryo_programs::bases(programs, rule);
+        let mut base_by_node: FxHashMap<PlanNodeId, &str> = FxHashMap::default();
+        for base in bases {
+            let _prev = base_by_node.insert(base.node, base.name.as_ref());
+        }
+
+        let mut masks: FxHashMap<PlanNodeId, ReuseDeps> = FxHashMap::default();
+        let mut reusable = Vec::new();
+        for node in demanded {
+            let node_inputs = ryo_operators::prepare::service::inputs(plan, node);
+            let mask = if carried_nodes.contains(&node) {
+                ReuseDeps::RESTORED
+            } else if let Some(&name) = base_by_node.get(&node) {
+                if name == fs_file_name {
+                    ReuseDeps::INVENTORY
+                } else {
+                    ReuseDeps::VARIABLE
+                }
+            } else if node_inputs.is_empty() {
+                ReuseDeps::HOST
+            } else {
+                let mut combined = ReuseDeps::NONE;
+                for &src in node_inputs {
+                    combined =
+                        combined.union(masks.get(&src).copied().unwrap_or(ReuseDeps::VARIABLE));
+                }
+                combined
+            };
+            let _prev = masks.insert(node, mask);
+            if node != root && mask.disposition() != ReuseDisposition::Unreusable {
+                reusable.push(NodeReuseCandidate { node, deps: mask });
+            }
+        }
+        reusable
     }
 }

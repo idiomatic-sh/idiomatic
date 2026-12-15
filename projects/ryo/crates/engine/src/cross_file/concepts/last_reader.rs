@@ -1,6 +1,8 @@
 //! Last-reader reference counting and table release inside `cross_file`.
 
-pub mod service;
+pub(crate) mod factory;
+pub(crate) mod interface;
+pub(crate) mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;

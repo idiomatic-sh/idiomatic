@@ -1,6 +1,6 @@
 //! Unit tests proving carried tables live until their last reader and release immediately after.
 
-use super::service::LastReaderService;
+use super::interface::LastReaderServicePort as _;
 use super::types::{ReaderItem, RepeatEligibility};
 use crate::cross_file::concepts::joined::types::{
     BlockKey, BlockPresence, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
@@ -131,7 +131,7 @@ fn a_shared_frontier_lives_until_its_last_closed_reader() {
         },
     ];
 
-    let svc = LastReaderService::new(Off);
+    let svc = super::factory::new(Off);
     let tracker = svc.count_readers(&items, &joined);
     assert_eq!(tracker.live_block_count(), Count::from(2_usize));
     assert_eq!(
