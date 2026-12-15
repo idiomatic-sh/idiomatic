@@ -77,7 +77,7 @@ use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     description::types::{HostedRelation, KindVocabularies},
 };
-use ryo_ryoql::{CheckEnv, CheckService, ParseService, RyoQlQuery, SyntaxService};
+use ryo_ryoql::{CheckEnv, CheckService, ParseService, RyoQlQuery, RyoQlSyntaxService};
 use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort;
@@ -303,7 +303,7 @@ impl<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> LoadEnv
     for SdkLoadEnv<K, Words>
 {
     type Dictionaries = Words;
-    type Parse = ParseService<SharedSyntax<SyntaxService<SdkSyntaxEnv<K>>>, K>;
+    type Parse = ParseService<SharedSyntax<RyoQlSyntaxService<SdkSyntaxEnv<K>>>, K>;
     type Lower = SharedLower<LowerService<SdkLowerEnv<K>>>;
     type Prepare = SdkPrepare<K, Words>;
     type Terms = TermsService;
@@ -822,7 +822,7 @@ where
 /// validator, and headings collaborators without duplicate construction.
 struct KernelServices<K: Instruments, Words: ryo_language::Dictionaries<Instruments = K>> {
     /// Shared syntax parser service.
-    syntax: SharedSyntax<SyntaxService<SdkSyntaxEnv<K>>>,
+    syntax: SharedSyntax<RyoQlSyntaxService<SdkSyntaxEnv<K>>>,
     /// Shared screening service.
     screen: SharedScreen<ScreenService<SdkScreenEnv<K, Words>>>,
     /// Operator catalog service.
@@ -1707,7 +1707,7 @@ where
     )
 }
 
-impl<K: Instruments> ryo_ryoql::SyntaxEnv for SdkSyntaxEnv<K> {
+impl<K: Instruments> ryo_ryoql::RyoQlSyntaxEnv for SdkSyntaxEnv<K> {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -1724,11 +1724,11 @@ impl<K: Instruments> ryo_ryoql::SyntaxEnv for SdkSyntaxEnv<K> {
 }
 
 /// Bind the run command's document reader to its recorder.
-pub(super) fn build_syntax<I>(kit: I) -> SyntaxService<SdkSyntaxEnv<I>>
+pub(super) fn build_syntax<I>(kit: I) -> RyoQlSyntaxService<SdkSyntaxEnv<I>>
 where
     I: Instruments,
 {
-    SyntaxService::<SdkSyntaxEnv<I>>::new(
+    RyoQlSyntaxService::<SdkSyntaxEnv<I>>::new(
         ryo_ryoql::ProgramTextService::new(
             ryo_ryoql::ProgramLineService::new(
                 ryo_ryoql::QuerySyntaxService::new(
@@ -1813,7 +1813,7 @@ impl<K: Instruments> CheckEnv for SdkCheckEnv<K> {
     type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
     type Validation =
         ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
-    type Syntax = SharedSyntax<SyntaxService<SdkSyntaxEnv<K>>>;
+    type Syntax = SharedSyntax<RyoQlSyntaxService<SdkSyntaxEnv<K>>>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<K>;
     type Instruments = K;

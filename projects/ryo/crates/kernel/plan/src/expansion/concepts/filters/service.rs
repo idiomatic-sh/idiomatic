@@ -10,7 +10,7 @@ use ryo_operators::{
     Function, FunctionCall, LiteralText, ParameterName, PlanConstant, PlanExpression, PlanNumber,
     RowComparison, RowCondition, SelectItem, SelectedColumns, SourceAlias, WholeNumber,
 };
-use ryo_ryoql::syntax::service::{
+use ryo_ryoql::ryo_ql_syntax::service::{
     argument_name_text, step_spelling_text, word_text_text, written_literal_text,
     written_parameter_text,
 };

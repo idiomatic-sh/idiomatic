@@ -1,9 +1,10 @@
 //! The package's test-only composition with real collaborators and recorder.
-use crate::syntax::service::{
+use crate::ryo_ql_syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
 use crate::{
-    CheckEnv, CheckService, QueryModuleCatalog, QueryRequest, QuerySpan, SyntaxEnv, SyntaxService,
+    CheckEnv, CheckService, QueryModuleCatalog, QueryRequest, QuerySpan, RyoQlSyntaxEnv,
+    RyoQlSyntaxService,
 };
 use instrumentation::Instruments;
 use ryo_operators::operator_catalog::service::OperatorCatalogService;
@@ -16,7 +17,7 @@ pub(crate) const IMPORT: &str =
 pub(crate) const PARAMETERIZED_FILTER: &str = "param wanted: string; output relation<file:file>; let hits=select file from \"function\" where kind=$wanted; return hits;";
 pub(crate) const FRAGMENT: &str = "output relation<file:file>; let hits=select file from \"function\" where kind=\"node\"; return hits;";
 pub(crate) struct Environment<I>(PhantomData<I>);
-impl<I: Instruments> SyntaxEnv for Environment<I> {
+impl<I: Instruments> RyoQlSyntaxEnv for Environment<I> {
     type Documents = crate::ProgramTextService<
         crate::ProgramLineService<
             crate::QuerySyntaxService<
@@ -32,7 +33,7 @@ impl<I: Instruments> SyntaxEnv for Environment<I> {
     type Instruments = I;
 }
 impl<I: Instruments> CheckEnv for Environment<I> {
-    type Syntax = SyntaxService<Self>;
+    type Syntax = RyoQlSyntaxService<Self>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<I>;
     type Instruments = I;
@@ -45,7 +46,7 @@ where
     I: Instruments,
 {
     CheckService::new(
-        SyntaxService::new(grammar(kit.clone()), kit.clone()),
+        RyoQlSyntaxService::new(grammar(kit.clone()), kit.clone()),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
         crate::ConditionSitesService::new(kit.clone()),
@@ -79,8 +80,8 @@ pub(crate) fn span(start: usize, end: usize) -> QuerySpan {
     }
 }
 
-pub(crate) fn parser() -> SyntaxService<Environment<instrumentation::Off>> {
-    SyntaxService::new(grammar(instrumentation::Off), instrumentation::Off)
+pub(crate) fn parser() -> RyoQlSyntaxService<Environment<instrumentation::Off>> {
+    RyoQlSyntaxService::new(grammar(instrumentation::Off), instrumentation::Off)
 }
 
 /// Compare the full half-open byte span produced by the front end with its independent oracle.
@@ -89,7 +90,7 @@ pub(crate) fn check_span(actual: QuerySpan, expected: QuerySpan, case: &str) {
 }
 
 /// Bind every grammar stage to the recorder used by this fixture.
-pub(crate) fn grammar<I>(kit: I) -> <Environment<I> as SyntaxEnv>::Documents
+pub(crate) fn grammar<I>(kit: I) -> <Environment<I> as RyoQlSyntaxEnv>::Documents
 where
     I: Instruments,
 {

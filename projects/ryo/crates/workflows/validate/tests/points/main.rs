@@ -33,8 +33,10 @@ use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName},
 };
-use ryo_ryoql::syntax::types::RyoQlQuery;
-use ryo_ryoql::{CheckEnv, CheckService, CheckedQuery, QueryView, SyntaxEnv, SyntaxService};
+use ryo_ryoql::ryo_ql_syntax::types::RyoQlQuery;
+use ryo_ryoql::{
+    CheckEnv, CheckService, CheckedQuery, QueryView, RyoQlSyntaxEnv, RyoQlSyntaxService,
+};
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
@@ -107,7 +109,7 @@ impl Instruments for InnerOff {
 /// Syntax environment wired with [`InnerOff`].
 struct PointSyntaxEnv;
 
-impl SyntaxEnv for PointSyntaxEnv {
+impl RyoQlSyntaxEnv for PointSyntaxEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -127,7 +129,7 @@ impl SyntaxEnv for PointSyntaxEnv {
 struct PointCheckEnv;
 
 impl CheckEnv for PointCheckEnv {
-    type Syntax = SyntaxService<PointSyntaxEnv>;
+    type Syntax = RyoQlSyntaxService<PointSyntaxEnv>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<InnerOff>;
     type Instruments = InnerOff;
@@ -326,7 +328,7 @@ fn assert_balanced(events: &[RecordedEvent]) {
 /// Build the production checker with internal clocks disabled for point isolation.
 fn point_checker() -> CheckService<PointCheckEnv> {
     CheckService::<PointCheckEnv>::new(
-        SyntaxService::new(
+        RyoQlSyntaxService::new(
             ryo_ryoql::ProgramTextService::new(
                 ryo_ryoql::ProgramLineService::new(
                     ryo_ryoql::QuerySyntaxService::new(

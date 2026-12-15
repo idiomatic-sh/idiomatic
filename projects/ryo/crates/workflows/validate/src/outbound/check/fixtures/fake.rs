@@ -9,12 +9,12 @@ use ryo_relations::{
     catalog::types::{NameRef, RelationLookup},
     description::types::RelationName,
 };
-use ryo_ryoql::syntax::service::{query_text_text, root};
+use ryo_ryoql::ryo_ql_syntax::service::{query_text_text, root};
 use ryo_ryoql::{
     Attribution, ByteOffset, CheckEnv, CheckError, CheckService, CheckedQuery, Linking,
     ParsedModules, QueryOrigin, QueryRequest, QuerySourceId, QuerySpan, QuerySummary, QueryText,
-    QueryTrace, QueryView, StepIdentified, StepName, StepSpelling, SyntaxEnv, SyntaxService,
-    WrittenEmit, WrittenProgram,
+    QueryTrace, QueryView, RyoQlSyntaxEnv, RyoQlSyntaxService, StepIdentified, StepName,
+    StepSpelling, WrittenEmit, WrittenProgram,
 };
 use ryo_table::table::types::{ColumnName, Count};
 use std::collections::{BTreeMap, VecDeque};
@@ -37,7 +37,7 @@ impl Instruments for NoopInstruments {
 /// Syntax environment used by [`real_check_service`].
 pub(crate) struct ContractSyntaxEnv;
 
-impl SyntaxEnv for ContractSyntaxEnv {
+impl RyoQlSyntaxEnv for ContractSyntaxEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -57,7 +57,7 @@ impl SyntaxEnv for ContractSyntaxEnv {
 pub(crate) struct ContractCheckEnv;
 
 impl CheckEnv for ContractCheckEnv {
-    type Syntax = SyntaxService<ContractSyntaxEnv>;
+    type Syntax = RyoQlSyntaxService<ContractSyntaxEnv>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<NoopInstruments>;
     type Instruments = NoopInstruments;
@@ -70,7 +70,7 @@ impl CheckEnv for ContractCheckEnv {
 /// Builds a real RyoQL front-check service for adapter tests and fixture construction.
 pub(crate) fn real_check_service() -> CheckService<ContractCheckEnv> {
     CheckService::new(
-        SyntaxService::new(
+        RyoQlSyntaxService::new(
             ryo_ryoql::ProgramTextService::new(
                 ryo_ryoql::ProgramLineService::new(
                     ryo_ryoql::QuerySyntaxService::new(

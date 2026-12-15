@@ -47,7 +47,7 @@ impl<I: Instruments> ReplayCase<I> for ProgramReplay<I> {
 pub(crate) struct IdentityReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for IdentityReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.identities");
-    type Prepared = super::syntax::ReadInput<ryo_replay::ComponentKit>;
+    type Prepared = super::ryo_ql_syntax::ReadInput<ryo_replay::ComponentKit>;
     type Expected = Vec<String>;
     type Output<'a> = (
         &'a ryo_ryoql::QuerySourceId,
@@ -57,7 +57,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for IdentityReplay {
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = super::syntax::ReadReplay::prepare(
+        let data = super::ryo_ql_syntax::ReadReplay::prepare(
             capture,
             kit.at_point("ryo_ryoql::program::service::assign_root"),
         )?;
@@ -102,7 +102,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for IdentityReplay {
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        super::syntax::ReadReplay::<ryo_replay::ComponentKit>::run(state)
+        super::ryo_ql_syntax::ReadReplay::<ryo_replay::ComponentKit>::run(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

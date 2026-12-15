@@ -12,7 +12,7 @@ use crate::query_syntax::types::Call;
 use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QueryTraceSite;
 use crate::query_tokens::types::StepName;
-use crate::syntax::types::ParameterType;
+use crate::ryo_ql_syntax::types::ParameterType;
 use instrumentation::Instruments;
 
 use std::collections::BTreeMap;
@@ -180,7 +180,7 @@ pub(crate) fn bind_relation_argument(
 
 /// Checks a fragment scalar argument against its declared parameter type.
 pub(crate) fn scalar_matches(
-    kind: &crate::syntax::types::TypeName,
+    kind: &crate::ryo_ql_syntax::types::TypeName,
     value: &ArgumentValue,
     root_parameters: &[crate::program::types::ParameterDeclaration],
 ) -> ScalarMatch {
@@ -256,7 +256,7 @@ pub(crate) fn substitute_argument_value(value: &mut ArgumentValue, bindings: &Bi
 pub(crate) fn unbound_parameter<'a>(
     value: &'a ArgumentValue,
     bindings: &Bindings,
-) -> Option<&'a crate::syntax::types::WrittenParameter> {
+) -> Option<&'a crate::ryo_ql_syntax::types::WrittenParameter> {
     match value {
         ArgumentValue::Parameter(parameter) => (!bindings
             .0

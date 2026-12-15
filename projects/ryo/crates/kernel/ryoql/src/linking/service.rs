@@ -15,7 +15,7 @@ pub(crate) fn source_id(
     source: &QuerySourceId,
     import: &ImportDeclaration,
 ) -> Result<QuerySourceId, LinkingError> {
-    crate::program::service::source_id(crate::syntax::types::QueryView::from(
+    crate::program::service::source_id(crate::ryo_ql_syntax::types::QueryView::from(
         crate::program::service::spelling(&import.module),
     ))
     .map_err(|error| {

@@ -17,7 +17,7 @@ fn visit(
     for condition in conditions {
         match condition {
             Condition::Test(filter) => {
-                let kind = |operand: &WrittenOperand| matches!(operand, WrittenOperand::Column(read) if read.column.as_ref() == crate::syntax::constants::KIND_COLUMN);
+                let kind = |operand: &WrittenOperand| matches!(operand, WrittenOperand::Column(read) if read.column.as_ref() == crate::ryo_ql_syntax::constants::KIND_COLUMN);
                 let text = |operand: &WrittenOperand| matches!(operand, WrittenOperand::Text(literal) if spelling(literal) == <&str>::from(word));
                 if (kind(&filter.left) && text(&filter.right))
                     || (kind(&filter.right) && text(&filter.left))

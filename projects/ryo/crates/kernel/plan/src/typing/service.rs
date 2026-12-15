@@ -24,7 +24,7 @@ use ryo_relations::{
     terms::types::{Vocabulary, WordBlock},
 };
 use ryo_ryoql::check::service::observation_binding_name_text;
-use ryo_ryoql::syntax::service::{written_literal_text, written_relation_text};
+use ryo_ryoql::ryo_ql_syntax::service::{written_literal_text, written_relation_text};
 use ryo_ryoql::{
     ArgumentValue, Attribution, CheckError, CheckedQuery, Expression, Joining, RefusalMessage,
     SourceReference,

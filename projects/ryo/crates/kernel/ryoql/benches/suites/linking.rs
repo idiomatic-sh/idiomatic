@@ -37,7 +37,7 @@ impl<I: Instruments> ReplayCase<I> for LinkingReplay<I> {
                         origin.source_id,
                         usize::from(origin.span.start),
                         usize::from(origin.span.end),
-                        ryo_ryoql::syntax::service::sites(&origin.trace).len()
+                        ryo_ryoql::ryo_ql_syntax::service::sites(&origin.trace).len()
                     ));
                 }
             },
@@ -76,7 +76,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for CallLinkReplay {
             "import-and-call-sites",
             |query, rows| {
                 for origin in query.linked.step_origins.values() {
-                    for site in ryo_ryoql::syntax::service::sites(&origin.trace) {
+                    for site in ryo_ryoql::ryo_ql_syntax::service::sites(&origin.trace) {
                         rows.push(format!(
                             "invocation\t{}\t{}\t{}\t{}",
                             site.source_id,

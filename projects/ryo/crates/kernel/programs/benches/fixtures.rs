@@ -21,8 +21,12 @@ use ryo_relations::{
     description::types::{KindVocabulary, KindWord, LanguageName},
 };
 use ryo_replay::{Capture, OracleChecks, ReplayError};
-use ryo_ryoql::syntax::service::{query_module_catalog_try_new, query_module_source_try_new};
-use ryo_ryoql::{ParseService, QueryModuleCatalog, QueryText, RuleText, SyntaxEnv, SyntaxService};
+use ryo_ryoql::ryo_ql_syntax::service::{
+    query_module_catalog_try_new, query_module_source_try_new,
+};
+use ryo_ryoql::{
+    ParseService, QueryModuleCatalog, QueryText, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService,
+};
 use ryo_table::table::{
     schema::Shape,
     types::{CellKind, Count, ShapeColumn},
@@ -43,7 +47,7 @@ pub(crate) fn text<'a>(capture: &'a Capture, name: &str) -> Result<&'a str, Repl
 /// Syntax environment with zero-cost instrumentation for benchmarks and replay.
 pub(crate) struct BenchSyntaxEnv;
 
-impl SyntaxEnv for BenchSyntaxEnv {
+impl RyoQlSyntaxEnv for BenchSyntaxEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -114,7 +118,7 @@ impl<I: Instruments, D: ryo_symbols::intern::interface::InternServicePort<Instru
     for BenchLoadEnv<I, D>
 {
     type Dictionaries = D;
-    type Parse = ParseService<SyntaxService<BenchSyntaxEnv>, Off>;
+    type Parse = ParseService<RyoQlSyntaxService<BenchSyntaxEnv>, Off>;
     type Lower = LowerService<BenchLowerEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
     type Terms = TermsService;
@@ -167,7 +171,7 @@ where
     I: Instruments,
 {
     let parse = ParseService::new(
-        SyntaxService::<BenchSyntaxEnv>::new(
+        RyoQlSyntaxService::<BenchSyntaxEnv>::new(
             ryo_ryoql::ProgramTextService::new(
                 ryo_ryoql::ProgramLineService::new(
                     ryo_ryoql::QuerySyntaxService::new(

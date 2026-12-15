@@ -146,15 +146,17 @@ impl<'i, I: Instruments> SelectRemap<'i, I> {
                         .and_then(|input| match input {
                             ArgumentValue::Text(name) => {
                                 Some(SourceReference::Relation(crate::program::service::owned::<
-                                    crate::syntax::types::WrittenRelation,
+                                    crate::ryo_ql_syntax::types::WrittenRelation,
                                 >(
                                     crate::program::service::spelling(name).into(),
                                 )))
                             }
                             ArgumentValue::Step(step) => Some(SourceReference::Step(step.clone())),
                             ArgumentValue::Word(word) => Some(SourceReference::Step(StepName(
-                                crate::program::service::owned::<crate::syntax::types::StepSpelling>(
-                                    crate::program::service::spelling(word).into(),
+                                crate::program::service::owned::<
+                                    crate::ryo_ql_syntax::types::StepSpelling,
+                                >(
+                                    crate::program::service::spelling(word).into()
                                 ),
                                 crate::query_tokens::types::StepIdentified::Unassigned,
                             ))),
@@ -166,7 +168,7 @@ impl<'i, I: Instruments> SelectRemap<'i, I> {
                         .or_else(|| match parameters.0.get(&key) {
                             Some(ArgumentValue::Text(name)) => {
                                 Some(SourceReference::Relation(crate::program::service::owned::<
-                                    crate::syntax::types::WrittenRelation,
+                                    crate::ryo_ql_syntax::types::WrittenRelation,
                                 >(
                                     crate::program::service::spelling(name).into(),
                                 )))

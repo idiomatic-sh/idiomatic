@@ -27,13 +27,15 @@ use ryo_query::outbound::load::types::{LoadGroup, LoadGroups, LoadPack, LoadRule
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::parse::service::ParseService;
-use ryo_ryoql::syntax::service::{SyntaxEnv, SyntaxService, query_module_catalog_try_new};
+use ryo_ryoql::ryo_ql_syntax::service::{
+    RyoQlSyntaxEnv, RyoQlSyntaxService, query_module_catalog_try_new,
+};
 use ryo_ryoql::{QueryText, RuleText};
 use std::marker::PhantomData;
 
-/// Real `SyntaxEnv` for `LoadReplay`.
+/// Real `RyoQlSyntaxEnv` for `LoadReplay`.
 struct ReplaySyntaxEnv;
-impl SyntaxEnv for ReplaySyntaxEnv {
+impl RyoQlSyntaxEnv for ReplaySyntaxEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -106,7 +108,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = InnerOff
     for ReplayLoadEnv<D>
 {
     type Dictionaries = D;
-    type Parse = ParseService<SyntaxService<ReplaySyntaxEnv>, InnerOff>;
+    type Parse = ParseService<RyoQlSyntaxService<ReplaySyntaxEnv>, InnerOff>;
     type Lower = LowerService<ReplayLoadLowerEnv>;
     type Prepare =
         PrepareService<KernelsService<CompareService<InnerOff>, InnerOff, D>, InnerOff, D>;
@@ -312,7 +314,7 @@ where
 pub(crate) fn real_loader() -> impl ryo_programs::Load {
     LoadService::<ReplayLoadEnv<_>>::new(
         ParseService::new(
-            SyntaxService::<ReplaySyntaxEnv>::new(
+            RyoQlSyntaxService::<ReplaySyntaxEnv>::new(
                 ryo_ryoql::ProgramTextService::new(
                     ryo_ryoql::ProgramLineService::new(
                         ryo_ryoql::QuerySyntaxService::new(

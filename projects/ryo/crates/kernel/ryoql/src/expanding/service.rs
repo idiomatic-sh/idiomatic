@@ -18,7 +18,7 @@ use crate::checking::service::{
 use crate::checking::types::{FragmentChecks, ImportIndex};
 use crate::program::types::WrittenProgram;
 use crate::rooting::service::assign_root_identities;
-use crate::syntax::types::RyoQlQuery;
+use crate::ryo_ql_syntax::types::RyoQlQuery;
 
 /// Mutable work and immutable source lookup shared by all fragment expansions of one root.
 pub(crate) struct ExpansionState<'a> {
@@ -98,7 +98,7 @@ impl<'i, I: Instruments> RootLink<'i, I> {
     ) -> Result<PreparedRootLink, LinkingError> {
         let point = concat!(module_path!(), stringify!(::prepare_root_link)).into();
         self.instruments.measure(point, || {
-            let root_id = crate::syntax::service::root_id(bundle).clone();
+            let root_id = crate::ryo_ql_syntax::service::root_id(bundle).clone();
             assign_root_identities(root);
             validate_step_names(&root_id, &root.steps)?;
             let root_imports = imports_for(&root_id, &root.imports)?;

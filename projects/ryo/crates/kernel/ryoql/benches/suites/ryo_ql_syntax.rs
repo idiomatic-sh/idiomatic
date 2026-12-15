@@ -6,9 +6,9 @@ use crate::fixtures::fixtures;
 use crate::fixtures::{documents, text};
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::syntax::service::{modules, root, sources};
+use ryo_ryoql::ryo_ql_syntax::service::{modules, root, sources};
 use ryo_ryoql::{
-    QueryRequest, Syntax as _, SyntaxService, WrittenProgram, syntax::service::root_id,
+    QueryRequest, RyoQlSyntaxService, Syntax as _, WrittenProgram, ryo_ql_syntax::service::root_id,
 };
 use std::hint::black_box;
 use std::marker::PhantomData;
@@ -18,7 +18,7 @@ pub(crate) struct SyntaxReplay<I>(PhantomData<I>);
 /// Prepared root documents and their reader.
 pub(crate) struct Roots<I: Instruments> {
     /// Parser retained by this workload.
-    parser: SyntaxService<Environment<I>>,
+    parser: RyoQlSyntaxService<Environment<I>>,
     /// Original queries in capture order.
     requests: Vec<QueryRequest>,
 }
@@ -51,7 +51,7 @@ impl<I: Instruments> ReplayCase<I> for SyntaxReplay<I> {
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         Ok(Preparation {
             prepared: Roots {
-                parser: SyntaxService::new(super::check::grammar(kit.clone()), kit),
+                parser: RyoQlSyntaxService::new(super::check::grammar(kit.clone()), kit),
                 requests: documents(capture)?,
             },
             expected: (expected(capture, "ROOT\t")?, expected(capture, "STEP\t")?),
@@ -172,7 +172,7 @@ pub(crate) fn syntax_bundle(bencher: divan::Bencher<'_, '_>, size: u16) -> Resul
 /// A primary source document admitted before invoking the reader.
 pub(crate) struct ReadInput<I: Instruments> {
     /// Caller-selected reader.
-    parser: SyntaxService<Environment<I>>,
+    parser: RyoQlSyntaxService<Environment<I>>,
     /// Borrow the written bytes directly from the restored request.
     request: QueryRequest,
 }
@@ -197,7 +197,7 @@ impl<I: Instruments> ReplayCase<I> for ReadReplay<I> {
         } = primary(capture)?;
         Ok(Preparation {
             prepared: ReadInput {
-                parser: SyntaxService::new(super::check::grammar(kit.clone()), kit),
+                parser: RyoQlSyntaxService::new(super::check::grammar(kit.clone()), kit),
                 request,
             },
             expected,
@@ -230,7 +230,7 @@ pub(crate) fn written_call(
     }
     Ok(Preparation {
         prepared: ReadInput {
-            parser: SyntaxService::new(super::check::grammar(kit.clone()), kit),
+            parser: RyoQlSyntaxService::new(super::check::grammar(kit.clone()), kit),
             request: crate::fixtures::invocation(capture)?,
         },
         expected,

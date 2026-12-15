@@ -21,7 +21,7 @@ impl<I: Instruments> ReplayCase<I> for ObservationInputsReplay<I> {
             .requests
             .pop()
             .ok_or_else(|| ReplayError::new("missing control captured root"))?;
-        let control_id = ryo_ryoql::syntax::service::root_id(&request.text).to_string();
+        let control_id = ryo_ryoql::ryo_ql_syntax::service::root_id(&request.text).to_string();
         request.observations.push(ryo_ryoql::BoundObservationInput {
             name: "function".to_owned().into(),
             columns: Vec::new(),

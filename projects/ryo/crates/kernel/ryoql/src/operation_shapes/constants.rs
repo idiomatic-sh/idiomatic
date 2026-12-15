@@ -1,6 +1,6 @@
 //! Grammar vocabulary for argument positions and parameter declarations.
 use super::types::ArgumentSlot;
-use crate::syntax::types::ParameterType;
+use crate::ryo_ql_syntax::types::ParameterType;
 use ryo_table::table::types::CellKind;
 /// Canonical spelling of a root flag parameter.
 const BOOLEAN: &str = "boolean";

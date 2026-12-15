@@ -33,14 +33,16 @@ impl<I: Instruments> ReplayCase<I> for QueryTokensReplay<I> {
                 for step in &query.root.steps {
                     if let ryo_ryoql::Expression::Call(call) = &step.expression {
                         let operation = <&str>::from(
-                            ryo_ryoql::syntax::service::operation_name_text(&call.name),
+                            ryo_ryoql::ryo_ql_syntax::service::operation_name_text(&call.name),
                         );
                         for arg in &call.arguments {
                             rows.push(format!(
                                 "query_tokens\t{id}\t{operation}\t{}",
-                                <&str>::from(ryo_ryoql::syntax::service::argument_name_text(
-                                    &arg.name
-                                ))
+                                <&str>::from(
+                                    ryo_ryoql::ryo_ql_syntax::service::argument_name_text(
+                                        &arg.name
+                                    )
+                                )
                             ));
                         }
                     }
@@ -54,7 +56,7 @@ impl<I: Instruments> ReplayCase<I> for QueryTokensReplay<I> {
 pub(crate) struct CallReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for CallReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.call-tokens");
-    type Prepared = super::syntax::ReadInput<ryo_replay::ComponentKit>;
+    type Prepared = super::ryo_ql_syntax::ReadInput<ryo_replay::ComponentKit>;
     type Expected = Vec<String>;
     type Output<'a> = (
         &'a ryo_ryoql::QuerySourceId,
@@ -64,13 +66,13 @@ impl ReplayCase<ryo_replay::RecordingKit> for CallReplay {
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        super::syntax::written_call(
+        super::ryo_ql_syntax::written_call(
             capture,
             kit.at_point("ryo_ryoql::query_tokens::service::call"),
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        super::syntax::ReadReplay::<ryo_replay::ComponentKit>::run(state)
+        super::ryo_ql_syntax::ReadReplay::<ryo_replay::ComponentKit>::run(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

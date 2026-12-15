@@ -8,7 +8,7 @@ use crate::domain::admit::types::{AdmittedRuleSpec, QueryApplicability};
 use crate::domain::answer_codec::types::{ScopeLanguageSeed, SeedText};
 use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_ryoql::QueryView;
-use ryo_ryoql::syntax::service::{
+use ryo_ryoql::ryo_ql_syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
 use std::collections::BTreeMap;
@@ -49,8 +49,12 @@ fn hundred_rules_sharing_one_catalog_hash_catalog_once_with_identical_keys() {
         .collect();
 
     assert_eq!(
-        ryo_ryoql::syntax::service::identity(ryo_ryoql::syntax::service::modules(&specs[0].query)),
-        ryo_ryoql::syntax::service::identity(ryo_ryoql::syntax::service::modules(&specs[99].query)),
+        ryo_ryoql::ryo_ql_syntax::service::identity(ryo_ryoql::ryo_ql_syntax::service::modules(
+            &specs[0].query
+        )),
+        ryo_ryoql::ryo_ql_syntax::service::identity(ryo_ryoql::ryo_ql_syntax::service::modules(
+            &specs[99].query
+        )),
         "cloned shared catalogs must share the same CatalogIdentity"
     );
 

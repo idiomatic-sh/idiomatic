@@ -49,9 +49,9 @@ use ryo_relations::{
         KindWord, LanguageName,
     },
 };
-use ryo_ryoql::syntax::service::{modules, query_module_catalog_try_new};
+use ryo_ryoql::ryo_ql_syntax::service::{modules, query_module_catalog_try_new};
 use ryo_ryoql::{
-    ParseService, QueryText, QueryView, RuleText, RyoQlQuery, SyntaxEnv, SyntaxService,
+    ParseService, QueryText, QueryView, RuleText, RyoQlQuery, RyoQlSyntaxEnv, RyoQlSyntaxService,
 };
 use ryo_table::table::types::Count;
 use std::fs::{OpenOptions, metadata, read, read_dir, write};
@@ -102,7 +102,7 @@ impl Load for MockLoad {
     }
 }
 
-/// Concrete `SyntaxEnv` and `LowerEnv` for real-loader adapter cache tests.
+/// Concrete `RyoQlSyntaxEnv` and `LowerEnv` for real-loader adapter cache tests.
 struct RealTestEnv {
     /// Source of relation descriptions.
     catalog: CatalogService,
@@ -112,7 +112,7 @@ struct RealTestEnv {
     instruments: Off,
 }
 
-impl SyntaxEnv for RealTestEnv {
+impl RyoQlSyntaxEnv for RealTestEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -173,7 +173,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Lo
     for RealLoadEnv<D>
 {
     type Dictionaries = D;
-    type Parse = ParseService<SyntaxService<RealTestEnv>, Off>;
+    type Parse = ParseService<RyoQlSyntaxService<RealTestEnv>, Off>;
     type Lower = LowerService<RealTestEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
     type Terms = TermsService;
@@ -191,7 +191,7 @@ struct CountingRealLoad<D: ryo_symbols::intern::interface::InternServicePort<Ins
 impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> CountingRealLoad<D> {
     /// Creates a new counting real loader.
     fn new(dictionaries: D) -> (Self, Arc<AtomicUsize>) {
-        let syntax = SyntaxService::<RealTestEnv>::new(
+        let syntax = RyoQlSyntaxService::<RealTestEnv>::new(
             ryo_ryoql::ProgramTextService::new(
                 ryo_ryoql::ProgramLineService::new(
                     ryo_ryoql::QuerySyntaxService::new(

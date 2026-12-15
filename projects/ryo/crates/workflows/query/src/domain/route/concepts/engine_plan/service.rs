@@ -37,7 +37,7 @@ use ryo_relations::{
     description::interface::Description as _,
     description::types::{FieldWord, FixedName, KindVocabulary, KindWord, RelationName},
 };
-use ryo_ryoql::syntax::service::{modules as query_modules, root as query_root};
+use ryo_ryoql::ryo_ql_syntax::service::{modules as query_modules, root as query_root};
 use ryo_ryoql::{QueryText, RuleText};
 use ryo_table::table::{
     schema::Shape,

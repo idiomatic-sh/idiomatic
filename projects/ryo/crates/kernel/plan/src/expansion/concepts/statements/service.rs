@@ -11,7 +11,9 @@ use crate::expansion::types::ExpandedFailure;
 use crate::lower::types::{PlanLoweringError, WrittenText};
 use instrumentation::Instruments;
 use ryo_operators::PlanConstant;
-use ryo_ryoql::syntax::service::{argument_name_text, written_name_text, written_parameter_text};
+use ryo_ryoql::ryo_ql_syntax::service::{
+    argument_name_text, written_name_text, written_parameter_text,
+};
 use ryo_ryoql::{Argument, ArgumentValue, FragmentProgram, QuerySourceId, QueryView};
 use std::collections::BTreeMap;
 

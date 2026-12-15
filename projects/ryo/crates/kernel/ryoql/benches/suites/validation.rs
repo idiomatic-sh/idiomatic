@@ -21,8 +21,8 @@ impl<I: Instruments> ReplayCase<I> for ValidationReplay<I> {
             .requests
             .pop()
             .ok_or_else(|| ReplayError::new("missing control captured root"))?;
-        let control_id = ryo_ryoql::syntax::service::root_id(&request.text).to_string();
-        let original = <&str>::from(ryo_ryoql::syntax::service::root(&request.text));
+        let control_id = ryo_ryoql::ryo_ql_syntax::service::root_id(&request.text).to_string();
+        let original = <&str>::from(ryo_ryoql::ryo_ql_syntax::service::root(&request.text));
         let replaced = original.replace(
             &mutations.validation_relation,
             "unregistered-capture-source",
@@ -30,10 +30,10 @@ impl<I: Instruments> ReplayCase<I> for ValidationReplay<I> {
         if replaced == original {
             return Err(ReplayError::new("original control source has changed"));
         }
-        request.text = ryo_ryoql::syntax::service::with_modules(
+        request.text = ryo_ryoql::ryo_ql_syntax::service::with_modules(
             control_id.as_str().into(),
             replaced.as_str().into(),
-            ryo_ryoql::syntax::service::modules(&request.text),
+            ryo_ryoql::ryo_ql_syntax::service::modules(&request.text),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         data.prepared.requests = vec![request];
@@ -72,7 +72,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for EmitReplay {
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        use ryo_ryoql::syntax::service::{modules, root, root_id, with_modules};
+        use ryo_ryoql::ryo_ql_syntax::service::{modules, root, root_id, with_modules};
         let mut data = super::check::primary(
             capture,
             kit.at_point("ryo_ryoql::validation::service::check_program_outputs"),
@@ -145,7 +145,7 @@ pub(crate) struct LinkedInput {
 /// Only admitted roots have linked input. `ValidationReplay` and `EmitReplay`
 /// exercise refusals through the checker, including the diagnostic location.
 fn linked_expected(capture: &Capture, id: &str) -> Result<usize, ReplayError> {
-    use super::syntax::expected;
+    use super::ryo_ql_syntax::expected;
     let admissions = expected(capture, &format!("FRONT\t{id}\t"))?;
     let roots = expected(capture, &format!("ROOT\t{id}\t"))?;
     let ([front], [root]) = (admissions.as_slice(), roots.as_slice()) else {
@@ -196,7 +196,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for LinkedReplay {
             .into_iter()
             .next()
             .ok_or_else(|| ReplayError::new("missing primary query"))?;
-        let id = ryo_ryoql::syntax::service::root_id(&request.text);
+        let id = ryo_ryoql::ryo_ql_syntax::service::root_id(&request.text);
         let expected = linked_expected(capture, &id.to_string())?;
         let linked = super::check::checker(instrumentation::Off)
             .check(request.clone())

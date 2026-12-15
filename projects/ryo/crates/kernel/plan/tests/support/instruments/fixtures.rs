@@ -17,12 +17,12 @@ use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName},
 };
-use ryo_ryoql::syntax::service::{
+use ryo_ryoql::ryo_ql_syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
 use ryo_ryoql::{
     Check as _, CheckEnv, CheckService, CheckedQuery, Parse as _, ParseService, QueryRequest,
-    QuerySourceId, QueryText, QueryView, RuleProgram, RuleText, SyntaxEnv, SyntaxService,
+    QuerySourceId, QueryText, QueryView, RuleProgram, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService,
 };
 use ryo_table::table::types::Count;
 
@@ -79,10 +79,10 @@ impl<M: Instruments, N: Instruments> MergeSessions for StandardMerge<M, N> {
     }
 }
 
-/// Environment wiring `ryo_ryoql::SyntaxService` for fixture parsing.
+/// Environment wiring `ryo_ryoql::RyoQlSyntaxService` for fixture parsing.
 struct RyoqlSyntaxEnv;
 
-impl SyntaxEnv for RyoqlSyntaxEnv {
+impl RyoQlSyntaxEnv for RyoqlSyntaxEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -102,7 +102,7 @@ impl SyntaxEnv for RyoqlSyntaxEnv {
 struct RyoqlCheckEnv;
 
 impl CheckEnv for RyoqlCheckEnv {
-    type Syntax = SyntaxService<RyoqlSyntaxEnv>;
+    type Syntax = RyoQlSyntaxService<RyoqlSyntaxEnv>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
@@ -181,9 +181,12 @@ return hits;
     )
     .expect("filter module");
     let catalog = query_module_catalog_try_new([fragment]).expect("filter catalog");
-    let modules = ParseService::new(SyntaxService::<RyoqlSyntaxEnv>::new(grammar(), Off), Off)
-        .modules(&catalog)
-        .expect("parsed filter module");
+    let modules = ParseService::new(
+        RyoQlSyntaxService::<RyoqlSyntaxEnv>::new(grammar(), Off),
+        Off,
+    )
+    .modules(&catalog)
+    .expect("parsed filter module");
     PackPrograms {
         rules: vec![
             PackRule {
@@ -229,7 +232,10 @@ pub(crate) fn first_binding_and_step() -> (BindingNumber, StepNumber) {
 
 /// Parse one rule string through `ryo_ryoql::ParseService`.
 fn parse_rule(source: &str) -> RuleProgram {
-    let parser = ParseService::new(SyntaxService::<RyoqlSyntaxEnv>::new(grammar(), Off), Off);
+    let parser = ParseService::new(
+        RyoQlSyntaxService::<RyoqlSyntaxEnv>::new(grammar(), Off),
+        Off,
+    );
     let rule_text = RuleText::Written(QueryText::from(source.to_owned()));
     parser
         .rules(&[&rule_text])
@@ -241,7 +247,7 @@ fn parse_rule(source: &str) -> RuleProgram {
 /// Front-end check one query string through `ryo_ryoql::CheckService`.
 pub(crate) fn check_query(source: &str) -> CheckedQuery {
     let checker = CheckService::<RyoqlCheckEnv>::new(
-        SyntaxService::<RyoqlSyntaxEnv>::new(grammar(), Off),
+        RyoQlSyntaxService::<RyoqlSyntaxEnv>::new(grammar(), Off),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         ryo_ryoql::ConditionSitesService::new(Off),
@@ -265,7 +271,7 @@ pub(crate) fn check_query(source: &str) -> CheckedQuery {
 }
 
 /// Wire the grammar for this fixture.
-const fn grammar() -> <RyoqlSyntaxEnv as SyntaxEnv>::Documents {
+const fn grammar() -> <RyoqlSyntaxEnv as RyoQlSyntaxEnv>::Documents {
     ryo_ryoql::ProgramTextService::new(
         ryo_ryoql::ProgramLineService::new(
             ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),

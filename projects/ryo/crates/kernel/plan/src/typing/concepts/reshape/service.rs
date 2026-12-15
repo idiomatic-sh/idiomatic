@@ -18,7 +18,7 @@ use crate::typing::types::{
 };
 use instrumentation::Instruments;
 use ryo_operators::StepScope;
-use ryo_ryoql::syntax::service::{argument_name_text, written_parameter_text};
+use ryo_ryoql::ryo_ql_syntax::service::{argument_name_text, written_parameter_text};
 use ryo_ryoql::{ArgumentValue, Call, ParameterType, StepName};
 use ryo_table::table::types::{CellKind, Count};
 

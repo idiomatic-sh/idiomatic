@@ -20,7 +20,7 @@ use ryo_plan::{
 };
 use ryo_programs::RuleRefusal;
 use ryo_relations::description::types::{HostKind, HostedRelation};
-use ryo_ryoql::syntax::service::modules;
+use ryo_ryoql::ryo_ql_syntax::service::modules;
 use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
 

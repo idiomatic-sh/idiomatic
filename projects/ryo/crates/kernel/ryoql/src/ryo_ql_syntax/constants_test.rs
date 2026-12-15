@@ -1,7 +1,7 @@
 //! Every original grammar production, keyword and punctuation mark has a working example.
 
-use crate::syntax::constants::{Keyword, Mark, keyword_text, mark_text};
-use crate::syntax::service_test::GRAMMAR;
+use crate::ryo_ql_syntax::constants::{Keyword, Mark, keyword_text, mark_text};
+use crate::ryo_ql_syntax::service_test::GRAMMAR;
 #[test]
 fn every_production_example_is_read_whole_by_its_parser() {
     assert_eq!(uncovered(Coverage::ExamplesRead), 0);

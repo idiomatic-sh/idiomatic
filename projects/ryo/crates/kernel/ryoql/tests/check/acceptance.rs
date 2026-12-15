@@ -5,13 +5,13 @@ use instrumentation::Off;
 use ryo_operators::OperatorCatalogService;
 use ryo_relations::CatalogService;
 use ryo_ryoql::{
-    Check as _, CheckEnv, CheckService, QueryRequest, QueryView, SyntaxEnv, SyntaxService,
+    Check as _, CheckEnv, CheckService, QueryRequest, QueryView, RyoQlSyntaxEnv, RyoQlSyntaxService,
 };
 
 /// Uses the production service implementations with observations disabled.
 struct Environment;
 
-impl SyntaxEnv for Environment {
+impl RyoQlSyntaxEnv for Environment {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -27,7 +27,7 @@ impl SyntaxEnv for Environment {
     type Instruments = Off;
 }
 impl CheckEnv for Environment {
-    type Syntax = SyntaxService<Self>;
+    type Syntax = RyoQlSyntaxService<Self>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
@@ -57,7 +57,7 @@ fn input(world: &mut Behavior, name: String) -> Result<(), String> {
 #[when("typecheck runs")]
 fn run(world: &mut Behavior) -> Result<(), ryo_ryoql::QueryBundleError> {
     let checker = CheckService::<Environment>::new(
-        SyntaxService::new(
+        RyoQlSyntaxService::new(
             ryo_ryoql::ProgramTextService::new(
                 ryo_ryoql::ProgramLineService::new(
                     ryo_ryoql::QuerySyntaxService::new(

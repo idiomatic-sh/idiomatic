@@ -268,7 +268,7 @@ impl<C: Catalog + Send + Sync, O: OperatorCatalog + Send + Sync, I: Instruments>
                     &request.named,
                     QuerySpan {
                         start: 0.into(),
-                        end: <&str>::from(crate::syntax::service::root(&request.text))
+                        end: <&str>::from(crate::ryo_ql_syntax::service::root(&request.text))
                             .len()
                             .into(),
                     },

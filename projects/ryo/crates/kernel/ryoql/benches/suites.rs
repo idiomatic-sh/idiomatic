@@ -15,5 +15,5 @@ pub(crate) mod query_syntax;
 pub(crate) mod query_tokens;
 pub(crate) mod remapping;
 pub(crate) mod rooting;
-pub(crate) mod syntax;
+pub(crate) mod ryo_ql_syntax;
 pub(crate) mod validation;

@@ -21,7 +21,7 @@ use instrumentation::Instruments;
 use ryo_operators::StepScope;
 use ryo_relations::description::types::ColumnDescription;
 use ryo_relations::terms::types::Vocabulary;
-use ryo_ryoql::syntax::service::{type_name_text, written_literal_text, written_name_text};
+use ryo_ryoql::ryo_ql_syntax::service::{type_name_text, written_literal_text, written_name_text};
 use ryo_ryoql::{
     ArgumentValue, Columns, FragmentContract, Joining, ParameterType, QueryOrigin,
     RelationSignature, Renaming, Select, SelectedValue, StepName,

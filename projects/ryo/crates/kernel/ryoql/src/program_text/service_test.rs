@@ -10,9 +10,9 @@ const UNCLOSED: &str = "let a = select * from \"syntax-tree\" where (kind = \"a\
 const DANGLING_OR: &str = "let a = select * from \"syntax-tree\" where kind = \"a\" or;\nemit a subject \"file\" key(\"span\");";
 #[test]
 fn fragment_emit_is_rejected_at_its_original_module_span() {
-    let fragment=crate::syntax::service::query_module_source_try_new("fragment".into(),"output relation<id: node>;\nlet rows = select id from \"syntax-tree\";\nreturn rows;\nemit rows subject id key(id);".into()).unwrap();
-    let modules = crate::syntax::service::query_module_catalog_try_new([fragment]).unwrap();
-    let bundle = crate::syntax::service::with_modules(
+    let fragment=crate::ryo_ql_syntax::service::query_module_source_try_new("fragment".into(),"output relation<id: node>;\nlet rows = select id from \"syntax-tree\";\nreturn rows;\nemit rows subject id key(id);".into()).unwrap();
+    let modules = crate::ryo_ql_syntax::service::query_module_catalog_try_new([fragment]).unwrap();
+    let bundle = crate::ryo_ql_syntax::service::with_modules(
         "root".into(),
         "let rows = select id from \"syntax-tree\"; emit rows subject id key(id);".into(),
         &modules,
@@ -22,7 +22,7 @@ fn fragment_emit_is_rejected_at_its_original_module_span() {
         .read_bundle(&bundle)
         .expect_err("fragment modules have return, not emit");
     assert!(
-        matches!(error, SyntaxError::Located { origin, .. } if <&str>::from(crate::syntax::service::query_source_id_text(&origin.source_id)) == "fragment" && usize::from(origin.span.start) > 0)
+        matches!(error, SyntaxError::Located { origin, .. } if <&str>::from(crate::ryo_ql_syntax::service::query_source_id_text(&origin.source_id)) == "fragment" && usize::from(origin.span.start) > 0)
     );
 }
 #[test]
