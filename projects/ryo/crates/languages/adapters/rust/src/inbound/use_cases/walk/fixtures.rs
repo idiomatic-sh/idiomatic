@@ -105,12 +105,12 @@ where
         },
         crate::fixtures::contracts::file_view(
             instruments.clone(),
-            ryo_language::testing::dictionaries::factory::new(instruments),
+            ryo_language::testing::dictionaries::factory::new(instruments.clone()),
             ryo_language::ElementReadsService,
         ),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
-        crate::domain::scopes::factory::new(QuietKit, ryo_language::CellsService),
+        crate::domain::scopes::factory::new(instruments, ryo_language::CellsService),
         crate::fixtures::contracts::RustSyntaxInputs {
             syntax: FailingSyntax,
             source_words: SourceWords::Undeclared,

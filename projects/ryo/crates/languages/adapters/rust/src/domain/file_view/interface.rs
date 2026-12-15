@@ -5,6 +5,9 @@ use ryo_language::{ByteSlice, Dictionary, Elements, Position, Symbol, Symbols};
 
 /// Operations over a walked Rust file view.
 pub(crate) trait FileViewServicePort {
+    /// Release the per-file entries through the selected symbol table.
+    fn clear_symbols(&self, symbols: &mut Symbols);
+
     /// Splits `file` into independent borrows of its tree, symbols and model.
     fn split<'a>(&self, file: &'a mut RustFile<'_>) -> FileParts<'a>;
 

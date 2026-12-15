@@ -418,6 +418,8 @@ struct ObservedView<V> {
     derived: Arc<AtomicUsize>,
     /// Conversions of source text into row cells.
     cells: Arc<AtomicUsize>,
+    /// Completed file resets through this view.
+    resets: Arc<AtomicUsize>,
 }
 
 impl<V> From<V> for ObservedView<V> {
@@ -427,6 +429,7 @@ impl<V> From<V> for ObservedView<V> {
             own: Arc::default(),
             expanded: Arc::default(),
             cells: Arc::default(),
+            resets: Arc::default(),
             derived: Arc::default(),
             self_reads: Arc::default(),
         }
@@ -434,6 +437,11 @@ impl<V> From<V> for ObservedView<V> {
 }
 
 impl<V: FileViewServicePort> FileViewServicePort for ObservedView<V> {
+    fn clear_symbols(&self, symbols: &mut Symbols) {
+        let _previous = self.resets.fetch_add(1, Ordering::Relaxed);
+        self.view.clear_symbols(symbols);
+    }
+
     fn split<'a>(&self, file: &'a mut RustFile<'_>) -> FileParts<'a> {
         self.view.split(file)
     }
@@ -950,6 +958,7 @@ fn check_path_readers() {
         .read::<ryo_language::Reference>("reference/input.rs", source),
         expected
     );
+    assert_eq!(selected.resets.load(Ordering::Relaxed), 1);
     assert_eq!(selected.expanded.load(Ordering::Relaxed), 1);
     assert_eq!(selected.cells.swap(0, Ordering::Relaxed), expected.len());
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);

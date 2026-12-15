@@ -35,6 +35,10 @@ impl<D: ryo_language::Dictionaries, I: Instruments, E, S> FileViewService<I, E, 
 impl<D: ryo_language::Dictionaries, I: Instruments, E: ElementReads, S: SymbolTable>
     FileViewServicePort for FileViewService<I, E, S, D>
 {
+    fn clear_symbols(&self, symbols: &mut Symbols) {
+        self.symbols.clear_symbols(symbols);
+    }
+
     fn split<'a>(&self, file: &'a mut RustFile<'_>) -> FileParts<'a> {
         FileParts {
             tree: Tree {

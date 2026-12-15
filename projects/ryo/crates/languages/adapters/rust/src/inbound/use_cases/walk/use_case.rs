@@ -30,12 +30,12 @@ use ryo_language::author::concepts::builders::service::TableBuilderService;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
-    Builders as _, BuildersService, Count, CountName, Elements, ExpansionId, ExpansionMarks as _,
-    Expansions, FieldRequest, FileColumns, FileRelation, Flag, Instruments, KindBits,
-    MeasurementCount, Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
-    ParsedVisitServicePort, PointName, Position, ProjectUse, PropertyId, PropertyText, Recognition,
-    Relation, ReportText, SkippedDirectory, SourcePath, SourceWords, SymbolTable as _,
-    SymbolTableService, Symbols, TableBuilder, UnknownName, WalkError, WalkRequest,
+    Count, CountName, Elements, ExpansionId, ExpansionMarks as _, Expansions, FieldRequest,
+    FileColumns, FileRelation, Flag, Instruments, KindBits, MeasurementCount, Offset,
+    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, PointName,
+    Position, ProjectUse, PropertyId, PropertyText, Recognition, Relation, ReportText,
+    SkippedDirectory, SourcePath, SourceWords, Symbols, TableBuilder, UnknownName, WalkError,
+    WalkRequest,
 };
 use strum::EnumCount as _;
 
@@ -100,9 +100,7 @@ const SOFT_CAP_HYDRATE_OPEN: usize = 1_024;
 
 impl WalkScratch for RustScratch {
     fn reset_after_file(&mut self) {
-        BuildersService.clear_elements(&mut self.elements);
-        SymbolTableService.clear_symbols(&mut self.symbols);
-        self.model.reset_after_file();
+        // The walk releases service-owned data before returning the buffers.
         if self.model.line_starts.capacity() > SOFT_CAP_LINE_STARTS {
             self.model.line_starts.shrink_to(SOFT_CAP_LINE_STARTS);
         }
@@ -540,75 +538,86 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        {
-            let start = provider
-                .ports
-                .instruments
-                .enter(PointName::from(RustPoint::WalkSyntax));
-            let syntax_result =
-                S::Reader::from((&provider.ports.syntax, tree, &mut scratch.parser)).read(&request);
-            provider.ports.instruments.leave(start, &[]);
-            syntax_result?;
-        }
-        {
-            let start = provider
-                .ports
-                .instruments
-                .enter(PointName::from(RustPoint::WalkTree));
-            if request.fields == FieldRequest::Wanted {
-                let classify = provider.ports.fields.classify(&scratch.parser.token_bits);
-                let mut fields = tree.take_fields();
-                for (index, field) in (0_u32..=u32::MAX).zip(&mut fields) {
-                    *field = classify(tree.as_ref(), Position::from(index));
-                }
-                tree.publish_fields(fields);
+        let outcome = (|| {
+            {
+                let start = provider
+                    .ports
+                    .instruments
+                    .enter(PointName::from(RustPoint::WalkSyntax));
+                let syntax_result =
+                    S::Reader::from((&provider.ports.syntax, tree, &mut scratch.parser))
+                        .read(&request);
+                provider.ports.instruments.leave(start, &[]);
+                syntax_result?;
             }
-            provider.ports.instruments.leave(
-                start,
-                &[MeasurementCount {
-                    name: CountName::from(COUNT_ELEMENTS),
-                    value: u64::try_from(usize::from(scratch.parser.written))
-                        .unwrap_or(u64::MAX)
-                        .into(),
-                }],
+            {
+                let start = provider
+                    .ports
+                    .instruments
+                    .enter(PointName::from(RustPoint::WalkTree));
+                if request.fields == FieldRequest::Wanted {
+                    let classify = provider.ports.fields.classify(&scratch.parser.token_bits);
+                    let mut fields = tree.take_fields();
+                    for (index, field) in (0_u32..=u32::MAX).zip(&mut fields) {
+                        *field = classify(tree.as_ref(), Position::from(index));
+                    }
+                    tree.publish_fields(fields);
+                }
+                provider.ports.instruments.leave(
+                    start,
+                    &[MeasurementCount {
+                        name: CountName::from(COUNT_ELEMENTS),
+                        value: u64::try_from(usize::from(scratch.parser.written))
+                            .unwrap_or(u64::MAX)
+                            .into(),
+                    }],
+                );
+            }
+            let finished_tree = {
+                let start = provider
+                    .ports
+                    .instruments
+                    .enter(PointName::from(RustPoint::WalkFinished));
+                let built = tree.finished().as_ref();
+                provider.ports.instruments.leave(start, &[]);
+                built
+            };
+            debug_assert_eq!(
+                ryo_language::FileSummary::from(finished_tree).elements,
+                scratch.parser.written,
+                "the measured Rust element count must include every written node and token"
             );
-        }
-        let finished_tree = {
-            let start = provider
-                .ports
-                .instruments
-                .enter(PointName::from(RustPoint::WalkFinished));
-            let built = tree.finished().as_ref();
-            provider.ports.instruments.leave(start, &[]);
-            built
-        };
-        debug_assert_eq!(
-            ryo_language::FileSummary::from(finished_tree).elements,
-            scratch.parser.written,
-            "the measured Rust element count must include every written node and token"
-        );
-        provider.ports.model.clear(&mut scratch.model);
-        let mut file = WalkFile {
-            ports: &provider.ports,
-            tree: finished_tree,
-            token_bits: &scratch.parser.token_bits,
-            hydrate_open: &mut scratch.hydrate_open,
-            elements_ready: Flag::Lowered,
+            let mut file = WalkFile {
+                ports: &provider.ports,
+                tree: finished_tree,
+                token_bits: &scratch.parser.token_bits,
+                hydrate_open: &mut scratch.hydrate_open,
+                elements_ready: Flag::Lowered,
 
-            view: RustFile {
-                elements: &mut scratch.elements,
-                source: request.source,
-                file: request.file,
-                symbols: &mut scratch.symbols,
-                model: &mut scratch.model,
-            },
-        };
-        self.visit.visit(ParsedFile {
-            tree: finished_tree,
-            request,
-            model: &mut file,
-        });
-        Ok(())
+                view: RustFile {
+                    elements: &mut scratch.elements,
+                    source: request.source,
+                    file: request.file,
+                    symbols: &mut scratch.symbols,
+                    model: &mut scratch.model,
+                },
+            };
+            self.visit.visit(ParsedFile {
+                tree: finished_tree,
+                request,
+                model: &mut file,
+            });
+            Ok(())
+        })();
+        // Reset through the same services that populated this worker. The
+        // numbered reader trims retained buffer capacity after every attempt.
+        provider
+            .ports
+            .builders
+            .clear_elements(&mut scratch.elements);
+        provider.ports.files.clear_symbols(&mut scratch.symbols);
+        provider.ports.model.clear(&mut scratch.model);
+        outcome
     }
 }
 

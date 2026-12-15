@@ -2,14 +2,7 @@
 
 use super::interface::ModelServicePort;
 use super::types::ReadIndexes;
-use ryo_language::{ByteSlice, Offset, Shapes as _, ShapesService};
-
-impl ryo_language::walk::interface::WalkScratch for ReadIndexes {
-    fn reset_after_file(&mut self) {
-        ShapesService.clear_shapes(&mut self.shapes);
-        self.line_starts.clear();
-    }
-}
+use ryo_language::{ByteSlice, Offset};
 
 /// Lazily build and clear the worker's reusable file indexes.
 #[derive(Clone, Debug)]
