@@ -420,8 +420,7 @@ let output-refs = select l.checker as checker,l.operation as operation,l.invocat
 let output-locations = select o.checker as checker,o.operation as operation,o.invocation as invocation,o.id as id from output-refs as o join mut-borrows as b on o.id=b.id;
 let output-counts = group-count(from=output-locations,keys=["invocation"],count="total",distinct="id");
 let multiple-outputs = select invocation from output-counts where total>1;
-let single-outputs = antijoin(left=output-locations,right=multiple-outputs,left-on=["invocation"],right-on=["invocation"]);
-let output-names = select o.checker as checker,o.operation as operation,o.invocation as invocation,r.name as name from single-outputs as o join refs-only as r on o.id=r.id;
+let output-names = select o.checker as checker,o.operation as operation,o.invocation as invocation,r.name as name from output-locations as o join refs-only as r on o.id=r.id;
 let local-outputs = select o.checker as checker,o.operation as operation,o.invocation as invocation,o.name as name from output-names as o join stores as s on o.checker=s.checker and o.name=s.name;
 let mutations = select o.checker as checker,o.operation as operation,o.name as name,p.pos as pos from local-outputs as o join placed as p on o.invocation=p.id;
 let subjects-read = select owner as checker,site,text as name from tokens where pos=1 and kind="ident";
@@ -446,7 +445,8 @@ let changed = select m.checker as checker,m.operation as operation,m.name as nam
 let surrounded = select c.checker as checker,c.operation as operation,c.action as action,c.start as start,s.pos as endpos from changed as c join final-state as s on c.checker=s.checker and c.name=s.name and c.answer=s.answer where s.pos>c.action;
 let interposed = select s.checker as checker,s.start as start,s.endpos as endpos from surrounded as s join lines as l on s.checker=l.checker where s.start<l.pos and l.pos<s.endpos and l.pos!=s.action;
 let immediate-changes = antijoin(left=surrounded,right=interposed,left-on=["checker","start","endpos"],right-on=["checker","start","endpos"]);
-let proven-writes = select p.id as id from immediate-changes as c join placed as p on c.checker=p.checker and c.action=p.pos;
+let verified-changes = select p.id as id from immediate-changes as c join placed as p on c.checker=p.checker and c.action=p.pos;
+let proven-writes = antijoin(left=verified-changes,right=multiple-outputs,left-on=["id"],right-on=["invocation"]);
 let remaining-actions = antijoin(left=checked,right=proven-writes,left-on=["id"],right-on=["id"]);
 let other-actions = select owner from remaining-actions where glob_any(kind,"{call-expr,method-call-expr,block-expr,if-expr,while-expr,loop-expr,for-expr}");
 let obstructed = union(left=other-actions,right=reassigned);
@@ -620,11 +620,18 @@ let handle-content = select c.site as site,c.child as id,t.kind as kind,t.text a
 let handle-parts = select h.site as site,h.id as id,h.kind as kind,h.text as text,e.ordinal as pos from handle-content as h join "syntax-child" as e on h.id=e.child;
 let handle-order = select h.id as id,p.id as earlier from handle-parts as h join handle-parts as p on h.site=p.site where p.pos<h.pos;
 let handle-indices = group-count(from=handle-order,keys=["id"],count="pos",distinct="earlier");
-let handle-tokens = select h.site as site,h.kind as kind,h.text as text,p.pos as pos from handle-parts as h join handle-indices as p on h.id=p.id;
+let handle-tokens = select h.id as id,h.site as site,h.kind as kind,h.text as text,p.pos as pos from handle-parts as h join handle-indices as p on h.id=p.id;
 let matched-parts = select t.site as site,t.pos as pos from handle-tokens as t join handle-arguments as a on t.site=a.site where t.pos=1 and t.kind="amp" or t.pos=2 and t.kind="ident" and t.text=a.subject or t.pos=3 and t.kind="dot" or t.pos=4 and t.kind="ident" and t.text=a.operation or t.pos=5 and t.kind="token-tree" or t.pos=6 and t.kind="r-paren";
 let handle-lengths = group-count(from=matched-parts,keys=["site"],count="n",distinct="pos");
 let exact-handles = select site from handle-lengths where n=6;
-let handle-consumers = select h.site as site,h.file as file,h.producer as producer,h.method as method,n.method as reader from handle-arguments as h join nonempty as n on h.site=n.site;
+let producer-tokens = select site,text as operation from handle-tokens where pos=4 and kind="ident";
+let typed-producers = select h.site as site,h.file as file,h.producer as producer,h.method as method,h.subject as subject from handle-arguments as h join producer-tokens as p on h.site=p.site and h.operation=p.operation;
+let creation-args = select t.site as site,t.id as id from handle-tokens as t where t.pos=5 and t.kind="token-tree";
+let creation-words = axis(from=creation-args,relation="syntax-child",direction=descendant,domain=words);
+let creation-inputs = select c.site as site,w.text as name from creation-words as c join words as w on c.related=w.id;
+let self-inputs = select i.site as site from creation-inputs as i join typed-producers as p on i.site=p.site where i.name=p.subject;
+let checked-producers = antijoin(left=typed-producers,right=self-inputs,left-on=["site"],right-on=["site"]);
+let handle-consumers = select h.site as site,h.file as file,h.producer as producer,h.method as method,n.method as reader from checked-producers as h join nonempty as n on h.site=n.site;
 let handle-operations = select c.site as site,c.file as file,c.producer as producer,c.method as method,c.reader as reader,o.path as path,o.port as port,o.service as service from handle-consumers as c join operations as o on c.method=o.id;
 let handle-access = select h.site as site,h.file as file,h.method as method,h.producer as producer,o.id as reader from handle-operations as h join operations as o on h.path=o.path and h.service=o.service and h.port=o.port and h.reader=o.operation where o.id!=h.producer and o.id!=h.method;
 let handle-observed = select h.site as site,h.file as file,h.method as method,h.producer as producer from handle-access as h join infallible as r on h.reader=r.id and h.file=r.file;
@@ -3537,3 +3544,86 @@ fn check(service: &impl ReaderServicePort) {
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "associated-handle-unexercised-producer"
+scenario = "A second producer of the same handle has no independent exercise."
+given.files.'src/read/service.rs' = '''
+impl ReaderServicePort for ReaderService {
+    type Handle = Guard;
+    fn acquire(&self, key: usize) -> Self::Handle { Guard(key) }
+    fn skipped(&self, key: usize) -> Self::Handle { Guard(key) }
+    fn bind(&self, guard: &Self::Handle) -> Self { Self(guard.0) }
+    fn read(&self, n: usize) -> usize { self.0 + n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn exercises() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReaderServicePort) {
+    assert_ne!(service.read(4), 7);
+    assert_eq!(service.bind(&service.acquire(3)).read(4), 7);
+    assert_eq!(service.read(4), 4);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "associated-handle-unverified-reader"
+scenario = "The terminal read must have its own direct proof."
+given.files.'src/read/service.rs' = '''
+impl ReaderServicePort for ReaderService {
+    type Handle = Guard;
+    fn acquire(&self, key: usize) -> Self::Handle { Guard(key) }
+    fn bind(&self, guard: &Self::Handle) -> Self { Self(guard.0) }
+    fn read(&self, n: usize) -> usize { self.0 + n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn exercises() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReaderServicePort) {
+    assert_ne!(service.read(4), 7);
+    assert_eq!(service.bind(&service.acquire(3)).read(4), 7);
+
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "associated-handle-self-input"
+scenario = "A service read must not determine the selected handle."
+given.files.'src/read/service.rs' = '''
+impl ReaderServicePort for ReaderService {
+    type Handle = Guard;
+    fn acquire(&self, key: usize) -> Self::Handle { Guard(key) }
+    fn bind(&self, guard: &Self::Handle) -> Self { Self(guard.0) }
+    fn read(&self, n: usize) -> usize { self.0 + n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn exercises() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReaderServicePort) {
+    assert_ne!(service.read(4), 7);
+    assert_eq!(service.bind(&service.acquire(service.read(4))).read(4), 7);
+    assert_eq!(service.read(4), 4);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "command-with-workspace"
+scenario = "A command changes a checked output while using mutable scratch storage."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self, out: &mut usize, scratch: &mut Vec<u8>) { *out = scratch.len(); }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn exercised() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let mut out = 0;
+    let mut scratch = vec![0];
+    assert_ne!(out, 1);
+    service.read(&mut out, &mut scratch);
+    assert_eq!(out, 1);
+}
+'''
