@@ -680,7 +680,12 @@ let chain-counts = group-count(from=chain-grammar,keys=["site"],count="n",distin
 let chain-candidates = select c.site as site,c.next as step,c.terminal as terminal from chain-sites as c join chain-counts as n on c.site=n.site where n.n=4;
 let chain-checks = select site from chain-candidates;
 let selected-values = union(left=usual-reads,right=converted-sites);
-let value-reads = union(left=selected-values,right=chain-checks);
+let product-grammar = select site,pos from tokens where pos=8 and kind="dot" or pos=10 and kind="comma" or pos=11 and not glob_any(kind,"{r-paren,comma}");
+let product-sizes = group-count(from=product-grammar,keys=["site"],count="n",distinct="pos");
+let product-candidates = select c.site as site,c.next as step from chain-sites as c join product-sizes as n on c.site=n.site where n.n=3;
+let product-checks = select site from product-candidates;
+let deep-checks = union(left=chain-checks,right=product-checks);
+let value-reads = union(left=selected-values,right=deep-checks);
 
 let value-assertions = select g.id as site from groups as g join value-reads as r on g.id=r.site;
 let standard-reads = antijoin(left=value-assertions,right=qualified-sites,left-on=["site"],right-on=["site"]);
@@ -1506,7 +1511,27 @@ let chain-issuers = select producer as id,file from chain-observed;
 let chain-tested-locals = select o.id as id,o.file as file from chain-observed as o join chain-local as l on o.site=l.site;
 let chain-proof = union(left=chain-issuers,right=chain-tested-locals);
 let linked-pairs = union(left=nested-output-proof,right=map-proof);
-let linked-proof = union(left=linked-pairs,right=chain-proof);
+let product-sites = select a.site as site,a.step as method,r.file as file,r.id as id from product-candidates as a join readable-calls as r on a.site=r.site;
+let repeated-products = select p.site as site from product-sites as p join rhs-terms as t on p.site=t.site where p.method=t.text;
+let independent-products = antijoin(left=product-sites,right=repeated-products,left-on=["site"],right-on=["site"]);
+let product-reads = antijoin(left=independent-products,right=unfinished-operations,left-on=["id"],right-on=["id"]);
+let product-roles = select p.site as site,p.file as file,p.id as id,p.method as method,o.path as path,o.port as port,o.service as service from product-reads as p join operations as o on p.id=o.id;
+let product-owners = select p.file as file,p.id as id,p.method as method,i.impl as impl,i.path as path,i.target as target from product-roles as p join primary-impls as i on p.path=i.path and p.service=i.service and p.port=i.port;
+let product-impls = select p.file as file,p.id as id,p.method as method,p.impl as impl,p.path as path from product-owners as p join named-subjects as n on p.file=n.file and p.target=n.target;
+let product-types = select p.impl as impl,p.id as id,p.file as file,p.method as method,p.path as path,r.spelling as variable from product-impls as p join handle-spellings as r on p.id=r.id;
+let product-variables = select v.impl as impl,v.id as id,d.name as variable from worker-variables as v join "defines" as d on v.id=d.id;
+let product-monotypes = antijoin(left=product-variables,right=worker-conditions,left-on=["impl","variable"],right-on=["impl","variable"]);
+let product-lists = select v.impl as impl,v.variable as variable,e.id as list from product-monotypes as v join edges as e on v.id=e.parent where e.kind="type-bound-list";
+let product-bounds = select v.impl as impl,v.variable as variable,e.id as bound from product-lists as v join edges as e on v.list=e.parent where e.kind="type-bound";
+let product-counts = group-count(from=product-bounds,keys=["impl","variable"],count="n",distinct="bound");
+let product-single = select v.impl as impl,v.variable as variable,v.bound as bound from product-bounds as v join product-counts as c on v.impl=c.impl and v.variable=c.variable where c.n=1;
+let product-port = select p.impl as impl,p.variable as variable,t.target as target from product-single as p join exact-ports as t on p.bound=t.owner;
+let product-targets = select p.file as file,p.id as id,p.method as method,p.path as path,b.target as target from product-types as p join product-port as b on p.impl=b.impl and p.variable=b.variable;
+let product-contracts = select p.file as file,p.id as id,p.method as method,s.crate as package,p.target as target from product-targets as p join sources as s on p.path=s.path;
+let product-imports = select p.file as file,p.id as id,p.method as method,p.target as target,p.package as package from product-contracts as p join imports as i on p.file=i.file and p.target=i.target;
+let product-proof = select p.id as id,p.file as file from product-imports as p join chain-terminals as t on p.package=t.package and p.target=t.target and p.method=t.method;
+let projection-proof = union(left=chain-proof,right=product-proof);
+let linked-proof = union(left=linked-pairs,right=projection-proof);
 let single-proof = union(left=previous-single-proof,right=linked-proof);
 let proven = union(left=single-proof,right=paired-proof);
 let coverage = select o.path as path,o.port as port,o.id as id,p.file as file from operations as o join proven as p on o.id=p.id;
@@ -9031,6 +9056,240 @@ use domain::lens::interface::LensServicePort as _;
 fn check(service: &impl super::interface::ReadServicePort) {
     assert_eq!(other.view().get().at(), 5);
     assert_eq!(service.open().get().at(), 5);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "generic-product-checked"
+scenario = "Compare the data field returned by an exact product contract."
+given.files.'src/item/service.rs' = '''
+impl domain::items::interface::ItemServicePort for Item { fn describe(&self) -> Description { self.description } }
+'''
+given.files.'src/item/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::items::interface::ItemServicePort) { assert_eq!(service.describe().weight, 5); }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::items::interface::ItemServicePort;
+impl<S: ItemServicePort> domain::read::interface::ReadServicePort for Reader<S> {
+    type Item = S;
+    fn item(&self) -> S { (self.open)() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::items::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::read::interface::ReadServicePort) {
+    assert_eq!(service.item().describe().weight, 5);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "generic-product-wrong-binding"
+scenario = "An unrelated generic parameter cannot declare the returned service."
+given.files.'src/item/service.rs' = '''
+impl domain::items::interface::ItemServicePort for Item { fn describe(&self) -> Description { self.description } }
+'''
+given.files.'src/item/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::items::interface::ItemServicePort) { assert_eq!(service.describe().weight, 5); }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::items::interface::ItemServicePort;
+impl<T: ItemServicePort, S> domain::read::interface::ReadServicePort for Reader<S> {
+    type Item = S;
+    fn item(&self) -> S { (self.open)() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::items::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::read::interface::ReadServicePort) {
+    assert_eq!(service.item().describe().weight, 5);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "generic-product-wrong-port"
+scenario = "A same-named trait in another dependency cannot provide the product."
+given.files.'src/item/service.rs' = '''
+impl domain::items::interface::ItemServicePort for Item { fn describe(&self) -> Description { self.description } }
+'''
+given.files.'src/item/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::items::interface::ItemServicePort) { assert_eq!(service.describe().weight, 5); }
+'''
+given.files.'src/read/service.rs' = '''
+use foreign::items::interface::ItemServicePort;
+impl<S: ItemServicePort> domain::read::interface::ReadServicePort for Reader<S> {
+    type Item = S;
+    fn item(&self) -> S { (self.open)() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::items::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::read::interface::ReadServicePort) {
+    assert_eq!(service.item().describe().weight, 5);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "generic-product-multiple"
+scenario = "Two service bounds make an unqualified operation ambiguous."
+given.files.'src/item/service.rs' = '''
+impl domain::items::interface::ItemServicePort for Item { fn describe(&self) -> Description { self.description } }
+'''
+given.files.'src/item/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::items::interface::ItemServicePort) { assert_eq!(service.describe().weight, 5); }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::items::interface::ItemServicePort;
+impl<S: ItemServicePort + OtherServicePort> domain::read::interface::ReadServicePort for Reader<S> {
+    type Item = S;
+    fn item(&self) -> S { (self.open)() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::items::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::read::interface::ReadServicePort) {
+    assert_eq!(service.item().describe().weight, 5);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "generic-product-unchecked"
+scenario = "A read evaluated outside the comparison is insufficient."
+given.files.'src/item/service.rs' = '''
+impl domain::items::interface::ItemServicePort for Item { fn describe(&self) -> Description { self.description } }
+'''
+given.files.'src/item/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::items::interface::ItemServicePort) { assert_eq!(service.describe().weight, 5); }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::items::interface::ItemServicePort;
+impl<S: ItemServicePort> domain::read::interface::ReadServicePort for Reader<S> {
+    type Item = S;
+    fn item(&self) -> S { (self.open)() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::items::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::read::interface::ReadServicePort) {
+    let _ = service.item().describe().weight; assert_eq!(5, 5);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "generic-product-stub"
+scenario = "A stubbed generic producer cannot establish a field comparison."
+given.files.'src/item/service.rs' = '''
+impl domain::items::interface::ItemServicePort for Item { fn describe(&self) -> Description { self.description } }
+'''
+given.files.'src/item/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::items::interface::ItemServicePort) { assert_eq!(service.describe().weight, 5); }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::items::interface::ItemServicePort;
+impl<S: ItemServicePort> domain::read::interface::ReadServicePort for Reader<S> {
+    type Item = S;
+    fn item(&self) -> S { unimplemented!() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::items::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::read::interface::ReadServicePort) {
+    assert_eq!(service.item().describe().weight, 5);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "generic-product-unrelated"
+scenario = "A different method on the returned value supplies no proof."
+given.files.'src/item/service.rs' = '''
+impl domain::items::interface::ItemServicePort for Item { fn describe(&self) -> Description { self.description } }
+'''
+given.files.'src/item/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::items::interface::ItemServicePort) { assert_eq!(service.describe().weight, 5); }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::items::interface::ItemServicePort;
+impl<S: ItemServicePort> domain::read::interface::ReadServicePort for Reader<S> {
+    type Item = S;
+    fn item(&self) -> S { (self.open)() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::items::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::read::interface::ReadServicePort) {
+    assert_eq!(service.item().other().weight, 5);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "generic-product-wrong-root"
+scenario = "Only the supplied service can issue the product."
+given.files.'src/item/service.rs' = '''
+impl domain::items::interface::ItemServicePort for Item { fn describe(&self) -> Description { self.description } }
+'''
+given.files.'src/item/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::items::interface::ItemServicePort) { assert_eq!(service.describe().weight, 5); }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::items::interface::ItemServicePort;
+impl<S: ItemServicePort> domain::read::interface::ReadServicePort for Reader<S> {
+    type Item = S;
+    fn item(&self) -> S { (self.open)() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::items::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::read::interface::ReadServicePort) {
+    assert_eq!(other.item().describe().weight, 5);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "generic-product-circular"
+scenario = "The expected field must be independent of the issued service."
+given.files.'src/item/service.rs' = '''
+impl domain::items::interface::ItemServicePort for Item { fn describe(&self) -> Description { self.description } }
+'''
+given.files.'src/item/service_test.rs' = '''
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::items::interface::ItemServicePort) { assert_eq!(service.describe().weight, 5); }
+'''
+given.files.'src/read/service.rs' = '''
+use domain::items::interface::ItemServicePort;
+impl<S: ItemServicePort> domain::read::interface::ReadServicePort for Reader<S> {
+    type Item = S;
+    fn item(&self) -> S { (self.open)() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use domain::items::interface::ItemServicePort as _;
+#[test] fn run() { check(&super::factory::new(kit)); }
+fn check(service: &impl domain::read::interface::ReadServicePort) {
+    assert_eq!(service.item().describe().weight, service.item().describe().weight);
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }]
