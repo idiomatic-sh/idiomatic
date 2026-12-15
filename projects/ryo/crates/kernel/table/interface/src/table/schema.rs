@@ -24,7 +24,7 @@ pub(super) enum ShapeStorage {
 
 /// A shared schema, whose clones all use the same immutable column array.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Shape(Arc<ShapeStorage>);
+pub struct Shape(pub(super) Arc<ShapeStorage>);
 
 impl std::fmt::Debug for ShapeStorage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -88,12 +88,6 @@ impl AsRef<[ShapeColumn]> for Shape {
     }
 }
 
-impl std::borrow::Borrow<ShapeStorage> for Shape {
-    fn borrow(&self) -> &ShapeStorage {
-        &self.0
-    }
-}
-
 /// Work of a single indexed lookup and the initial scan budget for a shared index.
 pub(super) struct IndexBudget {
     /// Number of comparisons for an indexed lookup.
@@ -124,7 +118,7 @@ impl From<Count> for IndexBudget {
         }
     }
 }
-use std::borrow::Borrow as _;
+
 /// The ordinal of a table column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ColumnNumber(u32);
@@ -152,7 +146,7 @@ impl<'a> TryFrom<(&Shape, NameText<'a>)> for ColumnNumber {
                 .find(|(_, column)| column.name.as_ref() == <&str>::from(name))
                 .map(|(ordinal, _)| Self::from(ordinal))
         };
-        let ShapeStorage::Indexed(backing) = shape.borrow() else {
+        let ShapeStorage::Indexed(backing) = shape.0.as_ref() else {
             return scan().ok_or(name);
         };
         // The shared index stores only ordinals. Ties retain first-declaration semantics.

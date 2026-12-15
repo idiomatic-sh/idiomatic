@@ -270,64 +270,20 @@ pub enum PopulationEquality {
 
 /// The dictionary captured for one bound relation.
 #[derive(Clone, PartialEq, Eq)]
-pub struct WordMap(FileDictionary);
-
-/// Internal representation for file-local word translation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct FileDictionary {
+pub struct WordMap {
     /// File dictionary identifiers index contiguous run identifiers.
-    pub prefix: Vec<Half>,
+    pub(super) prefix: Vec<Half>,
     /// Shared reserved entries and the fallback identifier.
-    pub reserved: ReservedWords,
-}
-
-impl From<FileDictionary> for WordMap {
-    fn from(storage: FileDictionary) -> Self {
-        Self(storage)
-    }
-}
-
-impl AsRef<FileDictionary> for WordMap {
-    fn as_ref(&self) -> &FileDictionary {
-        &self.0
-    }
-}
-
-impl AsMut<FileDictionary> for WordMap {
-    fn as_mut(&mut self) -> &mut FileDictionary {
-        &mut self.0
-    }
+    pub(super) reserved: ReservedWords,
 }
 
 /// The reserved translations and fallback word for a run.
 #[derive(Clone, PartialEq, Eq)]
-pub struct ReservedWords(ReservedDictionary);
-
-/// Internal representation for reserved word translation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ReservedDictionary {
+pub struct ReservedWords {
     /// Run identifiers keyed by their representable reserved input.
-    pub words: Arc<FxHashMap<Half, Half>>,
+    pub(super) words: Arc<FxHashMap<Half, Half>>,
     /// The run's missing-word identifier.
-    pub absent: Half,
-}
-
-impl From<ReservedDictionary> for ReservedWords {
-    fn from(storage: ReservedDictionary) -> Self {
-        Self(storage)
-    }
-}
-
-impl AsRef<ReservedDictionary> for ReservedWords {
-    fn as_ref(&self) -> &ReservedDictionary {
-        &self.0
-    }
-}
-
-impl AsMut<ReservedDictionary> for ReservedWords {
-    fn as_mut(&mut self) -> &mut ReservedDictionary {
-        &mut self.0
-    }
+    pub(super) absent: Half,
 }
 
 /// Contents of one packed column in its original position.
