@@ -127,6 +127,7 @@ fn bind_sibling_requires_a_single_strict_ordinal_comparison_on_one_parent() {
     let planner = PrepareService::new(
         crate::test_worker::kernels(words.clone(), kit.clone()),
         words,
+        ryo_relations::factory::new(kit.clone()),
         kit.clone(),
     );
     check_sibling(&super::factory::new(planner.operation_observer()));

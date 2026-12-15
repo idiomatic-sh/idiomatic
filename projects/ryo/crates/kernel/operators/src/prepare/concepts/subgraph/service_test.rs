@@ -31,6 +31,7 @@ fn empty_program_has_no_precomputed_partition_subgraphs() {
     let planner = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
+        ryo_relations::factory::new(kit.clone()),
         kit.clone(),
     );
     planner.precompute_partition_subgraphs(&mut program);
@@ -112,6 +113,7 @@ fn order_partition_entry_allows_key_column_and_rejects_passthrough_column() {
     let plan = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
         Off,
     )
     .prepare(&logical, &[], &mut dictionary)
@@ -183,6 +185,7 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
     let plan = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
         Off,
     )
     .prepare(&logical, &[], &mut dictionary)
@@ -202,7 +205,12 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
 fn antijoin_publishes_its_right_partition_and_reaches_only_heavy_probes() {
     let words = ryo_symbols::factory::new(Off);
     let mut dictionary = words.layer(&FrozenDictionary::default());
-    let service = PrepareService::new(test_worker::kernels(words.clone(), Off), words, Off);
+    let service = PrepareService::new(
+        test_worker::kernels(words.clone(), Off),
+        words,
+        ryo_relations::factory::new(Off),
+        Off,
+    );
     let select = pass_through_select();
     let anti = OperatorCall::Antijoin(AntijoinArguments {
         left: 0.into(),

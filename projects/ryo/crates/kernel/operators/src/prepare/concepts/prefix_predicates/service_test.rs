@@ -93,6 +93,7 @@ fn bind_kinds_refuses_empty_dispatch_and_false_residuals() {
     let owner = PrepareService::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
+        ryo_relations::factory::new(kit.clone()),
         kit.clone(),
     );
     let kind = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(7)));

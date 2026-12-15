@@ -82,11 +82,13 @@ where
         .ok_or(OperatorFault::MissingInput)?;
     plan::emit(&mut logical, 0.into(), node, 0.into());
     let kernels = builder::kernels(dictionaries.clone(), kit.clone());
-    let plan = PrepareService::new(kernels.clone(), dictionaries.clone(), kit.clone()).prepare(
-        &logical,
-        grammar_kinds.vocabulary_words(),
-        &mut dictionary,
-    )?;
+    let plan = PrepareService::new(
+        kernels.clone(),
+        dictionaries.clone(),
+        ryo_relations::factory::new(kit.clone()),
+        kit.clone(),
+    )
+    .prepare(&logical, grammar_kinds.vocabulary_words(), &mut dictionary)?;
     let (tree, prefix) = file_tree;
     let worker = FileBuffers::from(Store::<false>::default());
     let text_policy = input.text_policy();

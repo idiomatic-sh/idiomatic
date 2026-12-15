@@ -161,6 +161,7 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
     let plan = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
         Off,
     )
     .prepare(&logical, &[], &mut dictionary)

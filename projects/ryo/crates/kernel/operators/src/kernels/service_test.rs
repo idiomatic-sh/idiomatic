@@ -186,9 +186,14 @@ fn swapped_kernel_answers_its_operator() {
         OperatorName::Rows,
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
     );
-    let plan = PrepareService::new(swapped.clone(), ryo_symbols::factory::new(Off), Off)
-        .prepare(&logical, &[], work.context.symbols())
-        .unwrap();
+    let plan = PrepareService::new(
+        swapped.clone(),
+        ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
+        Off,
+    )
+    .prepare(&logical, &[], work.context.symbols())
+    .unwrap();
     let driver = RunService::new(
         swapped,
         StopsService::new(

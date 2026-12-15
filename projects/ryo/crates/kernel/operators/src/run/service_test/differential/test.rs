@@ -1251,6 +1251,7 @@ fn prepare_real_plan(
     let plan = PrepareService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
         Off,
     )
     .prepare(&logical, &[], dict)

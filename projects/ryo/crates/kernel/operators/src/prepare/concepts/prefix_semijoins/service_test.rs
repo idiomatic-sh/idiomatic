@@ -18,7 +18,12 @@ use ryo_tree::tree_read::types::Presence;
 #[test]
 fn refresh_unfiltered_text_tracks_finite_kind_constraint() {
     let words = ryo_symbols::factory::new(Off);
-    let planner = PrepareService::new(crate::test_worker::kernels(words.clone(), Off), words, Off);
+    let planner = PrepareService::new(
+        crate::test_worker::kernels(words.clone(), Off),
+        words,
+        ryo_relations::factory::new(Off),
+        Off,
+    );
     check(&super::factory::new(
         &Off,
         &planner,
@@ -49,6 +54,7 @@ fn unify_single_reg_probed_declines_missing_registers_or_unsatisfiable_fields() 
     let owner = PrepareService::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
+        ryo_relations::factory::new(kit.clone()),
         kit.clone(),
     );
     check_unification(&super::factory::new(
@@ -109,7 +115,12 @@ fn check_unification(owner: &impl PrefixSemijoinsServicePort) {
 #[test]
 fn antijoin_with_a_union_excludes_each_right_branch() {
     let words = ryo_symbols::factory::new(Off);
-    let planner = PrepareService::new(crate::test_worker::kernels(words.clone(), Off), words, Off);
+    let planner = PrepareService::new(
+        crate::test_worker::kernels(words.clone(), Off),
+        words,
+        ryo_relations::factory::new(Off),
+        Off,
+    );
     check_antijoin(&super::factory::new(
         &Off,
         &planner,

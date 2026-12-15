@@ -33,7 +33,12 @@ pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = crate::builder::kernels(dictionaries.clone(), Off);
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
-            PrepareService::new(hint::black_box(kernels.clone()), dictionaries.clone(), Off)
+            PrepareService::new(
+                hint::black_box(kernels.clone()),
+                dictionaries.clone(),
+                ryo_relations::factory::new(Off),
+                Off,
+            )
         });
     });
 }
@@ -79,7 +84,12 @@ pub(crate) fn swapped_with(bencher: Bencher<'_, '_>, size: u32) {
 pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = ryo_symbols::factory::new(Off);
     let kernels = crate::builder::kernels(dictionaries.clone(), Off);
-    let service = PrepareService::new(kernels, dictionaries.clone(), Off);
+    let service = PrepareService::new(
+        kernels,
+        dictionaries.clone(),
+        ryo_relations::factory::new(Off),
+        Off,
+    );
     let call = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec!["node".to_owned().into()],
@@ -109,7 +119,12 @@ pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
 pub(crate) fn kernel_prepare(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = ryo_symbols::factory::new(Off);
     let kernels = crate::builder::kernels(dictionaries.clone(), Off);
-    let service = PrepareService::new(kernels.clone(), dictionaries.clone(), Off);
+    let service = PrepareService::new(
+        kernels.clone(),
+        dictionaries.clone(),
+        ryo_relations::factory::new(Off),
+        Off,
+    );
     let schema = crate::test_operations::schema();
     let call = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
@@ -224,6 +239,7 @@ where
     let service = PrepareService::new(
         crate::builder::kernels(dictionaries.clone(), kit.clone()),
         dictionaries,
+        ryo_relations::factory::new(kit.clone()),
         kit,
     );
     Ok(Preparation {

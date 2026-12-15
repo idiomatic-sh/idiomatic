@@ -449,7 +449,12 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     let kernels = KernelsService::new(&catalog, compare, ryo_symbols::factory::new(Off), Off);
     let swapped = builder::kernels(ryo_symbols::factory::new(Off), Off)
         .with(OperatorName::Rows, kernels.clone());
-    let prepare = PrepareService::new(swapped, ryo_symbols::factory::new(Off), Off);
+    let prepare = PrepareService::new(
+        swapped,
+        ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
+        Off,
+    );
     let mut logical = ops::logical_program();
     let node = ops::node(
         &mut logical,

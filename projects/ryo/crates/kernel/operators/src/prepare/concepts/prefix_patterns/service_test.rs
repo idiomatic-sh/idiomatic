@@ -70,6 +70,7 @@ fn resolve_pair_inputs_declines_either_non_tree_source_and_preserves_order() {
     let owner = PrepareService::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
+        ryo_relations::factory::new(kit.clone()),
         kit.clone(),
     );
     let tree = |slot: u32| {

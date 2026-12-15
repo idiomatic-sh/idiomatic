@@ -95,9 +95,14 @@ where
     );
     plan::emit(&mut logical, 0.into(), node, 0.into());
     let words = context.dictionaries.clone();
-    let plan = PrepareService::new(builder::kernels(words.clone(), Off), words, Off)
-        .prepare(&logical, kinds.vocabulary_words(), &mut context.dictionary)
-        .expect("valid element query");
+    let plan = PrepareService::new(
+        builder::kernels(words.clone(), Off),
+        words,
+        ryo_relations::factory::new(Off),
+        Off,
+    )
+    .prepare(&logical, kinds.vocabulary_words(), &mut context.dictionary)
+    .expect("valid element query");
     (plan, node)
 }
 /// Prepare the two-node kind selection and its matching vocabulary.

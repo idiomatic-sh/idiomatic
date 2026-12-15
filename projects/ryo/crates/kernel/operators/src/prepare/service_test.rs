@@ -27,6 +27,7 @@ fn prepared_program_is_send_sync() {
     let plan = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
         Off,
     )
     .prepare(&service::logical_program(), &[], &mut dictionary)
@@ -61,6 +62,7 @@ fn empty_prepared_program_reads_empty() {
     let plan = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
         Off,
     )
     .prepare(&borrowed, &[], &mut dictionary)
@@ -159,6 +161,7 @@ fn planned(read: u32, emit: u32) -> Result<PreparedProgram, OperatorFault> {
     PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
         Off,
     )
     .prepare(&logical, &[], &mut words)
@@ -279,6 +282,7 @@ fn succeeds() {
     let observer = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
         Off,
     );
     let first = observer.prepare(&empty, &[], &mut words).unwrap();

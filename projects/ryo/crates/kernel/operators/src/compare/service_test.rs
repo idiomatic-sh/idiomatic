@@ -224,6 +224,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
             Off,
         ),
         ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
         Off,
     );
     let shape = Shape::from(vec![ShapeColumn {

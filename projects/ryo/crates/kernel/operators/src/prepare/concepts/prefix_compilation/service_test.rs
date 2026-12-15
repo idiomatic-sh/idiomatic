@@ -28,7 +28,12 @@ fn csr_dispatch_indexes_each_matching_kind() {
     let kit = Off;
     let words = ryo_symbols::factory::new(kit);
     let dictionary = words.layer(&FrozenDictionary::default());
-    let service = PrepareService::new(crate::test_worker::kernels(words.clone(), kit), words, kit);
+    let service = PrepareService::new(
+        crate::test_worker::kernels(words.clone(), kit),
+        words,
+        ryo_relations::factory::new(kit.clone()),
+        kit,
+    );
     let empty = service
         .prefix_compiler()
         .compile_program(&BoundGraph::default(), &[], &dictionary);
@@ -84,6 +89,7 @@ fn distinct_projection_can_cross_a_fused_union_but_all_cannot() {
     let owner = PrepareService::new(
         crate::test_worker::kernels(words.clone(), kit),
         words.clone(),
+        ryo_relations::factory::new(kit.clone()),
         kit,
     );
     let shape = Shape::from(vec![ShapeColumn {

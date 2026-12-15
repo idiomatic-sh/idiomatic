@@ -19,7 +19,12 @@ fn forward_reference_fails_before_graph_allocation() {
     }
     let words = ryo_symbols::factory::new(Off);
     let mut dictionary = words.layer(&FrozenDictionary::default());
-    let prepare = PrepareService::new(crate::builder::kernels(words.clone(), Off), words, Off);
+    let prepare = PrepareService::new(
+        crate::builder::kernels(words.clone(), Off),
+        words,
+        ryo_relations::factory::new(Off),
+        Off,
+    );
     let mut logical = plan::logical_program();
     let call = OperatorCall::Base(0.into());
     let forward = [PlanInput::Node(1.into())];

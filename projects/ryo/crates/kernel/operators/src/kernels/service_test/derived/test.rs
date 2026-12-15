@@ -50,6 +50,7 @@ fn prepared_and_refused_metadata() {
     let plan = PrepareService::new(
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
         Off,
     )
     .prepare(&program, &[], &mut dictionary)

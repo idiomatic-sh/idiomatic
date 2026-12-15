@@ -414,11 +414,13 @@ where
         dictionaries.clone(),
         kit.clone(),
     );
-    let plan = PrepareService::new(kernels.clone(), dictionaries, kit.clone()).prepare(
-        &logical,
-        &[],
-        context.symbols(),
-    )?;
+    let plan = PrepareService::new(
+        kernels.clone(),
+        dictionaries,
+        ryo_relations::factory::new(kit.clone()),
+        kit.clone(),
+    )
+    .prepare(&logical, &[], context.symbols())?;
     Ok(Work {
         driver: RunService::new(kernels, StopsService::new(items, prefix, kit.clone()), kit),
         plan,

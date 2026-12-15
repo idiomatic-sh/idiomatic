@@ -694,9 +694,14 @@ where
     let (file_tree, prefix) = file_tree;
     let stop_policy = StopsService::new(compare.selected_functions().clone(), prefix, kit.clone());
     let kernels = KernelsService::new(&operators, compare, dictionaries.clone(), kit.clone());
-    let plan = PrepareService::new(kernels.clone(), dictionaries.clone(), kit.clone())
-        .prepare(&graph, &[], &mut dictionary)
-        .map_err(err)?;
+    let plan = PrepareService::new(
+        kernels.clone(),
+        dictionaries.clone(),
+        ryo_relations::factory::new(kit.clone()),
+        kit.clone(),
+    )
+    .prepare(&graph, &[], &mut dictionary)
+    .map_err(err)?;
     Ok(Work {
         driver: RunService::new(kernels, stop_policy, kit),
         plan,

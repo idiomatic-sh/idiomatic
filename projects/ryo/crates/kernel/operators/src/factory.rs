@@ -274,7 +274,7 @@ where
     }
 }
 
-impl<K, I: Instruments, Words: InternServicePort> PrepareService<K, I, Words> {
+impl<K, I: Instruments, Words: InternServicePort, C> PrepareService<K, I, Words, C> {
     /// Share the planner's dictionaries and recorder across all prefix compilation stages.
     pub(crate) fn prefix_compiler(&self) -> impl PrefixCompilationServicePort {
         let kit = self.operation_observer();

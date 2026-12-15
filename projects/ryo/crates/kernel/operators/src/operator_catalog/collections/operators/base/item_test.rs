@@ -6,8 +6,7 @@ use crate::{
     TextCarriage, TreeForm, TreeInput, test_worker,
 };
 use instrumentation::Off;
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::{FactForm, Relation};
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
@@ -123,12 +122,13 @@ fn domain_tree_cells_service_test_succeeds() {
         &Err(OperatorFault::ShapeMismatch),
         &read_ab(TreeForm::Elements, &[5.into()]),
     );
+    let catalog_reader = ryo_relations::factory::new(Off);
     let node_tables = [
         Relation::SyntaxTree,
         Relation::SyntaxChild,
         Relation::Function,
     ]
-    .map(|relation| matches!(CatalogService.fact_form(relation), FactForm::NodeTable(_)));
+    .map(|relation| matches!(catalog_reader.fact_form(relation), FactForm::NodeTable(_)));
     crate::cases::check(
         SOURCE,
         "only_the_tree_relations_have_a_form",

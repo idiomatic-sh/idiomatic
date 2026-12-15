@@ -65,7 +65,12 @@ fn test_select_fixture() -> (Shape, SelectArguments) {
 #[test]
 fn extracts_wildcard_free_equal_and_in_tests() {
     let words = ryo_symbols::factory::new(Off);
-    let binder = PrepareService::new(crate::test_worker::kernels(words.clone(), Off), words, Off);
+    let binder = PrepareService::new(
+        crate::test_worker::kernels(words.clone(), Off),
+        words,
+        ryo_relations::factory::new(Off),
+        Off,
+    );
 
     let (shape, select) = test_select_fixture();
     let col = |name: &str| {
@@ -139,7 +144,12 @@ fn extracts_wildcard_free_equal_and_in_tests() {
 #[test]
 fn skips_wildcard_literals_in_equal_and_in() {
     let words = ryo_symbols::factory::new(Off);
-    let binder = PrepareService::new(crate::test_worker::kernels(words.clone(), Off), words, Off);
+    let binder = PrepareService::new(
+        crate::test_worker::kernels(words.clone(), Off),
+        words,
+        ryo_relations::factory::new(Off),
+        Off,
+    );
 
     let (shape, select) = test_select_fixture();
     let col = |name: &str| {
@@ -195,6 +205,7 @@ fn collect_demands_rejects_missing_graph_inputs_and_retains_admission_faults() {
     let planner = PrepareService::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
+        ryo_relations::factory::new(kit.clone()),
         kit.clone(),
     );
     let mut work = crate::test_operations::workload(OperatorName::Words, 2, Off).unwrap();

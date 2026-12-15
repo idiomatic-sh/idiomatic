@@ -39,6 +39,7 @@ use crate::{
     RenderRequest, WithheldInput, test_worker as builder,
 };
 use instrumentation::Off;
+use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -859,6 +860,7 @@ fn prepare_differential_case(
         KernelsService<CompareService<Off>, Off, impl InternServicePort>,
         Off,
         impl InternServicePort,
+        impl CatalogServicePort + Sync,
     >,
     coverage: &mut OracleCoverage,
 ) -> (
@@ -971,6 +973,7 @@ fn run_differential_case(
         KernelsService<CompareService<Off>, Off, impl InternServicePort>,
         Off,
         impl InternServicePort,
+        impl CatalogServicePort + Sync,
     >,
     coverage: &mut OracleCoverage,
 ) {
@@ -1048,6 +1051,7 @@ fn shield_a_prefix_differential_oracle_300_plans() {
     let prep = PrepareService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
         Off,
     );
     let mut coverage = OracleCoverage::default();
@@ -1195,6 +1199,7 @@ fn prepare_direct_reference_program(dict: &mut Dictionary) -> (PreparedProgram, 
     let program = PrepareService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
         Off,
     )
     .prepare(&logical, &[], dict)
@@ -1327,6 +1332,7 @@ fn prepare_coloring_test_program(
     let program = PrepareService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
         Off,
     )
     .prepare(&logical, kind_words, dict)
@@ -1512,6 +1518,7 @@ fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
     let program = PrepareService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
         Off,
     )
     .prepare(&logical, kind_words, &mut dict)
@@ -1624,6 +1631,7 @@ fn prefix_chained_select_narrowing_preserves_invalid_span_fault() {
     let program = PrepareService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
         Off,
     )
     .prepare(&logical, kind_words, &mut dict)
@@ -1724,6 +1732,7 @@ fn prefix_negated_kind_and_false_or_preserve_invalid_span_fault() {
     let program = PrepareService::new(
         builder::kernels(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
         Off,
     )
     .prepare(&logical, kind_words, &mut dict)

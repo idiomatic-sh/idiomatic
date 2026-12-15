@@ -111,6 +111,7 @@ fn bind_nodes_declines_an_impossible_field_kind_or_residual_without_partial_chec
     let owner = PrepareService::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
         ryo_symbols::factory::new(kit.clone()),
+        ryo_relations::factory::new(kit.clone()),
         kit.clone(),
     );
     let kind = |word| CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(word)));

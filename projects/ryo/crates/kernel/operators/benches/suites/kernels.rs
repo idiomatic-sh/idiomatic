@@ -228,7 +228,12 @@ impl SelectGraph {
             bytes: b"fixture text".to_vec(),
         };
         let kernels = builder::kernels(dictionaries.clone(), kit.clone());
-        let prepare = PrepareService::new(kernels.clone(), dictionaries, kit.clone());
+        let prepare = PrepareService::new(
+            kernels.clone(),
+            dictionaries,
+            ryo_relations::factory::new(kit.clone()),
+            kit.clone(),
+        );
         let plan = Prepare::prepare(&prepare, &logical, &[], Resources::symbols(&mut context))?;
         let (file_tree, prefix) = file_tree;
         let stops = StopsService::new(FunctionItems::all(), prefix, kit.clone());

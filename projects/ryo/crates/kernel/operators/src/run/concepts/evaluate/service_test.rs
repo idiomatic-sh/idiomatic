@@ -107,9 +107,14 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
         bytes: Vec::new(),
     };
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
-    let plan = PrepareService::new(kernels.clone(), ryo_symbols::factory::new(Off), Off)
-        .prepare(&logical, &[], context.symbols())
-        .expect("chain prepares");
+    let plan = PrepareService::new(
+        kernels.clone(),
+        ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
+        Off,
+    )
+    .prepare(&logical, &[], context.symbols())
+    .expect("chain prepares");
     let tree = crate::builder::empty_tree();
     let driver = RunService::new(
         kernels,
@@ -195,9 +200,14 @@ where
         },
     );
     preparing::emit(&mut logical, 0.into(), n2, 0.into());
-    let plan = PrepareService::new(kernels, ryo_symbols::factory::new(Off), Off)
-        .prepare(&logical, &[], context.symbols())
-        .expect("cross-file chain prepares");
+    let plan = PrepareService::new(
+        kernels,
+        ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
+        Off,
+    )
+    .prepare(&logical, &[], context.symbols())
+    .expect("cross-file chain prepares");
     (plan, [n0, n1, n2])
 }
 

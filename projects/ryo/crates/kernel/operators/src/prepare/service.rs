@@ -23,6 +23,7 @@ use crate::prepare::types::{
 use crate::steps::types::PlanNodeId;
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
+use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -367,21 +368,23 @@ pub fn subject_scope(program: &PreparedProgram, node: PlanNodeId) -> SubjectScop
 
 /// Bind an entire logical graph before asking the selected kernels for reusable records.
 #[derive(Clone, Debug)]
-pub struct PrepareService<K, I, Words> {
+pub struct PrepareService<K, I, Words, C> {
     /// Kernels used to bind or execute the prepared call.
     kernels: K,
+    /// Resolve catalog scope before planning per-file execution.
+    pub(super) catalog: C,
     /// Resolve literals during planning.
     dictionaries: Words,
     /// Observer supplied by the composition root.
     instruments: I,
 }
-impl<K: KernelPrepare, I, Words> OperatorShape<OperatorCall> for PrepareService<K, I, Words> {
+impl<K: KernelPrepare, I, Words, C> OperatorShape<OperatorCall> for PrepareService<K, I, Words, C> {
     fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         self.kernels.shape_of(call, inputs)
     }
 }
 
-impl<K, I: Instruments, Words> ObservationServicePort for PrepareService<K, I, Words> {
+impl<K, I: Instruments, Words, C> ObservationServicePort for PrepareService<K, I, Words, C> {
     type Kit = I;
 
     fn operation_observer(&self) -> &I {
@@ -389,12 +392,15 @@ impl<K, I: Instruments, Words> ObservationServicePort for PrepareService<K, I, W
     }
 }
 
-impl<K: KernelPrepare, I: Instruments, Words: InternServicePort> PrepareService<K, I, Words> {
+impl<K: KernelPrepare, I: Instruments, Words: InternServicePort, C: CatalogServicePort + Sync>
+    PrepareService<K, I, Words, C>
+{
     /// Install one kernel owner for both schema derivation and recipe binding.
-    pub fn new(kernels: K, dictionaries: Words, instruments: I) -> Self {
+    pub fn new(kernels: K, dictionaries: Words, catalog: C, instruments: I) -> Self {
         Self {
             kernels,
             dictionaries,
+            catalog,
             instruments,
         }
     }
@@ -474,8 +480,8 @@ impl<K: KernelPrepare, I: Instruments, Words: InternServicePort> PrepareService<
         Ok(faults)
     }
 }
-impl<K: KernelPrepare, I: Instruments, Words: InternServicePort> Prepare
-    for PrepareService<K, I, Words>
+impl<K: KernelPrepare, I: Instruments, Words: InternServicePort, C: CatalogServicePort + Sync>
+    Prepare for PrepareService<K, I, Words, C>
 {
     fn prepare(
         &self,
@@ -509,7 +515,7 @@ impl<K: KernelPrepare, I: Instruments, Words: InternServicePort> Prepare
     }
 }
 
-impl<K, I, Words: InternServicePort> BindingWordsServicePort for PrepareService<K, I, Words> {
+impl<K, I, Words: InternServicePort, C> BindingWordsServicePort for PrepareService<K, I, Words, C> {
     type Words = Words;
     fn literals(&self) -> &Words {
         &self.dictionaries

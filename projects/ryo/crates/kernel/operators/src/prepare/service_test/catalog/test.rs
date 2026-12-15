@@ -12,8 +12,7 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ops::prepare::service;
 use ops::prepare::service::PrepareService;
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -23,13 +22,14 @@ use std::collections::BTreeSet;
 
 /// The actual Function and Resolves schema from the same catalog used by the compiler.
 fn shape(relation: Relation) -> Shape {
+    let catalog_reader = ryo_relations::factory::new(Off);
     Shape::from(
-        CatalogService
+        catalog_reader
             .columns(relation)
             .iter()
-            .zip(CatalogService.kinds(relation))
+            .zip(catalog_reader.kinds(relation))
             .map(|(&column, &kind)| ShapeColumn {
-                name: <&str>::from(CatalogService.column_name(column))
+                name: <&str>::from(catalog_reader.column_name(column))
                     .to_owned()
                     .into(),
                 kind,
@@ -213,7 +213,7 @@ fn a_bad_admitted_select_preserves_its_own_step_and_authored_sources_without_any
     let symbols = ryo_symbols::factory::new(Off);
     let mut words = symbols.layer(&FrozenDictionary::default());
     let kernels = test_worker::kernels(symbols.clone(), Off);
-    let plan = PrepareService::new(kernels, symbols, Off)
+    let plan = PrepareService::new(kernels, symbols, ryo_relations::factory::new(Off), Off)
         .prepare(&logical, &[], &mut words)
         .unwrap();
     original_rule_faults(&plan);

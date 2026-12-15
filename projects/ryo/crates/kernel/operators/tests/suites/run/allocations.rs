@@ -327,9 +327,14 @@ fn build_declared_work<'plan>(
         bytes: b"fixture text".to_vec(),
     };
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let plan = PrepareService::new(kernels.clone(), ryo_symbols::factory::new(Off), Off)
-        .prepare(&logical, &[], Resources::symbols(&mut context))
-        .expect("declared allocation graph prepares cleanly");
+    let plan = PrepareService::new(
+        kernels.clone(),
+        ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
+        Off,
+    )
+    .prepare(&logical, &[], Resources::symbols(&mut context))
+    .expect("declared allocation graph prepares cleanly");
     let tree = builder::empty_tree();
     Work {
         driver: RunService::new(

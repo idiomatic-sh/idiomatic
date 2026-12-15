@@ -17,7 +17,12 @@ use ryo_table::table::types::{CellKind, ShapeColumn};
 #[test]
 fn extracts_literal_glob_and_prefix_tests_from_select() {
     let words = ryo_symbols::factory::new(Off);
-    let binder = PrepareService::new(crate::test_worker::kernels(words.clone(), Off), words, Off);
+    let binder = PrepareService::new(
+        crate::test_worker::kernels(words.clone(), Off),
+        words,
+        ryo_relations::factory::new(Off),
+        Off,
+    );
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("path").into(),
         kind: CellKind::Symbol,

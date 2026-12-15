@@ -13,7 +13,12 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 fn missing_relation_refuses_its_consumers_without_losing_an_independent_rule() {
     let words = ryo_symbols::factory::new(Off);
     let mut dictionary = words.layer(&FrozenDictionary::default());
-    let prepare = PrepareService::new(crate::builder::kernels(words.clone(), Off), words, Off);
+    let prepare = PrepareService::new(
+        crate::builder::kernels(words.clone(), Off),
+        words,
+        ryo_relations::factory::new(Off),
+        Off,
+    );
     let mut logical = plan::logical_program();
     let source = PlanInput::Relation(3.into());
     let expected = crate::operations::schema();

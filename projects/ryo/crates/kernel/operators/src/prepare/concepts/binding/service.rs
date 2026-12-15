@@ -8,6 +8,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::interface::DemandsServicePort;
 use crate::prepare::concepts::demands::service as demands;
+use crate::prepare::service::PrepareService;
 use crate::prepare::types::{
     BoundNode, BoundSource, Consumers, EmissionMode, FaultRisk, InternedShapes, LogicalProgram,
     MultiplicityBlindness, NodeProfile, PlanInput, PreparedProgram, ProbeReachability, Producer,
@@ -17,8 +18,7 @@ use crate::prepare::types::{
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use instrumentation::Instruments as _;
 use rustc_hash::FxHashSet;
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::RowScope;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
@@ -296,7 +296,7 @@ fn compute_relation_deps(inputs: &[PlanInput<'_>], graph: &PreparedProgram) -> R
 fn compute_node_profile(
     call: &OperatorCall,
     inputs: &[PlanInput<'_>],
-    scope: StepScope,
+    is_clean: bool,
     fault: Option<&OperatorFault>,
     fails: &RowFailure,
     graph: &PreparedProgram,
@@ -306,24 +306,6 @@ fn compute_node_profile(
         subgraph_weight,
     } = compute_subgraph_cost(call, inputs, graph);
     let unfiltered_scan = is_unfiltered_scan(call, inputs, graph);
-    let is_clean = scope == StepScope::PerFile
-        && !inputs.is_empty()
-        && inputs.iter().all(|input| match input {
-            PlanInput::Tree(_) => true,
-            PlanInput::Catalog { relation, .. } => {
-                CatalogService.scope_of(*relation) == RowScope::File
-            }
-            PlanInput::Node(id) => graph
-                .as_ref()
-                .nodes
-                .get(demands::plan_index(*id).0)
-                .is_some_and(|up| up.profile.file_domain == FileDomain::SingleFileClean),
-            PlanInput::Relation(_)
-            | PlanInput::Frontier(_)
-            | PlanInput::Hosted(_)
-            | PlanInput::Supplied(_)
-            | PlanInput::Observation(_) => false,
-        });
     let subgraph_may_fault = fault.is_some()
         || !matches!(fails, RowFailure::Never)
         || inputs.iter().any(|input| match input {
@@ -361,12 +343,13 @@ fn compute_node_profile(
     }
 }
 
-impl<
-    Owner: ObservationServicePort
+impl<K, I, Words, C> BindingServicePort for PrepareService<K, I, Words, C>
+where
+    C: CatalogServicePort,
+    Self: ObservationServicePort
         + OperatorShape<OperatorCall>
         + DemandsServicePort
         + BindingWordsServicePort,
-> BindingServicePort for Owner
 {
     fn build_graph(
         &self,
@@ -418,10 +401,30 @@ impl<
                     };
                     let summary =
                         self.describe(node.call, &source_shapes, &output, node.scope, symbols);
+                    let is_clean = node.scope == StepScope::PerFile
+                        && !node.inputs.0.is_empty()
+                        && node.inputs.0.iter().all(|input| match input {
+                            PlanInput::Tree(_) => true,
+                            PlanInput::Catalog { relation, .. } => {
+                                self.catalog.scope_of(*relation) == RowScope::File
+                            }
+                            PlanInput::Node(id) => graph
+                                .as_ref()
+                                .nodes
+                                .get(demands::plan_index(*id).0)
+                                .is_some_and(|up| {
+                                    up.profile.file_domain == FileDomain::SingleFileClean
+                                }),
+                            PlanInput::Relation(_)
+                            | PlanInput::Frontier(_)
+                            | PlanInput::Hosted(_)
+                            | PlanInput::Supplied(_)
+                            | PlanInput::Observation(_) => false,
+                        });
                     let profile = compute_node_profile(
                         node.call,
                         node.inputs.0,
-                        node.scope,
+                        is_clean,
                         fault.as_ref(),
                         &summary.fails,
                         &graph,

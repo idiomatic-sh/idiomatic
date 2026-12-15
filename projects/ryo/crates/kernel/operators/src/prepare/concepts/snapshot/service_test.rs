@@ -149,6 +149,7 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
             Off,
         ),
         ryo_symbols::factory::new(Off),
+        ryo_relations::factory::new(Off),
         Off,
     );
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
