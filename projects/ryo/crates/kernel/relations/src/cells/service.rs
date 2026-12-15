@@ -3,7 +3,6 @@ use super::interface::CellsServicePort;
 use super::types::{EncodingPoint, PlaceNumber, WorkerNumber};
 use crate::catalog::interface::RelationsItem;
 use crate::catalog::types::CatalogMembership;
-use crate::cells::interface::Cells;
 use crate::cells::types::{FileId, Flag, Integer, Locatedness, Name, NodeId, Value};
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::{Instruments, PointName};
@@ -12,58 +11,6 @@ use ryo_tree::tree_read::types::ChildOrdinal;
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 
-impl Cells for crate::CellsService {
-    #[inline]
-    fn to_bits(&self, value: Value) -> CellWord {
-        value.into()
-    }
-    #[inline]
-    fn decode(&self, kind: CellKind, word: CellWord) -> Value {
-        let raw = u64::from(word);
-        let narrow = u32::try_from(raw).unwrap_or(u32::MAX);
-        match kind {
-            CellKind::Node => Value::Node(raw.into()),
-            CellKind::Symbol => Value::Symbol(narrow.into()),
-            CellKind::File => Value::File(narrow.into()),
-            CellKind::Span => Value::Span(ByteSpan {
-                start: Offset::from(u32::from(high(word))),
-                end: Offset::from(u32::from(low(word))),
-            }),
-            CellKind::Number => Value::Number(raw.cast_signed().into()),
-            CellKind::Flag => Value::Flag(if raw == 0 {
-                Flag::Lowered
-            } else {
-                Flag::Raised
-            }),
-        }
-    }
-    fn node_id(&self, file: FileId, position: Position) -> NodeId {
-        u64::from(joined(
-            Half::from(u32::from(file)),
-            Half::from(u32::from(position)),
-        ))
-        .into()
-    }
-    fn node_file(&self, node: NodeId) -> FileId {
-        u32::from(high(u64::from(node).into())).into()
-    }
-    fn node_position(&self, node: NodeId) -> Position {
-        u32::from(low(u64::from(node).into())).into()
-    }
-    fn diagnostic_id(&self, file: FileId, ordinal: ChildOrdinal) -> NodeId {
-        self.node_id(
-            file,
-            Position::from(u32::from(NodeId::DIAGNOSTIC_BASE) + u32::from(ordinal)),
-        )
-    }
-    fn location(&self, span: ByteSpan) -> Locatedness {
-        if span == ByteSpan::NO_SPAN {
-            Locatedness::Absent
-        } else {
-            Locatedness::Located
-        }
-    }
-}
 /// Encode the fixed table representation shared by public cells and typed rows.
 impl From<Value> for CellWord {
     fn from(value: Value) -> Self {
@@ -149,19 +96,70 @@ impl From<EncodingPoint> for PointName {
 
 /// Encode all cells of each typed relation row on the selected worker.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct CellsService<'a, I> {
+pub(super) struct CellsService<I> {
     /// Worker measurement capability.
-    instruments: &'a I,
+    instruments: I,
 }
 
-impl<'a, I: Instruments> CellsService<'a, I> {
+impl<I: Instruments> CellsService<I> {
     /// Bind the worker's instruments once for its rows.
-    pub(super) const fn new(instruments: &'a I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> CellsServicePort for CellsService<'_, I> {
+impl<I: Instruments> CellsServicePort for CellsService<I> {
+    #[inline]
+    fn to_bits(&self, value: Value) -> CellWord {
+        value.into()
+    }
+    #[inline]
+    fn decode(&self, kind: CellKind, word: CellWord) -> Value {
+        let raw = u64::from(word);
+        let narrow = u32::try_from(raw).unwrap_or(u32::MAX);
+        match kind {
+            CellKind::Node => Value::Node(raw.into()),
+            CellKind::Symbol => Value::Symbol(narrow.into()),
+            CellKind::File => Value::File(narrow.into()),
+            CellKind::Span => Value::Span(ByteSpan {
+                start: Offset::from(u32::from(high(word))),
+                end: Offset::from(u32::from(low(word))),
+            }),
+            CellKind::Number => Value::Number(raw.cast_signed().into()),
+            CellKind::Flag => Value::Flag(if raw == 0 {
+                Flag::Lowered
+            } else {
+                Flag::Raised
+            }),
+        }
+    }
+    fn node_id(&self, file: FileId, position: Position) -> NodeId {
+        u64::from(joined(
+            Half::from(u32::from(file)),
+            Half::from(u32::from(position)),
+        ))
+        .into()
+    }
+    fn node_file(&self, node: NodeId) -> FileId {
+        u32::from(high(u64::from(node).into())).into()
+    }
+    fn node_position(&self, node: NodeId) -> Position {
+        u32::from(low(u64::from(node).into())).into()
+    }
+    fn diagnostic_id(&self, file: FileId, ordinal: ChildOrdinal) -> NodeId {
+        self.node_id(
+            file,
+            Position::from(u32::from(NodeId::DIAGNOSTIC_BASE) + u32::from(ordinal)),
+        )
+    }
+    fn location(&self, span: ByteSpan) -> Locatedness {
+        if span == ByteSpan::NO_SPAN {
+            Locatedness::Absent
+        } else {
+            Locatedness::Located
+        }
+    }
+
     #[inline]
     fn encode_row<R>(&self, row: R::Row) -> R::Words
     where

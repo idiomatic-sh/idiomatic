@@ -129,7 +129,7 @@ impl EncodedRows for Sink {
 fn typed_batches_preserve_partial_scope_and_row_order() {
     let kit = Recorder::default();
     let projector = super::factory::new(
-        cells::factory::new(&kit),
+        cells::factory::new(kit.clone()),
         row_writer::factory::new(&kit),
         &kit,
     );
@@ -165,7 +165,11 @@ impl RowWriterServicePort for ObservedDelivery<'_> {
 fn projection_uses_the_selected_delivery_for_both_report_scopes() {
     let scopes = RefCell::default();
     let kit = Off;
-    let projector = super::factory::new(cells::factory::new(&kit), ObservedDelivery(&scopes), &kit);
+    let projector = super::factory::new(
+        cells::factory::new(kit.clone()),
+        ObservedDelivery(&scopes),
+        &kit,
+    );
     let mut sink = Sink::default();
     projector.project_rows(&mut Batch, &mut sink);
     assert_eq!(

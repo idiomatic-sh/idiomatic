@@ -23,7 +23,3 @@ pub struct DescriptionService;
 /// Resolves each closed term to its declared text and number.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TermsService;
-
-/// Wire conversions for stateless, fixed-width cell values.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CellsService;

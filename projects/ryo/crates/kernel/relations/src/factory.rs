@@ -37,7 +37,7 @@ impl<I: Instruments> Relations<I> {
     /// Encode typed rows with the worker's recorder.
     #[must_use = "Use the encoder to produce stored row words."]
     pub fn cells(&self) -> impl CellsServicePort {
-        crate::cells::factory::new(&self.instruments)
+        crate::cells::factory::new(self.instruments.clone())
     }
 
     /// Deliver typed partial reports with the worker's recorder.

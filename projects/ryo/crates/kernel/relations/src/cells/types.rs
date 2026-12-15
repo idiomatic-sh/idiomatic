@@ -191,13 +191,16 @@ pub(super) enum EncodingPoint {
     Row,
 }
 
-/// Decodes the file id from its little-endian representation.
-#[must_use = "use the decoded file id"]
-pub const fn file_id_from_le_bytes(bytes: FileBytes) -> FileId {
-    FileId(u32::from_le_bytes(bytes))
+impl From<FileBytes> for FileId {
+    /// Decode the file identifier stored in little-endian order.
+    fn from(bytes: FileBytes) -> Self {
+        Self(u32::from_le_bytes(bytes))
+    }
 }
-/// Decodes the integer from its little-endian representation.
-#[must_use = "use the decoded integer"]
-pub const fn integer_from_le_bytes(bytes: IntegerBytes) -> Integer {
-    Integer(i64::from_le_bytes(bytes))
+
+impl From<IntegerBytes> for Integer {
+    /// Decode the signed word stored in little-endian order.
+    fn from(bytes: IntegerBytes) -> Self {
+        Self(i64::from_le_bytes(bytes))
+    }
 }

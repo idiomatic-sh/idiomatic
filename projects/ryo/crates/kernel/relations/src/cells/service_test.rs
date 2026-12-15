@@ -1,19 +1,19 @@
 //! Cells regression cases.
 use super::interface::CellsServicePort;
-use super::types::{file_id_from_le_bytes, integer_from_le_bytes};
-use crate::CellsService;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::{SourceDependency, SourceDependencyRow};
-use crate::cells::interface::Cells as _;
 use crate::cells::types::{
-    FileId, Flag, Locatedness, Name, NamePlace, NodeId, Origin, PlaceNumber, Value, WorkerNumber,
+    FileId, Flag, Integer, Locatedness, Name, NamePlace, NodeId, Origin, PlaceNumber, Value,
+    WorkerNumber,
 };
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_table::table::types::{ByteSpan, CellKind};
+use ryo_table::table::types::{ByteSpan, CellKind, Position};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 #[test]
 fn values_survive_their_bits() {
+    let cells = super::factory::new(Off);
     let cases = [
         (CellKind::Node, Value::Node(7_u64.into())),
         (CellKind::Symbol, Value::Symbol(3_u32.into())),
@@ -29,15 +29,13 @@ fn values_survive_their_bits() {
         (CellKind::Flag, Value::Flag(Flag::Raised)),
     ];
     for (kind, value) in cases {
-        assert_eq!(
-            CellsService.decode(kind, CellsService.to_bits(value)),
-            value
-        );
+        assert_eq!(cells.decode(kind, cells.to_bits(value)), value);
     }
 }
 
 #[test]
 fn a_cross_file_name_is_equal_ordered_and_hashed_by_its_hash() {
+    let cells = super::factory::new(Off);
     let name = Name {
         hash: 7_u64.into(),
         place: 17_u32.into(),
@@ -54,8 +52,8 @@ fn a_cross_file_name_is_equal_ordered_and_hashed_by_its_hash() {
         hash.finish()
     };
     assert_eq!(hash(name), hash(derived));
-    let bits = CellsService.to_bits(Value::Name(name));
-    assert_eq!(bits, CellsService.to_bits(Value::Name(derived)));
+    let bits = cells.to_bits(Value::Name(name));
+    assert_eq!(bits, cells.to_bits(Value::Name(derived)));
     assert_ne!(
         name,
         Name {
@@ -70,35 +68,30 @@ fn a_cross_file_name_is_equal_ordered_and_hashed_by_its_hash() {
         CellKind::Symbol,
         CellKind::Number,
     ] {
-        assert_eq!(CellsService.to_bits(CellsService.decode(kind, bits)), bits);
+        assert_eq!(cells.to_bits(cells.decode(kind, bits)), bits);
     }
     assert_eq!(
-        CellsService.decode(CellKind::Flag, bits),
+        cells.decode(CellKind::Flag, bits),
         Value::Flag(Flag::Raised)
     );
 }
 
 #[test]
 fn node_halves_and_reserved_locations_preserve_their_stored_meaning() {
-    let file = file_id_from_le_bytes(42_u32.to_le_bytes());
+    let cells = super::factory::new(Off);
+    let file = FileId::from(42_u32.to_le_bytes());
     let position = 17_u32.into();
-    let node = CellsService.node_id(file, position);
-    assert_eq!(CellsService.node_file(node), file);
-    assert_eq!(CellsService.node_position(node), position);
-    let diagnostic = CellsService.diagnostic_id(file, 3_u32.into());
-    assert_eq!(
-        NodeId::DIAGNOSTIC_BASE,
-        ryo_table::table::types::Position::from(0x8000_0000)
-    );
+    let node = cells.node_id(file, position);
+    assert_eq!(cells.node_file(node), file);
+    assert_eq!(cells.node_position(node), position);
+    let diagnostic = cells.diagnostic_id(file, 3_u32.into());
+    assert_eq!(NodeId::DIAGNOSTIC_BASE, Position::from(0x8000_0000));
     assert_eq!(u32::from(PlaceNumber::CROSS_PLACE), 0x8000_0000);
     assert_eq!(
-        u32::from(CellsService.node_position(diagnostic)),
+        u32::from(cells.node_position(diagnostic)),
         u32::from(NodeId::DIAGNOSTIC_BASE) + 3
     );
-    assert_eq!(
-        i64::from(integer_from_le_bytes((-42_i64).to_le_bytes())),
-        -42
-    );
+    assert_eq!(i64::from(Integer::from((-42_i64).to_le_bytes())), -42);
     assert_eq!(u32::from(FileId::NO_FILE), u32::MAX);
     assert_eq!(u32::from(WorkerNumber::CROSS_FILE), u32::MAX);
     let located = NamePlace {
@@ -110,28 +103,35 @@ fn node_halves_and_reserved_locations_preserve_their_stored_meaning() {
     assert_eq!(located.file, file);
     assert_eq!(located.origin, Origin::Derived(WorkerNumber::CROSS_FILE));
     assert_eq!(
-        CellsService.location(ByteSpan {
+        cells.location(ByteSpan {
             start: located.start,
             end: located.end
         }),
         Locatedness::Located
     );
-    assert_eq!(
-        CellsService.location(ByteSpan::NO_SPAN),
-        Locatedness::Absent
-    );
+    assert_eq!(cells.location(ByteSpan::NO_SPAN), Locatedness::Absent);
 }
 
 #[test]
 fn row_encoding_preserves_both_span_halves_and_the_symbol() {
     let kit = Recorder::default();
-    check(&super::factory::new(&kit));
+    check(&super::factory::new(kit.clone()));
     let snapshot = kit.snapshot().expect("encoding completed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points.len(), 1);
     assert_eq!(points["relations.cells.encode-row"].calls, 1);
 }
 fn check(encoder: &impl CellsServicePort) {
+    let file = FileId::from(23_u32);
+    let position = Position::from(91_u32);
+    let node = encoder.node_id(file, position);
+    assert_eq!(encoder.node_file(node), file);
+    assert_eq!(encoder.node_position(node), position);
+    let diagnostic = encoder.diagnostic_id(file, 2_u32.into());
+    assert_eq!(u32::from(encoder.node_position(diagnostic)), 0x8000_0002);
+    let bits = encoder.to_bits(Value::Node(node));
+    assert_eq!(encoder.decode(CellKind::Node, bits), Value::Node(node));
+    assert_eq!(encoder.location(ByteSpan::NO_SPAN), Locatedness::Absent);
     let dependency = SourceDependencyRow {
         source: 3_u32.into(),
         target: 7_u32.into(),
