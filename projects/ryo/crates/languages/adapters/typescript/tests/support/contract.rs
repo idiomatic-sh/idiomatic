@@ -1,8 +1,8 @@
 //! Shared integration-test support for `idiomatic-sh-ryo-typescript`: typed row expectations,
 //! in-memory `RowWriter` and `TableFill` sinks, decoding helpers, and quiet measuring kit.
 
-use ryo_language::Instruments;
 use super::tables_fake::Collect;
+use ryo_language::Instruments;
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::{
     Catalog as _, CatalogService, ColumnNumber, ColumnSet, Demand, KindBits, LanguageConnection,

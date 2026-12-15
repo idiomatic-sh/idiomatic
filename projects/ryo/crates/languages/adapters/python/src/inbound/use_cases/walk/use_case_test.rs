@@ -585,7 +585,7 @@ where
     };
     let engine = connection.walk();
     let mut reader = engine.open();
-    let mut linked_elements=Count::default();
+    let mut linked_elements = Count::default();
     let mut symbols = ryo_language::Symbols::default();
     let mut lent_id = None;
     let visit_request = VisitRequest {
@@ -595,7 +595,7 @@ where
         words: WordRequest::Unwanted,
     };
     reader.visit(visit_request, &mut symbols, &mut |file, _symbols| {
-        linked_elements=ryo_language::FileSummary::from(file.tree).elements;
+        linked_elements = ryo_language::FileSummary::from(file.tree).elements;
         lent_id = Some(request.file);
     })?;
     let mut differences = String::new();

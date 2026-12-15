@@ -105,9 +105,7 @@ pub(crate) fn probe<I>(worker: I, storage: I) -> super::contract::RelationProbe
 where
     I: ryo_language::Instruments,
 {
-    super::contract::RelationProbe::new(
-        linked_with(worker, storage).expect("link typescript"),
-    )
+    super::contract::RelationProbe::new(linked_with(worker, storage).expect("link typescript"))
 }
 
 /// A minimal tree with source coordinates specified independently of the parser.
