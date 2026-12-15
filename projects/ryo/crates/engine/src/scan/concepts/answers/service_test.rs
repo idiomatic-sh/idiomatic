@@ -16,6 +16,7 @@ use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::types::{LocatedNodes, NodeSet};
 use instrumentation::Off;
 use ryo_language::SourcePath;
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     InputNumber, LogicalNode, OperatorCall, PlanInput, PlanInputList, Prepare as _, PrepareService,
     PreparedProgram, ProjectArguments, StepScope,
@@ -23,7 +24,6 @@ use ryo_operators::{
 use ryo_programs::BoundEmit;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::trees::interface::TreesServicePort as _;
 
@@ -229,9 +229,9 @@ fn publish_every_row_and_one_per_key_lexicographic_dedup() {
     let zebra = dict_service.intern(&mut dict, TextBytes::from(&b"zebra"[..]));
     let apple = dict_service.intern(&mut dict, TextBytes::from(&b"apple"[..]));
 
-    let prepared_shape = buffers.as_mut().prepare(&shape);
+    let prepared_shape = buffers.writes().prepare(&shape);
     let mut writer = buffers
-        .as_mut()
+        .writes()
         .write(&prepared_shape, RowCount::from(3_usize));
     for word in [zebra, apple, absent] {
         writer.row(&[
@@ -325,9 +325,9 @@ fn publish_listed_admits_primitive_subjects_and_reports_invalid_file() {
         kind: CellKind::Number,
     }]);
     let plan = prepared_for_shape(shape.clone());
-    let prepared_shape = buffers.as_mut().prepare(&shape);
+    let prepared_shape = buffers.writes().prepare(&shape);
     let mut writer = buffers
-        .as_mut()
+        .writes()
         .write(&prepared_shape, RowCount::from(1_usize));
     writer.row(&[CellWord::from(42_u64)]);
     ryo_operators::run::service::seed(&mut buffers, 0_u32.into(), writer.finish());

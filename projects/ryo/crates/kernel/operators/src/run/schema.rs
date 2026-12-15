@@ -20,12 +20,6 @@ impl<S: Tables> AsRef<S> for FileBuffers<S> {
     }
 }
 
-impl<S: Tables> AsMut<S> for FileBuffers<S> {
-    fn as_mut(&mut self) -> &mut S {
-        &mut self.store
-    }
-}
-
 impl<S: Tables> std::fmt::Debug for FileBuffers<S> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct(stringify!(FileBuffers))

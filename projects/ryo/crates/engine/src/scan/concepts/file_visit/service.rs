@@ -29,6 +29,7 @@ use crate::screen::types::{ScreenScratch, ScreenTarget};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::Coverage;
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_operators::{BoundSource, PlanNodeId, RelationInput, RuleOrdinal, StepScope, TextCarriage};
 use ryo_plan::{
     lower::types::{BindingNumber, WorkerRule},
@@ -168,7 +169,7 @@ where
             for (_, group_tables) in core.group_host_tables {
                 for (_, entry) in group_tables {
                     if let Ok(table) = entry {
-                        core.host_buffers.as_mut().release(table);
+                        core.host_buffers.writes().release(table);
                     }
                 }
             }
@@ -470,9 +471,9 @@ where
                     };
                     let res = match entry {
                         Ok(shared_table) => {
-                            let prepared = core.host_buffers.as_mut().prepare(&shared_table.shape);
+                            let prepared = core.host_buffers.writes().prepare(&shared_table.shape);
                             core.host_buffers
-                                .as_mut()
+                                .writes()
                                 .population(&prepared, &[&shared_table.packed])
                                 .map_err(FileRefusal::Table)
                         }
@@ -1043,7 +1044,7 @@ where
             );
             for (src, res) in extra {
                 match res {
-                    Ok(table) => host_buffers.as_mut().release(table),
+                    Ok(table) => host_buffers.writes().release(table),
                     Err(err) => {
                         let _entry = host_refusals.entry(src).or_insert(err);
                     }

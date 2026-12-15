@@ -45,6 +45,7 @@ use ryo_language::{
     Bytes, FilePath, FileProject, LanguageNaming, NoteRequest, ObservedEntries, ObservedEntryState,
     ProjectSearchScope, RootPath, SourcePath, SymbolTableService,
 };
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     FileBuffers, HostedNumber, OperatorFault, PlanInputs, PlanNodeId, PreparedProgram, Resources,
     RuleOrdinal, Run,
@@ -67,7 +68,6 @@ use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::interface::TableServicePort as _;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_table::{
     table::{
         errors::TableError,
@@ -728,9 +728,9 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
         .into_iter()
         .map(|key| {
             let wg = core.groups.get_mut(&key).expect("group");
-            let prep = wg.buffers.as_mut().prepare(&shape);
+            let prep = wg.buffers.writes().prepare(&shape);
             let mut w =
-                wg.buffers.as_mut().write(&prep, RowCount::from(1_usize));
+                wg.buffers.writes().write(&prep, RowCount::from(1_usize));
             w.row(&[CellWord::from(1_u64)]);
             batches.entry(key).or_default().stage_entry(
                 crate::scan::concepts::crossing_origins::types::StageCarry {

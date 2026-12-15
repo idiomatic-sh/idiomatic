@@ -414,7 +414,7 @@ fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_tempora
     let recycled = temporary.unwrap();
     assert!(
         work.worker
-            .as_ref()
+            .store
             .pooled_addresses()
             .any(|addr| addr == recycled)
     );

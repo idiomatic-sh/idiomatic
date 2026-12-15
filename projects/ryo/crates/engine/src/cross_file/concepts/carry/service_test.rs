@@ -15,6 +15,7 @@ use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{FileLanguage, RequestPlace};
 use instrumentation::Off;
 use ryo_language::{Bytes, LanguageNumber, ManifestText, SourcePath};
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_relations::{
     cells::types::FileId,
     terms::types::{ReasonName, UnknownName, UnknownReason},
@@ -239,8 +240,8 @@ fn send_worker_file(
     let mut dict = dict_service.layer(frozen);
     let reserved_id = dict_service.reserve(&mut dict, TextBytes::from(&b"unresolved"[..]));
     let sym = dict_service.intern(&mut dict, TextBytes::from(input.word));
-    let prep = buf.as_mut().prepare(&carry_shape());
-    let mut wr = buf.as_mut().write(&prep, RowCount::from(1_usize));
+    let prep = buf.writes().prepare(&carry_shape());
+    let mut wr = buf.writes().write(&prep, RowCount::from(1_usize));
     wr.row(&[
         CellWord::from(u64::from(input.file_raw)),
         CellWord::from(u64::from(u32::from(sym))),
@@ -421,8 +422,8 @@ fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped()
             ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
         let dict_service = ryo_symbols::factory::new(Off);
         let mut dict = dict_service.layer(&frozen);
-        let prep = buf.as_mut().prepare(&carry_shape());
-        let mut wr = buf.as_mut().write(&prep, RowCount::from(words.len()));
+        let prep = buf.writes().prepare(&carry_shape());
+        let mut wr = buf.writes().write(&prep, RowCount::from(words.len()));
         for (idx, word) in words.iter().enumerate() {
             let sym = dict_service.intern(&mut dict, TextBytes::from(*word));
             let target_file = if idx == 0_usize { 2_u32 } else { file_raw };
@@ -529,8 +530,8 @@ fn missing_destination_absent_returns_missing_public_null() {
         &ryo_symbols::factory::new(Off),
     );
     let dict = ryo_symbols::factory::new(Off).layer(&frozen);
-    let prep = buf.as_mut().prepare(&carry_shape());
-    let mut wr = buf.as_mut().write(&prep, RowCount::from(1_usize));
+    let prep = buf.writes().prepare(&carry_shape());
+    let mut wr = buf.writes().write(&prep, RowCount::from(1_usize));
     wr.row(&[
         CellWord::from(0_u64),
         CellWord::from(u64::from(u32::from(src_absent))),

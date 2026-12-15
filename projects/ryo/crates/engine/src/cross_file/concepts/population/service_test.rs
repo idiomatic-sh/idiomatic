@@ -20,6 +20,7 @@ use ryo_language::{
     RootPath, SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
 use ryo_operators::RuleOrdinal;
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_programs::programs;
 use ryo_relations::{
     CatalogService, DescriptionService,
@@ -163,8 +164,8 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = catalog_shape(&CatalogService, Relation::PackageDependency);
-    let prep = buffers.as_mut().prepare(&shape);
-    let mut fill = buffers.as_mut().write_filled(&prep);
+    let prep = buffers.writes().prepare(&shape);
+    let mut fill = buffers.writes().write_filled(&prep);
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     assert_eq!(
         pop.witness(
@@ -235,11 +236,11 @@ fn missing_inventory_path_returns_exact_inventory_refusal() {
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
-    let prep = buffers.as_mut().prepare(&shape);
+    let prep = buffers.writes().prepare(&shape);
     let visit = sample_visit(vec![FilePath::from("a.txt".to_owned())]);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let mut fills = [buffers.as_mut().write_filled(&prep)];
+    let mut fills = [buffers.writes().write_filled(&prep)];
     let mut res = ProjectFileRead::default();
     let pop = empty_population(Off, PopulationCatalog::from_catalog(&CatalogService));
     let notes = Bytes::default();
@@ -268,14 +269,14 @@ fn unclaimed_file_counts_one_successful_in_visit_read() {
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
-    let prep = buffers.as_mut().prepare(&shape);
+    let prep = buffers.writes().prepare(&shape);
     let visit = sample_visit(vec![
         FilePath::from("a.txt".to_owned()),
         FilePath::from("b.txt".to_owned()),
     ]);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let mut fills = [buffers.as_mut().write_filled(&prep)];
+    let mut fills = [buffers.writes().write_filled(&prep)];
     let mut res = ProjectFileRead::default();
     let pop = empty_population(Off, PopulationCatalog::from_catalog(&CatalogService));
     let notes = Bytes::default();
@@ -370,12 +371,12 @@ fn read_visit_tables_uses_injected_catalog_kinds_not_hardcoded_service() {
         name: ColumnName::from("file".to_owned()),
         kind: CellKind::File,
     }]);
-    let prep = buffers.as_mut().prepare(&custom_shape);
+    let prep = buffers.writes().prepare(&custom_shape);
     let pop = empty_population(Off, PopulationCatalog::from_catalog(&SingleColCatalog));
     let visit = sample_visit(vec![FilePath::from("a.txt".to_owned())]);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let mut fills = [buffers.as_mut().write_filled(&prep)];
+    let mut fills = [buffers.writes().write_filled(&prep)];
     let mut res = ProjectFileRead::default();
     let notes = Bytes::default();
     let visit_rels = [Relation::SourceDependency];
@@ -538,7 +539,7 @@ fn unsupported_per_file_language_skips_file_entries_and_file_rows_without_counti
     let mut buffers =
         ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
-    let prep = buffers.as_mut().prepare(&shape);
+    let prep = buffers.writes().prepare(&shape);
     let conn = LanguageConnection::new(
         LanguageName::from("unsupported-lang".to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
@@ -549,7 +550,7 @@ fn unsupported_per_file_language_skips_file_entries_and_file_rows_without_counti
     visit.connections.push(conn);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let mut fills = [buffers.as_mut().write_filled(&prep)];
+    let mut fills = [buffers.writes().write_filled(&prep)];
     let mut res = ProjectFileRead::default();
     let pop = empty_population(Off, PopulationCatalog::from_catalog(&CatalogService));
     let notes = Bytes::default();
@@ -757,9 +758,9 @@ fn visit_delivers_partial_through_the_selected_projector_and_writer() {
         Store::default().worker(WorkerShare(Count::from(1_usize))),
     );
     let prep = buffers
-        .as_mut()
+        .writes()
         .prepare(&catalog_shape(&CatalogService, relation));
-    let mut fills = [buffers.as_mut().write_filled(&prep)];
+    let mut fills = [buffers.writes().write_filled(&prep)];
     let mut result = ProjectFileRead::default();
     let mut words = ryo_symbols::factory::new(kit.clone()).layer(&FrozenDictionary::default());
     let request = VisitReadRequest {

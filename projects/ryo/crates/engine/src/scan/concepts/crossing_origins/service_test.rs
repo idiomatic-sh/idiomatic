@@ -7,6 +7,7 @@ use super::types::{
 };
 use super::types::{CarriedBlock, CarriedInput, CrossingOutput};
 use crate::scan::service_test::fake_store::Store;
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_operators::{ColumnSet, PreparedProgram, RuleOrdinal, StepNumber, StepScope, SubjectScope};
 use ryo_plan::{
     lower::types::BindingNumber,
@@ -14,7 +15,6 @@ use ryo_plan::{
 };
 use ryo_programs::{BindEntry, BoundCrossing, BoundEmit, BoundRule, RuleReads};
 use ryo_table::tables::interface::TablesServicePort as _;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_table::{
     table::{
         schema::{ColumnNumber, Shape},
@@ -121,8 +121,8 @@ fn carry_batch_shares_only_unrestricted_registered_outputs() {
         name: ColumnName::from("id".to_owned()),
         kind: CellKind::Number,
     }]);
-    let prepared = buffers.as_mut().prepare(&shape);
-    let mut writer = buffers.as_mut().write(&prepared, RowCount::from(1_usize));
+    let prepared = buffers.writes().prepare(&shape);
+    let mut writer = buffers.writes().write(&prepared, RowCount::from(1_usize));
     writer.row(&[CellWord::from(7_u64)]);
     let table = writer.finish();
     let rows = table_row_count(&mut buffers, &table);
@@ -192,7 +192,7 @@ fn carry_batch_shares_only_unrestricted_registered_outputs() {
     // A second group sharing the file-wide monotonic block counter receives non-colliding block 2.
     let mut second_group_batch = CarryBatch::<TestStore>::default();
     let table2 = {
-        let mut second_writer = buffers.as_mut().write(&prepared, RowCount::from(1_usize));
+        let mut second_writer = buffers.writes().write(&prepared, RowCount::from(1_usize));
         second_writer.row(&[CellWord::from(9_u64)]);
         second_writer.finish()
     };

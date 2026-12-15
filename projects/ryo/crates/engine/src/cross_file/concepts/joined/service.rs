@@ -19,6 +19,7 @@ use crate::scan::types::RequestPlace;
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_language::{FilePath, SourcePath};
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     AdmittedSubjects, BoundObservationPlace, CapturePath, Demand, FactRows, FieldWords,
     FileBuffers, FrontierPlace, HeldRows, HostedNumber, InputNumber, NativeExtent, OpenFileBytes,
@@ -542,16 +543,16 @@ where
     let mut out = FxHashMap::default();
     for (cross_idx, (crossing, pieces)) in cut.crossing.iter().zip(per_crossing.iter()).enumerate()
     {
-        let prepared = buffers.as_mut().prepare(&crossing.shape);
+        let prepared = buffers.writes().prepare(&crossing.shape);
         let table = if pieces.is_empty() {
             buffers
-                .as_mut()
+                .writes()
                 .population(&prepared, &[])
                 .map_err(FileRefusal::Table)?
         } else {
             let piece_refs: Vec<&S::Packed> = pieces.iter().map(Arc::as_ref).collect();
             buffers
-                .as_mut()
+                .writes()
                 .population(&prepared, &piece_refs)
                 .map_err(FileRefusal::Table)?
         };
@@ -584,14 +585,14 @@ where
         name: ColumnName::from(FILE_COLUMN_NAME.to_owned()),
         kind: CellKind::File,
     }]);
-    let prepared = buffers.as_mut().prepare(&shape);
+    let prepared = buffers.writes().prepare(&shape);
     let present: Vec<FileId> = admitted
         .iter()
         .copied()
         .filter(|id| !missing.contains(id))
         .collect();
     let mut writer = buffers
-        .as_mut()
+        .writes()
         .write(&prepared, RowCount::from(present.len()));
     for file_id in present {
         writer.row(&[CellWord::from(u64::from(u32::from(file_id)))]);
@@ -673,7 +674,7 @@ where
                 .collect::<Vec<_>>();
             Shape::from(columns)
         };
-        let prepared = buffers.as_mut().prepare(&shape);
+        let prepared = buffers.writes().prepare(&shape);
         let packed = ryo_table::pack_tables::interface::PackTablesServicePort::packed(
             buffers.as_ref(),
             packed,
@@ -681,7 +682,7 @@ where
         let row_count = usize::from(packed.rows());
         let width = usize::from(packed.width());
         if row_count == 0_usize {
-            let writer = buffers.as_mut().write(&prepared, RowCount::from(0_usize));
+            let writer = buffers.writes().write(&prepared, RowCount::from(0_usize));
             return Ok(writer.finish());
         }
 
@@ -702,7 +703,7 @@ where
             }
         }
 
-        let mut tmp_writer = buffers.as_mut().write(&prepared, RowCount::from(row_count));
+        let mut tmp_writer = buffers.writes().write(&prepared, RowCount::from(row_count));
         let kinds = self.catalog.kinds(relation);
         let mut row_cells = Vec::with_capacity(width);
         for row_idx in 0_usize..row_count {

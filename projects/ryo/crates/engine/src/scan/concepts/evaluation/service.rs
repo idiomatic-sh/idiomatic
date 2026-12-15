@@ -45,6 +45,7 @@ use crate::screen::types::Verdict;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{Bytes, FileProject, ManifestText, SyntaxCompleteness};
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_operators::{FileBuffers, NativeExtent, PrefixPassInput, RelationInput};
 use ryo_relations::{
     catalog::types::{Expansions, FactForm, NodeExtent, Relation, RowScope, TreeReading},
@@ -92,7 +93,7 @@ fn release_populated_tables<S, L, H>(
     for (table_key, rel_entries) in tables {
         if let Some(worker_group) = core.groups.get_mut(&table_key.group) {
             for entry in rel_entries {
-                worker_group.buffers.as_mut().release(entry.value);
+                worker_group.buffers.writes().release(entry.value);
             }
         }
     }
@@ -123,7 +124,7 @@ fn release_named_tables<S, L, H>(
     for (key, named_res) in group_named {
         if let Some(worker_group) = core.groups.get_mut(&key) {
             for entry in named_res.tables {
-                worker_group.buffers.as_mut().release(entry.value);
+                worker_group.buffers.writes().release(entry.value);
             }
         }
     }
@@ -154,7 +155,7 @@ where
             }
             Err(error) => {
                 for entry in tables_list {
-                    buffers.as_mut().release(entry.value);
+                    buffers.writes().release(entry.value);
                 }
                 return Err(FileRefusal::Fill {
                     relation: rel_name,
@@ -231,8 +232,8 @@ where
             let Some(shape) = catalog.shape(rel) else {
                 continue;
             };
-            let prepared = worker_group.buffers.as_mut().prepare(shape);
-            fillers.push(worker_group.buffers.as_mut().write_filled(&prepared));
+            let prepared = worker_group.buffers.writes().prepare(shape);
+            fillers.push(worker_group.buffers.writes().write_filled(&prepared));
         }
         let read_res = match project_tables.file_tables(FileTablesRequest {
             file: file.file,
@@ -538,10 +539,10 @@ where
                     let entry = group_named.entry(key).or_default();
                     for schema in &demand.absent_named {
                         let shape = named_shape(schema);
-                        let prepared = group.buffers.as_mut().prepare(&shape);
+                        let prepared = group.buffers.writes().prepare(&shape);
                         let empty = group
                             .buffers
-                            .as_mut()
+                            .writes()
                             .write(&prepared, RowCount::from(0_usize))
                             .finish();
                         entry.tables.push(NamedEntry {

@@ -17,6 +17,7 @@ use crate::scan::types::{FileBytes, RequestPlace};
 use instrumentation::{CountAmount, Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, FilePath, SourcePath};
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_operators::{PlanNodeId, PreparedProgram, RuleOrdinal, StepScope};
 use ryo_programs::{
     Admission, AdmittedRule, BoundEmit, HostFiles, HostSlicing, InventoryNeed, LayoutUse,
@@ -27,7 +28,6 @@ use ryo_relations::{
     catalog::types::FilesystemFile, cells::types::FileId, description::types::RelationName,
 };
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_tree::trees::interface::TreesServicePort as _;
 
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
@@ -158,7 +158,7 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
             kind: CellKind::Span,
         },
     ]);
-    let prep = buffers.as_mut().prepare(&shape);
+    let prep = buffers.writes().prepare(&shape);
 
     let emit = BoundEmit {
         node: PlanNodeId::from(0_u32),
@@ -187,7 +187,7 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
     );
 
     // Reversed span (start=4, end=2) is rejected.
-    let mut w_rev = buffers.as_mut().write(&prep, RowCount::from(1_usize));
+    let mut w_rev = buffers.writes().write(&prep, RowCount::from(1_usize));
     w_rev.row(&[
         CellWord::from(0_u64),
         CellWord::from((4_u64 << 32_u32) | 2_u64),
@@ -200,7 +200,7 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
     assert!(matches!(rev_err, Some(FileRefusal::Answer(_))));
 
     // First key span ends beyond bytes (end=100), falls back to second key span at offset 3 (line 2, col 1).
-    let mut w_fb = buffers.as_mut().write(&prep, RowCount::from(1_usize));
+    let mut w_fb = buffers.writes().write(&prep, RowCount::from(1_usize));
     w_fb.row(&[
         CellWord::from(0_u64),
         CellWord::from(100_u64),
@@ -219,7 +219,7 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
     kit.assert_counts(&[0, 1]);
 
     // OnDisk file is read lazily once and cached across multiple rows; untouched OnDisk files are never read.
-    let mut w_lazy = buffers.as_mut().write(&prep, RowCount::from(2_usize));
+    let mut w_lazy = buffers.writes().write(&prep, RowCount::from(2_usize));
     w_lazy.row(&[
         CellWord::from(1_u64),
         CellWord::from((3_u64 << 32_u32) | 5_u64),
@@ -411,8 +411,8 @@ fn locate_cache_negatively_caches_unavailable_and_evicts_over_byte_budget() {
             kind: CellKind::Span,
         },
     ]);
-    let prep = buffers.as_mut().prepare(&shape);
-    let mut writer = buffers.as_mut().write(&prep, RowCount::from(4_usize));
+    let prep = buffers.writes().prepare(&shape);
+    let mut writer = buffers.writes().write(&prep, RowCount::from(4_usize));
     let span_ok = CellWord::from((3_u64 << 32_u32) | 4_u64);
     // Two rows for missing file (FileId 1), then two distinct present files (FileId 2, FileId 3)
     // each 5 bytes long ("ab\ncd") against a 6-byte budget so FileId 3 evicts FileId 2.

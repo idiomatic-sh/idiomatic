@@ -21,6 +21,7 @@ use crate::screen::types::{ScreenScratch, Screens};
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::SourcePath;
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     AntijoinArguments, LogicalNode, OperatorCall, PlanInput, PlanInputList, PlanNodeId,
     Prepare as _, PrepareService, PreparedProgram, RelationInput, RunService, StepScope,
@@ -89,8 +90,8 @@ fn locate_answer_rows_resolves_span_and_node_columns() {
             kind: CellKind::Node,
         },
     ]);
-    let prepared = buffers.as_mut().prepare(&shape);
-    let mut writer = buffers.as_mut().write(&prepared, RowCount::from(1_usize));
+    let prepared = buffers.writes().prepare(&shape);
+    let mut writer = buffers.writes().write(&prepared, RowCount::from(1_usize));
     writer.row(&[
         CellWord::from((2_u64 << 32_u32) | 4_u64),
         CellWord::from(0_u64),
@@ -343,16 +344,16 @@ fn with_antijoin(
         name: ColumnName::from("file".to_owned()),
         kind: CellKind::File,
     }]);
-    let prepared = worker_group.buffers.as_mut().prepare(&shape);
+    let prepared = worker_group.buffers.writes().prepare(&shape);
     let mut left_w = worker_group
         .buffers
-        .as_mut()
+        .writes()
         .write(&prepared, RowCount::from(1_usize));
     left_w.row(&[CellWord::from(0_u64)]);
     let left_tbl = left_w.finish();
     let right_tbl = worker_group
         .buffers
-        .as_mut()
+        .writes()
         .write(&prepared, RowCount::from(0_usize))
         .finish();
 

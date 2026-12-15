@@ -8,6 +8,7 @@ use super::types::{
 };
 use crate::scan::constants::{NODE_COL_CHILD_BYTES, NODE_COL_ID_BYTES};
 use rustc_hash::FxHashSet;
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_plan::{
     lower::types::BindingNumber,
     partition::types::{Crossing, CrossingBound, CrossingKey, NodeDemand, RuleCut},
@@ -183,7 +184,7 @@ where
     pub(crate) fn release_owned(self, buffers: &mut ryo_operators::FileBuffers<S>) {
         for item in self.staged {
             if item.ownership == CarryTableOwnership::Owned {
-                buffers.as_mut().release(item.table);
+                buffers.writes().release(item.table);
             }
         }
     }
@@ -398,9 +399,9 @@ where
     let all_cols: Vec<ColumnNumber> = (0_usize..width)
         .filter_map(|idx| column_number_from_index(Count::from(idx)))
         .collect();
-    let prepared = buffers.as_mut().prepare(shape);
+    let prepared = buffers.writes().prepare(shape);
     let mut writer = buffers
-        .as_mut()
+        .writes()
         .write(&prepared, RowCount::from(matching.len()));
     writer.gather(
         all_cols

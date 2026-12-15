@@ -24,6 +24,7 @@ use crate::screen::types::{
 };
 use instrumentation::Instruments;
 use ryo_language::{ByteSlice, FactAnswer, FillExtent, SourcePath, UNAVAILABLE_CAPABILITY};
+use ryo_operators::run::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
     BoundObservationPlace, CapturePath, Demand, FactRows, FieldWords, FileBuffers, FillMessage,
     FrontierPlace, HeldRows, HostedNumber, InputNumber, NativeExtent, OpenFileBytes, OperatorFault,
@@ -179,7 +180,7 @@ impl<S: Tables> FileFactCache<S> {
     pub(crate) fn release_all(&mut self, buffers: &mut FileBuffers<S>) {
         for cell in &mut self.slots {
             if let Some(RelationSlot::Table(table) | RelationSlot::Absent(table)) = cell.take() {
-                buffers.as_mut().release(table);
+                buffers.writes().release(table);
             }
         }
         self.partial_relations.borrow_mut().clear();
@@ -198,7 +199,7 @@ fn store_absent_slot<S>(
     S: Tables,
 {
     let empty = buffers
-        .as_mut()
+        .writes()
         .write(prepared, RowCount::from(0_usize))
         .finish();
     let _set = slot_cell.set(RelationSlot::Absent(empty));
@@ -546,7 +547,7 @@ impl<
             }
             let empty_shape = Shape::from(Vec::new());
             let shape = self.catalog.shape(rel).unwrap_or(&empty_shape);
-            let prepared = buffers.as_mut().prepare(shape);
+            let prepared = buffers.writes().prepare(shape);
             store_absent_slot(buffers, &prepared, slot_cell);
             return Ok(());
         };
@@ -855,8 +856,8 @@ impl<
         }
         let empty_shape = Shape::from(Vec::new());
         let shape = req.catalog.shape(req.relation).unwrap_or(&empty_shape);
-        let prepared = buffers.as_mut().prepare(shape);
-        let mut filler = buffers.as_mut().write_filled(&prepared);
+        let prepared = buffers.writes().prepare(shape);
+        let mut filler = buffers.writes().write_filled(&prepared);
         let safe = safe_whole_demand(req.catalog, req.relation, req.demand);
         let answer = req.provider.facts.borrow_mut().fill(
             req.relation,

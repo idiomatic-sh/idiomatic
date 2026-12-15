@@ -15,11 +15,19 @@ use ryo_table::{
     stored_read::interface::StoredReadServicePort as _, table::types::WordMap,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
+use ryo_table::{
+    table::{
+        errors::TableError,
+        schema::Shape,
+        types::{CellWord, PackedColumn, RowCount},
+    },
+    table_columns::interface::TableColumnsServicePort as TableColumns,
+};
 
 impl<S: Tables> From<S> for FileBuffers<S> {
     /// Own the store opened on this worker's thread and start with an empty frame and memo.
     fn from(store: S) -> Self {
-        Self { store, scratch: super::types::WorkerStorage {
+        let scratch = super::types::WorkerStorage {
             frame: Vec::new(),
             frame_dirty: Vec::new(),
             coloring: FrameColoring::Identity,
@@ -52,7 +60,82 @@ impl<S: Tables> From<S> for FileBuffers<S> {
                 nodes_made: 0.into(),
                 step_runs: 0.into(),
             },
-        }}
+        };
+        Self { store, scratch }
+    }
+}
+
+impl<S: Tables> FileBuffers<S> {
+    /// Lend the selected store's writes without transferring ownership or bypassing word binding.
+    ///
+    /// The worker never exposes a mutable store reference.
+    /// ```compile_fail,E0599
+    /// use ryo_operators::FileBuffers;
+    /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+    /// fn replace<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, other: &mut S) {
+    ///     std::mem::swap(worker.as_mut(), other);
+    /// }
+    /// ```
+    ///
+    /// A different store cannot be substituted under live worker tables.
+    /// ```compile_fail,E0308
+    /// use ryo_operators::FileBuffers;
+    /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+    /// fn replace<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, other: &mut S) {
+    ///     std::mem::swap(worker.writes(), other);
+    /// }
+    /// ```
+    ///
+    /// Even with the write port in scope callers cannot rebind a validated fill.
+    /// ```compile_fail,E0599
+    /// use ryo_operators::{FileBuffers, run::interface::WorkerWriteServicePort};
+    /// use ryo_table::{worker_tables::interface::WorkerTablesServicePort, table::types::WordMap};
+    /// fn rebind<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, slot: &S::Validated, map: WordMap) {
+    ///     worker.writes().bind_words(slot, map);
+    /// }
+    /// ```
+    pub fn writes(&mut self) -> impl super::interface::WorkerWriteServicePort<Store = S> + '_ {
+        &mut self.store
+    }
+}
+
+impl<'loan, S: Tables> super::interface::WorkerWriteServicePort for &'loan mut S {
+    type Store = S;
+    fn prepare(&mut self, shape: &Shape) -> S::Prepared {
+        S::prepare(self, shape)
+    }
+    fn write(&mut self, shape: &S::Prepared, room: RowCount) -> S::Writer {
+        S::write(self, shape, room)
+    }
+    fn write_filled(&mut self, shape: &S::Prepared) -> S::Filler {
+        S::write_filled(self, shape)
+    }
+    fn write_answers(&mut self, shape: &S::Prepared, room: RowCount) -> S::AnswerWriter {
+        S::write_answers(self, shape, room)
+    }
+    fn release(&mut self, table: S::Table) {
+        S::release(self, table);
+    }
+    fn population(
+        &mut self,
+        shape: &S::Prepared,
+        packed: &[&S::Packed],
+    ) -> Result<S::Table, TableError> {
+        S::population(self, shape, packed)
+    }
+    fn columns<'t>(&self, table: &'t S::Table) -> impl TableColumns + Copy + 't + use<'loan, 't, S>
+    where
+        S: 't,
+    {
+        S::columns(self, table)
+    }
+    fn pack(
+        &mut self,
+        table: &S::Table,
+        origin: CellWord,
+        columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
+    ) -> Result<S::Packed, TableError> {
+        S::pack(self, table, origin, columns)
     }
 }
 
