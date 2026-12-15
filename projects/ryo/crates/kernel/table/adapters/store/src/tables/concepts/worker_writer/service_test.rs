@@ -142,8 +142,19 @@ fn each_open_mode_preserves_the_supplied_cells() {
         crate::tables::types_test::pool::new(Off),
         Rc::default(),
     );
+    check_isolation(context.as_ref());
     check(&super::factory::new(context, Off));
 }
+fn check_isolation<C>(_: &C)
+where
+    C: super::super::worker_table::interface::WorkerTableServicePort,
+{
+    use crate::tables::types_test::WorkerLocal as _;
+    use std::marker::PhantomData;
+    PhantomData::<super::service::WorkerWriter<C>>.require_local();
+    PhantomData::<super::service::FillWriter<C>>.require_local();
+}
+
 fn check<C>(service: &impl super::interface::WorkerWriterServicePort<C>)
 where
     C: super::super::worker_table::interface::WorkerTableServicePort<Kit = Off>,
