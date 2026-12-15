@@ -55,12 +55,20 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122)** · 2026-12-15
+
+- The comparable isolated operator scan went from 1,908 to 1,842 to 1,808 at a762db128. Four suppressions remain. Isolation changes name resolution and fixture findings. Keep the full workspace count separate.
+- Local checks at a762db128 passed strict Clippy, formatting, 722 unit tests, 12 allocation cases, 21 contract tests, 3 fit tests and 26 documentation examples. Opus flagged stale negative examples. All 11 negative examples across the three edited interfaces now fail with the intended rustc errors.
+- c2d8dfc25 adds projection checks through the real selected preparation path. The benchmark branch passed 2,277 audit checks including corrupt projections in four corpora. Full integrated verification and remote CI are pending.
+- Next bind worker dependencies at construction, retire exposed service implementations and verify the revised contracts. Downstream crates will migrate in their own PRs.
+
 **[Relations #1121](https://github.com/idiomatic-sh/idiomatic/pull/1121) · public dependency injection** · 2026-12-15
 
 - A focused scan had passed while the root selected five collaborators and six vocabulary items. The new shared forwarding rule rejects the original code. In a factory-only inventory it produced 59 diagnostics on 11 of 12 domain and adapter roots. Several were extra helpers. The split is Plan 20, Engine 14, Operators 11, Programs 4, language interface 3, Store 2, and one each in Table, Tree, Symbols, Relations and RyoQL. Column Pool passed this check. Prior clean crates need fresh verification under the current specs.
 - The external test selects a different writer and verifies the result directly and through the real projection. The final caller selects service and item instances. Only the primary component keeps its constructor private to the crate. No changes to other crates in this correction.
 - Local proofs passed strict Clippy, 163 unit tests, 6 allocation cases, 1 compile-fail suite, 9 contracts, 3 external fit tests and 30 doctests. The audit passed 268 checks. The isolated Relations scan reported zero findings and suppressions. All 402 TM definitions passed, with 374 prior proofs retained in the final rerun. The fresh scaffold delegated to one internal entry and exposed the executable member factory.
 - Opus identified that checking only the direct writer missed the projection. Both outputs now have independent assertions. Full workspace TM and CI remain separate gates. Downstream consumers of the old one-argument API migrate in their own stacked PRs.
+
 
 **[Relations #1121](https://github.com/idiomatic-sh/idiomatic/pull/1121)** · 2026-12-15
 
