@@ -5,9 +5,9 @@
 use super::fixtures::{absent, fixed, flow_incomplete, growth, keys, render_named};
 use super::use_case::{PythonWalkScratch, is_identifier};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::labels::interface::Labels as _;
-use crate::domain::labels::service::LabelsService;
+use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::service::ModelLexicalService;
+use strum::IntoEnumIterator as _;
 
 use crate::domain::syntax::types::{kind_name, kind_of, kinds};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
@@ -449,21 +449,21 @@ where
             );
         }
     }
-    if names.fields.0.len() != LabelsService.fields().count() || names.fields.0.is_empty() {
+    if names.fields.0.len() != Field::iter().count() || names.fields.0.is_empty() {
         let _written: std::fmt::Result = writeln!(
             found,
             "{} fields named, {} in the language",
             names.fields.0.len(),
-            LabelsService.fields().count()
+            Field::iter().count()
         );
     }
-    for field in LabelsService.fields() {
-        let code = usize::from(u16::from(LabelsService.field_bits(field)));
-        if names.fields.0.get(code) != Some(&LabelsService.field_name(field)) {
+    for field in Field::iter() {
+        let code = usize::from(u16::from(ryo_language::FieldCode::from(field)));
+        if names.fields.0.get(code) != Some(&ryo_language::NameText::from(field)) {
             let _written: std::fmt::Result = writeln!(
                 found,
                 "field {code} is not named {}",
-                <&str>::from(LabelsService.field_name(field))
+                <&str>::from(ryo_language::NameText::from(field))
             );
         }
     }

@@ -2,8 +2,8 @@
 //! structure), in the order the children stand in the file. The engine's node table holds a field per child; the parser's walk
 //! gives each child without one, so the walk asks here as it opens a node and hands each child its field as the child opens.
 
-use super::interface::NodeFields;
-use crate::domain::expression_fields::interface::ExpressionFields;
+use super::interface::NodeFieldsServicePort;
+use crate::domain::expression_fields::interface::ExpressionFieldsServicePort;
 
 use crate::domain::labels::types::Field;
 use crate::domain::node::types::{ChildField, Placed};
@@ -11,16 +11,16 @@ use ruff_python_ast::{AnyNodeRef, Stmt};
 
 /// Place statement and expression fields with one root-selected expression writer.
 #[derive(Debug)]
-pub(crate) struct NodeFieldsService<I, E> {
+pub(super) struct NodeFieldsService<I, E> {
     /// Kit selected by the Python root.
     instruments: I,
     /// Projects expression children for the module and embedded annotations.
     expressions: E,
 }
 
-impl<I: ryo_language::Instruments, E: ExpressionFields> NodeFieldsService<I, E> {
+impl<I: ryo_language::Instruments, E: ExpressionFieldsServicePort> NodeFieldsService<I, E> {
     /// Bind field projections once per parser.
-    pub(crate) const fn new(instruments: I, expressions: E) -> Self {
+    pub(super) const fn new(instruments: I, expressions: E) -> Self {
         Self {
             instruments,
             expressions,
@@ -298,7 +298,9 @@ impl<I: ryo_language::Instruments, E: ExpressionFields> NodeFieldsService<I, E> 
     }
 }
 
-impl<I: ryo_language::Instruments, E: ExpressionFields> NodeFields for NodeFieldsService<I, E> {
+impl<I: ryo_language::Instruments, E: ExpressionFieldsServicePort> NodeFieldsServicePort
+    for NodeFieldsService<I, E>
+{
     fn module_body<'t>(
         &self,
         module: &'t ruff_python_ast::ModModule,

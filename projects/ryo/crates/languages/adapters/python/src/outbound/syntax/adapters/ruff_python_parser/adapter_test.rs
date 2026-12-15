@@ -2,7 +2,7 @@
 
 use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::node::types::{ChildField, Placed};
-use crate::domain::node_fields::interface::NodeFields;
+use crate::domain::node_fields::interface::NodeFieldsServicePort;
 
 use crate::domain::language::types::PythonSourceKind;
 use crate::fixtures::contract::QuietKit;
@@ -124,6 +124,14 @@ impl Instruments for ParseLog {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
+/// Bind both projections to the parser recorder.
+fn node_fields(kit: impl Instruments) -> impl NodeFieldsServicePort + Send + Sync + 'static {
+    crate::domain::node_fields::factory::new(
+        kit.clone(),
+        crate::domain::expression_fields::factory::new(kit),
+    )
+}
+
 /// Evaluates one `Ask` case against `SyntaxRuffPythonParserAdapter`.
 fn subject(ask: Input) -> Value {
     let adapter = default_parser();
@@ -141,7 +149,7 @@ fn subject(ask: Input) -> Value {
                 let configured = super::factory::new(
                     Settings::new(target),
                     QuietKit,
-                    crate::domain::node_fields::factory::new(QuietKit),
+                    node_fields(QuietKit),
                     crate::domain::node::factory::new(),
                     annotations(QuietKit),
                 );
@@ -164,7 +172,7 @@ fn subject(ask: Input) -> Value {
             let measured = super::factory::new(
                 Settings::default(),
                 log.clone(),
-                crate::domain::node_fields::factory::new(log.clone()),
+                node_fields(log.clone()),
                 crate::domain::node::factory::new(),
                 annotations(log.clone()),
             );
@@ -245,7 +253,7 @@ struct Projection {
     attributes: AtomicUsize,
 }
 
-impl NodeFields for Arc<Projection> {
+impl NodeFieldsServicePort for Arc<Projection> {
     fn module_body<'t>(
         &self,
         _module: &'t ruff_python_ast::ModModule,
@@ -325,7 +333,7 @@ fn default_parser() -> impl crate::domain::model_view::interface::ParsedModuleSe
     super::factory::new(
         Settings::default(),
         QuietKit,
-        crate::domain::node_fields::factory::new(QuietKit),
+        node_fields(QuietKit),
         crate::domain::node::factory::new(),
         annotations(QuietKit),
     )
@@ -337,7 +345,7 @@ fn check_reader_lifetime() {
     let parser = super::factory::new(
         Settings::default(),
         log.clone(),
-        crate::domain::node_fields::factory::new(log.clone()),
+        node_fields(log.clone()),
         crate::domain::node::factory::new(),
         annotations(log.clone()),
     );

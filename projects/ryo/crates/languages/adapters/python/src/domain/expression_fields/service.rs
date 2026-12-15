@@ -1,21 +1,21 @@
 //! The `expression_fields` service: the field each child of an expression, a string or a pattern fills, read from the typed node
 //! (the fields of `Python.asdl`, by structure), in the order the children stand in the file.
 
-use super::interface::ExpressionFields;
+use super::interface::ExpressionFieldsServicePort;
 use crate::domain::labels::types::Field;
 use crate::domain::node::types::ChildField;
 use ruff_python_ast::{AnyNodeRef, Expr, FStringPartRef};
 
 /// Places expression children in source order using the parser worker's instruments.
 #[derive(Debug)]
-pub(crate) struct ExpressionFieldsService<I> {
+pub(super) struct ExpressionFieldsService<I> {
     /// Shared by ordinary expressions and embedded annotations.
     instruments: I,
 }
 
 impl<I: ryo_language::Instruments> ExpressionFieldsService<I> {
     /// Bind the writer when linking the Python syntax adapter.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 
@@ -214,7 +214,7 @@ impl<I: ryo_language::Instruments> ExpressionFieldsService<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> ExpressionFields for ExpressionFieldsService<I> {
+impl<I: ryo_language::Instruments> ExpressionFieldsServicePort for ExpressionFieldsService<I> {
     fn put<'t>(
         &self,
         out: &mut Vec<ChildField<'t>>,
@@ -238,11 +238,7 @@ impl<I: ryo_language::Instruments> ExpressionFields for ExpressionFieldsService<
             self.put(out, field, present);
         }
     }
-}
 
-impl<I: ryo_language::Instruments> super::interface::ProjectExpressions
-    for ExpressionFieldsService<I>
-{
     fn attribute_fields<'t>(
         &self,
         expression: &'t ruff_python_ast::ExprAttribute,

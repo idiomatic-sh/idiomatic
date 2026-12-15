@@ -3,8 +3,6 @@
 use super::interface::{NodeIndexServicePort, NodeServicePort};
 use super::types::{NodeCollector, Numbered, SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::extras::types::Extra as TypedExtra;
-use crate::domain::labels::interface::Labels as _;
-use crate::domain::labels::service::LabelsService;
 use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
 use crate::domain::nodes::types::Node as TypedNode;
@@ -54,7 +52,7 @@ impl NodeIndexServicePort for NodeService {
     }
 
     fn field_code(&self, field: Field) -> FieldCode {
-        FieldCode::from(u16::from(LabelsService.field_bits(field)))
+        FieldCode::from(field)
     }
 }
 
