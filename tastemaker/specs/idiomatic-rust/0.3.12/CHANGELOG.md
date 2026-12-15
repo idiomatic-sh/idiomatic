@@ -1,3 +1,7 @@
+# idiomatic-rust 0.3.12
+
+Check the placement of Rust imports, direct type names and module-qualified calls to imported functions.
+
 # idiomatic-rust 0.3.11
 
 Recognize standard hash accumulators in the operation dependency check.

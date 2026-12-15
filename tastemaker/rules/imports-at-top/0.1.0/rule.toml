@@ -1,0 +1,90 @@
+description = "Keep Rust use declarations together at the top of the source file."
+why = "Readers can see every import before reading the implementation. File documentation, crate attributes, extern crate declarations and attributes on imports may precede the imports."
+
+query = '''
+let nodes = select file, id, span, kind from "syntax-tree" where text = "";
+let roots = select id from nodes where kind = "source-file";
+let imports = select file, id, span from nodes where kind = "use";
+let headers = select e.child as id, e.parent as root, e.ordinal as pos from "syntax-child" as e join roots as r on e.parent = r.id;
+let top = select i.file as file, i.id as id, i.span as span, h.root as root, h.pos as pos from imports as i join headers as h on i.id = h.id;
+let nested = antijoin(left=imports, right=top, left-on=["id"], right-on=["id"]);
+let items = select h.root as root, h.pos as pos from headers as h join nodes as n on h.id=n.id where not glob_any(n.kind, "{use,attr,extern-crate}");
+let late = select t.file as file, t.span as span from top as t join items as i on t.root=i.root where t.pos>i.pos;
+let local = select file,span from nested;
+let found = union(left=local, right=late);
+emit found subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "this import follows a declaration or lives inside a block"
+help = "Move the use declaration above the first item. Keep its cfg attribute and give colliding imports distinct aliases."
+
+[given]
+include = ['src/**']
+files.'Cargo.toml' = '''
+[package]
+name = "example"
+version = "0.1.0"
+edition = "2024"
+'''
+
+[[scenarios]]
+id = 'header'
+scenario = "Docs, attributes, re-exports, grouped and gated imports can form the header."
+given.files.'src/lib.rs' = '''
+//! Module docs.
+#![no_std]
+extern crate alloc;
+use alloc::vec::Vec;
+#[cfg(test)]
+use core::fmt::{self, Write as _};
+pub use core::option::Option;
+
+struct Record(Vec<u8>);
+'''
+
+[[scenarios]]
+id = 'nested'
+scenario = "Block-scoped imports in methods, tests and closures are not header imports."
+given.files.'src/lib.rs' = '''
+struct Record;
+impl Record {
+    fn visit() {
+        use std::fmt::Write as _;
+        let f = || { use std::path::Path; };
+    }
+}
+#[test]
+fn reads() { use super::Record; }
+'''
+then.findings = [
+  { path = 'src/lib.rs', line = 4 },
+  { path = 'src/lib.rs', line = 5 },
+  { path = 'src/lib.rs', line = 9 },
+]
+
+[[scenarios]]
+id = 'late'
+scenario = "An import after multiple items produces a single finding at that declaration."
+given.files.'src/lib.rs' = '''
+mod api;
+const LIMIT: usize = 8;
+#[cfg(test)]
+use api::Limit;
+fn read() {}
+pub use api::Record;
+'''
+then.findings = [
+  { path = 'src/lib.rs', line = 3 },
+  { path = 'src/lib.rs', line = 6 },
+]
+
+[[scenarios]]
+id = 'strings'
+scenario = "Comments, quoted code and macro tokens do not declare imports."
+given.files.'src/lib.rs' = '''
+// use model::Type;
+const EXAMPLE: &str = "use std::fmt;";
+macro_rules! example { () => { use a::B; }; }
+'''

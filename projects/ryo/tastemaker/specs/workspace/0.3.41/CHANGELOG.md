@@ -1,3 +1,7 @@
+# workspace 0.3.41
+
+Inherit the shared Rust import rules from idiomatic-rust 0.3.12.
+
 ## 0.3.40
 
 Check the Ryo pull request doctest gate against the product template.

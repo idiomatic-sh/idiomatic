@@ -3,6 +3,9 @@ why = "One set of rules for every product that writes Rust, placed by one entry 
 closed = false
 params = { domain-packages = { type = "set<string>", description = "Exact Cargo package names, manifest paths or direct-child patterns (`parent/*/Cargo.toml`) selecting domain crates for static dispatch and test import checks. An empty set declares none." }, vocabulary-constructors = { type = "set<string>", description = "Vocabulary literal constructor names enforced by `closed-vocabulary-mapping`; [] declares none." }, vocabulary-targets = { type = "set<string>", description = "Target vocabulary type names whose `From<...>` impls may invoke `vocabulary-constructors`; [] declares none." }, dependency-types = { type = "set<string>", description = "Type names or globs for dependencies that ordinary operation signatures cannot take." }, dependency-names = { type = "set<string>", description = "Parameter names indicating an otherwise unbound dependency." }, entry-root = { type = "string", description = "Resource entry directory where public builders accept dependencies, or an absent directory when there is none." }, concrete-collaborators = { type = "set<string>", description = "Concrete adapter or no-op collaborator implementer paths/globs forbidden in core code by `no-concrete-collaborator-in-core`; [] declares none." }, apart = { type = "string", description = "The directory (relative to the placement, `crates/languages/adapters` in Ryo) whose subdirectories place their own `client-at-adapter` and accept dependencies at their provider registration point (`src/lib.rs`), or a name no directory has." }, cli = { type = "string", description = "The command line crate's directory, relative to the placement (`crates/edges/cli` in Ryo), or a name no directory has." }, libraries = { type = "set<string>", description = "The client and store libraries (`name::*`) that only an adapter, a factory or a composition names." } }
 rules = [
+  { rule = "idiomatic.arch/imports-at-top@0.1.0", include = ["**/*.rs"], exclude = ["**/tests/fixtures/**"], description = "Keep use declarations in the file header." },
+  { rule = "idiomatic.arch/import-types-directly@0.1.0", include = ["**/*.rs"], exclude = ["**/tests/fixtures/**"], description = "Import types and traits by name." },
+  { rule = "idiomatic.arch/module-qualified-functions@0.1.0", include = ["**/*.rs"], exclude = ["**/tests/fixtures/**"], description = "Keep imported functions qualified by their module at call sites." },
   { rule = "idiomatic.arch/executable-written-in-process@0.1.0", include = ["**/*.rs"], exclude = ["**/tests/fixtures/**"], description = "No file but an `executable.rs` child writer sets an executable mode: a file this multi-threaded process writes and then launches can fail with `Text file busy` (ETXTBSY)." },
   { rule = "idiomatic.arch/no-path-attribute@0.3.0", include = ["**/*.rs"], exclude = ["**/tests/fixtures/**"], description = "No `#[path]` reaches another target or names a sibling module: only the sanctioned template conventions (a downward unit-test pair, a `bdd-runner` acceptance include, a bench workload, a replay fixture, a worker request test) use one." },
   { rule = "idiomatic.arch/no-heap-accounting@0.2.0", params = { owners = [] }, include = ["**/*.rs"], exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/fixtures/**", "**/fixtures.rs"], description = "Custom allocation accounting signals an ownership or lifetime design problem; use scoped owners instead of heap estimators and reclamation ledgers." },
@@ -2207,3 +2210,32 @@ then.findings = [
   { rule = "idiomatic.arch/mirrored-types", path = "demo/src/domain/records/types.rs", line = 1 },
   { rule = "idiomatic.arch/mirrored-types", path = "demo/src/domain/records/types.rs", line = 2 },
 ]
+
+[[scenarios]]
+id = "shared-imports"
+scenario = "A misplaced import, a qualified trait and an unqualified imported call all fail through the Rust policy alone."
+given.files.'demo/src/lib.rs' = '''
+use core::mem::drop;
+fn consume(value: impl core::fmt::Display) {
+    use core::fmt::Write as _;
+    drop(value);
+}
+'''
+then.only = ["idiomatic.arch/imports-at-top", "idiomatic.arch/import-types-directly", "idiomatic.arch/module-qualified-functions"]
+then.findings = [
+  { rule = "idiomatic.arch/imports-at-top", path = "demo/src/lib.rs", line = 3 },
+  { rule = "idiomatic.arch/import-types-directly", path = "demo/src/lib.rs", line = 2 },
+  { rule = "idiomatic.arch/module-qualified-functions", path = "demo/src/lib.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "shared-imports-canonical"
+scenario = "Tests and production modules can import aliases and call the same named function in different modules."
+given.files.'demo/src/lib.rs' = '''
+use core::fmt::Display;
+use core::mem;
+fn consume(value: impl Display) {
+    mem::drop(value);
+}
+'''
+then.only = ["idiomatic.arch/imports-at-top", "idiomatic.arch/import-types-directly", "idiomatic.arch/module-qualified-functions"]
