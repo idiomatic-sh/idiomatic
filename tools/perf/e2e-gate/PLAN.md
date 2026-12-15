@@ -27,6 +27,12 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+**Shared domain tests.** [#1079](https://github.com/idiomatic-sh/idiomatic/pull/1079) is open with five passing checks and Ryo still running. In [#1074 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49548538103/job/152556384724) the timing gate failed eight comparisons across store translation on Django and TypeScript primary-role selection. Each reported operation and point CPU and wall time. The job also reported unresolved architecture and boundary checks. No thresholds or ignores changed.
+
+**Verified locally.** Two fresh TM scaffolds now own shared test fixture imports at the crate root. Both crates keep their original ordinal and refusal tests. All 236 plan and programs tests passed along with Asymptote formatting, strict Clippy and documentation. The 13 affected TM definitions passed validation. Opus review exposed skipped assertions and conditional compilation issues. New negative cases reproduced a leading macro, early exit and disabled files, including nested conditional attributes. A harmless conditional lint is accepted. A workspace scan is checking the placement migration separately.
+
+**Next.** Finish the RyoQL and programs batches, reconcile the provider factory scaffolds with shared walk dependencies and close the extra production builder paths in command and SDK composition. Existing command composition recognizes arbitrary build_* functions. Tests must exercise the same wiring with different supplied inputs.
+
 **Store contract evidence.** [#1078](https://github.com/idiomatic-sh/idiomatic/pull/1078) is open at `d0d6afe7d` on #1077. The [Ryo job on #1077](https://github.com/idiomatic-sh/idiomatic/actions/runs/49560022743/job/152597058865) and [Ryo job on #1078](https://github.com/idiomatic-sh/idiomatic/actions/runs/49560907202/job/152600238037) are pending after three successful checks on each. The full operator snapshot `c18e85570` completed in 8m15s with 8,980 findings and 30 suppressions. All 29 removals since `ba0dea0fe` came from fixture placement and constructor injection. No findings were added.
 
 The full workspace at `ee3aab5bf` took 7m30s and exited 1 with **8,967 findings across 19 of 25 crates, plus 30 suppressions**. The only change from `c18e85570` was clearing 13 store obligations. No other package gained or lost evidence. The next batch covers the domain case-test scaffold and the programs and RyoQL migrations.

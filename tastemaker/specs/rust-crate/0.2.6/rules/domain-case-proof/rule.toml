@@ -12,7 +12,9 @@ let nodes = select id,file,kind from tree where text="";
 let edges = select e.parent as parent,n.id as id,n.kind as kind from "syntax-child" as e join nodes as n on e.child=n.id;
 let roots = select id,file from nodes where kind="source-file";
 let root-attrs = select r.file as file,e.id as id from roots as r join edges as e on r.id=e.parent where e.kind="attr";
-let conditions = select a.file as file,e.id as id from root-attrs as a join edges as e on a.id=e.parent where glob_any(e.kind,"{cfg-meta,cfg-attr-meta}");
+let cfg-nodes = select id from nodes where kind="cfg-meta";
+let cfg-occurrences = axis(from=root-attrs,relation="syntax-child",direction=descendant,domain=cfg-nodes);
+let conditions = select file,related as id from cfg-occurrences;
 let atoms = select c.id as id,e.id as atom from conditions as c join edges as e on c.id=e.parent where e.kind="cfg-atom";
 let identifiers = select id from tree where text="test";
 let test-words = select s.parent as atom from "syntax-child" as s join identifiers as t on s.child=t.id;
@@ -225,3 +227,15 @@ id = "enabled-helper"
 scenario = "A helper compiled unconditionally during unit testing can supply the observation."
 given.files.'app/src/cases.rs' = '#[cfg(test)] pub(crate) fn width() -> usize { 3 }'
 given.files.'app/src/cases_test.rs' = '#![cfg(test)] #[test] fn succeeds() { assert_eq!(crate::cases::width(), 3); }'
+
+[[scenarios]]
+id = "disabled-inner-attribute"
+scenario = "An attribute applied under test cannot remove the entire test file."
+given.files.'app/src/cases_test.rs' = '#![cfg_attr(test, cfg(any()))] #[test] fn succeeds() { assert_eq!(crate::cases::width(), 3); }'
+then.findings = [{ path = "app/src/cases_test.rs" }]
+
+[[scenarios]]
+id = "harmless-inner-attribute"
+scenario = "A conditional lint setting does not decide if the test runs."
+given.files.'app/src/cases_test.rs' = '#![cfg_attr(feature = "strict", deny(warnings))] #[test] fn succeeds() { assert_eq!(crate::cases::width(), 3); }'
+then.findings = []
