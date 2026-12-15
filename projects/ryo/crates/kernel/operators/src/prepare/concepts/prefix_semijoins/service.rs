@@ -4,21 +4,27 @@ use super::schema::ProbedJoinSpec;
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts;
+use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::concepts::prefix::schema::{
     ChainState, KindConstraint, PrefixColMap, PrefixCompiler, RegState,
 };
 use crate::prepare::concepts::prefix::types::{
-    CheckPolarity, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
+    CheckPolarity, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
 use crate::prepare::concepts::prefix_fields::service::{
     TextBucketSink, and_field, collect_chain_text_buckets, field_is_false, promote_rhs_to_upstream,
 };
-use crate::prepare::concepts::prefix_patterns::interface::PatternBinding as _;
-use crate::prepare::concepts::prefix_patterns::service::{finalize_multiplicity, resolve_out_col};
+use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort as _;
+use crate::prepare::concepts::prefix_patterns::service::{
+    finalize_multiplicity, merge_opt_rel, merged_rel_option, resolve_input_chain, resolve_out_col,
+};
 use crate::prepare::concepts::prefix_predicates::service::{and_expr, extract_kinds};
-use crate::prepare::concepts::prefix_probes::interface::SiblingBinding as _;
+use crate::prepare::concepts::prefix_probes::interface::PrefixProbesServicePort as _;
 use crate::prepare::concepts::prefix_probes::schema::SiblingSide;
-use crate::prepare::concepts::prefix_probes::service::chain_to_existential_check;
+use crate::prepare::concepts::prefix_probes::service::{
+    chain_to_existential_check, resolve_antijoin_pair,
+};
+use crate::prepare::types::{BoundGraph, BoundNode};
 use crate::steps::types::SourceOrdinal;
 
 use ryo_tree::tree_read::types::Presence;
@@ -259,7 +265,7 @@ fn record_probed_upstream_buckets(
 impl<
     Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
         + crate::compare::concepts::binding::interface::BindingServicePort,
-> super::interface::ProbedJoin for Owner
+> super::interface::PrefixSemijoinsServicePort for Owner
 {
     fn unify_single_reg_probed(
         &self,
@@ -369,4 +375,49 @@ impl<
         finalize_multiplicity(&mut next, spec.selection.multiplicity, kept.dedup);
         Some(next)
     }
+}
+
+/// Compile an `Antijoin` whose right-hand input is a fused `Union` by attaching one `NotExists`
+/// check per branch onto `left` (`NOT EXISTS (B1 OR ... OR Bk)` == `AND_i NOT EXISTS Bi`).
+pub(crate) fn compile_antijoin_union(
+    graph: &BoundGraph,
+    bound: &BoundNode,
+    args: &AntijoinArguments,
+    chains: &[Option<ChainState>],
+    right_branches: &[ChainState],
+) -> Option<ChainState> {
+    if args.left_on.len() != args.right_on.len()
+        || args.left_on.is_empty()
+        || right_branches.is_empty()
+    {
+        return None;
+    }
+    let left_res = resolve_input_chain(graph, bound, SourceOrdinal::from(0_usize), chains)?;
+    let mut left = left_res.chain;
+    if left.mode != PrefixMaterializeMode::Direct {
+        return None;
+    }
+    let left_shape = bound.source_shapes.first()?;
+    let right_shape = bound.source_shapes.get(1)?;
+    for branch in right_branches {
+        if branch.mode != PrefixMaterializeMode::Direct {
+            return None;
+        }
+        left.elements_rel =
+            merged_rel_option(merge_opt_rel(left.elements_rel, branch.elements_rel)?);
+        left.edges_rel = merged_rel_option(merge_opt_rel(left.edges_rel, branch.edges_rel)?);
+        let pair = resolve_antijoin_pair(&left, branch, left_shape, right_shape, args)?;
+        let check =
+            chain_to_existential_check(branch, pair.rhs, pair.host, CheckPolarity::NotExists)?;
+        collect_chain_text_buckets(
+            branch,
+            &mut TextBucketSink {
+                kinds: &mut left.rhs_text_kinds,
+                fields: &mut left.rhs_text_fields,
+                all_spans: &mut left.rhs_all_spans,
+            },
+        );
+        left.checks.push(check);
+    }
+    Some(left)
 }

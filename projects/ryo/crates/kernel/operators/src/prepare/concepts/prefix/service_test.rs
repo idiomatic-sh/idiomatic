@@ -1,7 +1,7 @@
 //! Unit proofs for `prepare::concepts::prefix::service` CSR compilation and deduplication.
 #![cfg(test)]
 
-use super::interface::PrefixCompilation as _;
+use super::interface::PrefixServicePort as _;
 use super::types::{
     MatcherPlan, PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId,
 };
@@ -14,20 +14,13 @@ use ryo_table::table::types::CellWord;
 use ryo_tree::tree_read::types::Presence;
 
 #[test]
-fn empty_graph_compiles_empty_program_and_csr_dispatch_indexes_kinds() {
-    let dict = ryo_symbols::factory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+fn csr_dispatch_indexes_each_matching_kind() {
     let kit = instrumentation::Off;
-    let owner = crate::PrepareService::new(
-        crate::KernelsService::new(
-            &crate::OperatorCatalogService::new(crate::OperatorItems::all(), kit),
-            crate::CompareService::new(crate::FunctionItems::all(), kit),
-            ryo_symbols::factory::new(kit),
-            kit,
-        ),
-        ryo_symbols::factory::new(kit),
-        kit,
-    );
-    let empty = owner.compile_program(&BoundGraph::default(), &[], &dict);
+    let words = ryo_symbols::factory::new(kit);
+    let dictionary = words.layer(&FrozenDictionary::default());
+    let service =
+        crate::PrepareService::new(crate::test_worker::kernels(words.clone(), kit), words, kit);
+    let empty = service.compile_program(&BoundGraph::default(), &[], &dictionary);
     assert!(empty.matchers.is_empty());
     assert!(empty.kind_offsets.is_empty());
 
@@ -71,4 +64,103 @@ fn empty_graph_compiles_empty_program_and_csr_dispatch_indexes_kinds() {
         entries,
         vec![PrefixMatcherId(0), PrefixMatcherId(1), PrefixMatcherId(1)]
     );
+}
+
+#[test]
+fn distinct_projection_can_cross_a_fused_union_but_all_cannot() {
+    use super::schema::{CompiledExpr, PrefixCompiler, StepResult};
+    use super::types::PrefixAtom;
+    use crate::compare::types::{Scalar, SourceAlias};
+    use crate::operands::types::{
+        CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
+    };
+    use crate::operator_catalog::collections::operators::select::types::{
+        Candidates, Multiplicity, Selection,
+    };
+    use crate::operator_catalog::types::{OperatorCall, SelectArguments, UnionArguments};
+    use crate::prepare::concepts::prefix_fields::service::tree_source_chain;
+    use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
+    use crate::prepare::types::{FaultRisk, PlanInput};
+    use ryo_table::table::{
+        schema::Shape,
+        types::{CellKind, ShapeColumn},
+    };
+    let kit = instrumentation::Off;
+    let words = ryo_symbols::factory::new(kit);
+    let owner = crate::PrepareService::new(
+        crate::test_worker::kernels(words.clone(), kit),
+        words.clone(),
+        kit,
+    );
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "id".to_owned().into(),
+        kind: CellKind::Node,
+    }]);
+    let args = SelectArguments {
+        sources: vec![SelectSource {
+            step: 0.into(),
+            alias: SourceAlias::Unwritten,
+        }],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Every,
+        count: CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
+    };
+    let work = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
+        words,
+        &[
+            (
+                &OperatorCall::Union(UnionArguments {
+                    left: 0.into(),
+                    right: 1.into(),
+                    extra: Vec::new(),
+                }),
+                &[PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
+            ),
+            (
+                &OperatorCall::Select(args.clone()),
+                &[PlanInput::Node(0.into())],
+            ),
+        ],
+        &[shape.clone(), shape.clone()],
+        Vec::new(),
+        kit,
+    )
+    .unwrap();
+    let bound = crate::prepare::service::bound_node(&work.plan, work.node);
+    assert_eq!(bound.profile.subgraph_may_fault, FaultRisk::Clean);
+    let branches = [17_u64, 19].map(|kind| {
+        let mut branch = tree_source_chain(0.into(), &[], &shape).unwrap();
+        branch.regs[0].expr = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(kind)));
+        branch
+    });
+    let unions = [Some(Vec::from(branches))];
+    let attempt = |multiplicity| {
+        let selection = Selection {
+            admission: None,
+            candidates: Candidates::All,
+            values: vec![Scalar::Column(0.into(), 0.into(), CellKind::Node)],
+            condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
+            multiplicity,
+        };
+        let context = PairSelectCtx {
+            graph: work.plan.as_ref(),
+            bound,
+            selection: &selection,
+            args: &args,
+            chains: &[],
+        };
+        owner.compile_select_step(
+            &context,
+            &unions,
+            &work.context.dictionary,
+            &mut PrefixCompiler::default(),
+        )
+    };
+    assert!(attempt(Multiplicity::All).is_none());
+    let Some(StepResult::Union(projected)) = attempt(Multiplicity::Distinct) else {
+        panic!("expected a fused distinct projection")
+    };
+    assert_eq!(projected.len(), 2_usize);
 }

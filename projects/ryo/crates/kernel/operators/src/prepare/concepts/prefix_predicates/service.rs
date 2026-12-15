@@ -759,7 +759,7 @@ pub(crate) fn condition_needs(cond: &PrefixCondition) -> ConditionNeeds {
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::KindBinding for Owner
+    super::interface::PrefixPredicatesServicePort for Owner
 {
     fn bind_kinds(&self, expr: &CompiledExpr, required: &[LiteralWord]) -> Option<PrefixCondition> {
         use instrumentation::Instruments as _;

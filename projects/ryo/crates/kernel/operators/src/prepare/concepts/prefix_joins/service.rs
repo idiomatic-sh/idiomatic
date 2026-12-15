@@ -16,14 +16,13 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::concepts::prefix_fields::service::{
     TextBucketSink, and_field, collect_chain_text_buckets, field_always, field_is_false,
 };
-use crate::prepare::concepts::prefix_patterns::interface::PatternBinding as _;
-use crate::prepare::concepts::prefix_patterns::interface::PatternSources as _;
+use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort as _;
 use crate::prepare::concepts::prefix_patterns::schema::ResolvedInputChain;
 use crate::prepare::concepts::prefix_patterns::service::{
     finalize_multiplicity, is_connected, merge_opt_rel, merged_rel_option, resolve_out_col,
 };
 use crate::prepare::concepts::prefix_predicates::service::{and_expr, resolve_col_map};
-use crate::prepare::concepts::prefix_semijoins::interface::ProbedJoin as _;
+use crate::prepare::concepts::prefix_semijoins::interface::PrefixSemijoinsServicePort as _;
 use crate::prepare::concepts::prefix_semijoins::schema::ProbedJoinSpec;
 use crate::prepare::concepts::prefix_semijoins::service::refresh_unfiltered_text;
 use crate::steps::types::SourceOrdinal;
@@ -477,7 +476,7 @@ fn collect_inner_upstream_buckets(inputs: &InnerJoinInputs<'_>, merged: &mut Cha
 impl<
     Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort
         + crate::compare::concepts::binding::interface::BindingServicePort,
-> super::interface::PairCompilation for Owner
+> super::interface::PrefixJoinsServicePort for Owner
 {
     /// Finish compiling an inner 2-source `Select` join via register unification.
     fn compile_inner_join_pair(
@@ -600,7 +599,7 @@ impl<
         let result = if ctx.selection.admission.is_some() {
             None
         } else {
-            self.resolve_pair_inputs(ctx.graph, ctx.bound, ctx.chains, ctx.tree_source_fn)
+            self.resolve_pair_inputs(ctx.graph, ctx.bound, ctx.chains)
                 .and_then(|sources| self.compile_pair(ctx, sources, symbols, compiler))
         };
         let outcome = if result.is_some() {

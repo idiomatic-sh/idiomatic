@@ -1,5 +1,5 @@
 //! Verify physical provider demand collection across rules.
-use super::interface::DemandCollection as _;
+use super::interface::DemandsServicePort as _;
 use crate::prepare::service::logical_program;
 use crate::prepare::types::PreparedProgram;
 use rustc_hash::FxHashMap;
@@ -10,12 +10,17 @@ fn collects_empty_demands_for_empty_program() {
     let logical = logical_program();
     let mut prepared = PreparedProgram::default();
     let faults = FxHashMap::default();
-    crate::test_worker::kernels(
-        ryo_symbols::factory::new(instrumentation::Off),
-        instrumentation::Off,
-    )
-    .collect_demands(&mut prepared, &logical, &faults)
-    .expect("empty program collects");
+    let recorder = instrumentation::recording::Recorder::default();
+    let observation = crate::compare::service::ScalarFunctions::new(
+        crate::FunctionItems::all(),
+        recorder.clone(),
+    );
+    observation
+        .collect_demands(&mut prepared, &logical, &faults)
+        .expect("empty program collects");
+    let snapshot = recorder.snapshot().unwrap();
+    let entry = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::demands::service::collect_demands"];
+    assert_eq!(entry.calls, 1);
     assert!(prepared.as_ref().demands.is_empty());
 }
 
@@ -66,10 +71,11 @@ fn extracts_wildcard_free_equal_and_in_tests() {
         Comparator, ExpressionColumn, ExpressionPair, Function, PlanConstant, PlanExpression,
         RowComparison, SourceAlias,
     };
-    use crate::prepare::concepts::demands::interface::DemandSummary as _;
     use ryo_symbols::lookup::types::FrozenDictionary;
-    let binder = crate::compare::concepts::binding::service::PureBinder::new(
-        ryo_symbols::factory::new(instrumentation::Off),
+    let words = ryo_symbols::factory::new(instrumentation::Off);
+    let binder = crate::PrepareService::new(
+        crate::test_worker::kernels(words.clone(), instrumentation::Off),
+        words,
         instrumentation::Off,
     );
 
@@ -149,10 +155,11 @@ fn skips_wildcard_literals_in_equal_and_in() {
         Comparator, ExpressionColumn, ExpressionPair, PlanConstant, PlanExpression, RowComparison,
         SourceAlias,
     };
-    use crate::prepare::concepts::demands::interface::DemandSummary as _;
     use ryo_symbols::lookup::types::FrozenDictionary;
-    let binder = crate::compare::concepts::binding::service::PureBinder::new(
-        ryo_symbols::factory::new(instrumentation::Off),
+    let words = ryo_symbols::factory::new(instrumentation::Off);
+    let binder = crate::PrepareService::new(
+        crate::test_worker::kernels(words.clone(), instrumentation::Off),
+        words,
         instrumentation::Off,
     );
 

@@ -4,7 +4,7 @@ use crate::compare::types::{
 };
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::SelectArguments;
-use crate::prepare::concepts::demands::interface::DemandSummary as _;
+use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
 use crate::prepare::concepts::demands::service::{read_column, source};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -15,8 +15,10 @@ use ryo_table::table::{
 
 #[test]
 fn extracts_literal_glob_and_prefix_tests_from_select() {
-    let binder = crate::compare::concepts::binding::service::PureBinder::new(
-        ryo_symbols::factory::new(instrumentation::Off),
+    let words = ryo_symbols::factory::new(instrumentation::Off);
+    let binder = crate::PrepareService::new(
+        crate::test_worker::kernels(words.clone(), instrumentation::Off),
+        words,
         instrumentation::Off,
     );
     let shape = Shape::from(vec![ShapeColumn {

@@ -3,7 +3,7 @@ use crate::kernels::concepts::binding::interface::KernelPrepare;
 use crate::operator_catalog::collections::operators::interface::OperatorShape;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::prefix::interface::PrefixCompilation as _;
+use crate::prepare::concepts::prefix::interface::PrefixServicePort as _;
 use crate::prepare::interface::Prepare;
 use crate::prepare::types::BoundNode;
 use crate::prepare::types::{
@@ -403,9 +403,9 @@ impl<K: KernelPrepare, I: Instruments, Words: ryo_symbols::intern::interface::In
         kind_words: &[CellWord],
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
-        use crate::prepare::concepts::binding::interface::GraphBinding as _;
-        use crate::prepare::concepts::demands::interface::DemandCollection as _;
-        use crate::prepare::concepts::subgraph::interface::PartitionPlanning as _;
+        use crate::prepare::concepts::binding::interface::BindingServicePort as _;
+        use crate::prepare::concepts::demands::interface::DemandsServicePort as _;
+        use crate::prepare::concepts::subgraph::interface::SubgraphServicePort as _;
         let mut graph = self.build_graph(logical, symbols)?;
         let admission_faults = self.bind_steps(&mut graph, kind_words, symbols)?;
         self.collect_demands(&mut graph, logical, &admission_faults)?;
@@ -424,7 +424,7 @@ impl<K: KernelPrepare, I: Instruments, Words: ryo_symbols::intern::interface::In
         kind_words: &[CellWord],
         symbols: &mut ryo_symbols::intern::types::Dictionary,
     ) -> Result<rustc_hash::FxHashMap<PlanNodeId, OperatorFault>, OperatorFault> {
-        use crate::prepare::concepts::stop_meta::interface::StopMetadata as _;
+        use crate::prepare::concepts::stop_meta::interface::StopMetaServicePort as _;
         graph.as_mut().compile_cache = Some(std::sync::Mutex::default());
         let mut faults = rustc_hash::FxHashMap::default();
         let outcome = (|| -> Result<(), OperatorFault> {

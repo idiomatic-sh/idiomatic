@@ -4,8 +4,8 @@ use crate::prepare::types::{LogicalProgram, PreparedProgram};
 use crate::steps::types::PlanNodeId;
 use rustc_hash::FxHashMap;
 
-/// Resolve the input columns needed by emitted rules.
-pub(in crate::prepare) trait DemandCollection {
+/// Summarize each step and collect the input columns needed by emitted rules.
+pub(crate) trait DemandsServicePort {
     /// Traverse demanded predecessors independently for each rule without allocating dense rule IDs.
     fn collect_demands(
         &self,
@@ -13,10 +13,6 @@ pub(in crate::prepare) trait DemandCollection {
         logical: &LogicalProgram<'_>,
         admission_faults: &FxHashMap<PlanNodeId, OperatorFault>,
     ) -> Result<(), OperatorFault>;
-}
-
-/// Build tests and demand summaries with the selected dictionary service.
-pub(crate) trait DemandSummary {
     /// Retain conservative literal tests for screening an input before execution.
     fn tests(
         &self,
@@ -25,7 +21,8 @@ pub(crate) trait DemandSummary {
         expr: &crate::compare::types::PlanExpression,
         symbols: &mut ryo_symbols::intern::types::Dictionary,
         output: &mut Vec<crate::prepare::types::StepTest>,
-    );
+    ) where
+        Self: crate::compare::concepts::binding::interface::BindingServicePort;
     /// Summarize only facts representable by the public screen contract; the screen owns witness algebra.
     fn describe(
         &self,
@@ -34,5 +31,7 @@ pub(crate) trait DemandSummary {
         output: &ryo_table::table::schema::Shape,
         scope: crate::prepare::types::StepScope,
         symbols: &mut ryo_symbols::intern::types::Dictionary,
-    ) -> crate::prepare::types::StepSummary;
+    ) -> crate::prepare::types::StepSummary
+    where
+        Self: crate::compare::concepts::binding::interface::BindingServicePort;
 }

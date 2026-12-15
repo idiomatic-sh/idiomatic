@@ -369,8 +369,9 @@ fn compute_node_profile(
 impl<
     Owner: ObservationServicePort
         + OperatorShape<OperatorCall>
-        + crate::prepare::concepts::demands::interface::DemandSummary,
-> super::interface::GraphBinding for Owner
+        + crate::prepare::concepts::demands::interface::DemandsServicePort
+        + crate::compare::concepts::binding::interface::BindingServicePort,
+> super::interface::BindingServicePort for Owner
 {
     fn build_graph(
         &self,

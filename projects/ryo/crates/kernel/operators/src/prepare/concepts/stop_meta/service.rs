@@ -71,7 +71,7 @@ pub(crate) fn frame_gate_producer<'a>(
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::StopMetadata for Owner
+    super::interface::StopMetaServicePort for Owner
 {
     fn populate_stop_metadata(&self, graph: &mut PreparedProgram) {
         use instrumentation::Instruments as _;

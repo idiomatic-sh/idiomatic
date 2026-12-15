@@ -1,7 +1,7 @@
 //! Unit proofs for `prefix_anchors::service` multi-anchor plan construction and hop ordering.
 #![cfg(test)]
 
-use super::interface::PrefixDispatch as _;
+use super::interface::PrefixAnchorsServicePort as _;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, CompiledExpr, RegState};
 use crate::prepare::concepts::prefix::types::{

@@ -1,5 +1,5 @@
 //! Verify logical graph binding resolves shapes, demands, and recipes.
-use super::interface::GraphBinding as _;
+use super::interface::BindingServicePort as _;
 use crate::compare::service::CompareService;
 use crate::kernels::service::KernelsService;
 use crate::prepare::interface::Prepare as _;

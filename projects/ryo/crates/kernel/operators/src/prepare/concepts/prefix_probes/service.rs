@@ -321,25 +321,12 @@ pub(crate) fn compile_antijoin(
     bound: &BoundNode,
     args: &AntijoinArguments,
     chains: &[Option<ChainState>],
-    tree_source_fn: fn(RelationInput, &[ColumnNumber], &Shape) -> Option<ChainState>,
 ) -> Option<ChainState> {
     if args.left_on.len() != args.right_on.len() || args.left_on.is_empty() {
         return None;
     }
-    let left_res = resolve_input_chain(
-        graph,
-        bound,
-        SourceOrdinal::from(0_usize),
-        chains,
-        tree_source_fn,
-    )?;
-    let right_res = resolve_input_chain(
-        graph,
-        bound,
-        SourceOrdinal::from(1_usize),
-        chains,
-        tree_source_fn,
-    )?;
+    let left_res = resolve_input_chain(graph, bound, SourceOrdinal::from(0_usize), chains)?;
+    let right_res = resolve_input_chain(graph, bound, SourceOrdinal::from(1_usize), chains)?;
     let mut left = left_res.chain;
     let right = right_res.chain;
     if left.mode != PrefixMaterializeMode::Direct || right.mode != PrefixMaterializeMode::Direct {
@@ -520,7 +507,6 @@ fn resolve_axis_domain(
     edges_rel: RelationInput,
     elements_rel: &mut Option<RelationInput>,
     chains: &[Option<ChainState>],
-    tree_source_fn: fn(RelationInput, &[ColumnNumber], &Shape) -> Option<ChainState>,
 ) -> Option<ResolvedAxisDomain> {
     if let Some(univ) =
         resolve_universal_axis_domain(graph, bound, direction, edges_rel, *elements_rel)
@@ -533,13 +519,7 @@ fn resolve_axis_domain(
             all_spans: Presence::Absent,
         });
     }
-    let dom_res = resolve_input_chain(
-        graph,
-        bound,
-        SourceOrdinal::from(2_usize),
-        chains,
-        tree_source_fn,
-    )?;
+    let dom_res = resolve_input_chain(graph, bound, SourceOrdinal::from(2_usize), chains)?;
     let dom = dom_res.chain;
     if dom.mode != PrefixMaterializeMode::Direct
         || dom.regs.len() != 1
@@ -592,16 +572,9 @@ pub(crate) fn compile_axis(
     bound: &BoundNode,
     args: &AxisArguments,
     chains: &[Option<ChainState>],
-    tree_source_fn: fn(RelationInput, &[ColumnNumber], &Shape) -> Option<ChainState>,
 ) -> Option<ChainState> {
     let direction = map_axis_direction(args.direction)?;
-    let source_input = resolve_input_chain(
-        graph,
-        bound,
-        SourceOrdinal::from(0_usize),
-        chains,
-        tree_source_fn,
-    )?;
+    let source_input = resolve_input_chain(graph, bound, SourceOrdinal::from(0_usize), chains)?;
     let mut from = source_input.chain;
     if from.mode != PrefixMaterializeMode::Direct
         || from.dedup == PrefixDedup::Distinct
@@ -631,7 +604,6 @@ pub(crate) fn compile_axis(
         edges_rel,
         &mut from.elements_rel,
         chains,
-        tree_source_fn,
     )?;
 
     let Ok(rel_idx) = u8::try_from(from.regs.len()) else {
@@ -664,7 +636,7 @@ pub(crate) fn compile_axis(
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::ObservationServicePort>
-    super::interface::SiblingBinding for Owner
+    super::interface::PrefixProbesServicePort for Owner
 {
     fn bind_sibling(
         &self,

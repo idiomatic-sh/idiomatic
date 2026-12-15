@@ -6,7 +6,7 @@ use crate::prepare::concepts::prefix::types::PrefixReg;
 use ryo_tree::tree_read::types::Presence;
 
 /// Merge a probed input directly or lower a structural witness.
-pub(crate) trait ProbedJoin {
+pub(crate) trait PrefixSemijoinsServicePort {
     /// Compile a probe while retaining just the requested output columns.
     fn compile_probed_semijoin(
         &self,
