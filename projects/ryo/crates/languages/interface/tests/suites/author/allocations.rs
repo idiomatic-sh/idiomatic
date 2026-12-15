@@ -15,6 +15,7 @@ fn measure_spelling() {
     let _profiler = Profiler::builder().testing().build();
     let mut buffer = FloatBuffer::default();
     let before = crate::blocks();
+    let retained = crate::live_bytes();
     let decoder = crate::subject::factory::new(Off).decoded();
     for (bits, length) in [
         ((-0.0_f64).to_bits(), 4),
@@ -24,6 +25,11 @@ fn measure_spelling() {
         let text = decoder.binary64_text(FloatBits::from(hint::black_box(bits)), &mut buffer);
         assert_eq!(<&str>::from(text).len(), length);
     }
+    assert_eq!(
+        crate::live_bytes(),
+        retained,
+        "no spelling may retain heap storage"
+    );
     assert_eq!(
         crate::blocks(),
         before,
