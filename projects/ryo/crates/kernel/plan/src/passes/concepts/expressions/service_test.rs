@@ -3,6 +3,7 @@ use super::interface::ExpressionsServicePort;
 use super::types::{ColumnTarget, MarkCount, Mention, ReadAlias};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service as expansion;
+use crate::expansion::types::Steps;
 use crate::lower_fixture;
 use hashbrown::HashSet;
 use instrumentation::Off;
@@ -103,20 +104,8 @@ fn check(service: &impl ExpressionsServicePort) {
         Mention::Absent
     );
 
-    let query = r#"let a = select id, file, span from "syntax-tree";
-let b = select id, file, kind from "syntax-tree";
-let j = select a.id as id, a.file as file, a.span as span, b.kind as kind from a as a join b as b on a.file = b.file;
-let f = select id, file, span from j where kind = "call";
-emit f subject file key(span);"#;
-    let pack = lower_fixture::single_pack("filter", query);
-    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
-    let mut expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
-        pack: &pack,
-        hosted: &[],
-        declared: &[],
-        bound_observations: &[],
-    });
-    let selects: Vec<_> = expansion::calls(&expanded.steps)
+    let mut steps = filtered_join();
+    let selects: Vec<_> = expansion::calls(&steps)
         .iter()
         .enumerate()
         .filter(|(_, call)| matches!(call, OperatorCall::Select(_)))
@@ -126,8 +115,27 @@ emit f subject file key(span);"#;
         panic!("expected two inputs, a join and a filter")
     };
     assert_eq!(
-        service.step_inputs(&expanded.steps, *join),
+        service.step_inputs(&steps, *join),
         StepInputs(vec![*left, *right])
     );
-    assert_eq!(service.mark_pushdowns(&mut expanded.steps), MarkCount(1));
+    assert_eq!(service.mark_pushdowns(&mut steps), MarkCount(1));
+}
+
+/// Two independently selected inputs feed a join with a single filtered reader.
+fn filtered_join() -> Steps {
+    let query = r#"let a = select id, file, span from "syntax-tree";
+let b = select id, file, kind from "syntax-tree";
+let j = select a.id as id, a.file as file, a.span as span, b.kind as kind from a as a join b as b on a.file = b.file;
+let f = select id, file, span from j where kind = "call";
+emit f subject file key(span);"#;
+    let pack = lower_fixture::single_pack("filter", query);
+    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
+    lower_fixture::expansion(CatalogService, ops, Off)
+        .expand(ExpandRequest {
+            pack: &pack,
+            hosted: &[],
+            declared: &[],
+            bound_observations: &[],
+        })
+        .steps
 }
