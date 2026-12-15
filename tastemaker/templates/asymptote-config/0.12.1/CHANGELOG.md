@@ -1,3 +1,7 @@
+## 0.12.1
+
+Run the pinned nightly doctests on pull requests as well as local checks. Nextest cannot run documentation examples.
+
 # asymptote-config 0.12.0
 
 - Migrate to Asymptote 0.2.0 schema (`groups = [...]`, no `inputs`).

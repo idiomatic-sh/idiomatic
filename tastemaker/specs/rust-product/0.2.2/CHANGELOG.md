@@ -1,3 +1,7 @@
+## 0.2.2
+
+Require the pull request doctest group in the shared Asymptote template.
+
 # 0.2.1
 
 - Bump `cargo-workspace` to `0.16.1` (`serde = "=1.0.230"`).

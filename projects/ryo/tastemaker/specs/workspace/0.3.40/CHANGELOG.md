@@ -1,3 +1,7 @@
+## 0.3.40
+
+Check the Ryo pull request doctest gate against the product template.
+
 ## 0.3.39
 
 Resolve qualified fill calls and require the actual lent column at handoff.
