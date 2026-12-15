@@ -4,7 +4,7 @@ use ryo_table::table::types::{CellKind, CellWord};
 use std::borrow::Cow;
 
 /// A typed word read from a row or produced by a scalar call.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ScalarCell(pub CellKind, pub CellWord);
 
 /// The spelling of a rendered cell; dictionary and path bytes are borrowed whenever possible.
@@ -65,4 +65,33 @@ pub(crate) struct PatternCache {
         PatternBytes,
         Result<regex::bytes::Regex, crate::operator_catalog::errors::OperatorFault>,
     >,
+}
+
+/// Lifetime scope of a dynamically compiled pattern inside [`super::types::AnswerBank`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DynamicPatternScope {
+    /// Pattern `TextId` belongs to the frozen base dictionary and survives across files.
+    Base,
+    /// Pattern `TextId` belongs to the per-file local dictionary and clears at file end.
+    Local,
+}
+
+/// Cache occupancy status for a dynamic pattern lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DynamicPatternState {
+    /// Compiled pattern is already cached in [`super::types::AnswerBank`].
+    Cached,
+    /// Caller must compile the pattern via its injected [`crate::compare::interface::CompareServicePort`] collaborator and store it.
+    Missing,
+}
+
+/// Resolved dynamic-pattern cache slot returned by a dynamic pattern lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DynamicPatternSlot {
+    /// Cache key pairing scalar function and pattern `TextId`.
+    pub key: super::types::DynamicPatternKey,
+    /// Whether the key lives in the base or per-file dynamic cache.
+    pub scope: DynamicPatternScope,
+    /// Whether the compiled matcher is already present in `answers`.
+    pub state: DynamicPatternState,
 }

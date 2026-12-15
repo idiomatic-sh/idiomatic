@@ -4,6 +4,7 @@ pub(crate) mod glob_pattern;
 pub(crate) mod kernel_binding;
 pub(crate) mod scalar_bindings;
 pub(crate) mod scalar_dispatch;
+pub(crate) mod scalar_evaluation;
 pub(crate) mod scalar_literals;
 pub(crate) mod scalar_selection;
 pub(crate) mod scalar_words;

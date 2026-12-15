@@ -5,14 +5,13 @@ use crate::compare::collections::functions::interface::{
 };
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
+use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::compare::schema::ScalarCell;
 use crate::compare::service::ScalarFunctions;
-use crate::compare::service::{
-    compare, compare_cells, matched, read_row_cell, spelling, spelling_id, test_scalar, verdict,
-};
+use crate::compare::service::{read_row_cell, spelling_id, verdict};
 use crate::compare::types::{Function, Membership, PredicateOutcome, Scalar};
 use crate::kernels::concepts::band::interface::BandServicePort as _;
 use crate::kernels::concepts::binding::interface::KernelPrepare;
@@ -654,14 +653,14 @@ impl<
             Scalar::Compare(op, left, right) => {
                 let lv = self.evaluate_row(left, columns, rows, answers, res)?;
                 let rv = self.evaluate_row(right, columns, rows, answers, res)?;
-                compare_cells(*op, left, right, lv, rv, res)
+                res.compare_cells(*op, left, right, lv, rv)
             }
             Scalar::Member(left, items, neg) => {
                 let subject = self.evaluate_row(left, columns, rows, answers, res)?;
                 let mut hit = false;
                 for entry in items {
                     let alt = self.evaluate_row(entry, columns, rows, answers, res)?;
-                    if compare(subject, alt, res) == Some(std::cmp::Ordering::Equal) {
+                    if res.compare(subject, alt) == Some(std::cmp::Ordering::Equal) {
                         hit = true;
                         break;
                     }
@@ -670,11 +669,11 @@ impl<
             }
             Scalar::MemberSet(left, kind, set, neg) => {
                 let subject = self.evaluate_row(left, columns, rows, answers, res)?;
-                crate::compare::service::evaluate_member_set(subject, *kind, set, *neg, res)
+                res.evaluate_member_set(subject, *kind, set, *neg)
             }
             Scalar::Test(test, left, scope) => {
                 let value = self.evaluate_row(left, columns, rows, answers, res)?;
-                test_scalar(test, value, *scope, Some(answers), res)
+                res.test_scalar(test, value, *scope, Some(answers))
             }
             Scalar::RejectedPattern(pattern, reason, arguments) => {
                 for argument in arguments {
@@ -715,8 +714,8 @@ impl<
                         }
                         let test = self
                             .compare
-                            .bind(*function, spelling(right, res).0.as_ref().into())?;
-                        ScalarCell::from(matched(left, &test, res))
+                            .bind(*function, res.spelling(right).0.as_ref().into())?;
+                        ScalarCell::from(res.matched(left, &test))
                     }
                 }
             }
@@ -732,31 +731,27 @@ impl<
         answers: &mut crate::compare::types::AnswerBank,
         res: &mut impl ScalarWordsServicePort,
     ) -> Result<ScalarCell, OperatorFault> {
-        let Some(slot) =
-            crate::compare::service::lookup_dynamic_pattern_slot(function, right, answers, res)
-        else {
+        let Some(slot) = res.lookup_dynamic_pattern_slot(function, right, answers) else {
             let test = self
                 .compare
-                .bind(function, spelling(right, res).0.as_ref().into())?;
-            return Ok(ScalarCell::from(matched(left, &test, res)));
+                .bind(function, res.spelling(right).0.as_ref().into())?;
+            return Ok(ScalarCell::from(res.matched(left, &test)));
         };
-        if slot.state == crate::compare::service::DynamicPatternState::Missing {
+        if slot.state == crate::compare::schema::DynamicPatternState::Missing {
             let compiled = self.compare.bind(
                 function,
                 ryo_symbols::lookup::types::TextBytes::from(&res.symbols()[slot.key.symbol]),
             )?;
             crate::compare::service::store_dynamic_pattern(answers, slot.key, slot.scope, compiled);
         }
-        if let Some(cell) = crate::compare::service::eval_cached_dynamic_pattern(
-            answers, slot.key, slot.scope, left, res,
-        ) {
+        if let Some(cell) = res.eval_cached_dynamic_pattern(answers, slot.key, slot.scope, left) {
             return Ok(cell);
         }
         let test = self.compare.bind(
             function,
             ryo_symbols::lookup::types::TextBytes::from(&res.symbols()[slot.key.symbol]),
         )?;
-        Ok(ScalarCell::from(matched(left, &test, res)))
+        Ok(ScalarCell::from(res.matched(left, &test)))
     }
 
     /// Execute a distinct two-source select using sorted-band or pushdown equijoin.

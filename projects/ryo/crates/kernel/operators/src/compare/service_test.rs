@@ -746,3 +746,114 @@ fn glob_list_enters_the_selected_member_once_and_scalar_binders_reject_lists() {
         Err(OperatorFault::WrongBinding)
     ));
 }
+
+#[test]
+fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
+    use ryo_symbols::lookup::types::FrozenDictionary;
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
+    let symbol = dictionaries.intern(&mut dictionary, b"src/".as_slice().into());
+    let mut words = DynamicTestWords {
+        dictionaries,
+        dict: dictionary,
+        path: b"src/lib.rs".to_vec(),
+    };
+    let compiled = CompareService::new(crate::FunctionItems::all(), Off)
+        .bind(Function::StartsWith, b"src/".as_slice().into())
+        .expect("valid prefix");
+    check(&mut words, &compiled, symbol);
+}
+
+fn check(
+    service: &mut impl super::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort,
+    predicate: &super::types::BoundComparison,
+    symbol: ryo_symbols::lookup::types::TextId,
+) {
+    use super::schema::{DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, ScalarCell};
+    use super::types::{
+        AnswerBank, AnswerScope, Comparator, DynamicPatternKey, Membership, Scalar,
+    };
+    use ryo_table::table::types::CellKind;
+    use std::cmp::Ordering;
+    let file = ScalarCell(CellKind::File, 1_u64.into());
+    let pattern = ScalarCell(CellKind::Symbol, u64::from(u32::from(symbol)).into());
+    let low = ScalarCell(CellKind::Number, 1_u64.into());
+    let high = ScalarCell(CellKind::Number, 7_u64.into());
+    let yes = ScalarCell(CellKind::Flag, 1_u64.into());
+    let no = ScalarCell(CellKind::Flag, 0_u64.into());
+    assert_eq!(service.spelling(file).0.as_ref(), b"src/lib.rs");
+    assert_eq!(service.spelling(pattern).0.as_ref(), b"src/");
+    assert_eq!(service.matched(file, predicate), PredicateOutcome::Holds);
+    assert_eq!(service.matched(low, predicate), PredicateOutcome::Fails);
+    assert_eq!(
+        service.test_scalar(predicate, file, AnswerScope::Shared, None),
+        yes
+    );
+    assert_eq!(
+        service.test_scalar(predicate, low, AnswerScope::Shared, None),
+        no
+    );
+    assert_eq!(service.compare(low, high), Some(Ordering::Less));
+    assert_eq!(service.compare(high, low), Some(Ordering::Greater));
+    let one = Scalar::Value(low.0, low.1);
+    let seven = Scalar::Value(high.0, high.1);
+    assert_eq!(
+        service.compare_cells(Comparator::Less, &one, &seven, low, high),
+        yes
+    );
+    assert_eq!(
+        service.compare_cells(Comparator::Less, &seven, &one, high, low),
+        no
+    );
+    let set = super::service::build_symbol_set(&[1_u64.into()]);
+    assert_eq!(
+        service.evaluate_member_set(low, CellKind::Number, &set, Membership::Inside),
+        yes
+    );
+    assert_eq!(
+        service.evaluate_member_set(high, CellKind::Number, &set, Membership::Inside),
+        no
+    );
+    let mut bank = AnswerBank::default();
+    let key = DynamicPatternKey {
+        function: Function::GlobAny,
+        symbol,
+    };
+    let scope = DynamicPatternScope::Local;
+    assert_eq!(
+        service.lookup_dynamic_pattern_slot(Function::GlobAny, low, &mut bank),
+        None
+    );
+    assert_eq!(
+        service.lookup_dynamic_pattern_slot(Function::GlobAny, pattern, &mut bank),
+        Some(DynamicPatternSlot {
+            key,
+            scope,
+            state: DynamicPatternState::Missing
+        })
+    );
+    assert_eq!(
+        service.eval_cached_dynamic_pattern(&mut bank, key, scope, file),
+        None
+    );
+    let compiled = CompareService::new(crate::FunctionItems::all(), Off)
+        .bind(Function::GlobAny, b"src/".as_slice().into())
+        .expect("valid literal glob");
+    super::service::store_dynamic_pattern(&mut bank, key, scope, compiled);
+    assert_eq!(
+        service.lookup_dynamic_pattern_slot(Function::GlobAny, pattern, &mut bank),
+        Some(DynamicPatternSlot {
+            key,
+            scope,
+            state: DynamicPatternState::Cached
+        })
+    );
+    assert_eq!(
+        service.eval_cached_dynamic_pattern(&mut bank, key, scope, file),
+        Some(no)
+    );
+    assert_eq!(
+        service.eval_cached_dynamic_pattern(&mut bank, key, scope, pattern),
+        Some(yes)
+    );
+}

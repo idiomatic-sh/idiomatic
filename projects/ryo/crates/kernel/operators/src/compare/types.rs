@@ -225,7 +225,7 @@ impl From<ExpressionTree> for SharedExpression {
 pub(crate) struct ExpressionTree(pub std::sync::Arc<PlanExpression>);
 impl AsRef<PlanExpression> for SharedExpression {
     fn as_ref(&self) -> &PlanExpression {
-        self.0.0.as_ref()
+        &self.0.0
     }
 }
 /// The alias a select gives a source, which its columns are read under: written after `as`, or none.

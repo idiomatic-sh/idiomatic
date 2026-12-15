@@ -134,8 +134,9 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
 
 #[test]
 fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
+    use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
     use crate::compare::schema::ScalarCell;
-    use crate::compare::service::{evaluate_member_set, verdict};
+    use crate::compare::service::verdict;
     use crate::compare::types::{
         Comparator, ExpressionPair, Membership, PredicateOutcome, RowComparison,
     };
@@ -217,23 +218,16 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
     };
     let null_cell = ScalarCell(CellKind::Symbol, u64::MAX.into());
     assert_eq!(
-        verdict(evaluate_member_set(
+        verdict(res.evaluate_member_set(
             null_cell,
             CellKind::Symbol,
             set,
             Membership::OutsidePresent,
-            &mut res,
         )),
         PredicateOutcome::Fails
     );
     assert_eq!(
-        verdict(evaluate_member_set(
-            null_cell,
-            CellKind::Symbol,
-            set,
-            Membership::Outside,
-            &mut res,
-        )),
+        verdict(res.evaluate_member_set(null_cell, CellKind::Symbol, set, Membership::Outside,)),
         PredicateOutcome::Holds
     );
 }
