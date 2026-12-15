@@ -1,3 +1,7 @@
+## 0.1.9
+
+Verify returned handles by binding them on the same service and reading an independently checked result.
+
 ## 0.1.8
 
 Recognize a verified output mutation alongside an independent consuming selector. Distinguish explicit record labels from reads of mutated values.

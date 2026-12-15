@@ -566,7 +566,9 @@ let reader-results = intersection(left=complete-output,right=with-inputs);
 let reader-invocations = select b.checker as checker,b.site as site,t.text as operation,b.file as file,b.port as port from bound-buffers as b join tokens as t on b.site=t.site where t.pos=10;
 
 let ordinary-reads = union(left=data-reads,right=called);
-let value-reads = union(left=ordinary-reads,right=reader-results);
+let projection-reads = union(left=ordinary-reads,right=reader-results);
+let chained-reads = select site from nonempty;
+let value-reads = union(left=projection-reads,right=chained-reads);
 let value-assertions = select g.id as site from groups as g join value-reads as r on g.id=r.site;
 let standard-reads = antijoin(left=value-assertions,right=qualified-sites,left-on=["site"],right-on=["site"]);
 let ordinary-invocations = select i.checker as checker,i.site as site,i.operation as operation,i.file as file,i.port as port from invocations as i join generic as g on i.checker=g.id and i.subject=g.subject;
@@ -599,7 +601,69 @@ let clean-reads = antijoin(left=direct-reads,right=read-blocked,left-on=["site"]
 let named-reads = antijoin(left=clean-reads,right=shadows,left-on=["checker"],right-on=["checker"]);
 let value-candidates = select i.site as site,e.path as path,e.service as service,i.file as file,i.port as port,i.operation as operation from named-reads as i join exercised as e on i.file=e.file;
 let value-targets = select i.site as site,i.file as file,o.id as id from value-candidates as i join operations as o on i.path=o.path and i.service=o.service and i.port=o.port and i.operation=o.operation;
-let comparable = select t.site as site,t.file as file,t.id as id from value-targets as t join read-ops as r on t.id=r.id;
+let readable-calls = select t.site as site,t.file as file,t.id as id from value-targets as t join read-ops as r on t.id=r.id;
+let comparable = select r.site as site,r.file as file,r.id as id from readable-calls as r join projection-reads as p on r.site=p.site;
+let handle-spellings = select r.id as id,t.target as spelling from returns as r join types as t on r.ty=t.owner;
+let rebinders = select id from handle-spellings where spelling="Self";
+let binding-inputs = select r.id as method,e.id as id from rebinders as r join edges as e on r.id=e.parent where e.kind="param-list";
+let binding-slots = select r.method as method,e.id as id from binding-inputs as r join edges as e on r.id=e.parent where e.kind="param";
+let binding-refs = select r.method as method,e.id as id from binding-slots as r join edges as e on r.id=e.parent where e.kind="ref-type";
+let bound-handles = select r.method as method,t.target as spelling from binding-refs as r join types as t on r.id=t.owner where matches(t.target,"^Self::[A-Za-z_][A-Za-z_0-9]*$");
+let handle-methods = select b.method as method,b.spelling as spelling,o.path as path from bound-handles as b join operations as o on b.method=o.id;
+let handle-productions = select h.id as id,h.spelling as spelling,o.path as path from handle-spellings as h join operations as o on h.id=o.id where matches(h.spelling,"^Self::[A-Za-z_][A-Za-z_0-9]*$");
+let handle-pairs = select b.method as method,h.id as producer from handle-methods as b join handle-productions as h on b.path=h.path and b.spelling=h.spelling;
+let local-factories = select o.path as path,o.port as port,o.service as service,o.operation as operation,h.method as method,h.producer as producer from handle-pairs as h join operations as o on h.producer=o.id;
+let matched-handles = select f.operation as operation,f.method as method,f.producer as producer from local-factories as f join operations as o on f.method=o.id and f.path=o.path and f.port=o.port and f.service=o.service;
+let handle-sites = select c.site as site,c.file as file,c.id as method,m.producer as producer,m.operation as operation from readable-calls as c join matched-handles as m on c.id=m.method;
+let handle-arguments = select h.site as site,h.operation as operation,h.file as file,h.producer as producer,h.method as method,i.subject as subject from handle-sites as h join invocations as i on h.site=i.site;
+let handle-content = select c.site as site,c.child as id,t.kind as kind,t.text as text from contents-of-read as c join tree as t on c.child=t.id where not glob_any(t.kind,"{whitespace,comment}");
+let handle-parts = select h.site as site,h.id as id,h.kind as kind,h.text as text,e.ordinal as pos from handle-content as h join "syntax-child" as e on h.id=e.child;
+let handle-order = select h.id as id,p.id as earlier from handle-parts as h join handle-parts as p on h.site=p.site where p.pos<h.pos;
+let handle-indices = group-count(from=handle-order,keys=["id"],count="pos",distinct="earlier");
+let handle-tokens = select h.site as site,h.kind as kind,h.text as text,p.pos as pos from handle-parts as h join handle-indices as p on h.id=p.id;
+let matched-parts = select t.site as site,t.pos as pos from handle-tokens as t join handle-arguments as a on t.site=a.site where t.pos=1 and t.kind="amp" or t.pos=2 and t.kind="ident" and t.text=a.subject or t.pos=3 and t.kind="dot" or t.pos=4 and t.kind="ident" and t.text=a.operation or t.pos=5 and t.kind="token-tree" or t.pos=6 and t.kind="r-paren";
+let handle-lengths = group-count(from=matched-parts,keys=["site"],count="n",distinct="pos");
+let exact-handles = select site from handle-lengths where n=6;
+let handle-consumers = select h.site as site,h.file as file,h.producer as producer,h.method as method,n.method as reader from handle-arguments as h join nonempty as n on h.site=n.site;
+let handle-operations = select c.site as site,c.file as file,c.producer as producer,c.method as method,c.reader as reader,o.path as path,o.port as port,o.service as service from handle-consumers as c join operations as o on c.method=o.id;
+let handle-access = select h.site as site,h.file as file,h.method as method,h.producer as producer,o.id as reader from handle-operations as h join operations as o on h.path=o.path and h.service=o.service and h.port=o.port and h.reader=o.operation where o.id!=h.producer and o.id!=h.method;
+let handle-observed = select h.site as site,h.file as file,h.method as method,h.producer as producer from handle-access as h join infallible as r on h.reader=r.id and h.file=r.file;
+let observed-handles = select h.site as site,h.file as file,h.method as method,h.producer as producer from handle-observed as h join exact-handles as e on h.site=e.site;
+let handle-probes = select h.site as site,h.operation as reader,h.subject as subject,h.checker as checker from ends as h join pre-groups as g on h.site=g.id;
+let verified-probes = antijoin(left=handle-probes,right=qualified-sites,left-on=["site"],right-on=["site"]);
+let probe-answers = select p.site as site,p.reader as reader,p.subject as subject,p.checker as checker,t.text as answer from verified-probes as p join tokens as t on p.site=t.site where t.pos=6 and glob_any(t.kind,"{ident,int-number,string,true-kw,false-kw}");
+let handle-readers = select h.site as site,h.reader as reader,i.subject as subject,i.checker as checker from handle-consumers as h join invocations as i on h.site=i.site;
+let handle-answers = select h.site as site,h.reader as reader,h.subject as subject,h.checker as checker,t.text as answer from handle-readers as h join tokens as t on h.site=t.site where t.pos=9 and glob_any(t.kind,"{ident,int-number,string,true-kw,false-kw}");
+let single-handle-answer = select site from tokens where pos=10 and glob_any(kind,"{r-paren,comma}");
+let whole-probes = select p.site as site,p.reader as reader,p.subject as subject,p.checker as checker,p.answer as answer from probe-answers as p join single-answer as s on p.site=s.site;
+let whole-handles = select h.site as site,h.reader as reader,h.subject as subject,h.checker as checker,h.answer as answer from handle-answers as h join single-handle-answer as s on h.site=s.site;
+let probe-pairs = select p.checker as checker,p.site as probe,h.site as site from whole-probes as p join whole-handles as h on p.checker=h.checker and p.subject=h.subject and p.reader=h.reader and p.answer=h.answer;
+let sites-to-locate = select id from all-groups;
+let site-statements = axis(from=sites-to-locate,relation="syntax-child",direction=nearest-ancestor,domain=statement-ids);
+let site-lines = select s.id as site,l.pos as pos from site-statements as s join lines as l on s.related=l.stmt;
+let positioned-probes = select p.checker as checker,p.probe as probe,p.site as site,l.pos as prior from probe-pairs as p join site-lines as l on p.probe=l.site;
+let ordered-probes = select p.checker as checker,p.probe as probe,p.site as site,p.prior as prior,l.pos as later from positioned-probes as p join site-lines as l on p.site=l.site where p.prior<l.pos;
+let interrupted-probes = select p.site as site,p.probe as probe from ordered-probes as p join lines as l on p.checker=l.checker where p.prior<l.pos and l.pos<p.later;
+let adjacent-probes = antijoin(left=ordered-probes,right=interrupted-probes,left-on=["site","probe"],right-on=["site","probe"]);
+let first-input = select p.site as site,t.id as id from adjacent-probes as p join tokens as t on p.probe=t.site where t.pos=4;
+let second-input = select p.site as site,t.id as id from adjacent-probes as p join tokens as t on p.site=t.site where t.pos=7;
+let probe-inputs = union(left=first-input,right=second-input);
+let probe-nodes = select i.site as site,i.id as owner,e.child as id,e.ordinal as pos from probe-inputs as i join "syntax-child" as e on i.id=e.parent;
+let probe-atoms = select p.site as site,p.owner as owner,p.id as id,p.pos as pos,t.kind as kind,t.text as text from probe-nodes as p join tree as t on p.id=t.id where not glob_any(t.kind,"{whitespace,comment}");
+let complex-inputs = select site from probe-atoms where not glob_any(kind,"{l-paren,r-paren,comma,ident,int-number,string,true-kw,false-kw}");
+let atom-order = select p.id as id,q.id as earlier from probe-atoms as p join probe-atoms as q on p.owner=q.owner where q.pos<p.pos;
+let atom-index = group-count(from=atom-order,keys=["id"],count="pos",distinct="earlier");
+let atom-values = select p.site as site,p.owner as owner,p.kind as kind,p.text as text,i.pos as pos from probe-atoms as p join atom-index as i on p.id=i.id;
+let prior-args = select a.site as site,a.kind as kind,a.text as text,a.pos as pos from atom-values as a join first-input as f on a.owner=f.id;
+let later-args = select a.site as site,a.kind as kind,a.text as text,a.pos as pos from atom-values as a join second-input as f on a.owner=f.id;
+let different-args = antijoin(left=prior-args,right=later-args,left-on=["site","kind","text","pos"],right-on=["site","kind","text","pos"]);
+let inconsistent-probes = select site from different-args;
+let unsafe-probes = union(left=inconsistent-probes,right=complex-inputs);
+let contrasting = antijoin(left=adjacent-probes,right=unsafe-probes,left-on=["site"],right-on=["site"]);
+let checked-handles = select h.site as site,h.file as file,h.method as method,h.producer as producer from observed-handles as h join contrasting as c on h.site=c.site;
+let handle-creations = select producer as id,file from checked-handles;
+let handle-bindings = select method as id,file from checked-handles;
+let exercised-handles = union(left=handle-creations,right=handle-bindings);
 let opaque-methods = select id from opaque-returns;
 let plain-data = antijoin(left=comparable,right=opaque-methods,left-on=["id"],right-on=["id"]);
 let projections-and-readers = union(left=projected,right=reader-results);
@@ -643,7 +707,8 @@ let tested-output = union(left=borrowed-output,right=owned-output);
 let written-effects = select c.id as id,t.file as file from commands as c join tested-output as t on c.path=t.path and c.service=t.service and c.port=t.port and c.operation=t.operation;
 let projections = union(left=views,right=written-effects);
 let existing-proof = union(left=direct-proof,right=returned-proof);
-let proven = union(left=existing-proof,right=projections);
+let ordinary-proof = union(left=existing-proof,right=projections);
+let proven = union(left=ordinary-proof,right=exercised-handles);
 
 let coverage = select o.path as path,o.port as port,o.id as id,p.file as file from operations as o join proven as p on o.id=p.id;
 let needed = group-count(from=operations,keys=["path","port"],count="total",distinct="id");
@@ -3238,6 +3303,237 @@ fn check(input: impl super::interface::InputsServicePort) {
     assert_eq!(out, 7);
 
     assert_eq!(input.reader().read(5), 6);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "associated-handle-verified"
+scenario = "An associated handle is borrowed to bind the same service and read a checked value."
+given.files.'src/read/service.rs' = '''
+impl ReaderServicePort for ReaderService {
+    type Handle = Guard;
+    fn acquire(&self, key: usize) -> Self::Handle { Guard(key) }
+    fn bind(&self, guard: &Self::Handle) -> Self { Self(guard.0) }
+    fn read(&self, n: usize) -> usize { self.0 + n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn exercises() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReaderServicePort) {
+    assert_ne!(service.read(4), 7);
+    assert_eq!(service.bind(&service.acquire(3)).read(4), 7);
+    assert_eq!(service.read(4), 4);
+}
+'''
+
+[[scenarios]]
+id = "associated-handle-foreign"
+scenario = "An unrelated factory cannot supply evidence for the selected service."
+given.files.'src/read/service.rs' = '''
+impl ReaderServicePort for ReaderService {
+    type Handle = Guard;
+    fn acquire(&self, key: usize) -> Self::Handle { Guard(key) }
+    fn bind(&self, guard: &Self::Handle) -> Self { Self(guard.0) }
+    fn read(&self, n: usize) -> usize { self.0 + n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn exercises() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReaderServicePort) {
+    assert_ne!(service.read(4), 7);
+    assert_eq!(service.bind(&other.acquire(3)).read(4), 7);
+    assert_eq!(service.read(4), 4);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "associated-handle-self-comparison"
+scenario = "A second read on the tested service cannot be the expectation."
+given.files.'src/read/service.rs' = '''
+impl ReaderServicePort for ReaderService {
+    type Handle = Guard;
+    fn acquire(&self, key: usize) -> Self::Handle { Guard(key) }
+    fn bind(&self, guard: &Self::Handle) -> Self { Self(guard.0) }
+    fn read(&self, n: usize) -> usize { self.0 + n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn exercises() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReaderServicePort) {
+    assert_ne!(service.read(4), 7);
+    assert_eq!(service.bind(&service.acquire(3)).read(4), service.read(4));
+    assert_eq!(service.read(4), 4);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "associated-handle-wrong-type"
+scenario = "A borrowed type must match the returned associated handle."
+given.files.'src/read/service.rs' = '''
+impl ReaderServicePort for ReaderService {
+    type Handle = Guard;
+    fn acquire(&self, key: usize) -> Self::Handle { Guard(key) }
+    fn bind(&self, guard: &Self::Other) -> Self { self.clone() }
+    fn read(&self, n: usize) -> usize { self.0 + n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn exercises() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReaderServicePort) {
+    assert_ne!(service.read(4), 7);
+    assert_eq!(service.bind(&service.acquire(3)).read(4), 7);
+    assert_eq!(service.read(4), 4);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "associated-handle-other-method"
+scenario = "The final observation must be declared by this implementation."
+given.files.'src/read/service.rs' = '''
+impl ReaderServicePort for ReaderService {
+    type Handle = Guard;
+    fn acquire(&self, key: usize) -> Self::Handle { Guard(key) }
+    fn bind(&self, guard: &Self::Handle) -> Self { Self(guard.0) }
+    fn read(&self, n: usize) -> usize { self.0 + n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn exercises() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReaderServicePort) {
+    assert_ne!(service.read(4), 7);
+    assert_eq!(service.bind(&service.acquire(3)).unknown(), 7);
+    assert_eq!(service.read(4), 4);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "associated-handle-unused"
+scenario = "An unrelated second argument must not receive credit for supplying the handle."
+given.files.'src/read/service.rs' = '''
+impl ReaderServicePort for ReaderService {
+    type Handle = Guard;
+    fn acquire(&self, key: usize) -> Self::Handle { Guard(key) }
+    fn bind(&self, guard: &Self::Handle) -> Self { Self(guard.0) }
+    fn read(&self, n: usize) -> usize { self.0 + n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn exercises() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReaderServicePort) {
+    assert_ne!(service.read(4), 7);
+    assert_eq!(service.bind(&other, &service.acquire(3)).read(4), 7);
+    assert_eq!(service.read(4), 4);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "associated-handle-alias"
+scenario = "An answer derived from the tested service is not independent."
+given.files.'src/read/service.rs' = '''
+impl ReaderServicePort for ReaderService {
+    type Handle = Guard;
+    fn acquire(&self, key: usize) -> Self::Handle { Guard(key) }
+    fn bind(&self, guard: &Self::Handle) -> Self { Self(guard.0) }
+    fn read(&self, n: usize) -> usize { self.0 + n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn exercises() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReaderServicePort) {
+    let answer = service.read(4);
+    assert_ne!(service.read(4), answer);
+    assert_eq!(service.bind(&service.acquire(3)).read(4), answer);
+    assert_eq!(service.read(4), 4);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "associated-handle-no-contrast"
+scenario = "A single observation does not distinguish a bound service from its parent."
+given.files.'src/read/service.rs' = '''
+impl ReaderServicePort for ReaderService {
+    type Handle = Guard;
+    fn acquire(&self, key: usize) -> Self::Handle { Guard(key) }
+    fn bind(&self, guard: &Self::Handle) -> Self { Self(guard.0) }
+    fn read(&self, n: usize) -> usize { self.0 + n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn exercises() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReaderServicePort) {
+    assert_eq!(service.bind(&service.acquire(3)).read(4), 7);
+    assert_eq!(service.read(4), 4);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "associated-handle-changed-input"
+scenario = "Binding and baseline must exercise the same read arguments."
+given.files.'src/read/service.rs' = '''
+impl ReaderServicePort for ReaderService {
+    type Handle = Guard;
+    fn acquire(&self, key: usize) -> Self::Handle { Guard(key) }
+    fn bind(&self, guard: &Self::Handle) -> Self { Self(guard.0) }
+    fn read(&self, n: usize) -> usize { self.0 + n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn exercises() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReaderServicePort) {
+    assert_ne!(service.read(9), 7);
+    assert_eq!(service.bind(&service.acquire(3)).read(4), 7);
+    assert_eq!(service.read(4), 4);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "associated-handle-changed-answer"
+scenario = "A different expected value fails to demonstrate an effect."
+given.files.'src/read/service.rs' = '''
+impl ReaderServicePort for ReaderService {
+    type Handle = Guard;
+    fn acquire(&self, key: usize) -> Self::Handle { Guard(key) }
+    fn bind(&self, guard: &Self::Handle) -> Self { Self(guard.0) }
+    fn read(&self, n: usize) -> usize { self.0 + n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn exercises() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReaderServicePort) {
+    assert_ne!(service.read(4), 8);
+    assert_eq!(service.bind(&service.acquire(3)).read(4), 7);
+    assert_eq!(service.read(4), 4);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "associated-handle-interference"
+scenario = "An unrelated write can change the observed result."
+given.files.'src/read/service.rs' = '''
+impl ReaderServicePort for ReaderService {
+    type Handle = Guard;
+    fn acquire(&self, key: usize) -> Self::Handle { Guard(key) }
+    fn bind(&self, guard: &Self::Handle) -> Self { Self(guard.0) }
+    fn read(&self, n: usize) -> usize { self.0 + n }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn exercises() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReaderServicePort) {
+    assert_ne!(service.read(4), 7);
+    service.reset();
+    assert_eq!(service.bind(&service.acquire(3)).read(4), 7);
+    assert_eq!(service.read(4), 4);
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]

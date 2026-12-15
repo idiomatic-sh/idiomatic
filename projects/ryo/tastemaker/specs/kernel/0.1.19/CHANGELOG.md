@@ -1,3 +1,7 @@
+## 0.1.19
+
+Verify returned handles by binding them on the same service and reading an independently checked result.
+
 ## 0.1.18
 
 Require independent evidence for services with both mutations and consuming selectors.

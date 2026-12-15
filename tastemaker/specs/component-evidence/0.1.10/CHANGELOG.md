@@ -1,3 +1,7 @@
+## 0.1.10
+
+Verify returned handles by binding them on the same service and reading an independently checked result.
+
 ## 0.1.9
 
 Check mixed service contracts for both output changes and independent selector answers.
