@@ -6593,6 +6593,8 @@ impl<W> WorkServicePort for ReadService<W> where W: Issue {
 given.files.'src/read/service_test.rs' = '''
 use vendor::reader::interface::ReaderServicePort as _;
 #[test] fn runs() { check(&super::factory::new(kit)); }
+fn unused<T: vendor::work::interface::WorkServicePort>() {}
+fn different(service: &impl vendor::work::interface::WorkServicePort) {}
 fn check(service: &impl other::work::interface::WorkServicePort) {
     assert_eq!(service.open().read(5), 6);
 }
