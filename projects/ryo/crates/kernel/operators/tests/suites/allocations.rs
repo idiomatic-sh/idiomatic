@@ -1,10 +1,12 @@
-//! Register the worker allocations suite.
+//! Register the operator allocations suite.
 #[path = "compare/allocations_suite.rs"]
 mod compare;
 #[path = "kernel_prepare/allocations_suite.rs"]
 mod kernel_prepare;
 #[path = "kernels/allocations_suite.rs"]
 mod kernels;
+#[path = "operator_catalog/allocations_suite.rs"]
+mod operator_catalog;
 #[path = "prefix/allocations_suite.rs"]
 mod prefix;
 #[path = "prepare/allocations_suite.rs"]
@@ -13,5 +15,7 @@ mod prepare;
 mod run;
 #[path = "snapshot/allocations_suite.rs"]
 mod snapshot;
+#[path = "stops/allocations_suite.rs"]
+mod stops;
 #[path = "worker/allocations_suite.rs"]
 mod worker;

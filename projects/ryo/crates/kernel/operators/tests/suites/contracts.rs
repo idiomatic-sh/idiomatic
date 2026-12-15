@@ -1,10 +1,12 @@
-//! Register the worker contracts suite.
+//! Register the operator contracts suite.
 #[path = "compare/contracts_suite.rs"]
 mod compare;
 #[path = "kernel_prepare/contracts_suite.rs"]
 mod kernel_prepare;
 #[path = "kernels/contracts_suite.rs"]
 mod kernels;
+#[path = "operator_catalog/contracts_suite.rs"]
+mod operator_catalog;
 #[path = "prefix/contracts_suite.rs"]
 mod prefix;
 #[path = "prepare/contracts_suite.rs"]
@@ -13,5 +15,7 @@ mod prepare;
 mod run;
 #[path = "snapshot/contracts_suite.rs"]
 mod snapshot;
+#[path = "stops/contracts_suite.rs"]
+mod stops;
 #[path = "worker/contracts_suite.rs"]
 mod worker;
