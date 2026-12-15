@@ -10,9 +10,9 @@ use instrumentation::Off;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    BindingPlace, CrossFileEnv, CrossFileParts, CrossFileService, MissingContribution,
-    ProjectPopulation, ScanEnv, ScanParts, ScanServicePort, ScreenParts, ScreenServicePort,
-    ScreeningPassInputs, SerialSpread, WholeFileOpeners,
+    BindingPlace, CrossFileEnv, CrossFileParts, MissingContribution, ProjectPopulation, ScanEnv,
+    ScanParts, ScanServicePort, ScreenParts, ScreenServicePort, ScreeningPassInputs, SerialSpread,
+    WholeFileOpeners,
 };
 use ryo_language::FileTrees;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
@@ -824,7 +824,12 @@ impl<
     type Instruments = Off;
 }
 
-pub(crate) struct FullCfEnv<Prefix, B, D, Trees>(std::marker::PhantomData<(Prefix, B, D, Trees)>);
+pub(crate) type FullProjector = ryo_relations::form::service::FormService<
+    ryo_relations::cells::service::RowEncoder<Off>,
+    ryo_relations::row_writer::service::RowWriterService<Off>,
+    Off,
+>;
+struct FullCfEnv<Prefix, B, D, Trees>(std::marker::PhantomData<(Prefix, B, D, Trees)>);
 
 impl<
     Prefix: PrefixServicePort + 'static,
@@ -852,11 +857,7 @@ impl<
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
+    type Projector = FullProjector;
     type Run = FullRun<Prefix, D>;
     type Locate = Trees::Locate;
     type Spread = SerialSpread<Off>;
@@ -1001,14 +1002,20 @@ where
 
 pub(crate) fn build_cross_file_service<D>(
     dictionaries: D,
-) -> CrossFileService<
-    FullCfEnv<impl PrefixServicePort, impl RuleBudgetServicePort, D, impl FileTrees>,
+) -> impl ryo_engine::CrossFileServicePort<
+    Instruments = Off,
+    Stores = FakeStore,
+    Store = FakeStore,
+    Dictionaries = D,
+    Host = RequestHosts,
+    Symbols = SymbolTableService,
+    Projector = FullProjector,
 >
 where
     D: ryo_language::Dictionaries<Instruments = Off>,
 {
     let trees = ryo_language::testing::trees::factory::new(Off);
-    CrossFileService::new(CrossFileParts {
+    ryo_engine::factory::new(CrossFileParts::<FullCfEnv<_, _, D, _>> {
         populations: ryo_engine::ProjectPopulationFactory::default(),
         dictionaries: dictionaries.clone(),
         trees: trees.clone(),
@@ -1043,6 +1050,7 @@ where
         ),
         instruments: Off,
     })
+    .cross_file()
 }
 
 fn admit_full_planned_rules(plan: &Plan, dict: &mut Dictionary) -> Vec<LoadEntry> {

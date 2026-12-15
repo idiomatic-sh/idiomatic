@@ -7,8 +7,8 @@ use instrumentation::Instruments;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
-    AbsentWord, BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFile as _,
-    CrossFileEnv, CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileService, FileBytes,
+    AbsentWord, BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFileEnv,
+    CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileServicePort as _, FileBytes,
     Handovers, ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile, RequestPlace, RowKeeping,
     ScanBinding,
 };
@@ -425,7 +425,7 @@ where
         let sched = rayon_scheduler(WorkersAsked::from(2_u32), state.kit.clone());
         let trees = ryo_language::testing::trees::factory::new(InnerOff);
         let prefix = ryo_operators::factory::new(InnerOff, trees.lookup().clone()).prefix();
-        let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_, _, _, _, _>> {
+        let service = ryo_engine::factory::new(CrossFileParts::<ReplaySpreadEnv<_, _, _, _, _>> {
             language: ryo_language::LanguagePortService::new(
                 ryo_language::Languages::default(),
                 InnerOff,
@@ -453,7 +453,8 @@ where
                 InnerOff,
             ),
             instruments: InnerOff,
-        });
+        })
+        .cross_file();
         let root = RootPath::from("/repo".to_owned());
         let scope = ProjectSearchScope::Undeclared;
         let given = GivenProjectInventory::default();

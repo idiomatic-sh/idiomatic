@@ -12,9 +12,9 @@ use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_engine::{
     AbsentWord, BindingLayout, BindingPlace, BudgetCheck, ClosedPopulations, ClosedRule,
-    CrossFile as _, CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRequest, CrossFileRun,
-    CrossFileService, FileBytes, Handovers, MissingContribution, ProjectAuthority, ProjectInputs,
-    ProjectRoot, RequestFile, RequestPlace, RowKeeping, ScanBinding,
+    CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRequest, CrossFileRun,
+    CrossFileServicePort, FileBytes, Handovers, MissingContribution, ProjectAuthority,
+    ProjectInputs, ProjectRoot, RequestFile, RequestPlace, RowKeeping, ScanBinding,
 };
 use ryo_language::FileTrees;
 use ryo_language::{
@@ -214,14 +214,10 @@ where
 fn build_service_with_budget<S, B>(
     spread: S,
     budget: B,
-) -> CrossFileService<
-    SpreadTestEnv<
-        impl PrefixServicePort + 'static,
-        S,
-        B,
-        impl ryo_language::Dictionaries<Instruments = Off>,
-        impl FileTrees,
-    >,
+) -> impl CrossFileServicePort<
+    Store = MinimalStore,
+    Host = crate::domain::route::types::RequestHosts,
+    Instruments = Off,
 >
 where
     S: ryo_engine::CrossFileSpread<MinimalStore> + 'static,
@@ -242,7 +238,7 @@ where
         ),
         Off,
     );
-    CrossFileService::new(CrossFileParts {
+    ryo_engine::factory::new(CrossFileParts::<SpreadTestEnv<_, S, B, _, _>> {
         populations: ryo_engine::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::factory::new(Off),
         trees: trees.clone(),
@@ -264,20 +260,17 @@ where
         ),
         instruments: Off,
     })
+    .cross_file()
 }
 
 /// Builds a `CrossFileService` with an unbounded budget.
 fn build_service<S>(
     scheduler: S,
     recorder: Recorder,
-) -> CrossFileService<
-    SpreadTestEnv<
-        impl PrefixServicePort,
-        impl ryo_engine::CrossFileSpread<MinimalStore>,
-        impl RuleBudgetServicePort,
-        impl ryo_language::Dictionaries<Instruments = Off>,
-        impl FileTrees,
-    >,
+) -> impl CrossFileServicePort<
+    Store = MinimalStore,
+    Host = crate::domain::route::types::RequestHosts,
+    Instruments = Off,
 >
 where
     S: SchedulerOutboundPort + 'static,
@@ -488,22 +481,14 @@ fn assert_complete_spread(answers: &ryo_engine::CrossFileAnswers<MinimalStore>) 
 }
 
 /// Runs a non-empty two-group cross-file batch through `service`.
-fn run_two_groups<S, B>(
-    service: &CrossFileService<
-        SpreadTestEnv<
-            impl PrefixServicePort + 'static,
-            S,
-            B,
-            impl ryo_language::Dictionaries<Instruments = Off>,
-            impl FileTrees,
-        >,
+fn run_two_groups(
+    service: &impl CrossFileServicePort<
+        Store = MinimalStore,
+        Host = crate::domain::route::types::RequestHosts,
+        Instruments = Off,
     >,
     loaded: &Programs,
-) -> Result<ryo_engine::CrossFileAnswers<MinimalStore>, CrossFileError>
-where
-    S: ryo_engine::CrossFileSpread<MinimalStore> + 'static,
-    B: RuleBudgetServicePort + 'static,
-{
+) -> Result<ryo_engine::CrossFileAnswers<MinimalStore>, CrossFileError> {
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
     let given = GivenProjectInventory::default();

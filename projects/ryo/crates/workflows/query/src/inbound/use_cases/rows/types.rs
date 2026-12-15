@@ -18,7 +18,7 @@ use instrumentation::Instruments;
 use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
 };
-use ryo_engine::{CrossFile, ProjectPopulation, ScanServicePort};
+use ryo_engine::{CrossFileServicePort, ProjectPopulation, ScanServicePort};
 use ryo_language::LanguagePort;
 use ryo_plan::lower::types::RuleId;
 use ryo_ryoql::RyoQlQuery;
@@ -151,18 +151,18 @@ impl From<RowsOutcome> for OutcomeName {
 /// checker, and measurement kit for [`super::interface::RowsUseCase`].
 pub trait RowsEnv: Send + Sync {
     /// Cross-file execution engine.
-    type CrossFile: CrossFile<Host = RequestHosts, Instruments = Self::Instruments>;
-    /// Per-file scan engine sharing store and project population types with `CrossFile`.
+    type CrossFile: CrossFileServicePort<Host = RequestHosts, Instruments = Self::Instruments>;
+    /// Per-file scan engine sharing store and project population types with `CrossFileServicePort`.
     type Scan: ScanServicePort<
             Instruments = Self::Instruments,
-            Store = <Self::CrossFile as CrossFile>::Store,
+            Store = <Self::CrossFile as CrossFileServicePort>::Store,
             Host = RequestHosts,
             Project = ProjectPopulation<
-                <Self::CrossFile as CrossFile>::Stores,
-                <Self::CrossFile as CrossFile>::Instruments,
-                <Self::CrossFile as CrossFile>::Symbols,
-                <Self::CrossFile as CrossFile>::Projector,
-                <Self::CrossFile as CrossFile>::Dictionaries,
+                <Self::CrossFile as CrossFileServicePort>::Stores,
+                <Self::CrossFile as CrossFileServicePort>::Instruments,
+                <Self::CrossFile as CrossFileServicePort>::Symbols,
+                <Self::CrossFile as CrossFileServicePort>::Projector,
+                <Self::CrossFile as CrossFileServicePort>::Dictionaries,
             >,
         >;
     /// Linked languages port.

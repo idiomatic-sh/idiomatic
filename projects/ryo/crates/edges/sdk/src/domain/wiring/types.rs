@@ -3,9 +3,9 @@
 
 use core::marker::PhantomData;
 use ryo_engine::{
-    ClosedPopulations, CrossFile, CrossFileAnswers, CrossFileError, CrossFileRun, Handover,
-    Handovers, ProjectInputs, ProjectPopulation, ScreenFile, ScreenRequirements, ScreenScratch,
-    ScreenServicePort, ScreenTarget, Screens, Verdict,
+    ClosedPopulations, CrossFileAnswers, CrossFileError, CrossFileRun, CrossFileServicePort,
+    Handover, Handovers, ProjectInputs, ProjectPopulation, ScreenFile, ScreenRequirements,
+    ScreenScratch, ScreenServicePort, ScreenTarget, Screens, Verdict,
 };
 use ryo_language::{
     Dictionary, FilePath, FileProject, LanguageConnection, LanguageError, LanguagePort,
@@ -198,7 +198,7 @@ impl<T: ScreenServicePort> ScreenServicePort for SharedScreen<T> {
     }
 }
 
-/// Static zero-erasure `Arc` forwarding wrapper for [`CrossFile`].
+/// Static zero-erasure `Arc` forwarding wrapper for [`CrossFileServicePort`].
 #[derive(Debug)]
 pub(crate) struct SharedCrossFile<T>(pub(crate) Arc<T>);
 
@@ -208,7 +208,7 @@ impl<T> Clone for SharedCrossFile<T> {
     }
 }
 
-impl<T: CrossFile> CrossFile for SharedCrossFile<T> {
+impl<T: CrossFileServicePort> CrossFileServicePort for SharedCrossFile<T> {
     type Store = T::Store;
     type Stores = T::Stores;
     type Host = T::Host;

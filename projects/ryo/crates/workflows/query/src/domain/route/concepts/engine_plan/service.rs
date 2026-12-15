@@ -216,7 +216,7 @@ pub fn build_rule_packs(
 
 /// Collects rule ordinals whose lowered plan proved per-file project slicing (`LayoutUse::Proved`)
 /// and whose ordinary cut would otherwise require cross-file evaluation.
-#[must_use = "pass slice candidate ordinals into CrossFile::project_population"]
+#[must_use = "pass slice candidate ordinals into CrossFileServicePort::project_population"]
 pub fn slice_candidate_ordinals(rule_count: Count, programs: &Programs) -> Vec<RuleOrdinal> {
     let rules_len = usize::from(rule_count);
     let mut candidates = Vec::new();

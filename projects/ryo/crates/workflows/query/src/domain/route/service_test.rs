@@ -359,7 +359,7 @@ fn build_slot_plan_binds_proved_per_file_rule_as_file_slice_with_zero_closed_rul
     assert_eq!(
         whole_plan.closed_rules.len(),
         1_usize,
-        "WholeProject reach must safely fall back to CrossFile closed_rules"
+        "WholeProject reach must safely fall back to CrossFileServicePort closed_rules"
     );
     assert_eq!(whole_plan.scan_bindings[0].slice, BindingSlice::Ordinary);
     assert_eq!(

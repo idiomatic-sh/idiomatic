@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use instrumentation::Instruments;
 use ryo_engine::{
-    CrossFileEnv, CrossFileParts, CrossFileService, ProjectPopulation, ScanEnv, ScanParts,
-    ScanServicePort, ScreenParts, ScreenServicePort, ScreeningPassInputs,
+    CrossFileEnv, CrossFileParts, ProjectPopulation, ScanEnv, ScanParts, ScanServicePort,
+    ScreenParts, ScreenServicePort, ScreeningPassInputs,
 };
 use ryo_language::{LanguageConnection, LanguagePortService, RootPath, SymbolTableService};
 use ryo_operators::{
@@ -341,20 +341,17 @@ where
 }
 
 /// Static [`RowsEnv`] binding every composed collaborator for `query run`.
-struct CliRowsEnv<I, Words, L, Scanner, Trees, Prefix, Stores, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem>
-{
+struct CliRowsEnv<I, Words, L, Scanner, Stores, Coordinator, S, Co, Ld, Pg, C, R, Rf, Mem> {
     /// Measuring kit marker.
-    kit: WorkerTypes<(I, Words, Trees, Prefix, Stores)>,
+    kit: WorkerTypes<(I, Words, Stores)>,
     /// Selected scanner.
     scan: WorkerTypes<Scanner>,
     /// Lowering service used to derive headings.
     lower: PhantomData<fn() -> L>,
-    /// Rule budget marker.
-    budget: PhantomData<fn() -> B>,
+    /// Coordinator marker.
+    coordinator: PhantomData<fn() -> Coordinator>,
     /// Shared scheduler marker.
     scheduler: PhantomData<fn() -> S>,
-    /// Cross-file spread marker.
-    spread: PhantomData<fn() -> Sp>,
     /// Disk corpus marker.
     corpus: PhantomData<fn() -> Co>,
     /// Rule loader marker.
@@ -381,12 +378,9 @@ impl<
             Project = CliProjectPopulation<I, Words, Stores>,
             Instruments = I,
         >,
-    Trees,
-    Prefix,
     Stores,
-    B,
+    Coordinator,
     S,
-    Sp,
     Co,
     Ld,
     Pg,
@@ -394,17 +388,21 @@ impl<
     R,
     Rf,
     Mem,
-> RowsEnv
-    for CliRowsEnv<I, Words, L, Scanner, Trees, Prefix, Stores, B, S, Sp, Co, Ld, Pg, C, R, Rf, Mem>
+> RowsEnv for CliRowsEnv<I, Words, L, Scanner, Stores, Coordinator, S, Co, Ld, Pg, C, R, Rf, Mem>
 where
     I: Instruments,
     Words: ryo_language::Dictionaries<Instruments = I>,
-    Trees: TreesServicePort,
-    Prefix: PrefixServicePort,
     Stores: TablesServicePort + Clone + Send + 'static,
-    B: RuleBudgetServicePort,
+    Coordinator: ryo_engine::CrossFileServicePort<
+            Host = RequestHosts,
+            Instruments = I,
+            Stores = Stores,
+            Store = Stores::Store,
+            Symbols = SymbolTableService,
+            Projector = CliProjector<I>,
+            Dictionaries = Words,
+        >,
     S: SchedulerOutboundPort,
-    Sp: ryo_engine::CrossFileSpread<Stores::Store>,
     Co: CorpusOutboundPort,
     Ld: LoadOutboundPort,
     Pg: PathGlobsOutboundPort,
@@ -413,7 +411,7 @@ where
     Rf: RefusalOutboundPort,
     Mem: MemoryOutboundPort,
 {
-    type CrossFile = CrossFileService<CliCrossFileEnv<I, Words, Trees, Prefix, Stores, B, Sp, Co>>;
+    type CrossFile = Coordinator;
     type Scan = Scanner;
     type Language = SharedLanguage<LanguagePortService<I>>;
     type Load = Ld;
@@ -562,36 +560,38 @@ where
         registered,
     );
     let shared_scheduler = SharedScheduler(scheduler);
-    let cross_file =
-        CrossFileService::<CliCrossFileEnv<I, Words, Trees, _, _, _, _, _>>::new(CrossFileParts {
-            populations: ryo_engine::ProjectPopulationFactory::default(),
-            language: language.clone(),
-            stores,
-            catalog: CatalogService,
-            description: DescriptionService,
-            operators: compiler.operators,
-            symbols: SymbolTableService,
-            run: compiler.run,
-            locate,
-            spread: ryo_query::factory::new((shared_scheduler.clone(), kit.clone())).spread(),
-            budget: resident_budget,
-            missing: CliMissingContribution {
-                skipped: edge.skipped.clone(),
-                kit: kit.clone(),
-                open_corpus,
-            },
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(kit.clone()),
-                ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
-                kit.clone(),
-            ),
-            dictionaries: registered.dictionaries.clone(),
-            trees: registered.trees.clone(),
-            instruments: kit.clone(),
-        });
+    let cross_file = ryo_engine::factory::new(CrossFileParts::<
+        CliCrossFileEnv<I, Words, Trees, _, _, _, _, _>,
+    > {
+        populations: ryo_engine::ProjectPopulationFactory::default(),
+        language: language.clone(),
+        stores,
+        catalog: CatalogService,
+        description: DescriptionService,
+        operators: compiler.operators,
+        symbols: SymbolTableService,
+        run: compiler.run,
+        locate,
+        spread: ryo_query::factory::new((shared_scheduler.clone(), kit.clone())).spread(),
+        budget: resident_budget,
+        missing: CliMissingContribution {
+            skipped: edge.skipped.clone(),
+            kit: kit.clone(),
+            open_corpus,
+        },
+        projector: ryo_relations::form::service::FormService::new(
+            ryo_relations::cells::service::RowEncoder::new(kit.clone()),
+            ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
+            kit.clone(),
+        ),
+        dictionaries: registered.dictionaries.clone(),
+        trees: registered.trees.clone(),
+        instruments: kit.clone(),
+    })
+    .cross_file();
 
     Ok(
-        RowsPorts::<CliRowsEnv<I, Words, _, _, Trees, _, _, _, S, _, _, _, _, _, _, _, _>> {
+        RowsPorts::<CliRowsEnv<I, Words, _, _, _, _, S, _, _, _, _, _, _, _>> {
             scan,
             cross_file,
             language,

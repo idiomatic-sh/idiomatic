@@ -25,7 +25,6 @@ impl<T> Clone for SharedScan<T> {
 
 impl<T: ScanWorkers> ScanWorkers for SharedScan<T> {
     type Instruments = T::Instruments;
-    type Locate = T::Locate;
     type Store = T::Store;
     type Host = T::Host;
     type Project = T::Project;

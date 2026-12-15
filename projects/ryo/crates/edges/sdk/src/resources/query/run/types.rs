@@ -11,8 +11,8 @@ use core::marker::PhantomData;
 use instrumentation::Instruments;
 use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::{
-    CrossFileEnv, CrossFileService, MissingContribution, ProjectPopulation, ScanEnv,
-    ScanServicePort, ScreenServicePort,
+    CrossFileEnv, MissingContribution, ProjectPopulation, ScanEnv, ScanServicePort,
+    ScreenServicePort,
 };
 use ryo_language::{LanguagePortService, SymbolTableService};
 use ryo_operators::prefix::interface::PrefixServicePort;
@@ -224,38 +224,17 @@ where
 }
 
 /// Static `PipelineEnv` over shared once-built engine services and a per-root or memory corpus.
-pub(crate) struct SdkQueryEnv<
-    K,
-    Words,
-    Scanner,
-    Trees,
-    Prefix,
-    Stores,
-    B,
-    S,
-    CS,
-    Co,
-    M,
-    Ld,
-    Pg,
-    C,
-    R,
-    Rf,
-> {
+pub(crate) struct SdkQueryEnv<K, Words, Scanner, Stores, Coordinator, S, Co, Ld, Pg, C, R, Rf> {
     /// Measuring kit type marker.
-    kit: PhantomData<(K, Words, Trees, Prefix, Stores)>,
+    kit: PhantomData<(K, Words, Stores)>,
     /// Selected scanner.
     scan: PhantomData<fn() -> Scanner>,
-    /// Rule budget type marker.
-    budget: PhantomData<B>,
+    /// Coordinator type marker.
+    coordinator: PhantomData<Coordinator>,
     /// Worker scheduler type marker.
     scheduler: PhantomData<S>,
-    /// Cross-file spread type marker.
-    spread: PhantomData<CS>,
     /// Corpus port type marker.
     corpus: PhantomData<Co>,
-    /// Missing-contribution resolver type marker.
-    missing: PhantomData<M>,
     /// Rule loader port type marker.
     load: PhantomData<Ld>,
     /// Path globs port type marker.
@@ -268,45 +247,30 @@ pub(crate) struct SdkQueryEnv<
     refusal: PhantomData<Rf>,
 }
 
-impl<
-    K,
-    Words,
-    Scanner: SdkScanner<K, Words, Stores>,
-    Trees,
-    Prefix,
-    Stores,
-    B,
-    S,
-    CS,
-    Co,
-    M,
-    Ld,
-    Pg,
-    C,
-    R,
-    Rf,
-> PipelineEnv
-    for SdkQueryEnv<K, Words, Scanner, Trees, Prefix, Stores, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
+impl<K, Words, Scanner: SdkScanner<K, Words, Stores>, Stores, Coordinator, S, Co, Ld, Pg, C, R, Rf>
+    PipelineEnv for SdkQueryEnv<K, Words, Scanner, Stores, Coordinator, S, Co, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
     Words: ryo_language::Dictionaries<Instruments = K>,
-    Trees: TreesServicePort,
-    Prefix: PrefixServicePort,
     Stores: TablesServicePort + Clone + Send + 'static,
-    B: RuleBudgetServicePort,
+    Coordinator: ryo_engine::CrossFileServicePort<
+            Host = RequestHosts,
+            Instruments = K,
+            Stores = Stores,
+            Store = Stores::Store,
+            Symbols = SymbolTableService,
+            Projector = SdkProjector<K>,
+            Dictionaries = Words,
+        >,
     S: SchedulerOutboundPort,
-    CS: ryo_engine::CrossFileSpread<Stores::Store>,
     Co: CorpusOutboundPort,
-    M: MissingContribution,
     Ld: LoadOutboundPort,
     Pg: PathGlobsOutboundPort,
     C: CacheOutboundPort,
     R: SessionReportOutboundPort,
     Rf: RefusalOutboundPort,
 {
-    type CrossFile = SharedCrossFile<
-        CrossFileService<SdkCrossFileEnv<K, Words, Trees, Prefix, Stores, B, CS, M>>,
-    >;
+    type CrossFile = SharedCrossFile<Coordinator>;
     type Scan = SharedScan<Scanner>;
     type Language = SharedLanguage<LanguagePortService<K>>;
     type Load = SharedLoad<Ld>;

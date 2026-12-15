@@ -25,7 +25,7 @@ use ryo_table::{
     tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare},
 };
 
-/// Real in-memory stored rows backing test `Scan` and `CrossFile` tables.
+/// Real in-memory stored rows backing test `Scan` and `CrossFileServicePort` tables.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TestTable {
     /// Payload column kinds.

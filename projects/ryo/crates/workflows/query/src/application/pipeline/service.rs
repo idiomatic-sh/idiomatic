@@ -87,8 +87,8 @@ use instrumentation::{
     CountAmount, CountName, Instruments as _, MeasurementCount, OutcomeName, PointName,
 };
 use ryo_engine::{
-    AbsentWord, ClosedPopulations, CrossFile, CrossFileAnswer, CrossFileError, CrossFileRequest,
-    CrossFileRun, CrossFileSource, EnabledRule, EnabledRules,
+    AbsentWord, ClosedPopulations, CrossFileAnswer, CrossFileError, CrossFileRequest, CrossFileRun,
+    CrossFileServicePort, CrossFileSource, EnabledRule, EnabledRules,
     ExecutablePermission as EngineExecutable, FileAnswers, FileBytes as EngineFileBytes,
     FileLanguage, FileRead, Handover, Handovers, InputReadFailure, JobRules, ManifestRole,
     ProjectAuthority, ProjectInputs, ProjectNotes, ProjectReach, ProjectRoot, ProjectSource,
@@ -168,7 +168,7 @@ fn language_seeds_from(prepared: &[PreparedLanguage]) -> Vec<ScopeLanguageSeed> 
         .collect()
 }
 
-/// Owned per-file project population shared between `CrossFile` and `Scan`.
+/// Owned per-file project population shared between `CrossFileServicePort` and `Scan`.
 type SlotPopulation<E> = <<E as PipelineEnv>::Scan as ScanWorkers>::Project;
 
 /// Prepared per-file project population paired with its slot execution plan.
@@ -2670,7 +2670,8 @@ impl<E: PipelineEnv> PipelineService<E> {
         ctx: &ScanRunContext<'_, E>,
         shards: Vec<Shard>,
         counters: &mut BatchCounters,
-    ) -> Result<ScanShardOutputs<<E::CrossFile as CrossFile>::Store>, PipelineError> {
+    ) -> Result<ScanShardOutputs<<E::CrossFile as CrossFileServicePort>::Store>, PipelineError>
+    {
         let screen_langs = build_screen_languages(ctx.connections, ctx.prepared_languages);
         let scan_languages: Vec<ScanLanguage<'_>> = ctx
             .connections
@@ -2758,7 +2759,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     }
 
     /// Executes one worker's stolen shard sequence reusing a single `ScanScratch` and `Handover`,
-    /// then seals the handover via `CrossFile::receive`.
+    /// then seals the handover via `CrossFileServicePort::receive`.
     fn execute_worker_batch(
         &self,
         ctx: &ScanRunContext<'_, E>,
@@ -2767,7 +2768,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         transfer_vocab: &[TransferVocabulary<'_>],
         shard_queue: &Mutex<VecDeque<Shard>>,
         giant_gate: &GiantFileGate,
-    ) -> ShardWorkerResult<<E::CrossFile as CrossFile>::Store> {
+    ) -> ShardWorkerResult<<E::CrossFile as CrossFileServicePort>::Store> {
         let mut scratch = self.parts.scan.open(
             shared,
             worker_share,
@@ -2848,8 +2849,8 @@ impl<E: PipelineEnv> PipelineService<E> {
         file_index: FileIndex,
         giant_gate: &GiantFileGate,
         scratch: &mut <E::Scan as ScanWorkers>::Scratch<'s>,
-        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
-        per_file_outcomes: &mut Vec<FileOutcomes<<E::CrossFile as CrossFile>::Store>>,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFileServicePort>::Store>,
+        per_file_outcomes: &mut Vec<FileOutcomes<<E::CrossFile as CrossFileServicePort>::Store>>,
     ) -> Count {
         let is_giant = ctx
             .slot
@@ -2892,8 +2893,8 @@ impl<E: PipelineEnv> PipelineService<E> {
         ctx: &ScanRunContext<'_, E>,
         giant_gate: &GiantFileGate,
         scratch: &mut <E::Scan as ScanWorkers>::Scratch<'s>,
-        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
-        per_file_outcomes: &mut Vec<FileOutcomes<<E::CrossFile as CrossFile>::Store>>,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFileServicePort>::Store>,
+        per_file_outcomes: &mut Vec<FileOutcomes<<E::CrossFile as CrossFileServicePort>::Store>>,
     ) {
         while let Some(admitted) = giant_gate.wait_take_deferred() {
             let job_start = self
@@ -2924,8 +2925,8 @@ impl<E: PipelineEnv> PipelineService<E> {
         ctx: &ScanRunContext<'_, E>,
         file_index: FileIndex,
         scratch: &mut <E::Scan as ScanWorkers>::Scratch<'s>,
-        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
-        per_file_outcomes: &mut Vec<FileOutcomes<<E::CrossFile as CrossFile>::Store>>,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFileServicePort>::Store>,
+        per_file_outcomes: &mut Vec<FileOutcomes<<E::CrossFile as CrossFileServicePort>::Store>>,
     ) -> Count {
         if let Some(outcome) = self.scan_shard_file(ctx, file_index, scratch, state) {
             if !outcome.outcomes.is_empty() {
@@ -2943,8 +2944,8 @@ impl<E: PipelineEnv> PipelineService<E> {
         ctx: &ScanRunContext<'_, E>,
         file_index: FileIndex,
         scratch: &mut <E::Scan as ScanWorkers>::Scratch<'s>,
-        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
-    ) -> Option<FileOutcomes<<E::CrossFile as CrossFile>::Store>> {
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFileServicePort>::Store>,
+    ) -> Option<FileOutcomes<<E::CrossFile as CrossFileServicePort>::Store>> {
         let file_idx = usize::from(file_index);
         let held = ctx.slot.files.get(file_idx)?;
         let source_path = SourcePath::from(held.path.as_ref());
@@ -3033,7 +3034,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         held: &HeldFile,
         file_index: FileIndex,
         record_digest: DigestRecording,
-        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFileServicePort>::Store>,
     ) -> OnDiskReadOutcome {
         match (&held.source, &held.failure) {
             (HeldSource::OnDisk { entry, .. }, None) => {
@@ -3074,8 +3075,9 @@ impl<E: PipelineEnv> PipelineService<E> {
     fn run_cross_file_phase(
         &self,
         ctx: &CrossFileContext<'_, E>,
-        handovers: Vec<Handover<<E::CrossFile as CrossFile>::Store>>,
-    ) -> Result<Vec<CrossFileAnswer<<E::CrossFile as CrossFile>::Store>>, PipelineError> {
+        handovers: Vec<Handover<<E::CrossFile as CrossFileServicePort>::Store>>,
+    ) -> Result<Vec<CrossFileAnswer<<E::CrossFile as CrossFileServicePort>::Store>>, PipelineError>
+    {
         let cf_start = self
             .parts
             .instruments

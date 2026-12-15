@@ -3,8 +3,8 @@
 
 use super::errors::QueryError;
 use super::fixtures::{
-    CountingKernelLoad, FakeCrossFile, FakeLanguage, FakeScratch, ScanBehavior, broken_query,
-    build_use_case, fake_cross_file, given_request, line_count_query, named_query, rule_id,
+    CountingKernelLoad, FakeLanguage, FakeScratch, ScanBehavior, broken_query, build_use_case,
+    fake_cross_file, given_request, line_count_query, named_query, rule_id,
 };
 use super::interface::QueryUseCase as _;
 use crate::application::pipeline::errors::PipelineError;
@@ -12,6 +12,9 @@ use crate::application::pipeline::types::{CaseSource, CorpusQueryRequest, Port, 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::admit::types::{HostRowNumber, SourceLanguage};
 use crate::domain::decode::types::{Cell, Slot};
+use crate::domain::route::concepts::engine_plan::service_test::{
+    FullProjectPopulation, FullProjector,
+};
 use crate::domain::route::service_test::fake_store::{
     Store as FakeStore, TestTable as FakeAnswers,
 };
@@ -38,9 +41,7 @@ use crate::outbound::scheduler::interface::SchedulerOutboundPort;
 use crate::outbound::scheduler::types::{WorkerCount, WorkersAsked};
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
 use crate::outbound::session_report::interface::SessionReportOutboundPort;
-use ryo_engine::cross_file::interface::RuleBudgetServicePort;
 use ryo_engine::selection::interface::SelectionServicePort as _;
-use ryo_operators::prefix::interface::PrefixServicePort;
 
 use instrumentation::recording::Recorder;
 use ryo_engine::{
@@ -48,7 +49,6 @@ use ryo_engine::{
     PartialRelation, ProjectPopulation, ProviderFault, RuleAnswer, RuleOutcome, ScanCounters,
     ScanFile, ScanInputs, ScanResult, ScanServicePort, ScanWorkers,
 };
-use ryo_language::FileTrees;
 use ryo_language::{FilePath, FileProject, SymbolTableService};
 use ryo_plan::lower::types::WrittenText;
 use ryo_relations::{
@@ -107,12 +107,12 @@ struct OutcomeSummary {
 
 /// Deterministic scan emitting rows, syntax skips, and partial unknowns.
 #[derive(Clone, Debug)]
-struct RichScan<Trees, D> {
-    dictionaries: core::marker::PhantomData<fn() -> (Trees, D)>,
+struct RichScan<D> {
+    dictionaries: core::marker::PhantomData<fn() -> D>,
     scans: Arc<AtomicUsize>,
 }
 
-impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> RichScan<Trees, D> {
+impl<D: ryo_language::Dictionaries<Instruments = Recorder>> RichScan<D> {
     fn new() -> Self {
         Self {
             dictionaries: core::marker::PhantomData,
@@ -121,11 +121,8 @@ impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> Ri
     }
 }
 
-impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> ScanWorkers
-    for RichScan<Trees, D>
-{
+impl<D: ryo_language::Dictionaries<Instruments = Recorder>> ScanWorkers for RichScan<D> {
     type Instruments = Recorder;
-    type Locate = Trees::Locate;
     type Store = FakeStore;
     type Host = RequestHosts;
     type Project = ProjectPopulation<
@@ -166,9 +163,7 @@ impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> Sc
     }
 }
 
-impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> ScanServicePort
-    for RichScan<Trees, D>
-{
+impl<D: ryo_language::Dictionaries<Instruments = Recorder>> ScanServicePort for RichScan<D> {
     fn scan<'s, X, O>(
         &'s self,
         file: ScanFile<'_, Self::Project, O>,
@@ -221,29 +216,35 @@ impl<Trees: FileTrees, D: ryo_language::Dictionaries<Instruments = Recorder>> Sc
 }
 
 /// Generic `PipelineEnv` wiring `RichScan` with real adapters or test doubles.
-struct RealEnv<Prefix, B, Trees, D, C, G, S, R = SessionReportFake>(
-    core::marker::PhantomData<Prefix>,
-    core::marker::PhantomData<(B, Trees, D, C, G, S, R)>,
+struct RealEnv<Coordinator, D, C, G, S, R = SessionReportFake>(
+    core::marker::PhantomData<Coordinator>,
+    core::marker::PhantomData<(D, C, G, S, R)>,
 );
 
 impl<
-    Prefix: PrefixServicePort + 'static,
-    B: RuleBudgetServicePort + 'static,
-    Trees: FileTrees,
+    Coordinator: ryo_engine::CrossFileServicePort<
+            Instruments = Recorder,
+            Stores = FakeStore,
+            Store = FakeStore,
+            Dictionaries = D,
+            Host = RequestHosts,
+            Symbols = SymbolTableService,
+            Projector = super::fixtures::FixtureProjector<Recorder>,
+        >,
     D: ryo_language::Dictionaries<Instruments = Recorder>,
     C,
     G,
     S,
     R,
-> PipelineEnv for RealEnv<Prefix, B, Trees, D, C, G, S, R>
+> PipelineEnv for RealEnv<Coordinator, D, C, G, S, R>
 where
     C: CorpusOutboundPort + 'static,
     G: PathGlobsOutboundPort + 'static,
     S: SchedulerOutboundPort + 'static,
     R: SessionReportOutboundPort + 'static,
 {
-    type CrossFile = FakeCrossFile<Prefix, B, Trees, D>;
-    type Scan = RichScan<Trees, D>;
+    type CrossFile = Coordinator;
+    type Scan = RichScan<D>;
     type Language = FakeLanguage;
     type Load = CountingKernelLoad;
     type Corpus = C;
@@ -507,7 +508,7 @@ fn run_rayon_determinism_scenario() -> Result<OutcomeSummary, QueryError> {
         let rec = Recorder::default();
         let scan = RichScan::new();
         let scans = Arc::clone(&scan.scans);
-        let uc = crate::factory::new(PipelineParts::<RealEnv<_, _, _, _, CorpusFake, _, _>> {
+        let uc = crate::factory::new(PipelineParts::<RealEnv<_, _, CorpusFake, _, _>> {
             scan,
             cross_file: fake_cross_file(
                 ryo_engine::factory::new(rec.clone()).budget(),
@@ -640,7 +641,7 @@ fn run_cache_lookup_degraded_scenario() -> Result<OutcomeSummary, QueryError> {
 fn run_scheduler_failure_scenario() -> Result<OutcomeSummary, QueryError> {
     let rec = Recorder::default();
     let uc = crate::factory::new(PipelineParts::<
-        RealEnv<_, _, _, _, CorpusFake, PathGlobsFake, FailingSchedulerFake>,
+        RealEnv<_, _, CorpusFake, PathGlobsFake, FailingSchedulerFake>,
     > {
         scan: RichScan::new(),
         cross_file: fake_cross_file(
@@ -956,20 +957,15 @@ fn fails() {
     run(&cases(), Word::Fails, subject);
 }
 
-struct FullQueryEnv<Scanner, Prefix, B, CrossTrees, D, Ca, Co, L, P, R, Sc, Sr> {
+struct FullQueryEnv<Scanner, Coordinator, D, Ca, Co, L, P, R, Sc, Sr> {
     scan: core::marker::PhantomData<Scanner>,
-    dictionaries: core::marker::PhantomData<(Prefix, B, D, CrossTrees)>,
+    dictionaries: core::marker::PhantomData<(Coordinator, D)>,
     _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
 }
 
 impl<
-    Prefix: PrefixServicePort + 'static,
-    Scanner:ScanServicePort<Instruments=instrumentation::Off,Store=FakeStore,Host=RequestHosts,Project=crate::domain::route::concepts::engine_plan::service_test::FullProjectPopulation<D>>,
-
-    B: RuleBudgetServicePort + 'static,
-    CrossTrees: FileTrees,
-
-
+    Coordinator,
+    Scanner,
     D: ryo_language::Dictionaries<Instruments = instrumentation::Off>,
     Ca,
     Co,
@@ -978,25 +974,23 @@ impl<
     R,
     Sc,
     Sr,
-> PipelineEnv
-    for FullQueryEnv<
-        Scanner,
-        Prefix,
-
-        B,
-        CrossTrees,
-
-
-        D,
-        Ca,
-        Co,
-        L,
-        P,
-        R,
-        Sc,
-        Sr,
-    >
+> PipelineEnv for FullQueryEnv<Scanner, Coordinator, D, Ca, Co, L, P, R, Sc, Sr>
 where
+    Coordinator: ryo_engine::CrossFileServicePort<
+            Instruments = instrumentation::Off,
+            Stores = FakeStore,
+            Store = FakeStore,
+            Dictionaries = D,
+            Host = RequestHosts,
+            Symbols = SymbolTableService,
+            Projector = FullProjector,
+        >,
+    Scanner: ScanServicePort<
+            Instruments = instrumentation::Off,
+            Store = FakeStore,
+            Host = RequestHosts,
+            Project = FullProjectPopulation<D>,
+        >,
     Ca: crate::outbound::cache::interface::CacheOutboundPort,
     Co: CorpusOutboundPort,
     L: crate::outbound::load::interface::LoadOutboundPort,
@@ -1005,14 +999,7 @@ where
     Sc: SchedulerOutboundPort,
     Sr: SessionReportOutboundPort,
 {
-    type CrossFile = ryo_engine::CrossFileService<
-        crate::domain::route::concepts::engine_plan::service_test::FullCfEnv<
-            Prefix,
-            B,
-            D,
-            CrossTrees,
-        >,
-    >;
+    type CrossFile = Coordinator;
     type Scan = Scanner;
     type Language = crate::domain::route::concepts::engine_plan::service_test::ExtLanguagePort;
     type Load = L;
@@ -1066,7 +1053,7 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
     let kit = Recorder::default();
     let scan = RichScan::new();
     let scans = Arc::clone(&scan.scans);
-    let uc = crate::factory::new(PipelineParts::<RealEnv<_, _, _, _, _, _, _>> {
+    let uc = crate::factory::new(PipelineParts::<RealEnv<_, _, _, _, _>> {
         scan,
         cross_file: fake_cross_file(
             ryo_engine::factory::new(kit.clone()).budget(),
@@ -1151,7 +1138,7 @@ fn run_project_only_filesystem_file_scenario() -> Result<OutcomeSummary, QueryEr
     .expect("project-only query parses");
 
     let uc = crate::factory::new(
-        PipelineParts::<FullQueryEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
+        PipelineParts::<FullQueryEnv<_, _, _, _, _, _, _, _, _, _>> {
             scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
             cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
                 instrumentation::Off,
@@ -1228,7 +1215,7 @@ fn run_mixed_claimed_and_unclaimed_scenario() -> Result<OutcomeSummary, QueryErr
     .expect("function query parses");
 
     let uc = crate::factory::new(
-        PipelineParts::<FullQueryEnv<_, _, _, _, _, _, _, _, _, _, _, _>> {
+        PipelineParts::<FullQueryEnv<_, _, _, _, _, _, _, _, _, _>> {
             scan: full_stack::build_scan_service(ryo_symbols::factory::new(instrumentation::Off)),
             cross_file: full_stack::build_cross_file_service(ryo_symbols::factory::new(
                 instrumentation::Off,
