@@ -29,7 +29,7 @@ use ryo_plan::{
 use ryo_relations::description::types::{
     KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName,
 };
-use ryo_ryoql::syntax::service::{
+use ryo_ryoql::ryo_ql_syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
 use ryo_ryoql::{

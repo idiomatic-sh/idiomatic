@@ -304,7 +304,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>>
     crate::load::service::LoadEnv for CountingBindEnv<D>
 {
     type Dictionaries = D;
-    type Parse = ryo_ryoql::ParseService<ryo_ryoql::SyntaxService<TestEnv>, Off>;
+    type Parse = ryo_ryoql::ParseService<ryo_ryoql::RyoQlSyntaxService<TestEnv>, Off>;
     type Lower = ryo_plan::LowerService<TestEnv>;
     type Prepare = ryo_operators::PrepareService<
         ryo_operators::KernelsService<ryo_operators::CompareService<Off>, Off, D>,
@@ -364,12 +364,12 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
     use ryo_plan::lower::types::RuleRole;
     use ryo_relations::TermsService;
     use ryo_ryoql::{
-        ParseService, QueryText, RuleText, SyntaxService, query_module_catalog_try_new,
+        ParseService, QueryText, RuleText, RyoQlSyntaxService, query_module_catalog_try_new,
     };
 
     let load_svc = LoadService::<CountingBindEnv<_>>::new(
         ParseService::new(
-            SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+            RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
         real_lower_for_test(),

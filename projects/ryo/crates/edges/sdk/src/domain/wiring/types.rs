@@ -8,9 +8,9 @@ use ryo_plan::{
     lower::types::{JudgedQuery, LowerRequest, Plan, StepNodes, WorkerRule},
 };
 use ryo_relations::description::types::KindVocabularies;
-use ryo_ryoql::syntax::errors::SyntaxError;
-use ryo_ryoql::syntax::interface::Syntax;
-use ryo_ryoql::syntax::types::{
+use ryo_ryoql::ryo_ql_syntax::errors::SyntaxError;
+use ryo_ryoql::ryo_ql_syntax::interface::Syntax;
+use ryo_ryoql::ryo_ql_syntax::types::{
     FragmentProgram, ParsedQueryBundle, QuerySourceId, QueryView, RyoQlQuery, WrittenProgram,
 };
 use ryo_ryoql::{

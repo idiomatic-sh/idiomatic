@@ -6,14 +6,14 @@ mod program_line;
 mod program_text;
 mod query_syntax;
 mod query_tokens;
-pub mod syntax;
-pub use syntax::errors::QueryBundleError;
-pub use syntax::{
+pub mod ryo_ql_syntax;
+pub use ryo_ql_syntax::errors::QueryBundleError;
+pub use ryo_ql_syntax::{
     errors::SyntaxError,
     interface::Syntax,
     service::{
-        SyntaxEnv, SyntaxService, query_module_catalog_try_new, query_module_source_try_new,
-        with_modules,
+        RyoQlSyntaxEnv, RyoQlSyntaxService, query_module_catalog_try_new,
+        query_module_source_try_new, with_modules,
     },
     types::*,
 };

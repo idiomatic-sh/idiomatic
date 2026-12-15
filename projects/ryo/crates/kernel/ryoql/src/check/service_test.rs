@@ -4,7 +4,7 @@ use crate::cases::{Environment, FRAGMENT, IMPORT, ROOT, catalog, checker, reques
 use crate::parse::service::{ParseService, fragments};
 use crate::{
     Attribution, NamedRelationSchema, ParameterType, Parse as _, RefusedQuery, RuleText,
-    SyntaxService,
+    RyoQlSyntaxService,
 };
 use crate::{CheckEnv, CheckService, Conditions, ObservationInputsService, ValidationService};
 use instrumentation::{Off, recording::Recorder};
@@ -15,7 +15,7 @@ use ryo_relations::CatalogService;
 fn check_parsed_equals_check_and_reads_only_the_root() {
     let kit = Recorder::default();
     let parser = ParseService::new(
-        SyntaxService::<Environment<Recorder>>::new(
+        RyoQlSyntaxService::<Environment<Recorder>>::new(
             crate::cases::grammar(kit.clone()),
             kit.clone(),
         ),
@@ -441,9 +441,9 @@ fn catalog_identity_uses_deterministic_precomputed_content_digest() {
         "output relation<id: node>; let y = select id from \"syntax-tree\"; return y;",
     )]);
 
-    let id_first = crate::syntax::service::identity(&first);
-    let id_second = crate::syntax::service::identity(&second);
-    let id_different = crate::syntax::service::identity(&different);
+    let id_first = crate::ryo_ql_syntax::service::identity(&first);
+    let id_second = crate::ryo_ql_syntax::service::identity(&second);
+    let id_different = crate::ryo_ql_syntax::service::identity(&different);
 
     assert_eq!(id_first, id_second);
     assert_ne!(id_first, id_different);
@@ -465,7 +465,7 @@ impl Conditions for EmitOriginLocator {
     }
 }
 impl CheckEnv for AlternateCheckEnv {
-    type Syntax = SyntaxService<Environment<Off>>;
+    type Syntax = RyoQlSyntaxService<Environment<Off>>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Conditions = EmitOriginLocator;
@@ -478,7 +478,7 @@ impl CheckEnv for AlternateCheckEnv {
 fn checker_uses_the_selected_locator_input_and_validation_services() {
     let recording = Recorder::default();
     let check = CheckService::<AlternateCheckEnv>::new(
-        SyntaxService::new(crate::cases::grammar(Off), Off),
+        RyoQlSyntaxService::new(crate::cases::grammar(Off), Off),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         EmitOriginLocator,

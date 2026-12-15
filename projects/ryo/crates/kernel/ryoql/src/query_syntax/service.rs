@@ -8,7 +8,7 @@ use crate::query_syntax::types::{
 };
 use crate::query_tokens::interface::QueryTokens;
 use crate::query_tokens::types::{SourceExtent, StepIdentified, StepName};
-use crate::syntax::constants::{Keyword, Mark};
+use crate::ryo_ql_syntax::constants::{Keyword, Mark};
 use instrumentation::Instruments;
 use ryo_operators::{AliasName, SourceAlias};
 use ryo_table::table::types::ColumnName;
@@ -118,13 +118,13 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
         let ((reference, alias), span) = (
             alt((
                 parse_quoted.map(|name| {
-                    SourceReference::Relation(owned::<crate::syntax::types::WrittenRelation>(
-                        Box::from(name.0),
-                    ))
+                    SourceReference::Relation(
+                        owned::<crate::ryo_ql_syntax::types::WrittenRelation>(Box::from(name.0)),
+                    )
                 }),
                 parse_word.map(|name| {
                     SourceReference::Step(StepName(
-                        owned::<crate::syntax::types::StepSpelling>(name.0.into()),
+                        owned::<crate::ryo_ql_syntax::types::StepSpelling>(name.0.into()),
                         StepIdentified::Unassigned,
                     ))
                 }),

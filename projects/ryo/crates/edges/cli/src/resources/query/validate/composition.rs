@@ -14,18 +14,18 @@ use ryo_relations::description::service::DescriptionReader;
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::check::service::CheckEnv;
-use ryo_ryoql::syntax::service::SyntaxEnv;
-use ryo_ryoql::{CheckService, SyntaxService};
+use ryo_ryoql::ryo_ql_syntax::service::RyoQlSyntaxEnv;
+use ryo_ryoql::{CheckService, RyoQlSyntaxService};
 use ryo_validate::factory::ValidationFactory as _;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 
 use super::command::ValidateCommand;
 
-/// Static [`SyntaxEnv`] binding the CLI's injected measuring kit `I`.
+/// Static [`RyoQlSyntaxEnv`] binding the CLI's injected measuring kit `I`.
 #[derive(Debug)]
 pub(super) struct ValidateSyntax<I>(PhantomData<fn() -> I>);
 
-impl<I: Instruments> SyntaxEnv for ValidateSyntax<I> {
+impl<I: Instruments> RyoQlSyntaxEnv for ValidateSyntax<I> {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -50,7 +50,7 @@ impl<I: Instruments> CheckEnv for ValidateCheck<I> {
     type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
     type Validation =
         ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
-    type Syntax = SyntaxService<ValidateSyntax<I>>;
+    type Syntax = RyoQlSyntaxService<ValidateSyntax<I>>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<I>;
     type Instruments = I;
@@ -106,11 +106,11 @@ impl<I: Instruments> ryo_plan::lower::interface::MergeSessionsServicePort for Va
 }
 
 /// Bind the validation command's document reader to its recorder.
-pub(super) fn build_syntax<I>(kit: I) -> SyntaxService<ValidateSyntax<I>>
+pub(super) fn build_syntax<I>(kit: I) -> RyoQlSyntaxService<ValidateSyntax<I>>
 where
     I: Instruments,
 {
-    SyntaxService::<ValidateSyntax<I>>::new(
+    RyoQlSyntaxService::<ValidateSyntax<I>>::new(
         ryo_ryoql::ProgramTextService::new(
             ryo_ryoql::ProgramLineService::new(
                 ryo_ryoql::QuerySyntaxService::new(

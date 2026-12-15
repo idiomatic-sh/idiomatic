@@ -13,7 +13,7 @@ use ryo_operators::{
     WholeNumber,
 };
 use ryo_ryoql::Argument;
-use ryo_ryoql::syntax::service::argument_name_text;
+use ryo_ryoql::ryo_ql_syntax::service::argument_name_text;
 use ryo_table::table::types::ColumnName;
 
 /// Resolve repeated arguments and consume typed values by name.

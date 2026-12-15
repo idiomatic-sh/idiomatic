@@ -163,7 +163,7 @@ fn hash_rule(hasher: &mut blake3::Hasher, rule: &LoadRule<'_>) {
         RuleText::Missing => hash_tag(hasher, KeyTag(0_u8)),
         RuleText::Written(query_text) => {
             hash_tag(hasher, KeyTag(1_u8));
-            let text: &str = ryo_ryoql::syntax::service::query_text_text(query_text).into();
+            let text: &str = ryo_ryoql::ryo_ql_syntax::service::query_text_text(query_text).into();
             hash_str(hasher, KeyText(text));
         }
     }
@@ -184,11 +184,12 @@ fn hash_rule(hasher: &mut blake3::Hasher, rule: &LoadRule<'_>) {
 
 /// Hash every module document and rule in one [`LoadPack`].
 fn hash_pack(hasher: &mut blake3::Hasher, pack: &LoadPack<'_>) {
-    let sources: Vec<_> = ryo_ryoql::syntax::service::sources(pack.modules).collect();
+    let sources: Vec<_> = ryo_ryoql::ryo_ql_syntax::service::sources(pack.modules).collect();
     hash_len(hasher, Count::from(sources.len()));
     for source in sources {
-        let id: &str = ryo_ryoql::syntax::service::query_source_id_text(source.id).into();
-        let name: &str = ryo_ryoql::syntax::service::query_source_id_text(source.name).into();
+        let id: &str = ryo_ryoql::ryo_ql_syntax::service::query_source_id_text(source.id).into();
+        let name: &str =
+            ryo_ryoql::ryo_ql_syntax::service::query_source_id_text(source.name).into();
         let text: &str = source.text.into();
         hash_str(hasher, KeyText(id));
         hash_str(hasher, KeyText(name));

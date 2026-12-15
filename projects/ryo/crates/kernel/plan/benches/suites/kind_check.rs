@@ -15,12 +15,12 @@ use ryo_plan::{
 };
 use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::syntax::service::{
+use ryo_ryoql::ryo_ql_syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
 use ryo_ryoql::{
     NamedRelationSchema, Parse as _, ParseService, QueryModuleCatalog, QueryRequest, QuerySourceId,
-    QueryText, QueryView, RuleProgram, RuleText, SyntaxEnv, SyntaxService,
+    QueryText, QueryView, RuleProgram, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService,
 };
 use ryo_table::table::{
     schema::Shape,
@@ -61,7 +61,7 @@ pub(crate) struct CorpusInputs {
 /// Syntax environment with zero-cost instrumentation for fixture preparation.
 pub(crate) struct PrepSyntaxEnv;
 
-impl SyntaxEnv for PrepSyntaxEnv {
+impl RyoQlSyntaxEnv for PrepSyntaxEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -181,7 +181,10 @@ pub(crate) fn load_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError
             .ok_or_else(|| ReplayError::new("missing root fragment list"))?;
         roots.push((id.to_owned(), file.to_owned(), frags.to_owned()));
     }
-    let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(grammar(), Off), Off);
+    let parser = ParseService::new(
+        RyoQlSyntaxService::<PrepSyntaxEnv>::new(grammar(), Off),
+        Off,
+    );
     let shared_catalog = catalog_from(capture, "fragments.list")?;
     let parsed_modules = parser
         .modules(&shared_catalog)
@@ -402,7 +405,10 @@ pub(crate) fn control_programs(
     capture: &Capture,
     paths: &[&str],
 ) -> Result<Vec<RuleProgram>, ReplayError> {
-    let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(grammar(), Off), Off);
+    let parser = ParseService::new(
+        RyoQlSyntaxService::<PrepSyntaxEnv>::new(grammar(), Off),
+        Off,
+    );
     let roots = paths
         .iter()
         .map(|path| {
@@ -432,7 +438,10 @@ pub(crate) fn control_pack(capture: &Capture, paths: &[&str]) -> Result<CorpusIn
 /// Load the control module in isolation so the root has a single fragment instance.
 pub(crate) fn fragment_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError> {
     let mut inputs = control_inputs(capture, "controls/invoke.ryoql")?;
-    let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(grammar(), Off), Off);
+    let parser = ParseService::new(
+        RyoQlSyntaxService::<PrepSyntaxEnv>::new(grammar(), Off),
+        Off,
+    );
     let catalog = catalog_from(capture, "controls/module.list")?;
     inputs.pack.fragments = parser
         .modules(&catalog)
@@ -441,7 +450,7 @@ pub(crate) fn fragment_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayE
 }
 
 /// Wire the grammar for this fixture.
-pub(crate) const fn grammar() -> <PrepSyntaxEnv as SyntaxEnv>::Documents {
+pub(crate) const fn grammar() -> <PrepSyntaxEnv as RyoQlSyntaxEnv>::Documents {
     ryo_ryoql::ProgramTextService::new(
         ryo_ryoql::ProgramLineService::new(
             ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),

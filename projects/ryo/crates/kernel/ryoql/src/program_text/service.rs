@@ -15,9 +15,9 @@ use crate::query_tokens::types::{
     Attribution, ByteOffset, Linking, QuerySpan, StepIdentified, StepName, StepSpelling,
     WrittenLiteral, WrittenRelation,
 };
-use crate::syntax::constants::expectation;
-use crate::syntax::errors::SyntaxError;
-use crate::syntax::types::QueryView;
+use crate::ryo_ql_syntax::constants::expectation;
+use crate::ryo_ql_syntax::errors::SyntaxError;
+use crate::ryo_ql_syntax::types::QueryView;
 use instrumentation::Instruments;
 use ryo_operators::{AliasName, SourceAlias};
 use ryo_table::table::types::ColumnName;
@@ -70,7 +70,7 @@ enum FromParameterMode {
 }
 
 /// Map a `syntax_path(...)` desugaring fault into a consistent `SyntaxError::Unreadable`.
-fn syntax_path_unreadable(error: &crate::syntax::errors::SyntaxPathError) -> SyntaxError {
+fn syntax_path_unreadable(error: &crate::ryo_ql_syntax::errors::SyntaxPathError) -> SyntaxError {
     SyntaxError::Unreadable {
         span: error.span,
         message: error.fault.to_string().into(),
@@ -90,14 +90,14 @@ enum SyntaxPathPresence {
 fn has_syntax_path_call(steps: &[LetStep], imports: &[ImportDeclaration]) -> SyntaxPathPresence {
     if imports
         .iter()
-        .any(|import| spelling(&import.alias) == crate::syntax::constants::SYNTAX_PATH_OP)
+        .any(|import| spelling(&import.alias) == crate::ryo_ql_syntax::constants::SYNTAX_PATH_OP)
     {
         return SyntaxPathPresence::Absent;
     }
     if steps.iter().any(|step| {
         matches!(
             &step.expression,
-            Expression::Call(call) if spelling(&call.name) == crate::syntax::constants::SYNTAX_PATH_OP
+            Expression::Call(call) if spelling(&call.name) == crate::ryo_ql_syntax::constants::SYNTAX_PATH_OP
         )
     }) {
         SyntaxPathPresence::Present
@@ -110,15 +110,15 @@ fn has_syntax_path_call(steps: &[LetStep], imports: &[ImportDeclaration]) -> Syn
 fn desugar_steps(
     steps: Vec<LetStep>,
     from_parameter_mode: FromParameterMode,
-) -> Result<Vec<LetStep>, crate::syntax::errors::SyntaxPathError> {
-    use crate::syntax::constants::{SyntaxPathColumn, SyntaxPathRole};
+) -> Result<Vec<LetStep>, crate::ryo_ql_syntax::errors::SyntaxPathError> {
+    use crate::ryo_ql_syntax::constants::{SyntaxPathColumn, SyntaxPathRole};
     let mut used_names: BTreeSet<StepSpelling> =
         steps.iter().map(|step| step.name.0.clone()).collect();
     let mut expanded = Vec::with_capacity(steps.len());
     for step in steps {
         match &step.expression {
             Expression::Call(call)
-                if spelling(&call.name) == crate::syntax::constants::SYNTAX_PATH_OP =>
+                if spelling(&call.name) == crate::ryo_ql_syntax::constants::SYNTAX_PATH_OP =>
             {
                 let args = parse_syntax_path_args(call, from_parameter_mode)?;
                 let out_spelling = step.name.0.clone();
@@ -203,9 +203,9 @@ fn desugar_steps(
 fn parse_syntax_path_args(
     call: &Call,
     from_parameter_mode: FromParameterMode,
-) -> Result<SyntaxPathArgs, crate::syntax::errors::SyntaxPathError> {
-    use crate::syntax::constants::{SyntaxPathArg, SyntaxPathColumn, syntax_path_arg};
-    use crate::syntax::errors::{SyntaxPathError, SyntaxPathFault};
+) -> Result<SyntaxPathArgs, crate::ryo_ql_syntax::errors::SyntaxPathError> {
+    use crate::ryo_ql_syntax::constants::{SyntaxPathArg, SyntaxPathColumn, syntax_path_arg};
+    use crate::ryo_ql_syntax::errors::{SyntaxPathError, SyntaxPathFault};
     let fail = |fault| SyntaxPathError {
         span: call.span,
         fault,
@@ -306,9 +306,9 @@ fn fresh_step_name(
     used_names: &mut BTreeSet<StepSpelling>,
     output: &StepSpelling,
     hop: HopIndex,
-    role: crate::syntax::constants::SyntaxPathRole,
+    role: crate::ryo_ql_syntax::constants::SyntaxPathRole,
 ) -> StepSpelling {
-    use crate::syntax::constants::{
+    use crate::ryo_ql_syntax::constants::{
         SYNTAX_PATH_STEP_PREFIX, SYNTAX_PATH_STEP_SEP, syntax_path_role_text,
     };
     let mut base = String::new();
@@ -345,20 +345,20 @@ enum KindProjection {
 }
 
 /// Builds a nominal `ColumnName` from a `syntax_path` column token.
-fn column_named(column: crate::syntax::constants::SyntaxPathColumn) -> ColumnName {
-    ColumnName::from(crate::syntax::constants::syntax_path_column_text(column).to_owned())
+fn column_named(column: crate::ryo_ql_syntax::constants::SyntaxPathColumn) -> ColumnName {
+    ColumnName::from(crate::ryo_ql_syntax::constants::syntax_path_column_text(column).to_owned())
 }
 
 /// Builds a nominal `SourceAlias` from a `syntax_path` alias token.
-fn written_alias(alias: crate::syntax::constants::SyntaxPathAlias) -> SourceAlias {
+fn written_alias(alias: crate::ryo_ql_syntax::constants::SyntaxPathAlias) -> SourceAlias {
     SourceAlias::Written(AliasName::from(
-        crate::syntax::constants::syntax_path_alias_text(alias).to_owned(),
+        crate::ryo_ql_syntax::constants::syntax_path_alias_text(alias).to_owned(),
     ))
 }
 
 /// Builds a qualified column reference `alias.column`.
 fn qualified_column(
-    alias: crate::syntax::constants::SyntaxPathAlias,
+    alias: crate::ryo_ql_syntax::constants::SyntaxPathAlias,
     column: ColumnName,
 ) -> ColumnReference {
     ColumnReference {
@@ -368,7 +368,7 @@ fn qualified_column(
 }
 
 /// Builds an unqualified column reference `column`.
-fn bare_column(column: crate::syntax::constants::SyntaxPathColumn) -> ColumnReference {
+fn bare_column(column: crate::ryo_ql_syntax::constants::SyntaxPathColumn) -> ColumnReference {
     ColumnReference {
         alias: SourceAlias::Unwritten,
         column: column_named(column),
@@ -377,9 +377,9 @@ fn bare_column(column: crate::syntax::constants::SyntaxPathColumn) -> ColumnRefe
 
 /// Builds a projected column `alias.column as rename`.
 fn renamed_column(
-    alias: crate::syntax::constants::SyntaxPathAlias,
+    alias: crate::ryo_ql_syntax::constants::SyntaxPathAlias,
     column: ColumnName,
-    rename: crate::syntax::constants::SyntaxPathColumn,
+    rename: crate::ryo_ql_syntax::constants::SyntaxPathColumn,
 ) -> SelectColumn {
     SelectColumn {
         column: SelectedValue::Column(qualified_column(alias, column)),
@@ -388,7 +388,7 @@ fn renamed_column(
 }
 
 /// Builds a projected unqualified column `column`.
-fn unchanged_column(column: crate::syntax::constants::SyntaxPathColumn) -> SelectColumn {
+fn unchanged_column(column: crate::ryo_ql_syntax::constants::SyntaxPathColumn) -> SelectColumn {
     SelectColumn {
         column: SelectedValue::Column(bare_column(column)),
         rename: Renaming::Unchanged,
@@ -404,7 +404,9 @@ fn build_edge_step(
     step_span: QuerySpan,
     call_span: QuerySpan,
 ) -> LetStep {
-    use crate::syntax::constants::{SYNTAX_CHILD_RELATION, SyntaxPathAlias, SyntaxPathColumn};
+    use crate::ryo_ql_syntax::constants::{
+        SYNTAX_CHILD_RELATION, SyntaxPathAlias, SyntaxPathColumn,
+    };
     LetStep {
         name: StepName(edge_name.clone(), StepIdentified::Unassigned),
         expression: Expression::Select(Select {
@@ -455,7 +457,7 @@ fn build_kind_step(
     step_span: QuerySpan,
     call_span: QuerySpan,
 ) -> LetStep {
-    use crate::syntax::constants::{SYNTAX_TREE_RELATION, SyntaxPathColumn};
+    use crate::ryo_ql_syntax::constants::{SYNTAX_TREE_RELATION, SyntaxPathColumn};
     let columns = match projection {
         KindProjection::IdOnly => vec![unchanged_column(SyntaxPathColumn::Id)],
         KindProjection::Full => vec![
@@ -497,7 +499,7 @@ fn build_join_step(
     step_span: QuerySpan,
     call_span: QuerySpan,
 ) -> LetStep {
-    use crate::syntax::constants::{SyntaxPathAlias, SyntaxPathColumn};
+    use crate::ryo_ql_syntax::constants::{SyntaxPathAlias, SyntaxPathColumn};
     let columns = match projection {
         KindProjection::IdOnly => vec![
             renamed_column(

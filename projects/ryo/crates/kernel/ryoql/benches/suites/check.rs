@@ -4,10 +4,10 @@ use instrumentation::{Instruments, Off};
 use ryo_operators::{OperatorCatalog as _, operator_catalog::service::OperatorCatalogService};
 use ryo_relations::CatalogService;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::syntax::service::modules;
+use ryo_ryoql::ryo_ql_syntax::service::modules;
 use ryo_ryoql::{
-    Check as _, CheckEnv, CheckService, CheckedQuery, QueryRequest, QuerySummary, SyntaxEnv,
-    SyntaxService,
+    Check as _, CheckEnv, CheckService, CheckedQuery, QueryRequest, QuerySummary, RyoQlSyntaxEnv,
+    RyoQlSyntaxService,
 };
 use ryo_ryoql::{Parse as _, ParseService, Syntax as _};
 use std::hint::black_box;
@@ -15,7 +15,7 @@ use std::marker::PhantomData;
 
 /// Concrete service types selected for this measured workload.
 pub(crate) struct Environment<I>(PhantomData<I>);
-impl<I: Instruments> SyntaxEnv for Environment<I> {
+impl<I: Instruments> RyoQlSyntaxEnv for Environment<I> {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -31,7 +31,7 @@ impl<I: Instruments> SyntaxEnv for Environment<I> {
     type Instruments = I;
 }
 impl<I: Instruments> CheckEnv for Environment<I> {
-    type Syntax = SyntaxService<Self>;
+    type Syntax = RyoQlSyntaxService<Self>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<I>;
     type Instruments = I;
@@ -46,7 +46,7 @@ where
     I: Instruments,
 {
     CheckService::new(
-        SyntaxService::new(grammar(kit.clone()), kit.clone()),
+        RyoQlSyntaxService::new(grammar(kit.clone()), kit.clone()),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
         ryo_ryoql::ConditionSitesService::new(kit.clone()),
@@ -376,8 +376,8 @@ pub(crate) fn check_summary(bencher: divan::Bencher<'_, '_>, size: u16) -> Resul
 /// One complete pass over the imported fragment population; paired roots repeat equally.
 pub(crate) const BASE_INPUTS: u16 = 12;
 /// Compose the product parser with the zero-observation adapter.
-pub(crate) fn syntax() -> SyntaxService<Environment<Off>> {
-    SyntaxService::new(grammar(Off), Off)
+pub(crate) fn syntax() -> RyoQlSyntaxService<Environment<Off>> {
+    RyoQlSyntaxService::new(grammar(Off), Off)
 }
 
 /// Checked primary query and checker with an isolated summary clock.
@@ -460,7 +460,7 @@ pub(crate) fn primary(
         .requests
         .first()
         .ok_or_else(|| ReplayError::new("missing primary query"))?;
-    let id = ryo_ryoql::syntax::service::root_id(&request.text).to_string();
+    let id = ryo_ryoql::ryo_ql_syntax::service::root_id(&request.text).to_string();
     data.expected
         .retain(|row| row.split('\t').nth(1) == Some(id.as_str()));
     if data.expected.is_empty() {
@@ -501,7 +501,7 @@ fn phase_rows(capture: &Capture, label: &str) -> Result<Vec<String>, ReplayError
 }
 
 /// Bind every grammar stage to the recorder used by this fixture.
-pub(crate) fn grammar<I>(kit: I) -> <Environment<I> as SyntaxEnv>::Documents
+pub(crate) fn grammar<I>(kit: I) -> <Environment<I> as RyoQlSyntaxEnv>::Documents
 where
     I: Instruments,
 {

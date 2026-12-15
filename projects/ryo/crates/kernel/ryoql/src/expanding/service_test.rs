@@ -120,7 +120,7 @@ fn root_imports_preserve_the_alias_and_reserve_the_first_unused_identity() {
     let modules = catalog(&[("fragment", crate::cases::FRAGMENT)]);
     let bundle = request(crate::cases::IMPORT, &modules).text;
     let mut root = crate::cases::parser()
-        .read(crate::syntax::service::root(&bundle))
+        .read(crate::ryo_ql_syntax::service::root(&bundle))
         .expect("valid root");
     let prepared = super::service::RootLink::new(&Off)
         .prepare_root_link(&bundle, &mut root, &FragmentChecks::default())

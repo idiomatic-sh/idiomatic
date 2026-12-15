@@ -2,7 +2,9 @@
 use ryo_replay::{Capture, ReplayError};
 use ryo_ryoql::{
     QueryRequest,
-    syntax::service::{query_module_catalog_try_new, query_module_source_try_new, with_modules},
+    ryo_ql_syntax::service::{
+        query_module_catalog_try_new, query_module_source_try_new, with_modules,
+    },
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

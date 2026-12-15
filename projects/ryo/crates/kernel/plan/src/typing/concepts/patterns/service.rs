@@ -20,7 +20,7 @@ use instrumentation::Instruments;
 use regex_syntax::hir::{Hir, HirKind};
 use ryo_operators::StepScope;
 use ryo_relations::description::types::ColumnDescription;
-use ryo_ryoql::syntax::service::written_literal_text;
+use ryo_ryoql::ryo_ql_syntax::service::written_literal_text;
 use ryo_ryoql::{ArgumentValue, Call, StepName};
 use ryo_table::table::types::CellKind;
 

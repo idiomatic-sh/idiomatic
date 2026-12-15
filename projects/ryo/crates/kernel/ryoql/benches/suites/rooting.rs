@@ -54,7 +54,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for AttributionReplay {
             .requests
             .first()
             .ok_or_else(|| ReplayError::new("missing primary query"))?;
-        let id = ryo_ryoql::syntax::service::root_id(&request.text);
+        let id = ryo_ryoql::ryo_ql_syntax::service::root_id(&request.text);
         let prefix = format!("rooting\t{id}\t");
         let emit = crate::fixtures::text(capture, "front.capture")?
             .lines()

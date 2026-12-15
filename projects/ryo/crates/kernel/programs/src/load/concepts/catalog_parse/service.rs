@@ -39,7 +39,7 @@ pub(crate) fn classify_rule_text(text: &RuleText) -> RuleTextState {
     match text {
         RuleText::Missing => RuleTextState::Blank,
         RuleText::Written(written) => {
-            if <&str>::from(ryo_ryoql::syntax::service::query_text_text(written))
+            if <&str>::from(ryo_ryoql::ryo_ql_syntax::service::query_text_text(written))
                 .trim()
                 .is_empty()
             {

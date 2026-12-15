@@ -28,8 +28,8 @@ use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName},
 };
-use ryo_ryoql::syntax::types::RyoQlQuery;
-use ryo_ryoql::{CheckEnv, CheckService, QueryView, SyntaxEnv, SyntaxService};
+use ryo_ryoql::ryo_ql_syntax::types::RyoQlQuery;
+use ryo_ryoql::{CheckEnv, CheckService, QueryView, RyoQlSyntaxEnv, RyoQlSyntaxService};
 use ryo_validate::factory::ValidationFactory as _;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
@@ -66,7 +66,7 @@ impl Instruments for AllocOff {
 /// Syntax environment for allocation scaling checks.
 struct AllocSyntaxEnv;
 
-impl SyntaxEnv for AllocSyntaxEnv {
+impl RyoQlSyntaxEnv for AllocSyntaxEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -86,7 +86,7 @@ impl SyntaxEnv for AllocSyntaxEnv {
 struct AllocCheckEnv;
 
 impl CheckEnv for AllocCheckEnv {
-    type Syntax = SyntaxService<AllocSyntaxEnv>;
+    type Syntax = RyoQlSyntaxService<AllocSyntaxEnv>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<AllocOff>;
     type Instruments = AllocOff;
@@ -413,8 +413,8 @@ fn validate_allocations_scale_linearly_n_vs_4n() {
 }
 
 /// Assemble the syntax grammar for the allocation fixture.
-const fn build_alloc_syntax() -> SyntaxService<AllocSyntaxEnv> {
-    SyntaxService::new(
+const fn build_alloc_syntax() -> RyoQlSyntaxService<AllocSyntaxEnv> {
+    RyoQlSyntaxService::new(
         ryo_ryoql::ProgramTextService::new(
             ryo_ryoql::ProgramLineService::new(
                 ryo_ryoql::QuerySyntaxService::new(

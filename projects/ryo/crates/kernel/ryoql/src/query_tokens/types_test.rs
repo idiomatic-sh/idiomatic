@@ -2,7 +2,7 @@
 #[test]
 fn every_written_name_lends_its_exact_utf8_spelling() {
     use crate::check::service::{observation_binding_name_text, observation_name_text};
-    use crate::syntax::{service::*, types::*};
+    use crate::ryo_ql_syntax::{service::*, types::*};
 
     let word = "Django/Δ";
     macro_rules! twice {

@@ -205,7 +205,7 @@ pub(crate) struct DigestBuffered(pub usize);
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DigestLength(pub u64);
 
-/// Running SHA-256 state for computing [`crate::syntax::types::CatalogDigest`].
+/// Running SHA-256 state for computing [`crate::ryo_ql_syntax::types::CatalogDigest`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CatalogDigestState {
     /// Eight 32-bit state words.

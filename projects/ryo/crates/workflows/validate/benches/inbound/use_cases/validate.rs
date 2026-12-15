@@ -24,14 +24,14 @@ use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
 };
-use ryo_ryoql::syntax::service::{
+use ryo_ryoql::ryo_ql_syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
 use ryo_ryoql::{
     CheckEnv, CheckService, ConditionSitesService, NamedRelationSchema, ObservationInputsService,
     ProgramIdentityService, ProgramLineService, ProgramTextService, QueryModuleCatalog,
-    QueryRequest, QuerySyntaxService, QueryTokensService, QueryView, SyntaxEnv, SyntaxService,
-    ValidationService,
+    QueryRequest, QuerySyntaxService, QueryTokensService, QueryView, RyoQlSyntaxEnv,
+    RyoQlSyntaxService, ValidationService,
 };
 use ryo_table::table::types::{CellKind, Count, ShapeColumn};
 use ryo_validate::factory::ValidationFactory as _;
@@ -80,7 +80,7 @@ pub(crate) fn matches_rows(
 /// Uninstrumented parser and checker bindings for the validation replay.
 pub(crate) struct BenchCheckEnv;
 
-impl SyntaxEnv for BenchCheckEnv {
+impl RyoQlSyntaxEnv for BenchCheckEnv {
     type Documents = ProgramTextService<
         ProgramLineService<
             QuerySyntaxService<QueryTokensService<Off>, Off>,
@@ -94,7 +94,7 @@ impl SyntaxEnv for BenchCheckEnv {
 }
 
 impl CheckEnv for BenchCheckEnv {
-    type Syntax = SyntaxService<Self>;
+    type Syntax = RyoQlSyntaxService<Self>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
@@ -158,7 +158,7 @@ pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
     let lines = ProgramLineService::new(expressions, QueryTokensService::new(Off), Off);
     let documents = ProgramTextService::new(lines, ProgramIdentityService::new(Off), Off);
     CheckService::new(
-        SyntaxService::new(documents, Off),
+        RyoQlSyntaxService::new(documents, Off),
         CatalogService,
         operators.clone(),
         ConditionSitesService::new(Off),

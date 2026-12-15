@@ -11,7 +11,7 @@ use ryo_query::outbound::load::types::{
     PackCacheLocation, PackCachePolicy,
 };
 use ryo_ryoql::RuleText;
-use ryo_ryoql::syntax::service::query_module_catalog_try_new;
+use ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 
 /// Every load adapter variant built by `load::factory`.

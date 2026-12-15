@@ -1,7 +1,7 @@
 //! Batch inputs, retained programs and individual parser refusals.
 use crate::program::types::{FragmentProgram, WrittenProgram};
 use crate::query_tokens::types::{QuerySourceId, QueryText};
-use crate::syntax::errors::SyntaxError;
+use crate::ryo_ql_syntax::errors::SyntaxError;
 use std::{collections::BTreeMap, sync::Arc};
 /// Source presence of one rule.
 #[derive(Clone, Debug, PartialEq, Eq)]

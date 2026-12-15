@@ -9,9 +9,9 @@ use super::{
 use crate::program::service::indexed;
 use crate::program::types::{FragmentProgram, WrittenProgram};
 use crate::query_tokens::types::{QuerySourceId, QueryView};
-use crate::syntax::interface::Syntax;
-use crate::syntax::service::{query_text_text, sources};
-use crate::syntax::types::QueryModuleCatalog;
+use crate::ryo_ql_syntax::interface::Syntax;
+use crate::ryo_ql_syntax::service::{query_text_text, sources};
+use crate::ryo_ql_syntax::types::QueryModuleCatalog;
 use instrumentation::{
     CountName, Instruments, MeasurementCount, OutcomeName, PointName, count_literal,
     outcome_literal, point_literal,

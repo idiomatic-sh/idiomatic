@@ -3,7 +3,7 @@
 use super::constants::ANONYMOUS_SOURCE;
 use super::types::{AttributedOrigin, RefusedDisplay};
 use core::fmt;
-use ryo_ryoql::syntax::service::{query_source_id_text, sites};
+use ryo_ryoql::ryo_ql_syntax::service::{query_source_id_text, sites};
 use ryo_ryoql::{Attribution, QuerySpan, RefusalMessage, RefusedKind, RefusedQuery};
 
 /// Why a query is not valid; each refusal has its own variant.

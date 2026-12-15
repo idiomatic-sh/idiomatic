@@ -12,11 +12,11 @@ use super::{
 };
 use crate::parse::types::RyoqlPoint;
 use crate::program_text::interface::ReadDocuments;
-use crate::syntax::errors::QueryBundleError;
+use crate::ryo_ql_syntax::errors::QueryBundleError;
 use instrumentation::{Instruments, PointName};
 use std::collections::BTreeMap;
 /// Document grammar and instrumentation selected when wiring a syntax service.
-pub trait SyntaxEnv: Send + Sync {
+pub trait RyoQlSyntaxEnv: Send + Sync {
     /// Grammar selected at the application root.
     type Documents: ReadDocuments;
     /// The injected recorder or Off.
@@ -24,13 +24,13 @@ pub trait SyntaxEnv: Send + Sync {
 }
 /// RyoQL grammar reader bound to its instrumentation.
 #[derive(Debug)]
-pub struct SyntaxService<E: SyntaxEnv> {
+pub struct RyoQlSyntaxService<E: RyoQlSyntaxEnv> {
     /// Retained document grammar.
     documents: E::Documents,
     /// Recorder supplied when constructing this service.
     instruments: E::Instruments,
 }
-impl<E: SyntaxEnv> SyntaxService<E> {
+impl<E: RyoQlSyntaxEnv> RyoQlSyntaxService<E> {
     /// Bind the grammar and recorder for the lifetime of this service.
     #[must_use = "use the constructed syntax reader to parse the source"]
     pub const fn new(documents: E::Documents, instruments: E::Instruments) -> Self {
@@ -221,7 +221,7 @@ fn locate_syntax_error(source_id: &QuerySourceId, error: SyntaxError) -> SyntaxE
     }
 }
 
-impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
+impl<E: RyoQlSyntaxEnv> Syntax for RyoQlSyntaxService<E> {
     ///
     /// # Errors
     ///

@@ -194,7 +194,7 @@ pub(crate) fn rewrite_select_declared_sources(
             })
         {
             input.reference = SourceReference::Relation(crate::program::service::owned::<
-                crate::syntax::types::WrittenRelation,
+                crate::ryo_ql_syntax::types::WrittenRelation,
             >(
                 crate::program::service::spelling(&name.0).into(),
             ));
@@ -250,7 +250,7 @@ pub(crate) fn rewrite_call_declared_arguments(
         };
         if let Some(name) = external {
             argument.value = ArgumentValue::Text(crate::program::service::owned::<
-                crate::syntax::types::WrittenLiteral,
+                crate::ryo_ql_syntax::types::WrittenLiteral,
             >(name));
         }
     }

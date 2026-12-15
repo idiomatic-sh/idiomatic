@@ -14,7 +14,7 @@ impl<I: Instruments> ReplayCase<I> for BindingReplay<I> {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        use ryo_ryoql::syntax::service::{modules, root_id, with_modules};
+        use ryo_ryoql::ryo_ql_syntax::service::{modules, root_id, with_modules};
         let mut data = restore(capture, kit, "binding")?;
         let mutations = crate::fixtures::mutations(capture)?;
         let mut request = data
@@ -24,7 +24,7 @@ impl<I: Instruments> ReplayCase<I> for BindingReplay<I> {
             .ok_or_else(|| ReplayError::new("missing primary captured root"))?
             .clone();
         let id = root_id(&request.text).to_string();
-        let root = <&str>::from(ryo_ryoql::syntax::service::root(&request.text));
+        let root = <&str>::from(ryo_ryoql::ryo_ql_syntax::service::root(&request.text));
         let changed = root.replacen(&mutations.binding_needle, "", 1);
         if changed == root {
             return Err(ReplayError::new("captured scalar binding changed"));
@@ -75,7 +75,7 @@ impl<I: Instruments> ReplayCase<I> for BindingReplay<I> {
                             "binding\t{id}\t{}\t{}\t{}\t{}\t{}",
                             u64::from(contract.first),
                             u64::from(contract.result),
-                            <&str>::from(ryo_ryoql::syntax::service::written_name_text(
+                            <&str>::from(ryo_ryoql::ryo_ql_syntax::service::written_name_text(
                                 &input.name
                             )),
                             usize::from(input.span.start),
@@ -112,7 +112,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for ArgumentsReplay {
     where
         Self::Prepared: 'a,
     {
-        use ryo_ryoql::syntax::service::{
+        use ryo_ryoql::ryo_ql_syntax::service::{
             written_literal_text, written_name_text, written_relation_text,
         };
         use ryo_ryoql::{ArgumentValue, Condition, Expression, SourceReference, WrittenOperand};

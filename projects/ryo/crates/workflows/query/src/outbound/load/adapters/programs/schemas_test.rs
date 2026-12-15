@@ -28,10 +28,10 @@ use ryo_relations::{
     catalog::types::Relation,
     description::types::{KindVocabulary, KindWord, LanguageName},
 };
-use ryo_ryoql::syntax::service::query_module_catalog_try_new;
-use ryo_ryoql::{ParseService, QueryText, RuleText, SyntaxEnv, SyntaxService};
+use ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new;
+use ryo_ryoql::{ParseService, QueryText, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService};
 
-/// Concrete test `SyntaxEnv` and `LowerEnv` for schema round-trip proofs.
+/// Concrete test `RyoQlSyntaxEnv` and `LowerEnv` for schema round-trip proofs.
 struct SchemaTestEnv {
     /// Source of relation descriptions.
     catalog: CatalogService,
@@ -41,7 +41,7 @@ struct SchemaTestEnv {
     instruments: Off,
 }
 
-impl SyntaxEnv for SchemaTestEnv {
+impl RyoQlSyntaxEnv for SchemaTestEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -102,7 +102,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Lo
     for SchemaLoadEnv<D>
 {
     type Dictionaries = D;
-    type Parse = ParseService<SyntaxService<SchemaTestEnv>, Off>;
+    type Parse = ParseService<RyoQlSyntaxService<SchemaTestEnv>, Off>;
     type Lower = LowerService<SchemaTestEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, Off, D>;
     type Terms = TermsService;
@@ -139,7 +139,7 @@ type Failure = PackFrameFault;
 
 /// Compiles one valid rule into a real [`Programs`] value.
 fn sample_programs() -> Programs {
-    let syntax = SyntaxService::<SchemaTestEnv>::new(
+    let syntax = RyoQlSyntaxService::<SchemaTestEnv>::new(
         ryo_ryoql::ProgramTextService::new(
             ryo_ryoql::ProgramLineService::new(
                 ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),

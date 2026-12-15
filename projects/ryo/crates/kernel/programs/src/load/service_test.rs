@@ -37,7 +37,9 @@ use ryo_relations::{
         HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, RelationName,
     },
 };
-use ryo_ryoql::syntax::service::{query_module_catalog_try_new, query_module_source_try_new};
+use ryo_ryoql::ryo_ql_syntax::service::{
+    query_module_catalog_try_new, query_module_source_try_new,
+};
 use ryo_ryoql::{ObservationName, QueryText, QueryView, RuleText};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextLookup};
@@ -83,7 +85,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = EventKit
     for RecordingEnv<D>
 {
     type Dictionaries = D;
-    type Parse = ryo_ryoql::ParseService<ryo_ryoql::SyntaxService<TestEnv>, Off>;
+    type Parse = ryo_ryoql::ParseService<ryo_ryoql::RyoQlSyntaxService<TestEnv>, Off>;
     type Lower = MockLower;
     type Prepare = crate::cases::Scripted<D>;
     type Terms = TermsService;
@@ -109,7 +111,7 @@ fn load_svc(
     >,
 > {
     let parse = ryo_ryoql::ParseService::new(
-        ryo_ryoql::SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+        ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
         Off,
     );
     LoadService::new(
@@ -322,7 +324,7 @@ fn load_enters_its_points() {
     let dictionaries = ryo_symbols::factory::new(kit.clone());
     let svc = LoadService::<RecordingEnv<_>>::new(
         ryo_ryoql::ParseService::new(
-            ryo_ryoql::SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+            ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
         lower.clone(),
@@ -519,7 +521,7 @@ impl<D: ryo_symbols::intern::interface::InternServicePort<Instruments = Off>> Lo
     for RealPrepareEnv<D>
 {
     type Dictionaries = D;
-    type Parse = ryo_ryoql::ParseService<ryo_ryoql::SyntaxService<TestEnv>, Off>;
+    type Parse = ryo_ryoql::ParseService<ryo_ryoql::RyoQlSyntaxService<TestEnv>, Off>;
     type Lower = LowerService<TestEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off, D>, EventKit, D>;
     type Terms = TermsService;
@@ -574,7 +576,7 @@ fn real_load_svc(
 > {
     LoadService::new(
         ryo_ryoql::ParseService::new(
-            ryo_ryoql::SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+            ryo_ryoql::RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
         real_lower(),

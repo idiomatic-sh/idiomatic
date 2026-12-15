@@ -6,7 +6,7 @@ use crate::query_syntax::types::{
     Argument, ArgumentValue, Call, ColumnReference, WrittenApplied, WrittenFunction, WrittenOperand,
 };
 use crate::query_tokens::types::{QuerySpan, SourceExtent, WrittenLiteral, WrittenParameter};
-use crate::syntax::constants::{Keyword, Mark, keyword_text, mark_text};
+use crate::ryo_ql_syntax::constants::{Keyword, Mark, keyword_text, mark_text};
 use instrumentation::Instruments;
 use ryo_operators::{AliasName, SourceAlias};
 use ryo_relations::cells::types::Integer;
@@ -128,7 +128,7 @@ impl<'i, I: Instruments> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Context
                 .with_span()
                 .parse_next(input)?;
             Ok(Call {
-                name: crate::program::service::owned::<crate::syntax::types::OperationName>(
+                name: crate::program::service::owned::<crate::ryo_ql_syntax::types::OperationName>(
                     Box::from(name.0),
                 ),
                 arguments,
@@ -209,9 +209,9 @@ impl<'i, I: Instruments> CallArgumentGrammar<'i, LocatingSlice<&'i str>, ErrMode
         )
             .parse_next(input)?;
         Ok(Argument {
-            name: crate::program::service::owned::<crate::syntax::types::ArgumentName>(Box::from(
-                name.0,
-            )),
+            name: crate::program::service::owned::<crate::ryo_ql_syntax::types::ArgumentName>(
+                Box::from(name.0),
+            ),
             value,
         })
     }
@@ -240,7 +240,7 @@ impl<'i, I: Instruments> CallArgumentGrammar<'i, LocatingSlice<&'i str>, ErrMode
             .map(ArgumentValue::Map),
             parse_word.map(|word| {
                 ArgumentValue::Word(crate::program::service::owned::<
-                    crate::syntax::types::WordText,
+                    crate::ryo_ql_syntax::types::WordText,
                 >(Box::from(word.0)))
             }),
         ))

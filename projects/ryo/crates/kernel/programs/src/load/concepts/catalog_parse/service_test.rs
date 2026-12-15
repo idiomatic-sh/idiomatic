@@ -19,7 +19,8 @@ use ryo_plan::lower::types::{
 use ryo_relations::{TermsService, description::types::RelationName};
 use ryo_ryoql::{
     ObservationName, Parse, ParseService, ParsedModules, QueryModuleCatalog, QueryView,
-    RuleProgram, RuleText, SharedProgram, Syntax as _, SyntaxService, UnreadFragment, UnreadQuery,
+    RuleProgram, RuleText, RyoQlSyntaxService, SharedProgram, Syntax as _, UnreadFragment,
+    UnreadQuery,
 };
 use ryo_table::table::{
     schema::Shape,
@@ -45,7 +46,7 @@ fn rule_src<'a>(rule: &'a RuleId, text: &'a RuleText, ordinal: RuleOrdinal) -> R
 /// Parse [`SAMPLE_QUERY`] into a [`SharedProgram`] for mock responses.
 fn sample_program() -> SharedProgram {
     SharedProgram::from(
-        SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off)
+        RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off)
             .read(QueryView::from(SAMPLE_QUERY))
             .unwrap_or_else(|err| panic!("{err}")),
     )
@@ -143,12 +144,12 @@ fn run_parse(parse: &MockParse, request: LoadRequest<'_>) -> ParseCapture {
 
 /// Build a [`QueryModuleCatalog`] containing one named fragment source.
 fn single_module_catalog(name: &str, body: &str) -> QueryModuleCatalog {
-    let src = ryo_ryoql::syntax::service::query_module_source_try_new(
+    let src = ryo_ryoql::ryo_ql_syntax::service::query_module_source_try_new(
         QueryView::from(name),
         QueryView::from(body),
     )
     .unwrap_or_else(|err| panic!("{err}"));
-    ryo_ryoql::syntax::service::query_module_catalog_try_new([src])
+    ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new([src])
         .unwrap_or_else(|err| panic!("{err}"))
 }
 
@@ -427,7 +428,7 @@ fn closure_runs_every_partition_and_empty_input_through_the_owner() {
 
     let bad_cat = single_module_catalog("broken-frag", "not valid syntax");
     let unread = ParseService::new(
-        SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+        RyoQlSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
         Off,
     )
     .modules(&bad_cat)

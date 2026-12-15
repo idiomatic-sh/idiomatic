@@ -12,7 +12,7 @@ use ryo_operators::StepScope;
 use ryo_relations::description::types::ColumnDescription;
 use ryo_relations::{description::types::RelationName, terms::types::Vocabulary};
 use ryo_ryoql::check::service::observation_binding_name_text;
-use ryo_ryoql::syntax::service::{
+use ryo_ryoql::ryo_ql_syntax::service::{
     step_spelling_text, word_text_text, written_literal_text, written_relation_text,
 };
 use ryo_ryoql::{

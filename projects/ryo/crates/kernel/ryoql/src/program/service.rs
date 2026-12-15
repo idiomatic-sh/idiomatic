@@ -14,8 +14,8 @@ use crate::query_tokens::types::{Attribution, OwnedSpelling, QuerySpan};
 use crate::query_tokens::types::{QuerySourceId, QueryView, StepIdentity};
 use crate::query_tokens::types::{QueryTrace, SourceBytes, TraceSites};
 use crate::query_tokens::types::{StepIdentified, StepName};
-use crate::syntax::errors::QueryBundleError;
-use crate::syntax::types::{
+use crate::ryo_ql_syntax::errors::QueryBundleError;
+use crate::ryo_ql_syntax::types::{
     CatalogDigest, CatalogIdentity, IdentityIndex, ModuleIndex, QueryDocuments, QueryModuleCatalog,
     QueryModuleSource, RyoQlQuery, SourceDocument,
 };

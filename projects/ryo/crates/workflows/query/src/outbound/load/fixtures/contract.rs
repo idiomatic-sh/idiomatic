@@ -4,7 +4,7 @@ use super::super::interface::LoadOutboundPort;
 use super::super::types::{LoadGroup, LoadGroups, LoadPack, LoadRule};
 use ryo_operators::RuleOrdinal;
 use ryo_plan::lower::types::{RuleId, RuleRole, WrittenText};
-use ryo_ryoql::syntax::service::modules;
+use ryo_ryoql::ryo_ql_syntax::service::modules;
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
 
 /// Verifies group-count preservation and empty-envelope handling for any `LoadOutboundPort`.
